@@ -150,4 +150,9 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     func watchRepository(_ path: String, _ onEvent: @escaping (RepositoryEvent) -> Void) -> EnvironmentSubscription {
         EnvironmentSubscription {}
     }
+
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+                           _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
+        EnvironmentSubscription {}
+    }
 }

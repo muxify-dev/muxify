@@ -16,7 +16,10 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     /// without `bench-line` does not know their requests.
     static let benchLine = EnvironmentFeatures(rawValue: 1 << 3)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine]
+    /// The Conversation Feed: an Agent's Entries, for the Chat View (ADR 0106).
+    static let conversation = EnvironmentFeatures(rawValue: 1 << 4)
+
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces
@@ -282,6 +285,14 @@ protocol EnvironmentLink: AnyObject {
     /// and ssh's questions going to `ask` through askpass, and answers what git printed. A cancelled question ends it
     /// `TmuxError.cancelled`. It is never sent again. A link without `.git` throws `unsupported`.
     func runGitNetwork(_ network: GitNetwork, ask: @escaping GitAsk) async throws -> String
+
+    // MARK: Conversations
+
+    /// The `conversation` subscription of `target`: its first items are a `head` and the last Entries, or, when `have` is
+    /// the id of the conversation that the caller holds and `after` the index of its last Entry, only the Entries after
+    /// that. Items come on the main thread, in order. A link without `.conversation` sends none.
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+                           _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
 
     // MARK: Retiring
 

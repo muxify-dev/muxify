@@ -122,6 +122,25 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return EnvironmentSubscription {}
     }
 
+    /// The targets of every `conversation` subscription the store made, with the `after` and `have` it sent.
+    private(set) var watchedConversations: [(target: ConversationTarget, after: Int?, have: String?)] = []
+    private var conversationHandlers: [([ConversationItem]) -> Void] = []
+    /// How many `conversation` subscriptions were cancelled.
+    private(set) var cancelledConversations = 0
+
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+                           _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
+        watchedConversations.append((target, after, have))
+        conversationHandlers.append(onItems)
+        return EnvironmentSubscription { [weak self] in MainActor.assumeIsolated { self?.cancelledConversations += 1 } }
+    }
+
+    /// Sends `items` to the `conversation` subscription made `subscription`th, or to the latest, also after it was cancelled, as a
+    /// late item of a transport would.
+    func sendConversation(_ items: [ConversationItem], subscription: Int? = nil) {
+        (subscription.map { conversationHandlers[$0] } ?? conversationHandlers.last)?(items)
+    }
+
     /// The link a Host link hands over when its Host Server cannot run.
     var fallback: FakeEnvironmentLink?
     /// How many times the store started the Host Server again.

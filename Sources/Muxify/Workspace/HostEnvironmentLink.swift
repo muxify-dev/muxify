@@ -136,6 +136,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         guard serving else { return [] }
         var features: EnvironmentFeatures = [.topics, .git, .worktrees]
         if session?.supports(HostCapability.benchLine.rawValue) == true { features.insert(.benchLine) }
+        if session?.supports(HostCapability.conversation.rawValue) == true { features.insert(.conversation) }
         return features
     }
     var publishesChanges: Bool { serving }
@@ -775,6 +776,25 @@ final class HostEnvironmentLink: EnvironmentLink {
                 for try await event in events {
                     guard let self, client === self.client else { return }
                     onEvent(event)
+                }
+            } catch {}
+        }
+        return EnvironmentSubscription { task.cancel() }
+    }
+
+    /// The server's `conversation` subscription, sent only to a server that declared the capability. Its items stop when the
+    /// channel ends; the store subscribes again when the link's features change.
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+                           _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
+        guard serving, let client, features.contains(.conversation) else { return EnvironmentSubscription {} }
+        lastSent = Date()
+        let subscription = ConversationSubscription(target, after: after, have: have)
+        let items = client.subscribe(HostRequest.subscribe(.conversation(subscription)), as: ConversationItem.self)
+        let task = Task { @MainActor [weak self] in
+            do {
+                for try await item in items {
+                    guard let self, client === self.client else { return }
+                    onItems([item])
                 }
             } catch {}
         }
