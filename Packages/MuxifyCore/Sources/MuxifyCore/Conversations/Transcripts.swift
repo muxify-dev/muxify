@@ -62,74 +62,31 @@ public struct TranscriptRoots: Equatable, Sendable {
 
 /// Reads a Transcript into Entries and Markers, numbered in the order of the conversation.
 public enum TranscriptReader {
-    /// Reads the file line by line. The Agent can be writing its last line, so a last line without a newline counts
-    /// only when it is complete JSON. The sub-agents that its Entries started are found from the file's folder.
+    /// Reads the file in pieces. The Agent can be writing its last line, so a last line without a newline counts only
+    /// when it is complete JSON. The sub-agents that its Entries started are found from the file's folder.
     public static func conversation(inFile file: URL, kind: AgentKind) throws -> Conversation {
-        guard case .jsonLines(let decode) = TranscriptFormat.of(kind) else {
+        guard case .jsonLines = TranscriptFormat.of(kind) else {
             return conversation(in: try Data(contentsOf: file), kind: kind)
         }
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
-        var lines = LineDecoder(decode: decode)
-        var pending = Data()
-        while let chunk = try handle.read(upToCount: 1 << 16), !chunk.isEmpty {
-            pending.append(chunk)
-            var start = pending.startIndex
-            while let newline = pending[start...].firstIndex(of: 0x0A) {
-                lines.append(pending[start..<newline])
-                start = newline + 1
-            }
-            pending.removeSubrange(..<start)
-        }
-        lines.append(pending)
-        let read = number(lines.items)
-        let threads = SubagentThreads.find(startedBy: read.entries, kind: kind, transcript: file)
-        guard !threads.isEmpty else { return read }
-        return Conversation(entries: read.entries.map { entry in threads[entry.index].map(entry.starting) ?? entry }, markers: read.markers)
+        var decoder = TranscriptDecoder(kind: kind)
+        while let chunk = try handle.read(upToCount: 1 << 16), !chunk.isEmpty { decoder.append(chunk) }
+        decoder.append(Data(), endOfInput: true)
+        var threads = SubagentThreads(kind: kind, transcript: file)
+        for (index, thread) in threads.find(startedBy: decoder.entries) { decoder.attach(thread, toEntryAt: index) }
+        return Conversation(entries: decoder.entries, markers: decoder.markers)
     }
 
     /// Reads a whole Transcript, or the output of `opencode export`. Data has no folder, so no Entry gets a thread.
     public static func conversation(in data: Data, kind: AgentKind) -> Conversation {
+        var decoder = TranscriptDecoder(kind: kind)
         switch TranscriptFormat.of(kind) {
-        case .jsonLines(let decode):
-            var lines = LineDecoder(decode: decode)
-            for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) { lines.append(line) }
-            return number(lines.items)
+        case .jsonLines:
+            decoder.append(data, endOfInput: true)
         case .document(let decode):
-            guard let root = try? JSONSerialization.jsonObject(with: data) else { return Conversation(entries: [], markers: []) }
-            return number(decode(root))
+            if let root = try? JSONSerialization.jsonObject(with: data) { decoder.add(decode(root)) }
         }
-    }
-
-    private struct LineDecoder {
-        let decode: ([String: Any], inout [String: String]) -> [TranscriptItem]
-        var toolNames: [String: String] = [:]
-        var items: [TranscriptItem] = []
-
-        mutating func append(_ line: Data) {
-            guard !line.isEmpty, let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
-            items += decode(record, &toolNames)
-        }
-    }
-
-    /// One pass gives each Entry its index and turn and each Marker the index of the Entry after it. A Marker that repeats
-    /// the one before it, with no Entry between, is dropped, so that a Marker's `before` and kind name it.
-    private static func number(_ items: [TranscriptItem]) -> Conversation {
-        var entries: [Entry] = []
-        var markers: [Marker] = []
-        var turn = 0
-        for item in items {
-            switch item {
-            case .turnStart:
-                turn += 1
-            case .marker(let kind):
-                let marker = Marker(before: entries.count, kind: kind)
-                if !markers.reversed().prefix(while: { $0.before == marker.before }).contains(marker) { markers.append(marker) }
-            case .entry(let part):
-                entries.append(Entry(index: entries.count, at: part.at, role: part.role, tool: part.tool, text: part.text, call: part.call,
-                                     meta: part.meta, turn: turn))
-            }
-        }
-        return Conversation(entries: entries, markers: markers)
+        return Conversation(entries: decoder.entries, markers: decoder.markers)
     }
 }

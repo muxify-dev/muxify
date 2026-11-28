@@ -248,6 +248,26 @@ final class TranscriptTests: XCTestCase {
         }
     }
 
+    /// One decoder serves the whole-file reader and the tail, so Entries and Markers must not depend on where the bytes are cut.
+    func testTheDecoderGivesTheSameEntriesAndMarkersWhereverTheBytesAreCut() throws {
+        for (name, kind) in [("claude-2.1.332.jsonl", AgentKind.claude), ("codex-0.170.0.jsonl", .codex), ("pi-v3.jsonl", .pi)] {
+            let data = try Data(contentsOf: fixture(name))
+            let whole = TranscriptReader.conversation(in: data, kind: kind)
+            XCTAssertFalse(whole.entries.isEmpty, name)
+            for step in [1, 7, 4096] {
+                var decoder = TranscriptDecoder(kind: kind)
+                var offset = 0
+                while offset < data.count {
+                    decoder.append(data[offset..<min(offset + step, data.count)])
+                    offset += step
+                }
+                decoder.append(Data(), endOfInput: true)
+                XCTAssertEqual(decoder.entries, whole.entries, "\(name) in pieces of \(step) bytes")
+                XCTAssertEqual(decoder.markers, whole.markers, "\(name) in pieces of \(step) bytes")
+            }
+        }
+    }
+
     func testAnUnknownRecordAndACutLastLineGiveNoEntryAndNoMarker() throws {
         let known = #"{"type":"user","message":{"role":"user","content":"hi"}}"#
         let unknown = [#"{"type":"future-record","subtype":"compact_boundary"}"#, #"{"type":"system","subtype":"something_new"}"#,

@@ -1,0 +1,60 @@
+import Foundation
+
+/// Turns a Transcript into Entries and Markers as its bytes arrive, in pieces of any size. It keeps all that crosses a
+/// line: the tool names that later results need, the turn, the next index, the last Marker and the partial last line.
+/// `TranscriptReader` feeds it a whole file and `ConversationTail` feeds it the appends, so one pass numbers both.
+struct TranscriptDecoder {
+    private let decode: (([String: Any], inout [String: String]) -> [TranscriptItem])?
+    private var toolNames: [String: String] = [:]
+    private var pending = Data()
+    private var turn = 0
+    private(set) var entries: [Entry] = []
+    private(set) var markers: [Marker] = []
+
+    /// A decoder of the Transcript of `kind`. For OpenCode, whose export is one document, only `add` gives Entries.
+    init(kind: AgentKind) {
+        if case .jsonLines(let decode) = TranscriptFormat.of(kind) { self.decode = decode } else { decode = nil }
+    }
+
+    /// Reads `data`, which continues the bytes before it. A line counts when its newline arrives. At `endOfInput` a last
+    /// line without a newline counts too when it is complete JSON; one that is not stays, in case more comes.
+    mutating func append(_ data: Data, endOfInput: Bool = false) {
+        pending.append(data)
+        var start = pending.startIndex
+        while let newline = pending[start...].firstIndex(of: 0x0A) {
+            _ = decodeLine(pending[start..<newline])
+            start = newline + 1
+        }
+        pending.removeSubrange(..<start)
+        if endOfInput, !pending.isEmpty, decodeLine(pending) { pending = Data() }
+    }
+
+    /// Numbers what a decoder read: each Entry gets its index and turn, and each Marker the index of the Entry after it. A
+    /// Marker that repeats the one before it, with no Entry between, is dropped, so that a Marker's `before` and kind name it.
+    mutating func add(_ items: [TranscriptItem]) {
+        for item in items {
+            switch item {
+            case .turnStart:
+                turn += 1
+            case .marker(let kind):
+                let marker = Marker(before: entries.count, kind: kind)
+                if !markers.reversed().prefix(while: { $0.before == marker.before }).contains(marker) { markers.append(marker) }
+            case .entry(let part):
+                entries.append(Entry(index: entries.count, at: part.at, role: part.role, tool: part.tool, text: part.text, call: part.call,
+                                     meta: part.meta, turn: turn))
+            }
+        }
+    }
+
+    /// Gives the Entry at `index` the sub-agent thread that was found for it after it was decoded.
+    mutating func attach(_ thread: ThreadRef, toEntryAt index: Int) {
+        entries[index] = entries[index].starting(thread)
+    }
+
+    /// Whether `line` was a JSON object, which a decoder then read.
+    private mutating func decodeLine(_ line: Data) -> Bool {
+        guard let decode, !line.isEmpty, let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return false }
+        add(decode(record, &toolNames))
+        return true
+    }
+}
