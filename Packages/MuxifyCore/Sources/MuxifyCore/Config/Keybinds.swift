@@ -70,6 +70,7 @@ public enum ConfigAction: String, KeybindAction {
     case toggleTerminal = "toggle_terminal"
     case toggleBrowser = "toggle_browser"
     case toggleGitView = "toggle_git_view"
+    case toggleChatView = "toggle_chat_view"
     case toggleMaximize = "toggle_maximize"
     case toggleMaximizeTerminal = "toggle_maximize_terminal"
     case toggleMaximizeBrowser = "toggle_maximize_browser"
@@ -170,6 +171,7 @@ public enum ConfigAction: String, KeybindAction {
         .toggleTerminal: ["cmd+j"],
         .toggleBrowser: ["cmd+b"],
         .toggleGitView: ["cmd+g"],
+        .toggleChatView: ["alt+cmd+c"],
         .toggleMaximize: ["shift+cmd+enter"],
         .toggleMaximizeTerminal: ["alt+cmd+j"],
         .toggleMaximizeBrowser: ["alt+cmd+b"],

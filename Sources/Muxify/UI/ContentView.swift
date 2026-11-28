@@ -182,6 +182,7 @@ private struct HeaderBar: View {
                 UpdateButton(model: updates)
                     .layoutPriority(2)
             }
+            HeaderChatButton(store: store, help: { help($0, .toggleChatView) })
             if let window = store.selectedWindow, !store.showsPage {
                 HeaderGitButton(store: store, window: window,
                                 help: help(store.currentGitView?.isOpen == true ? "Hide Git View" : "Show Git View", .toggleGitView))
@@ -403,6 +404,7 @@ private struct TerminalArea: View {
                 .accessibilityIdentifier("empty-no-topic")
             }
             if store.paneFinder.isShown, store.surface != nil, !store.showsPage { findBar }
+            if store.chatPane != nil, let chatView = store.currentChatView { ChatViewPanel(chatView: chatView) }
             if let gitView = store.currentGitView {
                 GitViewOverlay(gitView: gitView, config: store.config.gitView, placement: .terminal)
             }

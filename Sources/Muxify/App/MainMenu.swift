@@ -166,6 +166,8 @@ import MuxifyCore
                  enabled: store?.canToggleBench == true) { store?.toggleBench() },
             item(store?.currentGitView?.isOpen == true ? "Hide Git View" : "Show Git View", keybinds.firstTrigger(for: .toggleGitView),
                  enabled: store.map { $0.selectedWindow != nil && $0.gitViewRefusal == nil } ?? false) { store?.toggleGitView() },
+            item(store?.chatPane != nil ? "Show Terminal View" : "Show Chat View", keybinds.firstTrigger(for: .toggleChatView),
+                 enabled: store?.chatOfferedPane != nil) { store?.toggleChatView() },
             .separator(),
         ] + config.commandPalettes.map { palette in
             // The Command Palettes; their keybindings act in the key monitor.

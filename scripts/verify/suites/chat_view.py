@@ -1,0 +1,176 @@
+"""The Chat View: an Agent Pane opens in a read-only list of its conversation in the Terminal's place, a Header icon, a
+keybind and the View menu switch the Pane to the Terminal View and back, the app keeps the switch for each Pane, and a
+Pane that runs a shell has only its Terminal View (ADR 0108).
+
+The fixture is one tmux Window with two Panes: `sleep 600`, which carries the options of a Claude Code Agent and a copy of
+the Claude Code fixture as its Transcript, and a shell. A second Session holds a Pane with an 11 MB Transcript, for the
+perf checks. No Agent CLI runs: the Agent's options and its Transcript are files and tmux options of the sandbox.
+
+Run from the repo root after `make build`:
+    python3 -m unittest -v scripts.verify.suites.chat_view
+"""
+
+import json
+import pathlib
+import subprocess
+import sys
+import time
+import unittest
+import uuid
+
+from scripts.verify.sandbox import Sandbox, wait
+
+REPO = pathlib.Path(__file__).resolve().parents[3]
+FIXTURES = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures'
+FIXTURE = FIXTURES/'claude-2.1.332.jsonl'
+# The Claude Code session that the fixture records: its Transcript is named for it.
+CONVERSATION = '6556aa6c-7edd-4a18-9ec2-72926dd97a52'
+# The text of the fixture's first user Entry, which its scrubber wrote.
+FIRST_USER_TEXT = 'scrubbed 25'
+ICON = 'toggle-chat-view'
+
+
+class ChatView(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
+        cls.addClassCleanup(s.teardown)
+        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\n')
+        cls.logs = s.root/'logs'
+        cls.transcript = cls.transcript_copy(FIXTURE, 'small')
+        cls.agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat', '-x', '160', '-y', '40', 'sleep 600')
+        cls.window = s.tmux('display-message', '-p', '-t', cls.agent, '#{window_id}')
+        cls.shell = s.tmux('split-window', '-d', '-P', '-F', '#{pane_id}', '-t', cls.agent, '/bin/sh')
+        cls.mark_agent(cls.agent, cls.transcript)
+
+        # An 11 MB Transcript, which the 3 and 4 perf checks open, in a Session of its own.
+        big = s.root/'big-claude.jsonl'
+        subprocess.run([sys.executable, '-I', str(REPO/'scripts/make-big-transcript.py'), str(FIXTURE), str(big), '11'],
+                       check=True, capture_output=True)
+        cls.big_transcript = cls.transcript_copy(big, 'big')
+        cls.big_agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat-big', '-x', '160', '-y', '40', 'sleep 600')
+        cls.big_window = s.tmux('display-message', '-p', '-t', cls.big_agent, '#{window_id}')
+        cls.mark_agent(cls.big_agent, cls.big_transcript)
+
+        s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
+        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+
+    @classmethod
+    def transcript_copy(cls, source, name):
+        """The Transcript as Claude Code names it, `<conversation>.jsonl`, in a folder of the sandbox."""
+        folder = cls.s.root/'transcripts'/name
+        folder.mkdir(parents=True)
+        target = folder/(CONVERSATION + '.jsonl')
+        target.write_bytes(source.read_bytes())
+        return target
+
+    @classmethod
+    def mark_agent(cls, pane, transcript):
+        for option, value in [('@muxify_agent', 'claude'), ('@muxify_agent_status', 'working'),
+                              ('@muxify_agent_conversation', CONVERSATION), ('@muxify_agent_transcript', str(transcript))]:
+            cls.s.tmux('set-option', '-p', '-t', pane, option, value)
+
+    def setUp(self):
+        # Each check starts with the Agent Pane active, in the view that the app opens it in.
+        self.s.tmux('select-pane', '-t', self.agent)
+        self.s.show(self.window)
+        self.show_chat_view(self.agent)
+
+    def show_chat_view(self, pane):
+        """Leaves the Pane in its Chat View, whatever the app kept for it."""
+        self.s.tmux('select-pane', '-t', pane)
+        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon for %s' % pane)
+        if self.s.row(ICON, rs).get('accessibilityValue') != 'on':
+            self.s.act('press', ICON)
+        self.s.wait_rows(lambda rs: self.s.has('chat-view', rs), 'the Chat View did not show for %s' % pane)
+
+    def rows_with_text(self, text, rs=None):
+        return [r for r in (rs if rs is not None else self.s.rows())
+                if r.get('accessibilityIdentifier', '').startswith('chat-row-') and text in r.get('accessibilityLabel', '')]
+
+    def test_agent_pane_opens_in_the_chat_view(self):
+        rs = self.s.wait_rows(lambda rs: self.rows_with_text(FIRST_USER_TEXT, rs), 'no row shows the first user Entry')
+        self.assertTrue(self.s.has('chat-view', rs), 'the dump has no Chat View')
+        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'on', 'the Header icon does not say the Chat View shows')
+        wait(lambda: 'ChatListContainer' in self.s.driver('responder')['responders'],
+             lambda: 'the Chat View does not have Focus: %s' % self.s.driver('responder')['responders'])
+
+    def test_header_icon_switches_to_the_terminal_view_and_the_pane_keeps_it(self):
+        self.s.act('press', ICON)
+        rs = self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
+        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'off')
+        wait(lambda: 'TerminalSurfaceView' in self.s.driver('responder')['responders'],
+             lambda: 'the Terminal does not have Focus: %s' % self.s.driver('responder')['responders'])
+        # The shell Pane, then the Agent Pane again: the Pane is still in the Terminal View.
+        self.s.tmux('select-pane', '-t', self.shell)
+        self.s.wait_rows(lambda rs: not self.s.has(ICON, rs), 'the Header icon stays for the shell Pane')
+        self.s.tmux('select-pane', '-t', self.agent)
+        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header icon is missing for the Agent Pane')
+        # The app reads tmux once a second: give it time to put the Chat View back, which it must not.
+        time.sleep(2)
+        rs = self.s.rows()
+        self.assertFalse(self.s.has('chat-view', rs), 'the Agent Pane went back to the Chat View after another Pane was active')
+        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'off')
+        self.assertTrue(self.s.has('terminal-panel', rs), 'the Terminal is not in the dump')
+
+    def test_keybind_and_view_menu_switch_the_pane_and_say_what_they_switch_to(self):
+        self.assertEqual(self.menu_title(), 'Show Terminal View')
+        self.assertTrue(self.s.keybind('toggle_chat_view'), 'the keybind did not act')
+        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the keybind did not switch to the Terminal View')
+        wait(lambda: self.menu_title() == 'Show Chat View', lambda: 'the View menu says %r' % self.menu_title())
+        self.s.press_menu_item('Show Chat View')
+        self.s.wait_rows(lambda rs: self.s.has('chat-view', rs), 'the View menu did not switch back to the Chat View')
+
+    def menu_title(self):
+        view = next(m for m in self.s.act('menus')['menus'] if m.get('title') == 'View')
+        return next((i['title'] for i in view['items'] if i.get('title') in ('Show Chat View', 'Show Terminal View')), None)
+
+    def test_new_entry_shows_without_a_switch(self):
+        text = 'appended by the check %s' % uuid.uuid4().hex[:8]
+        # A user record in the shape of the fixture's own.
+        records = [json.loads(line) for line in self.transcript.read_text().splitlines() if line.strip()]
+        record = next(r for r in records if r.get('type') == 'user' and not r.get('isSidechain') and 'message' in r)
+        record.update(uuid=str(uuid.uuid4()), timestamp=time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()),
+                      message=dict(role='user', content=text))
+        with self.transcript.open('a') as file:
+            file.write(json.dumps(record) + '\n')
+        started = time.monotonic()
+        self.s.wait_rows(lambda rs: self.rows_with_text(text, rs), 'the appended Entry did not show within 5 s', seconds=5)
+        self.assertLess(time.monotonic() - started, 5)
+
+    def test_shell_pane_has_no_chat_view(self):
+        self.s.tmux('select-pane', '-t', self.shell)
+        self.s.wait_rows(lambda rs: not self.s.has(ICON, rs), 'the Header icon shows for the shell Pane')
+        self.assertFalse(self.s.has('chat-view'), 'the shell Pane shows a Chat View')
+
+    def last_row(self, rs):
+        indexes = [int(r['accessibilityIdentifier'].rsplit('-', 1)[1]) for r in rs
+                   if r.get('accessibilityIdentifier', '').startswith('chat-row-')]
+        return 'chat-row-%d' % max(indexes) if indexes else None
+
+    def test_an_11_mb_transcript_draws_its_last_row_within_500_ms_of_the_switch_and_freezes_nothing(self):
+        # Metric: the time from the switch to the drawn last row. Probe: press the Header icon and poll the dump for the
+        # last row, the first frame of which the press's watch also reads. The driver answers within about 30 ms.
+        opened = time.monotonic()
+        self.s.show(self.big_window)
+        rs = self.s.wait_rows(lambda rs: self.s.has('chat-view', rs) and self.last_row(rs), 'the big Transcript did not open', seconds=30)
+        last = self.last_row(rs)
+        # Not asserted: the first open of the Pane reads the file, which a switch later finds already read.
+        print('chat_view: the first open of the 11 MB Transcript drew %s %.0f ms after the Window was asked for'
+              % (last, (time.monotonic() - opened) * 1000), file=sys.stderr)
+        self.s.act('press', ICON)
+        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
+        log = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))
+        started = time.monotonic()
+        pressed = self.s.act('press', ICON, watch=[last], watch_seconds=.05)
+        wait(lambda: self.s.has(last), 'the last row %s did not draw' % last, seconds=10, step=.005)
+        elapsed = time.monotonic() - started
+        print('chat_view: the 11 MB Transcript drew %s %.0f ms after the switch' % (last, elapsed * 1000), file=sys.stderr)
+        self.assertLess(elapsed, .5, 'the last row drew %.0f ms after the switch' % (elapsed * 1000))
+        self.assertTrue(pressed['frames'].get(last) or self.s.has(last), 'the last row has no frame')
+        after = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))[len(log):]
+        self.assertNotIn('freeze:', after, 'the main thread froze while the Chat View opened:\n' + after)
+
+
+if __name__ == '__main__':
+    unittest.main()
