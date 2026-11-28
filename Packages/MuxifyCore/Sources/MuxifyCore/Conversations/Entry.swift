@@ -19,13 +19,80 @@ public struct Entry: Hashable, Sendable {
     public let tool: String?
     /// For a tool call, the tool input as compact JSON.
     public let text: String
+    /// The vendor's id of a tool call. A tool result has the id of the call it answers. Nil when the vendor gives none.
+    public let call: String?
+    /// On a tool call that starts a sub-agent: that sub-agent's conversation.
+    public let thread: ThreadRef?
+    /// A user Entry that the vendor writes for the app and not for the person, which an app draws as a Marker.
+    public let meta: Meta?
+    /// The number of user turns that began up to and including this Entry. Zero before the first one.
+    public let turn: Int
 
-    public init(index: Int, at: Date?, role: Role, tool: String? = nil, text: String) {
+    public enum Meta: String, Hashable, Sendable {
+        case compactSummary = "compact_summary"
+        case interrupt
+    }
+
+    public init(index: Int, at: Date?, role: Role, tool: String? = nil, text: String, call: String? = nil, thread: ThreadRef? = nil,
+                meta: Meta? = nil, turn: Int = 0) {
         self.index = index
         self.at = at
         self.role = role
         self.tool = tool
         self.text = text
+        self.call = call
+        self.thread = thread
+        self.meta = meta
+        self.turn = turn
+    }
+}
+
+extension Entry {
+    /// This Entry as the call that starts `thread`.
+    func starting(_ thread: ThreadRef) -> Entry {
+        Entry(index: index, at: at, role: role, tool: tool, text: text, call: call, thread: thread, meta: meta, turn: turn)
+    }
+}
+
+/// The conversation of a sub-agent that an Entry started.
+public struct ThreadRef: Hashable, Sendable {
+    /// The id the CLI gives the sub-agent's conversation.
+    public let id: String
+    public let kind: AgentKind
+    public let title: String
+
+    public init(id: String, kind: AgentKind, title: String) {
+        self.id = id
+        self.kind = kind
+        self.title = title
+    }
+}
+
+/// Something that happened between two Entries and has no Entry of its own.
+public struct Marker: Hashable, Sendable {
+    public enum Kind: String, Hashable, Sendable {
+        case compacted, resumed, aborted
+        case apiError = "api_error"
+    }
+
+    /// The index of the Entry after the Marker. The Entry count when the Marker is last.
+    public let before: Int
+    public let kind: Kind
+
+    public init(before: Int, kind: Kind) {
+        self.before = before
+        self.kind = kind
+    }
+}
+
+/// What a Transcript holds: its Entries in order, and the Markers between them.
+public struct Conversation: Hashable, Sendable {
+    public let entries: [Entry]
+    public let markers: [Marker]
+
+    public init(entries: [Entry], markers: [Marker]) {
+        self.entries = entries
+        self.markers = markers
     }
 }
 

@@ -36,7 +36,7 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testClaudeGivesEachTextToolCallAndToolResultAndSkipsThinkingMetaAndOtherRecords() throws {
-        let entries = try TranscriptReader.entries(inFile: fixture("claude-2.1.296.jsonl"), kind: .claude)
+        let entries = try TranscriptReader.conversation(inFile: fixture("claude-2.1.296.jsonl"), kind: .claude).entries
         XCTAssertEqual(entries.map(Row.init), [
             Row(0, .user, "scrubbed 21"),
             Row(1, .toolCall, "Bash", #"{"command":"scrubbed 48","description":"scrubbed 49"}"#),
@@ -47,7 +47,7 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testCodexReadsMessagesFromEventsAndToolsFromResponseItemsOnce() throws {
-        let entries = try TranscriptReader.entries(inFile: fixture("codex-0.162.1.jsonl"), kind: .codex)
+        let entries = try TranscriptReader.conversation(inFile: fixture("codex-0.162.1.jsonl"), kind: .codex).entries
         XCTAssertEqual(entries.map(Row.init), [
             Row(0, .user, "scrubbed 157"),
             Row(1, .assistant, "scrubbed 160"),
@@ -63,12 +63,12 @@ final class TranscriptTests: XCTestCase {
         {"type":"event_msg","timestamp":"2026-01-01T10:00:00Z","payload":{"type":"user_message","message":"older user"}}
         {"type":"event_msg","payload":{"type":"agent_message","message":"older agent"}}
         """
-        XCTAssertEqual(TranscriptReader.entries(in: Data(lines.utf8), kind: .codex).map(Row.init),
+        XCTAssertEqual(TranscriptReader.conversation(in: Data(lines.utf8), kind: .codex).entries.map(Row.init),
                        [Row(0, .user, "older user"), Row(1, .assistant, "older agent")])
     }
 
     func testPiGivesTheToolCallAndItsResultAndSkipsThinking() throws {
-        let entries = try TranscriptReader.entries(inFile: fixture("pi-v3.jsonl"), kind: .pi)
+        let entries = try TranscriptReader.conversation(inFile: fixture("pi-v3.jsonl"), kind: .pi).entries
         XCTAssertEqual(entries.map(Row.init), [
             Row(0, .user, "scrubbed 5"),
             Row(1, .toolCall, "read", #"{"path":"scrubbed 8"}"#),
@@ -78,7 +78,7 @@ final class TranscriptTests: XCTestCase {
     }
 
     func testOpenCodeExportGivesTwoEntriesForAToolPartAndSkipsSteps() throws {
-        let entries = try TranscriptReader.entries(in: Data(contentsOf: fixture("opencode-1.19.0-export.json")), kind: .opencode)
+        let entries = try TranscriptReader.conversation(in: Data(contentsOf: fixture("opencode-1.19.0-export.json")), kind: .opencode).entries
         XCTAssertEqual(entries.map(Row.init), [
             Row(0, .user, "scrubbed 18"),
             Row(1, .assistant, "scrubbed 32"),
@@ -94,10 +94,169 @@ final class TranscriptTests: XCTestCase {
         let first = #"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"first"}]}}"#
         let last = #"{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"last"}]}}"#
         try Data((first + "\n" + last.dropLast(10)).utf8).write(to: file)
-        XCTAssertEqual(try TranscriptReader.entries(inFile: file, kind: .pi).map(Row.init), [Row(0, .user, "first")])
+        XCTAssertEqual(try TranscriptReader.conversation(inFile: file, kind: .pi).entries.map(Row.init), [Row(0, .user, "first")])
         try Data((first + "\n" + last).utf8).write(to: file)
-        XCTAssertEqual(try TranscriptReader.entries(inFile: file, kind: .pi).map(Row.init),
+        XCTAssertEqual(try TranscriptReader.conversation(inFile: file, kind: .pi).entries.map(Row.init),
                        [Row(0, .user, "first"), Row(1, .assistant, "last")])
+    }
+
+    // MARK: Entry fields, Markers and sub-agent threads
+
+    private func jsonLines(_ records: [String]) -> Data { Data(records.joined(separator: "\n").utf8) }
+
+    func testClaudeFixtureLinksCallsStartsTheSubagentThreadAndMarksCompactInterruptAndErrors() throws {
+        let read = try TranscriptReader.conversation(inFile: fixture("claude-2.1.332.jsonl"), kind: .claude)
+        let entries = read.entries
+        for result in entries where result.role == .toolResult {
+            XCTAssertTrue(entries.contains { $0.role == .toolCall && $0.call == result.call && $0.index < result.index }, "\(result)")
+        }
+        XCTAssertEqual(entries.compactMap(\.thread).map(\.id), ["aa8f5f551c7c33783"])
+        let agentCall = try XCTUnwrap(entries.first { $0.thread != nil })
+        XCTAssertEqual(agentCall.tool, "Agent")
+        XCTAssertEqual(agentCall.thread, ThreadRef(id: "aa8f5f551c7c33783", kind: .claude, title: "scrubbed 767"))
+        XCTAssertEqual(entries.filter { $0.meta != nil }.map { [$0.index: $0.meta!] }, [[6: .compactSummary], [7: .interrupt]])
+        XCTAssertEqual(read.markers, [Marker(before: 6, kind: .compacted), Marker(before: 7, kind: .aborted),
+                                      Marker(before: 8, kind: .apiError), Marker(before: 9, kind: .apiError)])
+        XCTAssertEqual(Set(entries.map(\.turn)), [1], "the one prompt of the fixture opens turn 1")
+    }
+
+    func testCodexFixtureLinksCallsAndSpawnAgentStartsItsChildFromTheRolloutFolders() throws {
+        let sessions = try temporaryFolder()
+        let parent = sessions.appendingPathComponent("2026/11/25/rollout-2026-11-25T10-51-26-01a21254-f04b-76e3-9ccf-4dce1499c4e0.jsonl")
+        let child = sessions.appendingPathComponent("2026/11/26/rollout-2026-11-26T09-00-00-01a21270-538d-7292-8024-3510ad730e3d.jsonl")
+        let stranger = sessions.appendingPathComponent("2026/11/25/rollout-2026-11-25T12-00-00-other.jsonl")
+        for (file, name) in [(parent, "codex-0.170.0.jsonl"), (child, "codex-0.170.0.child.jsonl")] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.copyItem(at: fixture(name), to: file)
+        }
+        // A rollout with the same agent path under another parent is not this parent's child.
+        let line = #"{"type":"session_meta","payload":{"id":"other-child","parent_thread_id":"another-parent","agent_path":"/root/facts"}}"#
+        try Data(line.utf8).write(to: stranger)
+
+        let read = try TranscriptReader.conversation(inFile: parent, kind: .codex)
+        for result in read.entries where result.role == .toolResult && result.tool != nil {
+            XCTAssertTrue(read.entries.contains { $0.role == .toolCall && $0.call == result.call && $0.index < result.index }, "\(result)")
+        }
+        XCTAssertEqual(read.entries.filter { $0.thread != nil }.map(\.index), [4])
+        XCTAssertEqual(read.entries[4].tool, "spawn_agent")
+        XCTAssertEqual(read.entries[4].thread, ThreadRef(id: "01a21270-538d-7292-8024-3510ad730e3d", kind: .codex, title: "facts"))
+        XCTAssertEqual(read.markers.map(\.kind), [.aborted, .compacted, .aborted])
+        XCTAssertEqual(try TranscriptReader.conversation(inFile: child, kind: .codex).entries.map(\.role), [.assistant])
+        XCTAssertTrue(TranscriptReader.conversation(in: try Data(contentsOf: parent), kind: .codex).entries.allSatisfy { $0.thread == nil },
+                      "Data has no folder to look in")
+    }
+
+    func testAClaudeSubagentIsFoundWhileItRunsFromItsMetaFileAlone() throws {
+        let folder = try temporaryFolder()
+        let file = folder.appendingPathComponent("s1.jsonl")
+        try jsonLines([
+            #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Agent","input":{}},{"type":"tool_use","id":"t2","name":"Bash","input":{}}]}}"#,
+        ]).write(to: file)
+        let subagents = folder.appendingPathComponent("s1/subagents")
+        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        try Data(#"{"toolUseId":"t1","description":"Check the logs"}"#.utf8).write(to: subagents.appendingPathComponent("agent-abc.meta.json"))
+        try Data("{}".utf8).write(to: subagents.appendingPathComponent("agent-broken.meta.json"))
+        let entries = try TranscriptReader.conversation(inFile: file, kind: .claude).entries
+        XCTAssertEqual(entries.map(\.thread), [ThreadRef(id: "abc", kind: .claude, title: "Check the logs"), nil])
+    }
+
+    func testClaudeTurnsGrowAtUserPromptsOnly() {
+        let read = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"assistant","message":{"role":"assistant","content":"before any prompt"}}"#,
+            #"{"type":"user","message":{"role":"user","content":"first"}}"#,
+            #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#,
+            #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"ok"}]}}"#,
+            #"{"type":"user","isMeta":true,"message":{"role":"user","content":"meta"}}"#,
+            #"{"type":"user","isCompactSummary":true,"message":{"role":"user","content":"summary"}}"#,
+            #"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
+            #"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"second"}]}}"#,
+            #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}"#,
+        ]), kind: .claude)
+        XCTAssertEqual(read.entries.map(\.role), [.assistant, .user, .toolCall, .toolResult, .user, .user, .user, .assistant])
+        XCTAssertEqual(read.entries.map(\.turn), [0, 1, 1, 1, 1, 1, 2, 2])
+        XCTAssertEqual(read.entries.map(\.meta), [nil, nil, nil, nil, .compactSummary, .interrupt, nil, nil])
+        XCTAssertEqual(read.entries[3].call, "t")
+        XCTAssertEqual(read.markers, [Marker(before: 5, kind: .aborted)])
+    }
+
+    func testAMarkerThatRepeatsTheOneBeforeItWithNoEntryBetweenIsKeptOnce() {
+        let read = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"user","message":{"role":"user","content":"go"}}"#,
+            #"{"type":"system","subtype":"api_error","retryAttempt":1}"#,
+            #"{"type":"system","subtype":"api_error","retryAttempt":2}"#,
+            #"{"type":"system","subtype":"compact_boundary"}"#,
+            #"{"type":"system","subtype":"api_error","retryAttempt":3}"#,
+            #"{"type":"assistant","isApiErrorMessage":true,"message":{"role":"assistant","content":[{"type":"text","text":"API Error"}]}}"#,
+            #"{"type":"system","subtype":"turn_duration"}"#,
+        ]), kind: .claude)
+        XCTAssertEqual(read.entries.count, 2)
+        XCTAssertEqual(read.markers, [Marker(before: 1, kind: .apiError), Marker(before: 1, kind: .compacted)])
+    }
+
+    func testCodexTurnsStartAtTaskStartedAndTheEventsGiveMarkers() {
+        let read = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"event_msg","payload":{"type":"task_started"}}"#,
+            #"{"type":"event_msg","payload":{"type":"user_message","message":"one"}}"#,
+            #"{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}"#,
+            #"{"type":"event_msg","payload":{"type":"task_started"}}"#,
+            #"{"type":"compacted","payload":{"message":""}}"#,
+            #"{"type":"event_msg","payload":{"type":"user_message","message":"two"}}"#,
+            #"{"type":"event_msg","payload":{"type":"error","message":"stream"}}"#,
+            #"{"type":"event_msg","payload":{"type":"agent_message","message":"three"}}"#,
+            #"{"type":"event_msg","payload":{"type":"task_complete"}}"#,
+        ]), kind: .codex)
+        XCTAssertEqual(read.entries.map(\.turn), [1, 2, 2])
+        XCTAssertTrue(read.entries.allSatisfy { $0.meta == nil })
+        XCTAssertEqual(read.markers, [Marker(before: 1, kind: .aborted), Marker(before: 1, kind: .compacted),
+                                      Marker(before: 2, kind: .apiError)])
+    }
+
+    func testPiAndOpenCodeUserEntriesEachStartATurnAndKeepTheirCallIds() throws {
+        let pi = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"a"}]}}"#,
+            #"{"type":"message","message":{"role":"assistant","content":[{"type":"toolCall","id":"c1","name":"read","arguments":{}}]}}"#,
+            #"{"type":"message","message":{"role":"toolResult","toolCallId":"c1","toolName":"read","content":"x"}}"#,
+            #"{"type":"message","message":{"role":"user","content":"b"}}"#,
+        ]), kind: .pi)
+        XCTAssertEqual(pi.entries.map(\.turn), [1, 1, 1, 2])
+        XCTAssertEqual(pi.entries.map(\.call), [nil, "c1", "c1", nil])
+
+        let opencode = TranscriptReader.conversation(in: try Data(contentsOf: fixture("opencode-1.19.0-export.json")), kind: .opencode)
+        XCTAssertEqual(opencode.entries.map(\.turn), [1, 1, 1, 1, 1])
+        XCTAssertEqual(opencode.entries[2].call, opencode.entries[3].call)
+        XCTAssertNotNil(opencode.entries[2].call)
+    }
+
+    /// `Fixtures/master-entry-indexes.jsonl` holds the `(index, role, tool, text)` of each Entry of each fixture, as the
+    /// `master` build before this change decoded it: `muxify agent conversation --role all --full --json`.
+    func testNoEntryOfAnyFixtureChangedItsIndexRoleToolOrText() throws {
+        struct Line: Decodable { let fixture: String, index: Int, role: String, tool: String?, text: String }
+        let lines = try String(contentsOf: fixture("master-entry-indexes.jsonl"), encoding: .utf8).split(separator: "\n")
+            .map { try JSONDecoder().decode(Line.self, from: Data($0.utf8)) }
+        let names = Set(lines.map(\.fixture))
+        XCTAssertGreaterThanOrEqual(names.count, 6)
+        for name in names.sorted() {
+            let kind = try XCTUnwrap(AgentKind(rawValue: String(name.prefix { $0 != "-" })), name)
+            let entries = try kind == .opencode
+                ? TranscriptReader.conversation(in: Data(contentsOf: fixture(name)), kind: kind).entries
+                : TranscriptReader.conversation(inFile: fixture(name), kind: kind).entries
+            XCTAssertEqual(entries.map { "\($0.index) \($0.role.rawValue) \($0.tool ?? "-") \($0.text)" },
+                           lines.filter { $0.fixture == name }.map { "\($0.index) \($0.role) \($0.tool ?? "-") \($0.text)" }, name)
+        }
+    }
+
+    func testAnUnknownRecordAndACutLastLineGiveNoEntryAndNoMarker() throws {
+        let known = #"{"type":"user","message":{"role":"user","content":"hi"}}"#
+        let unknown = [#"{"type":"future-record","subtype":"compact_boundary"}"#, #"{"type":"system","subtype":"something_new"}"#,
+                       #"{"payload":{"type":"turn_aborted"}}"#]
+        let cut = #"{"type":"system","subtype":"compact_boundary""#
+        let file = try temporaryFolder().appendingPathComponent("t.jsonl")
+        try Data(([known] + unknown + [cut]).joined(separator: "\n").utf8).write(to: file)
+        let read = try TranscriptReader.conversation(inFile: file, kind: .claude)
+        XCTAssertEqual(read.entries.map(Row.init), [Row(0, .user, "hi")])
+        XCTAssertEqual(read.markers, [])
+        XCTAssertEqual(TranscriptReader.conversation(in: Data(unknown.joined(separator: "\n").utf8), kind: .codex).markers, [],
+                       "a payload without a type is not a Codex event")
     }
 
     func testRootsHonorTheVendorFoldersFromTheEnvironmentAndFindEachTranscript() throws {

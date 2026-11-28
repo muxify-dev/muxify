@@ -12,6 +12,7 @@ Muxify knows each Agent that runs in a Pane: Claude Code, Codex, Pi or OpenCode.
 
 - `muxify agent list` prints each Agent: its Pane, kind, Status, Unread, Topic and Session. `--topic`, `--status` and `--unread` filter the list.
 - `muxify agent conversation <pane>` prints the last 20 user and assistant Entries of that Agent's conversation, each with an index that does not change. Read only new Entries with `--after <index>`, the tool calls with `--tools`, or matches with `--grep <regex>`.
+- With `--json`, each Entry also has `turn`, the number of user turns that began up to it. A tool call and its tool result share `call`, the vendor's call id. A tool call that starts a sub-agent has `thread`, `{id, kind, title}`: the id of the sub-agent's conversation, so `--conversation <id> --kind <kind>` can read it. `meta` is `compact_summary` or `interrupt` on a user Entry that the CLI wrote and the person did not. `call`, `thread` and `meta` are absent when they have no value.
 - To wait for a helper, run `muxify agent list --json` until its Status is `done`, `blocked` or `failed`, then read its conversation.
 
 A helper that is `blocked` waits for an answer. Tell the user which Pane needs them.

@@ -1742,7 +1742,8 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(lines.first, ["kind": "claude", "conversation": "conv-1", "transcript": transcript.file.path] as NSDictionary)
         XCTAssertEqual(lines.dropFirst().map { $0["index"] as? Int }, [0, 3, 4, 7], "user and assistant Entries keep their index")
         XCTAssertEqual(lines[1], ["index": 0, "at": "2026-10-18T09:00:00Z", "role": "user", "tool": NSNull(), "text": "ask 0",
-                                  "chars": 5, "truncated": false] as NSDictionary)
+                                  "chars": 5, "truncated": false, "turn": 1] as NSDictionary)
+        XCTAssertEqual(lines.dropFirst().map { $0["turn"] as? Int }, [1, 1, 2, 2])
         XCTAssertEqual(lines[2]["truncated"] as? Bool, true)
         XCTAssertEqual(read.stderr, "muxify: showed 4 of 4 user and assistant Entries (index 0..7); 4 tool Entries hidden; "
                        + "2 Entries cut at 10 characters. Use --tools, --range or --full to read more.\n")
@@ -1759,6 +1760,14 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
 
 
         """)
+
+        let withTools = try await run(cli, arguments: ["agent", "conversation", "--transcript", transcript.file.path, "--tools", "--json"],
+                                      environment: environment)
+        XCTAssertEqual(withTools.status, 0, withTools.output)
+        let toolLines = try withTools.stdout.split(separator: "\n").dropFirst()
+            .map { try XCTUnwrap(try JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary) }
+        XCTAssertEqual(toolLines.map { $0["call"] as? String }, [nil, "t0", "t0", nil, nil, "t1", "t1", nil], "only a tool Entry has a call")
+        XCTAssertTrue(toolLines.allSatisfy { $0["thread"] == nil && $0["meta"] == nil }, "no thread and no meta without a value")
 
         let info = try await run(cli, arguments: ["agent", "conversation", "--transcript", transcript.file.path, "--info", "--json"],
                                  environment: environment)
