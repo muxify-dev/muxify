@@ -12,7 +12,64 @@ final class ProtocolWireTests: XCTestCase {
 
     private static let requestID = RequestID("3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c")!
 
-    /// No Settled Topic: its detail holds a date that the Host formats in its own locale.
+    /// The Conversation Feed (`conversation`), pinned in `7-conversation`. The phone copies these frames. A client that
+    /// declared the capability subscribes to a Pane and gets a `head` and the Entries after `after`, one of them cut at 4 KiB
+    /// and one that starts a sub-agent; a Marker comes before the Entry it names. It subscribes to the sub-agent by its
+    /// thread, from the Entry that it holds. A `/clear` gives a `head` with a new id, and Entries from 0. Older Entries and
+    /// a whole Entry come as `conversation_entries`. A client that did not declare it is answered `unsupported`.
+    private func conversationFrames() throws -> [Data] {
+        let capabilities = Self.goToCapabilities + ["bench-line", "conversation"]
+        let parent = "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90", cleared = "c41d90aa-62b7-4f0e-8a15-7e3d9b20f6c4", thread = "a7c3e9d2b14f"
+        func at(_ time: String) -> Date { try! Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) }
+        let failures = (1...90).map { "--- FAIL: TestParse/nested_\($0) (0.00s)\n    parser_test.go:88: got [1 2 3] → want [1 2 4]" }
+        let output = "FAIL\tgithub.com/acme/parser\t0.412s\n" + failures.joined(separator: "\n") + "\n→ exit status 1\n"
+        let cut = ConversationFeed.clip(Entry(index: 3, at: at("2026-11-28T09:14:09.402Z"), role: .toolResult, tool: "Bash", text: output,
+                                              call: "toolu_01LT4HPbXaezhdjMAefxw5do", turn: 1), to: ConversationFeed.clipBytes)
+        precondition(cut.clipped != nil, "the fixture's output is long enough to be cut")
+        let started = ThreadRef(id: thread, kind: .claude, title: "Find callers of Parse")
+        let entries = [
+            ConversationEntry(entry: Entry(index: 0, at: at("2026-11-28T09:14:03.120Z"), role: .user, text: "Fix the failing test in parser_test.go", turn: 1)),
+            ConversationEntry(entry: Entry(index: 1, at: at("2026-11-28T09:14:05.871Z"), role: .assistant, text: "I will run the test first.", turn: 1)),
+            ConversationEntry(entry: Entry(index: 2, at: at("2026-11-28T09:14:06.033Z"), role: .toolCall, tool: "Bash",
+                                           text: #"{"command":"go test ./parser/..."}"#, call: "toolu_01LT4HPbXaezhdjMAefxw5do", turn: 1)),
+            cut,
+            ConversationEntry(entry: Entry(index: 4, at: at("2026-11-28T09:14:12.560Z"), role: .toolCall, tool: "Agent",
+                                           text: #"{"description":"Find callers of Parse","prompt":"List every caller of Parse"}"#,
+                                           call: "toolu_01HGFknBnTTa2hkvQmqjTndF", thread: started, turn: 1)),
+        ]
+        let aborted = Marker(before: 5, kind: .aborted)
+        let child = [
+            ConversationEntry(entry: Entry(index: 0, at: at("2026-11-28T09:14:13.004Z"), role: .user, text: "List every caller of Parse", turn: 1)),
+            ConversationEntry(entry: Entry(index: 1, at: at("2026-11-28T09:14:14.310Z"), role: .assistant, text: "Searching for callers.", turn: 1)),
+            ConversationEntry(entry: Entry(index: 2, at: at("2026-11-28T09:14:15.777Z"), role: .assistant, text: "Parse is called from 3 files.", turn: 1)),
+        ]
+        let whole = ConversationEntry(entry: Entry(index: 3, at: at("2026-11-28T09:14:09.402Z"), role: .toolResult, tool: "Bash", text: output,
+                                                   call: "toolu_01LT4HPbXaezhdjMAefxw5do", turn: 1))
+        func item(_ id: Int, _ item: ConversationItem) throws -> Data { try ProtocolLine.item(id: id, item) }
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65"))))),
+            try item(1, .head(ConversationHead(agent: .claude, id: parent, count: 5, status: .working))),
+            try item(1, .entry(entries[0])), try item(1, .entry(entries[1])), try item(1, .entry(entries[2])), try item(1, .entry(entries[3])),
+            try item(1, .entry(entries[4])),
+            try item(1, .marker(aborted)),
+            try ProtocolLine.request(id: 2, HostRequest.subscribe(.conversation(
+                ConversationSubscription(.thread(id: thread, kind: .claude, parent: parent), after: 0, have: thread)))),
+            try item(2, .head(ConversationHead(agent: .claude, id: thread, count: 3, status: nil))),
+            try item(2, .entry(child[1])), try item(2, .entry(child[2])),
+            try item(1, .head(ConversationHead(agent: .claude, id: cleared, count: 0, status: .working))),
+            try item(1, .entry(ConversationEntry(entry: Entry(index: 0, at: at("2026-11-28T09:31:40.215Z"), role: .user, text: "Now rename Parse to Decode", turn: 1)))),
+            try ProtocolLine.request(id: 3, HostRequest.conversationEntries(ConversationEntriesRequest(conversation: parent, .range(from: 0, to: 1)))),
+            try ProtocolLine.ok(id: 3, ConversationEntries(entries: Array(entries[0...1]))),
+            try ProtocolLine.request(id: 4, HostRequest.conversationEntries(ConversationEntriesRequest(conversation: parent, .whole(index: 3)))),
+            try ProtocolLine.ok(id: 4, ConversationEntries(entries: [whole])),
+            try ProtocolLine.request(id: 5, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65"), after: 4, have: parent, watch: true)))),
+            try ProtocolLine.error(id: 5, ProtocolError(.unsupported, "this client did not declare the capability conversation")),
+        ]
+    }
+
+    /// Go to…, pinned in `6-go-to`. No Settled Topic: its detail holds a date that the Host formats in its own locale.
     private func goToFrames() throws -> [Data] {
         let backend = try XCTUnwrap(Tag(name: "backend"))
         var topics = Config.Topics()
@@ -503,7 +560,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line"])
+                                                   "board", "go-to", "bench-line", "conversation"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -551,6 +608,7 @@ final class ProtocolWireTests: XCTestCase {
     private static func decodesAsAnItem(_ frame: ProtocolFrame) -> Bool {
         // `try?` would flatten a null item into a failure.
         do { _ = try frame.payload(ProtocolChunk.self); return true } catch {}
+        do { _ = try frame.payload(ConversationItem.self); return true } catch {}
         do { _ = try frame.payload(FocusEvent.self); return true } catch {}
         do { _ = try frame.payload(TopicDetailItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentItem.self); return true } catch {}
@@ -662,6 +720,54 @@ final class ProtocolWireTests: XCTestCase {
         XCTAssertFalse(HostProtocol.macCapabilities.contains("go-to"), "the Mac builds its own list")
     }
 
+    func testTheConversationFeedsMessagesArePinnedAndNeedTheirCapability() throws {
+        func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
+        for (request, pinned) in [
+            (HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65")))),
+             #"{"subscribe":{"conversation":{"after":null,"have":null,"pane":"%65","watch":false}}}"#),
+            (.subscribe(.conversation(ConversationSubscription(.pane("%65"), after: 41, have: "c-1", watch: true))),
+             #"{"subscribe":{"conversation":{"after":41,"have":"c-1","pane":"%65","watch":true}}}"#),
+            (.subscribe(.conversation(ConversationSubscription(.thread(id: "a1", kind: .codex, parent: "p1"), after: 2, have: "a1"))),
+             #"{"subscribe":{"conversation":{"after":2,"have":"a1","thread":{"id":"a1","kind":"codex","parent":"p1"},"watch":false}}}"#),
+            (.conversationEntries(ConversationEntriesRequest(conversation: "c-1", .range(from: 10, to: 59))),
+             #"{"conversation_entries":{"conversation":"c-1","from":10,"to":59}}"#),
+            (.conversationEntries(ConversationEntriesRequest(conversation: "c-1", .whole(index: 7))),
+             #"{"conversation_entries":{"conversation":"c-1","index":7,"whole":true}}"#),
+        ] {
+            let line = try ProtocolLine.request(id: 3, request)
+            XCTAssertEqual(text(line), #"{"id":3,"kind":"request","request":"# + pinned + "}\n")
+            XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(line.dropLast())).payload(HostRequest.self), request)
+            XCTAssertEqual(request.capability, .conversation)
+        }
+        XCTAssertEqual(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"subscribe":{"conversation":{"pane":"%1"}}}"#.utf8)),
+                       .subscribe(.conversation(ConversationSubscription(.pane("%1")))), "after, have and watch have defaults")
+        XCTAssertEqual(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"subscribe":{"conversation":{"pane":"%1","later":1}}}"#.utf8)),
+                       .subscribe(.conversation(ConversationSubscription(.pane("%1")))), "an unknown key is ignored")
+        XCTAssertThrowsError(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"subscribe":{"conversation":{"after":1}}}"#.utf8)),
+                             "a subscription names a pane or a thread")
+
+        let thread = ThreadRef(id: "a1", kind: .claude, title: "Find callers")
+        let at = Date(timeIntervalSince1970: 1_764_321_000.25)
+        for (item, pinned) in [
+            (ConversationItem.head(ConversationHead(agent: .claude, id: "c-1", count: 214, status: .blocked)),
+             #"{"head":{"agent":"claude","approvals":[],"count":214,"id":"c-1","status":"blocked"}}"#),
+            (.head(ConversationHead(agent: nil, id: nil, count: 0, status: nil)),
+             #"{"head":{"agent":null,"approvals":[],"count":0,"id":null,"status":null}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 5, at: at, role: .toolCall, tool: "Agent", text: "{}", call: "t1", thread: thread, turn: 2))),
+             #"{"entry":{"at":"2025-11-28T09:10:00.250Z","call":"t1","index":5,"role":"tool_call","text":"{}","thread":{"id":"a1","kind":"claude","title":"Find callers"},"tool":"Agent","turn":2}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 6, at: nil, role: .user, text: "[summary]", meta: .compactSummary, turn: 1), clipped: 9000)),
+             #"{"entry":{"clipped":9000,"index":6,"meta":"compact_summary","role":"user","text":"[summary]","turn":1}}"#),
+            (.marker(Marker(before: 6, kind: .compacted)), #"{"marker":{"before":6,"kind":"compacted"}}"#),
+            (.marker(Marker(before: 9, kind: .apiError)), #"{"marker":{"before":9,"kind":"api_error"}}"#),
+        ] {
+            let line = try ProtocolLine.item(id: 4, item)
+            XCTAssertEqual(text(line), #"{"id":4,"item":"# + pinned + #","kind":"item"}"# + "\n")
+            XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(line.dropLast())).payload(ConversationItem.self), item)
+        }
+        XCTAssertTrue(HostProtocol.capabilities.contains("conversation"), "the server declares it")
+        XCTAssertFalse(HostProtocol.macCapabilities.contains("conversation"), "the Mac declares it when it uses it")
+    }
+
     func testAnUnknownRequestCaseThrowsUnsupported() {
         XCTAssertThrowsError(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"frob":{}}"#.utf8))) { error in
             XCTAssertEqual((error as? ProtocolError)?.code, .unsupported)
@@ -675,7 +781,7 @@ final class ProtocolWireTests: XCTestCase {
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         XCTAssertEqual(folders.map(\.lastPathComponent).suffix(7), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
-                                                                     "5-board", "6-go-to", "7-bench-line"])
+                                                                     "5-board", "6-go-to", "7-bench-line", "7-conversation"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -692,7 +798,10 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try benchLineFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try conversationFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "7-bench-line" {
+                XCTAssertEqual(lines, try benchLineFrames().map { $0.dropLast() }, "the Bench line's messages still encode as pinned")
             }
             if folder.lastPathComponent == "1-first-server" {
                 XCTAssertEqual(lines, try firstServersFrames().map { $0.dropLast() }, "the first server's messages still encode as pinned")

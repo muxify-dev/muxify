@@ -54,9 +54,10 @@ public struct HostServerContext: @unchecked Sendable {
 }
 
 /// `muxify server`: the Host Server's requests (ADR 0087). It serves `ping` and `shutdown`, the `environment`,
-/// `config`, `repository`, `topic`, `snapshot` and `focus` subscriptions, `environment` requests, `mark_read`, the view
+/// `config`, `repository`, `topic`, `snapshot`, `focus` and `conversation` subscriptions, `environment` requests, `mark_read`, the view
 /// commands, the Topic and Worktree start choices, `adopt_worktrees`, `claim_open`, `release_open`, the Git View's reads,
-/// writes and network commands, `session_paths`, `visit_session_path`, `go_to`, `visit_session`, `upload`, `browser_tabs`, `colours` and `status_line`. Programs on the Host reach its
+/// writes and network commands, `session_paths`, `visit_session_path`, `go_to`, `visit_session`, `upload`, `browser_tabs`, `colours`, `status_line` and
+/// `conversation_entries`. Programs on the Host reach its
 /// Mac through its own socket, whose requests it sends the Mac as `MacRequest`s (ADR 0091); an askpass helper's `ask`
 /// goes to the network command that runs it, which asks the Mac.
 public enum HostServer {
@@ -166,6 +167,10 @@ public enum HostServer {
                 host.subscribeSnapshot(request, nonce: nonce, form: form)
             case .subscribe(.focus):
                 host.subscribeFocus(request, nonce: nonce)
+            case .subscribe(.conversation(let conversation)):
+                host.subscribe(conversation, for: request, nonce: nonce)
+            case .conversationEntries(let entries):
+                host.conversationEntries(entries, for: request)
             case .environment(let environmentRequest):
                 host.run(environmentRequest, for: request, nonce: nonce, form: form)
             case .markRead(let mark):
@@ -343,6 +348,9 @@ final class HostEnvironment: @unchecked Sendable {
     let uploads: HostUploads
     /// The `topic` subscriptions, which read again on each change of the publisher.
     private let details: HostTopicDetails
+    /// The `conversation` subscriptions: the Agents' Entries, one tail for each Transcript. It follows the Panes of the
+    /// publisher's state, so a subscription costs no read of tmux.
+    private let conversations: ConversationFeed
 
     init(context: HostServerContext, socket: HostServerSocket, asks: GitAskpassRoutes, config: HostConfigFeed,
          log: @escaping (String) -> Void) {
@@ -353,6 +361,7 @@ final class HostEnvironment: @unchecked Sendable {
         self.log = log
         uploads = HostUploads(directory: context.temporaryDirectory)
         details = HostTopicDetails { [context] topics in await Self.details(of: topics, context: context, log: log) }
+        conversations = ConversationFeed(roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: URL(fileURLWithPath: context.home)))
     }
 
     func stop() {
@@ -366,6 +375,7 @@ final class HostEnvironment: @unchecked Sendable {
         watches.forEach { $0.stop() }
         uploads.stop()
         details.stop()
+        conversations.stop()
     }
 
     // MARK: - The Git View
@@ -542,6 +552,7 @@ final class HostEnvironment: @unchecked Sendable {
         }
         details.changed()
         if !snapshotSubscribers.isEmpty { sendSnapshot() }
+        if conversations.hasSubscribers, let snapshot = state.snapshot { conversations.update(snapshot) }
     }
 
     /// `changes`, already in the form of the subscriber's client (`BoardForm.events`).
@@ -551,6 +562,52 @@ final class HostEnvironment: @unchecked Sendable {
             ? request.sendEvent(EnvironmentItem(changes: changes), key: "all")
             : changes.allSatisfy { request.sendEvent(EnvironmentItem(changes: [$0]), key: $0.key) }
         if !sent { subscribers[id] = nil }
+    }
+
+    // MARK: - The Conversation Feed
+
+    /// The `conversation` subscription of a Pane's Agent or a sub-agent: a `head` and the last Entries, then each Entry
+    /// and Marker as the Agent writes it. Each item is a plain `item`, not an event: events with the same key replace each
+    /// other in the writer queue, which would put an Entry of a new conversation before the `head` that resets the client.
+    /// The feed calls the sender on a queue of this subscription's own, so a slow client waits for room there.
+    func subscribe(_ conversation: ConversationSubscription, for request: ProtocolIncomingRequest, nonce: String?) {
+        Task {
+            let publisher = await self.publisher(nonce: nonce)
+            delivery.async { [self] in
+                guard !request.isCancelled else { return }
+                if hasState, let snapshot = state.snapshot { conversations.update(snapshot) }
+                let subscription = conversations.subscribe(conversation.target, after: conversation.after, have: conversation.have) { items in
+                    for item in items where !request.send(item) { return }
+                }
+                request.onCancel { subscription.cancel() }
+            }
+            start(publisher)
+        }
+    }
+
+    /// `conversation_entries`: Entries of a conversation that the client holds the id of.
+    func conversationEntries(_ entries: ConversationEntriesRequest, for request: ProtocolIncomingRequest) {
+        let conversations = conversations
+        Task {
+            do {
+                let answer = try await Self.background { () throws -> ConversationEntries in
+                    switch entries.selection {
+                    case .range(let from, let to):
+                        return ConversationEntries(entries: try conversations.entries(of: entries.conversation, from: from, to: to))
+                    case .whole(let index):
+                        return ConversationEntries(entries: [try conversations.entry(of: entries.conversation, at: index)])
+                    }
+                }
+                request.finish(answer)
+            } catch let error as ConversationFeedError {
+                switch error {
+                case .invalidRange: request.fail(ProtocolError(.invalid, error.localizedDescription))
+                case .unknownConversation, .noEntry: request.fail(ProtocolError(.failed, error.localizedDescription))
+                }
+            } catch {
+                request.fail(ProtocolError(.failed, "\(error)"))
+            }
+        }
     }
 
     // MARK: - The Mac's colours (ADR 0098)
