@@ -85,7 +85,7 @@ public final class ConversationFeed: @unchecked Sendable {
     // `lock` guards these.
     private var snapshot: TmuxSnapshot?
     private var subscriptions: [ObjectIdentifier: Subscription] = [:]
-    private var tails: [String: Held] = [:]
+    private var tails: [Folder: Held] = [:]
 
     private struct Held {
         let tail: ConversationTail
@@ -195,7 +195,7 @@ public final class ConversationFeed: @unchecked Sendable {
     // MARK: - Tails
 
     fileprivate func acquire(file: URL, kind: AgentKind, conversation: String?) -> ConversationTail {
-        let key = file.standardizedFileURL.path
+        let key = Folder.local(file.path)
         lock.lock()
         defer { lock.unlock() }
         if var held = tails[key] {
@@ -210,7 +210,7 @@ public final class ConversationFeed: @unchecked Sendable {
     }
 
     fileprivate func release(_ tail: ConversationTail) {
-        let key = tail.file.standardizedFileURL.path
+        let key = Folder.local(tail.file.path)
         lock.lock()
         defer { lock.unlock() }
         guard var held = tails[key] else { return }
@@ -358,7 +358,7 @@ public final class ConversationFeed: @unchecked Sendable {
                 // The file of a new conversation may come later, or a walk of the folder may find it.
                 if wanted.id != nil, let file = file(of: wanted) { return open(first: false, knownFile: file) }
             } else if previous.recorded != wanted.recorded, !wanted.recorded.isEmpty, let file = file(of: wanted),
-                      file.standardizedFileURL.path != tail?.file.standardizedFileURL.path {
+                      Folder.local(file.path) != tail.map { Folder.local($0.file.path) } {
                 return open(first: false, knownFile: file)
             }
             if previous.status != wanted.status { deliver([.head(head(count: count()))]) }
