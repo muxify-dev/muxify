@@ -207,7 +207,12 @@ final class HostEnvironmentLinkTests: XCTestCase {
                            "the link's features do not follow the server's hello (declared \(declared))")
 
             let subscription = link.watchConversation(.pane("%7"), after: 4, have: "abc") { _ in }
-            try await Task.sleep(nanoseconds: 300_000_000)
+            if declared {
+                await eventually("the subscription did not reach the server") { !seen.all.isEmpty }
+            } else {
+                // absence: a server that did not declare the capability is sent nothing, however long the link waits.
+                try await Task.sleep(nanoseconds: 300_000_000)
+            }
             subscription.cancel()
             XCTAssertEqual(seen.all, declared ? [ConversationSubscription(.pane("%7"), after: 4, have: "abc")] : [],
                            declared ? "the subscription did not reach the server" : "a conversation subscription went to a server that did not declare the capability")

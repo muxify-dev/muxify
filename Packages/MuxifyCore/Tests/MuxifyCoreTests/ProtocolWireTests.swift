@@ -675,7 +675,7 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line"], "the Mac declares it, so the server serves it")
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation"], "the Mac declares it, so the server serves it")
     }
 
     func testTheBenchLineRequestsAndFailureKindsArePinned() throws {
@@ -765,7 +765,7 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(line.dropLast())).payload(ConversationItem.self), item)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("conversation"), "the server declares it")
-        XCTAssertFalse(HostProtocol.macCapabilities.contains("conversation"), "the Mac declares it when it uses it")
+        XCTAssertTrue(HostProtocol.macCapabilities.contains("conversation"), "the Mac declares it, as the Chat View reads conversations")
     }
 
     func testAnUnknownRequestCaseThrowsUnsupported() {
