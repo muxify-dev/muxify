@@ -367,4 +367,19 @@ final class ConversationFeedTests: XCTestCase {
         try child.append(ClaudeFile.line("assistant", "and more"))
         eventually("the thread's append") { threadReceived.entries.count == 3 }
     }
+
+    func testASubagentOfAParentWhoseTranscriptIsOutsideTheFolderIsFoundFromThePathThePaneRecorded() throws {
+        let parent = ClaudeFile(url: try temporaryFolder(self).appendingPathComponent("elsewhere/c-2.jsonl"))
+        try parent.append(ClaudeFile.line("user", "go") + ClaudeFile.agentCall("toolu_B"))
+        let child = ClaudeFile(url: parent.url.deletingPathExtension().appendingPathComponent("subagents/agent-b1.jsonl"))
+        try child.append(ClaudeFile.line("user", "look"))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-2", file: parent))
+
+        let received = Received()
+        let thread = feed.subscribe(.thread(id: "b1", kind: .claude, parent: "c-2"), after: nil, have: nil) { received.add($0) }
+        defer { thread.cancel() }
+        eventually("the thread's Entry") { received.entries.count == 1 }
+        XCTAssertEqual(received.entries.map(\.entry.text), ["look"])
+    }
 }

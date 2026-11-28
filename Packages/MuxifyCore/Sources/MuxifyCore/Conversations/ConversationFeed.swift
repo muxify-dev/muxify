@@ -329,8 +329,11 @@ public final class ConversationFeed: @unchecked Sendable {
                 case .codex:
                     return walked { roots.transcript(of: conversation, recorded: nil) }
                 case .claude:
+                    // The parent's Transcript, from the path that its Pane's Extension recorded when a Pane runs it; the
+                    // sub-agents' files are in a folder beside it.
                     let parentConversation = AgentConversation(kind: .claude, id: parent)
-                    return walked { roots.transcript(of: parentConversation, recorded: nil) }
+                    let recorded = feed.currentSnapshot()?.panes.first { $0.agentConversation == parent }?.agentTranscript
+                    return walked { roots.transcript(of: parentConversation, recorded: recorded) }
                         .map { $0.deletingPathExtension().appendingPathComponent("subagents/agent-\(id).jsonl") }
                 case .pi, .opencode:
                     return nil
