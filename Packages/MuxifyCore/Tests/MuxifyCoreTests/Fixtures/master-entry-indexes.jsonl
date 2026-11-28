@@ -1,0 +1,37 @@
+{"fixture": "claude-2.1.296.jsonl", "index": 0, "role": "user", "text": "scrubbed 21", "tool": null}
+{"fixture": "claude-2.1.296.jsonl", "index": 1, "role": "tool_call", "text": "{\"command\":\"scrubbed 48\",\"description\":\"scrubbed 49\"}", "tool": "Bash"}
+{"fixture": "claude-2.1.296.jsonl", "index": 2, "role": "tool_result", "text": "scrubbed 67", "tool": "Bash"}
+{"fixture": "claude-2.1.296.jsonl", "index": 3, "role": "assistant", "text": "scrubbed 79", "tool": null}
+{"fixture": "claude-2.1.332.jsonl", "index": 0, "role": "user", "text": "scrubbed 25", "tool": null}
+{"fixture": "claude-2.1.332.jsonl", "index": 1, "role": "tool_call", "text": "{\"command\":\"scrubbed 200\",\"description\":\"scrubbed 201\"}", "tool": "Bash"}
+{"fixture": "claude-2.1.332.jsonl", "index": 2, "role": "tool_result", "text": "scrubbed 222", "tool": "Bash"}
+{"fixture": "claude-2.1.332.jsonl", "index": 3, "role": "assistant", "text": "scrubbed 260", "tool": null}
+{"fixture": "claude-2.1.332.jsonl", "index": 4, "role": "tool_call", "text": "{\"description\":\"scrubbed 312\",\"model\":\"scrubbed 314\",\"prompt\":\"scrubbed 316\",\"run_in_background\":\"scrubbed 315\",\"subagent_type\":\"scrubbed 313\"}", "tool": "Agent"}
+{"fixture": "claude-2.1.332.jsonl", "index": 5, "role": "tool_result", "text": "scrubbed 340", "tool": "Agent"}
+{"fixture": "claude-2.1.332.jsonl", "index": 6, "role": "user", "text": "scrubbed 387", "tool": null}
+{"fixture": "claude-2.1.332.jsonl", "index": 7, "role": "user", "text": "[Request interrupted by user for tool use]", "tool": null}
+{"fixture": "claude-2.1.332.jsonl", "index": 8, "role": "assistant", "text": "scrubbed 403", "tool": null}
+{"fixture": "codex-0.162.1.jsonl", "index": 0, "role": "user", "text": "scrubbed 157", "tool": null}
+{"fixture": "codex-0.162.1.jsonl", "index": 1, "role": "assistant", "text": "scrubbed 160", "tool": null}
+{"fixture": "codex-0.162.1.jsonl", "index": 2, "role": "tool_call", "text": "scrubbed 167", "tool": "exec"}
+{"fixture": "codex-0.162.1.jsonl", "index": 3, "role": "tool_result", "text": "scrubbed 183\nscrubbed 184", "tool": "exec"}
+{"fixture": "codex-0.162.1.jsonl", "index": 4, "role": "tool_call", "text": "{\"message\":\"scrubbed 190\",\"task_name\":\"scrubbed 189\"}", "tool": "spawn_agent"}
+{"fixture": "codex-0.162.1.jsonl", "index": 5, "role": "tool_result", "text": "scrubbed 198", "tool": "spawn_agent"}
+{"fixture": "codex-0.170.0.child.jsonl", "index": 0, "role": "assistant", "text": "scrubbed 291", "tool": null}
+{"fixture": "codex-0.170.0.jsonl", "index": 0, "role": "user", "text": "scrubbed 293", "tool": null}
+{"fixture": "codex-0.170.0.jsonl", "index": 1, "role": "assistant", "text": "scrubbed 296", "tool": null}
+{"fixture": "codex-0.170.0.jsonl", "index": 2, "role": "tool_call", "text": "scrubbed 303", "tool": "exec"}
+{"fixture": "codex-0.170.0.jsonl", "index": 3, "role": "tool_result", "text": "scrubbed 320\nscrubbed 321\nscrubbed 322\nscrubbed 323\nscrubbed 324", "tool": "exec"}
+{"fixture": "codex-0.170.0.jsonl", "index": 4, "role": "tool_call", "text": "{\"fork_turns\":\"scrubbed 336\",\"message\":\"scrubbed 337\",\"task_name\":\"facts\"}", "tool": "spawn_agent"}
+{"fixture": "codex-0.170.0.jsonl", "index": 5, "role": "tool_result", "text": "scrubbed 344", "tool": "spawn_agent"}
+{"fixture": "codex-0.170.0.jsonl", "index": 6, "role": "tool_result", "text": "scrubbed 346", "tool": null}
+{"fixture": "codex-0.170.0.jsonl", "index": 7, "role": "tool_call", "text": "{\"cell_id\":\"scrubbed 356\",\"yield_time_ms\":1000}", "tool": "wait"}
+{"fixture": "opencode-1.19.0-export.json", "index": 0, "role": "user", "text": "scrubbed 18", "tool": null}
+{"fixture": "opencode-1.19.0-export.json", "index": 1, "role": "assistant", "text": "scrubbed 32", "tool": null}
+{"fixture": "opencode-1.19.0-export.json", "index": 2, "role": "tool_call", "text": "{\"filePath\":\"scrubbed 36\"}", "tool": "read"}
+{"fixture": "opencode-1.19.0-export.json", "index": 3, "role": "tool_result", "text": "scrubbed 37", "tool": "read"}
+{"fixture": "opencode-1.19.0-export.json", "index": 4, "role": "assistant", "text": "scrubbed 56", "tool": null}
+{"fixture": "pi-v3.jsonl", "index": 0, "role": "user", "text": "scrubbed 5", "tool": null}
+{"fixture": "pi-v3.jsonl", "index": 1, "role": "tool_call", "text": "{\"path\":\"scrubbed 8\"}", "tool": "read"}
+{"fixture": "pi-v3.jsonl", "index": 2, "role": "tool_result", "text": "scrubbed 15", "tool": "read"}
+{"fixture": "pi-v3.jsonl", "index": 3, "role": "assistant", "text": "scrubbed 18", "tool": null}
