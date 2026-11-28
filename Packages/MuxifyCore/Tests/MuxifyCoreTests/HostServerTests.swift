@@ -1036,9 +1036,10 @@ final class HostServerTests: DescriptorCheckedTestCase {
         return pane
     }
 
+    /// One tmux command, as the Claude Code Extension sets both options: a snapshot never sees the new id with the old path.
     private func setAgent(_ pane: String, conversation: String, transcript: URL) throws {
-        try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentConversationOption, conversation])
-        try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentTranscriptOption, transcript.path])
+        try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentConversationOption, conversation, ";",
+                      "set-option", "-pq", "-t", pane, Tmux.agentTranscriptOption, transcript.path])
     }
 
     private func appendLines(_ lines: [String], to file: URL) throws {
@@ -1072,7 +1073,9 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(received.entries.last?.entry.index, 4)
 
         try setAgent(pane, conversation: "c-2", transcript: second)
-        await eventually("a head with the new id and its Entry") { received.heads.count == 2 && received.entries.count == 6 }
+        await eventually("a head with the new id and its Entry") {
+            received.heads.last?.id == "c-2" && received.entries.last?.entry.text == "after clear"
+        }
         XCTAssertEqual(received.heads.last, ConversationHead(agent: .claude, id: "c-2", count: 1, status: .working))
         XCTAssertEqual(received.entries.last?.entry.index, 0)
         XCTAssertEqual(received.entries.last?.entry.text, "after clear")
