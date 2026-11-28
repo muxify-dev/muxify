@@ -40,6 +40,8 @@ class CodexExtensionTests(unittest.TestCase):
             ("UserPromptSubmit", {}, "working"),
             ("PreToolUse", {"tool_name": "request_user_input"}, "blocked"),
             ("PreToolUse", {"tool_name": "exec_command"}, "working"),
+            ("PreToolUse", {"tool_name": "request_user_input_async"}, "blocked"),
+            ("PreToolUse", {"tool_name": "exec_command"}, "working"),
             ("PermissionRequest", {}, "blocked"),
             ("PostToolUse", {}, "working"),
             ("Stop", {}, "done"),
