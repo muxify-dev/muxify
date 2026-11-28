@@ -19,19 +19,20 @@ skills folder of Claude Code and of Codex.
 
 ## What an Extension does
 
-Claude Code, OpenCode and Pi write three tmux pane options on the Agent's own Pane
+Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pane
 ([ADR 0004](../docs/adr/0004-agents-report-status-through-pane-options.md)):
 
 | Option                | Values                                  |
 | --------------------- | --------------------------------------- |
 | `@muxify_agent`       | `claude`, `codex`, `opencode` or `pi`   |
 | `@muxify_agent_conversation` | The Agent's conversation id |
+| `@muxify_agent_transcript` | Claude Code only: the path of the conversation's Transcript file, from `transcript_path` in the hook payload |
 | `@muxify_agent_status`| `working`, `blocked`, `done` or `failed`; unset = no Status yet |
 
 - Every write targets the Agent's own Pane: `tmux set -p -t "$TMUX_PANE" …`.
 - Status reporting also names the Agent and its conversation, so an Extension
   installed during a conversation can report it.
-- When the Agent exits normally, all three options are unset (`set -p -u`).
+- When the Agent exits normally, every option is unset (`set -p -u`).
 - Outside tmux (`TMUX_PANE` empty) an Extension does nothing, and it never
   fails the Agent's hook: tmux errors are ignored.
 
@@ -164,8 +165,10 @@ A project or profile that overrides `tui.terminal_title` must also include
 invalid conversation IDs. It writes one small JSON report, by atomic rename,
 to `$HOME/.local/state/muxify/codex/<conversation-id>.json`. This fixed location
 is independent of `CODEX_HOME` and `XDG_STATE_HOME`, which can differ between
-the daemon and the app. Reports contain only a version, conversation ID and
-Status. The Extension needs no tmux environment and writes no tmux options.
+the daemon and the app. Reports contain only a version, conversation ID,
+Status and, when the payload has one, `transcript`: the path of the Transcript
+file (`transcript_path`). The key is optional, so the version stays 1.
+The Extension needs no tmux environment and writes no tmux options.
 
 | Hook event | Status |
 | --- | --- |

@@ -25,8 +25,10 @@ public struct TranscriptRoots: Equatable, Sendable {
         }
     }
 
-    /// The Transcript file of `conversation`. Nil when its folder has none, or when the id is not safe to read.
-    public func transcript(of conversation: AgentConversation) -> URL? {
+    /// The Transcript file of `conversation`. `recorded` is the path its Extension wrote on the Pane or in the report: it
+    /// is used, with no walk of the folder, when it names a regular file whose name ends with the conversation id. Else
+    /// the folder is walked, as for an older Extension. Nil when neither finds a file, or when the id is not safe to read.
+    public func transcript(of conversation: AgentConversation, recorded: String?) -> URL? {
         guard conversation.hasSafeID, let root = folder(for: conversation.kind) else { return nil }
         let id = conversation.id
         let matches: (String) -> Bool
@@ -35,6 +37,13 @@ public struct TranscriptRoots: Equatable, Sendable {
         case .codex: matches = { $0.hasSuffix("-\(id).jsonl") }
         case .pi: matches = { $0.hasSuffix("_\(id).jsonl") }
         case .opencode: return nil
+        }
+        if let recorded, !recorded.isEmpty {
+            let file = URL(fileURLWithPath: recorded)
+            var isFolder: ObjCBool = false
+            if matches(file.lastPathComponent), FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder), !isFolder.boolValue {
+                return file
+            }
         }
         guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
                                                          options: [.skipsHiddenFiles]) else { return nil }

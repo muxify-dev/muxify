@@ -280,14 +280,42 @@ final class TranscriptTests: XCTestCase {
             try Data().write(to: file)
         }
         for (conversation, file) in files {
-            XCTAssertEqual(roots.transcript(of: conversation)?.resolvingSymlinksInPath(), file.resolvingSymlinksInPath(), "\(conversation)")
+            XCTAssertEqual(roots.transcript(of: conversation, recorded: nil)?.resolvingSymlinksInPath(), file.resolvingSymlinksInPath(), "\(conversation)")
             XCTAssertEqual(roots.kind(ofTranscriptAt: file), conversation.kind)
             XCTAssertEqual(roots.kind(ofTranscriptAt: URL(fileURLWithPath: Folder.local(file.path).real)), conversation.kind,
                            "through the temporary folder's /private symlink")
         }
-        XCTAssertNil(roots.transcript(of: AgentConversation(kind: .claude, id: "other")))
-        XCTAssertNil(roots.transcript(of: AgentConversation(kind: .claude, id: "../c-1")), "an unsafe id reads nothing")
+        XCTAssertNil(roots.transcript(of: AgentConversation(kind: .claude, id: "other"), recorded: nil))
+        XCTAssertNil(roots.transcript(of: AgentConversation(kind: .claude, id: "../c-1"), recorded: "/etc/passwd"), "an unsafe id reads nothing")
         XCTAssertNil(roots.kind(ofTranscriptAt: home.appendingPathComponent("notes.jsonl")))
+    }
+
+    func testARecordedTranscriptWinsOverTheWalkWhenItNamesTheConversationsFile() throws {
+        let home = try temporaryFolder()
+        let roots = TranscriptRoots(environment: [:], home: home)
+        let walkedFile = roots.claude.appendingPathComponent("-work/c-1.jsonl")
+        let outsideFile = home.appendingPathComponent("outside/c-1.jsonl")
+        let wrongName = home.appendingPathComponent("outside/c-2.jsonl")
+        for file in [walkedFile, outsideFile, wrongName] {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data().write(to: file)
+        }
+        let conversation = AgentConversation(kind: .claude, id: "c-1")
+        func found(_ conversation: AgentConversation, _ recorded: String) -> URL? {
+            roots.transcript(of: conversation, recorded: recorded)?.resolvingSymlinksInPath()
+        }
+        let walked = walkedFile.resolvingSymlinksInPath(), outside = outsideFile.resolvingSymlinksInPath()
+        XCTAssertEqual(found(conversation, outside.path), outside, "the recorded file, though outside the folder")
+        XCTAssertEqual(found(conversation, wrongName.path), walked, "a name without the id falls back to the walk")
+        XCTAssertEqual(found(conversation, home.appendingPathComponent("gone/c-1.jsonl").path), walked,
+                       "a missing file falls back to the walk")
+        XCTAssertEqual(found(conversation, outside.deletingLastPathComponent().path), walked, "a folder is not a file")
+        XCTAssertEqual(found(conversation, ""), walked)
+        let codex = AgentConversation(kind: .codex, id: "x-1")
+        let rollout = home.appendingPathComponent("outside/rollout-x-1.jsonl")
+        try Data().write(to: rollout)
+        XCTAssertEqual(found(codex, rollout.path), rollout.resolvingSymlinksInPath())
+        XCTAssertNil(found(codex, outside.path), "a Claude file name is not a Codex rollout name")
     }
 
     func testATopicGivesTheConversationsOfItsLivePanesThenOfItsRememberedWindowsAndPanesOnce() {

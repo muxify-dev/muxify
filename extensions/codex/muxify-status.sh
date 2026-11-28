@@ -17,6 +17,7 @@ record=$(jq -sce '
 		elif $event == "Stop" or $event == "Interrupt" then "done"
 		else empty end) as $status
 	| {version: 1, conversation: (.session_id | ascii_downcase), status: $status}
+		+ (if (.transcript_path | type) == "string" and (.transcript_path | length) > 0 then {transcript: .transcript_path} else {} end)
 ' 2>/dev/null) || exit 0
 conversation=$(printf '%s' "$record" | jq -r '.conversation' 2>/dev/null) || exit 0
 # The daemon and Muxify can have different XDG_STATE_HOME values. Both use

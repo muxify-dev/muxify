@@ -271,6 +271,7 @@ extension AgentConversationInvocation {
 
     private func readConversation(using runner: any CLICommandRunning) throws -> Read {
         let conversation: AgentConversation
+        var recorded: String?
         switch source {
         case .pane(let pane):
             guard let tmuxPane = try TmuxServer.local.snapshot().panes.first(where: { $0.id == pane.rawValue }) else {
@@ -282,6 +283,7 @@ extension AgentConversationInvocation {
             }
             guard found.hasSafeID else { throw CLIError("The conversation id of Pane \(pane.rawValue) is not safe to read.") }
             conversation = found
+            recorded = tmuxPane.agentTranscript
         case .conversation(let named):
             conversation = named
         case .transcript(let path, let kind):
@@ -303,7 +305,7 @@ extension AgentConversationInvocation {
             }
             return Read(kind: conversation.kind, conversation: conversation.id, transcript: command, entries: entries)
         }
-        guard let file = roots.transcript(of: conversation) else {
+        guard let file = roots.transcript(of: conversation, recorded: recorded) else {
             throw CLIError("No Transcript of \(conversation.kind.rawValue) conversation \(conversation.id) in \(folder.path).")
         }
         return try read(file, kind: conversation.kind, conversation: conversation.id)

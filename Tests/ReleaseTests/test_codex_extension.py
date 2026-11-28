@@ -10,6 +10,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 CONVERSATION = "0199a3bf-aaf3-7bc0-9d16-4b6fbcab1a98"
 OTHER = "0199a3bf-aaf3-7bc0-9d16-4b6fbcab1a99"
+TRANSCRIPT = f"/codex home/sessions/2026/10/18/rollout-2026-10-18T09-00-00-{CONVERSATION}.jsonl"
 
 
 @unittest.skipUnless(shutil.which("jq"), "Codex Extension requires jq")
@@ -50,11 +51,22 @@ class CodexExtensionTests(unittest.TestCase):
             ("SessionEnd", {}, None),
         ]:
             with self.subTest(event=event, fields=fields):
-                self.hook(event, **fields)
-                self.assertEqual(self.report(), {"version": 1, "conversation": CONVERSATION, "status": expected})
+                self.hook(event, transcript_path=TRANSCRIPT, **fields)
+                self.assertEqual(self.report(), {"version": 1, "conversation": CONVERSATION, "status": expected,
+                                                 "transcript": TRANSCRIPT})
         self.assertFalse((self.home / "different-state").exists())
         self.assertEqual((self.reports / (CONVERSATION + ".json")).stat().st_mode & 0o777, 0o600)
         self.assertEqual(list(self.reports.glob(".report.*")), [])
+
+    def test_transcript_key_is_written_only_for_a_nonempty_string_path(self):
+        self.hook("Stop")
+        self.assertEqual(self.report(), {"version": 1, "conversation": CONVERSATION, "status": "done"})
+        for bad in ("", None, 7, ["x"]):
+            with self.subTest(bad=bad):
+                self.hook("Stop", transcript_path=bad)
+                self.assertEqual(self.report(), {"version": 1, "conversation": CONVERSATION, "status": "done"})
+        self.hook("Stop", transcript_path=TRANSCRIPT)
+        self.assertEqual(self.report()["transcript"], TRANSCRIPT)
 
     def test_start_clears_previous_status_and_end_keeps_identity_for_other_tuis(self):
         self.hook("Stop")
