@@ -171,10 +171,13 @@ final class TranscriptTests: XCTestCase {
             #"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}"#,
             #"{"type":"user","message":{"role":"user","content":[{"type":"text","text":"second"}]}}"#,
             #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}}"#,
+            #"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"<task-notification>"}}"#,
+            #"{"type":"user","origin":{"kind":"auto-continuation"},"message":{"role":"user","content":"continue"}}"#,
+            #"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"third"}}"#,
         ]), kind: .claude)
-        XCTAssertEqual(read.entries.map(\.role), [.assistant, .user, .toolCall, .toolResult, .user, .user, .user, .assistant])
-        XCTAssertEqual(read.entries.map(\.turn), [0, 1, 1, 1, 1, 1, 2, 2])
-        XCTAssertEqual(read.entries.map(\.meta), [nil, nil, nil, nil, .compactSummary, .interrupt, nil, nil])
+        XCTAssertEqual(read.entries.map(\.role), [.assistant, .user, .toolCall, .toolResult, .user, .user, .user, .assistant, .user, .user, .user])
+        XCTAssertEqual(read.entries.map(\.turn), [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3])
+        XCTAssertEqual(read.entries.map(\.meta), [nil, nil, nil, nil, .compactSummary, .interrupt, nil, nil, nil, nil, nil])
         XCTAssertEqual(read.entries[3].call, "t")
         XCTAssertEqual(read.markers, [Marker(before: 5, kind: .aborted)])
     }

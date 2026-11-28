@@ -59,13 +59,17 @@ enum TranscriptFormat {
         let at = date(record["timestamp"])
         let role: Entry.Role = type == "user" ? .user : .assistant
         let isSummary = record["isCompactSummary"] as? Bool == true
+        // Claude Code writes a finished background task or an automatic continuation as user text. It belongs to
+        // the turn that is running, so only text that someone sent opens a turn.
+        let origin = (record["origin"] as? [String: Any])?["kind"] as? String
+        let isMachineMade = origin == "task-notification" || origin == "auto-continuation"
         func words(_ text: String) -> [TranscriptItem] {
             guard role == .user else { return [.entry(EntryPart(at: at, role: role, text: text))] }
             if isSummary { return [.entry(EntryPart(at: at, role: role, text: text, meta: .compactSummary))] }
             if text.hasPrefix(claudeInterruptPrefix) {
                 return [.marker(.aborted), .entry(EntryPart(at: at, role: role, text: text, meta: .interrupt))]
             }
-            return prompt(at: at, text: text)
+            return isMachineMade ? [.entry(EntryPart(at: at, role: role, text: text))] : prompt(at: at, text: text)
         }
         let errorMarker: [TranscriptItem] = record["isApiErrorMessage"] as? Bool == true ? [.marker(.apiError)] : []
         if let text = message["content"] as? String { return errorMarker + words(text) }
