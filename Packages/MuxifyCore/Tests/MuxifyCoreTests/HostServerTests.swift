@@ -1025,9 +1025,10 @@ final class HostServerTests: DescriptorCheckedTestCase {
 
     // MARK: - The Conversation Feed
 
-    /// A Pane that runs `sleep` with the options that a Claude Code Extension sets on it, in a Session of its own.
+    /// A Pane that runs `sleep` with the options that a Claude Code Extension sets on it, in a Session of its own. `exec`, since
+    /// dash keeps a `sh` that tmux reports as the Pane's command, and a shell is no Agent.
     private func agentPane(conversation: String, transcript: URL) throws -> String {
-        try tmux.run(["new-session", "-d", "-s", "agent", "-x", "120", "-y", "40", "-c", directory.path, "sleep 600"])
+        try tmux.run(["new-session", "-d", "-s", "agent", "-x", "120", "-y", "40", "-c", directory.path, "exec sleep 600"])
         let pane = try tmuxOutput(["display-message", "-p", "-t", "=agent:", "#{pane_id}"])
         try setAgent(pane, conversation: conversation, transcript: transcript)
         try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentOption, "claude"])
@@ -1041,7 +1042,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
     }
 
     private func appendLines(_ lines: [String], to file: URL) throws {
-        if !FileManager.default.fileExists(atPath: file.path) { FileManager.default.createFile(atPath: file.path, contents: nil) }
+        if !FileManager.default.fileExists(atPath: file.path) { _ = FileManager.default.createFile(atPath: file.path, contents: nil) }
         let handle = try FileHandle(forWritingTo: file)
         defer { try? handle.close() }
         handle.seekToEndOfFile()

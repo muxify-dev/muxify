@@ -130,12 +130,15 @@ final class ConversationTail: @unchecked Sendable {
         decoder.append(Data(), endOfInput: true)
     }
 
-    /// The file's folder, and the folder of its sub-agents' files when it exists.
+    /// The file's folder, and below it the session folder and the folder of its sub-agents' files as each one appears: inotify
+    /// hears a folder's own entries only, so each level is watched to hear the next one made.
     private func watchedFolders() -> Set<String> {
         var folders: Set<String> = [file.deletingLastPathComponent().path]
-        let subagents = file.deletingPathExtension().appendingPathComponent("subagents").path
-        var isFolder: ObjCBool = false
-        if FileManager.default.fileExists(atPath: subagents, isDirectory: &isFolder), isFolder.boolValue { folders.insert(subagents) }
+        for folder in [file.deletingPathExtension(), file.deletingPathExtension().appendingPathComponent("subagents")] {
+            var isFolder: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else { break }
+            folders.insert(folder.path)
+        }
         return folders
     }
 }

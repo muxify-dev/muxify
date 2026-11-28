@@ -26,7 +26,7 @@ private struct ClaudeFile {
     func append(_ text: String) throws {
         if !FileManager.default.fileExists(atPath: url.path) {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-            FileManager.default.createFile(atPath: url.path, contents: nil)
+            _ = FileManager.default.createFile(atPath: url.path, contents: nil)
         }
         let handle = try FileHandle(forWritingTo: url)
         defer { try? handle.close() }
@@ -64,7 +64,7 @@ final class ConversationTailTests: XCTestCase {
         for size in [1, 40, 7, 300, 11, 1000, 5, 2000] where offset < bytes.count {
             let end = min(offset + size, bytes.count)
             let handle = try { () -> FileHandle in
-                if !FileManager.default.fileExists(atPath: file.url.path) { FileManager.default.createFile(atPath: file.url.path, contents: nil) }
+                if !FileManager.default.fileExists(atPath: file.url.path) { _ = FileManager.default.createFile(atPath: file.url.path, contents: nil) }
                 return try FileHandle(forWritingTo: file.url)
             }()
             handle.seekToEndOfFile()
@@ -74,7 +74,7 @@ final class ConversationTailTests: XCTestCase {
         }
         if offset < bytes.count { try file.append(String(decoding: bytes[offset...], as: UTF8.self)) }
         let whole = TranscriptReader.conversation(in: bytes, kind: .claude)
-        try eventually("the tail has \(whole.entries.count) Entries") { entries(of: tail).count == whole.entries.count }
+        eventually("the tail has \(whole.entries.count) Entries") { entries(of: tail).count == whole.entries.count }
         XCTAssertEqual(entries(of: tail), whole.entries)
         XCTAssertEqual(tail.sync { $0.markers }, whole.markers)
         XCTAssertEqual(whole.markers, [Marker(before: 6, kind: .compacted)])
@@ -88,9 +88,9 @@ final class ConversationTailTests: XCTestCase {
         _ = tail.observe { if $0.restarted { restarted.add() } }
         tail.start()
         defer { tail.stop() }
-        try eventually("6 Entries") { entries(of: tail).count == 6 }
+        eventually("6 Entries") { entries(of: tail).count == 6 }
         try Data(ClaudeFile.exchange(2, from: 100).utf8).write(to: file.url)
-        try eventually("the tail starts again") { entries(of: tail).map(\.text) == ["entry 100", "entry 101"] }
+        eventually("the tail starts again") { entries(of: tail).map(\.text) == ["entry 100", "entry 101"] }
         XCTAssertEqual(entries(of: tail).map(\.index), [0, 1])
         XCTAssertEqual(restarted.current, 1)
     }
@@ -104,13 +104,13 @@ final class ConversationTailTests: XCTestCase {
         _ = tail.observe { rewritten.add($0.rewritten) }
         tail.start()
         defer { tail.stop() }
-        try eventually("3 Entries") { entries(of: tail).count == 3 }
+        eventually("3 Entries") { entries(of: tail).count == 3 }
         XCTAssertNil(entries(of: tail)[1].thread)
 
         let subagents = folder.appendingPathComponent("s1/subagents")
         try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
         try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
-        try eventually("the call has a thread") { entries(of: tail)[1].thread != nil }
+        eventually("the call has a thread") { entries(of: tail)[1].thread != nil }
         XCTAssertEqual(entries(of: tail)[1].thread, ThreadRef(id: "a1", kind: .claude, title: "look around"))
         XCTAssertEqual(rewritten.all, [1])
         XCTAssertEqual(entries(of: tail).count, 3, "the thread changed no Entry count")
@@ -164,13 +164,13 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: file))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        try eventually("the head and 5 Entries") { received.items.count == 6 }
+        eventually("the head and 5 Entries") { received.items.count == 6 }
         XCTAssertEqual(received.heads, [ConversationHead(agent: .claude, id: "c-1", count: 5, status: .working)])
         XCTAssertEqual(received.entries.map(\.entry.index), [0, 1, 2, 3, 4])
         XCTAssertEqual(received.entries.map(\.entry.turn), [1, 1, 2, 2, 3], "a prompt opens a turn")
 
         try file.append(ClaudeFile.exchange(3, from: 5))
-        try eventually("3 more Entries") { received.entries.count == 8 }
+        eventually("3 more Entries") { received.entries.count == 8 }
         XCTAssertEqual(received.entries.map(\.entry.index), Array(0..<8))
         XCTAssertEqual(received.entries.last?.entry.text, "entry 7")
         XCTAssertEqual(received.heads.count, 1, "an append is no new head")
@@ -183,14 +183,14 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: file))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        try eventually("200 Entries") { received.entries.count == 200 }
+        eventually("200 Entries") { received.entries.count == 200 }
         XCTAssertEqual(received.entries.map(\.entry.index), Array(250..<450))
         XCTAssertEqual(received.heads.first?.count, 450)
 
         // `after` far behind is the same as an open.
         let (far, farReceived) = subscribe(feed, after: 3, have: "c-1")
         defer { far.cancel() }
-        try eventually("200 Entries for after 3") { farReceived.entries.count == 200 }
+        eventually("200 Entries for after 3") { farReceived.entries.count == 200 }
         XCTAssertEqual(farReceived.entries.map(\.entry.index), Array(250..<450))
     }
 
@@ -203,7 +203,7 @@ final class ConversationFeedTests: XCTestCase {
         let (other, otherGot) = subscribe(feed, after: 6, have: "c-0")
         let (unknown, unknownGot) = subscribe(feed, after: 6, have: nil)
         defer { [resumed, other, unknown].forEach { $0.cancel() } }
-        try eventually("the Entries") { got.entries.count == 3 && otherGot.entries.count == 10 && unknownGot.entries.count == 10 }
+        eventually("the Entries") { got.entries.count == 3 && otherGot.entries.count == 10 && unknownGot.entries.count == 10 }
         XCTAssertEqual(got.entries.map(\.entry.index), [7, 8, 9])
         XCTAssertEqual(got.heads.first?.count, 10)
         XCTAssertEqual(otherGot.entries.map(\.entry.index), Array(0..<10), "a different id ignores after")
@@ -217,10 +217,10 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: first))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        try eventually("4 Entries") { received.entries.count == 4 }
+        eventually("4 Entries") { received.entries.count == 4 }
 
         feed.update(snapshot(conversation: "c-2", file: second))
-        try eventually("the new head and its Entry") { received.heads.count == 2 && received.entries.count == 5 }
+        eventually("the new head and its Entry") { received.heads.count == 2 && received.entries.count == 5 }
         XCTAssertEqual(received.heads.last, ConversationHead(agent: .claude, id: "c-2", count: 1, status: .working))
         let newHead = try XCTUnwrap(received.items.firstIndex { if case .head(let head) = $0 { head.id == "c-2" } else { false } })
         XCTAssertEqual(received.items.count - newHead, 2, "the new head comes right before the new file's Entry")
@@ -229,7 +229,7 @@ final class ConversationFeedTests: XCTestCase {
 
         try first.append(ClaudeFile.line("user", "old file moves on"))
         try second.append(ClaudeFile.line("assistant", "new file"))
-        try eventually("the new file's append") { received.entries.last?.entry.text == "new file" }
+        eventually("the new file's append") { received.entries.last?.entry.text == "new file" }
         XCTAssertFalse(received.entries.contains { $0.entry.text == "old file moves on" }, "the old file is no longer followed")
     }
 
@@ -240,12 +240,12 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: file))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        try eventually("2 Entries") { received.entries.count == 2 }
+        eventually("2 Entries") { received.entries.count == 2 }
         feed.update(snapshot(conversation: "c-1", file: file, status: "done"))
-        try eventually("a head with done") { received.heads.last?.status == .done }
+        eventually("a head with done") { received.heads.last?.status == .done }
         XCTAssertEqual(received.heads.last, ConversationHead(agent: .claude, id: "c-1", count: 2, status: .done))
         feed.update(snapshot(conversation: "c-1", file: file, agent: ""))
-        try eventually("a head with no Agent") { received.heads.last?.agent == nil }
+        eventually("a head with no Agent") { received.heads.last?.agent == nil }
         XCTAssertEqual(received.heads.last, ConversationHead(agent: nil, id: nil, count: 0, status: nil))
         XCTAssertEqual(received.entries.count, 2)
     }
@@ -256,12 +256,12 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: file))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        try eventually("an empty head") { received.heads.count == 1 }
+        eventually("an empty head") { received.heads.count == 1 }
         XCTAssertEqual(received.heads.first?.count, 0)
         try FileManager.default.createDirectory(at: file.url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try file.append(ClaudeFile.exchange(2))
         // A Pane update looks for the file again, as a status report of the Agent gives one.
-        try eventually("the 2 Entries") {
+        eventually("the 2 Entries") {
             feed.update(snapshot(conversation: "c-1", file: file))
             return received.entries.count == 2
         }
@@ -275,11 +275,11 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: file))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        try eventually("the items") { received.items.count == 5 }
+        eventually("the items") { received.items.count == 5 }
         XCTAssertEqual(received.items[3], .marker(Marker(before: 2, kind: .compacted)))
         if case .entry(let entry) = received.items[4] { XCTAssertEqual(entry.entry.index, 2) } else { XCTFail("\(received.items)") }
         try file.append(ClaudeFile.compact)
-        try eventually("the trailing Marker") { received.items.count == 6 }
+        eventually("the trailing Marker") { received.items.count == 6 }
         XCTAssertEqual(received.items[5], .marker(Marker(before: 3, kind: .compacted)))
     }
 
@@ -291,7 +291,7 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: file))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        try eventually("2 Entries") { received.entries.count == 2 }
+        eventually("2 Entries") { received.entries.count == 2 }
         XCTAssertNil(received.entries[0].clipped)
         let clipped = received.entries[1]
         XCTAssertEqual(clipped.entry.text, String(repeating: "a", count: 4095), "the two bytes of é do not fit, so the cut is before it")
@@ -327,18 +327,18 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: file))
         let (one, first) = subscribe(feed)
         let (two, second) = subscribe(feed)
-        try eventually("both have 3 Entries") { first.entries.count == 3 && second.entries.count == 3 }
+        eventually("both have 3 Entries") { first.entries.count == 3 && second.entries.count == 3 }
         XCTAssertEqual(opens.current, 1, "one tail read the file once for both")
         XCTAssertEqual(feed.tailCount, 1)
 
         try file.append(ClaudeFile.line("user", "more"))
-        try eventually("both have 4") { first.entries.count == 4 && second.entries.count == 4 }
+        eventually("both have 4") { first.entries.count == 4 && second.entries.count == 4 }
         XCTAssertEqual(opens.current, 2, "one more read for the append, not one for each subscriber")
 
         one.cancel()
-        try eventually("one subscriber left") { feed.tailCount == 1 && feed.subscriberCount == 1 }
+        eventually("one subscriber left") { feed.tailCount == 1 && feed.subscriberCount == 1 }
         two.cancel()
-        try eventually("no tail left") { feed.tailCount == 0 && !feed.hasSubscribers }
+        eventually("no tail left") { feed.tailCount == 0 && !feed.hasSubscribers }
     }
 
     func testASubagentIsFollowedByItsThreadAndAParentsCallGetsItsThreadLater() throws {
@@ -348,23 +348,23 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: parent))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        try eventually("2 Entries") { received.entries.count == 2 }
+        eventually("2 Entries") { received.entries.count == 2 }
 
         let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
         let child = ClaudeFile(url: subagents.appendingPathComponent("agent-a1.jsonl"))
         try child.append(ClaudeFile.line("user", "look") + ClaudeFile.line("assistant", "found it"))
         try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
-        try eventually("the call Entry is sent again with its thread") { received.entries.count == 3 }
+        eventually("the call Entry is sent again with its thread") { received.entries.count == 3 }
         XCTAssertEqual(received.entries[2].entry.index, 1)
         XCTAssertEqual(received.entries[2].entry.thread, ThreadRef(id: "a1", kind: .claude, title: "look around"))
 
         let threadReceived = Received()
         let thread = feed.subscribe(.thread(id: "a1", kind: .claude, parent: "c-1"), after: nil, have: nil) { threadReceived.add($0) }
         defer { thread.cancel() }
-        try eventually("the thread's Entries") { threadReceived.entries.count == 2 }
+        eventually("the thread's Entries") { threadReceived.entries.count == 2 }
         XCTAssertEqual(threadReceived.heads, [ConversationHead(agent: .claude, id: "a1", count: 2, status: nil)])
         XCTAssertEqual(threadReceived.entries.map(\.entry.text), ["look", "found it"])
         try child.append(ClaudeFile.line("assistant", "and more"))
-        try eventually("the thread's append") { threadReceived.entries.count == 3 }
+        eventually("the thread's append") { threadReceived.entries.count == 3 }
     }
 }
