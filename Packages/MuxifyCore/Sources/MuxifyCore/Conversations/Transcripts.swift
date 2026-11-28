@@ -29,26 +29,33 @@ public struct TranscriptRoots: Equatable, Sendable {
     /// is used, with no walk of the folder, when it names a regular file whose name ends with the conversation id. Else
     /// the folder is walked, as for an older Extension. Nil when neither finds a file, or when the id is not safe to read.
     public func transcript(of conversation: AgentConversation, recorded: String?) -> URL? {
-        guard conversation.hasSafeID, let root = folder(for: conversation.kind) else { return nil }
-        let id = conversation.id
-        let matches: (String) -> Bool
-        switch conversation.kind {
-        case .claude: matches = { $0 == id + ".jsonl" }
-        case .codex: matches = { $0.hasSuffix("-\(id).jsonl") }
-        case .pi: matches = { $0.hasSuffix("_\(id).jsonl") }
-        case .opencode: return nil
-        }
-        if let recorded, !recorded.isEmpty {
-            let file = URL(fileURLWithPath: recorded)
+        if let file = recordedTranscript(of: conversation, recorded: recorded) {
             var isFolder: ObjCBool = false
-            if matches(file.lastPathComponent), FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder), !isFolder.boolValue {
-                return file
-            }
+            if FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder), !isFolder.boolValue { return file }
         }
-        guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
+        guard conversation.hasSafeID, let root = folder(for: conversation.kind), let matches = Self.fileName(of: conversation),
+              let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
                                                          options: [.skipsHiddenFiles]) else { return nil }
         for case let file as URL in files where matches(file.lastPathComponent) { return file }
         return nil
+    }
+
+    /// The file that `recorded` names for `conversation`, whether or not it exists yet: a new conversation's Transcript is
+    /// written after its id is known. Nil when the path is empty or its name does not end with the conversation id.
+    public func recordedTranscript(of conversation: AgentConversation, recorded: String?) -> URL? {
+        guard conversation.hasSafeID, let recorded, !recorded.isEmpty, let matches = Self.fileName(of: conversation) else { return nil }
+        let file = URL(fileURLWithPath: recorded)
+        return matches(file.lastPathComponent) ? file : nil
+    }
+
+    private static func fileName(of conversation: AgentConversation) -> ((String) -> Bool)? {
+        let id = conversation.id
+        switch conversation.kind {
+        case .claude: return { $0 == id + ".jsonl" }
+        case .codex: return { $0.hasSuffix("-\(id).jsonl") }
+        case .pi: return { $0.hasSuffix("_\(id).jsonl") }
+        case .opencode: return nil
+        }
     }
 
     /// The kind whose folder holds `file`, through symlinks too.

@@ -58,8 +58,9 @@ struct SubagentThreads {
                   let task = input["task_name"] as? String, let name = task.split(separator: "/").last else { return nil }
             return (entry.index, String(name))
         }
+        guard !spawns.isEmpty else { return [:] }
         if parentID == nil { parentID = sessionMeta(of: transcript)?["id"] as? String }
-        guard !spawns.isEmpty, let parent = parentID else { return [:] }
+        guard let parent = parentID else { return [:] }
         var unclaimed = spawns
         var found: [Int: ThreadRef] = [:]
         for rollout in Self.rollouts(from: transcript) {
