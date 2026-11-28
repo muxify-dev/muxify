@@ -15,13 +15,20 @@
 # Outside tmux there is no Pane to report on.
 [ -n "${TMUX_PANE:-}" ] || exit 0
 
-# Read the event once. Payloads carrying an agent_id come from subagents and
-# yield an empty event, so only the main conversation drives the Status.
+# Read the payload with one jq, the hook's main cost. Payloads carrying an agent_id come from
+# subagents and yield an empty event, so only the main conversation drives the Status.
 payload=$(cat)
-event=$(printf '%s' "$payload" | jq -r 'if (.agent_id // "") != "" then "" else (.hook_event_name // "") end' 2>/dev/null) || exit 0
-
-conversation=$(printf '%s' "$payload" | jq -r '.session_id // ""' 2>/dev/null)
-transcript=$(printf '%s' "$payload" | jq -r '.transcript_path // ""' 2>/dev/null)
+fields=$(printf '%s' "$payload" | jq -r '
+	(if (.agent_id // "") != "" then "" else (.hook_event_name // "") end),
+	(.session_id // ""),
+	(.transcript_path // "")' 2>/dev/null) || exit 0
+{
+	IFS= read -r event
+	IFS= read -r conversation
+	IFS= read -r transcript
+} <<EOF
+$fields
+EOF
 pane=$TMUX_PANE
 
 case $event in
