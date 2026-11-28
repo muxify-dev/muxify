@@ -53,8 +53,21 @@ struct TranscriptDecoder {
 
     /// Whether `line` was a JSON object, which a decoder then read.
     private mutating func decodeLine(_ line: Data) -> Bool {
-        guard let decode, !line.isEmpty, let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return false }
-        add(decode(record, &toolNames))
-        return true
+        guard let decode, !line.isEmpty else { return false }
+        // The parse of a line makes Foundation objects that are freed when the pool drains. Draining after each line keeps
+        // a read of a big file from holding all of them at once.
+        return pooled {
+            guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return false }
+            add(decode(record, &toolNames))
+            return true
+        }
+    }
+
+    private func pooled<T>(_ body: () -> T) -> T {
+        #if canImport(ObjectiveC)
+        return autoreleasepool(invoking: body)
+        #else
+        return body()
+        #endif
     }
 }
