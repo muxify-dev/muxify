@@ -54,7 +54,7 @@ extension EnvironmentRequest {
                 self.init(.forget(choices: [], worktrees: []), target: try pane(values["pane"]))
             }
         case "/lock", "/unlock":
-            let verb = parts.path == "/lock" ? "make-guest" : "bench"
+            let verb = parts.path == "/lock" ? "unbench" : "bench"
             throw TopicRequestError.removedForm("muxify://topic\(parts.path) is gone. Use: muxify topic \(verb) --session <name>")
         case "/move":
             try keys(["pane", "topic"])

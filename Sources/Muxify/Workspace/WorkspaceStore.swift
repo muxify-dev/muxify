@@ -330,8 +330,7 @@ final class WorkspaceStore {
         guard let target = Self.target(of: id) else { return }
         let outcome = board.steps(of: id).outcome(step)
         if outcome == .unbench, case .topic(let topic) = id {
-            // STOPGAP: the wire verb is still `make_guest`; the Host runs it as Unbench (step 4 renames it).
-            perform(EnvironmentRequest(.makeGuest, target: .topic(.id(topic))))
+            perform(EnvironmentRequest(.unbenchTopic, target: .topic(.id(topic))))
             return
         }
         if outcome == .reorder(.after(.benchLine)), !benchShown, benchPeek != .all, board.activeTopic?.listID != id { benchPeek = TopicGroupID(id).map(BoardModel.BenchPeek.card) }
@@ -450,11 +449,11 @@ final class WorkspaceStore {
         return selectedWindow.map { .session($0.sessionID) }
     }
 
-    /// Make a Guest goes through the Topic service, as `muxify topic make-guest` does (ADR 0032). A No Topic Session
-    /// becomes a Board Session among the Guests.
+    /// Unbench goes through the Topic service, as `muxify topic unbench` does (ADR 0032). A No Topic Session
+    /// becomes a Board Session directly above the Bench line.
     func makeGuest(_ card: GuestCard) {
         guard guestState(of: card) == false, let target = card.target else { return }
-        perform(EnvironmentRequest(.makeGuest, target: target))
+        perform(EnvironmentRequest(.unbenchTopic, target: target))
     }
 
     /// Whether Move Topic Up (`previous`) or Down (`next`) can move the card of the Active Topic or Board Session, as
@@ -1067,7 +1066,7 @@ final class WorkspaceStore {
 
     /// Choose In Play goes through the Topic service, as `muxify topic choose-in-play` does.
     func chooseInPlay(_ cards: [TopicGroupID]) {
-        perform(EnvironmentRequest(.chooseInPlay(cards.compactMap { $0.listID.flatMap(Self.ref(of:)) })))
+        perform(EnvironmentRequest(.chooseUnbenched(cards.compactMap { $0.listID.flatMap(Self.ref(of:)) })))
     }
 
     /// The card of the Location while it is In Play and the Bench has a card for Replace from Bench to put in its place.

@@ -300,14 +300,16 @@ do not end the row. A Topic that the user makes from a Board Session takes the
 row's `order` and its section: its In Play place, or its place among the Guests
 with the Guest mark.
 
-`muxify topic make-guest --session <name>` and `muxify topic bench --session
+`muxify topic unbench --session <name>` and `muxify topic bench --session
 <name>` write and end a row through the Topic service. `muxify topic reopen
 --board-session <id>`, `muxify topic start-fresh --board-session <id>` and
 `muxify topic bench --board-session <id>` take a Board Session by its id, also a
 Dormant one, which `muxify environment show` gives on its `dormant session`
-line. `muxify session move`, `muxify topic fill-place`, `muxify topic
-replace-from-bench` and `muxify topic choose-in-play` take `--board-session
-<id>` too. `muxify session lock`, `muxify session unlock` and the URLs
+line. `muxify session move`, `muxify topic replace-from-bench` and `muxify topic
+choose-unbenched` take `--board-session <id>` too. `muxify board bench-line
+up|down|--after <card>` moves the Bench line, and `--after-board-session <id>`
+names a Board Session for it. `muxify topic make-guest` is an alias of `topic
+unbench`, and `topic fill-place` and `topic choose-in-play` are gone. `muxify session lock`, `muxify session unlock` and the URLs
 `muxify://topic/lock` and `muxify://topic/unlock` are gone.
 
 An older Muxify kept the card of a No Topic Session in the tmux Session option

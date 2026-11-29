@@ -25,7 +25,7 @@ final class LiveHostServerTests: XCTestCase {
         XCTAssertEqual(server.session.peerBuild, host.versionLine)
         try await host.wait("no first item", seconds: 15, server) { !server.recorder.items.isEmpty }
         let main = "session " + (try host.sessionID("main"))
-        XCTAssertTrue(server.recorder.keys.isSuperset(of: [main, "open_places", "server"]), "\(server.recorder.keys)")
+        XCTAssertTrue(server.recorder.keys.isSuperset(of: [main, "bench_line", "server"]), "\(server.recorder.keys)")
         XCTAssertTrue(host.isolated(server), "\(String(describing: server.recorder.state.server?.socketPath))")
         try await host.settle(server.recorder)
 
@@ -72,7 +72,7 @@ final class LiveHostServerTests: XCTestCase {
         let first = try await host.startServer()
         try await host.wait("no first item", seconds: 15, first) { first.recorder.state.server != nil }
         let expected: Set<String> = ["session " + (try host.sessionID("main")), "session " + (try host.sessionID("kept")),
-                                     "topic " + topic, "open_places", "server"]
+                                     "topic " + topic, "bench_line", "server"]
         XCTAssertTrue(first.recorder.keys.isSuperset(of: expected), "\(first.recorder.keys)")
 
         host.killMaster()

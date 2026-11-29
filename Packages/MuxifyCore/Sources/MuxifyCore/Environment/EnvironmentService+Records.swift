@@ -10,11 +10,18 @@ extension EnvironmentService {
         case .pin: return pin(request, true, client: client)
         case .unpin: return pin(request, false, client: client)
         case .moveCard(let move): return moveCard(request, move, client: client)
-        case .chooseInPlay(let cards): return chooseUnbenched(cards, client: client)
+        case .moveBenchLine(let move): return moveBenchLine(move)
+        case .chooseUnbenched(let cards): return chooseUnbenched(cards)
         case .replaceFromBench(let benched): return replaceFromBench(request, with: benched, client: client)
-        case .makeGuest: return unbench(request, client: client)
+        case .unbenchTopic: return unbench(request, client: client)
         case .benchTopic: return bench(request, client: client)
-        case .fillOpenPlace: return unbench(request, client: client)
+        // The mapping for a client that did not declare `bench-line` (ADR 0106), which protocol 3 removes with the
+        // `in_play` form of the snapshot (`EnvironmentSnapshot.inPlayForm`).
+        case .chooseInPlay(let cards): return chooseUnbenched(cards)
+        case .makeGuest: return unbench(request, client: client)
+        case .fillOpenPlace(let place):
+            return .failed(TopicFailure(kind: .placeNotOpen, phase: .nothingChanged,
+                                        message: "In Play place \(place) is not an Open Place: the Board has no Open Places."))
         case .markRead(let change, let scope): return markRead(request, change, scope: scope, client: client)
         case .markAllRead: return markRead(request, .read, scope: nil, client: client)
         default: preconditionFailure("\(request.command) is not in the records lane")
@@ -50,7 +57,7 @@ extension EnvironmentService {
                 switch outcome {
                 case .atEnd: throw TopicRequestError.cardAtEnd(card: card.label, up: move == .up, pinned: card.pinned)
                 case .hidden:
-                    if let window = card.withoutCard { throw TopicRequestError.cardHidden(Self.makeGuestFirst(window)) }
+                    if let window = card.withoutCard { throw TopicRequestError.cardHidden(Self.unbenchFirst(window)) }
                     throw TopicRequestError.cardHidden("\(card.label) has no card on the Board.")
                 case .addToBoard:
                     guard let window = card.withoutCard else { return .changed(card.change) }
@@ -76,14 +83,33 @@ extension EnvironmentService {
         }
     }
 
-    /// Choose Unbenched writes the order of the Board, as a card move does. STOPGAP: the wire verb is still
-    /// `choose_in_play`; step 4 renames it.
-    private func chooseUnbenched(_ cards: [BoardCardRef], client: String?) -> EnvironmentResponse {
+    /// Choose Unbenched writes the order of the Board, as a card move does.
+    private func chooseUnbenched(_ cards: [BoardCardRef]) -> EnvironmentResponse {
         do {
             let snapshot = try serverSnapshot()
             let contents = try store.read()
             let chosen = try cards.map { try listID($0, contents: contents, snapshot: snapshot) }
             try store.write { try $0.chooseUnbenched(chosen) }
+            return .changed(TopicChange(topicID: nil))
+        } catch {
+            return .failed(failure(error, phase: .nothingChanged))
+        }
+    }
+
+    /// Raise, Lower or drop the Bench line: one write of the Board, with no target. A Board Session that goes below the line
+    /// leaves the Board.
+    private func moveBenchLine(_ move: BenchLineMove) -> EnvironmentResponse {
+        do {
+            let snapshot = try serverSnapshot()
+            let contents = try store.read()
+            let anchor: BoardCardID? = if case .after(let ref) = move { try listID(ref, contents: contents, snapshot: snapshot) } else { nil }
+            try store.write { transaction in
+                switch move {
+                case .up: transaction.raiseBenchLine()
+                case .down: transaction.lowerBenchLine()
+                case .after: try transaction.moveBenchLine(after: anchor!)
+                }
+            }
             return .changed(TopicChange(topicID: nil))
         } catch {
             return .failed(failure(error, phase: .nothingChanged))
@@ -106,7 +132,6 @@ extension EnvironmentService {
 
     /// Unbench writes the order of the Board: the card below the Bench line goes last above it. A No Topic Session that
     /// has no card becomes a Board Session directly above the line. A card that is above the line does not change.
-    /// STOPGAP: the wire verbs `make_guest` and `fill_open_place` both run it until step 4 replaces them.
     private func unbench(_ request: EnvironmentRequest, client: String?) -> EnvironmentResponse {
         var phase = TopicFailure.Phase.nothingChanged
         do {
@@ -219,13 +244,13 @@ extension EnvironmentService {
         case .topic(let topic): return .topic(try topic.resolve(in: contents.records).id)
         case .liveSession(let session): return .session(liveBoardSession(of: session.rawValue, contents: contents, snapshot: snapshot)?.id ?? session.rawValue)
         case .boardSession(let id): return .session(id)
-        // STOPGAP: no card fills an Open Place any more, so a ref to one names no card.
+        // The Board has no Open Place, so a ref to one names no card.
         case .openPlace: throw TopicOrder.Failure.sourceUnavailable
         }
     }
 
-    private static func makeGuestFirst(_ session: TmuxWindow) -> String {
-        "The Session \(session.sessionName) has no card on the Board. Add it to the Board first: muxify topic make-guest --session \(session.sessionID)."
+    private static func unbenchFirst(_ session: TmuxWindow) -> String {
+        "The Session \(session.sessionName) has no card on the Board. Add it to the Board first: muxify topic unbench --session \(session.sessionID)."
     }
 
     /// The card that a request acts on. `withoutCard` is set when the target is a No Topic Session that has no card and
@@ -269,7 +294,7 @@ extension EnvironmentService {
                                session: nil, withoutCard: nil)
         }
         guard let boardSession = liveBoardSession(of: window.sessionID, contents: contents, snapshot: snapshot) else {
-            guard allowSessionWithoutCard else { throw TopicRequestError.cardHidden(Self.makeGuestFirst(window)) }
+            guard allowSessionWithoutCard else { throw TopicRequestError.cardHidden(Self.unbenchFirst(window)) }
             return RequestCard(id: .session(window.sessionRecordID), label: "The Session " + window.sessionName, pinned: false,
                                session: window.sessionID, withoutCard: window)
         }

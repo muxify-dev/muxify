@@ -351,7 +351,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         if state.topicContents != topics { events.send(.topics(state.topicContents)) }
         if changes.contains(where: {
             switch $0 {
-            case .topic, .openPlaces, .boardSessions: false
+            case .topic, .openPlaces, .benchLine, .boardSessions: false
             case .session, .server: true
             }
         }) {

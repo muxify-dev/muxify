@@ -71,7 +71,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         /// kind of its own, not a `session` with no Session, so a reader that knows only the other kinds can draw it
         /// as a card it does not know.
         case dormantSession(id: String, name: String)
-        /// Only in the In Play places.
+        /// Only in the `in_play` places of a reader that did not declare `board`. No other reader gets one.
         case openPlace(id: String)
 
         private enum Kind: String, Codable { case topic, session, dormantSession = "dormant_session", openPlace = "open_place" }
@@ -121,18 +121,23 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         }
     }
 
-    /// The cards that are not Pinned, cut into the In Play sections. `kind` stays on the wire for the readers that
-    /// knew a second kind.
+    /// The cards that are not Pinned, cut at the Bench line. `kind` tells the form: `bench_line` for a client that declared
+    /// `bench-line`, `in_play` for the one that did not (`inPlayForm`).
     public enum Unpinned: Codable, Hashable, Sendable {
-        /// The places in place order (place number = index + 1), the Guests, and the Bench, top first.
+        /// The cards above the Bench line and the cards below it, top first (ADR 0106).
+        case benchLine(above: [Card], below: [Card])
+        /// The form of the Board before the Bench line: the places in place order (place number = index + 1), the Guests,
+        /// and the Bench, top first. Only a mapping now: `guests` is empty and `limit` is the number of places.
         case inPlay(limit: Int, places: [Card], guests: [Card], bench: [Card])
 
-        private enum Kind: String, Codable { case inPlay = "in_play" }
-        private enum CodingKeys: String, CodingKey { case kind, limit, places, guests, bench }
+        private enum Kind: String, Codable { case inPlay = "in_play", benchLine = "bench_line" }
+        private enum CodingKeys: String, CodingKey { case kind, limit, places, guests, bench, above, below }
 
         public init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             switch try values.decode(Kind.self, forKey: .kind) {
+            case .benchLine:
+                self = .benchLine(above: try values.decode([Card].self, forKey: .above), below: try values.decode([Card].self, forKey: .below))
             case .inPlay:
                 self = .inPlay(limit: try values.decode(Int.self, forKey: .limit), places: try values.decode([Card].self, forKey: .places),
                                guests: try values.decode([Card].self, forKey: .guests), bench: try values.decode([Card].self, forKey: .bench))
@@ -142,6 +147,10 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         public func encode(to encoder: Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
             switch self {
+            case .benchLine(let above, let below):
+                try values.encode(Kind.benchLine, forKey: .kind)
+                try values.encode(above, forKey: .above)
+                try values.encode(below, forKey: .below)
             case .inPlay(let limit, let places, let guests, let bench):
                 try values.encode(Kind.inPlay, forKey: .kind)
                 try values.encode(limit, forKey: .limit)
@@ -165,6 +174,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
     /// Every card in list order: the Pinned cards, then the others.
     public var cards: [Card] {
         switch unpinned {
+        case .benchLine(let above, let below): return pinned + above + below
         case .inPlay(_, let places, let guests, let bench): return pinned + places + guests + bench
         }
     }
@@ -193,17 +203,28 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
                     })
         }
         pinned = list.pinned.map(Card.init)
-        // STOPGAP until step 4 adds the Bench line to the wire: the phone's `in_play` form, with the cards above the line
-        // as its places, no Guests, and the cards below it as its Bench. Its `limit` is the number of cards above (ADR 0106).
         let cut = list.cut
-        unpinned = .inPlay(limit: cut.above.count, places: cut.above.map(Card.init), guests: [],
-                           bench: cut.below.map(Card.init))
+        unpinned = .benchLine(above: cut.above.map(Card.init), below: cut.below.map(Card.init))
         noTopic = firsts.filter { list.group(of: $0) == .noTopic }.map(\.sessionID)
     }
 }
 
 extension EnvironmentSnapshot {
-    /// The view for a reader that did not declare `board`: the same, without the Dormant Board Sessions. In an In Play
+    // The mapping for a reader that did not declare `bench-line` (ADR 0106). Protocol 3 deletes `inPlayForm`, `withoutBoard`'s
+    // use of it, and the `in_play` form with them (ADR 0106, "The removal of the mapping").
+
+    /// The view for a reader that did not declare `bench-line`: its `unpinned` is `in_play`, with the cards above the line
+    /// as `places`, no `guests`, the cards below as `bench`, and `limit` the number of cards above. It has no
+    /// `open_place` card. The Host runs that reader's `make_guest` as Unbench and its `choose_in_play` as Choose
+    /// Unbenched…, and refuses its `fill_open_place` (`EnvironmentService.changeRecords`).
+    public var inPlayForm: EnvironmentSnapshot {
+        guard case .benchLine(let above, let below) = unpinned else { return self }
+        var older = self
+        older.unpinned = .inPlay(limit: above.count, places: above, guests: [], bench: below)
+        return older
+    }
+
+    /// The view for a reader that did not declare `board`: `inPlayForm` without the Dormant Board Sessions. In an In Play
     /// place, an Open Place card with the Board Session's id stands for one, so each place keeps its number; a fill of
     /// that place fails, because it is not open. Such a reader knows only Topics among the Pinned cards, so a live
     /// Pinned Board Session is a No Topic Session there, in `no_topic`.
@@ -212,12 +233,11 @@ extension EnvironmentSnapshot {
         func held(_ places: [Card]) -> [Card] {
             places.map { if case .dormantSession(let id, _) = $0 { .openPlace(id: id) } else { $0 } }
         }
-        var older = self
+        var older = inPlayForm
         older.pinned = pinned.filter { if case .topic = $0 { true } else { false } }
         let pinnedSessions = Set(pinned.compactMap { if case .session(let id, _) = $0 { id } else { nil } })
         older.noTopic = sessions.map(\.id).filter { noTopic.contains($0) || pinnedSessions.contains($0) }
-        switch unpinned {
-        case .inPlay(let limit, let places, let guests, let bench):
+        if case .inPlay(let limit, let places, let guests, let bench) = older.unpinned {
             older.unpinned = .inPlay(limit: limit, places: held(places), guests: live(guests), bench: live(bench))
         }
         return older

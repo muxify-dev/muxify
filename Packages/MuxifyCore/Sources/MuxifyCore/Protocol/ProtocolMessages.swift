@@ -23,7 +23,7 @@ public enum HostProtocol {
     /// uses: the Mac `macCapabilities`, the phone all of them.
     public static let capabilities: [String] = HostCapability.allCases.map(\.rawValue)
     /// What the Mac uses of a Host Server's capabilities.
-    public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue]
+    public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -56,6 +56,14 @@ public enum HostCapability: String, CaseIterable, Sendable {
     case board
     /// `go_to`: the Mac app's whole Go to… list, and `visit_session`: a visit to a Session (ADR 0105).
     case goTo = "go-to"
+    /// The movable Bench line (ADR 0106): the `bench_line` event of the `environment` subscription, `unpinned: {kind:
+    /// "bench_line", above, below}` in `snapshot` items and `environment_show` answers, the failure kinds
+    /// `card_not_above_line` and `card_not_below_line`, and the requests `unbench_topic`, `move_bench_line` and
+    /// `choose_unbenched`. A client that did not declare it gets no `bench_line` event and no `open_place` card: its
+    /// `unpinned` is `in_play` with the cards above the line as `places`, no `guests`, and the cards below as `bench`
+    /// (`EnvironmentSnapshot.inPlayForm`). The Host runs its `make_guest` as Unbench and its `choose_in_play` as Choose
+    /// Unbenched…, and refuses its `fill_open_place`. It implies `board`.
+    case benchLine = "bench-line"
 }
 
 /// The `kind` of a frame.
@@ -379,8 +387,8 @@ public enum MacRequest: Codable, Equatable, Sendable {
 
 /// What a `subscribe` request subscribes to. Later releases add cases.
 public enum HostSubscription: Codable, Equatable, Sendable {
-    /// The Host's Sessions, Topic records, Open Places and server, as `EnvironmentItem`s keyed `session <id>`,
-    /// `topic <id>`, `open_places` and `server`.
+    /// The Host's Sessions, Topic records, Bench line, Board Sessions and server, as `EnvironmentItem`s keyed `session <id>`,
+    /// `topic <id>`, `bench_line`, `board_sessions` and `server`.
     case environment
     /// The Host's Config, as `HostConfig` items keyed `config`: the whole Config each time, first at once, then
     /// after each change in its folders that changes it. One without `text` says the Host has no Config.

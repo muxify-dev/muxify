@@ -7,10 +7,13 @@ import MuxifyTestSupport
 final class ProtocolWireTests: XCTestCase {
     private static let build = "muxify 1a2b3c4 1763100000"
 
+    /// What a Host Server declared before `bench-line`, which `6-go-to` pins.
+    private static let goToCapabilities = ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line", "board", "go-to"]
+
     private static let requestID = RequestID("3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c")!
 
     /// No Settled Topic: its detail holds a date that the Host formats in its own locale.
-    private func thisReleasesFrames() throws -> [Data] {
+    private func goToFrames() throws -> [Data] {
         let backend = try XCTUnwrap(Tag(name: "backend"))
         var topics = Config.Topics()
         topics.tags = ConfigTags([TagDefinition(tag: backend)])
@@ -36,8 +39,8 @@ final class ProtocolWireTests: XCTestCase {
         let typed = GoToRequest(query: "mu", currentSession: "api/ship")
         let tagged = GoToRequest(tag: backend)
         return [
-            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: HostProtocol.capabilities)),
-            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: HostProtocol.capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: Self.goToCapabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: Self.goToCapabilities)),
             try ProtocolLine.request(id: 1, HostRequest.goTo(typed)),
             try ProtocolLine.ok(id: 1, answer(typed)),
             try ProtocolLine.request(id: 2, HostRequest.goTo(GoToRequest(query: "#back", currentSession: "api/ship"))),
@@ -46,6 +49,46 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 3, answer(tagged)),
             try ProtocolLine.request(id: 4, HostRequest.visitSession(VisitSession(session: "muxify"))),
             try ProtocolLine.ok(id: 4, ProtocolEmpty()),
+        ]
+    }
+
+    /// The movable Bench line (`bench-line`), pinned in `7-bench-line`. The Mac declares the capability and gets the stored
+    /// order of the line as an event, with the snapshot's `bench_line` form in `unpinned`. It unbenches a card, moves the
+    /// line up, down and after a card, and chooses the cards above it. A refusal names the line.
+    private func benchLineFrames() throws -> [Data] {
+        let capabilities = ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line", "board", "go-to",
+                            "bench-line"]
+        var above = TopicRecord(id: "t1", title: "Ship"), below = TopicRecord(id: "t2", title: "Fix")
+        above.order = 0
+        below.order = 2
+        let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "work", sessionActivity: 1763100000)
+        let shown = EnvironmentShown(contents: TopicContents(records: [above, below], benchLine: 1),
+                                     tmux: TmuxSnapshot(windows: [window], clients: [], panes: [], serverRunning: true), config: Config())
+        func request(_ id: Int, _ command: EnvironmentCommand, target: EnvironmentTarget? = nil) throws -> Data {
+            try ProtocolLine.request(id: id, HostRequest.environment(EnvironmentRequest(command, target: target)))
+        }
+        let refusal = TopicFailure(kind: .cardNotBelowLine, phase: .nothingChanged, message: "The card is not below the Bench line.")
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["status-line", "board", "bench-line"],
+                                                 nonce: "0a1b2c3d")),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.environment)),
+            try ProtocolLine.item(id: 1, EnvironmentItem(changes: [.benchLine(1)])),
+            try ProtocolLine.item(id: 1, EnvironmentItem(changes: [.benchLine(2.5)])),
+            try request(2, .unbenchTopic, target: .topic(.id("t2"))),
+            try ProtocolLine.ok(id: 2, EnvironmentResponse.changed(TopicChange(topicID: "t2"))),
+            try request(3, .moveBenchLine(.up)),
+            try ProtocolLine.ok(id: 3, EnvironmentResponse.changed(TopicChange(topicID: nil))),
+            try request(4, .moveBenchLine(.down)),
+            try ProtocolLine.ok(id: 4, EnvironmentResponse.changed(TopicChange(topicID: nil))),
+            try request(5, .moveBenchLine(.after(.topic(.id("t1"))))),
+            try ProtocolLine.ok(id: 5, EnvironmentResponse.changed(TopicChange(topicID: nil))),
+            try request(6, .chooseUnbenched([.topic(.id("t2")), .liveSession(SessionID(rawValue: "$1")!), .boardSession("s1")])),
+            try ProtocolLine.ok(id: 6, EnvironmentResponse.changed(TopicChange(topicID: nil))),
+            try ProtocolLine.request(id: 7, HostRequest.subscribe(.snapshot)),
+            try ProtocolLine.item(id: 7, shown),
+            try request(8, .unbenchTopic, target: .topic(.id("t1"))),
+            ProtocolLine.error(id: 8, ProtocolError(.failed, refusal.message, topicFailure: refusal)),
         ]
     }
 
@@ -70,7 +113,7 @@ final class ProtocolWireTests: XCTestCase {
                                      tmux: TmuxSnapshot(windows: [docs], clients: [], panes: [], serverRunning: true), config: Config())
         return [
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
-            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: HostProtocol.macCapabilities,
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["status-line", "board"],
                                                  nonce: "0a1b2c3d")),
             try ProtocolLine.request(id: 1, HostRequest.subscribe(.environment)),
             try ProtocolLine.item(id: 1, EnvironmentItem(changes: [.boardSessions(boardSessions)])),
@@ -80,7 +123,7 @@ final class ProtocolWireTests: XCTestCase {
                                                                                        target: .boardSession("s2")))),
             try ProtocolLine.ok(id: 3, EnvironmentResponse.changed(TopicChange(topicID: nil))),
             try ProtocolLine.request(id: 4, HostRequest.subscribe(.snapshot)),
-            try ProtocolLine.item(id: 4, shown),
+            try ProtocolLine.item(id: 4, BoardForm.inPlay.shown(shown)),
             try ProtocolLine.request(id: 5, HostRequest.environment(EnvironmentRequest(.startFresh, target: .boardSession("s1")))),
             try ProtocolLine.ok(id: 5, EnvironmentResponse.changed(TopicChange(topicID: nil, session: SessionID(rawValue: "$5"), sessionName: "notes"))),
             try ProtocolLine.request(id: 6, HostRequest.environment(EnvironmentRequest(.pin, target: .boardSession("s2")))),
@@ -155,8 +198,8 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 10, StoredBrowser(tabURLs: ["https://github.com/", "about:blank"], activeTab: 1).agentTabs(opening: ["example.com"])),
             ProtocolLine.error(id: 11, ProtocolError(.failed, StoredBrowser.noWindow("@99"))),
             try ProtocolLine.request(id: 12, HostRequest.subscribe(.snapshot)),
-            try ProtocolLine.item(id: 12, Self.snapshotItems.first),
-            try ProtocolLine.item(id: 12, Self.snapshotItems.later),
+            try ProtocolLine.item(id: 12, BoardForm.withoutBoard.shown(Self.snapshotItems.first)),
+            try ProtocolLine.item(id: 12, BoardForm.withoutBoard.shown(Self.snapshotItems.later)),
         ]
     }
 
@@ -392,7 +435,7 @@ final class ProtocolWireTests: XCTestCase {
         record.isUnread = true
         let changes: [EnvironmentChange] = [
             .session("$1", EnvironmentSession(windows: [window], panes: [pane])), .session("$9", nil),
-            .topic("t1", record), .topic("t2", nil), .openPlaces,
+            .topic("t1", record), .topic("t2", nil), .openPlaces, .benchLine(2.5), .benchLine(nil),
             .boardSessions([BoardSession(id: "s1", order: 2, isGuest: true, session: .object(["name": .string("work"), "directory": .string("/w")]))]),
             .server(EnvironmentServer(isRunning: false, home: "/home/u", hostName: "box")),
         ]
@@ -407,8 +450,16 @@ final class ProtocolWireTests: XCTestCase {
         XCTAssertEqual(session.windows.first?.storedBrowser, window.storedBrowser)
         XCTAssertEqual(session.windows.first?.openRequests, ["https://b"])
         XCTAssertEqual(decoded.changes[2], .topic("t1", record))
-        XCTAssertEqual(decoded.changes[5], changes[5], "the Board Sessions come whole, with their Remembered Sessions")
-        XCTAssertEqual(decoded.changes[6], changes[6])
+        XCTAssertEqual(decoded.changes[5], .benchLine(2.5))
+        XCTAssertEqual(decoded.changes[6], .benchLine(nil), "a null order is an event of its own: no line is stored")
+        XCTAssertEqual(decoded.changes[7], changes[7], "the Board Sessions come whole, with their Remembered Sessions")
+        XCTAssertEqual(decoded.changes[8], changes[8])
+        func text(_ change: EnvironmentChange) throws -> String {
+            String(decoding: try JSONEncoder().encode(change), as: UTF8.self)
+        }
+        XCTAssertEqual(try text(.benchLine(2.5)), #"{"bench_line":2.5}"#)
+        XCTAssertEqual(try text(.benchLine(nil)), #"{"bench_line":null}"#)
+        XCTAssertEqual(EnvironmentChange.benchLine(1).key, "bench_line")
     }
 
     func testAnOlderMacGetsTheLockOrderOnEachWindowOfALiveBoardSessionAndTheMacReadsTheSameSession() throws {
@@ -452,7 +503,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to"])
+                                                   "board", "go-to", "bench-line"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -564,7 +615,30 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board"], "the Mac declares it, so the server serves it")
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line"], "the Mac declares it, so the server serves it")
+    }
+
+    func testTheBenchLineRequestsAndFailureKindsArePinned() throws {
+        for (command, pinned) in [(EnvironmentCommand.unbenchTopic, #"{"unbench_topic":{}}"#),
+                                  (.moveBenchLine(.up), #"{"move_bench_line":{"move":{"up":{}}}}"#),
+                                  (.moveBenchLine(.down), #"{"move_bench_line":{"move":{"down":{}}}}"#),
+                                  (.moveBenchLine(.after(.topic(.id("t1")))),
+                                   #"{"move_bench_line":{"move":{"after":{"card":{"topic":{"ref":{"id":"t1"}}}}}}}"#),
+                                  (.chooseUnbenched([.topic(.id("t1")), .boardSession("s1")]),
+                                   #"{"choose_unbenched":{"cards":[{"topic":{"ref":{"id":"t1"}}},{"board_session":{"id":"s1"}}]}}"#)] {
+            let data = try JSONEncoder().encode(command)
+            XCTAssertEqual(try JSONDecoder().decode(EnvironmentCommand.self, from: data), command)
+            let object = try JSONSerialization.jsonObject(with: data)
+            let expected = try JSONSerialization.jsonObject(with: Data(pinned.utf8))
+            XCTAssertEqual(NSDictionary(dictionary: object as? [String: Any] ?? [:]), NSDictionary(dictionary: expected as? [String: Any] ?? [:]),
+                           pinned)
+        }
+        XCTAssertEqual(TopicFailure.Kind.cardNotAboveLine.rawValue, "card_not_above_line")
+        XCTAssertEqual(TopicFailure.Kind.cardNotBelowLine.rawValue, "card_not_below_line")
+        XCTAssertTrue(TopicFailure(kind: .cardNotBelowLine, phase: .nothingChanged, message: "m").isRefusal, "the ledger keeps a refusal")
+        XCTAssertEqual(BoardForm(declared: { _ in true }), .benchLine)
+        XCTAssertEqual(BoardForm(declared: { $0 == .board }), .inPlay)
+        XCTAssertEqual(BoardForm(declared: { _ in false }), .withoutBoard)
     }
 
     func testTheGoToRequestsRoundTripAndNeedTheirCapability() throws {
@@ -597,8 +671,8 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(6), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
-                                                                     "5-board", "6-go-to"])
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(7), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+                                                                     "5-board", "6-go-to", "7-bench-line"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -615,7 +689,7 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try thisReleasesFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try benchLineFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
             }
             if folder.lastPathComponent == "1-first-server" {
                 XCTAssertEqual(lines, try firstServersFrames().map { $0.dropLast() }, "the first server's messages still encode as pinned")
@@ -625,6 +699,9 @@ final class ProtocolWireTests: XCTestCase {
             }
             if folder.lastPathComponent == "3-colour-reports" {
                 XCTAssertEqual(lines, try colourReportsFrames().map { $0.dropLast() }, "protocol 2's messages still encode as pinned")
+            }
+            if folder.lastPathComponent == "6-go-to" {
+                XCTAssertEqual(lines, try goToFrames().map { $0.dropLast() }, "the Go to messages still encode as pinned")
             }
             if folder.lastPathComponent == "5-board" {
                 XCTAssertEqual(lines, try boardFrames().map { $0.dropLast() }, "the Board's messages still encode as pinned")

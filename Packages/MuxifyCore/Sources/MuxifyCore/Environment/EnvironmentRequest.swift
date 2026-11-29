@@ -213,7 +213,7 @@ public struct WorktreeStartChoice: Codable, Equatable, Sendable {
 
 /// One move of a card of the Board.
 public enum CardMove: Codable, Hashable, Sendable {
-    /// One card up or down among the cards that the Board shows now, or into the next In Play section (`TopicCards`).
+    /// One card up or down in the list of the cards with its Pin, where the Bench line counts as a neighbour (`TopicCards`).
     case up, down
     /// Next to another card, shown or not, as the Sidebar drag puts it.
     case before(BoardCardRef)
@@ -226,8 +226,21 @@ public enum CardMove: Codable, Hashable, Sendable {
     private enum TradeCodingKeys: String, CodingKey { case _0 = "card" }
 }
 
+/// Where `move_bench_line` puts the Bench line: past one card, or directly after a card (ADR 0106).
+public enum BenchLineMove: Codable, Hashable, Sendable {
+    /// Raise: the line moves up past one card, so one card fewer shows.
+    case up
+    /// Lower: the line moves down past one card, so one more card shows.
+    case down
+    /// Directly after the card, as a drag of the line drops it.
+    case after(BoardCardRef)
+
+    private enum AfterCodingKeys: String, CodingKey { case _0 = "card" }
+}
+
 /// A card on the wire: a Topic, a live Board Session by its tmux id, a Board Session, live or Dormant, by its id, or
-/// an Open Place by its id. An Open Place is only an anchor: the Sidebar drag puts a card before or after it.
+/// an Open Place by its id. The Board has no Open Place now, so a ref to one names no card; it still decodes, for an
+/// older client.
 public enum BoardCardRef: Codable, Hashable, Sendable {
     case topic(TopicRef)
     case liveSession(SessionID)
@@ -327,7 +340,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// Puts the target Session before or after another Session of its Topic, or one place up or down. From then on
     /// the Topic keeps its Sessions in the order the user gave them. `up` and `down` on a Board Session, which is in
     /// no Topic, move its card, as `moveCard` does, also when a `board_session` target names a Dormant one. `up` on a
-    /// Session in no Topic that has no card makes it a Board Session among the Guests.
+    /// Session in no Topic that has no card makes it a Board Session directly above the Bench line.
     case moveSession(to: TopicSessionPlacement)
     /// The target Topic lists its Sessions by when tmux created them again, in the Config's order.
     case sortSessions
@@ -358,30 +371,36 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// Kills the target's whole Session, with the same rules as `killWindow`.
     case killSession
     /// Pins or unpins the card of the target's open Topic, or of the target's Board Session, also when a
-    /// `board_session` target names a Dormant one. Pin puts it last among the Pinned cards; Unpin puts it at the end of
-    /// the Guests, as a Guest. A card that already has that Pin does not change.
+    /// `board_session` target names a Dormant one. Pin puts it last among the Pinned cards; Unpin puts it last above
+    /// the Bench line. A card that already has that Pin does not change.
     case pin
     case unpin
-    /// Moves the card of the target's Topic, or of the target's Board Session, among the cards with its Pin, or across the In Play lines.
+    /// Moves the card of the target's Topic, or of the target's Board Session, one card up or down in the list of the cards
+    /// with its Pin (the Bench line is a neighbour), or next to or in trade with another card.
     case moveCard(CardMove)
-    /// Choose In Play: the first `topics.in_play` of `cards` fill the In Play places in this order, and the places after
-    /// the last of them are Open Places. A Guest that fills a place loses its Guest mark. Of the other cards, a Topic
-    /// goes to the top of the Bench, a Guest stays a Guest, and a Board Session that held a place leaves the Board. It
-    /// takes no target.
+    /// Moves the Bench line (ADR 0106). A Board Session that goes below it leaves the Board. It takes no target. Needs a
+    /// client that declared `bench-line`.
+    case moveBenchLine(BenchLineMove)
+    /// Choose Unbenched (ADR 0107): `cards` go above the Bench line in this order, and every other card that is not Pinned
+    /// goes below it in its order. A Board Session that was above and is not chosen leaves the Board. It takes no target.
+    case chooseUnbenched([BoardCardRef])
+    /// An older client's Choose In Play, which the Host runs as `chooseUnbenched` with the same cards, in list order
+    /// (ADR 0106). Protocol 3 removes it.
     case chooseInPlay([BoardCardRef])
     /// The Benched Topic `with` takes the position of the target's card, which must be In Play. The target's card goes
     /// to the end of the Bench, and a Board Session leaves the Board.
     case replaceFromBench(with: BoardCardRef)
-    /// Make a Guest: the target's Benched Topic goes to the end of the Guests with the Guest mark, and no card goes to
-    /// the Bench for it. A target Session in no Topic gets a row in the state database, which makes it a Board Session
-    /// at the end of the Guests. A Guest does not change.
+    /// Unbench (ADR 0106): the target's Topic or Board Session below the Bench line goes last above it. A target Session in
+    /// no Topic gets a row in the state database, which makes it a Board Session directly above the line. A card above the
+    /// line does not change.
+    case unbenchTopic
+    /// An older client's Make a Guest, which the Host runs as `unbenchTopic`. Protocol 3 removes it.
     case makeGuest
-    /// Bench: the target's In Play Topic goes to the top of the Bench without a Guest mark. A card in an In Play place
-    /// leaves an Open Place there; a Guest leaves none. A target Board Session, live or Dormant, leaves the Board, and
-    /// the other cards keep their positions.
+    /// Bench: the target's Topic above the Bench line goes first below it. A target Board Session, live or Dormant, leaves
+    /// the Board, and the other cards keep their positions.
     case benchTopic
-    /// The target's Guest or Benched Topic fills the Open Place at In Play place `place`, counted from 1, and loses its
-    /// Guest mark. No other card moves.
+    /// An older client's fill of an In Play place. The Board has no Open Place, so the Host refuses it with
+    /// `place_not_open`. Protocol 3 removes it.
     case fillOpenPlace(place: Int)
     /// Marks the `scope` of the target Read or Unread: the Topic Unread of a Topic, and each Agent there that
     /// `change` applies to. `topicMark` changes only the Topic Unread.
@@ -420,6 +439,9 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
         case pin, unpin
         case moveCard = "move_card"
         case chooseInPlay = "choose_in_play"
+        case chooseUnbenched = "choose_unbenched"
+        case moveBenchLine = "move_bench_line"
+        case unbenchTopic = "unbench_topic"
         case replaceFromBench = "replace_from_bench"
         case makeGuest = "make_guest"
         case benchTopic = "bench_topic"
@@ -456,6 +478,8 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     private enum NoteCodingKeys: String, CodingKey { case _0 = "text" }
     private enum MoveCardCodingKeys: String, CodingKey { case _0 = "move" }
     private enum ChooseInPlayCodingKeys: String, CodingKey { case _0 = "cards" }
+    private enum ChooseUnbenchedCodingKeys: String, CodingKey { case _0 = "cards" }
+    private enum MoveBenchLineCodingKeys: String, CodingKey { case _0 = "move" }
     private enum ReplaceFromBenchCodingKeys: String, CodingKey { case with }
     private enum FillOpenPlaceCodingKeys: String, CodingKey { case place }
     private enum MarkReadCodingKeys: String, CodingKey {
@@ -600,8 +624,14 @@ public struct TopicFailure: Error, Codable, Hashable, Sendable, CustomStringConv
         public static let sessionAtEnd = Kind(rawValue: "session_at_end")
         public static let cardHidden = Kind(rawValue: "card_hidden")
         public static let windowNotInSession = Kind(rawValue: "window_not_in_session")
+        /// What a client that did not declare `bench-line` reads as `cardNotAboveLine` (`BoardForm.failure`).
         public static let cardNotInPlay = Kind(rawValue: "card_not_in_play")
+        /// What a client that did not declare `bench-line` reads as `cardNotBelowLine`.
         public static let cardNotBenched = Kind(rawValue: "card_not_benched")
+        /// The card is not above the Bench line, or is Pinned (ADR 0106).
+        public static let cardNotAboveLine = Kind(rawValue: "card_not_above_line")
+        /// The card is not below the Bench line.
+        public static let cardNotBelowLine = Kind(rawValue: "card_not_below_line")
         public static let cardPinned = Kind(rawValue: "card_pinned")
         /// An older Host refused to give a Board Session an In Play place. No Muxify sends it now; a reader still decodes it.
         public static let cardGuest = Kind(rawValue: "card_guest")

@@ -40,8 +40,10 @@ public enum CLIVerbPath: String, CaseIterable, Sendable {
     case topicPin = "topic pin"
     case topicUnpin = "topic unpin"
     case topicMove = "topic move"
+    case topicChooseUnbenched = "topic choose-unbenched"
     case topicChooseInPlay = "topic choose-in-play"
     case topicReplaceFromBench = "topic replace-from-bench"
+    case topicUnbench = "topic unbench"
     case topicMakeGuest = "topic make-guest"
     case topicBench = "topic bench"
     case topicFillPlace = "topic fill-place"
@@ -72,6 +74,7 @@ public enum CLIVerbPath: String, CaseIterable, Sendable {
     case worktreeCreate = "worktree create"
     case worktreeRemove = "worktree remove"
     case worktreeList = "worktree list"
+    case boardBenchLine = "board bench-line"
     case environmentShow = "environment show"
     case diagnosticsSummary = "diagnostics summary"
     case server = "server"
@@ -121,7 +124,7 @@ extension PaletteAction {
         case .newWindow: .verb(.windowNew)
         case .killWindow: .verb(.windowKill)
         case .killSession: .verb(.sessionKill)
-        case .makeGuest: .verb(.topicMakeGuest)
+        case .makeGuest: .verb(.topicUnbench)
         case .bench: .verb(.topicBench)
         case .choosePane, .chooseWindow, .chooseSession: .verb(.windowMove)
         case .toggleIncludeTab: .noMirror("The Tab is the view of one App Window.")

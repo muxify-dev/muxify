@@ -303,8 +303,8 @@ public struct EnvironmentService: Sendable {
         case let error as TopicOrder.Failure:
             switch error {
             case .sourceUnavailable, .anchorUnavailable: return .topicUnavailable
-            case .notAboveLine: return .cardNotInPlay
-            case .notBelowLine: return .cardNotBenched
+            case .notAboveLine: return .cardNotAboveLine
+            case .notBelowLine: return .cardNotBelowLine
             case .pinned, .benchLine: return .cardPinned
             case .chosenTwice: return .unsupported
             }
@@ -350,7 +350,8 @@ extension EnvironmentCommand {
         case .show: return .read(.show)
         case .environmentShow: return .read(.environmentShow)
         case .listWorktrees(let all, let from): return .read(.listWorktrees(all: all, from: from))
-        case .tags, .note, .pin, .unpin, .moveCard, .chooseInPlay, .replaceFromBench, .makeGuest, .benchTopic, .fillOpenPlace, .markRead, .markAllRead:
+        case .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .chooseInPlay, .replaceFromBench, .unbenchTopic, .makeGuest, .benchTopic,
+             .fillOpenPlace, .markRead, .markAllRead:
             return .records
         case .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename,
              .reopen, .startFresh, .moveSession, .sortSessions, .newWindow, .newSession, .renameSession,
@@ -373,7 +374,7 @@ extension EnvironmentCommand {
             return .read
         // Each of these gives one end state however many times it runs: it sets a value, or it finds what its first
         // run made. A new Topic takes the Request's id, so a second run finds it.
-        case .create, .tags, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseInPlay, .sortSessions:
+        case .create, .tags, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseUnbenched, .chooseInPlay, .sortSessions:
             return .rerun
         // With its exact name and no new Worktree, a second run finds the Session. A new Worktree has setup that only
         // the first run can type into the Session.
@@ -382,8 +383,8 @@ extension EnvironmentCommand {
         // A second run could apply these twice: a move from the place where the first run left the card, a Session or
         // a Window that tmux makes again, a Topic that is no longer where the first run found it.
         case .settle, .forget, .forgetSettled, .move, .removeFromTopic, .removeAndKill, .reopen, .startFresh, .moveSession, .newWindow,
-             .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killWindow, .killSession, .moveCard, .replaceFromBench,
-             .makeGuest, .benchTopic, .fillOpenPlace, .createWorktree, .removeWorktree:
+             .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killWindow, .killSession, .moveCard, .moveBenchLine,
+             .replaceFromBench, .unbenchTopic, .makeGuest, .benchTopic, .fillOpenPlace, .createWorktree, .removeWorktree:
             return .inDoubt
         }
     }
@@ -408,8 +409,11 @@ extension EnvironmentCommand {
         case .pin: "Pin"
         case .unpin: "Unpin"
         case .moveCard: "Move Topic"
+        case .moveBenchLine: "Move Bench Line"
+        case .chooseUnbenched: "Choose Unbenched"
         case .chooseInPlay: "Choose In Play"
         case .replaceFromBench: "Replace from Bench"
+        case .unbenchTopic: "Unbench Topic"
         case .makeGuest: "Make Guest"
         case .benchTopic: "Bench Topic"
         case .fillOpenPlace: "Fill Open Place"
@@ -453,8 +457,8 @@ extension EnvironmentCommand {
         case .markRead(_, let scope): return scope == .topic || scope == .topicMark
         case .markAllRead: return false
         case .list, .show, .environmentShow, .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename, .reopen, .startFresh,
-             .moveSession, .sortSessions, .tags, .note, .pin, .unpin, .moveCard, .chooseInPlay, .replaceFromBench,
-             .makeGuest, .benchTopic, .fillOpenPlace, .forgetSettled:
+             .moveSession, .sortSessions, .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .chooseInPlay,
+             .replaceFromBench, .unbenchTopic, .makeGuest, .benchTopic, .fillOpenPlace, .forgetSettled:
             return true
         }
     }

@@ -17,6 +17,7 @@ extension EnvironmentChange: Codable {
     private enum CodingKeys: String, CodingKey {
         case session, topic, value
         case openPlaces = "open_places"
+        case benchLine = "bench_line"
         case boardSessions = "board_sessions"
         case server
     }
@@ -29,6 +30,8 @@ extension EnvironmentChange: Codable {
             self = .topic(id, try values.decodeIfPresent(TopicRecord.self, forKey: .value))
         } else if try values.decodeIfPresent([JSONValue].self, forKey: .openPlaces) != nil {
             self = .openPlaces
+        } else if values.contains(.benchLine) {
+            self = .benchLine(try values.decode(Double?.self, forKey: .benchLine))
         } else if let boardSessions = try values.decodeIfPresent([BoardSession].self, forKey: .boardSessions) {
             self = .boardSessions(boardSessions)
         } else if let server = try values.decodeIfPresent(EnvironmentServer.self, forKey: .server) {
@@ -48,6 +51,7 @@ extension EnvironmentChange: Codable {
             try values.encode(id, forKey: .topic)
             try values.encode(record, forKey: .value)
         case .openPlaces: try values.encode([JSONValue](), forKey: .openPlaces)
+        case .benchLine(let order): try values.encode(order, forKey: .benchLine)
         case .boardSessions(let boardSessions): try values.encode(boardSessions, forKey: .boardSessions)
         case .server(let server): try values.encode(server, forKey: .server)
         }
