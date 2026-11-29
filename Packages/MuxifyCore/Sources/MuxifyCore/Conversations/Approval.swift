@@ -28,20 +28,45 @@ public struct Approval: Equatable, Sendable {
         public var confirm: Bool
         /// The option gives the Approval back to the terminal: the hook returns no decision.
         public var toTerminal: Bool
+        /// What the option changes past this one answer, one line each in plain words, such as the settings that "Always
+        /// allow…" writes. The Chat Adapter writes them, so every client shows the same words.
+        public var effects: [String]
 
-        public init(id: String, label: String, style: Style = .normal, takesText: Bool = false, confirm: Bool = false, toTerminal: Bool = false) {
+        public init(id: String, label: String, style: Style = .normal, takesText: Bool = false, confirm: Bool = false, toTerminal: Bool = false,
+                    effects: [String] = []) {
             self.id = id
             self.label = label
             self.style = style
             self.takesText = takesText
             self.confirm = confirm
             self.toTerminal = toTerminal
+            self.effects = effects
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, label, style, confirm
+            case id, label, style, confirm, effects
             case takesText = "takes_text"
             case toTerminal = "to_terminal"
+        }
+
+        /// `effects` is left out when there are none, so a client from before it reads the same Option.
+        public init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(id: try values.decode(String.self, forKey: .id), label: try values.decode(String.self, forKey: .label),
+                      style: try values.decode(Style.self, forKey: .style), takesText: try values.decode(Bool.self, forKey: .takesText),
+                      confirm: try values.decode(Bool.self, forKey: .confirm), toTerminal: try values.decode(Bool.self, forKey: .toTerminal),
+                      effects: try values.decodeIfPresent([String].self, forKey: .effects) ?? [])
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(id, forKey: .id)
+            try values.encode(label, forKey: .label)
+            try values.encode(style, forKey: .style)
+            try values.encode(takesText, forKey: .takesText)
+            try values.encode(confirm, forKey: .confirm)
+            try values.encode(toTerminal, forKey: .toTerminal)
+            if !effects.isEmpty { try values.encode(effects, forKey: .effects) }
         }
     }
 

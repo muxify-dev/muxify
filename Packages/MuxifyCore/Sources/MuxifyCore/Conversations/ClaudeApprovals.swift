@@ -41,8 +41,11 @@ public enum ClaudeApprovals {
         default:
             let (summary, rest) = summary(tool: tool, input: input)
             var options = [option(.allow, "Allow once", style: .primary)]
-            if !(payload["permission_suggestions"]?.array ?? []).isEmpty {
-                options.append(option(.always, "Always allow…", confirm: true))
+            let suggestions = payload["permission_suggestions"]?.array ?? []
+            if !suggestions.isEmpty {
+                var always = option(.always, "Always allow…", confirm: true)
+                always.effects = suggestions.map(effect)
+                options.append(always)
             }
             options.append(option(.deny, "Deny…", style: .destructive, takesText: true))
             options.append(option(.terminal, "Answer in Terminal", toTerminal: true))
@@ -150,6 +153,70 @@ public enum ClaudeApprovals {
             return Approval.Question(id: String(at), text: question["question"]?.string ?? "", options: options,
                                      multi: question["multiSelect"] == .bool(true), other: false)
         }
+    }
+
+    // MARK: - Permission updates
+
+    /// What one of Claude Code's `permission_suggestions` changes, in plain words with rules, modes and folders as markdown
+    /// code spans: "Always allow…" sends them back as they came. The kinds, modes and places are those of the hooks documentation's permission update entries; one that
+    /// it does not name shows as it came.
+    static func effect(_ update: JSONValue) -> String {
+        let place = update["destination"]?.string.map(Self.place)
+        let what: String
+        switch update["type"]?.string {
+        case "addRules":
+            let rules = rules(update)
+            what = switch update["behavior"]?.string {
+            case "allow": "Always allow \(rules)"
+            case "deny": "Always deny \(rules)"
+            case "ask": "Always ask before \(rules)"
+            case let behavior: "Add the \(behavior.map { "`\($0)` " } ?? "")rules \(rules)"
+            }
+        case "replaceRules":
+            let behavior = update["behavior"]?.string ?? "permission"
+            what = (update["rules"]?.array ?? []).isEmpty ? "Remove all \(behavior) rules" : "Make \(rules(update)) the only \(behavior) rules"
+        case "removeRules":
+            what = "Remove the \(update["behavior"]?.string ?? "permission") rule \(rules(update))"
+        case "setMode":
+            what = switch update["mode"]?.string {
+            case "acceptEdits": "Allow edits without asking"
+            case "default", "manual": "Ask before each tool again"
+            case "plan": "Switch to plan mode, with no edits,"
+            case "auto": "Let a classifier approve each action"
+            case "dontAsk": "Deny each tool that would ask"
+            case "bypassPermissions": "Skip every permission prompt"
+            case let mode: "Switch to permission mode `\(mode ?? json(update["mode"] ?? .null))`"
+            }
+        case "addDirectories":
+            what = "Allow Claude Code to use \(folders(update))"
+        case "removeDirectories":
+            what = "Stop Claude Code from using \(folders(update))"
+        case let kind:
+            what = "`\(kind ?? json(update))`"
+        }
+        return [what, place].compactMap { $0 }.joined(separator: " ")
+    }
+
+    private static func place(_ destination: String) -> String {
+        switch destination {
+        case "session": "for this session"
+        case "localSettings": "in this project, for you"
+        case "projectSettings": "in this project, for everyone"
+        case "userSettings": "in all your projects"
+        default: "in `\(destination)`"
+        }
+    }
+
+    /// Rules as the permission rule syntax writes them: `Bash(npm test)`, or `Bash` for the whole tool.
+    private static func rules(_ update: JSONValue) -> String {
+        (update["rules"]?.array ?? []).map { rule in
+            let tool = rule["toolName"]?.string ?? "?"
+            return "`" + (rule["ruleContent"]?.string.map { "\(tool)(\($0))" } ?? tool) + "`"
+        }.joined(separator: ", ")
+    }
+
+    private static func folders(_ update: JSONValue) -> String {
+        (update["directories"]?.array ?? []).compactMap(\.string).map { "`\($0)`" }.joined(separator: ", ")
     }
 
     // MARK: - JSON

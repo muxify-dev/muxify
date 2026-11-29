@@ -182,6 +182,35 @@ class ChatViewApprovals(unittest.TestCase):
         self.assertEqual(json.loads(output), dict(hookSpecificOutput=dict(
             hookEventName='PermissionRequest', decision=dict(behavior='allow', updatedPermissions=[rule]))))
 
+    def test_always_allow_says_what_the_suggestions_change(self):
+        # The suggestions of the Claude Code 2.1.332 payload that issue 07's real run recorded for `touch x3`, with the
+        # sandbox's folder in place of the run's project folder.
+        folder = str(self.s.root)
+        suggestions = [dict(type='addDirectories', directories=[folder], destination='session'),
+                       dict(type='setMode', mode='acceptEdits', destination='session')]
+        command = 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
+        process, _ = self.hook(body=dict(payload(command, self.transcript, self.s.root), permission_suggestions=suggestions))
+        rs = self.card(key='approval-effects-always')
+        shown = self.s.row('approval-effects-always', rs)
+        text = shown.get('accessibilityLabel', '') + shown.get('accessibilityValue', '')
+        for words in ('Allow Claude Code to use %s for this session' % folder, 'Allow edits without asking for this session'):
+            self.assertIn(words, text, 'the card does not say what "Always allow…" changes')
+        self.snapshot('always-allow-card.png')
+        self.s.act('press', 'approval-option-always')
+        self.s.act('press', 'approval-confirm-always')
+        output, _ = finish(process, 5)
+        self.assertEqual(json.loads(output)['hookSpecificOutput']['decision']['updatedPermissions'], suggestions)
+
+    def test_no_suggestions_means_no_always_allow(self):
+        command = 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
+        body = payload(command, self.transcript, self.s.root)
+        del body['permission_suggestions']
+        process, _ = self.hook(body=body)
+        rs = self.card()
+        self.assertFalse(self.s.has('approval-option-always', rs), '"Always allow…" showed with nothing to allow')
+        self.s.act('press', 'approval-option-allow')
+        self.assertEqual(finish(process, 5)[0], ALLOW)
+
     def test_deny_sends_the_text(self):
         process, _ = self.hook()
         self.card()

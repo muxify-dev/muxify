@@ -100,6 +100,81 @@ final class ClaudeApprovalsTests: XCTestCase {
         XCTAssertNil(ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: "nope", text: nil), payload: payload))
     }
 
+    private func effects(_ suggestions: [JSONValue]) throws -> [String] {
+        var payload = Self.payload(suggestions: false)
+        if case .object(var fields) = payload {
+            fields["permission_suggestions"] = .array(suggestions)
+            payload = .object(fields)
+        }
+        let approval = try XCTUnwrap(ClaudeApprovals.approval(id: "a", payload: payload, entries: []))
+        let always = try XCTUnwrap(approval.options.first { $0.id == "always" }, "\"Always allow…\" did not show")
+        XCTAssertTrue(approval.options.filter { $0.id != "always" }.allSatisfy { $0.effects.isEmpty }, "an option that changes no setting says it does")
+        return always.effects
+    }
+
+    /// "Always allow…" sends Claude Code's suggestions back as they came, so the card says what each one changes. The
+    /// suggestions of Claude Code 2.1.332 for a Bash call in the project folder, from issue 07's run.
+    func testAlwaysAllowSaysWhatEachSuggestionChanges() throws {
+        XCTAssertEqual(try effects([
+            .object(["type": .string("addDirectories"), "directories": .array([.string("/work/app")]), "destination": .string("session")]),
+            .object(["type": .string("setMode"), "mode": .string("acceptEdits"), "destination": .string("session")]),
+        ]), ["Allow Claude Code to use `/work/app` for this session", "Allow edits without asking for this session"])
+    }
+
+    /// Every kind and place of a permission update in the Claude Code hooks documentation has its words.
+    func testEachKindOfSuggestionHasItsWords() throws {
+        func rules(_ type: String, _ behavior: String, _ rules: [(String, String?)], _ destination: String) -> JSONValue {
+            .object(["type": .string(type), "behavior": .string(behavior), "destination": .string(destination),
+                     "rules": .array(rules.map { tool, content in
+                         .object(["toolName": .string(tool)].merging(content.map { ["ruleContent": .string($0)] } ?? [:]) { $1 })
+                     })])
+        }
+        func mode(_ mode: String) -> JSONValue { .object(["type": .string("setMode"), "mode": .string(mode), "destination": .string("session")]) }
+        XCTAssertEqual(try effects([
+            rules("addRules", "allow", [("Bash", "git status:*")], "localSettings"),
+            rules("addRules", "allow", [("Bash", "npm test"), ("mcp__github__get_issue", nil)], "projectSettings"),
+            rules("addRules", "deny", [("WebFetch", nil)], "userSettings"),
+            rules("addRules", "ask", [("Bash", "git push:*")], "session"),
+            rules("replaceRules", "allow", [("Read", nil)], "localSettings"),
+            rules("replaceRules", "deny", [], "localSettings"),
+            rules("removeRules", "allow", [("Bash", "rm:*")], "localSettings"),
+            .object(["type": .string("removeDirectories"), "directories": .array([.string("/a"), .string("/b")]), "destination": .string("session")]),
+        ]), [
+            "Always allow `Bash(git status:*)` in this project, for you",
+            "Always allow `Bash(npm test)`, `mcp__github__get_issue` in this project, for everyone",
+            "Always deny `WebFetch` in all your projects",
+            "Always ask before `Bash(git push:*)` for this session",
+            "Make `Read` the only allow rules in this project, for you",
+            "Remove all deny rules in this project, for you",
+            "Remove the allow rule `Bash(rm:*)` in this project, for you",
+            "Stop Claude Code from using `/a`, `/b` for this session",
+        ])
+        XCTAssertEqual(try effects(["acceptEdits", "default", "manual", "plan", "auto", "dontAsk", "bypassPermissions", "turbo"].map(mode)), [
+            "Allow edits without asking for this session",
+            "Ask before each tool again for this session",
+            "Ask before each tool again for this session",
+            "Switch to plan mode, with no edits, for this session",
+            "Let a classifier approve each action for this session",
+            "Deny each tool that would ask for this session",
+            "Skip every permission prompt for this session",
+            "Switch to permission mode `turbo` for this session",
+        ])
+    }
+
+    /// A kind or a place that the documentation does not name shows as it came, never hidden.
+    func testAnUnknownSuggestionShowsItsRawKind() throws {
+        XCTAssertEqual(try effects([
+            .object(["type": .string("grantNetwork"), "hosts": .array([.string("x.dev")]), "destination": .string("session")]),
+            .object(["type": .string("setMode"), "mode": .string("acceptEdits"), "destination": .string("cloudSettings")]),
+            .object(["mode": .string("acceptEdits")]),
+        ]), ["`grantNetwork` for this session", "Allow edits without asking in `cloudSettings`", #"`{"mode":"acceptEdits"}`"#])
+    }
+
+    func testNoSuggestionsMeansNoAlwaysAllow() throws {
+        let approval = try XCTUnwrap(ClaudeApprovals.approval(id: "a", payload: Self.payload(suggestions: false), entries: []))
+        XCTAssertEqual(approval.options.map(\.id), ["allow", "deny", "terminal"])
+    }
+
     func testQuestionPayloadBecomesAQuestionApprovalWithItsQuestions() throws {
         let approval = try XCTUnwrap(ClaudeApprovals.approval(id: "q", payload: Self.questionPayload(several: true), entries: []))
         XCTAssertEqual(approval.kind, .question)

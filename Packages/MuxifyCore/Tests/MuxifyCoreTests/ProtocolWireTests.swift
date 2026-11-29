@@ -836,6 +836,20 @@ final class ProtocolWireTests: XCTestCase {
 
     /// The newest folder holds exactly this release's messages; every folder, this one and those of earlier
     /// releases, decodes.
+    /// `effects` came after the first Approval frames: an Option without it reads as one with none, and one with none is
+    /// written without it.
+    func testAnOptionWithoutEffectsReadsAndWritesAsBefore() throws {
+        let before = #"{"confirm":true,"id":"always","label":"Always allow…","style":"normal","takes_text":false,"to_terminal":false}"#
+        let option = try JSONDecoder().decode(Approval.Option.self, from: Data(before.utf8))
+        XCTAssertEqual(option.effects, [])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(String(decoding: try encoder.encode(option), as: UTF8.self), before)
+        var with = option
+        with.effects = ["Allow edits without asking for this session"]
+        XCTAssertEqual(try JSONDecoder().decode(Approval.Option.self, from: encoder.encode(with)), with)
+    }
+
     func testEveryReleasesFixturesDecode() throws {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)

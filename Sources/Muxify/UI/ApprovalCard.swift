@@ -80,6 +80,7 @@ struct ApprovalCard: View {
                 field(for: option)
             } else {
                 buttons
+                effects
             }
             if let failure {
                 Text(failure)
@@ -162,6 +163,26 @@ struct ApprovalCard: View {
                 .tint(option.style == .destructive ? .red : option.style == .primary ? .accentColor : nil)
                 .accessibilityIdentifier(confirms ? "approval-confirm-\(option.id)" : "approval-option-\(option.id)")
             }
+        }
+    }
+
+    /// What an option changes past this answer, such as the settings that "Always allow…" writes, under the buttons, so the
+    /// user reads it before the tap.
+    private var effects: some View {
+        ForEach(approval.options.filter { !$0.effects.isEmpty }, id: \.id) { option in
+            let heading = option.label.trimmingCharacters(in: CharacterSet(charactersIn: "…")) + ":"
+            // Rules, modes and folders come as code spans.
+            let lines = option.effects.map { (try? AttributedString(markdown: "· " + $0)) ?? AttributedString("· " + $0) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(heading)
+                ForEach(lines.indices, id: \.self) { at in Text(lines[at]) }
+            }
+            .font(fontSize.font(11))
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(([heading] + lines.map { String($0.characters) }).joined(separator: "\n"))
+            .accessibilityIdentifier("approval-effects-\(option.id)")
         }
     }
 
