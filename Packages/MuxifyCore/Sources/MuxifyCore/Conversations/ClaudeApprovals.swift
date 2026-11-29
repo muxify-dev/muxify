@@ -90,9 +90,9 @@ public enum ClaudeApprovals {
 
     /// The `answers` of `AskUserQuestion`: each question's text to its answer, in the form that Claude Code 2.1.332 itself
     /// writes. A question that takes one answer gets its label, or the typed text as it is. A `multiSelect` question gets its
-    /// labels in the order of its options, then the typed text, joined with ", " (issues 08 and 08c). Nil unless each
-    /// question has its answer: picks from its own options, a typed text that is not blank, and only one of them when it is
-    /// not `multi`.
+    /// labels in the order of its options, then the typed text, each in JSON quotes when it holds ", " or a quote mark, joined
+    /// with ", " (issues 08 and 08c). Nil unless each question has its answer: picks from its own options, a typed text that
+    /// is not blank, and only one of them when it is not `multi`.
     static func answers(picks: [String: [String]], other: [String: String], in questions: [Approval.Question]) -> [String: String]? {
         let ids = Set(questions.map(\.id))
         guard !questions.isEmpty, Set(picks.keys).isSubset(of: ids), Set(other.keys).isSubset(of: ids) else { return nil }
@@ -102,17 +102,17 @@ public enum ClaudeApprovals {
             let typed = other[question.id].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             guard picked.count == chosen.count, picked.isSubset(of: question.options.map(\.id)), typed != "",
                   typed == nil || question.other else { return nil }
-            let parts = question.options.filter { picked.contains($0.id) }.map(\.label) + [typed.map { question.multi ? listed($0) : $0 }].compactMap { $0 }
+            let parts = question.options.filter { picked.contains($0.id) }.map(\.label) + [typed].compactMap { $0 }
             guard !parts.isEmpty, question.multi || parts.count == 1 else { return nil }
-            answers[question.text] = parts.joined(separator: ", ")
+            answers[question.text] = question.multi ? parts.map(listed).joined(separator: ", ") : parts[0]
         }
         return answers
     }
 
-    /// A typed answer in a `multiSelect` answer's list: in JSON quotes when it holds ", " or a quote mark, so the model can
-    /// tell it from the labels. Claude Code 2.1.332 writes "Type something" so in its own dialog (desktop 08c's run).
-    private static func listed(_ typed: String) -> String {
-        typed.contains(", ") || typed.contains("\"") ? json(typed) : typed
+    /// A part of a `multiSelect` answer's list, a label or a typed text: in JSON quotes when it holds ", " or a quote mark, so
+    /// that the list splits back into its parts. Claude Code 2.1.332 writes its own answers so (desktop 08c's runs).
+    private static func listed(_ part: String) -> String {
+        part.contains(", ") || part.contains("\"") ? json(part) : part
     }
 
     /// The id of the call that `tool` with `input` asks for: the last call of that tool and input with no result yet, or

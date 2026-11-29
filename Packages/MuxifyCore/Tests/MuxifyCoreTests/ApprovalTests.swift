@@ -263,6 +263,21 @@ final class ClaudeApprovalsTests: XCTestCase {
         }
     }
 
+    /// A label that holds ", " or a quote mark takes the same quotes in a `multiSelect` answer as a typed text, the form that
+    /// Claude Code 2.1.332 wrote in its own dialog and took from the hook (desktop 08c's runs), so each label stays one. A
+    /// question that takes one answer gets its label as it is.
+    func testALabelThatHoldsACommaOrAQuoteIsQuotedInAMultiAnswer() throws {
+        func payload(multi: Bool) -> JSONValue {
+            let options: [JSONValue] = ["Kiwi, gold", #"Fig "big""#, "Plum"].map { .object(["label": .string($0), "description": .string("")]) }
+            return .object(["hook_event_name": .string("PermissionRequest"), "tool_name": .string("AskUserQuestion"),
+                            "tool_input": .object(["questions": .array([.object(["question": .string("Which fruits?"), "header": .string("Fruits"),
+                                                                                 "options": .array(options), "multiSelect": .bool(multi)])])])])
+        }
+        XCTAssertEqual(try answers(payload(multi: true), ["0": ["0", "1", "2"]]),
+                       .object(["Which fruits?": .string(#""Kiwi, gold", "Fig \"big\"", Plum"#)]))
+        XCTAssertEqual(try answers(payload(multi: false), ["0": ["0"]]), .object(["Which fruits?": .string("Kiwi, gold")]))
+    }
+
     /// An answer that would lose part of what the user gave is refused: a typed text for a question that takes one answer and
     /// has a pick too, a blank text, a text for a question the Approval does not have, or a text with an option.
     func testATypedAnswerThatWouldLoseAPartIsRefused() throws {
