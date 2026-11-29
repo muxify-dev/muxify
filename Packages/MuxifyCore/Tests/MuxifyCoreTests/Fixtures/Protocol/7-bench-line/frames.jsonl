@@ -1,0 +1,19 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["status-line","board","bench-line"],"nonce":"0a1b2c3d","protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"subscribe":{"environment":{}}}}
+{"id":1,"item":{"changes":[{"bench_line":1}]},"kind":"item"}
+{"id":1,"item":{"changes":[{"bench_line":2.5}]},"kind":"item"}
+{"id":2,"kind":"request","request":{"environment":{"command":{"unbench_topic":{}},"target":{"topic":{"id":"t2"}},"version":2}}}
+{"end":{"ok":{"changed":{"created":false,"topic_id":"t2"}}},"id":2,"kind":"end"}
+{"id":3,"kind":"request","request":{"environment":{"command":{"move_bench_line":{"move":{"up":{}}}},"version":2}}}
+{"end":{"ok":{"changed":{"created":false}}},"id":3,"kind":"end"}
+{"id":4,"kind":"request","request":{"environment":{"command":{"move_bench_line":{"move":{"down":{}}}},"version":2}}}
+{"end":{"ok":{"changed":{"created":false}}},"id":4,"kind":"end"}
+{"id":5,"kind":"request","request":{"environment":{"command":{"move_bench_line":{"move":{"after":{"card":{"topic":{"ref":{"id":"t1"}}}}}}},"version":2}}}
+{"end":{"ok":{"changed":{"created":false}}},"id":5,"kind":"end"}
+{"id":6,"kind":"request","request":{"environment":{"command":{"choose_unbenched":{"cards":[{"topic":{"ref":{"id":"t2"}}},{"lock":{"session":"$1"}},{"board_session":{"id":"s1"}}]}},"version":2}}}
+{"end":{"ok":{"changed":{"created":false}}},"id":6,"kind":"end"}
+{"id":7,"kind":"request","request":{"subscribe":{"snapshot":{}}}}
+{"id":7,"item":{"no_topic":["$1"],"pinned":[],"sessions":[{"activity":1763100000,"id":"$1","mark":null,"name":"work","topic":null,"windows":[{"active":true,"id":"@1","index":0,"mark":null,"name":"shell"}]}],"sidebar":{"sessions":true,"topics":true},"tags":[],"unpinned":{"above":[{"kind":"topic","mark":null,"sessions":[],"topic":{"id":"t1","label":"Ship","note":null,"state":"empty","tags":[]}}],"below":[{"kind":"topic","mark":null,"sessions":[],"topic":{"id":"t2","label":"Fix","note":null,"state":"empty","tags":[]}}],"kind":"bench_line"}},"kind":"item"}
+{"id":8,"kind":"request","request":{"environment":{"command":{"unbench_topic":{}},"target":{"topic":{"id":"t1"}},"version":2}}}
+{"end":{"error":{"code":"failed","message":"The card is not below the Bench line.","topic_failure":{"kind":"card_not_below_line","message":"The card is not below the Bench line.","phase":"nothing_changed"}}},"id":8,"kind":"end"}

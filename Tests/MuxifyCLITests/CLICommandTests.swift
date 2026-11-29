@@ -397,18 +397,23 @@ final class CLICommandTests: XCTestCase {
         }
     }
 
-    func testMakeAGuestAndBenchTakeTheNamedSessionOrTheCallersCard() throws {
+    func testUnbenchAndBenchTakeTheNamedSessionOrTheCallersCardAndMakeAGuestIsTheAliasOfUnbench() throws {
         let inside = ["TMUX_PANE": "%7", "XDG_STATE_HOME": "/state", "HOME": "/home/me"]
         let outside = ["XDG_STATE_HOME": "/state", "HOME": "/home/me"]
         let paths = MuxifyPaths(environment: inside, home: "/home/me")
         let caller = try XCTUnwrap(PaneID(rawValue: "%7"))
+        XCTAssertEqual(try CLICommand(arguments: ["topic", "unbench"], environment: inside),
+                       .request(RequestInvocation(command: .unbench, target: nil, caller: caller, output: .text, paths: paths)))
         XCTAssertEqual(try CLICommand(arguments: ["topic", "make-guest"], environment: inside),
                        .request(RequestInvocation(command: .makeGuest, target: nil, caller: caller, output: .text, paths: paths)))
+        XCTAssertEqual(RequestInvocation.Command.makeGuest.phrase, "topic make-guest")
+        XCTAssertEqual(RequestInvocation.Command.unbench.phrase, "topic unbench")
         XCTAssertEqual(try CLICommand(arguments: ["topic", "bench", "--session", "my notes", "--json"], environment: outside),
                        .request(RequestInvocation(command: .benchTopic, target: .sessionName("my notes"), caller: nil, output: .json, paths: paths)))
         let errors: [([String], [String: String], String)] = [
+            (["topic", "unbench", "notes"], inside, CLIVerbs.usage(for: ["topic", "unbench"])),
+            (["topic", "unbench", "--session"], inside, CLIVerbs.usage(for: ["topic", "unbench"])),
             (["topic", "make-guest", "notes"], inside, CLIVerbs.usage(for: ["topic", "make-guest"])),
-            (["topic", "make-guest", "--session"], inside, CLIVerbs.usage(for: ["topic", "make-guest"])),
         ]
         for (arguments, environment, message) in errors {
             XCTAssertThrowsError(try CLICommand(arguments: arguments, environment: environment), "\(arguments)") { error in

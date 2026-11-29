@@ -31,7 +31,7 @@ public struct EnvironmentService: Sendable {
         self.notifications = notifications
         self.worktreesRoot = worktreesRoot
         self.request = request
-        store = TopicStore(paths: paths, inPlay: topics.inPlay, request: request)
+        store = TopicStore(paths: paths, request: request)
     }
 
     /// `client` is the host's tmux client: the one that types keys for a plan and that switches to the result.
@@ -73,7 +73,7 @@ public struct EnvironmentService: Sendable {
     /// tmux gave it.
     func serverSnapshot() throws -> TmuxSnapshot {
         var snapshot = try server.snapshot()
-        _ = try? BoardSession.importLegacy(from: &snapshot, into: TopicStore(paths: paths, inPlay: topics.inPlay)) { try server.run($0) }
+        _ = try? BoardSession.importLegacy(from: &snapshot, into: TopicStore(paths: paths)) { try server.run($0) }
         return snapshot
     }
 
@@ -262,7 +262,7 @@ public struct EnvironmentService: Sendable {
         switch error {
         case let error as TopicRequestError:
             switch error {
-            case .invalidURL, .targetAndTopics, .removedForm: return .unsupported
+            case .invalidURL, .targetAndTopics, .removedForm, .noCardsChosen: return .unsupported
             case .undefinedTags: return .tagUndefined
             case .noTarget: return .noTarget
             case .sessionPathUnavailable: return .sessionPathUnavailable
@@ -303,13 +303,10 @@ public struct EnvironmentService: Sendable {
         case let error as TopicOrder.Failure:
             switch error {
             case .sourceUnavailable, .anchorUnavailable: return .topicUnavailable
-            case .notInPlay: return .cardNotInPlay
-            case .notBenched: return .cardNotBenched
+            case .notAboveLine: return .cardNotAboveLine
+            case .notBelowLine: return .cardNotBelowLine
             case .pinned: return .cardPinned
             case .chosenTwice: return .unsupported
-            case .notOpenPlace: return .placeNotOpen
-            case .cannotFill: return .cardCannotFill
-            case .notInPlayTopic: return .cardNotInPlay
             }
         case let error as MuxifyWorktreeError:
             switch error {
@@ -353,7 +350,10 @@ extension EnvironmentCommand {
         case .show: return .read(.show)
         case .environmentShow: return .read(.environmentShow)
         case .listWorktrees(let all, let from): return .read(.listWorktrees(all: all, from: from))
-        case .tags, .note, .pin, .unpin, .moveCard, .chooseInPlay, .replaceFromBench, .makeGuest, .benchTopic, .fillOpenPlace, .markRead, .markAllRead:
+        // `.chooseInPlay`, `.makeGuest` and `.fillOpenPlace` are an older client's: `BoardForm.command` maps them first, so the
+        // lane that takes them only refuses (ADR 0106, protocol 3 removes them).
+        case .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .replaceFromBench, .unbenchTopic, .benchTopic,
+             .markRead, .markAllRead, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return .records
         case .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename,
              .reopen, .startFresh, .moveSession, .sortSessions, .newWindow, .newSession, .renameSession,
@@ -376,7 +376,7 @@ extension EnvironmentCommand {
             return .read
         // Each of these gives one end state however many times it runs: it sets a value, or it finds what its first
         // run made. A new Topic takes the Request's id, so a second run finds it.
-        case .create, .tags, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseInPlay, .sortSessions:
+        case .create, .tags, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions:
             return .rerun
         // With its exact name and no new Worktree, a second run finds the Session. A new Worktree has setup that only
         // the first run can type into the Session.
@@ -385,8 +385,8 @@ extension EnvironmentCommand {
         // A second run could apply these twice: a move from the place where the first run left the card, a Session or
         // a Window that tmux makes again, a Topic that is no longer where the first run found it.
         case .settle, .forget, .forgetSettled, .move, .removeFromTopic, .removeAndKill, .reopen, .startFresh, .moveSession, .newWindow,
-             .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killWindow, .killSession, .moveCard, .replaceFromBench,
-             .makeGuest, .benchTopic, .fillOpenPlace, .createWorktree, .removeWorktree:
+             .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killWindow, .killSession, .moveCard, .moveBenchLine,
+             .replaceFromBench, .unbenchTopic, .benchTopic, .createWorktree, .removeWorktree, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return .inDoubt
         }
     }
@@ -411,11 +411,12 @@ extension EnvironmentCommand {
         case .pin: "Pin"
         case .unpin: "Unpin"
         case .moveCard: "Move Topic"
-        case .chooseInPlay: "Choose In Play"
+        case .moveBenchLine: "Move Bench Line"
+        case .chooseUnbenched: "Choose Unbenched"
         case .replaceFromBench: "Replace from Bench"
-        case .makeGuest: "Make Guest"
+        case .unbenchTopic: "Unbench Topic"
         case .benchTopic: "Bench Topic"
-        case .fillOpenPlace: "Fill Open Place"
+        case .chooseInPlay, .makeGuest, .fillOpenPlace: "Older Request"
         case .markRead: "Mark as Read"
         case .markAllRead: "Mark All as Read"
         case .create: "New Topic"
@@ -456,8 +457,8 @@ extension EnvironmentCommand {
         case .markRead(_, let scope): return scope == .topic || scope == .topicMark
         case .markAllRead: return false
         case .list, .show, .environmentShow, .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename, .reopen, .startFresh,
-             .moveSession, .sortSessions, .tags, .note, .pin, .unpin, .moveCard, .chooseInPlay, .replaceFromBench,
-             .makeGuest, .benchTopic, .fillOpenPlace, .forgetSettled:
+             .moveSession, .sortSessions, .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched,
+             .replaceFromBench, .unbenchTopic, .benchTopic, .forgetSettled, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return true
         }
     }
@@ -526,6 +527,8 @@ public enum TopicRequestError: Error, CustomStringConvertible {
     case boardSessionLive(String)
     /// An old form of a request that now fails, with the message that names the new form.
     case removedForm(String)
+    /// Choose Unbenched with no card: the result must have at least one card above the Bench line (ADR 0107).
+    case noCardsChosen
 
     public var description: String {
         switch self {
@@ -544,6 +547,7 @@ public enum TopicRequestError: Error, CustomStringConvertible {
         case .sessionUnavailable(let name): return "No tmux Session has the name \(name)."
         case .targetAndTopics: return "The request names a target and a list of Topics. Name only one of them."
         case .removedForm(let message): return message
+        case .noCardsChosen: return "Choose Unbenched needs at least one card: the cards above the Bench line cannot be none. To hide the rest, raise the Bench line."
         case .chooseSession(let topic, let sessions):
             return "The Topic \(topic) has more than one Session: \(sessions.joined(separator: ", ")). Choose one with --session."
         case .topicEmpty(let topic, let id, let dormant):

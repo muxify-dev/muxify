@@ -17,10 +17,6 @@ PAGE = '<!doctype html><html><head><meta charset="utf-8"></head><body><p>a page 
 
 
 class FocusPalette(PaletteFixture):
-    @classmethod
-    def config_text(cls, tags=None):
-        return super().config_text(tags) + 'topics:\n  in_play: 1\n'
-
     def responders(self):
         return self.s.driver('responder')['responders']
 
@@ -42,9 +38,10 @@ class FocusPalette(PaletteFixture):
         return window
 
     def bench(self, prefix):
-        """A Bench to toggle: one In Play Topic and one Benched Topic."""
+        """A Bench to toggle: one Topic above the Bench line and one Benched Topic."""
         self.topic(prefix + '-in-play', order=0)
         self.topic(prefix + '-benched', order=1)
+        self.store.place_bench_line(above=1)
         self.s.wait_rows(lambda rs: self.s.has('topics-bench-line', rs), 'the Bench line did not show')
 
     def test_bench_topic_keeps_focus_in_the_terminal(self):

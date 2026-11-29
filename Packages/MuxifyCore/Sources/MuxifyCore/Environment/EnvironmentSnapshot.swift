@@ -62,7 +62,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
     }
 
     /// One card of the Board. Each card has `sessions`: the Topic's own Session order, the one live Board Session, or
-    /// none for a Dormant Board Session and an Open Place.
+    /// none for a Dormant Board Session.
     public enum Card: Codable, Hashable, Sendable {
         case topic(Topic, mark: CardMark?, sessions: [String])
         /// A live Board Session.
@@ -71,10 +71,8 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         /// kind of its own, not a `session` with no Session, so a reader that knows only the other kinds can draw it
         /// as a card it does not know.
         case dormantSession(id: String, name: String)
-        /// Only in the In Play places.
-        case openPlace(id: String)
 
-        private enum Kind: String, Codable { case topic, session, dormantSession = "dormant_session", openPlace = "open_place" }
+        private enum Kind: String, Codable { case topic, session, dormantSession = "dormant_session" }
         private enum CodingKeys: String, CodingKey { case kind, mark, topic, sessions, id, name }
 
         public init(from decoder: Decoder) throws {
@@ -91,8 +89,6 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
                 self = .session(sessions[0], mark: try values.decodeIfPresent(CardMark.self, forKey: .mark))
             case .dormantSession:
                 self = .dormantSession(id: try values.decode(String.self, forKey: .id), name: try values.decode(String.self, forKey: .name))
-            case .openPlace:
-                self = .openPlace(id: try values.decode(String.self, forKey: .id))
             }
         }
 
@@ -113,41 +109,32 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
                 try values.encode(id, forKey: .id)
                 try values.encode(name, forKey: .name)
                 try values.encode([String](), forKey: .sessions)
-            case .openPlace(let id):
-                try values.encode(Kind.openPlace, forKey: .kind)
-                try values.encode(id, forKey: .id)
-                try values.encode([String](), forKey: .sessions)
             }
         }
     }
 
-    /// The cards that are not Pinned, cut into the In Play sections. `kind` stays on the wire for the readers that
-    /// knew a second kind.
+    /// The cards that are not Pinned, cut at the Bench line. `kind` is `bench_line`; a reader that did not declare
+    /// `bench-line` gets the old form instead (`LegacyUnpinned`).
     public enum Unpinned: Codable, Hashable, Sendable {
-        /// The places in place order (place number = index + 1), the Guests, and the Bench, top first.
-        case inPlay(limit: Int, places: [Card], guests: [Card], bench: [Card])
+        /// The cards above the Bench line and the cards below it, top first (ADR 0106).
+        case benchLine(above: [Card], below: [Card])
 
-        private enum Kind: String, Codable { case inPlay = "in_play" }
-        private enum CodingKeys: String, CodingKey { case kind, limit, places, guests, bench }
+        private enum Kind: String, Codable { case benchLine = "bench_line" }
+        private enum CodingKeys: String, CodingKey { case kind, above, below }
 
         public init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
-            switch try values.decode(Kind.self, forKey: .kind) {
-            case .inPlay:
-                self = .inPlay(limit: try values.decode(Int.self, forKey: .limit), places: try values.decode([Card].self, forKey: .places),
-                               guests: try values.decode([Card].self, forKey: .guests), bench: try values.decode([Card].self, forKey: .bench))
-            }
+            _ = try values.decode(Kind.self, forKey: .kind)
+            self = .benchLine(above: try values.decode([Card].self, forKey: .above), below: try values.decode([Card].self, forKey: .below))
         }
 
         public func encode(to encoder: Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
             switch self {
-            case .inPlay(let limit, let places, let guests, let bench):
-                try values.encode(Kind.inPlay, forKey: .kind)
-                try values.encode(limit, forKey: .limit)
-                try values.encode(places, forKey: .places)
-                try values.encode(guests, forKey: .guests)
-                try values.encode(bench, forKey: .bench)
+            case .benchLine(let above, let below):
+                try values.encode(Kind.benchLine, forKey: .kind)
+                try values.encode(above, forKey: .above)
+                try values.encode(below, forKey: .below)
             }
         }
     }
@@ -165,7 +152,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
     /// Every card in list order: the Pinned cards, then the others.
     public var cards: [Card] {
         switch unpinned {
-        case .inPlay(_, let places, let guests, let bench): return pinned + places + guests + bench
+        case .benchLine(let above, let below): return pinned + above + below
         }
     }
 
@@ -176,7 +163,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
 
     public init(contents: TopicContents, tmux: TmuxSnapshot, topics: Config.Topics, notifications: Config.Notifications) {
         let marks = AgentMarks(tmux.agents, notifications: notifications)
-        let list = Board(records: contents.records, openPlaces: contents.openPlaces, boardSessions: contents.boardSessions, windows: tmux.windows,
+        let list = Board(records: contents.records, benchLine: contents.benchLine, boardSessions: contents.boardSessions, windows: tmux.windows,
                               marks: marks, topics: topics)
         let firsts = TopicSessionOrder.firstWindows(tmux.windows, record: nil, order: topics.sessionOrder)
         func topic(of window: TmuxWindow) -> String? {
@@ -193,43 +180,13 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
                     })
         }
         pinned = list.pinned.map(Card.init)
-        let cut = list.inPlay.cut
-        unpinned = .inPlay(limit: list.inPlay.limit, places: cut.places.map(Card.init), guests: cut.guests.map(Card.init),
-                           bench: cut.bench.map(Card.init))
+        let cut = list.cut
+        unpinned = .benchLine(above: cut.above.map(Card.init), below: cut.below.map(Card.init))
         noTopic = firsts.filter { list.group(of: $0) == .noTopic }.map(\.sessionID)
     }
 }
 
-extension EnvironmentSnapshot {
-    /// The view for a reader that did not declare `board`: the same, without the Dormant Board Sessions. In an In Play
-    /// place, an Open Place card with the Board Session's id stands for one, so each place keeps its number; a fill of
-    /// that place fails, because it is not open. Such a reader knows only Topics among the Pinned cards, so a live
-    /// Pinned Board Session is a No Topic Session there, in `no_topic`.
-    public var withoutBoard: EnvironmentSnapshot {
-        func live(_ cards: [Card]) -> [Card] { cards.filter { if case .dormantSession = $0 { false } else { true } } }
-        func held(_ places: [Card]) -> [Card] {
-            places.map { if case .dormantSession(let id, _) = $0 { .openPlace(id: id) } else { $0 } }
-        }
-        var older = self
-        older.pinned = pinned.filter { if case .topic = $0 { true } else { false } }
-        let pinnedSessions = Set(pinned.compactMap { if case .session(let id, _) = $0 { id } else { nil } })
-        older.noTopic = sessions.map(\.id).filter { noTopic.contains($0) || pinnedSessions.contains($0) }
-        switch unpinned {
-        case .inPlay(let limit, let places, let guests, let bench):
-            older.unpinned = .inPlay(limit: limit, places: held(places), guests: live(guests), bench: live(bench))
-        }
-        return older
-    }
-}
-
 extension EnvironmentSnapshot.Card {
-    init(_ entry: Board.Entry) {
-        switch entry {
-        case .openPlace(let id): self = .openPlace(id: id)
-        case .card(let card): self.init(card)
-        }
-    }
-
     init(_ card: Board.Card) {
         switch card.subject {
         case .session(let boardSession):

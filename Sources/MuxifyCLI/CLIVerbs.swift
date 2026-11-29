@@ -3,7 +3,7 @@ import MuxifyCore
 
 /// Every verb of the command line, in the order that `muxify --help` lists them.
 enum CLIVerbs {
-    static let all: [CLIVerb] = browser + session + extensions + environment + topic + window + worktree + agent + read + diagnostics + server
+    static let all: [CLIVerb] = browser + session + extensions + environment + board + topic + window + worktree + agent + read + diagnostics + server
 
     /// The verb that the words name, and the words after it. The longest match wins.
     static func verb(for arguments: ArraySlice<String>) -> (CLIVerb, ArraySlice<String>)? {
@@ -266,13 +266,12 @@ enum CLIVerbs {
                   --topic <id|label>     the whole Session into the open Topic that has this id
                                          or exact label, as Move Session does
                   --new-topic ["title"]  the whole Session into a new Topic, Untitled without a
-                                         title. A new Topic is a Guest at the end of the Guests;
-                                         from a Board Session, it takes the card's place and
-                                         section.
+                                         title. A new Topic goes directly above the Bench line;
+                                         from a Board Session, it takes the card's place.
                 For a Board Session, which is in no Topic, `up` and `down` move its card as Move
                 Topic Up and Down do: see `topic move`. At the end they fail. `up` on a Session
-                that is in no Topic and has no card makes it a Board Session, at the end of the
-                Guests, as Make a Guest does. `down` on it fails: make it a Guest first.
+                that is in no Topic and has no card makes it a Board Session, directly above the
+                Bench line, as Unbench does. `down` on it fails: unbench it first.
                 --board-session names a Board Session by the id that environment show gives
                 it, also a Dormant one, whose Session tmux no longer has: `up` and `down`
                 move its card.
@@ -365,17 +364,51 @@ enum CLIVerbs {
                 help: """
                 Shows the Sessions and the Board of the Environment, in the order that
                 Muxify shows them: the Sessions in tmux order, then the Pinned cards, the
-                In Play places, the Guests and the Bench, each with its Sessions, and each
-                No Topic Session. JSON includes each Session's Windows in tmux index order,
+                cards above the Bench line, the Bench line, and the Bench cards below it, each with its
+                Sessions, and each No Topic Session. JSON includes each Session's Windows in tmux index order,
                 with marks, and the Tags that the Config defines. JSON also has `sidebar`,
                 {"topics":bool,"sessions":bool}: which of the two views the Config shows, the
                 Board and the Sessions (sidebar.board, sidebar.sessions; both true when unset).
+                JSON keeps `unpinned` in the form `in_play`, with the cards above the line as
+                `places`, no `guests` and the cards below as `bench`, for the readers that know
+                only it, and has the Bench line form in `bench_line_board`:
+                {"kind":"bench_line","above":[...],"below":[...]}.
                 For a Topic's
                 Panes, use topic show. It changes nothing.
                   --json          print the full result as one line of JSON
                 """) { parsed in
             guard parsed.operands.isEmpty else { throw CLIError.usage }
             return .request(try RequestInvocation(.environmentShow, parsed: parsed))
+        },
+    ]
+
+    // MARK: - board
+
+    private static let benchLineAfterOptions = ["--after", "--after-session", "--after-board-session"]
+
+    private static let board: [CLIVerb] = [
+        CLIVerb(path: .boardBenchLine, synopsis: "(up | down | --after <id|label> | --after-session <name|id> | --after-board-session <id>) [--json]",
+                options: benchLineAfterOptions.map { .value($0) } + [.flag("--json")],
+                help: """
+                Moves the Bench line, as Raise the Bench line, Lower the Bench line and a drag of
+                the line do. up moves it up past one card, so one card fewer shows. down moves
+                it down past one card, so one more card shows. No card changes its order. The
+                line goes up to the first card that is not Pinned, and down to the end of the
+                list. A Board Session that goes below the line leaves the Board, because the
+                Bench holds only Topics.
+                  --after <id|label>             directly after this open Topic
+                  --after-session <name|id>      directly after this Board Session, by its live Session
+                  --after-board-session <id>     directly after this Board Session, also a Dormant one
+                """) { parsed in
+            let named = parsed.values(of: benchLineAfterOptions)
+            guard parsed.count(of: benchLineAfterOptions) == named.count else { throw CLIError.usage }
+            if let (option, value) = named.first {
+                guard named.count == 1, !value.isEmpty, parsed.operands.isEmpty else { throw CLIError.usage }
+                let card: RequestInvocation.CardName = option == "--after-session" ? .session(value)
+                    : option == "--after-board-session" ? .boardSession(value) : .topic(value)
+                return .request(try RequestInvocation(.moveBenchLine(.after(card)), parsed: parsed))
+            }
+            return .request(try RequestInvocation(.moveBenchLine(try upOrDown(parsed) ? .up : .down), parsed: parsed))
         },
     ]
 
@@ -491,8 +524,7 @@ enum CLIVerbs {
     ]
 
     /// The options of `topic move` that name another card. A command line gives one of them, or up or down.
-    private static let cardMoveOptions = ["--before", "--after", "--before-session", "--after-session", "--before-place", "--after-place",
-                                          "--trade-with", "--trade-with-session"]
+    private static let cardMoveOptions = ["--before", "--after", "--before-session", "--after-session", "--trade-with", "--trade-with-session"]
 
     private static func upOrDown(_ parsed: ParsedArguments) throws -> Bool {
         guard parsed.operands.count == 1, ["up", "down"].contains(parsed.operands[0]) else { throw CLIError.usage }
@@ -517,9 +549,9 @@ enum CLIVerbs {
         },
         topicVerb(.topicNew, synopsis: "\"title\" [--tag <tag>]... [--json]", options: [.value("--tag")], removed: removedTopicNew,
                   help: """
-                  Makes an Empty Topic with this title, as New Topic does. It is a Guest: its card
-                  goes to the end of the Guests. Move it In Play or to the Bench with topic move,
-                  topic fill-place or topic bench. It starts no Session, so it also works outside
+                  Makes an Empty Topic with this title, as New Topic does. Its card goes
+                  directly above the Bench line. Move it with topic move, or to the Bench with
+                  topic bench. It starts no Session, so it also works outside
                   tmux. Add a Session with topic add-session.
                     --tag <tag>     give the Topic this Tag; give --tag again for more Tags
                   """) { parsed in
@@ -680,7 +712,7 @@ enum CLIVerbs {
                 Settled Topic again, as Reopen Topic does.
                 With --board-session, it makes the Session of a Dormant Board Session again,
                 with its Windows, Panes, Tabs and Agents, as a click on its card does. Its card
-                stays at its place, In Play or among the Guests. environment show gives the id,
+                stays at its place. environment show gives the id,
                 on the Board Session's "dormant session" line. A live Board Session does not
                 change.
                 """) { parsed in
@@ -693,7 +725,7 @@ enum CLIVerbs {
                 Dormant or Settled Topic remembers, as Start Topic Fresh does.
                 With --board-session, it makes the Session of a Dormant Board Session again,
                 with its name and folder and one shell Window, as Start Fresh on its card
-                does. Its card stays at its place, In Play or among the Guests. A live Board
+                does. Its card stays at its place. A live Board
                 Session does not change, and the command fails.
                 """) { parsed in
             .request(try RequestInvocation(try reopening(.startFresh, parsed), parsed: parsed))
@@ -702,8 +734,7 @@ enum CLIVerbs {
                 targets: [.topic, .session, .boardSession, .window, .pane],
                 help: """
                 Pins this Pane's card, its Topic or its Board Session, as Pin does: the card
-                goes last among the Pinned cards. A card from an In Play place leaves an
-                Open Place there, and a Guest loses its Guest mark. --board-session names a
+                goes last among the Pinned cards. --board-session names a
                 Board Session by the id that environment show gives it, also a Dormant one.
                 """) { parsed in
             guard parsed.operands.isEmpty else { throw CLIError.usage }
@@ -713,8 +744,7 @@ enum CLIVerbs {
                 targets: [.topic, .session, .boardSession, .window, .pane],
                 help: """
                 Ends the Pin of this Pane's card, its Topic or its Board Session, as Unpin
-                does: the card goes to the end of the Guests, as a Guest, also when an In
-                Play place is free. --board-session names a Board Session by the id that
+                does: the card goes last above the Bench line. --board-session names a Board Session by the id that
                 environment show gives it, also a Dormant one.
                 """) { parsed in
             guard parsed.operands.isEmpty else { throw CLIError.usage }
@@ -722,34 +752,32 @@ enum CLIVerbs {
         },
         topicVerb(.topicMove, synopsis: """
                   (up | down | (--before | --after | --trade-with) <id|label>
-                  | (--before-session | --after-session | --trade-with-session) <name|id>
-                  | (--before-place | --after-place) <id>) \(topicTarget) [--json]
+                  | (--before-session | --after-session | --trade-with-session) <name|id>) \(topicTarget) [--json]
                   """,
                   options: cardMoveOptions.map { .value($0) },
+                  removed: [RemovedForm(options: [.value("--before-place"), .value("--after-place")],
+                                        matches: { !$0.values("--before-place").isEmpty || !$0.values("--after-place").isEmpty }) { _ in
+                      "topic move no longer takes --before-place or --after-place: the Board has no Open Places. "
+                          + "To move the Bench line, use: muxify board bench-line up|down|--after <card>"
+                  }],
                   help: """
-                  Moves the card of this Pane's Topic one place up or down among the cards that the
-                  Board shows now, with the same Pin, as Move Topic Up and Down do. At the end
-                  of the cards it fails.
-                  A step that passes the Guests line or the Bench line changes the
-                  section of the card, one section for each step. Down from the last In Play place
-                  makes the card the top Guest, and leaves an Open Place. Up from the top Guest
-                  fills the lowest Open Place, or trades with the last place when none is open.
-                  Down from the last Guest is Bench. Up from the top of the Bench is Make a Guest.
+                  Moves the card of this Pane's Topic one place up or down in the list of the cards
+                  with the same Pin, as Move Topic Up and Down do. The Bench line counts as a card
+                  that it passes: Down from the last card above the line makes the card the first
+                  below it, and Up from the first card below the line makes it the last above.
+                  At the end of the list it fails.
                   For the card of a Board Session, or a Session in no Topic that has no card, see
                   `session move`.
                   The command acts as if the Bench shows.
                   With --before or --after, the card goes next to the card that you name, as a drag
-                  inside one section does. A card keeps its Pin: next to a card with the other Pin,
+                  does. A card keeps its Pin: next to a card with the other Pin,
                   it goes to the edge of its own Pin group. The same command again changes nothing.
                     --before <id|label>, --after <id|label>             next to this open Topic
                     --before-session, --after-session <name|id>         next to this Board Session
-                    --before-place <id>, --after-place <id>             next to this Open Place, by the
-                                                                        id that environment show gives
-                  With --trade-with, the two cards change places, as a drag across the Guests line
-                  or the Bench line does, and no other card moves. Neither card can be Pinned.
-                  Each card takes the mark of its new section: a card that comes into the Guests
-                  is a Guest, and a Guest that leaves them loses its mark. The Bench holds only
-                  Topics: a Board Session that a trade sends there leaves the Board.
+                  With --trade-with, the two cards change places, as a drag across the Bench line
+                  does, and no other card moves. Neither card can be Pinned.
+                  The Bench holds only Topics: a Board Session that a trade sends below the line
+                  leaves the Board.
                     --trade-with <id|label>            the open Topic to trade places with
                     --trade-with-session <name|id>     the Board Session to trade places with
                   """) { parsed in
@@ -757,20 +785,18 @@ enum CLIVerbs {
             guard let (option, value) = named.first else { return .moveCard(try upOrDown(parsed) ? .up : .down) }
             guard named.count == 1, !value.isEmpty, parsed.operands.isEmpty else { throw CLIError.usage }
             let card: RequestInvocation.CardName = option.hasSuffix("-session") ? .session(value)
-                : option.hasSuffix("-place") ? .openPlace(value) : .topic(value)
+                : .topic(value)
             if option.hasPrefix("--trade-with") { return .tradeCard(with: card) }
             return .placeCard(next: card, after: option.hasPrefix("--after"))
         },
-        CLIVerb(path: .topicChooseInPlay, synopsis: "(--topic <id|label> | --session <name|id> | --board-session <id>)... [--json]",
+        CLIVerb(path: .topicChooseUnbenched, synopsis: "(--topic <id|label> | --session <name|id> | --board-session <id>)... [--json]",
                 options: [.value("--topic"), .value("--session"), .value("--board-session"), .flag("--json")],
                 help: """
-                Sets the cards In Play, as Choose In Play does. The cards that you name fill
-                the In Play places, in the order that you name them. When you name fewer
-                cards than places, the other places are Open Places. A Guest that fills a
-                place loses its Guest mark. Of the cards after the last place, a Topic goes
-                to the top of the Bench, and a Guest stays a Guest. A Board Session that held
-                a place and gets none leaves the Board, because the Bench holds only Topics.
-                The other cards keep their order.
+                Sets the cards above the Bench line, as Choose Unbenched does. The cards that
+                you name go above the line, in the order that you name them. Every other card
+                that is not Pinned goes below it, in its order. A Board Session that was above
+                the line and that you do not name leaves the Board, because the Bench holds
+                only Topics. Name at least one card. To hide every card, raise the Bench line.
                   --topic <id|label>       an open Topic that is not Pinned; give one for each card
                   --session <name|id>      the live Session of a Board Session
                   --board-session <id>     a Board Session, also a Dormant one, by the id that
@@ -784,9 +810,20 @@ enum CLIVerbs {
                 default: return .boardSession(option.value)
                 }
             }
-            guard !cards.isEmpty, parsed.operands.isEmpty else { throw CLIError.usage }
-            return .request(try RequestInvocation(.chooseInPlay(cards), parsed: parsed))
+            guard parsed.operands.isEmpty else { throw CLIError.usage }
+            guard !cards.isEmpty else {
+                throw CLIError("topic choose-unbenched needs at least one card. To hide the rest, raise the Bench line: muxify board bench-line up", exitCode: 2)
+            }
+            return .request(try RequestInvocation(.chooseUnbenched(cards), parsed: parsed))
         },
+        CLIVerb(path: .topicChooseInPlay, synopsis: "[--topic <id|label> | --session <name|id> | --board-session <id>]... [--json]",
+                options: [.value("--topic"), .value("--session"), .value("--board-session"), .flag("--json")],
+                removed: [RemovedForm(matches: { _ in true }) { _ in
+                    "topic choose-in-play is gone: the Board has no In Play places. Use: muxify topic choose-unbenched "
+                        + "(--topic <id|label> | --session <name|id> | --board-session <id>)..."
+                }],
+                help: "Gone. Use topic choose-unbenched.") { _ in throw CLIError.usage }
+,
         CLIVerb(path: .topicReplaceFromBench,
                 synopsis: "--with <id|label>\n[--topic <id|label> | --session <name|id> | --board-session <id> | --window <id> | --pane <id>] [--json]",
                 options: [.value("--with"), .flag("--json")], targets: [.topic, .session, .boardSession, .window, .pane],
@@ -795,26 +832,33 @@ enum CLIVerbs {
                         + "is on the Bench. Name the Benched Topic with --with <id|label>."
                 }],
                 help: """
-                Puts a Benched Topic in the place of this Pane's card, which must be In Play,
-                as Replace from Bench does. The replaced card goes to the end of the Bench.
-                When it is a Guest, the Topic that comes In Play gets its Guest mark, and a
-                Guest Topic goes to the Bench without it. A replaced Board Session leaves the
+                Puts a Benched Topic in the place of this Pane's card, which must be above the
+                Bench line, as Replace from Bench does. The replaced card goes to the end of
+                the list, below the line. A replaced Board Session leaves the
                 Board, because the Bench holds only Topics. --session and --board-session
                 name a Board Session.
-                  --with <id|label>          the Benched Topic that comes In Play
+                  --with <id|label>          the Benched Topic that comes above the line
                 """) { parsed in
             guard let topic = try parsed.value("--with"), !topic.isEmpty else { throw CLIError.usage }
             let benched = RequestInvocation.CardName.topic(topic)
             guard parsed.operands.isEmpty else { throw CLIError.usage }
             return .request(try RequestInvocation(.replaceFromBench(with: benched), parsed: parsed))
         },
+        CLIVerb(path: .topicUnbench, synopsis: cardTarget + " [--json]", options: [.flag("--json")],
+                targets: [.topic, .session, .window, .pane],
+                help: """
+                Puts this Pane's Benched Topic last above the Bench line, as Unbench does: no
+                other card moves. A Session in no Topic that has no card becomes a Board
+                Session: it gets a card directly above the line. A card that is above the line
+                does not change.
+                """) { parsed in
+            guard parsed.operands.isEmpty else { throw CLIError.usage }
+            return .request(try RequestInvocation(.unbench, parsed: parsed))
+        },
         CLIVerb(path: .topicMakeGuest, synopsis: cardTarget + " [--json]", options: [.flag("--json")],
                 targets: [.topic, .session, .window, .pane],
                 help: """
-                Makes this Pane's Benched Topic a Guest, as Make a Guest does: its card goes
-                to the end of the Guests, and no other card goes to the Bench. A Session in
-                no Topic that has no card becomes a Board Session: it gets a card at the end
-                of the Guests. A Guest does not change.
+                An alias of topic unbench, which it names on stderr. Muxify will remove it.
                 """) { parsed in
             guard parsed.operands.isEmpty else { throw CLIError.usage }
             return .request(try RequestInvocation(.makeGuest, parsed: parsed))
@@ -822,29 +866,25 @@ enum CLIVerbs {
         CLIVerb(path: .topicBench, synopsis: "[--topic <id|label> | --session <name|id> | --board-session <id> | --window <id> | --pane <id>] [--json]",
                 options: [.flag("--json")], targets: [.topic, .session, .boardSession, .window, .pane],
                 help: """
-                Puts this Pane's In Play Topic at the top of the Bench, as Bench does.
-                It keeps its Sessions and Agents. A card from an In Play place leaves an
-                Open Place there, and no Benched card moves up. A Guest Topic loses its
-                Guest mark and leaves no Open Place. The Bench holds only Topics, so a
-                Board Session's card leaves the Board: its Session stays in No Topic, and
-                the other cards keep their positions. --board-session names a Board Session
-                by the id that environment show gives it, also a Dormant one.
+                Puts this Pane's Topic first below the Bench line, as Bench does.
+                It keeps its Sessions and Agents. No card moves up to fill its place.
+                The Bench holds only Topics, so a Board Session's card leaves the Board: its
+                Session stays in No Topic, and the other cards keep their positions.
+                --board-session names a Board Session by the id that environment show gives
+                it, also a Dormant one.
                 """) { parsed in
             guard parsed.operands.isEmpty else { throw CLIError.usage }
             return .request(try RequestInvocation(.benchTopic, parsed: parsed))
         },
         CLIVerb(path: .topicFillPlace,
-                synopsis: "<place> [--topic <id|label> | --session <name|id> | --board-session <id> | --window <id> | --pane <id>] [--json]",
+                synopsis: "[<place>] [--topic <id|label> | --session <name|id> | --board-session <id> | --window <id> | --pane <id>] [--json]",
                 options: [.flag("--json")], targets: [.topic, .session, .boardSession, .window, .pane],
-                help: """
-                Puts this Pane's Guest or Benched Topic in the Open Place at In Play place
-                <place>, counted from 1 after the Pinned cards, as a pick on the Open Place
-                page does. A Guest loses its Guest mark. No other card moves. --session and
-                --board-session name a Board Session, also a Dormant one.
-                """) { parsed in
-            guard parsed.operands.count == 1, let place = Int(parsed.operands[0]), place >= 1 else { throw CLIError.usage }
-            return .request(try RequestInvocation(.fillPlace(place), parsed: parsed))
-        },
+                removed: [RemovedForm(matches: { _ in true }) { _ in
+                    "topic fill-place is gone: the Board has no Open Places. To put a Benched Topic above the Bench line, use: "
+                        + "muxify topic unbench"
+                }],
+                help: "Gone. Use topic unbench.") { _ in throw CLIError.usage }
+,
         topicVerb(.topicSortSessions, synopsis: "\(topicTarget) [--json]",
                   help: """
                   Lists the Sessions of this Pane's Topic by creation again, as Sort Sessions by

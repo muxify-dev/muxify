@@ -25,86 +25,59 @@ extension View {
     }
 }
 
-/// The line between the In Play cards and the Bench. A click shows or hides the Bench. It has no count and no Agent
-/// marks, so it does not pull the user's attention to the Bench.
+/// The Bench line: the cards above it show and the cards below it are the Bench. A click shows or hides the Bench, a
+/// drag drops the line between two cards, and Raise and Lower move it past one card (ADR 0106). It has no count and
+/// no Agent marks, so it does not pull the user's attention to the Bench.
 struct BenchLine: View {
     let isBenchShown: Bool
-    let action: () -> Void
+    let store: WorkspaceStore
+    let drag: ListDrag<BoardDragID>
+    /// The line and the cards the drag can reach, as the stack shows them now.
+    let order: [StackSlot<BoardDragID>]
+    /// The cards that are not Pinned, in list order: a drop anchors the line to one of them.
+    let cards: [BoardCardID]
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
         let title = isBenchShown ? "Hide Bench" : "Bench"
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
-                Text(title).font(fontSize.font(11, weight: .semibold)).lineLimit(1).fixedSize()
-                Image(systemName: isBenchShown ? "chevron.up" : "chevron.down").font(fontSize.font(9, weight: .bold))
-                Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8).frame(height: fontSize(20))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("topics-bench-line")
-    }
-}
-
-/// The line between the In Play places and the Guests, which are In Play above `topics.in_play`. A drag across it trades.
-struct GuestsLine: View {
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    var body: some View {
         HStack(spacing: 8) {
             Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
-            Text("Guests").font(fontSize.font(11, weight: .semibold)).lineLimit(1).fixedSize()
+            Text(title).font(fontSize.font(11, weight: .semibold)).lineLimit(1).fixedSize()
+            Image(systemName: isBenchShown ? "chevron.up" : "chevron.down").font(fontSize.font(9, weight: .bold))
             Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8).frame(height: fontSize(20))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Guests")
-        .accessibilityIdentifier("topics-guests-line")
-    }
-}
-
-/// An In Play place that no card fills. A click or its Hint's key goes to its Open Place page, where the card then
-/// shows as the Location, and a Guest or a Benched card dropped on it takes it.
-struct OpenPlaceCard: View {
-    let place: Int
-    let isLocation: Bool
-    let action: () -> Void
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "plus.circle").font(fontSize.font(11, weight: .semibold))
-                Text("Open Place").font(fontSize.font(12, weight: .medium))
-                CardHintSlot(target: .openPlace(place))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(isLocation ? .primary : .secondary)
-            .padding(.horizontal, 10).frame(height: fontSize(32))
-            .contentShape(shape)
-            .overlay {
-                if isLocation {
-                    BalatroBorder(angle: 0, shape: shape)
-                } else {
-                    shape.strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                }
-            }
+        .contentShape(Rectangle())
+        .listDrag(.benchLine, drag: drag, isEnabled: !store.changingTopic && store.link.features.contains(.benchLine), onTap: { store.toggleBench() }) { placement in
+            store.moveBenchLine(after: anchor(of: placement))
         }
-        .buttonStyle(.plain)
-        .takesFirstClick()
-        .accessibilityLabel("Open Place \(place)")
-        .accessibilityValue(isLocation ? "selected" : "")
-        .accessibilityIdentifier("open-place-\(place)")
-        // Outside the button's element, so the Hint is its own accessibility element, as on a Topic card.
-        .cardHints()
-        .accessibilityElement(children: .contain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier("topics-bench-line")
+        .accessibilityAction(.default) { store.toggleBench() }
+        .accessibilityActions { moves }
+        .contextMenu { moves }
+        .listDragItem(.benchLine, drag: drag, shown: order, cornerRadius: 6)
+    }
+
+    @ViewBuilder
+    private var moves: some View {
+        Button("Raise the Bench line") { store.moveBenchLine(.up) }
+            .disabled(!store.canMoveBenchLine(.up))
+        Button("Lower the Bench line") { store.moveBenchLine(.down) }
+            .disabled(!store.canMoveBenchLine(.down))
+    }
+
+    /// The card that the line goes directly after when it lands at `placement`. Nil when the line lands above the first
+    /// card, which the line can do, up to the first card that is not Pinned.
+    private func anchor(of placement: DropPlacement<BoardDragID>) -> BoardCardID? {
+        switch placement {
+        case .after(.card(let card)): return card
+        case .before(.card(let card)): return cards.firstIndex(of: card).flatMap { $0 > 0 ? cards[$0 - 1] : nil }
+        case .before(.benchLine), .after(.benchLine): return nil
+        }
     }
 }
 

@@ -20,9 +20,15 @@ extension TopicGroupID {
         switch listID {
         case .topic(let id): self = .topic(id)
         case .session(let id): self = .session(id)
-        case .openPlace: return nil
         }
     }
+}
+
+/// What a Sidebar drag moves, or lands next to: a card, or the Bench line, which is no card (ADR 0106). It exists in the
+/// app only, so a card operation never meets the line: ⌃N, Hints and every list of cards hold `BoardCardID`.
+enum BoardDragID: Hashable {
+    case card(BoardCardID)
+    case benchLine
 }
 
 /// The group row after the open Topics and the No Topic card in the Board view.
@@ -82,7 +88,7 @@ struct CardSteps: Equatable {
 
     func canMove(_ step: TopicCards.Step) -> Bool {
         switch outcome(step) {
-        case .reorder, .toGuests, .fill, .trade, .takePlace, .bench, .makeGuest: return true
+        case .reorder, .bench, .unbench, .unbenchSession: return true
         case .atEnd, .hidden: return false
         }
     }
@@ -263,8 +269,6 @@ struct BoardModel {
         var agentSpines: [String: AgentMark] = [:]
         var usesRowMarks = false
         var isUnread = false
-        /// The card is in the Guests section: a Topic with the Guest mark, or a Board Session among the Guests.
-        var isGuest = false
         let isPinned: Bool
         let sessions: [Session]
         let isExpanded: Bool
@@ -301,61 +305,43 @@ struct BoardModel {
     /// Benched cards that a drag across the Bench line shows for a moment while the Bench is hidden. The user's choice
     /// to show or hide the Bench stays as it is.
     enum BenchPeek: Equatable {
-        /// An In Play card crossed the hidden line: the Bench shows until the card goes back above the line or the drag ends.
+        /// A card above the line crossed the hidden line, or the line is lifted: the Bench shows until the card goes back above the line or the drag ends.
         case all
         /// The card that a trade sent to the hidden Bench shows under the line, then folds into it.
         case card(TopicGroupID)
     }
 
-    /// A card of the Board in list order: a Topic or a Board Session, or an Open Place.
-    enum ListCard {
-        case row(Row)
-        case openPlace(String)
-
-        var row: Row? {
-            if case .row(let row) = self { return row }
-            return nil
-        }
-    }
-
     /// One item of the Board, in the order the Sidebar shows them.
     enum ListItem: Identifiable {
         case card(Row)
-        /// An In Play place that no card fills, at place `place`, counted from 1.
-        case openPlace(id: String, place: Int)
-        /// The line between the In Play places and the Guests.
-        case guestsLine
-        /// The line between the In Play cards and the Bench.
+        /// The Bench line: the cards above it show, the cards below it wait on the Bench.
         case benchLine(isBenchShown: Bool)
         case noTopicSession(Session)
 
-        static let guestsLineID = "guests-line"
         static let benchLineID = "bench-line"
 
         var id: String {
             switch self {
-            case .openPlace(_, let place): return "open-place-\(place)"
-            case .guestsLine: return Self.guestsLineID
             case .benchLine: return Self.benchLineID
             case .card(let row): return row.id.accessibilityID
             case .noTopicSession: return TopicGroupID.noTopic.accessibilityID
             }
         }
 
-        var dragSlot: StackSlot<BoardCardID> {
+        var dragSlot: StackSlot<BoardDragID> {
             switch self {
-            case .card(let row): return row.id.listID.map(StackSlot.item) ?? .fixed(id)
-            case .openPlace(let id, _): return .item(.openPlace(id))
-            case .guestsLine, .benchLine, .noTopicSession: return .fixed(id)
+            case .card(let row): return row.id.listID.map { .item(.card($0)) } ?? .fixed(id)
+            case .benchLine: return .item(.benchLine)
+            case .noTopicSession: return .fixed(id)
             }
         }
 
-        /// The card's Topic, Board Session or No Topic; nil for an Open Place and a line.
+        /// The card's Topic, Board Session or No Topic; nil for the Bench line.
         var cardID: TopicGroupID? {
             switch self {
             case .card(let row): return row.id
             case .noTopicSession: return .noTopic
-            case .openPlace, .guestsLine, .benchLine: return nil
+            case .benchLine: return nil
             }
         }
     }
@@ -363,9 +349,9 @@ struct BoardModel {
     /// The open Topics and the Board Sessions, in one order; `groups` lists the others. No Topic has no row.
     let rows: [Row]
     /// The Next Topic after `card` leaves the list together with the Topics `others`: the nearest card below it that the Sidebar
-    /// shows and that stays. With In Play and no such card, the first In Play card that stays, also when the Bench is
-    /// empty, so a Settle in In Play does not go to a hidden Bench. Else the nearest row below that stays, else above;
-    /// with In Play, never a Pinned card, which is not In Play.
+    /// shows and that stays. With no such card, the first card above the Bench line that stays, also when the Bench is
+    /// empty, so a Settle above the line does not go to a hidden Bench. Else the nearest row below that stays, else above;
+    /// on the Board, never a Pinned card.
     func nextTopic(after card: TopicGroupID, skipping others: Set<String> = []) -> TopicGroupID {
         guard let index = rows.firstIndex(where: { $0.id == card }) else { return .noTopic }
         func stays(_ row: Row) -> Bool {
@@ -379,9 +365,9 @@ struct BoardModel {
         }
         if let position = shown.firstIndex(where: { $0.id == card }) {
             if let below = shown[(position + 1)...].first(where: stays) { return below.id }
-            if showsInPlay, let first = shown.first(where: { !$0.isPinned && stays($0) }) { return first.id }
+            if isBoardView, let first = shown.first(where: { !$0.isPinned && stays($0) }) { return first.id }
         }
-        let candidate = { (row: Row) in stays(row) && !(showsInPlay && row.isPinned) }
+        let candidate = { (row: Row) in stays(row) && !(isBoardView && row.isPinned) }
         return rows[(index + 1)...].first(where: candidate)?.id ?? rows[..<index].last(where: candidate)?.id ?? .noTopic
     }
 
@@ -396,10 +382,10 @@ struct BoardModel {
         return row?.title
     }
 
-    /// The Pinned and In Play cards, then the Bench line, the opened No Topic Session and the Benched cards that
+    /// The Pinned cards and the cards above the Bench line, then the Bench line, the opened No Topic Session and the Benched cards that
     /// show, in list order. Without a Bench: the cards of `rows`, then the opened No Topic Session.
     let list: [ListItem]
-    /// The Board in two parts: the items that stay at the top of the Sidebar (the Pinned and In Play cards, the
+    /// The Board in two parts: the items that stay at the top of the Sidebar (the Pinned cards and the cards above the line, the
     /// Bench line and the opened No Topic Session), and the Benched cards that show, which scroll alone under them.
     /// `bench` is nil without a Bench line, and then every item is in `top`.
     var listParts: (top: ArraySlice<ListItem>, bench: ArraySlice<ListItem>?) {
@@ -433,34 +419,20 @@ struct BoardModel {
         }.first
     }
 
-    /// The cards of `rows` and the Open Places, as MuxifyCore orders them for the CLI too (`TopicCards`).
-    private let cards: [BoardCard]
-    private let inPlayInBoardView: Int?
+    /// The cards of `rows` cut at the Bench line, as MuxifyCore orders them for the CLI too (`TopicCards`).
+    private let cards: BenchLineCut<BoardCard>
 
-    /// The cards that are not Pinned, cut at the Guests line and the Bench line, as `Board` cuts them. It does not
-    /// follow the Sidebar mode, so the In Play Actions work in Sessions mode too.
-    let cut: InPlayCut<ListCard>
+    /// The Sidebar is in the Board view: the list shows the Pinned cards and the cards above the Bench line.
+    var isBoardView: Bool { mode == .board }
 
-    /// The In Play place, counted from 1, that the Open Place `id` holds; nil when it holds none.
-    func place(ofOpenPlace id: String) -> Int? {
-        cut.places.firstIndex { if case .openPlace(id) = $0 { return true } else { return false } }.map { $0 + 1 }
-    }
-
-    /// The Open Places that hold an In Play place.
-    var openPlaceIDs: Set<String> {
-        Set(cut.places.compactMap { if case .openPlace(let id) = $0 { return id } else { return nil } })
-    }
-
-    /// The Open Place at In Play place `place`, counted from 1.
-    func openPlaceID(at place: Int) -> String? {
-        guard cut.places.indices.contains(place - 1), case .openPlace(let id) = cut.places[place - 1] else { return nil }
-        return id
-    }
+    /// The cards that are not Pinned, cut at the Bench line, as `Board` cuts them. It does not follow the Sidebar mode,
+    /// so the Bench Actions work in Sessions mode too.
+    let cut: BenchLineCut<Row>
 
     /// The slots of `list` that the item `id` can reach in a drag: the cards with its Pin and, among the cards that are
-    /// not Pinned, the Bench line and the opened No Topic Session, which a card passes. A card that crosses the line
-    /// trades with a card on the other side.
-    func dragSlots(around id: ListItem.ID) -> [StackSlot<BoardCardID>] {
+    /// not Pinned, the Bench line, which the user drags too, and the opened No Topic Session, which a card passes. A card
+    /// that crosses the line trades with a card on the other side.
+    func dragSlots(around id: ListItem.ID) -> [StackSlot<BoardDragID>] {
         func isPinned(_ item: ListItem) -> Bool {
             if case .card(let row) = item { return row.isPinned }
             return false
@@ -471,16 +443,16 @@ struct BoardModel {
 
     /// What Move Up and Move Down do to a card of the Board, with the Bench as the Sidebar shows it now.
     func steps(of id: BoardCardID) -> CardSteps {
-        guard let inPlay = inPlayInBoardView else { return CardSteps(up: .hidden, down: .hidden) }
+        guard isBoardView else { return CardSteps(up: .hidden, down: .hidden) }
         let benchShown = isBenchShown == true
-        return CardSteps(up: TopicCards.step(id, .up, in: cards, inPlay: inPlay, benchShown: benchShown),
-                         down: TopicCards.step(id, .down, in: cards, inPlay: inPlay, benchShown: benchShown))
+        return CardSteps(up: TopicCards.step(id, .up, in: cards, benchShown: benchShown),
+                         down: TopicCards.step(id, .down, in: cards, benchShown: benchShown))
     }
 
-    /// The opened No Topic Session has no card until it is a Board Session, but Move Up makes it a Guest (`TopicCards.stepSessionWithoutCard`).
+    /// The opened No Topic Session has no card until it is a Board Session, but Move Up adds it to the Board (`TopicCards.stepSessionWithoutCard`).
     func steps(of id: TopicGroupID) -> CardSteps {
         if let listID = id.listID { return steps(of: listID) }
-        guard id == .noTopic, openedNoTopicSession != nil, inPlayInBoardView != nil else { return CardSteps(up: .hidden, down: .hidden) }
+        guard id == .noTopic, openedNoTopicSession != nil, isBoardView else { return CardSteps(up: .hidden, down: .hidden) }
         return CardSteps(up: TopicCards.stepSessionWithoutCard(.up), down: TopicCards.stepSessionWithoutCard(.down))
     }
 
@@ -530,11 +502,9 @@ struct BoardModel {
     let mode: SidebarMode
     /// `topics.tags`; nil while Tags are off.
     let tags: ConfigTags?
-    /// The list shows In Play places: the Sidebar is in the Board view.
-    let showsInPlay: Bool
     var showsToggle: Bool { topicsEnabled && sessionsEnabled }
 
-    init(records: [TopicRecord], openPlaces: [OpenPlace] = [], boardSessions: [BoardSession] = [], windows: [TmuxWindow], config: Config,
+    init(records: [TopicRecord], benchLine: Double = TopicContents.lineAfterEveryCard, boardSessions: [BoardSession] = [], windows: [TmuxWindow], config: Config,
          selection: TopicSelection,
          location: Location? = nil,
          mode: SidebarMode = .board, groups groupsState: TopicGroupsState = TopicGroupsState(), benchShown: Bool = false,
@@ -545,12 +515,11 @@ struct BoardModel {
         tags = config.topics.tags
         self.mode = config.sidebar.shownMode(chosen: mode)
         let marks = AgentMarks(agents, notifications: config.notifications)
-        let board = Board(records: records, openPlaces: openPlaces, boardSessions: boardSessions, windows: windows, marks: marks, topics: config.topics)
+        let board = Board(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, marks: marks, topics: config.topics)
         self.board = board
         sessionIDsOnBoard = board.sessionIDsOnBoard
         boardSessionsBySession = board.boardSessionsBySession
         cards = board.order
-        inPlayInBoardView = self.mode == .board ? config.topics.inPlay : nil
         let groupID = board.group(of:)
         let windowsByID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let agentMarks = marks.panes
@@ -572,7 +541,7 @@ struct BoardModel {
         case .emptyTopic(let group):
             activeTopic = group
             page = group == .noTopic ? nil : group
-        case .openPlace, nil:
+        case nil:
             activeTopic = nil
             page = nil
         }
@@ -607,22 +576,16 @@ struct BoardModel {
                 }
             }
             return Row(id: id, title: card.label, kind: .open, mark: card.mark, agentSpines: spines,
-                       usesRowMarks: usesRowMarks, isUnread: card.record?.isUnread ?? false, isGuest: card.isGuest,
+                       usesRowMarks: usesRowMarks, isUnread: card.record?.isUnread ?? false,
                        isPinned: card.isPinned, sessions: sessions, isExpanded: openTopics.contains(id), state: card.state, tags: card.tags,
                        note: card.record?.note)
         }
         let labels = board.labels
         self.labels = labels
-        let listCards = board.entries.map { entry -> ListCard in
-            switch entry {
-            case .card(let card): return .row(row(card))
-            case .openPlace(let id): return .openPlace(id)
-            }
-        }
-        let listCardsByID = Dictionary(zip(board.entries.map(\.id), listCards), uniquingKeysWith: { first, _ in first })
-        let cut = board.inPlay.cut.compactMap { listCardsByID[$0.id] }
+        let rows = board.cards.map(row)
+        let rowsByID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let cut = board.cut.compactMap { rowsByID[$0.id] }
         self.cut = cut
-        let rows = listCards.compactMap(\.row)
         let outsideTopics = windows.filter { window in
             switch groupID(window) {
             case .topic: return false
@@ -636,8 +599,7 @@ struct BoardModel {
         topicSessions = Dictionary((rows.flatMap(\.sessions) + noTopicSessions).map { ($0.id.session, $0) },
                                    uniquingKeysWith: { first, _ in first })
         self.rows = rows
-        showsInPlay = self.mode == .board
-        list = Self.list(listCards, cut: self.mode == .board ? cut : nil, benchShown: benchShown,
+        list = Self.list(rows, cut: self.mode == .board ? cut : nil, benchShown: benchShown,
                          peek: benchPeek, location: active, noTopic: openedNoTopicSession)
         let settled = records.filter { $0.settledAt != nil }
             .sorted { ($0.settledAt ?? "", $0.id) > ($1.settledAt ?? "", $1.id) }
@@ -691,29 +653,17 @@ struct BoardModel {
             + scoped.filter { agentMarks[$0.paneID] == nil }
     }
 
-    /// The Pinned cards, then the In Play places, the Guests line and the Guests, then the Bench line and the Bench
-    /// (`InPlayCut`). The Guests line shows only over a Guest. A shown Bench shows each Benched card at its place in the
-    /// list. While the Bench is hidden, only the Location's card and the card that `peek` holds show from it. The opened
-    /// No Topic Session shows right under the Bench line and counts toward nothing. Without `cut`, every card is in
-    /// list order and no Open Place shows.
-    private static func list(_ cards: [ListCard], cut: InPlayCut<ListCard>?, benchShown: Bool, peek: BenchPeek?, location: TopicGroupID?,
+    /// The Pinned cards, then the cards above the Bench line, then the Bench line and the Benched cards (`BenchLineCut`). A
+    /// shown Bench shows each Benched card at its place in the list. While the Bench is hidden, only the Location's card
+    /// and the card that `peek` holds show from it. The opened No Topic Session shows right under the Bench line and
+    /// counts toward nothing. The line shows also when no card is below it, so the user can drag it. Without `cut`, every card is in list order.
+    private static func list(_ rows: [Row], cut: BenchLineCut<Row>?, benchShown: Bool, peek: BenchPeek?, location: TopicGroupID?,
                              noTopic: Session?) -> [ListItem] {
         let opened = noTopic.map { [ListItem.noTopicSession($0)] } ?? []
-        let rows = cards.compactMap(\.row)
         guard let cut else { return rows.map(ListItem.card) + opened }
-        let pinned = rows.filter(\.isPinned).map(ListItem.card)
-        let places = cut.places.enumerated().map { index, card -> ListItem in
-            switch card {
-            case .row(let row): return .card(row)
-            case .openPlace(let id): return .openPlace(id: id, place: index + 1)
-            }
-        }
-        let guests = cut.guests.compactMap(\.row).map(ListItem.card)
-        let front = pinned + places + (guests.isEmpty ? [] : [.guestsLine] + guests)
-        let bench = cut.bench.compactMap(\.row)
-        guard !bench.isEmpty else { return front + opened }
+        let front = rows.filter(\.isPinned).map(ListItem.card) + cut.above.map(ListItem.card)
         let shown = benchShown || peek == .all
-        let benchCards = shown ? bench : bench.filter { $0.id == location || peek == .card($0.id) }
+        let benchCards = shown ? cut.below : cut.below.filter { $0.id == location || peek == .card($0.id) }
         return front + [.benchLine(isBenchShown: shown)] + opened + benchCards.map(ListItem.card)
     }
 

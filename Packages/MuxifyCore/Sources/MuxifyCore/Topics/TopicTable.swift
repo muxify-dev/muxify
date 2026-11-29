@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Topic records, the Open Places and the Board Sessions in the state database: the `topics`, `open_places` and
+/// The Topic records, the Bench line and the Board Sessions in the state database: the `topics`, `bench_line` and
 /// `board_sessions` tables, how a record maps to a row, and the one-time import of `topics.json`.
 enum TopicTable {
     /// One row for each Topic, keyed by its id. Each scalar field has a column; `sessions` and `tags` are JSON text,
@@ -33,8 +33,9 @@ enum TopicTable {
         """
     )
 
-    /// One row for each Board Session, keyed by its id, which the live Session has in `@muxify_session_id`. `guest`
-    /// is its Guest mark, as in `topics` (step 7 adds `pinned`), and `session` its Remembered Session as JSON text, written whole.
+    /// One row for each Board Session, keyed by its id, which the live Session has in `@muxify_session_id`. `guest` is
+    /// the Guest mark of an older Muxify: it stays for that build, and `guest` and `topics.guest` default to 0 (ADR
+    /// 0106). `session` is its Remembered Session as JSON text, written whole. Step 7 adds `pinned`.
     static let boardSessionsMigration = StateDatabase.Migration(
         """
         CREATE TABLE board_sessions (
@@ -52,9 +53,16 @@ enum TopicTable {
         "ALTER TABLE board_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
     )
 
+    /// Step 8: the Bench line of the Environment, one row with its place in the order of the cards (ADR 0106). The
+    /// columns `topics.guest` and `board_sessions.guest` and the table `open_places` stay, since an older build reads
+    /// them, and the removal waits for protocol 3. Only `importBenchLine` reads them.
+    static let benchLineMigration = StateDatabase.Migration(
+        #"CREATE TABLE bench_line ("order" REAL NOT NULL)"#
+    )
+
     /// The columns of a record besides `id`, in the order `values(of:)` gives them.
     static let columns = ["title", "slug", "order", "created_at", "settled_at", "session_order",
-                          "pinned", "guest", "unread", "note", "sessions", "tags"]
+                          "pinned", "unread", "note", "sessions", "tags"]
 
     private static let quoted = columns.map { "\"\($0)\"" }
 
@@ -70,7 +78,6 @@ enum TopicTable {
             "settled_at": SQLiteValue(record.settledAt),
             "session_order": SQLiteValue(record.hasManualSessionOrder ? "manual" : nil),
             "pinned": SQLiteValue(record.isPinned),
-            "guest": SQLiteValue(record.isGuest),
             "unread": SQLiteValue(record.isUnread),
             "note": SQLiteValue(record.note),
             "sessions": .text(json(record.sessions)),
@@ -87,7 +94,6 @@ enum TopicTable {
         record.settledAt = values["settled_at"]?.text
         record.hasManualSessionOrder = values["session_order"]?.text == "manual"
         record.isPinned = values["pinned"]?.isTrue ?? false
-        record.isGuest = values["guest"]?.isTrue ?? false
         record.isUnread = values["unread"]?.isTrue ?? false
         record.note = values["note"]?.text
         record.sessions = decoded([JSONValue].self, values["sessions"]) ?? []
@@ -108,20 +114,33 @@ enum TopicTable {
 
     // MARK: - Reads and writes
 
-    /// Every record in id order, by bytes, the Open Places in the order they were added, and the Board Sessions in id
-    /// order. A Board Session's `session` that is not JSON reads as an empty object.
+    /// Every record in id order, by bytes, the Bench line's order and the Board Sessions in id order. A Board Session's
+    /// `session` that is not JSON reads as an empty object. Every open of the database leaves the Bench line a row
+    /// (`importBenchLine`), so a read that finds none finds a database that something else changed.
     static func contents(_ connection: SQLiteConnection) throws -> TopicContents {
+        let (records, boardSessions) = try cards(connection)
+        guard let benchLine = try connection.query(#"SELECT "order" FROM bench_line LIMIT 1"#) { $0.double(0) }.first else {
+            throw Failure.noBenchLine
+        }
+        return TopicContents(records: records, benchLine: benchLine, boardSessions: boardSessions)
+    }
+
+    enum Failure: Error, CustomStringConvertible {
+        case noBenchLine
+
+        var description: String { "The state database has no Bench line row." }
+    }
+
+    /// The records and the Board Sessions, without the Bench line.
+    static func cards(_ connection: SQLiteConnection) throws -> ([TopicRecord], [BoardSession]) {
         let records = try connection.query("SELECT id, \(quoted.joined(separator: ", ")) FROM topics ORDER BY id") { row in
             record(id: row.text(0) ?? "", Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, row.value(Int32($0 + 1))) }))
         }
-        let openPlaces = try connection.query(#"SELECT id, "order" FROM open_places ORDER BY rowid"#) { row in
-            OpenPlace(id: row.text(0) ?? "", order: row.double(1))
+        let boardSessions = try connection.query(#"SELECT id, "order", pinned, session FROM board_sessions ORDER BY id"#) { row in
+            BoardSession(id: row.text(0) ?? "", order: row.double(1), isPinned: row.value(2).isTrue,
+                         session: decoded(JSONValue.self, row.value(3)) ?? .object([:]))
         }
-        let boardSessions = try connection.query(#"SELECT id, "order", pinned, guest, session FROM board_sessions ORDER BY id"#) { row in
-            BoardSession(id: row.text(0) ?? "", order: row.double(1), isPinned: row.value(2).isTrue, isGuest: row.value(3).isTrue,
-                         session: decoded(JSONValue.self, row.value(4)) ?? .object([:]))
-        }
-        return TopicContents(records: records, openPlaces: openPlaces, boardSessions: boardSessions)
+        return (records, boardSessions)
     }
 
     static func insert(_ record: TopicRecord, _ connection: SQLiteConnection) throws {
@@ -132,7 +151,7 @@ enum TopicTable {
         while try statement.step() {}
     }
 
-    /// Writes what changed from `start` to `end`: new records, Open Places and Board Sessions are inserted, removed ones
+    /// Writes what changed from `start` to `end`: new records and Board Sessions are inserted, removed ones
     /// deleted, and a changed record or Board Session updates only the columns whose values differ. Nothing changed
     /// writes nothing.
     static func save(from start: TopicContents, to end: TopicContents, _ connection: SQLiteConnection) throws {
@@ -154,17 +173,9 @@ enum TopicTable {
             try statement.bind(changed.map { now[$0] } + [record.id])
             while try statement.step() {}
         }
-        let places = Dictionary(start.openPlaces.map { ($0.id, $0.order) }, uniquingKeysWith: { first, _ in first })
-        let kept = Set(end.openPlaces.map(\.id))
-        for id in places.keys.sorted() where !kept.contains(id) {
-            try connection.execute("DELETE FROM open_places WHERE id = ?", id)
-        }
-        for place in end.openPlaces {
-            switch places[place.id] {
-            case nil: try connection.execute(#"INSERT INTO open_places (id, "order") VALUES (?, ?)"#, place.id, place.order)
-            case place.order?: continue
-            default: try connection.execute(#"UPDATE open_places SET "order" = ? WHERE id = ?"#, place.order, place.id)
-            }
+        if end.benchLine != start.benchLine {
+            try connection.execute("DELETE FROM bench_line")
+            try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, end.benchLine)
         }
         let boardSessions = Dictionary(start.boardSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let boardSessionIDs = Set(end.boardSessions.map(\.id))
@@ -173,9 +184,8 @@ enum TopicTable {
         }
         for boardSession in end.boardSessions {
             guard let old = boardSessions[boardSession.id] else {
-                try connection.execute(#"INSERT INTO board_sessions (id, "order", pinned, guest, session) VALUES (?, ?, ?, ?, ?)"#,
-                                       boardSession.id, boardSession.order, boardSession.isPinned, boardSession.isGuest,
-                                       json(boardSession.session))
+                try connection.execute(#"INSERT INTO board_sessions (id, "order", pinned, session) VALUES (?, ?, ?, ?)"#,
+                                       boardSession.id, boardSession.order, boardSession.isPinned, json(boardSession.session))
                 continue
             }
             if old.order != boardSession.order {
@@ -184,46 +194,34 @@ enum TopicTable {
             if old.isPinned != boardSession.isPinned {
                 try connection.execute("UPDATE board_sessions SET pinned = ? WHERE id = ?", boardSession.isPinned, boardSession.id)
             }
-            if old.isGuest != boardSession.isGuest {
-                try connection.execute("UPDATE board_sessions SET guest = ? WHERE id = ?", boardSession.isGuest, boardSession.id)
-            }
             if old.session != boardSession.session {
                 try connection.execute("UPDATE board_sessions SET session = ? WHERE id = ?", json(boardSession.session), boardSession.id)
             }
         }
     }
 
-    // MARK: - The import
+    // MARK: - The imports
 
-    /// `topics.json` as an older Muxify wrote it: an object with a `records` array and an `open_places` array.
+    /// `topics.json` as an older Muxify wrote it: an object with a `records` array. Its `open_places` array is not
+    /// imported, since no card fills an Open Place any more (ADR 0106).
     private struct RecordsFile: Decodable {
         let records: [Entry]
-        let openPlaces: Places?
-
-        private enum CodingKeys: String, CodingKey {
-            case records, openPlaces = "open_places"
-        }
     }
 
-    /// One entry of `records`: a record, or why it is not one, with its id when it has a string id.
+    /// One entry of `records`: a record, or why it is not one, with its id when it has a string id, and the Guest mark
+    /// that the record no longer holds, which `importBenchLine` still reads from the `guest` column.
     private struct Entry: Decodable {
         let record: Result<TopicRecord, Error>
         let id: String?
+        let isGuest: Bool
 
-        private enum Key: String, CodingKey { case id }
+        private enum Key: String, CodingKey { case id, guest }
 
         init(from decoder: Decoder) throws {
             record = Result { try TopicRecord(from: decoder) }
-            id = try? decoder.container(keyedBy: Key.self).decode(String.self, forKey: .id)
-        }
-    }
-
-    /// The `open_places` value: the Open Places, or why it is not a list of them.
-    private struct Places: Decodable {
-        let places: Result<[OpenPlace], Error>
-
-        init(from decoder: Decoder) throws {
-            places = Result { try [OpenPlace](from: decoder) }
+            let values = try? decoder.container(keyedBy: Key.self)
+            id = try? values?.decode(String.self, forKey: .id)
+            isGuest = (try? values?.decodeIfPresent(Bool.self, forKey: .guest)) == true
         }
     }
 
@@ -250,17 +248,8 @@ enum TopicTable {
                     continue
                 }
                 try insert(record, connection)
+                if entry.isGuest { try connection.execute("UPDATE topics SET guest = 1 WHERE id = ?", record.id) }
             }
-        }
-        switch file.openPlaces?.places {
-        case .success(let places)?:
-            for place in places {
-                try connection.execute(#"INSERT OR IGNORE INTO open_places (id, "order") VALUES (?, ?)"#, place.id, place.order)
-            }
-        case .failure(let error)?:
-            report("\(url.path): open_places is not a list of Open Places, so Muxify did not import them: \(error)")
-        case nil:
-            break
         }
         try StateDatabase.renameToMigrated(url)
     }

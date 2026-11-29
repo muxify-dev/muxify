@@ -12,14 +12,17 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     static let git = EnvironmentFeatures(rawValue: 1 << 1)
     /// Muxify Worktree records and their Actions.
     static let worktrees = EnvironmentFeatures(rawValue: 1 << 2)
+    /// The movable Bench line (ADR 0106): Raise, Lower, the drag of the line, Unbench and Choose Unbenched. A Host Server
+    /// without `bench-line` does not know their requests.
+    static let benchLine = EnvironmentFeatures(rawValue: 1 << 3)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees]
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces
 /// the earlier one whole, so a store that missed some needs only the last.
 enum EnvironmentEvent {
-    /// The Topic records and the Open Places: they replace the store's `records` and `openPlaces`.
+    /// The Topic records, the Bench line and the Board Sessions: they replace the store's `records`, `benchLine` and `boardSessions`.
     case topics(TopicContents)
     /// A whole read of the server: it replaces the store's `windows`, its Panes and its Agents.
     case snapshot(TmuxSnapshot)
@@ -230,8 +233,6 @@ protocol EnvironmentLink: AnyObject {
     /// The Sessions and Worktrees that Forget offers for the Topic.
     func forgetChoices(for target: EnvironmentTarget, local: EnvironmentService?)
         async -> Result<(sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree]), TopicFailure>?
-    /// Makes the Guests of an older Muxify's Board Sessions; nil when it changed nothing or failed nothing.
-    func gatherGuests(local: EnvironmentService?) async -> TopicFailure?
     /// Unread on visit: clears the Unread of these Topics.
     func markTopicsRead(_ ids: Set<String>) async throws
     /// New Worktree's start choices from the checkout at `folder`, read with git on the Environment's machine; nil
@@ -311,11 +312,6 @@ extension EnvironmentLink {
         return await Task.detached(priority: .userInitiated) {
             local.forgetChoices(for: target).map { (sessions: $0.sessions, worktrees: $0.worktrees) }
         }.value
-    }
-
-    func gatherGuests(local: EnvironmentService?) async -> TopicFailure? {
-        guard let local else { return nil }
-        return await Task.detached(priority: .userInitiated) { local.gatherGuests() }.value
     }
 
     func markTopicsRead(_ ids: Set<String>) async throws {

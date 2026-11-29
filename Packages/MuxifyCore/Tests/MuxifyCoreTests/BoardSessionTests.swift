@@ -14,7 +14,7 @@ final class BoardSessionTests: XCTestCase {
         TmuxSnapshot(windows: windows, clients: [], panes: [], serverRunning: running, serverID: server)
     }
 
-    private let boardSession = BoardSession(id: "g1", order: 4, isGuest: true)
+    private let boardSession = BoardSession(id: "g1", order: 4)
 
     func testALiveBoardSessionIsRememberedWithEachOfItsWindows() throws {
         let live = snapshot([window(1), window(2), window(3, session: "$2", name: "other", boardSession: "")])
@@ -24,7 +24,7 @@ final class BoardSessionTests: XCTestCase {
         XCTAssertEqual(session["directory"], .string("/work/notes"))
         XCTAssertEqual(session["windows"]?.array?.compactMap { $0["name"]?.string }, ["w1", "w2"], "only the Windows of its own Session")
 
-        let saved = BoardSession(id: "g1", order: 4, isGuest: true, session: session)
+        let saved = BoardSession(id: "g1", order: 4, session: session)
         XCTAssertNil(saved.remembering(live, open: []), "a layout that did not change writes nothing")
     }
 
@@ -47,7 +47,7 @@ final class BoardSessionTests: XCTestCase {
     func testReopenCreatesTheSessionWithItsWindowsAndPointsItAtTheBoardSession() throws {
         let live = snapshot([window(1), window(2)])
         guard case .remembered(let session)? = boardSession.remembering(live, open: []) else { return XCTFail("nothing remembered") }
-        let dormant = BoardSession(id: "g1", order: 4, isGuest: true, session: session)
+        let dormant = BoardSession(id: "g1", order: 4, session: session)
 
         let edit = try BoardSessionReopenPlan(boardSession: dormant, records: [], windows: [window(9, session: "$9", name: "main", boardSession: "")]).edit
         XCTAssertEqual(edit.selection, .sessionName("notes"))
@@ -69,7 +69,7 @@ final class BoardSessionTests: XCTestCase {
     func testStartFreshCreatesTheSessionWithOneShellWindowAndPointsItAtTheBoardSession() throws {
         let agent: JSONValue = .object(["name": .string("agent"), "directory": .string("/work/notes"), "agent": .string("claude"),
                                         "agent_conversation": .string("c1"), "browser_tabs": .array([.string("https://example.com")])])
-        let dormant = BoardSession(id: "g1", order: 4, isGuest: true, session: .object([
+        let dormant = BoardSession(id: "g1", order: 4, session: .object([
             "id": .string("g1"), "name": .string("notes"), "directory": .string("/work/notes"),
             "windows": .array([.object(["name": .string("edit"), "directory": .string("/work/notes/1")]), agent]),
         ]))

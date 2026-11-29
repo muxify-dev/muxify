@@ -11,8 +11,8 @@ final class EnvironmentSnapshotTests: XCTestCase {
                  sessionCreated: created)
     }
 
-    private func boardSession(_ session: String, order: Double, isGuest: Bool = true) -> BoardSession {
-        BoardSession(id: "board" + session, order: order, isGuest: isGuest, session: .object(["name": .string("s" + session.dropFirst())]))
+    private func boardSession(_ session: String, order: Double) -> BoardSession {
+        BoardSession(id: "board" + session, order: order, session: .object(["name": .string("s" + session.dropFirst())]))
     }
 
     private func topic(_ id: String, order: Double, title: String? = nil) -> TopicRecord {
@@ -28,36 +28,44 @@ final class EnvironmentSnapshotTests: XCTestCase {
         var unread = false
     }
 
-    private func snapshot(_ records: [TopicRecord], openPlaces: [OpenPlace] = [], boardSessions: [BoardSession] = [], windows: [TmuxWindow],
+    private func snapshot(_ records: [TopicRecord], benchLine: Double? = nil, boardSessions: [BoardSession] = [], windows: [TmuxWindow],
                           agents: [AgentPane] = [],
-                          inPlay: Int = Config.Topics.defaultInPlay, tags: ConfigTags? = nil) -> EnvironmentSnapshot {
+                          inPlay: Int = 3, tags: ConfigTags? = nil) -> EnvironmentSnapshot {
         var topics = Config.Topics()
-        topics.inPlay = inPlay
         topics.tags = tags
+        // Without a stored line, the line goes after the first `inPlay` cards that are not Pinned.
+        let line = BenchLineFixture(records: records, boardSessions: boardSessions, above: inPlay)
         let panes = agents.enumerated().map { index, agent in
             TmuxPane(id: "%\(index)", windowID: windows.first { $0.sessionID == agent.session }!.id, command: "claude", agent: "claude",
                      agentStatus: agent.status.rawValue, unread: agent.unread)
         }
-        return EnvironmentSnapshot(contents: TopicContents(records: records, openPlaces: openPlaces, boardSessions: boardSessions),
+        return EnvironmentSnapshot(contents: TopicContents(records: line.records, benchLine: benchLine ?? line.benchLine,
+                                                           boardSessions: line.boardSessions),
                                    tmux: TmuxSnapshot(windows: windows, clients: [], panes: panes, serverRunning: true),
                                    topics: topics, notifications: Config.Notifications())
     }
 
-    /// Each card as one short line: the kind, then the Topic id or the Session id or the Open Place id.
+    /// Each card as one short line: the kind, then the Topic id or the Session id.
     private func names(_ cards: [EnvironmentSnapshot.Card]) -> [String] {
         cards.map { card in
             switch card {
             case .topic(let topic, _, _): return "topic:" + topic.id
             case .session(let session, _): return "session:" + session
             case .dormantSession(let id, _): return "dormant:" + id
-            case .openPlace(let id): return "open:" + id
             }
         }
     }
 
-    private func sections(_ snapshot: EnvironmentSnapshot) -> (places: [String], guests: [String], bench: [String])? {
-        guard case .inPlay(_, let places, let guests, let bench) = snapshot.unpinned else { return nil }
-        return (names(places), names(guests), names(bench))
+    /// The cards above the Bench line and the cards below it.
+    private func sections(_ snapshot: EnvironmentSnapshot) -> (places: [String], bench: [String])? {
+        switch snapshot.unpinned {
+        case .benchLine(let above, let below): return (names(above), names(below))
+        }
+    }
+
+    /// The Board as a reader without `bench-line` takes it, from the old form's JSON (`LegacySnapshot`).
+    private func olderRead(_ snapshot: EnvironmentSnapshot, withoutBoard: Bool = false) throws -> OlderShownRead {
+        try JSONDecoder().decode(OlderShownRead.self, from: try JSONEncoder().encode(LegacySnapshot(snapshot, withoutBoard: withoutBoard)))
     }
 
     private func topicCard(_ id: String, in snapshot: EnvironmentSnapshot) -> (topic: EnvironmentSnapshot.Topic, mark: CardMark?, sessions: [String])? {
@@ -85,7 +93,7 @@ final class EnvironmentSnapshotTests: XCTestCase {
             notifications.doneEnabled = enabled
             notifications.failedEnabled = enabled
             notifications.blockedEnabled = enabled
-            let shown = EnvironmentSnapshot(contents: TopicContents(records: [record], openPlaces: []),
+            let shown = EnvironmentSnapshot(contents: TopicContents(records: [record]),
                                             tmux: tmux, topics: Config.Topics(), notifications: notifications)
             let detail = TopicDetail(record: record, label: "A", snapshot: tmux, sessionPaths: [], topics: Config.Topics(),
                                      notifications: notifications, branches: TopicBranches(records: [record]) { _ in nil })
@@ -118,21 +126,18 @@ final class EnvironmentSnapshotTests: XCTestCase {
         }
     }
 
-    func testABoardSessionThatWasAmongTheTopicsIsAGuestAndNotInNoTopic() {
+    func testABoardSessionAboveTheLineIsACardOfThePlacesAndNotInNoTopic() {
         let shown = snapshot([topic("a", order: 0), topic("b", order: 2)], boardSessions: [boardSession("$3", order: 1)],
                              windows: [window("$1", topic: "a"), window("$3", guest: true), window("$4")])
-        XCTAssertEqual(sections(shown)?.places, ["topic:a", "topic:b"])
-        XCTAssertEqual(sections(shown)?.guests, ["session:$3"])
+        XCTAssertEqual(sections(shown)?.places, ["topic:a", "session:$3", "topic:b"])
         XCTAssertEqual(shown.noTopic, ["$4"], "a Board Session has a card, so it is not in no_topic")
     }
 
-    func testADormantBoardSessionIsADormantSessionCardAtItsPlaceAmongTheGuests() throws {
-        var guest = topic("g", order: 2)
-        guest.isGuest = true
-        let shown = snapshot([topic("a", order: 0), guest], boardSessions: [boardSession("$3", order: 1), boardSession("$4", order: 3)],
-                             windows: [window("$1", topic: "a"), window("$4", guest: true)])
-        XCTAssertEqual(sections(shown)?.guests, ["dormant:board$3", "topic:g", "session:$4"], "a Dormant one keeps its place")
-        XCTAssertTrue(shown.guestsHave(.dormantSession(id: "board$3", name: "s3")), "the name its Session had")
+    func testADormantBoardSessionIsADormantSessionCardAtItsPlaceAboveTheLine() throws {
+        let shown = snapshot([topic("a", order: 0), topic("g", order: 2)], boardSessions: [boardSession("$3", order: 1), boardSession("$4", order: 3)],
+                             windows: [window("$1", topic: "a"), window("$4", guest: true)], inPlay: 4)
+        XCTAssertEqual(sections(shown)?.places, ["topic:a", "dormant:board$3", "topic:g", "session:$4"], "a Dormant one keeps its place")
+        XCTAssertTrue(shown.placesHave(.dormantSession(id: "board$3", name: "s3")), "the name its Session had")
         XCTAssertEqual(shown.noTopic, [])
 
         let encoder = JSONEncoder()
@@ -142,31 +147,24 @@ final class EnvironmentSnapshotTests: XCTestCase {
         XCTAssertEqual(try JSONDecoder().decode(EnvironmentSnapshot.self, from: Data(text.utf8)), shown)
     }
 
-    func testABoardSessionInAPlaceIsACardOfThePlacesAndAnOlderReaderSeesAnOpenPlaceForADormantOne() {
+    func testABoardSessionInAPlaceIsACardOfThePlacesAndAnOlderReaderSeesAnOpenPlaceForADormantOne() throws {
         let shown = snapshot([topic("a", order: 0), topic("b", order: 3)],
-                             boardSessions: [boardSession("$2", order: 1, isGuest: false), boardSession("$3", order: 2, isGuest: false)],
+                             boardSessions: [boardSession("$2", order: 1), boardSession("$3", order: 2)],
                              windows: [window("$1", topic: "a"), window("$2", guest: true)], inPlay: 3)
         XCTAssertEqual(sections(shown)?.places, ["topic:a", "session:$2", "dormant:board$3"])
         XCTAssertEqual(sections(shown)?.bench, ["topic:b"], "the Bench holds only Topics")
-        XCTAssertEqual(sections(shown.withoutBoard)?.places, ["topic:a", "session:$2", "open:board$3"],
+        XCTAssertEqual(try olderRead(shown, withoutBoard: true).places, [.topic("a"), .session("$2"), .openPlace("board$3")],
                        "each place keeps its number for a reader that does not know a Dormant Board Session")
     }
 
-    func testAnOpenPlaceKeepsItsPlaceAndThePlacesAfterIt() {
-        let shown = snapshot([topic("a", order: 0), topic("b", order: 2), topic("c", order: 3)], openPlaces: [OpenPlace(id: "gap", order: 1)],
-                             windows: [], inPlay: 3)
-        XCTAssertEqual(sections(shown)?.places, ["topic:a", "open:gap", "topic:b"], "place 2 is the Open Place")
+    func testTheStoredLineCutsTheListIntoTheShownCardsAndTheBench() {
+        let records = [topic("a", order: 0), topic("b", order: 2), topic("c", order: 3)]
+        let shown = snapshot(records, benchLine: 2.5, windows: [])
+        XCTAssertEqual(sections(shown)?.places, ["topic:a", "topic:b"])
         XCTAssertEqual(sections(shown)?.bench, ["topic:c"])
-    }
-
-    func testAGuestTopicAndABoardSessionAmongTheGuestsAreGuestsInListOrder() {
-        var guest = topic("g", order: 1)
-        guest.isGuest = true
-        let shown = snapshot([topic("a", order: 0), guest, topic("b", order: 3)], boardSessions: [boardSession("$5", order: 2)],
-                             windows: [window("$5", guest: true)], inPlay: 1)
-        XCTAssertEqual(sections(shown)?.places, ["topic:a"])
-        XCTAssertEqual(sections(shown)?.guests, ["topic:g", "session:$5"])
-        XCTAssertEqual(sections(shown)?.bench, ["topic:b"], "a Board Session is never Benched")
+        let raised = snapshot(records, benchLine: -1, windows: [])
+        XCTAssertEqual(sections(raised)?.places, [])
+        XCTAssertEqual(sections(raised)?.bench, ["topic:a", "topic:b", "topic:c"])
     }
 
     func testAPinnedTopicIsPinnedAndHoldsNoPlace() {
@@ -187,14 +185,12 @@ final class EnvironmentSnapshotTests: XCTestCase {
                              windows: [window("$1", topic: "a"), window("$2", guest: true), window("$4")], inPlay: 2)
         XCTAssertEqual(names(shown.pinned), ["topic:p", "session:$2", "dormant:board$3"], "a Dormant one stays among the Pinned cards")
         XCTAssertEqual(sections(shown)?.places, ["topic:a"])
-        XCTAssertEqual(sections(shown)?.guests, [])
         XCTAssertEqual(shown.noTopic, ["$4"])
 
-        let older = shown.withoutBoard
-        XCTAssertEqual(names(older.pinned), ["topic:p"], "a reader without board knows only Topics among the Pinned cards")
+        let older = try olderRead(shown, withoutBoard: true)
+        XCTAssertEqual(older.pinned, [.topic("p")], "a reader without board knows only Topics among the Pinned cards")
         XCTAssertEqual(older.noTopic, ["$2", "$4"], "the live one is a No Topic Session, in tmux order")
-        XCTAssertTrue(older.sessions.contains { $0.id == "$2" && $0.topic == nil })
-        XCTAssertFalse(older.cards.contains { if case .dormantSession = $0 { true } else { false } }, "and the Dormant one is gone")
+        XCTAssertFalse(older.cards.contains(.dormant("board$3")), "and the Dormant one is gone")
 
         let text = String(decoding: try JSONEncoder().encode(shown), as: UTF8.self)
         XCTAssertEqual(try JSONDecoder().decode(EnvironmentSnapshot.self, from: Data(text.utf8)), shown)
@@ -251,7 +247,7 @@ final class EnvironmentSnapshotTests: XCTestCase {
             let context = "unread=\(unread) \(statuses)"
             XCTAssertEqual(topicCard("a", in: shown)?.mark, card, context)
             XCTAssertEqual(shown.sessions.first { $0.id == "$1" }?.mark, session.map(CardMark.agent), "a Session shows its Agent mark: " + context)
-            guard case .inPlay(_, _, let guests, _) = shown.unpinned, case .session(_, let mark)? = guests.last else { return XCTFail("no Board Session card") }
+            guard case .benchLine(let places, _) = shown.unpinned, case .session(_, let mark)? = places.last else { return XCTFail("no Board Session card") }
             XCTAssertEqual(mark, session.map(CardMark.agent), "a Board Session's card has no Unread of its own: " + context)
         }
     }
@@ -289,8 +285,58 @@ final class EnvironmentSnapshotTests: XCTestCase {
         XCTAssertEqual(shown.noTopic, ["$1", "$3"])
     }
 
+    func testTheBenchLineFormHasTheCardsAboveAndBelowAndNoOpenPlace() throws {
+        let shown = snapshot([topic("a", order: 0), topic("b", order: 1), topic("c", order: 3)], benchLine: 2, boardSessions: [],
+                             windows: [])
+        guard case .benchLine(let above, let below) = shown.unpinned else { return XCTFail("\(shown.unpinned)") }
+        XCTAssertEqual(names(above), ["topic:a", "topic:b"])
+        XCTAssertEqual(names(below), ["topic:c"])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let text = String(decoding: try encoder.encode(shown), as: UTF8.self)
+        XCTAssertTrue(text.contains(#""unpinned":{"above":["#) && text.contains(#""kind":"bench_line"}"#), text)
+        XCTAssertFalse(text.contains("open_place"), text)
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentSnapshot.self, from: Data(text.utf8)), shown)
+    }
+
+    func testAReaderWithoutBenchLineGetsInPlayWithTheCardsAboveAsPlacesNoGuestsAndTheCardsBelowAsBench() throws {
+        let dormant = boardSession("$3", order: 1)
+        let shown = snapshot([topic("a", order: 0), topic("c", order: 3)], benchLine: 2, boardSessions: [dormant], windows: [window("$1", topic: "a")])
+        let older = try olderRead(shown)
+        XCTAssertEqual(older.limit, 2, "the number of cards above the line")
+        XCTAssertEqual(older.places, [.topic("a"), .dormant("board$3")], "a Dormant Board Session stays a dormant_session card for a reader of board")
+        XCTAssertEqual(older.guests, [])
+        XCTAssertEqual(older.bench, [.topic("c")])
+
+        let plain = try olderRead(shown, withoutBoard: true)
+        XCTAssertEqual(plain.places, [.topic("a"), .openPlace("board$3")], "a reader that did not declare board keeps each place")
+        XCTAssertEqual(plain.guests, [])
+    }
+
+    func testEnvironmentShowJSONKeepsInPlayAndAddsTheBenchLineBoardUnderItsOwnKey() throws {
+        let shown = snapshot([topic("a", order: 0), topic("c", order: 3)], benchLine: 2, windows: [])
+        let output = LegacyShown(forEnvironmentShow: shown, sidebar: EnvironmentShown.Sidebar(), capabilities: ["bench-line"])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let text = String(decoding: try encoder.encode(output), as: UTF8.self)
+        let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        let unpinned = try XCTUnwrap(object["unpinned"] as? [String: Any])
+        XCTAssertEqual(unpinned["kind"] as? String, "in_play")
+        XCTAssertEqual(unpinned["limit"] as? Int, 1)
+        XCTAssertEqual((unpinned["guests"] as? [Any])?.count, 0)
+        let board = try XCTUnwrap(object["bench_line_board"] as? [String: Any])
+        XCTAssertEqual(board["kind"] as? String, "bench_line")
+        XCTAssertEqual((board["above"] as? [Any])?.count, 1)
+        XCTAssertEqual((board["below"] as? [Any])?.count, 1)
+        XCTAssertEqual(try JSONDecoder().decode(OlderShownRead.self, from: Data(text.utf8)).limit, 1, "a reader of the old form reads it")
+        // A client's snapshot item has the Bench line form in `unpinned` and no second key.
+        let item = String(decoding: try encoder.encode(EnvironmentShown(snapshot: shown, sidebar: EnvironmentShown.Sidebar())), as: UTF8.self)
+        XCTAssertFalse(item.contains("bench_line_board"), item)
+        XCTAssertTrue(item.contains(#""kind":"bench_line""#), item)
+    }
+
     func testTheJSONHasEveryKeyWithNullForAMissingValue() throws {
-        let shown = snapshot([topic("a", order: 0)], openPlaces: [OpenPlace(id: "gap", order: 1)], boardSessions: [boardSession("$2", order: 2)],
+        let shown = snapshot([topic("a", order: 0)], boardSessions: [boardSession("$2", order: 2)],
                              windows: [window("$1", topic: "a"), window("$2", guest: true)], agents: [AgentPane(session: "$1", status: .blocked)],
                              inPlay: 2)
         let encoder = JSONEncoder()
@@ -298,10 +344,9 @@ final class EnvironmentSnapshotTests: XCTestCase {
         let text = String(decoding: try encoder.encode(shown), as: UTF8.self)
         let object = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
         XCTAssertEqual(Set(object.keys), ["tags", "sessions", "pinned", "unpinned", "no_topic"])
-        XCTAssertTrue(text.contains(#"{"id":"gap","kind":"open_place","sessions":[]}"#), text)
         XCTAssertTrue(text.contains(#""topic":{"id":"a","label":"A","note":null,"state":"live","tags":[]}"#), text)
         XCTAssertTrue(text.contains(#"{"kind":"session","mark":null,"sessions":["$2"]}"#), text)
-        XCTAssertTrue(text.contains(#""kind":"in_play","limit":2"#), text)
+        XCTAssertTrue(text.contains(#""unpinned":{"above":"#) && text.contains(#""kind":"bench_line""#), text)
         XCTAssertTrue(text.contains(#""topic":null"#), "a Session in no Topic: \(text)")
         XCTAssertTrue(text.contains(#"{"kind":"topic","mark":"blocked","sessions":["$1"]"#), "a mark is its name: \(text)")
         XCTAssertEqual(try JSONDecoder().decode(EnvironmentSnapshot.self, from: Data(text.utf8)), shown)
@@ -311,8 +356,8 @@ final class EnvironmentSnapshotTests: XCTestCase {
 }
 
 private extension EnvironmentSnapshot {
-    func guestsHave(_ card: Card) -> Bool {
-        guard case .inPlay(_, _, let guests, _) = unpinned else { return false }
-        return guests.contains(card)
+    func placesHave(_ card: Card) -> Bool {
+        guard case .benchLine(let above, _) = unpinned else { return false }
+        return above.contains(card)
     }
 }

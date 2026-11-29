@@ -1014,7 +1014,7 @@ final class ConfigTests: XCTestCase {
     func testTopicInsertPositionIsGoneAndTheProblemSaysWhereATopicGoes() throws {
         for value in ["top", "bottom"] {
             XCTAssertEqual(try load("topics:\n  insert_position: " + value).problems, [ConfigProblem(
-                path: root, line: 2, message: "topics.insert_position is gone: a new Topic is a Guest, and a returning Topic goes to the top of the Bench")])
+                path: root, line: 2, message: "topics.insert_position is gone: a new Topic goes directly above the Bench line, and a returning Topic goes first below it")])
         }
     }
 
@@ -1039,23 +1039,44 @@ final class ConfigTests: XCTestCase {
             unlock_session: alt+9
         """)
         XCTAssertEqual(config.problems, [
-            ConfigProblem(path: root, line: 2, message: "toggle_lock is gone: use make_guest and bench in keybindings.command_palette, "
+            ConfigProblem(path: root, line: 2, message: "toggle_lock is gone: use unbench and bench in keybindings.command_palette, "
                 + "or move_topic_up on the opened No Topic Session"),
-            ConfigProblem(path: root, line: 4, message: "lock_session is gone: use make_guest"),
+            ConfigProblem(path: root, line: 4, message: "lock_session is gone: use unbench"),
             ConfigProblem(path: root, line: 5, message: "unlock_session is gone: use bench"),
         ])
         XCTAssertNil(config.keybinds.action(for: trigger("cmd+l"), focus: nil))
         XCTAssertNil(config.paletteKeybinds.action(for: trigger("alt+8")))
     }
 
-    func testTopicsInPlayTakesAWholeNumberOfOneOrMoreAndIsThreeWhenAbsent() throws {
-        XCTAssertEqual(try load("").topics.inPlay, 3)
-        XCTAssertEqual(try load("topics:\n  in_play: 4").topics.inPlay, 4)
-        XCTAssertEqual(try load("topics:\n  in_play:").topics.inPlay, 3)
-        for value in ["0", "-2", "2.5", "three", "true"] {
-            let bad = try load("topics:\n  in_play: " + value)
-            XCTAssertEqual(bad.topics.inPlay, 3, "a bad value does not turn In Play off: " + value)
-            XCTAssertEqual(bad.problems, [ConfigProblem(path: root, line: 2, message: "topics.in_play: expected a whole number of 1 or more")], value)
+    func testChooseInPlayAndMakeGuestAreGoneAndEachProblemNamesTheNewAction() throws {
+        let config = try load("""
+        keybindings:
+          choose_in_play: ctrl+alt+7
+          command_palette:
+            make_guest: alt+9
+        """)
+        XCTAssertEqual(config.problems, [
+            ConfigProblem(path: root, line: 2, message: "choose_in_play is gone: use choose_unbenched"),
+            ConfigProblem(path: root, line: 4, message: "make_guest is gone: use unbench"),
+        ])
+        XCTAssertEqual(config.keybinds.action(for: trigger("shift+alt+cmd+s"), focus: nil), .chooseUnbenched, "the default key stays")
+        XCTAssertNil(config.keybinds.action(for: trigger("ctrl+alt+7"), focus: nil))
+    }
+
+    func testRaiseAndLowerTheBenchLineHaveNoDefaultKeysAndTakeTheKeysTheConfigGives() throws {
+        XCTAssertEqual(try load("").keybinds.triggers[.raiseBenchLine], [])
+        XCTAssertEqual(try load("").keybinds.triggers[.lowerBenchLine], [])
+        let config = try load("keybindings:\n  raise_bench_line: ctrl+alt+up\n  lower_bench_line: ctrl+alt+down")
+        XCTAssertEqual(config.problems, [])
+        XCTAssertEqual(config.keybinds.action(for: trigger("ctrl+alt+up"), focus: nil), .raiseBenchLine)
+        XCTAssertEqual(config.keybinds.action(for: trigger("ctrl+alt+down"), focus: nil), .lowerBenchLine)
+    }
+
+    func testTopicsInPlayIsAConfigProblemThatNamesTheBenchLineWhateverItsValue() throws {
+        XCTAssertEqual(try load("").problems, [])
+        for value in ["4", "0", "2.5", "three", ""] {
+            XCTAssertEqual(try load("topics:\n  in_play: " + value).problems, [ConfigProblem(
+                path: root, line: 2, message: "topics.in_play is gone: the Bench line splits the cards, and you move it in the Sidebar")], value)
         }
     }
 

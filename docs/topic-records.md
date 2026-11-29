@@ -1,6 +1,6 @@
 # The Topic records
 
-Every Topic record, the Open Places and the Board Sessions are rows in the state database, the
+Every Topic record, the Bench line and the Board Sessions are rows in the state database, the
 SQLite file `$XDG_STATE_HOME/muxify/muxify.db`. If `XDG_STATE_HOME` is absent,
 use `~/.local/state/muxify/muxify.db`. The Mac and each Host have their own. The
 database is in WAL mode; read it with the `sqlite3` command line tool:
@@ -21,22 +21,30 @@ bytes.
 | `title` | text or NULL | The Topic's title. |
 | `slug` | text or NULL | The slug of its Session names. Not unique. |
 | `outcome` | text or NULL | No build writes it now. Settle once recorded a note here. It stays because the schema never drops a column. |
-| `order` | real or NULL | Its place on the Board. |
+| `order` | real or NULL | Its position on the Board. |
 | `created_at`, `settled_at` | text or NULL | ISO 8601 times. |
 | `session_order` | text or NULL | `manual`, or NULL. |
-| `pinned`, `guest`, `unread` | integer | 1 or 0. |
+| `pinned`, `unread` | integer | 1 or 0. |
+| `guest` | integer | 1 or 0. No build reads or writes it now. It stays because the schema never drops a column. |
 | `note` | text or NULL | The Topic Note. |
 | `sessions` | JSON text | The remembered Sessions, an array. |
 | `tags` | JSON text | The Tags, an array of names. |
 
-`open_places` holds one row for each Open Place of the Board: its `id`
-and its `order`, in the scale of the records' `order`.
+`bench_line` holds one row, the Bench line of the Board: its `order`, in the
+scale of the records' `order`. The cards that are not Pinned and have a smaller
+`order` are above the line and show; the others are the Bench. The line is not a
+card: it has no record and no Hint.
 
 `board_sessions` holds one row for each Board Session: its `id`, its `order` in
-the scale of the records' `order`, its Pin in `pinned` and its Guest mark in
-`guest`, each 1 or 0 as in `topics`, and its Remembered Session in `session`,
-JSON text in the shape of one entry of a record's `sessions`. See
+the scale of the records' `order`, its Pin in `pinned`, and its Remembered Session
+in `session`, JSON text in the shape of one entry of a record's `sessions`. Its
+`guest` column is not read or written now, as in `topics`. See
 [Board Sessions](#board-sessions).
+
+`open_places` is the table of an older Muxify, which kept an Open Place for each
+free In Play place. No build reads or writes it now, and the Board has no Open
+Place. It stays because the schema never drops a table, so that an older build can
+open the same file.
 
 `sessions` and `tags` are JSON, and Muxify writes each one whole. A remembered
 Session and its Windows are open JSON: Muxify keeps a key that it does not know.
@@ -151,7 +159,7 @@ and reads the records again when another connection committed a change.
 
 An older Muxify kept every record in `$XDG_STATE_HOME/muxify/topics.json`, an
 object with a `records` array and an `open_places` array. When Muxify opens the
-database and that file is there, it moves the valid records and the Open Places
+database and that file is there, it moves the valid records
 into the tables in one transaction, then renames the file to
 `topics.json.migrated`. It never reads the file again. An entry that is not a
 valid record, such as a record with a field of the wrong type or a value that
@@ -269,24 +277,21 @@ Board: a row of the `board_sessions` table. The live Session points at its row
 with the tmux Session option `@muxify_session_id`, whose value is the row's `id`:
 
 ```sh
-sqlite3 ~/.local/state/muxify/muxify.db 'SELECT id, "order", pinned, guest, session FROM board_sessions'
+sqlite3 ~/.local/state/muxify/muxify.db 'SELECT id, "order", pinned, session FROM board_sessions'
 ```
 
 Only a No Topic Session can be a Board Session: a Session whose `@muxify_topic`
 names an open Topic is not one, whatever its `@muxify_session_id`. A Board
 Session is never on the Bench. With `pinned` 1, its card is Pinned, as a Pinned
-Topic's is, and its `guest` is 0. With `pinned` 0 and `guest` 0, its card holds
-an In Play place. With `guest` 1, its card is a Guest. A Board Session past the
-last place, after the Config made `topics.in_play` smaller, also shows among
-the Guests. A new row goes to the end of the Guests, with `guest` 1. Its `id` is
+Topic's is. With `pinned` 0, its card is above the Bench line, at its `order`. A
+new row goes last above the line. Its `id` is
 the Session's `@muxify_session_id`, or an id that tmux gives the Session when it
 has none, which Muxify then writes to the option. Each read of the server writes
 the live Session's Windows, Panes, Tabs and Agents to `session`, as it does for
 a Topic's Remembered Sessions.
 
 When tmux has no Session for a Board Session, as after a tmux restart, the Board
-Session is Dormant: its card stays at its place, In Play or among the Guests,
-dimmed. Going to it Reopens it: Muxify creates the Session again in its folder,
+Session is Dormant: its card stays at its position above the line, dimmed. Going to it Reopens it: Muxify creates the Session again in its folder,
 with its Windows, Panes, Tabs and Agents, and sets `@muxify_session_id` on it.
 Start Fresh creates the Session in its folder with one shell Window, and sets
 the same option, so the card also keeps its place. When the Session is live,
@@ -294,31 +299,39 @@ the same option, so the card also keeps its place. When the Session is live,
 leaves the Board, when the user Benches the Board Session, live or Dormant, when
 Muxify kills it, when it goes into a Topic, and when it ends on the same tmux
 server while Muxify watches. Each move that would send the Board Session to the
-Bench ends the row too, because the Bench holds only Topics. A card that leaves
-an In Play place leaves an Open Place there. A tmux restart and a Muxify launch
+Bench ends the row too, because the Bench holds only Topics: a move of the line
+that passes it, such as Raise the Bench line, does the same. A tmux restart and a Muxify launch
 do not end the row. A Topic that the user makes from a Board Session takes the
-row's `order` and its section: its In Play place, or its place among the Guests
-with the Guest mark.
+row's `order`, so it takes the same position.
 
-`muxify topic make-guest --session <name>` and `muxify topic bench --session
+`muxify topic unbench --session <name>` and `muxify topic bench --session
 <name>` write and end a row through the Topic service. `muxify topic reopen
 --board-session <id>`, `muxify topic start-fresh --board-session <id>` and
 `muxify topic bench --board-session <id>` take a Board Session by its id, also a
 Dormant one, which `muxify environment show` gives on its `dormant session`
-line. `muxify session move`, `muxify topic fill-place`, `muxify topic
-replace-from-bench` and `muxify topic choose-in-play` take `--board-session
-<id>` too. `muxify session lock`, `muxify session unlock` and the URLs
+line. `muxify session move`, `muxify topic replace-from-bench` and `muxify topic
+choose-unbenched` take `--board-session <id>` too. `muxify board bench-line
+up|down|--after <card>` moves the Bench line, and `--after-board-session <id>`
+names a Board Session for it. `muxify topic make-guest` is an alias of `topic
+unbench`, and `topic fill-place` and `topic choose-in-play` are gone: their error
+names the new verb. `muxify session lock`, `muxify session unlock` and the URLs
 `muxify://topic/lock` and `muxify://topic/unlock` are gone.
 
 An older Muxify kept the card of a No Topic Session in the tmux Session option
 `@muxify_lock`. When Muxify reads a Session that still has the option, it makes
-a Board Session among the Guests with the option's value as its `order`, points
+a Board Session above the Bench line with the option's value as its `order`, points
 the Session at it, and removes the option.
 
 An older Muxify kept such a card among the Topics while the Config did not set
-`topics.in_play`. When the app starts, it writes the Board again in the order of
-the three sections: the In Play places, the Guests, the Bench. So each such card
-is among the Guests. A Board that is already in this order does not change.
+`topics.in_play`. When the app starts, it writes the Board again in one order, so
+each such card is above the Bench line. A Board that is already in this order does
+not change.
+
+The first time a Muxify with the Bench line opens a database that has no
+`bench_line` row, it puts the line after the last card of the older sections, from
+`topics.in_play` of the Config and the `guest` columns, and drops the Open Places.
+No card changes its order. Every card stays on the side it was on. A second open
+finds the row and does nothing.
 
 ## Forget
 

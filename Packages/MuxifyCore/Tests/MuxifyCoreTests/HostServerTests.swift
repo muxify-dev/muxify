@@ -90,7 +90,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         await eventually("no first item") { !recorder.items.isEmpty }
         let first = try XCTUnwrap(recorder.items.first)
         let work = "session " + (try sessionID("work"))
-        XCTAssertEqual(Set(first.map(\.key)), [work, "session \(try sessionID("other"))", "topic first", "open_places", "server"])
+        XCTAssertEqual(Set(first.map(\.key)), [work, "session \(try sessionID("other"))", "topic first", "server"])
         guard case .server(let server)? = first.first(where: { $0.key == "server" }) else { return XCTFail("no server event") }
         XCTAssertTrue(server.isRunning)
         XCTAssertEqual(server.socketPath, socket)
@@ -174,7 +174,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let client = try await connect()
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
-                                                  "status-line", "board", "go-to"])
+                                                  "status-line", "board", "go-to", "bench-line"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -191,7 +191,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
 
         _ = try await client.call(HostRequest.environment(EnvironmentRequest(.create(title: "Plain"))), as: EnvironmentResponse.self)
         await eventually("the created Topic's event did not come") { recorder.keys.contains { $0.hasPrefix("topic ") } }
-        let base = ["session ", "topic ", "open_places", "server"]
+        let base = ["session ", "topic ", "server"]
         for key in recorder.keys {
             XCTAssertTrue(base.contains { key.hasPrefix($0) }, "a client that declared no capability got the key \(key)")
         }
@@ -367,7 +367,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         try await eventually("the Pane does not run its program") {
             try self.tmuxOutput(["display-message", "-p", "-t", "=work:", "#{pane_current_command}"]) == "sleep"
         }
-        let client = try await connect(capabilities: ["snapshot"])
+        let client = try await connect(capabilities: ["snapshot", "board", "bench-line"])
         let recorder = subscribeSnapshot(client)
 
         await eventually("no first snapshot item") { !recorder.items.isEmpty }
@@ -398,7 +398,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appendingPathComponent("config.yaml")
         try "sidebar:\n  sessions: true\n".write(to: file, atomically: true, encoding: .utf8)
-        let client = try await connect(context: context, capabilities: ["snapshot"])
+        let client = try await connect(context: context, capabilities: ["snapshot", "board", "bench-line"])
         let recorder = subscribeSnapshot(client)
         await eventually("no first snapshot item") { !recorder.items.isEmpty }
         XCTAssertEqual(recorder.items.first?.sidebar.sessions, true)
@@ -412,30 +412,170 @@ final class HostServerTests: DescriptorCheckedTestCase {
     }
 
     func testOnlyAClientThatDeclaredBoardGetsTheBoardSessionsAndTheDormantCards() async throws {
-        let dormant = BoardSession(id: "gone", order: 0, isGuest: true, session: .object(["name": .string("notes"), "directory": .string("/tmp")]))
+        let dormant = BoardSession(id: "gone", order: 0, session: .object(["name": .string("notes"), "directory": .string("/tmp")]))
         try TopicStore(paths: paths).write { $0.addToBoard(dormant) }
 
-        let newer = try await connect(capabilities: ["snapshot", "board"])
+        let newer = try await connect(capabilities: ["snapshot", "board", "bench-line"])
         let boardSessions = subscribe(newer)
         let shown = subscribeSnapshot(newer)
         let older = try await connect(capabilities: ["snapshot"])
         let plain = subscribe(older)
-        let olderShown = subscribeSnapshot(older)
+        let olderShown = subscribeOlderSnapshot(older)
         await eventually("no first items") { !boardSessions.items.isEmpty && !plain.items.isEmpty && !shown.items.isEmpty && !olderShown.items.isEmpty }
 
         XCTAssertTrue(boardSessions.keys.contains("board_sessions"))
         XCTAssertFalse(plain.keys.contains("board_sessions"), "an older Mac shows a Board Session as a No Topic Session")
         XCTAssertEqual(shown.items.last?.snapshot.cards, [.dormantSession(id: "gone", name: "notes")])
-        XCTAssertEqual(olderShown.items.last?.snapshot.cards, [], "an older phone gets no card that it does not know")
+        XCTAssertEqual(olderShown.items.last?.cards, [.openPlace("gone")], "an older phone gets an open place where a card that it does not know holds a place")
 
-        let answer = try await older.call(HostRequest.environment(EnvironmentRequest(.environmentShow)), as: EnvironmentResponse.self)
-        guard case .snapshot(let snapshot) = answer else { return XCTFail("\(answer)") }
-        XCTAssertEqual(snapshot.cards, [])
+        let answer = try await older.call(HostRequest.environment(EnvironmentRequest(.environmentShow)), as: OlderAnswer.self)
+        XCTAssertEqual(answer.snapshot.cards, [.openPlace("gone")])
+    }
+
+    // MARK: - The Bench line (ADR 0106)
+
+    /// The Topics above and below the Bench line in the state database.
+    private func benchSides() throws -> (above: [String], below: [String]) {
+        let contents = try TopicStore(paths: paths).read()
+        let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
+        func ids(_ cards: [BoardCard]) -> [String] { cards.compactMap { if case .topic(let id) = $0.id { id } else { nil } } }
+        return (ids(cut.above), ids(cut.below))
+    }
+
+    /// Topics a, b and c in this order, with the Bench line after b.
+    private func makeBoardOfThree() throws {
+        try TopicStore(paths: paths).write {
+            for id in ["a", "b", "c"] { try $0.create(TopicRecord(id: id, title: id.uppercased())) }
+            try $0.moveBenchLine(after: .topic("b"))
+        }
+        XCTAssertEqual(try benchSides().above, ["a", "b"])
+        XCTAssertEqual(try benchSides().below, ["c"])
+    }
+
+    private func ids(_ cards: [EnvironmentSnapshot.Card]) -> [String] {
+        cards.compactMap { if case .topic(let topic, _, _) = $0 { topic.id } else { nil } }
+    }
+
+    func testAClientThatDeclaredBenchLineGetsItsFormAndItsEventAndEveryOtherClientTheInPlayMapping() async throws {
+        try makeBoardOfThree()
+        let newest = try await connect(capabilities: ["snapshot", "board", "bench-line"])
+        let board = try await connect(capabilities: ["snapshot", "board"])
+        let plain = try await connect(capabilities: ["snapshot"])
+        let newestEvents = subscribe(newest), boardEvents = subscribe(board), plainEvents = subscribe(plain)
+        let newestShown = subscribeSnapshot(newest), boardShown = subscribeOlderSnapshot(board), plainShown = subscribeOlderSnapshot(plain)
+        await eventually("no first items") {
+            ![newestEvents.items, boardEvents.items, plainEvents.items].contains { $0.isEmpty }
+                && !newestShown.items.isEmpty && !boardShown.items.isEmpty && !plainShown.items.isEmpty
+        }
+
+        guard case .benchLine(let above, let below)? = newestShown.items.last?.snapshot.unpinned else { return XCTFail("no bench_line form") }
+        XCTAssertEqual(ids(above), ["a", "b"])
+        XCTAssertEqual(ids(below), ["c"])
+        XCTAssertTrue(newestEvents.keys.contains("bench_line"), "the Mac gets the stored line, so its Board has the same split")
+        XCTAssertFalse(boardEvents.keys.contains("bench_line"), "a client that did not declare bench-line does not know the event")
+        XCTAssertFalse(plainEvents.keys.contains("bench_line"))
+        for shown in [boardShown, plainShown] {
+            let older = try XCTUnwrap(shown.items.last, "no in_play form")
+            XCTAssertEqual(older.limit, 2)
+            XCTAssertEqual(older.places, [.topic("a"), .topic("b")])
+            XCTAssertEqual(older.guests, [])
+            XCTAssertEqual(older.bench, [.topic("c")])
+        }
+
+        // As `muxify board bench-line up` moves it: another process. Every form follows.
+        try TopicStore(paths: paths).write { $0.raiseBenchLine() }
+        await eventually("the snapshots did not follow a move of the line") {
+            if case .benchLine(let above, _)? = newestShown.items.last?.snapshot.unpinned, ids(above) == ["a"],
+               boardShown.items.last?.limit == 1, plainShown.items.last?.limit == 1 { return true }
+            return false
+        }
+        await eventually("a move of the line sent the Mac no bench_line event") { newestEvents.items.joined().filter { $0.key == "bench_line" }.count > 1 }
+        XCTAssertFalse(boardEvents.keys.contains("bench_line"))
+    }
+
+    func testABenchLineClientsRequestsMoveTheLineAndRefusalsNameIt() async throws {
+        try makeBoardOfThree()
+        let client = try await connect(capabilities: ["board", "bench-line"])
+        func run(_ command: EnvironmentCommand, target: EnvironmentTarget? = nil) async throws {
+            _ = try await client.call(HostRequest.environment(EnvironmentRequest(command, target: target)), as: EnvironmentResponse.self)
+        }
+
+        try await run(.unbenchTopic, target: .topic(.id("c")))
+        XCTAssertEqual(try benchSides().above, ["a", "b", "c"])
+        XCTAssertEqual(try benchSides().below, [])
+        try await run(.benchTopic, target: .topic(.id("a")))
+        XCTAssertEqual(try benchSides().above, ["b", "c"])
+        try await run(.moveBenchLine(.up))
+        XCTAssertEqual(try benchSides().above, ["b"])
+        XCTAssertEqual(try benchSides().below, ["c", "a"])
+        try await run(.moveBenchLine(.down))
+        XCTAssertEqual(try benchSides().above, ["b", "c"])
+        try await run(.moveBenchLine(.after(.topic(.id("a")))))
+        XCTAssertEqual(try benchSides().above, ["b", "c", "a"])
+        try await run(.chooseUnbenched([.topic(.id("c")), .topic(.id("a"))]))
+        XCTAssertEqual(try benchSides().above, ["c", "a"])
+        XCTAssertEqual(try benchSides().below, ["b"])
+
+        do {
+            try await run(.replaceFromBench(with: .topic(.id("a"))), target: .topic(.id("b")))
+            XCTFail("a card below the line cannot be replaced")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.topicFailure?.kind, .cardNotAboveLine)
+        }
+        do {
+            try await run(.replaceFromBench(with: .topic(.id("c"))), target: .topic(.id("a")))
+            XCTFail("a card above the line cannot come from the Bench")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.topicFailure?.kind, .cardNotBelowLine)
+        }
+    }
+
+    func testAnOlderClientsRequestsRunAsTheBenchLineOnesAndItsRefusalsKeepTheirKinds() async throws {
+        try makeBoardOfThree()
+        let client = try await connect(capabilities: ["board"])
+        func run(_ command: EnvironmentCommand, target: EnvironmentTarget? = nil) async throws {
+            _ = try await client.call(HostRequest.environment(EnvironmentRequest(command, target: target)), as: EnvironmentResponse.self)
+        }
+
+        try await run(.makeGuest, target: .topic(.id("c")))
+        XCTAssertEqual(try benchSides().above, ["a", "b", "c"], "Make a Guest is Unbench")
+        try await run(.chooseInPlay([.topic(.id("c")), .topic(.id("a"))]))
+        XCTAssertEqual(try benchSides().above, ["c", "a"], "Choose In Play is Choose Unbenched with the cards in the order that the client sends")
+        XCTAssertEqual(try benchSides().below, ["b"])
+        do {
+            try await run(.chooseInPlay([]))
+            XCTFail("the cards above the line cannot be none")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.topicFailure?.kind, .unsupported)
+        }
+        XCTAssertEqual(try benchSides().above, ["c", "a"], "a refused empty choice changed nothing")
+
+        do {
+            try await run(.fillOpenPlace(place: 1), target: .topic(.id("b")))
+            XCTFail("the Board has no Open Place")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.topicFailure?.kind, .placeNotOpen)
+        }
+        XCTAssertEqual(try benchSides().below, ["b"], "a refused fill changed nothing")
+        do {
+            try await run(.replaceFromBench(with: .topic(.id("a"))), target: .topic(.id("b")))
+            XCTFail("a card below the line cannot be replaced")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.topicFailure?.kind, .cardNotInPlay, "an older client keeps its kind")
+        }
+        do {
+            try await run(.replaceFromBench(with: .topic(.id("c"))), target: .topic(.id("a")))
+            XCTFail("a card above the line cannot come from the Bench")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.topicFailure?.kind, .cardNotBenched)
+        }
+        let answer = try await client.call(HostRequest.environment(EnvironmentRequest(.environmentShow)), as: OlderAnswer.self)
+        XCTAssertEqual(answer.snapshot.limit, 2)
     }
 
     func testAnOlderMacGetsTheLockOrderOnTheWindowsOfALiveBoardSessionAndAgainWhenItsCardMoves() async throws {
         try tmux.run(["set-option", "-t", "=work:", "@muxify_session_id", "g1"])
-        try TopicStore(paths: paths).write { $0.addToBoard(BoardSession(id: "g1", order: 0, isGuest: true)) }
+        try TopicStore(paths: paths).write { $0.addToBoard(BoardSession(id: "g1", order: 0)) }
         let order = try XCTUnwrap(TopicStore(paths: paths).read().boardSessions.first).order
         let work = try sessionID("work")
         let older = subscribeLockOrders(try await connect())
@@ -454,11 +594,11 @@ final class HostServerTests: DescriptorCheckedTestCase {
     }
 
     func testAnOlderPhoneGetsNoSnapshotItemForAChangeOfOnlyTheDormantBoardSessions() async throws {
-        let older = subscribeSnapshot(try await connect(capabilities: ["snapshot"]))
-        let newer = subscribeSnapshot(try await connect(capabilities: ["snapshot", "board"]))
+        let older = subscribeOlderSnapshot(try await connect(capabilities: ["snapshot"]))
+        let newer = subscribeSnapshot(try await connect(capabilities: ["snapshot", "board", "bench-line"]))
         await eventually("no first items") { !older.items.isEmpty && !newer.items.isEmpty }
 
-        let dormant = BoardSession(id: "gone", order: 0, isGuest: true, session: .object(["name": .string("notes")]))
+        let dormant = BoardSession(id: "gone", order: 0, session: .object(["name": .string("notes")]))
         try TopicStore(paths: paths).write { $0.addToBoard(dormant) }
         await eventually("the newer phone got no Dormant card") {
             newer.items.last?.snapshot.cards.contains(.dormantSession(id: "gone", name: "notes")) == true
@@ -466,7 +606,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         // A change that both views show, so the older phone's last item comes after any that the Dormant card sent it.
         try TopicStore(paths: paths).write { try $0.create(TopicRecord(id: "made", title: "Made")) }
         await eventually("the older phone got no item for a new Topic") {
-            older.items.last?.snapshot.cards.contains { if case .topic(let topic, _, _) = $0 { topic.id == "made" } else { false } } == true
+            older.items.last?.cards.contains(.topic("made")) == true
         }
         let items = older.items
         XCTAssertFalse(zip(items, items.dropFirst()).contains { $0 == $1 }, "the older phone got an item that it already had")
@@ -485,9 +625,14 @@ final class HostServerTests: DescriptorCheckedTestCase {
         }
     }
 
-    private func subscribeSnapshot(_ client: ProtocolClient) -> SnapshotRecorder {
-        let recorder = SnapshotRecorder()
-        let items = client.subscribe(HostRequest.subscribe(.snapshot), as: EnvironmentShown.self)
+    private func subscribeSnapshot(_ client: ProtocolClient) -> SnapshotRecorder<EnvironmentShown> { subscribeSnapshot(client, as: EnvironmentShown.self) }
+
+    /// The `snapshot` items of a client without `bench-line`, which only the old form reads.
+    private func subscribeOlderSnapshot(_ client: ProtocolClient) -> SnapshotRecorder<OlderShownRead> { subscribeSnapshot(client, as: OlderShownRead.self) }
+
+    private func subscribeSnapshot<Item: Decodable & Sendable>(_ client: ProtocolClient, as item: Item.Type) -> SnapshotRecorder<Item> {
+        let recorder = SnapshotRecorder<Item>()
+        let items = client.subscribe(HostRequest.subscribe(.snapshot), as: item)
         consumers.append(Task {
             do {
                 for try await shown in items { recorder.add(shown) }
@@ -496,12 +641,12 @@ final class HostServerTests: DescriptorCheckedTestCase {
         return recorder
     }
 
-    private final class SnapshotRecorder: @unchecked Sendable {
+    private final class SnapshotRecorder<Item: Sendable>: @unchecked Sendable {
         private let lock = NSLock()
-        private var log: [EnvironmentShown] = []
+        private var log: [Item] = []
 
-        func add(_ shown: EnvironmentShown) { lock.lock(); log.append(shown); lock.unlock() }
-        var items: [EnvironmentShown] { lock.lock(); defer { lock.unlock() }; return log }
+        func add(_ shown: Item) { lock.lock(); log.append(shown); lock.unlock() }
+        var items: [Item] { lock.lock(); defer { lock.unlock() }; return log }
     }
 
     // MARK: - View commands

@@ -60,13 +60,10 @@ class CLIIntegrationTestCase: XCTestCase {
         return String(id)
     }
 
-    /// A Topic with a Session that is not a Guest, for a test that needs regular cards: `topic new` makes a Guest, and
-    /// `topic bench` takes it to the first free place, else to the top of the Bench.
+    /// A Topic with a Session, for a test that needs a list of cards: `topic new` puts it directly above the Bench line,
+    /// so the cards keep the order that they were made in.
     fileprivate func regularTopic(_ title: String, in sessionPath: URL, sandbox: TopicSandbox) async throws -> String {
-        let id = try await newTopic(title, in: sessionPath, sandbox: sandbox)
-        let benched = try await run(cli, arguments: ["topic", "bench", "--topic", id], environment: sandbox.cliEnvironment(pane: nil))
-        guard benched.status == 0 else { throw CLIError("topic bench: \(benched.output)") }
-        return id
+        try await newTopic(title, in: sessionPath, sandbox: sandbox)
     }
 
     /// The names of the live Sessions of the Topic, in its order, as topic show --json gives them.
@@ -346,61 +343,79 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(try sandbox.sessions(), ["game/ship", "main"], "a Tag change changes nothing in tmux")
     }
 
-    /// Each In Play verb through the binary, from its command line to its step, and a refused step. GuestTests and
-    /// TopicServiceCardTests prove what each step does.
-    func testEachInPlayVerbMovesItsCardAndARefusedStepExitsOne() async throws {
+    /// Each Bench verb through the binary, from its command line to its step, and a refused step. BenchLineTests and
+    /// TopicServiceCardTests prove what each step does. `environment show --json` keeps the `in_play` form in `unpinned`, and
+    /// has the Bench line form in `bench_line_board`.
+    func testEachBenchVerbMovesItsCardAndARefusedStepExitsOne() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
-        let config = try String(contentsOf: sandbox.config, encoding: .utf8)
-        try Data(config.replacingOccurrences(of: "topics:\n", with: "topics:\n  in_play: 2\n").utf8).write(to: sandbox.config)
         for name in ["First", "Second", "Third", "Fourth"] { _ = try await regularTopic(name, in: sandbox.game, sandbox: sandbox) }
         try sandbox.tmux(["new-session", "-d", "-s", "notes", "-c", sandbox.tools.path])
         let notes = try sandbox.tmux(["display-message", "-p", "-t", "=notes:", "#{session_id}"])
         let environment = sandbox.cliEnvironment(pane: nil)
-        // environment show prints the snapshot with no key around it.
-        func unpinned() async throws -> [String: Any] {
-            let shown = try await run(cli, arguments: ["environment", "show", "--json"], environment: environment)
-            return try XCTUnwrap(try jsonLine(shown.stdout)["unpinned"] as? [String: Any], shown.stdout)
+        func label(_ card: [String: Any]) -> String {
+            (card["topic"] as? [String: Any])?["label"] as? String ?? (card["sessions"] as? [String])?.first ?? "?"
         }
-        /// The places, the Guests and the Bench: each card is its Topic's label, its Board Session's tmux id, or `open`.
+        /// The cards above the line and the cards below it: each card is its Topic's label or its Board Session's tmux id.
         func cards() async throws -> String {
-            let sections = try await unpinned()
-            return ["places", "guests", "bench"].map { section in
-                "[" + (sections[section] as? [[String: Any]] ?? []).map { card in
-                    (card["topic"] as? [String: Any])?["label"] as? String ?? (card["sessions"] as? [String])?.first ?? "open"
-                }.joined(separator: " ") + "]"
-            }.joined(separator: " ")
+            let shown = try await run(cli, arguments: ["environment", "show", "--json"], environment: environment)
+            let json = try jsonLine(shown.stdout)
+            let board = try XCTUnwrap(json["bench_line_board"] as? [String: Any], shown.stdout)
+            XCTAssertEqual(board["kind"] as? String, "bench_line")
+            let above = board["above"] as? [[String: Any]] ?? [], below = board["below"] as? [[String: Any]] ?? []
+            // The mapping for a reader that knows only `in_play`.
+            let mapped = try XCTUnwrap(json["unpinned"] as? [String: Any], shown.stdout)
+            XCTAssertEqual(mapped["kind"] as? String, "in_play")
+            XCTAssertEqual((mapped["places"] as? [[String: Any]] ?? []).map(label), above.map(label))
+            XCTAssertEqual((mapped["bench"] as? [[String: Any]] ?? []).map(label), below.map(label))
+            XCTAssertEqual((mapped["guests"] as? [Any])?.count, 0)
+            XCTAssertEqual(mapped["limit"] as? Int, above.count)
+            return "[" + above.map(label).joined(separator: " ") + "] [" + below.map(label).joined(separator: " ") + "]"
         }
         func step(_ arguments: [String], _ expected: String) async throws {
-            let result = try await run(cli, arguments: ["topic"] + arguments, environment: environment)
+            let result = try await run(cli, arguments: arguments, environment: environment)
             XCTAssertEqual(result.status, 0, "\(arguments): \(result.output)")
             let after = try await cards()
             XCTAssertEqual(after, expected, "\(arguments)")
         }
         let start = try await cards()
-        XCTAssertEqual(start, "[First Second] [] [Fourth Third]")
+        XCTAssertEqual(start, "[First Second Third Fourth] []")
 
-        try await step(["make-guest", "--session", "notes"], "[First Second] [\(notes)] [Fourth Third]")
-        try await step(["make-guest", "--topic", "Third"], "[First Second] [\(notes) Third] [Fourth]")
+        try await step(["topic", "choose-unbenched", "--topic", "First", "--topic", "Second"], "[First Second] [Third Fourth]")
+        try await step(["topic", "unbench", "--session", "notes"], "[First Second \(notes)] [Third Fourth]")
+        try await step(["topic", "unbench", "--topic", "Third"], "[First Second \(notes) Third] [Fourth]")
         let refused = try await run(cli, arguments: ["topic", "replace-from-bench", "--with-session", "notes", "--topic", "First"],
                                     environment: environment)
         XCTAssertEqual(refused.status, 2, "the Bench holds only Topics: " + refused.output)
         XCTAssertTrue(refused.stderr.contains("no Board Session is on the Bench"), refused.stderr)
-        try await step(["bench", "--topic", "Third"], "[First Second] [\(notes)] [Third Fourth]")
-        try await step(["bench", "--topic", "Second"], "[First open] [\(notes)] [Second Third Fourth]")
-        let places = try await unpinned()["places"] as? [[String: Any]]
-        let open = try XCTUnwrap(places?.last?["id"] as? String, "the Open Place that Second left")
-        try await step(["move", "--after-place", open, "--topic", "First"], "[open First] [\(notes)] [Second Third Fourth]")
-        try await step(["fill-place", "1", "--topic", "Fourth"], "[Fourth First] [\(notes)] [Second Third]")
-        try await step(["move", "--trade-with", "Second", "--topic", "First"], "[Fourth Second] [\(notes)] [First Third]")
-        try await step(["move", "--before", "First", "--topic", "Third"], "[Fourth Second] [\(notes)] [Third First]")
-        try await step(["choose-in-play", "--topic", "Third", "--topic", "First"], "[Third First] [\(notes)] [Fourth Second]")
-        try await step(["replace-from-bench", "--with", "Second", "--session", "notes"], "[Third First] [Second] [Fourth]")
-        try await step(["make-guest", "--session", "notes"], "[Third First] [Second \(notes)] [Fourth]")
-        try await step(["choose-in-play", "--session", "notes", "--topic", "Third"], "[\(notes) Third] [Second] [First Fourth]")
-        try await step(["bench", "--session", "notes"], "[open Third] [Second] [First Fourth]")
-        try await step(["make-guest", "--session", "notes"], "[open Third] [Second \(notes)] [First Fourth]")
-        try await step(["fill-place", "1", "--session", "notes"], "[\(notes) Third] [Second] [First Fourth]")
+        try await step(["topic", "bench", "--topic", "Third"], "[First Second \(notes)] [Third Fourth]")
+        try await step(["topic", "bench", "--topic", "Second"], "[First \(notes)] [Second Third Fourth]")
+        try await step(["topic", "unbench", "--topic", "Fourth"], "[First \(notes) Fourth] [Second Third]")
+        try await step(["topic", "move", "--trade-with", "Second", "--topic", "First"], "[Second \(notes) Fourth] [First Third]")
+        try await step(["topic", "move", "--before", "First", "--topic", "Third"], "[Second \(notes) Fourth] [Third First]")
+        try await step(["topic", "choose-unbenched", "--topic", "Third", "--topic", "Second"], "[Third Second] [Fourth First]")
+        try await step(["topic", "unbench", "--session", "notes"], "[Third Second \(notes)] [Fourth First]")
+        try await step(["topic", "replace-from-bench", "--with", "Fourth", "--session", "notes"], "[Third Second Fourth] [First]")
+        try await step(["topic", "unbench", "--session", "notes"], "[Third Second Fourth \(notes)] [First]")
+        try await step(["topic", "bench", "--session", "notes"], "[Third Second Fourth] [First]")
+
+        try await step(["board", "bench-line", "up"], "[Third Second] [Fourth First]")
+        try await step(["board", "bench-line", "down"], "[Third Second Fourth] [First]")
+        try await step(["board", "bench-line", "--after", "Third"], "[Third] [Second Fourth First]")
+        try await step(["board", "bench-line", "--after", "First"], "[Third Second Fourth First] []")
+
+        // The old verbs: an alias that says so on stderr, and two that fail with the new verb's name.
+        let alias = try await run(cli, arguments: ["topic", "make-guest", "--topic", "First"], environment: environment)
+        XCTAssertEqual(alias.status, 0, alias.output)
+        XCTAssertTrue(alias.stderr.contains("topic unbench"), alias.stderr)
+        for (arguments, named) in [(["topic", "fill-place", "1", "--topic", "First"], "topic unbench"),
+                                   (["topic", "choose-in-play", "--topic", "First"], "topic choose-unbenched")] {
+            let gone = try await run(cli, arguments: arguments, environment: environment)
+            XCTAssertEqual(gone.status, 2, gone.output)
+            XCTAssertTrue(gone.stderr.contains(named), gone.stderr)
+        }
+        let after = try await cards()
+        XCTAssertEqual(after, "[Third Second Fourth First] []", "the failed verbs changed nothing")
     }
 
     func testTopicForgetSettledForgetsOnlyTheSettledTopicsOlderThanTheDaysAndKeepsTheirWorktrees() async throws {
@@ -491,7 +506,7 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(change["created"] as? Bool, true)
     }
 
-    func testTopicNewMakesEachTopicTheLastGuest() async throws {
+    func testTopicNewPutsEachTopicDirectlyAboveTheBenchLine() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
         let environment = sandbox.cliEnvironment(pane: nil)
@@ -504,8 +519,8 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         func labels(_ section: String) -> [String] {
             (unpinned[section] as? [[String: Any]] ?? []).compactMap { ($0["topic"] as? [String: Any])?["label"] as? String }
         }
-        XCTAssertEqual(labels("guests"), ["Ship", "Docs"], "a new Topic is the last Guest, also while an In Play place is free")
-        XCTAssertEqual(labels("places"), [])
+        XCTAssertEqual(labels("places"), ["Ship", "Docs"], "a new Topic is last above the line")
+        XCTAssertEqual(labels("guests"), [])
         XCTAssertEqual(labels("bench"), [])
     }
 
@@ -573,21 +588,17 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
                        [changed["session"] as? String, changed["window"] as? String, pane, id].compactMap { $0 }.joined(separator: " "))
     }
 
-    func testTopicPinPutsTheTopicFirstAndUnpinMakesItTheLastGuest() async throws {
+    func testTopicPinPutsTheTopicFirstAndUnpinPutsItLastAboveTheBenchLine() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
-        let config = try String(contentsOf: sandbox.config, encoding: .utf8)
-        try Data(config.replacingOccurrences(of: "topics:\n", with: "topics:\n  in_play: 1\n").utf8).write(to: sandbox.config)
         let environment = sandbox.cliEnvironment(pane: nil)
-        // One place: Bench takes the first Topic out of the Guests into the place, and each next one to the top of the Bench.
         var ids: [String] = []
         for title in ["Pin in play", "Pin pinned", "Pin benched"] {
-            let id = try await run(cli, arguments: ["topic", "new", title], environment: environment).stdout.trimmingCharacters(in: .newlines)
-            let benched = try await run(cli, arguments: ["topic", "bench", "--topic", id], environment: environment)
-            XCTAssertEqual(benched.status, 0, benched.output)
-            ids.append(id)
+            ids.append(try await run(cli, arguments: ["topic", "new", title], environment: environment).stdout.trimmingCharacters(in: .newlines))
         }
         let (inPlay, pinned, benched) = (ids[0], ids[1], ids[2])
+        let choose = try await run(cli, arguments: ["topic", "choose-unbenched", "--topic", inPlay], environment: environment)
+        XCTAssertEqual(choose.status, 0, choose.output)
         let pin = try await run(cli, arguments: ["topic", "pin", "--topic", pinned], environment: environment)
         XCTAssertEqual(pin.status, 0, pin.output)
         let topics = try await topicList(sandbox: sandbox)
@@ -598,11 +609,14 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(unpin.status, 0, unpin.output)
         let after = try await topicList(sandbox: sandbox)
         XCTAssertFalse(after.contains { $0["pinned"] as? Bool == true }, "a Pin stays")
-        XCTAssertEqual(after.compactMap { $0["id"] as? String }, [inPlay, pinned, benched], "Unpin puts the Topic at the end of the Guests")
+        XCTAssertEqual(after.compactMap { $0["id"] as? String }, [inPlay, pinned, benched], "Unpin puts the Topic last above the line")
         let shown = try await run(cli, arguments: ["environment", "show", "--json"], environment: environment)
         let unpinned = try XCTUnwrap(try jsonLine(shown.stdout)["unpinned"] as? [String: Any], shown.stdout)
-        let guests = (unpinned["guests"] as? [[String: Any]] ?? []).compactMap { ($0["topic"] as? [String: Any])?["label"] as? String }
-        XCTAssertEqual(guests, ["Pin pinned"], "Unpin makes the Topic a Guest")
+        func labels(_ section: String) -> [String] {
+            (unpinned[section] as? [[String: Any]] ?? []).compactMap { ($0["topic"] as? [String: Any])?["label"] as? String }
+        }
+        XCTAssertEqual(labels("places"), ["Pin in play", "Pin pinned"], "Unpin puts the Topic above the line")
+        XCTAssertEqual(labels("bench"), ["Pin benched"])
     }
 
     func testTopicMoveStepsTheCardAndFailsAtTheEndOrForASettledTopic() async throws {
@@ -618,7 +632,7 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         let settle = try await run(cli, arguments: ["topic", "settle", "--topic", settled], environment: environment)
         XCTAssertEqual(settle.status, 0, settle.output)
         let top = try await new("Move top"), moved = try await new("Move moved")
-        let chosen = try await run(cli, arguments: ["topic", "choose-in-play", "--topic", top, "--topic", moved], environment: environment)
+        let chosen = try await run(cli, arguments: ["topic", "choose-unbenched", "--topic", top, "--topic", moved], environment: environment)
         XCTAssertEqual(chosen.status, 0, chosen.output)
         let start = try await ids()
         XCTAssertEqual(Array(start.prefix(2)), [top, moved])
@@ -795,7 +809,7 @@ final class CLIWindowAndSessionIntegrationTests: CLIIntegrationTestCase {
         defer { sandbox.stop() }
         try sandbox.tmux(["new-session", "-d", "-s", "notes", "-c", sandbox.game.path])
         try sandbox.tmux(["new-window", "-d", "-t", "=notes:", "-c", sandbox.game.path])
-        let guest = try await run(cli, arguments: ["topic", "make-guest", "--session", "notes"], environment: sandbox.cliEnvironment(pane: nil))
+        let guest = try await run(cli, arguments: ["topic", "unbench", "--session", "notes"], environment: sandbox.cliEnvironment(pane: nil))
         XCTAssertEqual(guest.status, 0, guest.output)
         let pane = try sandbox.pane(of: "notes")
 
@@ -805,7 +819,6 @@ final class CLIWindowAndSessionIntegrationTests: CLIIntegrationTestCase {
         let record = try XCTUnwrap(sandbox.records().only)
         XCTAssertEqual(created.stdout, record.id + "\n")
         XCTAssertEqual(record.title, "Notes work")
-        XCTAssertTrue(record.isGuest, "a new Topic is a Guest")
         let session = try sandbox.session(of: pane)
         XCTAssertEqual(try sandbox.topicOption(of: session), record.id)
         XCTAssertEqual(try sandbox.tmux(["list-windows", "-t", "=" + session + ":", "-F", "#{window_id}"]).split(separator: "\n").count, 2,
@@ -1468,6 +1481,7 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
                 throw CLIError("environment show printed no object: \(result.stdout)")
             }
             XCTAssertNotNil(keys.removeValue(forKey: "capabilities"), "the CLI lists its capabilities")
+            XCTAssertNotNil(keys.removeValue(forKey: "bench_line_board"), "the CLI adds the Bench line form beside the in_play one")
             return .object(keys)
         }
         // A Pane's shell may still draw its prompt or name its Window, which the next item shows: the last item and
@@ -1491,6 +1505,36 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         func text(_ item: JSONValue?) -> String { item.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? "" }
         await eventually("topic new pushed no snapshot item with its Topic") { text(items.last).contains("\"\(id)\"") }
         try await assertAgree("the item after topic new is environment show --json without capabilities")
+    }
+
+    /// A client that declared `bench-line` gets the Bench line form in `unpinned`: what `environment show --json` has under
+    /// `bench_line_board`.
+    func testABenchLineClientsSnapshotItemHasTheFormThatEnvironmentShowKeepsInBenchLineBoard() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        _ = try await newTopic("Ship", in: sandbox.game, sandbox: sandbox)
+        let environment = sandbox.cliEnvironment(pane: nil)
+        let server = try startServer(environment: environment, capabilities: ["snapshot", "board", "bench-line"])
+        defer { stopIfRunning(server.process) }
+        try await server.client.connect()
+        let items = JSONItems()
+        let stream = server.client.subscribe(HostRequest.subscribe(.snapshot), as: JSONValue.self)
+        let consumer = Task {
+            do {
+                for try await item in stream { items.add(item) }
+            } catch {}
+        }
+        defer { consumer.cancel() }
+        await eventually("no snapshot item") { items.last != nil }
+
+        let printed = try await run(cli, arguments: ["environment", "show", "--json"], environment: environment)
+        guard case .object(let shown) = try JSONDecoder().decode(JSONValue.self, from: Data(printed.stdout.utf8)),
+              case .object(let item)? = items.last else { return XCTFail("no objects: \(printed.stdout)") }
+        XCTAssertNil(item["bench_line_board"], "an item has one form")
+        XCTAssertEqual(item["unpinned"], shown["bench_line_board"])
+        guard case .object(let unpinned)? = item["unpinned"] else { return XCTFail("no unpinned") }
+        XCTAssertEqual(unpinned["kind"], .string("bench_line"))
+        if case .object(let mapped)? = shown["unpinned"] { XCTAssertEqual(mapped["kind"], .string("in_play")) } else { XCTFail("no in_play") }
     }
 
     /// The JSON items of a subscription, as they came.
@@ -2082,7 +2126,7 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         let environment = sandbox.cliEnvironment(pane: nil)
         try sandbox.tmux(["new-session", "-d", "-s", "notes", "-c", sandbox.game.path])
         try sandbox.tmux(["new-window", "-d", "-t", "=notes:", "-c", sandbox.game.path])
-        let guest = try await run(cli, arguments: ["topic", "make-guest", "--session", "notes"], environment: environment)
+        let guest = try await run(cli, arguments: ["topic", "unbench", "--session", "notes"], environment: environment)
         XCTAssertEqual(guest.status, 0, guest.output)
         let boardSession = try XCTUnwrap(try sandbox.boardSessions().only)
         // tmux ends the Session with no Muxify to see it, as a tmux restart does.
@@ -2090,7 +2134,8 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
 
         let shown = try await run(cli, arguments: ["environment", "show"], environment: environment)
         XCTAssertEqual(shown.status, 0, shown.output)
-        XCTAssertTrue(shown.stdout.contains("Guests\ndormant session\t\(boardSession.id)\tnotes\n"), shown.stdout)
+        XCTAssertTrue(shown.stdout.contains("Above the Bench line\ndormant session\t\(boardSession.id)\tnotes\nBench line\n"), shown.stdout)
+        XCTAssertFalse(shown.stdout.contains("In Play") || shown.stdout.contains("open place"), shown.stdout)
 
         let reopened = try await run(cli, arguments: ["topic", "reopen", "--board-session", boardSession.id], environment: environment)
         XCTAssertEqual(reopened.status, 0, reopened.output)
@@ -2125,8 +2170,8 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         let environment = sandbox.cliEnvironment(pane: nil)
         let shown = try await run(cli, arguments: ["environment", "show", "--json"], environment: environment)
         XCTAssertEqual(shown.status, 0, shown.output)
-        XCTAssertTrue(shown.stdout.contains(#""capabilities":["request","session-paths","board","go-to"]"#), shown.stdout)
-        XCTAssertEqual(try jsonLine(shown.stdout)["capabilities"] as? [String], ["request", "session-paths", "board", "go-to"])
+        XCTAssertTrue(shown.stdout.contains(#""capabilities":["request","session-paths","board","go-to","bench-line"]"#), shown.stdout)
+        XCTAssertEqual(try jsonLine(shown.stdout)["capabilities"] as? [String], ["request", "session-paths", "board", "go-to", "bench-line"])
         let text = try await run(cli, arguments: ["environment", "show"], environment: environment)
         XCTAssertFalse(text.stdout.contains("capabilities"), text.stdout)
 

@@ -9,7 +9,7 @@ field's accessibility actions for the keys (UI/CommandPaletteView.swift).
 import unittest
 
 from scripts.verify.sandbox import Sandbox, wait
-from scripts.verify.topic_records import TopicRecords
+from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
 
@@ -38,8 +38,10 @@ class PaletteFixture(unittest.TestCase):
         cls.base = s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'base', '-c', str(cls.project), SHELL)
         s.tmux('set-option', '-g', 'detach-on-destroy', 'off')
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
+        cls.store.set_bench_line(ALL_ABOVE)
 
     def setUp(self):
+        self.store.set_bench_line(ALL_ABOVE)
         if self.s.has('palette-search'):
             self.s.act('action', 'palette-search', 'Close')
         self.s.show_sidebar_mode('board')

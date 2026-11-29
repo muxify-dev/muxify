@@ -23,11 +23,11 @@ extension MuxifyPaths {
             for record in records {
                 func json<T: Encodable>(_ value: T) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }
                 try connection.execute("""
-                    INSERT INTO topics (id, title, slug, "order", created_at, settled_at, session_order, pinned, guest,
+                    INSERT INTO topics (id, title, slug, "order", created_at, settled_at, session_order, pinned,
                                         unread, note, sessions, tags)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, record.id, record.title, record.slug, record.order, record.createdAt, record.settledAt,
-                    record.hasManualSessionOrder ? "manual" : nil, record.isPinned, record.isGuest, record.isUnread, record.note,
+                    record.hasManualSessionOrder ? "manual" : nil, record.isPinned, record.isUnread, record.note,
                     try json(record.sessions), try json(record.tags.sorted().map(\.name)))
             }
         }
@@ -54,10 +54,18 @@ extension MuxifyPaths {
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
 
-    /// The rows of `open_places`, in the order they were added.
-    func storedOpenPlaces() throws -> [OpenPlace] {
+    /// Puts the Bench line at `order`, as another writer does.
+    func seedBenchLine(_ order: Double) throws {
         try withStateDatabase { connection in
-            try connection.query(#"SELECT id, "order" FROM open_places ORDER BY rowid"#) { OpenPlace(id: $0.text(0) ?? "", order: $0.double(1)) }
+            try connection.execute("DELETE FROM bench_line")
+            try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, order)
+        }
+    }
+
+    /// The stored order of the Bench line; nil when none is stored.
+    func storedBenchLine() throws -> Double? {
+        try withStateDatabase { connection in
+            try connection.query(#"SELECT "order" FROM bench_line"#) { $0.double(0) }.first
         }
     }
 }

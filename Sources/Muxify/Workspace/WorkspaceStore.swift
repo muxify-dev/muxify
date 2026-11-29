@@ -131,16 +131,16 @@ final class WorkspaceStore {
     /// What waits for the running Topic change: requests, and key steps that Move Topic Up and Down presses made meanwhile.
     private enum TopicIntent {
         case request(EnvironmentRequest, TopicPresentation)
-        case move(GuestCard, TopicCards.Step)
+        case move(ActionCard, TopicCards.Step)
 
-        func isMove(of card: GuestCard) -> Bool {
+        func isMove(of card: ActionCard) -> Bool {
             if case .move(card, _) = self { return true }
             return false
         }
     }
     @ObservationIgnored private var topicRequests: [TopicIntent] = []
     /// The card whose queued step is running; a failure of it drops that card's other queued steps.
-    @ObservationIgnored private var stepInFlight: GuestCard?
+    @ObservationIgnored private var stepInFlight: ActionCard?
     /// A Topic change ended and no snapshot after it is applied yet. A Session points at its Board Session with a tmux option,
     /// so until then the model can show a new Board Session as Dormant, and a queued step waits.
     @ObservationIgnored private var topicSnapshotPending = false
@@ -312,64 +312,64 @@ final class WorkspaceStore {
         perform(EnvironmentRequest(.moveCard(move), target: target))
     }
 
-    /// The Sidebar drag across the Guests line or the Bench line: the two cards exchange their places. A card dropped
-    /// on an Open Place fills it. While the Bench is hidden, the card that goes to the Bench shows under the line until
-    /// the Sidebar folds it in.
+    /// Whether Raise or Lower the Bench line has a card to pass. Raise stops at the Pinned cards, and Lower at the end of
+    /// the list.
+    func canMoveBenchLine(_ direction: BenchLineMove) -> Bool {
+        guard link.features.contains(.topics), link.features.contains(.benchLine), board.topicsEnabled, !changingTopic else { return false }
+        let cut = board.cut
+        switch direction {
+        case .up: return !cut.above.isEmpty
+        case .down: return !cut.below.isEmpty
+        case .after, .top: return true
+        }
+    }
+
+    /// Raise (`.up`) or Lower (`.down`) the Bench line past one card. Raise can take a Board Session off the Board, as
+    /// the service decides.
+    func moveBenchLine(_ direction: BenchLineMove) {
+        guard canMoveBenchLine(direction) else { return }
+        perform(EnvironmentRequest(.moveBenchLine(direction)))
+    }
+
+    /// The Sidebar drag of the Bench line: it goes between `card` and the card after it, or, with no `card`, above the
+    /// first card that is not Pinned. No card changes its order.
+    func moveBenchLine(after card: BoardCardID?) {
+        guard link.features.contains(.benchLine), !changingTopic else { return }
+        if let card {
+            guard let ref = Self.ref(of: card) else { return }
+            perform(EnvironmentRequest(.moveBenchLine(.after(ref))))
+        } else {
+            perform(EnvironmentRequest(.moveBenchLine(.top)))
+        }
+    }
+
+    /// The Sidebar drag across the Bench line: the two cards exchange their places. While the Bench is hidden, the card
+    /// that goes to the Bench shows under the line until the Sidebar folds it in.
     func tradeCard(_ id: BoardCardID, with other: BoardCardID) {
         let cut = board.cut
-        if case .openPlace(let place) = other { return fillOpenPlace(place, with: id) }
         guard let target = Self.target(of: id), let ref = Self.ref(of: other) else { return }
-        let rows = cut.compactMap(\.row)
-        if !benchShown, benchPeek != .all, rows.bench.contains(where: { $0.id.listID == id || $0.id.listID == other }) {
-            let leaving = rows.inPlay.map(\.id).first { $0.listID == id || $0.listID == other }
-            benchPeek = leaving.map(BoardModel.BenchPeek.card)
+        if cut.below.contains(where: { $0.id.listID == id || $0.id.listID == other }) {
+            peekIfLeavingHiddenBench(cut.above.map(\.id).first { $0.listID == id || $0.listID == other })
         }
         perform(EnvironmentRequest(.moveCard(.trade(ref)), target: target))
     }
 
-    /// Fill an Open Place goes through the Topic service, as `muxify topic fill-place` does. With `opening`, the
-    /// Location then goes to the card, as a fill from the Open Place page does.
-    func fillOpenPlace(_ placeID: String, with card: BoardCardID, opening: Bool = false) {
-        guard let place = board.place(ofOpenPlace: placeID), let target = Self.target(of: card), let group = TopicGroupID(card) else { return }
-        perform(EnvironmentRequest(.fillOpenPlace(place: place), target: target), presenting: opening ? .goTo(group) : .edit)
-    }
-
-    /// Goes to the Open Place page (ADR 0095): the Open Place becomes the Location, and the page's search field takes
-    /// Focus. Nothing modal opens, so every App Window keybind still acts.
-    func goToOpenPlace(_ placeID: String) {
-        guard link.features.contains(.topics), board.place(ofOpenPlace: placeID) != nil else { return }
-        route(.go(.openPlace(placeID)))
-        sidebarMode = .board
-        focusOpenPlaceField()
-    }
-
-    /// The page's search field takes Focus, unless a palette has it: the palette gives it back when it closes.
-    private func focusOpenPlaceField() {
-        guard !palette.isOpen else { return }
-        openPlacePage.fieldFocusRequested = true
-    }
-
-    /// The Open Place page's rows, with the titles that the Sidebar cards show.
-    var openPlaceChoices: OpenPlaceChoices {
-        OpenPlaceChoices(board.split, query: openPlacePage.query) { cardText($0).title }
-    }
-
-    /// ↩ on the Open Place page: the selected card fills the place and opens.
-    func fillOpenPlaceFromPage(with card: BoardCardID) {
-        guard case .openPlace(let place) = location else { return }
-        fillOpenPlace(place, with: card, opening: true)
+    /// While the Bench is hidden, a card that goes to the Bench shows under the line until the Sidebar folds it in.
+    private func peekIfLeavingHiddenBench(_ leaving: TopicGroupID?) {
+        guard let leaving, !benchShown, benchPeek != .all else { return }
+        benchPeek = .card(leaving)
     }
 
     /// Move Up and Move Down: MuxifyCore decides the step (`TopicCards.step`) with the Bench as the Sidebar shows it.
-    /// The service acts as if the Bench shows, so Make a Guest from a hidden Bench goes as its own request.
+    /// The service acts as if the Bench shows, so Unbench from a hidden Bench goes as its own request.
     func moveCard(_ id: BoardCardID, _ step: TopicCards.Step) {
         guard let target = Self.target(of: id) else { return }
         let outcome = board.steps(of: id).outcome(step)
-        if outcome == .makeGuest, case .topic(let topic) = id {
-            perform(EnvironmentRequest(.makeGuest, target: .topic(.id(topic))))
+        if outcome == .unbench, case .topic(let topic) = id {
+            perform(EnvironmentRequest(.unbenchTopic, target: .topic(.id(topic))))
             return
         }
-        if outcome == .bench, !benchShown, benchPeek != .all, board.activeTopic?.listID != id { benchPeek = TopicGroupID(id).map(BoardModel.BenchPeek.card) }
+        if outcome == .bench, board.activeTopic?.listID != id { peekIfLeavingHiddenBench(TopicGroupID(id)) }
         perform(EnvironmentRequest(.moveCard(step == .up ? .up : .down), target: target))
     }
 
@@ -379,7 +379,6 @@ final class WorkspaceStore {
         switch card {
         case .topic(let id): return .topic(.id(id))
         case .session(let id): return .boardSession(id)
-        case .openPlace: return nil
         }
     }
 
@@ -387,13 +386,12 @@ final class WorkspaceStore {
         switch card {
         case .topic(let id): return .topic(.id(id))
         case .session(let id): return .boardSession(id)
-        case .openPlace(let id): return .openPlace(id)
         }
     }
 
-    /// A card that Pin, Make a Guest and Bench act on: a Topic, a live No Topic Session by its tmux id, which has a card when
+    /// A card that Pin, Unbench and Bench act on: a Topic, a live No Topic Session by its tmux id, which has a card when
     /// it is a Board Session, or a Board Session, live or Dormant, by its id.
-    enum GuestCard: Equatable {
+    enum ActionCard: Equatable {
         case topic(String)
         case session(String)
         case boardSession(String)
@@ -408,7 +406,7 @@ final class WorkspaceStore {
     }
 
     /// The card that `card` is on the Board; a No Topic Session that is not a Board Session has none of its own.
-    private func group(of card: GuestCard) -> TopicGroupID {
+    private func group(of card: ActionCard) -> TopicGroupID {
         switch card {
         case .topic(let id): .topic(id)
         case .session(let id): board.boardSessionsBySession[id].map(TopicGroupID.session) ?? .noTopic
@@ -416,35 +414,37 @@ final class WorkspaceStore {
         }
     }
 
-    /// Whether Make a Guest has made the card's Guest already: false for a Benched Topic or a No Topic Session with no
-    /// card, which Make a Guest takes, and true for a Board Session, which has its card, in a place or among the Guests.
-    /// Nil when Make a Guest does not apply: a Topic that is not on the Bench, a Session in an open Topic, or Topics
-    /// are off or Remote. A card leaves through Bench.
-    func guestState(of card: GuestCard) -> Bool? {
+    /// Whether the card is on the Board already: false for a Benched Topic or a No Topic Session with no card, which
+    /// Unbench takes, and true for a Board Session, which has its card above the Bench line or Pinned.
+    /// Nil when Unbench does not apply: a Topic that is not on the Bench, a Session in an open Topic, Topics are off or
+    /// Remote, or the Host does not know Unbench. A card leaves through Bench.
+    func boardPresence(of card: ActionCard) -> Bool? {
         guard link.features.contains(.topics), board.topicsEnabled else { return nil }
+        let present: Bool?
         switch card {
         case .session(let id):
             guard let window = windows.first(where: { $0.sessionID == id }) else { return nil }
             if let topic = window.topicID, records.contains(where: { $0.id == topic && $0.settledAt == nil }) { return nil }
-            return board.sessionIDsOnBoard.contains(id)
-        case .boardSession(let id): return boardSession(id) == nil ? nil : true
-        case .topic(let id): return board.split.bench.contains { $0.id == .topic(id) } ? false : nil
+            present = board.sessionIDsOnBoard.contains(id)
+        case .boardSession(let id): present = boardSession(id) == nil ? nil : true
+        case .topic(let id): present = board.cut.below.contains { $0.id == .topic(id) } ? false : nil
         }
+        return present == false && !link.features.contains(.benchLine) ? nil : present
     }
 
-    /// Bench applies to a card In Play: a Topic in an In Play place, a Guest Topic or a Board Session that is not
-    /// Pinned, which is always In Play. Not to a Benched Topic or a Pinned card.
-    func canBench(_ card: GuestCard) -> Bool {
+    /// Bench applies to a card above the Bench line: a Topic or a Board Session that is not Pinned. Not to a Benched
+    /// Topic or a Pinned card.
+    func canBench(_ card: ActionCard) -> Bool {
         guard link.features.contains(.topics), board.topicsEnabled else { return false }
         switch card {
-        case .topic(let id): return board.split.inPlay.contains { $0.id == .topic(id) }
-        case .session, .boardSession: return guestState(of: card) == true && pinState(of: card) == false
+        case .topic(let id): return board.cut.above.contains { $0.id == .topic(id) }
+        case .session, .boardSession: return boardPresence(of: card) == true && pinState(of: card) == false
         }
     }
 
     /// Whether the card is Pinned. Nil when Pin does not apply: a Settled Topic, a No Topic Session that has no card, or
     /// Topics are off.
-    func pinState(of card: GuestCard) -> Bool? {
+    func pinState(of card: ActionCard) -> Bool? {
         guard link.features.contains(.topics), board.topicsEnabled else { return nil }
         switch card {
         case .topic(let id): return records.first { $0.id == id && $0.settledAt == nil }?.isPinned
@@ -453,9 +453,9 @@ final class WorkspaceStore {
         }
     }
 
-    /// Pin and Unpin go through the Topic service, as `muxify topic pin` and `unpin` do. Unpin puts the card at the end
-    /// of the Guests.
-    func pin(_ card: GuestCard, _ pinned: Bool) {
+    /// Pin and Unpin go through the Topic service, as `muxify topic pin` and `unpin` do. Unpin puts the card last above
+    /// the Bench line.
+    func pin(_ card: ActionCard, _ pinned: Bool) {
         guard let state = pinState(of: card), state != pinned, let target = card.target else { return }
         perform(EnvironmentRequest(pinned ? .pin : .unpin, target: target))
     }
@@ -463,8 +463,8 @@ final class WorkspaceStore {
     /// Bench goes through the Topic service, as `muxify topic bench` does. A Topic goes to the top of the Bench; a
     /// Board Session has no record to wait there, so its card leaves the Board and a live one waits in No Topic. When the
     /// user is on the card, the Next Topic opens, as after Settle, but only when it shows: the card's Sessions stay, so
-    /// with no other card In Play the user stays on it rather than on another Benched card.
-    func bench(_ card: GuestCard) {
+    /// with no other card above the line the user stays on it rather than on another Benched card.
+    func bench(_ card: ActionCard) {
         guard canBench(card), !changingTopic else { return }
         guard let target = card.target else { return }
         let request = EnvironmentRequest(.benchTopic, target: target)
@@ -478,45 +478,44 @@ final class WorkspaceStore {
         return board.nextTopic(after: card)
     }
 
-    /// The card that the Pin, Unpin, Make a Guest and Bench Commands act on: the Active Topic, else the Session of the
+    /// The card that the Pin, Unpin, Unbench and Bench Commands act on: the Active Topic, else the Session of the
     /// Location.
-    var currentGuestCard: GuestCard? {
+    var currentActionCard: ActionCard? {
         if let id = activeTopicID { return .topic(id) }
         return selectedWindow.map { .session($0.sessionID) }
     }
 
-    /// Make a Guest goes through the Topic service, as `muxify topic make-guest` does (ADR 0032). A No Topic Session
-    /// becomes a Board Session among the Guests.
-    func makeGuest(_ card: GuestCard) {
-        guard guestState(of: card) == false, let target = card.target else { return }
-        perform(EnvironmentRequest(.makeGuest, target: target))
+    /// Unbench goes through the Topic service, as `muxify topic unbench` does (ADR 0032). A No Topic Session
+    /// becomes a Board Session directly above the Bench line.
+    func unbench(_ card: ActionCard) {
+        guard boardPresence(of: card) == false, let target = card.target else { return }
+        perform(EnvironmentRequest(.unbenchTopic, target: target))
     }
 
     /// Whether Move Topic Up (`previous`) or Down (`next`) can move the card of the Active Topic or Board Session, as
     /// the card's own Move Up and Move Down do. Not at that end of the cards with its Pin, for a Settled
-    /// Topic, and outside the Board view, where the cards do not show. The opened No Topic Session has Up only: Make a
-    /// Guest.
+    /// Topic, and outside the Board view, where the cards do not show. The opened No Topic Session has Up only: Unbench.
     /// While a change runs or waits for its snapshot, a press waits in the queue instead, up to `queuedMoveLimit` for
     /// the card. The queued step is decided when it runs, so a press at the end of the cards is accepted and then does
     /// nothing.
     func canMoveActiveCard(_ direction: StepDirection) -> Bool {
         guard link.features.contains(.topics), board.mode == .board, let active = board.activeTopic else { return false }
         if changingTopic || topicSnapshotPending {
-            guard let card = currentGuestCard else { return false }
+            guard let card = currentActionCard else { return false }
             return topicRequests.filter { $0.isMove(of: card) }.count < Self.queuedMoveLimit
         }
         return board.steps(of: active).canMove(direction == .previous ? .up : .down)
     }
 
     func moveActiveCard(_ direction: StepDirection) {
-        guard canMoveActiveCard(direction), let card = currentGuestCard else { return }
+        guard canMoveActiveCard(direction), let card = currentActionCard else { return }
         topicRequests.append(.move(card, direction == .previous ? .up : .down))
         drainTopicRequests()
     }
 
     /// The step of a queued press, on the model as the last change left it. The card may have moved, left, or reached
     /// the end of the cards meanwhile: then this step and the card's other queued steps are dropped.
-    private func performQueuedMove(_ card: GuestCard, _ step: TopicCards.Step) {
+    private func performQueuedMove(_ card: ActionCard, _ step: TopicCards.Step) {
         let group: TopicGroupID?
         switch card {
         case .topic(let id): group = .topic(id)
@@ -529,13 +528,13 @@ final class WorkspaceStore {
             return
         }
         stepInFlight = card
-        if let id = group.listID { moveCard(id, step) } else { makeGuest(card) }
+        if let id = group.listID { moveCard(id, step) } else { unbench(card) }
         if !changingTopic { stepInFlight = nil }
     }
 
     /// Pin or Unpin of the card of the Location, as the `pin_topic` key does.
     func togglePinOfCurrentCard() {
-        guard let card = currentGuestCard, let pinned = pinState(of: card) else { return }
+        guard let card = currentActionCard, let pinned = pinState(of: card) else { return }
         pin(card, !pinned)
     }
 
@@ -679,25 +678,6 @@ final class WorkspaceStore {
         return nil
     }
 
-    /// A Board Session that an older Muxify kept among the Topics becomes a Guest in the Guests (ADR 0061). The order of
-    /// the list says when there is one to gather, so a list that is already in its three sections is not written again.
-    private func gatherGuests() {
-        guard link.features.contains(.topics), board.topicsEnabled, !changingTopic else { return }
-        let cards = TopicCards.order(records: records, boardSessions: boardSessions, openPlaces: openPlaces)
-        guard !TopicOrder.isInSections(cards, inPlay: topicConfig.inPlay) else { return }
-        let service = environmentService()
-        guard service != nil || link.runsRequests else { return }
-        changingTopic = true
-        let link = self.link
-        Task { [weak self] in
-            let failure = await link.gatherGuests(local: service)
-            guard let self else { return }
-            self.changingTopic = false
-            self.link.reloadTopics()
-            if let failure { NSLog("muxify: topics: gather Guests: \(failure.message)") }
-        }
-    }
-
     func presentSettleTopic(_ id: String? = nil, keepingHistory: Bool = false) {
         link.reloadTopics()
         let selected = id ?? activeTopicID
@@ -808,7 +788,7 @@ final class WorkspaceStore {
     private func reopenDormantTopicsAtLaunch() {
         guard link.features.contains(.topics) else { return }
         let cards = Self.reopenAtLaunch.cards(in: environmentName, enabled: topicConfig.reopenAtLaunch,
-                                              contents: TopicContents(records: records, openPlaces: openPlaces, boardSessions: boardSessions), windows: windows)
+                                              contents: TopicContents(records: records, benchLine: benchLine, boardSessions: boardSessions), windows: windows)
         launchReopens.formUnion(cards)
         for card in cards {
             guard let target = Self.target(of: card) else { continue }
@@ -968,8 +948,7 @@ final class WorkspaceStore {
                             }
                         } catch { showTopicFailure(error) }
                     }
-                // No request shows an Open Place: only the Mac goes to its page.
-                case .emptyTopic?, .openPlace?, nil:
+                case .emptyTopic?, nil:
                     break
                 }
             }
@@ -1043,9 +1022,10 @@ final class WorkspaceStore {
         (try? visitStore.times(environment: environment?.name)) ?? [:]
     }
 
-    /// The Topic records, the Open Places and the Board Sessions, as the link's last `topics` event left them.
+    /// The Topic records, the Bench line's order and the Board Sessions, as the link's last `topics` event left them.
     private(set) var records: [TopicRecord] = []
-    private(set) var openPlaces: [OpenPlace] = []
+    /// The Bench line's order; after every card until the link sends one, so every card shows.
+    private(set) var benchLine = TopicContents.lineAfterEveryCard
     private(set) var boardSessions: [BoardSession] = []
     var topicSelection = TopicSelection()
     private(set) var topicBranches = TopicBranches()
@@ -1067,7 +1047,7 @@ final class WorkspaceStore {
         var config = self.config
         // Topic records and SessionPaths are on this Mac; a Remote App Window shows Sessions only.
         if !link.features.contains(.topics) { config.sidebar.board = false }
-        return BoardModel(records: records, openPlaces: openPlaces, boardSessions: boardSessions, windows: windows, config: config,
+        return BoardModel(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, config: config,
                            selection: topicSelection, location: location, mode: sidebarMode, groups: topicGroups, benchShown: benchShown,
                            benchPeek: benchPeek, agents: agents,
                            panes: panesVisible ? panes : nil)
@@ -1099,6 +1079,13 @@ final class WorkspaceStore {
         return items.isEmpty ? nil : CardTags(placement: config.sidebar.tagPlacement, items: items, identifier: row.id.accessibilityID)
     }
 
+    /// Whether Show Bench or Hide Bench has something to do: the Bench has a card to show, or it shows and can hide. The
+    /// Bench line shows also above an empty Bench, so the user can drag it, and then there is nothing to show.
+    var canToggleBench: Bool {
+        guard let shown = board.isBenchShown else { return false }
+        return shown || !board.cut.below.isEmpty
+    }
+
     /// Shows or hides the Bench, while the Board has one.
     func toggleBench() {
         guard board.isBenchShown != nil else { return }
@@ -1106,30 +1093,30 @@ final class WorkspaceStore {
         benchShown.toggle()
     }
 
-    /// Choose In Play needs a card that is not Pinned. In Sessions mode too: In Play is a place in
-    /// the Board, which both modes share.
-    var canChooseInPlay: Bool {
-        link.features.contains(.topics) && !changingTopic && board.topicsEnabled && board.rows.contains { !$0.isPinned }
+    /// Choose Unbenched needs a card that is not Pinned. In Sessions mode too: the Bench line is in the Board, which
+    /// both modes share.
+    var canChooseUnbenched: Bool {
+        link.features.contains(.topics) && link.features.contains(.benchLine) && !changingTopic && board.topicsEnabled && board.rows.contains { !$0.isPinned }
     }
 
-    /// The check step of Choose In Play, with the cards In Play checked: the places and the Guests.
-    func presentChooseInPlay(keepingHistory: Bool = false) {
-        guard canChooseInPlay else { return }
-        let draft = CheckDraft(action: .chooseInPlay(places: topicConfig.inPlay), checked: Set(board.split.inPlay.map(\.id)))
+    /// The check step of Choose Unbenched, with the cards above the Bench line checked.
+    func presentChooseUnbenched(keepingHistory: Bool = false) {
+        guard canChooseUnbenched else { return }
+        let draft = CheckDraft(action: .chooseUnbenched, checked: Set(board.cut.above.map(\.id)))
         palette.begin(.check(draft), keepingHistory: keepingHistory)
     }
 
-    /// Choose In Play goes through the Topic service, as `muxify topic choose-in-play` does.
-    func chooseInPlay(_ cards: [TopicGroupID]) {
-        perform(EnvironmentRequest(.chooseInPlay(cards.compactMap { $0.listID.flatMap(Self.ref(of:)) })))
+    /// Choose Unbenched goes through the Topic service, as `muxify topic choose-unbenched` does.
+    func chooseUnbenched(_ cards: [TopicGroupID]) {
+        perform(EnvironmentRequest(.chooseUnbenched(cards.compactMap { $0.listID.flatMap(Self.ref(of:)) })))
     }
 
-    /// The card of the Location while it is In Play and the Bench has a card for Replace from Bench to put in its place.
-    /// In Sessions mode too: In Play is a place on the Board, which both modes share.
+    /// The card of the Location while it is above the Bench line and the Bench has a card for Replace from Bench to put in its place.
+    /// In Sessions mode too: the Bench line is in the Board, which both modes share.
     private var replaceableCard: TopicGroupID? {
         guard link.features.contains(.topics), !changingTopic, board.topicsEnabled, let active = board.activeTopic else { return nil }
-        let cards = board.split
-        return !cards.bench.isEmpty && cards.inPlay.contains { $0.id == active } ? active : nil
+        let cards = board.cut
+        return !cards.below.isEmpty && cards.above.contains { $0.id == active } ? active : nil
     }
 
     var canReplaceFromBench: Bool { replaceableCard != nil }
@@ -1140,7 +1127,7 @@ final class WorkspaceStore {
     }
 
     /// Replace from Bench goes through the Topic service, as `muxify topic replace-from-bench` does. Then the Location
-    /// goes to the card that came In Play; the command line leaves the Location, as its other order verbs do.
+    /// goes to the card that came above the line; the command line leaves the Location, as its other order verbs do.
     func replaceFromBench(_ card: TopicGroupID, with benched: TopicGroupID) {
         guard let target = card.listID.flatMap(Self.target(of:)), let ref = benched.listID.flatMap(Self.ref(of:)) else { return }
         perform(EnvironmentRequest(.replaceFromBench(with: ref), target: target), presenting: .goTo(benched))
@@ -1166,30 +1153,18 @@ final class WorkspaceStore {
     private var router = Router()
     var location: Location? { router.location }
     var selectedWindowID: String? { location?.windowID?.rawValue }
-    /// A page shows in the Terminal's place: an Empty Topic page or an Open Place page.
+    /// A page shows in the Terminal's place: an Empty Topic page.
     var showsPage: Bool {
         guard let location else { return false }
         return location.windowID == nil
     }
 
-    var showsOpenPlacePage: Bool {
-        if case .openPlace = location { return true }
-        return false
-    }
-
-    let openPlacePage = OpenPlacePage()
-
-    /// What the window title names: the Location's Session, or the Open Place of its page.
+    /// What the window title names: the Location's Session.
     var locationTitle: String? {
-        if case .openPlace(let id) = location { return board.place(ofOpenPlace: id).map { "Open Place \($0)" } }
-        return selectedWindow?.sessionName
+        selectedWindow?.sessionName
     }
 
     private func locationChanged(from old: Location?) {
-        if case .openPlace = location {
-            openPlacePage.arrive()
-            focusOpenPlaceField()
-        }
         rememberSelection()
         recordVisit()
         updateTopicSelection()
@@ -1665,7 +1640,7 @@ final class WorkspaceStore {
         linkSubscription = nil
         link = next
         records = []
-        openPlaces = []
+        benchLine = TopicContents.lineAfterEveryCard
         boardSessions = []
         subscribeToLink()
         startPolling()
@@ -1779,11 +1754,11 @@ final class WorkspaceStore {
     private func receive(_ event: EnvironmentEvent) {
         switch event {
         case .topics(let contents):
-            guard records != contents.records || openPlaces != contents.openPlaces || boardSessions != contents.boardSessions else { return }
+            guard records != contents.records || benchLine != contents.benchLine || boardSessions != contents.boardSessions else { return }
             if records != contents.records { records = contents.records }
-            if openPlaces != contents.openPlaces { openPlaces = contents.openPlaces }
+            if benchLine != contents.benchLine { benchLine = contents.benchLine }
             if boardSessions != contents.boardSessions { boardSessions = contents.boardSessions }
-            // A page whose Topic or Open Place is gone leaves now, not at the next change in tmux.
+            // A page whose Topic is gone leaves now, not at the next change in tmux.
             route(.topicsChanged)
         case .snapshot(let snapshot):
             lastStartedRead += 1
@@ -1974,9 +1949,7 @@ final class WorkspaceStore {
         consumeOpenRequests()
         publishBrowserSocket(snapshot)
         updateOpenConsumer()
-        if !updateUnread(snapshot.panes) {
-            gatherGuests()
-        }
+        _ = updateUnread(snapshot.panes)
 
         // A link that publishes its changes keeps its Listener itself; the store starts the others' while a Session
         // runs. The Listener makes no Session, so it ends with the server.
@@ -2309,7 +2282,7 @@ final class WorkspaceStore {
         let tty = clientTTY ?? (link.isOnThisMac ? surface?.ttyName : nil)
         let client = snapshot?.clients.first { $0.tty == tty && !$0.isControl }
         return Router.Facts(windows: windows, ownClientWindow: client.flatMap { WindowID(rawValue: $0.windowID) },
-                            records: records, entryWindows: entries, openPlaces: board.openPlaceIDs, boardSessions: Set(boardSessions.map(\.id)),
+                            records: records, entryWindows: entries, boardSessions: Set(boardSessions.map(\.id)),
                             hasTerminal: surface != nil && surface?.processExited == false,
                             allowAttach: allowAttach, rememberedWindow: snapshot?.lastWindowID.flatMap(WindowID.init(rawValue:)),
                             initialWindow: Self.initialWindow(in: windows).flatMap { WindowID(rawValue: $0.id) }, now: Date())
@@ -2435,8 +2408,7 @@ final class WorkspaceStore {
     /// The holder that has Focus now, nil while a palette's field or another view has it.
     private var focusHolder: FocusHolder? {
         guard !palette.isOpen else { return nil }
-        // The Open Place page stands in the Terminal's place, so Focus comes back to its field as to the Terminal.
-        if terminalSideHasFocus || openPlacePage.fieldHasFocus { return .terminal }
+        if terminalSideHasFocus { return .terminal }
         if currentGitView?.hasKeyFocus == true { return .gitView }
         return browserHasFocus ? .browser : nil
     }
@@ -2447,7 +2419,7 @@ final class WorkspaceStore {
         guard let window = terminalHost.window else { return }
         let gap = FocusGap(firstResponderIsView: window.firstResponder is NSView, paletteIsOpen: palette.isOpen,
                            sheetIsOpen: window.attachedSheet != nil || NSApp.modalWindow != nil,
-                           showsEmptyPage: showsPage && !showsOpenPlacePage, gitViewIsOpen: currentGitView?.isOpen == true,
+                           showsEmptyPage: showsPage, gitViewIsOpen: currentGitView?.isOpen == true,
                            layout: panelLayout, lastFocus: lastFocus)
         switch gap.focusToRestore {
         case .terminal?: moveFocus(into: .terminal)
@@ -2475,7 +2447,7 @@ final class WorkspaceStore {
 
     /// The current Window's Browser has Focus (its page or omnibox).
     var browserHasFocus: Bool {
-        !terminalSideHasFocus && !openPlacePage.fieldHasFocus && currentGitView?.hasKeyFocus != true && panelLayout.shows(.browser)
+        !terminalSideHasFocus && currentGitView?.hasKeyFocus != true && panelLayout.shows(.browser)
     }
 
     private var focusedSide: PanelLayout.Side { browserHasFocus ? .browser : .terminal }
@@ -2510,12 +2482,10 @@ final class WorkspaceStore {
         }
     }
 
-    /// Makes the Terminal the first responder. A hidden Terminal never takes Focus. The Open Place page's search field
-    /// takes it in the Terminal's place.
+    /// Makes the Terminal the first responder. A hidden Terminal never takes Focus.
     func focusTerminal() {
         DispatchQueue.main.async { [weak self] in
             guard let self, panelLayout.shows(.terminal), !palette.isOpen else { return }
-            if showsOpenPlacePage { return focusOpenPlaceField() }
             guard let surface, !showsPage else { return }
             expectFocus(in: .terminal)
             surface.window?.makeFirstResponder(surface)
@@ -3219,7 +3189,9 @@ final class WorkspaceStore {
         case .toggleSidebar: toggleSidebar()
         case .toggleSidebarMode: toggleSidebarMode()
         case .toggleBench: toggleBench()
-        case .chooseInPlay: presentChooseInPlay()
+        case .chooseUnbenched: presentChooseUnbenched()
+        case .raiseBenchLine: moveBenchLine(.up)
+        case .lowerBenchLine: moveBenchLine(.down)
         case .replaceFromBench: presentReplaceFromBench()
         case .toggleTerminal: toggle(.terminal)
         case .toggleBrowser: toggle(.browser)
@@ -3397,32 +3369,6 @@ final class WorkspaceStore {
     }
     #endif
 
-    /// The Open Place page's keys while its search field has Focus: the palette's select keys move the selection, its
-    /// accept key fills the place with the selected Topic, and ⎋ clears the query. A key that composes text in an input
-    /// method stays with the field.
-    private func handleOpenPlacePageKey(_ trigger: KeyTrigger, in event: NSEvent) -> Bool {
-        guard showsOpenPlacePage, openPlacePage.fieldHasFocus,
-              (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
-        if trigger == KeyTrigger(modifiers: [], key: .special(.escape)) {
-            // With no query ⎋ does nothing: the page is a Location, and only a move leaves it.
-            openPlacePage.query = ""
-            return true
-        }
-        let choices = openPlaceChoices
-        let action = config.paletteKeybinds.action(for: trigger)
-        switch action {
-        case .selectNext?, .selectPrev?:
-            let delta = action == .selectNext ? 1 : -1
-            openPlacePage.selectedID = choices.moving(from: choices.selected(openPlacePage.selectedID)?.id, by: delta)?.id
-            return true
-        case .jumpTo?:
-            if let choice = choices.selected(openPlacePage.selectedID) { fillOpenPlaceFromPage(with: choice.card) }
-            return true
-        default:
-            return false
-        }
-    }
-
     func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
         guard !isShuttingDown, let window = terminalHost.window, event.window === window else { return event }
         if event.type == .flagsChanged {
@@ -3438,7 +3384,6 @@ final class WorkspaceStore {
         if let trigger = KeyTrigger(event) {
             if palette.handle(trigger, in: event) { return nil }
             if currentGitView?.handle(trigger, in: event) == true { return nil }
-            if handleOpenPlacePageKey(trigger, in: event) { return nil }
             let config = self.config
             // A key that composes text in an input method stays with the field.
             if let action = config.findKeybinds.action(for: trigger),

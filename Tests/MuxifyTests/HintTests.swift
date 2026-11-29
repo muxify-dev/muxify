@@ -239,7 +239,7 @@ final class HintTests: XCTestCase {
                        [.session("$2"), .session("$1")])
     }
 
-    func testABoardSessionsCardAmongTheGuestsIsNumberedAfterTheInPlayPlaces() {
+    func testABoardSessionsCardIsNumberedAmongTheCardsInListOrder() {
         var pinned = TopicRecord(id: "pinned")
         pinned.isPinned = true
         pinned.order = 5
@@ -251,17 +251,17 @@ final class HintTests: XCTestCase {
         let sessions = windows.map { SessionGroup(id: $0.sessionID, name: $0.sessionName, windows: [$0]) }
         var selection = TopicSelection()
         selection.windowID = "@1"
-        let topics = BoardModel(records: [last, first, pinned], boardSessions: [BoardSession(id: "$1", order: 1, isGuest: true)], windows: windows, config: Config(),
+        let topics = BoardModel(records: [last, first, pinned], boardSessions: [BoardSession(id: "$1", order: 1)], windows: windows, config: Config(),
                                  selection: selection,
                         location: selection.windowLocation)
         XCTAssertEqual(QuickSwitchTargets(model: topics, sessions: sessions, windows: windows, tabIDs: []).cards,
-                       [.topic("pinned"), .topic("first"), .topic("last"), .boardSession("$1")],
-                       "a Board Session that an older Muxify kept among the Topics is a Guest too")
+                       [.topic("pinned"), .topic("first"), .boardSession("$1"), .topic("last")],
+                       "a Board Session is a card at its place in the list")
         XCTAssertEqual(topics.activeTopic, .session("$1"))
         XCTAssertEqual(topics.rows.first { $0.id == .session("$1") }?.isExpanded, true, "going into a Board Session opens its card")
         XCTAssertEqual(topics.rows.first { $0.id == .session("$1") }?.sessions.map(\.id.session), ["$1"])
         XCTAssertNil(topics.openedNoTopicSession, "a Board Session has its own card, not the No Topic card")
-        XCTAssertEqual(topics.nextTopic(after: .topic("last")), .session("$1"), "a Board Session can be the Next Topic")
+        XCTAssertEqual(topics.nextTopic(after: .topic("first")), .session("$1"), "a Board Session can be the Next Topic")
     }
 
     func testStepWrapsAndStartsAtAnEndWithoutACurrentTarget() {
@@ -298,7 +298,7 @@ final class HintTests: XCTestCase {
         func targets(selecting windowID: String?, mode: SidebarMode = .board) -> QuickSwitchTargets {
             var selection = TopicSelection()
             selection.windowID = windowID
-            let model = BoardModel(records: [dormant, work, pinned], boardSessions: [BoardSession(id: "$4", order: 3, isGuest: true)], windows: windows, config: Config(),
+            let model = BoardModel(records: [dormant, work, pinned], boardSessions: [BoardSession(id: "$4", order: 3)], windows: windows, config: Config(),
                                     selection: selection,
                                                     location: selection.windowLocation, mode: mode)
             return QuickSwitchTargets(model: model, sessions: sessions, windows: [], tabIDs: [])
@@ -306,7 +306,7 @@ final class HintTests: XCTestCase {
         let rows: [QuickSwitchTarget] = [.topic("pinned"), .topic("work"), .topic("dormant"), .boardSession("$4")]
 
         let inWork = targets(selecting: "@1")
-        XCTAssertEqual(inWork.topics, rows, "Pinned first, the Board Session after the In Play places, no No Topic")
+        XCTAssertEqual(inWork.topics, rows, "Pinned first, then the cards in list order, no No Topic")
         XCTAssertEqual(Set(inWork.sessions), [.session("$1"), .session("$3")], "only the Active Topic's Sessions")
         XCTAssertEqual(inWork.step(.topic, .next, from: .topic("dormant")), .boardSession("$4"))
         XCTAssertEqual(inWork.step(.topic, .next, from: .boardSession("$4")), .topic("pinned"))

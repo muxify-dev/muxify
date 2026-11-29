@@ -117,9 +117,10 @@ public struct Config: Equatable {
         public var sessionOrder = SessionOrder.oldestFirst
         /// Nil: Tags are off, and `#` in New Topic is plain title text.
         public var tags: ConfigTags?
-        public static let defaultInPlay = 3
-        /// The number of In Play places. The other regular cards that are not Pinned wait on the Bench.
-        public var inPlay = defaultInPlay
+        /// What `topics.in_play` was, for the one-time import of the Bench line (`TopicTable.importBenchLine`) and for
+        /// nothing else: the number of In Play places, when the Config sets one. The Config also gets a problem.
+        public static let importedInPlayDefault = 3
+        public internal(set) var importedInPlay: Int?
         /// The days that Forget Settled Older Than… offers first. It forgets nothing by itself.
         public var forgetSettledOlderThan = 14
         /// When Muxify launches, it Reopens every Dormant open Topic, once per launch per Environment. False: Dormant
@@ -180,9 +181,9 @@ public struct Config: Equatable {
         public enum TagPlacement: String {
             /// No Tags on the cards.
             case none
-            /// One Tag Mark per Tag in the right corner of the title's first line, after the Pin or the Guest mark.
+            /// One Tag Mark per Tag in the right corner of the title's first line, after the Pin mark.
             case corner
-            /// The first Tag as a chip, and "+N", in the right corner of the title's first line, after the Pin or the Guest mark.
+            /// The first Tag as a chip, and "+N", in the right corner of the title's first line, after the Pin mark.
             case title
             /// Chips on their own line under the title.
             case line
@@ -574,12 +575,6 @@ public struct Config: Equatable {
         #   # oldest_first or newest_first. Once you move a Session, the Topic
         #   # keeps your order, and a new Session goes to this order's end.
         #   session_order: oldest_first
-        #   # The number of In Play places. The Sidebar shows the Pinned cards,
-        #   # the cards in these places and the Guests. The other Topics wait on
-        #   # the Bench, behind one line that shows them. A new Topic is a Guest
-        #   # at the end of the Guests, and so is a card that you Unpin. A
-        #   # returning Settled Topic goes to the top of the Bench.
-        #   in_play: 3
         #   # The number of days that Forget Settled Older Than… offers first.
         #   # It forgets the Settled Topics that were Settled more days ago.
         #   # Muxify never forgets a Topic by itself.
@@ -891,7 +886,7 @@ private struct ConfigReader {
         for (name, key, value) in entries(of: node, "topics") {
             switch name {
             case "insert_position":
-                problem(at: key, "topics.insert_position is gone: a new Topic is a Guest, and a returning Topic goes to the top of the Bench")
+                problem(at: key, "topics.insert_position is gone: a new Topic goes directly above the Bench line, and a returning Topic goes first below it")
             case "session_order":
                 guard value.tag == Yams.Tag(.str), let order = value.string.flatMap(SessionOrder.init(rawValue:)) else {
                     problem(at: value, "topics.session_order: expected oldest_first or newest_first")
@@ -900,7 +895,8 @@ private struct ConfigReader {
                 config.topics.sessionOrder = order
             case "tags": readTags(value)
             case "in_play":
-                if let places = count(value, "topics.in_play", atLeast: 1) { config.topics.inPlay = places }
+                if value.tag == Yams.Tag(.int), let places = value.int, places >= 1 { config.topics.importedInPlay = places }
+                problem(at: key, "topics.in_play is gone: the Bench line splits the cards, and you move it in the Sidebar")
             case "forget_settled_older_than":
                 if let days = count(value, "topics.forget_settled_older_than", atLeast: 1) { config.topics.forgetSettledOlderThan = days }
             case "reopen_at_launch":
@@ -1484,6 +1480,7 @@ private struct ConfigReader {
         "move_keyboard_to_terminal": .focusTerminal,
         "new_topic_from_pane": .movePane,
         "move_session_to_topic": .moveSession,
+        "choose_in_play": .chooseUnbenched,
     ]
 
     /// The same for `keybindings.command_palette`. Its old move_* names are
@@ -1505,7 +1502,8 @@ private struct ConfigReader {
         "move_session": .chooseSession,
         "include_tab": .toggleIncludeTab,
         "new_worktree": .toggleNewWorktree,
-        "lock_session": .makeGuest,
+        "make_guest": .unbench,
+        "lock_session": .unbench,
         "unlock_session": .bench,
     ]
 
@@ -1524,7 +1522,7 @@ private struct ConfigReader {
                 continue
             }
             if name == "toggle_lock" {
-                problem(at: key, "toggle_lock is gone: use make_guest and bench in keybindings.command_palette, or move_topic_up on the opened No Topic Session")
+                problem(at: key, "toggle_lock is gone: use unbench and bench in keybindings.command_palette, or move_topic_up on the opened No Topic Session")
                 continue
             }
             if let renamed = Self.removedActions[name] {

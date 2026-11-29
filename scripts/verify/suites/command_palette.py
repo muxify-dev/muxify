@@ -15,7 +15,7 @@ import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, frame, wait
-from scripts.verify.topic_records import TopicRecords
+from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 from scripts.verify.topics_sidebar import remembered_session
 
 # The app reads tmux once per second; a visit is recorded when it sees the client move.
@@ -54,6 +54,7 @@ class CommandPalette(unittest.TestCase):
         cls.base = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'base', '-c', str(cls.beta), SHELL)
         cls.base_window = s.tmux('display-message', '-p', '-t', cls.base + ':', '#{window_id}')
         s.launch(LAUNCH_ARGS)
+        cls.store.set_bench_line(ALL_ABOVE)
 
     def setUp(self):
         self.close_palette()

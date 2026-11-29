@@ -124,7 +124,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
 
         link.startServer()
         await eventually("the server's hello and first state did not give the link its features") { link.features.contains(.topics) }
-        XCTAssertEqual(link.features, [.topics, .git, .worktrees], "the Host's server keeps its Muxify Worktrees")
+        XCTAssertEqual(link.features, [.topics, .git, .worktrees, .benchLine], "the Host's server keeps its Muxify Worktrees, and declares bench-line")
         XCTAssertTrue(link.publishesChanges, "the server's events replace the poll")
         XCTAssertEqual(Array(heard.prefix(2)), ["features", "topics"])
     }

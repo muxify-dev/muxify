@@ -71,7 +71,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         await eventually("no first item") { !recorder.items.isEmpty }
         let first = try XCTUnwrap(recorder.items.first)
         XCTAssertEqual(Set(first.map(\.key)), ["session \(try sessionID("work"))", "session \(try sessionID("other"))",
-                                               "topic first", "open_places", "board_sessions", "server"])
+                                               "topic first", "bench_line", "board_sessions", "server"])
         guard case .server(let state)? = first.first(where: { $0.key == "server" }) else { return XCTFail("no server event") }
         XCTAssertTrue(state.isRunning)
         XCTAssertEqual(state.socketPath, socket)
@@ -119,6 +119,32 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         guard case .topic(_, let record)? = recorder.items.last?.last else { return XCTFail("no topic event") }
         XCTAssertEqual(record?.title, "Third")
         try await expectOnly("topic first", from: recorder, "a write by the publisher's own process")
+    }
+
+    func testAMoveOfTheBenchLineByAnotherProcessSendsItsKeyAndTheEventStateKeepsTheOrder() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
+        try await eventually("the Pane does not run its program") {
+            try self.server.run(["list-panes", "-a", "-F", "#{pane_current_command}"]).split(separator: "\n") == ["sleep"]
+        }
+        let external = TopicStore(paths: paths)
+        try external.write {
+            try $0.create(TopicRecord(id: "a", title: "A"))
+            try $0.create(TopicRecord(id: "b", title: "B"))
+        }
+        let recorder = start()
+        try await settle(recorder, controlClients: 1)
+        let before = try XCTUnwrap(external.read().benchLine)
+
+        // As `muxify board bench-line up` moves it: another process.
+        try external.write { $0.raiseBenchLine() }
+        await eventually("no event of a move of the Bench line") { recorder.keys.contains("bench_line") }
+        guard case .benchLine(let order)? = recorder.items.joined().last(where: { $0.key == "bench_line" }) else { return XCTFail("no bench_line event") }
+        XCTAssertEqual(order, try external.read().benchLine)
+        XCTAssertNotEqual(order, before)
+
+        var state = EnvironmentState()
+        state.apply(recorder.items.flatMap { $0 })
+        XCTAssertEqual(state.topicContents.benchLine, order, "a subscriber's contents hold the stored line")
     }
 
     func testTheListenerSitsInTheSessionTmuxPicksThenFollowsTheMarkedClientWhereverItSwitches() async throws {
@@ -732,7 +758,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         try server.run(["new-window", "-d", "-t", "=scratch:"])
         let service = EnvironmentService(paths: paths, server: server)
         for name in ["notes", "scratch"] {
-            guard case .changed = service.handle(EnvironmentRequest(.makeGuest, target: .sessionName(name))) else { return XCTFail(name) }
+            guard case .changed = service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name))) else { return XCTFail(name) }
         }
         let store = TopicStore(paths: paths)
         let recorder = start()
@@ -768,7 +794,9 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         _ = start()
         try await eventually("the Board Session was not imported") { try store.read().boardSessions.count == 1 }
         let boardSession = try XCTUnwrap(store.read().boardSessions.first)
-        XCTAssertEqual(boardSession.order, 7, "the Board Session keeps its order")
+        let contents = try store.read()
+        XCTAssertEqual(TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
+            .above.map(\.id), [.session(boardSession.id)], "its old order of 7 has no place here: it is last above the Bench line")
         XCTAssertEqual(boardSession.name, "notes")
         try await eventually("the option stayed") {
             try self.server.run(["show-options", "-qv", "-t", "=notes:", BoardSession.legacyOption]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

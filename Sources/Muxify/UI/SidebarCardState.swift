@@ -42,15 +42,13 @@ struct SessionCardState: Equatable {
     let session: SessionGroup
     let isOpen: Bool
     let mark: CardMark?
-    /// A Board Session among the Guests, which shows the Guest mark here too.
-    let isGuest: Bool
     let formatted: SidebarFormats.Text
     let items: [BoardModel.SessionChildren.Item]
     let rows: [String: SidebarRowState]
     /// The selected Window when it is one of the card's, so a selection that moves between other cards leaves this
     /// card as it was.
     let selectedWindowID: String?
-    let guestState: Bool?
+    let boardPresence: Bool?
     let changingTopic: Bool
     let showsAllRows: Bool
 
@@ -87,10 +85,9 @@ extension WorkspaceStore {
         return SessionCardState(
             session: session, isOpen: openSessionCards.contains(session.name),
             mark: model.sessionMarks[session.id].map(CardMark.agent),
-            isGuest: model.boardSessionsBySession[session.id].map { id in model.split.guests.contains { $0.id == .session(id) } } ?? false,
             formatted: sidebarText(.session, context: sidebarFormatContexts.sessions[session.id]),
             items: items, rows: sidebarRowStates(items), selectedWindowID: selected,
-            guestState: guestState(of: .session(session.id)),
+            boardPresence: boardPresence(of: .session(session.id)),
             changingTopic: changingTopic, showsAllRows: showsAllRows)
     }
 }
@@ -106,8 +103,8 @@ struct TopicCardState: Equatable {
     /// The selected Window when it is one of the card's.
     let selectedWindowID: String?
     let rows: [String: SidebarRowState]
-    /// `guestState(of:)` and `canBench(_:)` of a Topic, for its menu.
-    let guestState: Bool?
+    /// `boardPresence(of:)` and `canBench(_:)` of a Topic, for its menu.
+    let boardPresence: Bool?
     let canBench: Bool
     let changingTopic: Bool
 }
@@ -121,15 +118,15 @@ extension WorkspaceStore {
             return []
         }
         let selected = selectedWindowID.flatMap { id in items.contains { $0.window.id == id } ? id : nil }
-        var guest: Bool?
+        var boardPresence: Bool?
         var canBench = false
         if case .topic(let id) = topic.id {
-            guest = guestState(of: .topic(id))
+            boardPresence = self.boardPresence(of: .topic(id))
             canBench = self.canBench(.topic(id))
         }
         return TopicCardState(topic: topic, titles: titles, formatted: cardText(topic), tags: showsTags ? cardTags(topic) : nil,
                               holdsSelection: holdsSelection, showsAllRows: showsAllRows, selectedWindowID: selected,
-                              rows: sidebarRowStates(items), guestState: guest, canBench: canBench,
+                              rows: sidebarRowStates(items), boardPresence: boardPresence, canBench: canBench,
                               changingTopic: changingTopic)
     }
 

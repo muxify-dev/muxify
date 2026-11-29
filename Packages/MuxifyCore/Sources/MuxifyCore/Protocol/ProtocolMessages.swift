@@ -23,7 +23,7 @@ public enum HostProtocol {
     /// uses: the Mac `macCapabilities`, the phone all of them.
     public static let capabilities: [String] = HostCapability.allCases.map(\.rawValue)
     /// What the Mac uses of a Host Server's capabilities.
-    public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue]
+    public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -47,15 +47,24 @@ public enum HostCapability: String, CaseIterable, Sendable {
     case browserTabs = "browser-tabs"
     /// `status_line`: the Host Server's Listener hides tmux's status line in the Terminal's Sessions (ADR 0099).
     case statusLine = "status-line"
-    /// The Board Sessions, which take an In Play place or are Guests, and which a tmux restart keeps: the
+    /// The Board Sessions, which a tmux restart keeps and which sit above the Bench line or are Pinned: the
     /// `board_sessions` event of the `environment` subscription, `dormant_session` cards in `snapshot` items and
     /// `environment_show` answers, and the `board_session` target and card of an `environment` request, which `reopen`,
-    /// `start_fresh`, `bench_topic`, `fill_open_place` and the card moves take. A client
+    /// `start_fresh`, `bench_topic` and the card moves take. A client
     /// that did not declare it gets no `board_sessions` event, and no card for a Dormant Board Session; it still gets a
-    /// live one as a `session` card, and an Open Place card for a Dormant one in an In Play place.
+    /// live one as a `session` card, and, by the old-client mapping that protocol 3 removes (ADR 0106), an Open Place
+    /// card for a Dormant one in an In Play place.
     case board
     /// `go_to`: the Mac app's whole Go to… list, and `visit_session`: a visit to a Session (ADR 0105).
     case goTo = "go-to"
+    /// The movable Bench line (ADR 0106): the `bench_line` event of the `environment` subscription, `unpinned: {kind:
+    /// "bench_line", above, below}` in `snapshot` items and `environment_show` answers, the failure kinds
+    /// `card_not_above_line` and `card_not_below_line`, and the requests `unbench_topic`, `move_bench_line` and
+    /// `choose_unbenched`. A client that did not declare it gets no `bench_line` event: its
+    /// `unpinned` is `in_play` with the cards above the line as `places`, no `guests`, and the cards below as `bench`
+    /// (`LegacySnapshot`). The Host runs its `make_guest` as Unbench and its `choose_in_play` as Choose
+    /// Unbenched…, and refuses its `fill_open_place`. A client with `board` gets no `open_place` card. It implies `board`.
+    case benchLine = "bench-line"
 }
 
 /// The `kind` of a frame.
@@ -379,8 +388,8 @@ public enum MacRequest: Codable, Equatable, Sendable {
 
 /// What a `subscribe` request subscribes to. Later releases add cases.
 public enum HostSubscription: Codable, Equatable, Sendable {
-    /// The Host's Sessions, Topic records, Open Places and server, as `EnvironmentItem`s keyed `session <id>`,
-    /// `topic <id>`, `open_places` and `server`.
+    /// The Host's Sessions, Topic records, Bench line, Board Sessions and server, as `EnvironmentItem`s keyed `session <id>`,
+    /// `topic <id>`, `bench_line`, `board_sessions` and `server`.
     case environment
     /// The Host's Config, as `HostConfig` items keyed `config`: the whole Config each time, first at once, then
     /// after each change in its folders that changes it. One without `text` says the Host has no Config.

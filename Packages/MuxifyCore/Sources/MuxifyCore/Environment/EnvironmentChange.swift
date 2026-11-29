@@ -7,19 +7,24 @@ public enum EnvironmentChange: Equatable {
     case session(String, EnvironmentSession?)
     /// One Topic record, or nil when it is gone.
     case topic(String, TopicRecord?)
-    /// The Open Places of the Board.
-    case openPlaces([OpenPlace])
+    /// The Open Places that an older Host sent. This Host sends none, and a state ignores them (ADR 0086: no key leaves a
+    /// protocol; ADR 0106 removes it in protocol 3).
+    case openPlaces
+    /// The stored order of the Bench line (ADR 0106), or nil while none is stored. Only to a client that declared
+    /// `bench-line`: an older one does not know the key (`EnvironmentState.boardClientChanges`).
+    case benchLine(Double?)
     /// The Board Sessions, live or Dormant.
     case boardSessions([BoardSession])
     /// The server as a whole: its Clients, the last Window, whether it runs, its socket and home.
     case server(EnvironmentServer)
 
-    /// What the event replaces: `session <id>`, `topic <id>`, `open_places`, `board_sessions` or `server`.
+    /// What the event replaces: `session <id>`, `topic <id>`, `open_places`, `bench_line`, `board_sessions` or `server`.
     public var key: String {
         switch self {
         case .session(let id, _): "session \(id)"
         case .topic(let id, _): "topic \(id)"
         case .openPlaces: "open_places"
+        case .benchLine: "bench_line"
         case .boardSessions: "board_sessions"
         case .server: "server"
         }
@@ -80,15 +85,16 @@ public struct EnvironmentServer: Equatable {
 public struct EnvironmentState: Equatable {
     public private(set) var sessions: [String: EnvironmentSession] = [:]
     public private(set) var topics: [String: TopicRecord] = [:]
-    public private(set) var openPlaces: [OpenPlace] = []
+    public private(set) var benchLine: Double?
     public private(set) var boardSessions: [BoardSession] = []
     public private(set) var server: EnvironmentServer?
 
     public init() {}
 
-    /// The Topic records in id order, as the state database lists them, the Open Places and the Board Sessions.
+    /// The Topic records in id order, as the state database lists them, the Board Sessions.
     public var topicContents: TopicContents {
-        TopicContents(records: topics.values.sorted { $0.id < $1.id }, openPlaces: openPlaces, boardSessions: boardSessions)
+        TopicContents(records: topics.values.sorted { $0.id < $1.id }, benchLine: benchLine ?? TopicContents.lineAfterEveryCard,
+                      boardSessions: boardSessions)
     }
 
     /// The Sessions in tmux's order: by name, each with its Windows and Panes in the order they came.
@@ -115,7 +121,7 @@ public struct EnvironmentState: Equatable {
     public var all: [EnvironmentChange] {
         sessions.sorted { $0.key < $1.key }.map { .session($0.key, $0.value) }
             + topics.values.sorted { $0.id < $1.id }.map { .topic($0.id, $0) }
-            + [.openPlaces(openPlaces), .boardSessions(boardSessions)]
+            + [.benchLine(benchLine), .boardSessions(boardSessions)]
             + (server.map { [.server($0)] } ?? [])
     }
 
@@ -124,7 +130,8 @@ public struct EnvironmentState: Equatable {
             switch change {
             case .session(let id, let session): sessions[id] = session
             case .topic(let id, let record): topics[id] = record
-            case .openPlaces(let places): openPlaces = places
+            case .openPlaces: break
+            case .benchLine(let order): benchLine = order
             case .boardSessions(let boardSessions): self.boardSessions = boardSessions
             case .server(let server): self.server = server
             }
@@ -151,8 +158,8 @@ public struct EnvironmentState: Equatable {
         return changes
     }
 
-    /// The events that bring this state to `contents`: a record that differs, one that is gone, and the Open Places
-    /// and the Board Sessions when they differ. With `all`, every record, the Open Places and the Board Sessions.
+    /// The events that bring this state to `contents`: a record that differs, one that is gone, and the Board
+    /// Sessions and the Bench line when they differ. With `all`, every record, the Bench line and the Board Sessions.
     public func changes(to contents: TopicContents, all: Bool = false) -> [EnvironmentChange] {
         var changes: [EnvironmentChange] = []
         let ids = Set(contents.records.map(\.id))
@@ -162,9 +169,15 @@ public struct EnvironmentState: Equatable {
         for id in topics.keys.sorted() where !ids.contains(id) {
             changes.append(.topic(id, nil))
         }
-        if all || openPlaces != contents.openPlaces { changes.append(.openPlaces(contents.openPlaces)) }
+        if all || benchLine != contents.benchLine { changes.append(.benchLine(contents.benchLine)) }
         if all || boardSessions != contents.boardSessions { changes.append(.boardSessions(contents.boardSessions)) }
         return changes
+    }
+
+    /// `changes` as a client that declared `board` but not `bench-line` reads them: without the `bench_line` event, which
+    /// it does not know (ADR 0106). Its Board comes from `LegacySnapshot`, not from its events.
+    public func boardClientChanges(_ changes: [EnvironmentChange]) -> [EnvironmentChange] {
+        changes.filter { if case .benchLine = $0 { false } else { true } }
     }
 
     /// The order of each live Board Session, by its Session's tmux id.
@@ -182,7 +195,7 @@ public struct EnvironmentState: Equatable {
         var sent: Set<String> = []
         var older = changes.compactMap { change -> EnvironmentChange? in
             switch change {
-            case .boardSessions: return nil
+            case .boardSessions, .benchLine: return nil
             case .session(let id, var session):
                 sent.insert(id)
                 session?.lockOrder = orders[id]

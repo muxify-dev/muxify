@@ -47,6 +47,8 @@ final class TopicWireTests: XCTestCase {
         XCTAssertEqual(try json(EnvironmentCommand.moveCard(.after(.liveSession(session)))), #"{"move_card":{"move":{"after":{"card":{"lock":{"session":"$1"}}}}}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.moveCard(.trade(.liveSession(session)))), #"{"move_card":{"move":{"trade":{"card":{"lock":{"session":"$1"}}}}}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.chooseInPlay([.liveSession(session)])), #"{"choose_in_play":{"cards":[{"lock":{"session":"$1"}}]}}"#)
+        XCTAssertEqual(try JSONDecoder().decode(BoardCardRef.self, from: Data(#"{"openPlace":{"id":"s1"}}"#.utf8)), .boardSession("s1"),
+                       "an older client's Open Place ref names the Board Session that it stands for")
         XCTAssertEqual(try json(EnvironmentCommand.replaceFromBench(with: .topic(.id("fix")))), #"{"replace_from_bench":{"with":{"topic":{"ref":{"id":"fix"}}}}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.moveWindow(to: .before(WindowID(rawValue: "@3")!))), #"{"move_window":{"to":{"before":{"window":"@3"}}}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.moveWindow(to: .after(WindowID(rawValue: "@5")!))), #"{"move_window":{"to":{"after":{"window":"@5"}}}}"#)

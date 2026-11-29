@@ -121,8 +121,7 @@ private struct BoardSection: View {
     @Environment(\.interfaceFontSize) private var fontSize
     let store: WorkspaceStore
     let model: BoardModel
-    @State private var drag = ListDrag<BoardCardID>(spacing: 6, tradesAcross: [BoardModel.ListItem.guestsLineID,
-                                                                                BoardModel.ListItem.benchLineID])
+    @State private var drag = ListDrag<BoardDragID>(spacing: 6, dividerItems: [.benchLine])
     /// The cards whose "N more…" the user pressed.
     @State private var showingAllRows: Set<TopicGroupID> = []
     /// The No Topic Session cards whose "N more…" the user pressed, by Session ID.
@@ -167,7 +166,9 @@ private struct BoardSection: View {
     private var boardList: some View {
         BodyCount.tick("Board")
         let parts = model.listParts
-        let hasBench = parts.bench != nil
+        // The line shows also above no Benched card that shows, and then no area scrolls under the block: the end of the list is
+        // the end of the content.
+        let hasBench = parts.bench.map { !$0.isEmpty } ?? false
         let geometry = geometry
         return ScrollView {
             // Not lazy: a lazy stack is one more accessibility element over all the cards, and a click tool
@@ -189,7 +190,7 @@ private struct BoardSection: View {
             .coordinateSpace(.named(Self.contentSpace))
             .background { ScrollDriverView(driver: driver) }
             .onOverhangingBottomEdge(of: TopicCard.viewport, upTo: EdgePill.height(fontSize)) { scroll.listEnd = $0 }
-            // An In Play card that crosses a line opens the hidden Bench, so the user sees what it can trade with. When
+            // A card above the line that crosses it opens the hidden Bench, so the user sees what it can trade with. When
             // it goes back above the line, the Bench hides again. A drop ends the drag in the phase handler below.
             .onChange(of: drag.isAcross) { _, across in
                 if !across {
@@ -197,7 +198,7 @@ private struct BoardSection: View {
                     return
                 }
                 guard !store.benchShown, store.benchPeek != .all, let dragged = drag.dragged,
-                      model.split.inPlay.contains(where: { $0.id.listID == dragged })
+                      model.cut.above.contains(where: { $0.id.listID.map(BoardDragID.card) == dragged })
                 else { return }
                 store.benchPeek = .all
             }
@@ -206,8 +207,13 @@ private struct BoardSection: View {
             .onChange(of: drag.phase) { _, phase in
                 switch phase {
                 case .lifted, .trading: return
+                case .settling(.benchLine): return
                 default: if store.benchPeek != nil { store.benchPeek = nil }
                 }
+            }
+            // The Bench line lifted over a hidden Bench shows it, so the user can drop the line between its cards.
+            .onChange(of: drag.dragged) { _, dragged in
+                if dragged == .benchLine, !store.benchShown, store.benchPeek != .all { store.benchPeek = .all }
             }
             .padding(.horizontal, 6).padding(.vertical, Self.contentInset)
             // The drag hears the scroll from the action, not from this view's body: a lifted card reads where the
@@ -261,14 +267,9 @@ private struct BoardSection: View {
                 .modifier(KeepsPlaceWhenBenchShows(isBenchedLocation: topic.id == model.benchedLocation,
                                                    isBenchShown: model.isBenchShown == true, hasCardsAbove: hasCardsAbove(topic.id),
                                                    indicatorHeight: geometry.indicatorHeight, driver: driver))
-        case .openPlace(let id, let place):
-            OpenPlaceCard(place: place, isLocation: store.location == .openPlace(id)) { store.goToOpenPlace(id) }
-                .listDragItem(BoardCardID.openPlace(id), drag: drag, shown: model.dragSlots(around: item.id), cornerRadius: 9)
-        case .guestsLine:
-            GuestsLine().listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
         case .benchLine(let isBenchShown):
-            BenchLine(isBenchShown: isBenchShown) { store.toggleBench() }
-                .listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
+            BenchLine(isBenchShown: isBenchShown, store: store, drag: drag, order: model.dragSlots(around: item.id),
+                      cards: (model.cut.above + model.cut.below).compactMap(\.id.listID))
         case .noTopicSession(let opened):
             noTopicCard(opened).listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
         }
@@ -285,12 +286,12 @@ private struct BoardSection: View {
 
     /// A card the drag lifts or moves draws above every other card, also above the block that sticks.
     private func isRaised(_ item: BoardModel.ListItem) -> Bool {
-        guard let id = item.cardID?.listID else { return false }
+        guard let id = item.dragSlot.item else { return false }
         return drag.dragged == id || drag.tradePath(of: id) != nil
     }
 
     @ViewBuilder
-    private func listCard(_ topic: BoardModel.Row, order: [StackSlot<BoardCardID>]) -> some View {
+    private func listCard(_ topic: BoardModel.Row, order: [StackSlot<BoardDragID>]) -> some View {
         let state = store.topicCardState(topic, titles: model.titles, holdsSelection: topic.id == model.activeTopic,
                                          showsAllRows: showingAllRows.contains(topic.id), showsTags: true)
         if case .session(let boardSession) = topic.id {
@@ -342,7 +343,7 @@ private struct BoardSection: View {
 /// of the Bench area under the block that sticks, or of the whole list without a Bench line. A view of its own, so only
 /// it draws again as the pointer moves.
 private struct EdgeAutoScroller: View {
-    let drag: ListDrag<BoardCardID>
+    let drag: ListDrag<BoardDragID>
     let driver: ScrollDriver
     let viewportTop: CGFloat
     let geometry: BenchGeometry?
@@ -694,9 +695,9 @@ enum TopicCardPlace: Equatable {
 
 /// What a card on the Board needs to move among the cards with its Pin.
 struct BoardPlace: Equatable {
-    let drag: ListDrag<BoardCardID>
+    let drag: ListDrag<BoardDragID>
     /// The Topic and Board Session cards among which it moves, in list order, and the views between them that slide.
-    let order: [StackSlot<BoardCardID>]
+    let order: [StackSlot<BoardDragID>]
     let steps: CardSteps
     let rename: (String) -> Void
 
@@ -818,9 +819,9 @@ struct TopicCard: View, Equatable {
     }
 
     private var header: some View {
-        CardHeader(title: formatted.title, isOpen: topic.isExpanded, mark: topic.mark, isPinned: topic.isPinned, isGuest: topic.isGuest,
+        CardHeader(title: formatted.title, isOpen: topic.isExpanded, mark: topic.mark, isPinned: topic.isPinned,
                    hintTarget: list == nil ? nil : namedTopicID.map { .topic($0) },
-                   notes: (topic.isPinned ? ["Pinned"] : []) + (topic.isGuest ? ["Guest"] : []) + (topic.usesRowMarks && topic.isUnread && topic.mark != .unread ? ["unread"] : []) + (topic.idleLabel.map { [$0] } ?? []),
+                   notes: (topic.isPinned ? ["Pinned"] : []) + (topic.usesRowMarks && topic.isUnread && topic.mark != .unread ? ["unread"] : []) + (topic.idleLabel.map { [$0] } ?? []),
                    summary: list == nil ? "" : formatted.summary, cornerWidth: list == nil ? CardCorner.groupWidth(fontSize) : CardCorner.width(fontSize),
                    tags: tags, note: topic.note, cornerLabel: settledAge) {
             if list != nil || topic.isExpanded {
@@ -838,9 +839,9 @@ struct TopicCard: View, Equatable {
             }
         }
         .modifier(CardHandle(list: list, listID: listID, isEnabled: !store.changingTopic, onTap: press, onDrop: { drop in
-            if let listID { store.moveTopic(listID, to: drop.topicPlacement) }
+            if let listID, let placement = drop.topicPlacement { store.moveTopic(listID, to: placement) }
         }, onTrade: { other in
-            if let listID { store.tradeCard(listID, with: other) }
+            if let listID, case .card(let other) = other { store.tradeCard(listID, with: other) }
         }))
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(topic.id.accessibilityID)
@@ -868,7 +869,7 @@ struct TopicCard: View, Equatable {
         if case .topic(let id) = topic.id {
             Button("Forget Topic…") { store.presentForgetTopic(id) }.disabled(store.changingTopic)
             pinButton(id)
-            guestButton(id)
+            unbenchButton(id)
             CardMoveButtons(store: store, id: .topic(id), steps: list.steps)
             Button("Rename Topic…") {
                 DispatchQueue.main.async { list.rename(id) }
@@ -909,7 +910,7 @@ struct TopicCard: View, Equatable {
                 .disabled(store.changingTopic)
             Divider()
             pinButton(id)
-            guestButton(id)
+            unbenchButton(id)
             CardMoveButtons(store: store, id: .topic(id), steps: list.steps)
         }
     }
@@ -932,12 +933,12 @@ struct TopicCard: View, Equatable {
             .disabled(store.changingTopic)
     }
 
-    /// Make a Guest on a Benched Topic, Bench on an In Play Topic.
+    /// Unbench on a Benched Topic, Bench on a Topic above the Bench line.
     @ViewBuilder
-    private func guestButton(_ id: String) -> some View {
-        if state.guestState == false {
-            Button("Make a Guest") { store.makeGuest(.topic(id)) }
-                .accessibilityIdentifier("make-guest")
+    private func unbenchButton(_ id: String) -> some View {
+        if state.boardPresence == false {
+            Button("Unbench") { store.unbench(.topic(id)) }
+                .accessibilityIdentifier("unbench")
                 .disabled(store.changingTopic)
         }
         if state.canBench {
@@ -975,12 +976,12 @@ private struct CardHandle: ViewModifier {
     let listID: BoardCardID?
     let isEnabled: Bool
     let onTap: () -> Void
-    let onDrop: (DropPlacement<BoardCardID>) -> Void
-    let onTrade: (BoardCardID) -> Void
+    let onDrop: (DropPlacement<BoardDragID>) -> Void
+    let onTrade: (BoardDragID) -> Void
 
     func body(content: Content) -> some View {
         if let list, let listID {
-            content.listDrag(listID, drag: list.drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop, onTrade: onTrade)
+            content.listDrag(.card(listID), drag: list.drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop, onTrade: onTrade)
         } else {
             content.onTapGesture(perform: onTap).takesFirstClick()
         }
@@ -994,7 +995,7 @@ private struct CardItem: ViewModifier {
 
     func body(content: Content) -> some View {
         if let list, let listID {
-            content.listDragItem(listID, drag: list.drag, shown: list.order, cornerRadius: 9)
+            content.listDragItem(.card(listID), drag: list.drag, shown: list.order, cornerRadius: 9)
         } else {
             content
         }
@@ -1015,8 +1016,8 @@ private struct CardMoveButtons: View {
     }
 }
 
-/// A Board Session among the Topic cards. It has a Topic card's shape and its place in the order, In Play or among the
-/// Guests, but it is a No Topic Session: a terminal glyph leads its title, its title and Summary come from the Session
+/// A Board Session among the Topic cards. It has a Topic card's shape and its place in the order, above the Bench
+/// line, but it is a No Topic Session: a terminal glyph leads its title, its title and Summary come from the Session
 /// card Formats, its rows are its Windows with no SessionPath heading, and it offers only what a Session can do.
 private struct BoardSessionCard: View, Equatable {
     let store: WorkspaceStore
@@ -1025,8 +1026,8 @@ private struct BoardSessionCard: View, Equatable {
     /// The Board Session's id.
     let boardSession: String
     let onShowAllRows: () -> Void
-    let drag: ListDrag<BoardCardID>
-    let order: [StackSlot<BoardCardID>]
+    let drag: ListDrag<BoardDragID>
+    let order: [StackSlot<BoardDragID>]
     let steps: CardSteps
     @Environment(\.interfaceFontSize) private var fontSize
 
@@ -1069,23 +1070,23 @@ private struct BoardSessionCard: View, Equatable {
             Divider()
             actions
         }
-        .listDragItem(id, drag: drag, shown: order, cornerRadius: 9)
+        .listDragItem(.card(id), drag: drag, shown: order, cornerRadius: 9)
     }
 
     private var header: some View {
-        CardHeader(title: formatted.title, isOpen: row.isExpanded, mark: row.mark, isPinned: row.isPinned, isGuest: row.isGuest,
+        CardHeader(title: formatted.title, isOpen: row.isExpanded, mark: row.mark, isPinned: row.isPinned,
                    isBoardSession: true, hintTarget: .boardSession(boardSession),
-                   notes: (row.isPinned ? ["Pinned"] : []) + (row.isGuest ? ["Guest"] : []) + (row.idleLabel.map { [$0] } ?? []),
+                   notes: (row.isPinned ? ["Pinned"] : []) + (row.idleLabel.map { [$0] } ?? []),
                    summary: formatted.summary) {
             if let label = row.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
             if !row.isExpanded, row.sessions.flatMap(\.windows).contains(where: \.hasBell) {
                 BellMark()
             }
         }
-        .listDrag(id, drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
-            store.moveTopic(id, to: drop.topicPlacement)
+        .listDrag(.card(id), drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
+            if let placement = drop.topicPlacement { store.moveTopic(id, to: placement) }
         } onTrade: { other in
-            store.tradeCard(id, with: other)
+            if case .card(let other) = other { store.tradeCard(id, with: other) }
         }
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(row.id.accessibilityID)
@@ -1096,7 +1097,7 @@ private struct BoardSessionCard: View, Equatable {
     }
 
     /// The Actions of a Board Session. It is not a Topic, so it has no Settle or Forget. Bench takes its card off the
-    /// Board, so a Pinned one, which is not In Play, has none. A Dormant one has no Session to rename, move or kill, and
+    /// Board, so a Pinned one, has none. A Dormant one has no Session to rename, move or kill, and
     /// offers Start Fresh beside Reopen.
     @ViewBuilder
     private var actions: some View {
@@ -1309,8 +1310,7 @@ private struct SessionCard<Row: View>: View, Equatable {
         SidebarCard(isOpen: isOpen, holdsSelection: state.holdsSelection, mark: state.mark,
                     viewport: viewport, identifier: identifier) {
             CardHeader(title: state.formatted.title, isOpen: isOpen, mark: state.mark,
-                       isGuest: state.isGuest, hintTarget: .session(session.id),
-                       notes: state.isGuest ? ["Guest"] : [],
+                       hintTarget: .session(session.id),
                        summary: state.formatted.summary) {
                 if !isOpen, session.windows.contains(where: \.hasBell) {
                     BellMark()
@@ -1322,7 +1322,7 @@ private struct SessionCard<Row: View>: View, Equatable {
             .accessibilityIdentifier(identifier)
             .accessibilityActions {
                 Button("Go to Session") { store.goToSession(session.id) }
-                guestButton
+                unbenchButton
             }
         } content: {
             CardList(blocks: [CardBlock(id: session.id, items: state.items)],
@@ -1338,18 +1338,18 @@ private struct SessionCard<Row: View>: View, Equatable {
                 Divider()
                 TopicMembershipMenu(store: store, source: .session(window))
             }
-            guestButton
+            unbenchButton
         }
     }
 
-    /// Only a No Topic Session of a Local App Window can be a Guest.
+    /// Only a No Topic Session of a Local App Window can be unbenched.
     @ViewBuilder
-    private var guestButton: some View {
-        if let guest = state.guestState {
-            Button(guest ? "Bench" : "Make a Guest") {
-                if guest { store.bench(.session(session.id)) } else { store.makeGuest(.session(session.id)) }
+    private var unbenchButton: some View {
+        if let onBoard = state.boardPresence {
+            Button(onBoard ? "Bench" : "Unbench") {
+                if onBoard { store.bench(.session(session.id)) } else { store.unbench(.session(session.id)) }
             }
-                .accessibilityIdentifier(guest ? "bench" : "make-guest")
+                .accessibilityIdentifier(onBoard ? "bench" : "unbench")
                 .disabled(state.changingTopic)
         }
     }

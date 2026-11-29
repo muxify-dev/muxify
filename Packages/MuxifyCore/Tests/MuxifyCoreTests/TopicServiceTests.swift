@@ -60,13 +60,10 @@ class TopicServiceTestCase: DescriptorCheckedTestCase {
         return id
     }
 
-    /// A Topic that is not a Guest, for a test that needs a list of regular cards: New Topic makes a Guest, and Bench
-    /// takes it to the first free place, else to the top of the Bench.
+    /// A new Topic, which goes directly above the Bench line, so a list of them keeps the order that they were made in.
     @discardableResult
     fileprivate func regularTopic(_ title: String, using service: EnvironmentService) throws -> String {
-        let id = try XCTUnwrap(change(service.handle(EnvironmentRequest(.create(title: title)))).topicID)
-        _ = try change(service.handle(EnvironmentRequest(.benchTopic, target: .topic(.id(id)))))
-        return id
+        try XCTUnwrap(change(service.handle(EnvironmentRequest(.create(title: title)))).topicID)
     }
 
     fileprivate func assertThrowawayServer() throws {
@@ -74,22 +71,30 @@ class TopicServiceTestCase: DescriptorCheckedTestCase {
         guard socket.hasPrefix(root.path + "/") else { throw CancellationError() }
     }
 
-    /// The Board as the app orders it: Topic ids, `session:` with the Session name for a Board Session, and `_` for
-    /// an Open Place.
-    fileprivate func topicList() throws -> [String] {
+    /// The Board as the app orders it: Topic titles and `session:` with the Session name for a Board Session. With
+    /// `line`, `|` is the Bench line.
+    fileprivate func topicList(line: Bool = false) throws -> [String] {
         let windows = try server.snapshot().windows
         let contents = try TopicStore(paths: paths).read()
-        return TopicOrder.sorted(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions, openPlaces: contents.openPlaces)).map { entry in
-            switch entry {
-            case .topic(let record): return record.title ?? record.id
-            case .session(let boardSession):
-                return "session:" + (windows.first { $0.savedSessionID == boardSession.id }?.sessionName ?? boardSession.name)
-            case .openPlace: return "_"
+        let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
+        func names(_ cards: [BoardCard]) -> [String] {
+            cards.map { entry in
+                switch entry {
+                case .topic(let record): return record.title ?? record.id
+                case .session(let boardSession):
+                    return "session:" + (windows.first { $0.savedSessionID == boardSession.id }?.sessionName ?? boardSession.name)
+                }
             }
         }
+        return names(cut.pinned + cut.above) + (line ? ["|"] : []) + names(cut.below)
     }
 
     fileprivate func boardSessions() throws -> [BoardSession] { try TopicStore(paths: paths).read().boardSessions }
+
+    /// The Session `name`'s tmux id.
+    fileprivate func sessionID(_ name: String) throws -> SessionID {
+        try XCTUnwrap(SessionID(rawValue: try server.snapshot().windows.first { $0.sessionName == name }!.sessionID))
+    }
 
     /// A Topic with a Session in game and one in tools.
     fileprivate func twoSessionPathTopic(_ title: String) throws -> String {
@@ -865,27 +870,32 @@ final class TopicServiceWorktreeTests: TopicServiceTestCase {
     }
 }
 
-/// The cards of the Board: In Play, the Guests, the Bench, Board Sessions and Pins.
+/// The cards of the Board: the Bench line, Board Sessions and Pins.
 final class TopicServiceCardTests: TopicServiceTestCase {
-    func testMakeAGuestPutsANoTopicSessionAtTheEndOfTheGuestsAndBenchEndsIt() throws {
+    func testUnbenchPutsANoTopicSessionDirectlyAboveTheLineAndBenchEndsIt() throws {
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
         try regularTopic("First", using: service())
         let second = try topicWithSession("Second", at: sessionPath.folder.path, using: service())
         _ = try change(service().handle(EnvironmentRequest(.benchTopic, target: .topic(.id(second)))))
-        let madeGuest = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
-        XCTAssertNil(madeGuest.topicID)
-        XCTAssertEqual(try topicList(), ["First", "Second", "session:notes"])
+        XCTAssertEqual(try topicList(line: true), ["First", "|", "Second"])
+        let added = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
+        XCTAssertNil(added.topicID)
+        XCTAssertEqual(try topicList(line: true), ["First", "session:notes", "|", "Second"])
         _ = try change(service().handle(EnvironmentRequest(.create(title: "Third"))))
-        _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
-        XCTAssertEqual(try topicList(), ["First", "Second", "session:notes", "Third"], "a new Topic is the last Guest, and a Board Session keeps its place")
+        _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
+        XCTAssertEqual(try topicList(line: true), ["First", "session:notes", "Third", "|", "Second"],
+                       "a new Topic goes directly above the line, and a Board Session keeps its place")
 
-        let inTopic = try failure(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("game/second"))))
-        XCTAssertEqual(inTopic.kind, .cardNotBenched, "a Session in a Topic names the Topic's card, which is In Play")
-        XCTAssertEqual(inTopic.phase, .nothingChanged)
-        XCTAssertEqual(try failure(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("missing")))).kind, .sourceUnavailable)
+        _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("game/second"))))
+        XCTAssertEqual(try topicList(line: true), ["First", "session:notes", "Third", "Second", "|"],
+                       "a Session in a Topic names the Topic's card, and Unbench puts it last above the line")
+        let before = TopicStore(paths: paths).changeToken()
+        _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .topic(.id(second)))))
+        XCTAssertEqual(TopicStore(paths: paths).changeToken(), before, "a card above the line is unbenched already")
+        XCTAssertEqual(try failure(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("missing")))).kind, .sourceUnavailable)
 
         _ = try change(service().handle(EnvironmentRequest(.benchTopic, target: .sessionName("notes"))))
-        XCTAssertEqual(try topicList(), ["First", "Second", "Third"])
+        XCTAssertEqual(try topicList(line: true), ["First", "Third", "Second", "|"])
         XCTAssertEqual(try boardSessions(), [], "Bench takes the Board Session off the Board")
     }
 
@@ -894,8 +904,8 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         try server.run(["new-session", "-d", "-s", "chores", "-c", tools.folder.path])
         try regularTopic("First", using: service())
         try regularTopic("Second", using: service())
-        _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
-        _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("chores"))))
+        _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
+        _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("chores"))))
         XCTAssertEqual(try topicList(), ["First", "Second", "session:notes", "session:chores"])
 
         let notes = try XCTUnwrap(SessionID(rawValue: try server.snapshot().windows.first { $0.sessionName == "notes" }!.sessionID))
@@ -911,7 +921,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
 
     func testKillingABoardSessionOrItsOnlyWindowTakesItOffTheBoard() throws {
         for name in ["notes", "chores"] { try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path]) }
-        for name in ["notes", "chores"] { _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName(name)))) }
+        for name in ["notes", "chores"] { _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name)))) }
         XCTAssertEqual(try boardSessions().count, 2)
         _ = try change(service().handle(EnvironmentRequest(.killSession, target: .sessionName("notes"))))
         XCTAssertEqual(try boardSessions().map(\.name), ["chores"], "Kill Session takes the Board Session off the Board")
@@ -924,7 +934,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         try regularTopic("First", using: service())
         for name in ["notes", "chores"] {
             try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path])
-            _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName(name))))
+            _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name))))
         }
         XCTAssertEqual(try topicList(), ["First", "session:notes", "session:chores"])
         _ = try change(service().handle(EnvironmentRequest(.moveSession(to: .up), target: .sessionName("chores"))))
@@ -938,7 +948,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         guard case .snapshot(let shown) = service().handle(EnvironmentRequest(.environmentShow)) else { return XCTFail("no snapshot") }
         let notes = try XCTUnwrap(try server.snapshot().windows.first { $0.sessionName == "notes" })
         XCTAssertEqual(shown.cards.last, .session(notes.sessionID, mark: nil), "the Board Session keeps its card")
-        XCTAssertEqual(try boardSessions().map(\.order), [5])
+        XCTAssertEqual(try boardSessions().count, 1)
         XCTAssertEqual(try boardSessions().first?.id, notes.savedSessionID, "the Session points at its new Board Session")
         XCTAssertEqual(try server.run(["show-options", "-qv", "-t", "notes", BoardSession.legacyOption]).trimmingCharacters(in: .whitespacesAndNewlines), "")
     }
@@ -950,14 +960,14 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         let pending = PendingRequest(id: id, verb: "topic pin", words: [], callerPane: nil, workingDirectory: "/")
         let requested = EnvironmentService(paths: paths, server: server, request: pending)
         _ = try failure(requested.handle(EnvironmentRequest(.pin, target: .topic(.id("gone")))))
-        XCTAssertEqual(try boardSessions().map(\.order), [5], "the request imports the Board Session")
+        XCTAssertEqual(try boardSessions().count, 1, "the request imports the Board Session")
         XCTAssertEqual(try RequestLedger(paths: paths).lookup(pending), .new, "a Request that changed nothing is not started")
     }
 
     func testACommandOnABoardSessionByItsIdTakesItsLiveSessionAndNamesWhyThereIsNone() throws {
         let topic = try regularTopic("First", using: service())
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
+        _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
         let boardSession = try XCTUnwrap(boardSessions().first)
         _ = try change(service().handle(EnvironmentRequest(.renameSession(name: "jots"), target: .boardSession(boardSession.id))))
         XCTAssertEqual(try server.snapshot().windows.first { $0.savedSessionID == boardSession.id }?.sessionName, "jots")
@@ -980,14 +990,15 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         try regularTopic("First", using: service())
         for name in ["notes", "chores"] { try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path]) }
         try server.run(["new-window", "-d", "-t", "notes:", "-n", "logs", "-c", tools.folder.path])
-        for name in ["notes", "chores"] { _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName(name)))) }
+        for name in ["notes", "chores"] { _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name)))) }
         let boardSession = try XCTUnwrap(try boardSessions().first { $0.name == "notes" })
         // The Session ends with no Muxify to see it, as when tmux stops: its Board Session stays, Dormant.
         try server.run(["kill-session", "-t", "notes"])
         guard case .snapshot(let dormant) = service().handle(EnvironmentRequest(.environmentShow)) else { return XCTFail("no snapshot") }
         let chores = try XCTUnwrap(try server.snapshot().windows.first { $0.sessionName == "chores" }?.sessionID)
-        guard case .inPlay(_, _, let guests, _) = dormant.unpinned else { return XCTFail("no In Play") }
-        XCTAssertEqual(guests, [.dormantSession(id: boardSession.id, name: "notes"), .session(chores, mark: nil)], "the Dormant card keeps its place")
+        guard case .benchLine(let places, _) = dormant.unpinned else { return XCTFail("no Bench line form") }
+        XCTAssertEqual(Array(places.suffix(2)), [.dormantSession(id: boardSession.id, name: "notes"), .session(chores, mark: nil)],
+                       "the Dormant card keeps its place")
 
         let reopened = try change(service().handle(EnvironmentRequest(.reopen, target: .boardSession(boardSession.id))))
         let session = try XCTUnwrap(reopened.session?.rawValue)
@@ -1009,7 +1020,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         try regularTopic("First", using: service())
         for name in ["notes", "chores"] { try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path]) }
         try server.run(["new-window", "-d", "-t", "notes:", "-n", "logs", "-c", tools.folder.path])
-        for name in ["notes", "chores"] { _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName(name)))) }
+        for name in ["notes", "chores"] { _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name)))) }
         let boardSession = try XCTUnwrap(try boardSessions().first { $0.name == "notes" })
         try server.run(["kill-session", "-t", "notes"])
 
@@ -1032,224 +1043,186 @@ final class TopicServiceCardTests: TopicServiceTestCase {
     func testANewTopicFromTheLastWindowOrPaneOfABoardSessionTakesItsPlace() throws {
         for name in ["notes", "chores", "misc"] { try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path]) }
         try regularTopic("First", using: service())
-        for name in ["notes", "chores", "misc"] { _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName(name)))) }
+        for name in ["notes", "chores", "misc"] { _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name)))) }
         XCTAssertEqual(try topicList(), ["First", "session:notes", "session:chores", "session:misc"])
 
         let window = try XCTUnwrap(WindowID(rawValue: try server.snapshot().windows.first { $0.sessionName == "chores" }!.id))
         _ = try change(service().handle(EnvironmentRequest(.move(to: .newTopic(title: "Window")), target: .window(window))))
         XCTAssertEqual(try topicList(), ["First", "session:notes", "Window", "session:misc"], "the new Topic takes the place of the ended Board Session")
-        XCTAssertEqual(try guests(), ["Window"])
 
         let pane = try XCTUnwrap(PaneID(rawValue: try server.run(["display", "-p", "-t", "notes", "#{pane_id}"])
             .trimmingCharacters(in: .whitespacesAndNewlines)))
         _ = try change(service().handle(EnvironmentRequest(.move(to: .newTopic(title: "Pane")), target: .pane(pane))))
         XCTAssertEqual(try topicList(), ["First", "Pane", "Window", "session:misc"], "the last Pane takes the place too")
-        XCTAssertEqual(try guests(), ["Window", "Pane"])
     }
 
-    func testANewTopicFromOneOfTwoWindowsOfABoardSessionIsTheLastGuest() throws {
+    func testANewTopicFromOneOfTwoWindowsOfABoardSessionGoesDirectlyAboveTheLine() throws {
         for name in ["notes", "chores", "misc"] { try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path]) }
         try server.run(["new-window", "-d", "-t", "chores:"])
         try regularTopic("First", using: service())
-        for name in ["notes", "chores", "misc"] { _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName(name)))) }
+        for name in ["notes", "chores", "misc"] { _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name)))) }
 
         let window = try XCTUnwrap(WindowID(rawValue: try server.snapshot().windows.first { $0.sessionName == "chores" }!.id))
         _ = try change(service().handle(EnvironmentRequest(.move(to: .newTopic(title: "Window")), target: .window(window))))
-        XCTAssertEqual(try topicList(), ["First", "session:notes", "session:chores", "session:misc", "Window"], "the Board Session stays, so it keeps its place")
+        XCTAssertEqual(try topicList(line: true), ["First", "session:notes", "session:chores", "session:misc", "Window", "|"],
+                       "the Board Session stays, so it keeps its place")
     }
 
-    func testAReturningTopicGoesAfterABoardSessionAndSavesNormalizedBoardSessionRanks() throws {
-        let one = service(inPlay: 1)
-        try regularTopic("First", using: one)
-        let returning = try regularTopic("Returning", using: one)
-        XCTAssertEqual(try topicList(), ["First", "Returning"])
+    func testAReturningTopicComesBackFirstBelowTheLineAndSavesNormalizedBoardSessionRanks() throws {
+        let service = service()
+        try regularTopic("First", using: service)
+        let returning = try regularTopic("Returning", using: service)
+        XCTAssertEqual(try topicList(line: true), ["First", "Returning", "|"])
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        try server.run(["set-option", "-t", "notes", BoardSession.legacyOption, String(Double.greatestFiniteMagnitude)])
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
         try TopicStore(paths: paths).write { try $0.update(returning) { $0.settledAt = "2026-10-01T00:00:00Z" } }
-        _ = try change(one.handle(EnvironmentRequest(.reopen, target: .topic(.id(returning)))))
-        XCTAssertEqual(try topicList(), ["First", "session:notes", "Returning"])
-        XCTAssertLessThan(try XCTUnwrap(boardSessions().first).order, Double.greatestFiniteMagnitude, "Reopen must save normalized Board Session ranks")
+        _ = try change(service.handle(EnvironmentRequest(.reopen, target: .topic(.id(returning)))))
+        XCTAssertEqual(try topicList(line: true), ["First", "session:notes", "|", "Returning"])
+        let notes = try XCTUnwrap(boardSessions().first).id
+        _ = try change(service.handle(EnvironmentRequest(.moveCard(.after(.boardSession(notes))), target: .topic(.named("First")))))
+        XCTAssertEqual(try topicList(line: true), ["session:notes", "First", "|", "Returning"])
         try TopicStore(paths: paths).write { try $0.update(returning) { $0.settledAt = "2026-10-01T00:00:00Z" } }
-        _ = try change(one.handle(EnvironmentRequest(.startFresh, target: .topic(.id(returning)))))
-        XCTAssertEqual(try topicList(), ["First", "session:notes", "Returning"])
+        _ = try change(service.handle(EnvironmentRequest(.startFresh, target: .topic(.id(returning)))))
+        XCTAssertEqual(try topicList(line: true), ["session:notes", "First", "|", "Returning"])
     }
 
-    func testANewTopicIsTheLastGuestAndAReturningTopicGoesToTheTopOfTheBench() throws {
-        let inPlay = service(inPlay: 2)
+    func testANewTopicGoesDirectlyAboveTheLineAndAReturningTopicGoesToTheTopOfTheBench() throws {
+        let service = service()
         func settle(_ title: String) throws -> String {
             let id = try XCTUnwrap(records().first { $0.title == title }).id
             try TopicStore(paths: paths).write { try $0.update(id) { $0.settledAt = "2026-10-01T00:00:00Z" } }
             return id
         }
-        for title in ["First", "Second", "Third", "Fourth"] { try regularTopic(title, using: inPlay) }
-        XCTAssertEqual(try topicList(), ["First", "Second", "Fourth", "Third"])
-        _ = try change(inPlay.handle(EnvironmentRequest(.reopen, target: .topic(.id(settle("Second"))))))
-        XCTAssertEqual(try topicList(), ["First", "Fourth", "Second", "Third"], "Reopen")
-        _ = try change(inPlay.handle(EnvironmentRequest(.startFresh, target: .topic(.id(settle("Third"))))))
-        XCTAssertEqual(try topicList(), ["First", "Fourth", "Third", "Second"], "Start Fresh")
+        for title in ["First", "Second", "Third", "Fourth"] { try regularTopic(title, using: service) }
+        _ = try change(service.handle(EnvironmentRequest(.chooseUnbenched([.topic(.named("First")), .topic(.named("Second"))]))))
+        XCTAssertEqual(try topicList(line: true), ["First", "Second", "|", "Third", "Fourth"])
+        _ = try change(service.handle(EnvironmentRequest(.reopen, target: .topic(.id(settle("Second"))))))
+        XCTAssertEqual(try topicList(line: true), ["First", "|", "Second", "Third", "Fourth"], "Reopen")
+        _ = try change(service.handle(EnvironmentRequest(.startFresh, target: .topic(.id(settle("Third"))))))
+        XCTAssertEqual(try topicList(line: true), ["First", "|", "Third", "Second", "Fourth"], "Start Fresh")
 
-        _ = try change(inPlay.handle(EnvironmentRequest(.create(title: "Fifth"))))
-        _ = try change(inPlay.handle(EnvironmentRequest(.create(title: "Sixth"))))
-        XCTAssertEqual(try topicList(), ["First", "Fourth", "Fifth", "Sixth", "Third", "Second"], "a new Topic is the last Guest")
-        XCTAssertEqual(try guests(), ["Fifth", "Sixth"])
+        _ = try change(service.handle(EnvironmentRequest(.create(title: "Fifth"))))
+        _ = try change(service.handle(EnvironmentRequest(.create(title: "Sixth"))))
+        XCTAssertEqual(try topicList(line: true), ["First", "Fifth", "Sixth", "|", "Third", "Second", "Fourth"],
+                       "a new Topic goes directly above the line")
     }
 
-    func testABoardSessionPastTheLastPlaceIsAGuestToMakeAGuestAndToANewTopicFromIt() throws {
-        let two = service(inPlay: 2), one = service(inPlay: 1)
-        try regularTopic("First", using: two)
+    func testChooseUnbenchedPutsTheChosenCardsAboveTheLineInThatOrder() throws {
+        let service = service()
+        for title in ["A", "B", "C", "D", "Pinned"] { try regularTopic(title, using: service) }
+        _ = try change(service.handle(EnvironmentRequest(.pin, target: .topic(.named("Pinned")))))
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        _ = try change(two.handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
         let notes = try sessionID("notes")
-        _ = try change(two.handle(EnvironmentRequest(.chooseInPlay([.topic(.named("First")), .liveSession(notes)]))))
-        XCTAssertEqual(try boardSessions().map(\.isGuest), [false], "it holds the second place")
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "A", "B", "C", "D", "session:notes", "|"])
 
-        let before = try boardSessions()
-        _ = try change(one.handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
-        XCTAssertEqual(try boardSessions(), before, "with one place it is among the Guests already, so Make a Guest changes nothing")
+        _ = try change(service.handle(EnvironmentRequest(.chooseUnbenched([.topic(.named("C")), .topic(.named("A"))]))))
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "C", "A", "|", "B", "D"], "a Board Session that is not chosen leaves the Board")
+        XCTAssertEqual(try boardSessions(), [])
+        XCTAssertTrue(try server.snapshot().windows.contains { $0.sessionName == "notes" }, "its Session stays, in No Topic")
 
-        _ = try change(one.handle(EnvironmentRequest(.move(to: .newTopic(title: "Notes work")), target: .session(notes))))
-        XCTAssertEqual(try topicList(), ["First", "Notes work"])
-        XCTAssertEqual(try guests(), ["Notes work"], "the new Topic takes the section its card showed: the Guests, not the Bench")
-    }
-
-    /// A service with `topics.in_play` set to `count`.
-    private func service(inPlay count: Int) -> EnvironmentService {
-        var topics = Config.Topics()
-        topics.inPlay = count
-        return EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath], topics: topics)
-    }
-
-    /// The Session `name`'s tmux id.
-    private func sessionID(_ name: String) throws -> SessionID {
-        try XCTUnwrap(SessionID(rawValue: try server.snapshot().windows.first { $0.sessionName == name }!.sessionID))
-    }
-
-    /// The open Topics that have the Guest mark, by title.
-    private func guests() throws -> Set<String> {
-        Set(try records().filter { $0.isGuest && $0.settledAt == nil }.compactMap(\.title))
-    }
-
-    func testChooseInPlayFillsThePlacesInTheChosenOrderAndLeavesTheOthersOpen() throws {
-        let inPlay = service(inPlay: 2)
-        for title in ["A", "B", "C", "D", "Pinned"] { try regularTopic(title, using: inPlay) }
-        _ = try change(inPlay.handle(EnvironmentRequest(.pin, target: .topic(.named("Pinned")))))
-        try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        _ = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
-        let notes = try sessionID("notes")
-        XCTAssertEqual(try topicList(), ["Pinned", "A", "B", "session:notes", "D", "C"],
-                       "Bench puts each Topic after the places at the top of the Bench, and a Board Session is a Guest at the end of In Play")
-
-        _ = try change(inPlay.handle(EnvironmentRequest(.chooseInPlay([.topic(.named("C")), .topic(.named("A"))]))))
-        XCTAssertEqual(try topicList(), ["Pinned", "C", "A", "session:notes", "B", "D"], "the Guest stays a Guest")
-
-        let refused: [(EnvironmentService, [BoardCardRef], TopicFailure.Kind)] = [
-            (inPlay, [.topic(.named("A")), .topic(.named("Pinned"))], .cardPinned),
-            (inPlay, [.topic(.named("A")), .topic(.named("A"))], .unsupported),
-            (inPlay, [.topic(.named("Missing"))], .topicUnavailable),
+        let refused: [([BoardCardRef], TopicFailure.Kind)] = [
+            ([.topic(.named("A")), .topic(.named("Pinned"))], .cardPinned),
+            ([.topic(.named("A")), .topic(.named("A"))], .unsupported),
+            ([.topic(.named("Missing"))], .topicUnavailable),
+            ([], .unsupported),
         ]
-        for (service, cards, kind) in refused {
-            let refusal = try failure(service.handle(EnvironmentRequest(.chooseInPlay(cards))))
+        for (cards, kind) in refused {
+            let refusal = try failure(service.handle(EnvironmentRequest(.chooseUnbenched(cards))))
             XCTAssertEqual(refusal.kind, kind, "\(cards)")
             XCTAssertEqual(refusal.phase, .nothingChanged)
         }
-        XCTAssertEqual(try topicList(), ["Pinned", "C", "A", "session:notes", "B", "D"])
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "C", "A", "|", "B", "D"])
 
-        _ = try change(inPlay.handle(EnvironmentRequest(.chooseInPlay([.liveSession(notes), .topic(.named("A"))]))))
-        XCTAssertEqual(try topicList(), ["Pinned", "session:notes", "A", "C", "B", "D"], "a Board Session takes a place; C goes to the Bench")
-        XCTAssertEqual(try boardSessions().map(\.isGuest), [false])
-        _ = try change(inPlay.handle(EnvironmentRequest(.chooseInPlay([.topic(.named("A")), .topic(.named("C"))]))))
-        XCTAssertEqual(try topicList(), ["Pinned", "A", "C", "B", "D"], "a Board Session that gets no place leaves the Board")
-        XCTAssertEqual(try boardSessions(), [])
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
+        _ = try change(service.handle(EnvironmentRequest(.chooseUnbenched([.liveSession(notes), .topic(.named("B"))]))))
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "session:notes", "B", "|", "C", "A", "D"])
     }
 
-    func testReplaceFromBenchPutsTheBenchedCardInThePlaceAndGivesItTheMarkOfAGuest() throws {
-        let inPlay = service(inPlay: 2)
-        for title in ["A", "B", "C", "D", "Pinned"] { try regularTopic(title, using: inPlay) }
-        _ = try change(inPlay.handle(EnvironmentRequest(.pin, target: .topic(.named("Pinned")))))
+    func testReplaceFromBenchPutsTheBenchedCardInThePlaceAndTheReplacedOneAtTheEndOfTheList() throws {
+        let service = service()
+        for title in ["A", "B", "C", "D"] { try regularTopic(title, using: service) }
+        _ = try change(service.handle(EnvironmentRequest(.chooseUnbenched([.topic(.named("A")), .topic(.named("B"))]))))
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        _ = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
-        XCTAssertEqual(try topicList(), ["Pinned", "A", "B", "session:notes", "D", "C"])
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "session:notes", "|", "C", "D"])
 
-        let came = try change(inPlay.handle(EnvironmentRequest(.replaceFromBench(with: .topic(.named("C"))), target: .sessionName("notes"))))
+        let came = try change(service.handle(EnvironmentRequest(.replaceFromBench(with: .topic(.named("C"))), target: .sessionName("notes"))))
         XCTAssertEqual(came.topicID, try records().first { $0.title == "C" }?.id)
-        XCTAssertEqual(try topicList(), ["Pinned", "A", "B", "C", "D"], "the Board Session leaves the Board")
-        XCTAssertEqual(try guests(), ["C"], "the card that comes In Play takes the Guest mark")
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "C", "|", "D"], "the Board Session leaves the Board, at the end of the list")
         XCTAssertEqual(try boardSessions(), [])
 
-        let refused: [(EnvironmentService, EnvironmentTarget, BoardCardRef, TopicFailure.Kind)] = [
-            (inPlay, .topic(.named("D")), .topic(.named("B")), .cardNotInPlay),
-            (inPlay, .topic(.named("Pinned")), .topic(.named("D")), .cardNotInPlay),
-            (inPlay, .topic(.named("B")), .topic(.named("A")), .cardNotBenched),
+        _ = try change(service.handle(EnvironmentRequest(.replaceFromBench(with: .topic(.named("D"))), target: .topic(.named("A")))))
+        XCTAssertEqual(try topicList(line: true), ["D", "B", "C", "|", "A"])
+
+        let refused: [(EnvironmentTarget, BoardCardRef, TopicFailure.Kind)] = [
+            (.topic(.named("A")), .topic(.named("B")), .cardNotAboveLine),
+            (.topic(.named("D")), .topic(.named("B")), .cardNotBelowLine),
         ]
-        for (service, target, benched, kind) in refused {
+        for (target, benched, kind) in refused {
             let refusal = try failure(service.handle(EnvironmentRequest(.replaceFromBench(with: benched), target: target)))
             XCTAssertEqual(refusal.kind, kind, "\(target) with \(benched)")
             XCTAssertEqual(refusal.phase, .nothingChanged)
         }
-        XCTAssertEqual(try topicList(), ["Pinned", "A", "B", "C", "D"])
+        XCTAssertEqual(try topicList(line: true), ["D", "B", "C", "|", "A"])
     }
 
-    func testATradeExchangesThePlacesOfTwoCardsAndEachCardTakesTheMarkOfItsNewSection() throws {
-        let inPlay = service(inPlay: 2)
-        for title in ["A", "B", "C", "D", "Pinned"] { try regularTopic(title, using: inPlay) }
-        _ = try change(inPlay.handle(EnvironmentRequest(.pin, target: .topic(.named("Pinned")))))
+    func testATradeExchangesThePlacesOfTwoCardsAcrossTheLine() throws {
+        let service = service()
+        for title in ["A", "B", "C", "D", "E", "F", "Pinned"] { try regularTopic(title, using: service) }
+        _ = try change(service.handle(EnvironmentRequest(.pin, target: .topic(.named("Pinned")))))
+        _ = try change(service.handle(EnvironmentRequest(.chooseUnbenched([.topic(.named("A")), .topic(.named("B"))]))))
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        _ = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
         let notes = try sessionID("notes")
-        XCTAssertEqual(try topicList(), ["Pinned", "A", "B", "session:notes", "D", "C"])
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "A", "B", "session:notes", "|", "C", "D", "E", "F"])
 
-        let traded = try change(inPlay.handle(EnvironmentRequest(.moveCard(.trade(.topic(.named("D")))), target: .sessionName("notes"))))
+        _ = try change(service.handle(EnvironmentRequest(.moveCard(.trade(.topic(.named("E")))), target: .topic(.named("A")))))
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "session:notes", "|", "C", "D", "A", "F"],
+                       "a card deep in the Bench trades with a shown card")
+
+        let traded = try change(service.handle(EnvironmentRequest(.moveCard(.trade(.topic(.named("D")))), target: .sessionName("notes"))))
         XCTAssertEqual(traded.session, notes)
-        XCTAssertEqual(try topicList(), ["Pinned", "A", "B", "D", "C"], "the Board Session leaves the Board")
-        XCTAssertEqual(try guests(), ["D"])
-        _ = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "D", "|", "C", "A", "F"], "the Board Session leaves the Board")
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
 
         let refused: [(EnvironmentTarget, BoardCardRef, TopicFailure.Kind)] = [
-            (.topic(.named("Pinned")), .topic(.named("A")), .cardPinned),
-            (.topic(.named("A")), .topic(.named("Pinned")), .cardPinned),
-            (.topic(.named("A")), .topic(.named("Missing")), .topicUnavailable),
+            (.topic(.named("Pinned")), .topic(.named("E")), .cardPinned),
+            (.topic(.named("E")), .topic(.named("Pinned")), .cardPinned),
+            (.topic(.named("E")), .topic(.named("Missing")), .topicUnavailable),
         ]
         for (target, other, kind) in refused {
-            let refusal = try failure(inPlay.handle(EnvironmentRequest(.moveCard(.trade(other)), target: target)))
+            let refusal = try failure(service.handle(EnvironmentRequest(.moveCard(.trade(other)), target: target)))
             XCTAssertEqual(refusal.kind, kind, "\(target) with \(other)")
             XCTAssertEqual(refusal.phase, .nothingChanged)
         }
-        XCTAssertEqual(try topicList(), ["Pinned", "A", "B", "D", "session:notes", "C"])
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "D", "session:notes", "|", "C", "A", "F"])
 
-        _ = try change(inPlay.handle(EnvironmentRequest(.moveCard(.trade(.liveSession(notes))), target: .topic(.named("A")))))
-        XCTAssertEqual(try topicList(), ["Pinned", "session:notes", "B", "D", "A", "C"], "a Board Session takes a place in a trade")
-        XCTAssertEqual(try guests(), ["D", "A"])
+        _ = try change(service.handle(EnvironmentRequest(.moveCard(.trade(.liveSession(notes))), target: .topic(.named("A")))))
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "D", "A", "|", "C", "F"],
+                       "a Board Session that a trade sends below the line leaves the Board")
     }
 
-    func testMakeAGuestPutsABenchedTopicAtTheEndOfTheGuestsAndBenchTopicPutsItAtTheTopOfTheBench() throws {
-        let inPlay = service(inPlay: 2)
-        for title in ["A", "B", "C", "D"] { try regularTopic(title, using: inPlay) }
-        XCTAssertEqual(try topicList(), ["A", "B", "D", "C"])
+    func testUnbenchPutsABenchedTopicLastAboveTheLineAndBenchTopicPutsItFirstBelowIt() throws {
+        let service = service()
+        for title in ["A", "B", "C", "D"] { try regularTopic(title, using: service) }
+        _ = try change(service.handle(EnvironmentRequest(.chooseUnbenched([.topic(.named("A")), .topic(.named("B"))]))))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "|", "C", "D"])
 
-        let made = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .topic(.named("C")))))
-        XCTAssertEqual(made.topicID, try records().first { $0.title == "C" }?.id)
-        XCTAssertEqual(try topicList(), ["A", "B", "C", "D"], "no other card goes to the Bench")
-        XCTAssertEqual(try guests(), ["C"])
+        let made = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .topic(.named("D")))))
+        XCTAssertEqual(made.topicID, try records().first { $0.title == "D" }?.id)
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "D", "|", "C"], "no other card moves")
         let observer = TopicStore(paths: paths)
         let token = observer.changeToken()
-        _ = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .topic(.named("C")))))
-        XCTAssertEqual(observer.changeToken(), token, "a Guest that is made a Guest again does not change")
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .topic(.named("D")))))
+        XCTAssertEqual(observer.changeToken(), token, "a card above the line that is unbenched again does not change")
 
-        _ = try change(inPlay.handle(EnvironmentRequest(.benchTopic, target: .topic(.named("A")))))
-        XCTAssertEqual(try topicList(), ["_", "B", "C", "A", "D"], "a Topic from a place leaves an Open Place and goes to the top of the Bench")
-        _ = try change(inPlay.handle(EnvironmentRequest(.fillOpenPlace(place: 1), target: .topic(.named("D")))))
-        XCTAssertEqual(try topicList(), ["D", "B", "C", "A"], "the Benched Topic fills the Open Place, and no other card moves")
+        _ = try change(service.handle(EnvironmentRequest(.benchTopic, target: .topic(.named("A")))))
+        XCTAssertEqual(try topicList(line: true), ["B", "D", "|", "A", "C"], "Bench puts the card first below the line")
 
-        let refused: [(EnvironmentService, EnvironmentCommand, String, TopicFailure.Kind)] = [
-            (inPlay, .makeGuest, "B", .cardNotBenched),
-            (inPlay, .benchTopic, "A", .cardNotInPlay),
-            (inPlay, .fillOpenPlace(place: 1), "A", .placeNotOpen),
-        ]
-        for (service, command, title, kind) in refused {
-            let refusal = try failure(service.handle(EnvironmentRequest(command, target: .topic(.named(title)))))
-            XCTAssertEqual(refusal.kind, kind, "\(command) \(title)")
-            XCTAssertEqual(refusal.phase, .nothingChanged)
-        }
+        let refusal = try failure(service.handle(EnvironmentRequest(.benchTopic, target: .topic(.named("C")))))
+        XCTAssertEqual(refusal.kind, .cardNotAboveLine)
+        XCTAssertEqual(refusal.phase, .nothingChanged)
     }
 
     private func move(_ direction: CardMove, _ title: String, using service: EnvironmentService) -> EnvironmentResponse {
@@ -1257,120 +1230,92 @@ final class TopicServiceCardTests: TopicServiceTestCase {
     }
 
     func testMoveAppliesTheStepOfTheCardAndARefusedStepChangesNothing() throws {
-        let inPlay = service(inPlay: 2)
-        for title in ["A", "B", "C"] { try regularTopic(title, using: inPlay) }
+        let service = service()
+        for title in ["A", "B", "C"] { try regularTopic(title, using: service) }
+        _ = try change(service.handle(EnvironmentRequest(.chooseUnbenched([.topic(.named("A")), .topic(.named("B"))]))))
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        _ = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
-        XCTAssertEqual(try topicList(), ["A", "B", "session:notes", "C"])
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "session:notes", "|", "C"])
 
         let refused: [(CardMove, EnvironmentTarget, TopicFailure.Kind)] = [
             (.up, .topic(.named("A")), .cardAtEnd),
             (.down, .topic(.named("C")), .cardAtEnd),
         ]
         for (direction, target, kind) in refused {
-            let refusal = try failure(inPlay.handle(EnvironmentRequest(.moveCard(direction), target: target)))
+            let refusal = try failure(service.handle(EnvironmentRequest(.moveCard(direction), target: target)))
             XCTAssertEqual(refusal.kind, kind, "\(direction) \(target)")
             XCTAssertEqual(refusal.phase, .nothingChanged)
         }
-        XCTAssertEqual(try topicList(), ["A", "B", "session:notes", "C"], "a refused step changes nothing")
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "session:notes", "|", "C"], "a refused step changes nothing")
 
-        _ = try change(move(.down, "B", using: inPlay))
-        XCTAssertEqual(try topicList(), ["A", "_", "B", "session:notes", "C"], "Down from the last place makes the top Guest and leaves an Open Place")
-        XCTAssertEqual(try guests(), ["B"])
-        _ = try change(move(.up, "B", using: inPlay))
-        XCTAssertEqual(try topicList(), ["A", "B", "session:notes", "C"], "Up from the top Guest fills the Open Place")
-        XCTAssertEqual(try guests(), [])
+        _ = try change(move(.up, "C", using: service))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "session:notes", "C", "|"], "Up from the first card below the line moves it across")
+        _ = try change(move(.down, "C", using: service))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "session:notes", "|", "C"], "Down from the last card above the line moves it across")
+        _ = try change(move(.down, "B", using: service))
+        XCTAssertEqual(try topicList(line: true), ["A", "session:notes", "B", "|", "C"])
 
-        _ = try change(inPlay.handle(EnvironmentRequest(.moveCard(.up), target: .sessionName("notes"))))
-        XCTAssertEqual(try topicList(), ["A", "session:notes", "B", "C"], "Up from the top Guest trades a Board Session with the last place")
-        XCTAssertEqual(try guests(), ["B"])
-        _ = try change(inPlay.handle(EnvironmentRequest(.benchTopic, target: .sessionName("notes"))))
-        XCTAssertEqual(try topicList(), ["A", "_", "B", "C"], "Bench takes the card off the Board and leaves an Open Place")
+        _ = try change(service.handle(EnvironmentRequest(.moveCard(.down), target: .sessionName("notes"))))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "session:notes", "|", "C"])
+        _ = try change(service.handle(EnvironmentRequest(.moveCard(.down), target: .sessionName("notes"))))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "|", "C"], "Down from the last card above the line takes a Board Session off the Board")
         XCTAssertEqual(try boardSessions(), [])
         XCTAssertTrue(try server.snapshot().windows.contains { $0.sessionName == "notes" }, "its Session stays, in No Topic")
     }
 
-    func testMoveUpOnASessionWithNoCardMakesItTheLastGuestAndDownRefuses() throws {
-        let wide = service(inPlay: 3)
-        for title in ["A", "B", "C"] { try regularTopic(title, using: wide) }
+    func testMoveUpOnASessionWithNoCardAddsItDirectlyAboveTheLineAndDownRefuses() throws {
+        let service = service()
+        for title in ["A", "B", "C"] { try regularTopic(title, using: service) }
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
         let notes = EnvironmentRequest(.moveCard(.down), target: .sessionName("notes"))
-        let down = try failure(wide.handle(notes))
+        let down = try failure(service.handle(notes))
         XCTAssertEqual(down.kind, .cardHidden)
-        XCTAssertTrue(down.message.contains("Make it a Guest first: muxify topic make-guest --session"), down.message)
+        XCTAssertTrue(down.message.contains("Add it to the Board first: muxify topic unbench --session"), down.message)
 
         XCTAssertEqual(try boardSessions(), [])
-        _ = try change(wide.handle(EnvironmentRequest(.moveSession(to: .up), target: .sessionName("notes"))))
-        XCTAssertEqual(try topicList(), ["A", "B", "C", "session:notes"], "Up on a Session with no card is Make a Guest")
+        _ = try change(service.handle(EnvironmentRequest(.moveSession(to: .up), target: .sessionName("notes"))))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "C", "session:notes", "|"])
         XCTAssertEqual(try boardSessions().count, 1)
     }
 
-    func testTheSidebarDragPutsAnInPlayCardNextToAnOpenPlace() throws {
-        let inPlay = service(inPlay: 3)
-        for title in ["A", "B", "C", "D"] { try regularTopic(title, using: inPlay) }
-        _ = try change(inPlay.handle(EnvironmentRequest(.benchTopic, target: .topic(.named("B")))))
-        XCTAssertEqual(try topicList(), ["A", "_", "C", "B", "D"])
-        let open = try XCTUnwrap(TopicStore(paths: paths).read().openPlaces.first).id
+    func testPinTakesACardAboveEverythingAndUnpinPutsItLastAboveTheLine() throws {
+        let service = service()
+        for title in ["A", "B", "C", "D"] { try regularTopic(title, using: service) }
+        _ = try change(service.handle(EnvironmentRequest(.chooseUnbenched([.topic(.named("A")), .topic(.named("B"))]))))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "|", "C", "D"])
 
-        _ = try change(inPlay.handle(EnvironmentRequest(.moveCard(.after(.openPlace(open))), target: .topic(.named("A")))))
-        XCTAssertEqual(try topicList(), ["_", "A", "C", "B", "D"], "A goes down past the Open Place, and the Bench does not change")
-    }
-
-    func testPinOfACardInAPlaceLeavesAnOpenPlaceAndUnpinPutsItAtTheEndOfTheGuests() throws {
-        let inPlay = service(inPlay: 2)
-        for title in ["A", "B", "C", "D"] { try regularTopic(title, using: inPlay) }
-        _ = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .topic(.named("C")))))
-        XCTAssertEqual(try topicList(), ["A", "B", "C", "D"])
-
-        _ = try change(inPlay.handle(EnvironmentRequest(.pin, target: .topic(.named("A")))))
-        XCTAssertEqual(try topicList(), ["A", "_", "B", "C", "D"], "D does not move up")
-        _ = try change(inPlay.handle(EnvironmentRequest(.unpin, target: .topic(.named("A")))))
-        XCTAssertEqual(try topicList(), ["_", "B", "C", "A", "D"], "Unpin puts the Topic at the end of the Guests and fills no Open Place")
-        XCTAssertEqual(try guests(), ["A", "C"])
+        _ = try change(service.handle(EnvironmentRequest(.pin, target: .topic(.named("A")))))
+        XCTAssertEqual(try topicList(line: true), ["A", "B", "|", "C", "D"], "the Pinned card is the first of the list")
+        _ = try change(service.handle(EnvironmentRequest(.pin, target: .topic(.named("D")))))
+        XCTAssertEqual(try topicList(line: true), ["A", "D", "B", "|", "C"], "Pin takes a card from below the line too")
+        _ = try change(service.handle(EnvironmentRequest(.unpin, target: .topic(.named("A")))))
+        XCTAssertEqual(try topicList(line: true), ["D", "B", "A", "|", "C"], "Unpin puts the Topic last above the line")
     }
 
     func testPinAndUnpinOfABoardSessionByItsIdAndByItsSession() throws {
-        let inPlay = service(inPlay: 2)
+        let service = service()
+        try regularTopic("First", using: service)
         for name in ["notes", "scratch"] {
             try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path])
-            _ = try change(inPlay.handle(EnvironmentRequest(.makeGuest, target: .sessionName(name))))
-            if name == "notes" { _ = try change(inPlay.handle(EnvironmentRequest(.moveCard(.up), target: .sessionName(name)))) }
+            _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name))))
         }
-        XCTAssertEqual(try topicList(), ["session:notes", "session:scratch"], "notes in place 1 and scratch a Guest")
+        XCTAssertEqual(try topicList(line: true), ["First", "session:notes", "session:scratch", "|"])
         let notes = try XCTUnwrap(TopicStore(paths: paths).read().boardSessions.first { $0.name == "notes" }).id
 
-        _ = try change(inPlay.handle(EnvironmentRequest(.pin, target: .boardSession(notes))))
-        XCTAssertEqual(try topicList(), ["session:notes", "_", "session:scratch"], "Pin from a place leaves an Open Place")
-        _ = try change(inPlay.handle(EnvironmentRequest(.pin, target: .sessionName("scratch"))))
-        XCTAssertEqual(try topicList(), ["session:notes", "session:scratch", "_"], "a Guest goes last among the Pinned cards")
-        var boardSessions = try TopicStore(paths: paths).read().boardSessions
-        XCTAssertEqual(boardSessions.filter(\.isPinned).count, 2)
-        XCTAssertTrue(boardSessions.allSatisfy { !$0.isGuest }, "Pin ends the Guest mark")
-        XCTAssertEqual(try failure(inPlay.handle(EnvironmentRequest(.benchTopic, target: .boardSession(notes)))).phase, .nothingChanged,
-                       "a Pinned card is not In Play, so Bench does not take it")
+        _ = try change(service.handle(EnvironmentRequest(.pin, target: .boardSession(notes))))
+        XCTAssertEqual(try topicList(line: true), ["session:notes", "First", "session:scratch", "|"])
+        _ = try change(service.handle(EnvironmentRequest(.pin, target: .sessionName("scratch"))))
+        XCTAssertEqual(try topicList(line: true), ["session:notes", "session:scratch", "First", "|"], "Pin goes last among the Pinned cards")
+        XCTAssertEqual(try TopicStore(paths: paths).read().boardSessions.filter(\.isPinned).count, 2)
+        XCTAssertEqual(try failure(service.handle(EnvironmentRequest(.benchTopic, target: .boardSession(notes)))).phase, .nothingChanged,
+                       "a Pinned card is neither above nor below the line, so Bench does not take it")
 
-        _ = try change(inPlay.handle(EnvironmentRequest(.unpin, target: .boardSession(notes))))
-        XCTAssertEqual(try topicList(), ["session:scratch", "_", "session:notes"],
-                       "Unpin makes a Guest, with a place free, and fills no Open Place")
-        boardSessions = try TopicStore(paths: paths).read().boardSessions
-        XCTAssertEqual(boardSessions.first { $0.id == notes }.map { [$0.isPinned, $0.isGuest] }, [false, true])
-        _ = try change(inPlay.handle(EnvironmentRequest(.unpin, target: .boardSession(notes))))
-        XCTAssertEqual(try topicList(), ["session:scratch", "_", "session:notes"], "a second Unpin changes nothing")
-    }
-
-    func testTheUpgradeGatherPutsTheBoardSessionsAtTheEndOfInPlayAndASecondGatherWritesNothing() throws {
-        for title in ["A", "B", "C"] { try regularTopic(title, using: service()) }
-        try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
-        _ = try change(service().handle(EnvironmentRequest(.moveCard(.before(.topic(.named("A")))), target: .sessionName("notes"))))
-        XCTAssertEqual(try topicList(), ["session:notes", "A", "B", "C"])
-
-        XCTAssertNil(service(inPlay: 2).gatherGuests())
-        XCTAssertEqual(try topicList(), ["A", "B", "session:notes", "C"])
+        _ = try change(service.handle(EnvironmentRequest(.unpin, target: .boardSession(notes))))
+        XCTAssertEqual(try topicList(line: true), ["session:scratch", "First", "session:notes", "|"], "Unpin puts the card last above the line")
         let observer = TopicStore(paths: paths)
         let token = observer.changeToken()
-        XCTAssertNil(service(inPlay: 2).gatherGuests())
-        XCTAssertEqual(observer.changeToken(), token, "a second gather writes nothing")
+        _ = try change(service.handle(EnvironmentRequest(.unpin, target: .boardSession(notes))))
+        XCTAssertEqual(observer.changeToken(), token, "a second Unpin changes nothing")
     }
 }
 
@@ -1410,7 +1355,6 @@ final class TopicServiceSessionTests: TopicServiceTestCase {
 
     func testSessionMoveUpAndDownStepsAmongTheTopicsSessionsAndMovesABoardSessionsCard() throws {
         let id = try twoSessionPathTopic("Steps")
-        _ = try change(service().handle(EnvironmentRequest(.benchTopic, target: .topic(.id(id)))))
         let live = try server.snapshot().windows.filter { $0.topicID == id }
         let game = try XCTUnwrap(live.first { $0.sessionName == "game/steps" }), tools = try XCTUnwrap(live.first { $0.sessionName == "tools/steps" })
         let paths = { try XCTUnwrap(self.records().first { $0.id == id }).sessions.compactMap { $0["directory"]?.string }.map(Folder.local) }
@@ -1431,15 +1375,15 @@ final class TopicServiceSessionTests: TopicServiceTestCase {
         XCTAssertEqual(try paths(), [tools.sessionPath, game.sessionPath].map(Folder.local), "a failed step changes nothing")
 
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("notes"))))
+        _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
         try server.run(["new-session", "-d", "-s", "chores", "-c", sessionPath.folder.path])
-        _ = try change(service().handle(EnvironmentRequest(.makeGuest, target: .sessionName("chores"))))
+        _ = try change(service().handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("chores"))))
         XCTAssertEqual(try topicList(), ["Steps", "session:notes", "session:chores"])
         let chores = try XCTUnwrap(try server.snapshot().windows.first { $0.sessionName == "chores" }?.sessionID)
         XCTAssertEqual(try change(step(.up, .sessionName("chores"))).session, SessionID(rawValue: chores))
-        XCTAssertEqual(try topicList(), ["Steps", "session:chores", "session:notes"], "a Board Session's card steps among the Guests")
+        XCTAssertEqual(try topicList(), ["Steps", "session:chores", "session:notes"], "a Board Session's card steps among the cards")
         _ = try change(step(.up, .sessionName("chores")))
-        XCTAssertEqual(try boardSessions().filter { !$0.isGuest }.map(\.name), ["chores"], "Up from the top Guest gives it the next place")
+        XCTAssertEqual(try topicList(), ["session:chores", "Steps", "session:notes"], "and past a Topic")
     }
 
     func testNewTopicFromPaneMovesThePanesWindowIntoANewUntitledTopic() throws {

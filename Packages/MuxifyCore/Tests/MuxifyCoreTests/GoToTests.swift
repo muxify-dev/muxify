@@ -24,7 +24,7 @@ final class GoToTests: XCTestCase {
     }
 
     private func boardSession(_ id: String, _ name: String) -> BoardSession {
-        BoardSession(id: id, order: 0, isGuest: true, session: .object([
+        BoardSession(id: id, order: 0, session: .object([
             "id": .string(id), "name": .string(name), "base_name": .string(name), "directory": .string("/work/" + name), "windows": .array([]),
         ]))
     }
@@ -35,7 +35,7 @@ final class GoToTests: XCTestCase {
         var topics = Config.Topics()
         topics.tags = tags
         let marks = AgentMarks(agents, notifications: Config.Notifications())
-        let board = Board(records: records, openPlaces: [], boardSessions: boardSessions, windows: windows, marks: marks, topics: topics)
+        let board = Board(records: records, benchLine: TopicContents.lineAfterEveryCard, boardSessions: boardSessions, windows: windows, marks: marks, topics: topics)
         return GoToInput(board: board, records: records, windows: windows, sessionPaths: sessionPaths ?? [game, notes], sessionMarks: marks.sessions,
                          tags: tags, visits: visits.mapValues(Date.init(timeIntervalSince1970:)), current: current, home: "/home", now: now)
     }

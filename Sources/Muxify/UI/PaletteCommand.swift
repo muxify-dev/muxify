@@ -24,7 +24,7 @@ enum PaletteCommand: String, CaseIterable {
     case moveTopicDown = "Move Topic Down"
     case pinTopic = "Pin"
     case unpinTopic = "Unpin"
-    case makeGuest = "Make a Guest"
+    case unbench = "Unbench"
     case bench = "Bench"
     case maximize = "Maximize"
     case restore = "Restore"
@@ -45,7 +45,9 @@ enum PaletteCommand: String, CaseIterable {
     case switchToSessions = "Switch to Sessions"
     case switchToBoard = "Switch to Board"
     case toggleBench = "Toggle Bench"
-    case chooseInPlay = "Choose In Play…"
+    case chooseUnbenched = "Choose Unbenched…"
+    case raiseBenchLine = "Raise the Bench line"
+    case lowerBenchLine = "Lower the Bench line"
     case replaceFromBench = "Replace from Bench…"
     case showTerminal = "Show Terminal"
     case hideTerminal = "Hide Terminal"
@@ -122,7 +124,9 @@ enum PaletteCommand: String, CaseIterable {
         case .showSidebar, .hideSidebar: .toggleSidebar
         case .switchToSessions, .switchToBoard: .toggleSidebarMode
         case .toggleBench: .toggleBench
-        case .chooseInPlay: .chooseInPlay
+        case .chooseUnbenched: .chooseUnbenched
+        case .raiseBenchLine: .raiseBenchLine
+        case .lowerBenchLine: .lowerBenchLine
         case .replaceFromBench: .replaceFromBench
         case .showTerminal, .hideTerminal: .toggleTerminal
         case .showBrowser, .hideBrowser: .toggleBrowser
@@ -153,11 +157,12 @@ enum PaletteCommand: String, CaseIterable {
         case .renameWindow: .verb(.windowRename)
         case .editTags: .verb(.topicTag)
         case .moveTopicUp, .moveTopicDown: .verbs([.topicMove, .sessionMove])
-        case .chooseInPlay: .verb(.topicChooseInPlay)
+        case .chooseUnbenched: .verb(.topicChooseUnbenched)
+        case .raiseBenchLine, .lowerBenchLine: .verb(.boardBenchLine)
         case .replaceFromBench: .verb(.topicReplaceFromBench)
         case .pinTopic: .verb(.topicPin)
         case .unpinTopic: .verb(.topicUnpin)
-        case .makeGuest: .verb(.topicMakeGuest)
+        case .unbench: .verb(.topicUnbench)
         case .bench: .verb(.topicBench)
         case .newWindow: .verb(.windowNew)
         case .newSession: .verb(.sessionNew)
@@ -228,10 +233,10 @@ extension CommandPalette {
             case .moveTopicUp: return canChangeTopics && store.canMoveActiveCard(.previous)
             case .moveTopicDown: return canChangeTopics && store.canMoveActiveCard(.next)
             case .pinTopic, .unpinTopic:
-                guard canChangeTopics, let pinned = store.currentGuestCard.flatMap(store.pinState) else { return false }
+                guard canChangeTopics, let pinned = store.currentActionCard.flatMap(store.pinState) else { return false }
                 return pinned == (command == .unpinTopic)
-            case .makeGuest: return canChangeTopics && store.currentGuestCard.map { store.guestState(of: $0) == false } == true
-            case .bench: return canChangeTopics && store.currentGuestCard.map(store.canBench) == true
+            case .unbench: return canChangeTopics && store.currentActionCard.map { store.boardPresence(of: $0) == false } == true
+            case .bench: return canChangeTopics && store.currentActionCard.map(store.canBench) == true
             case .installExtensions: return store.link.isOnThisMac
             // Only a build with an updater has it (UpdateFeed); its result shows on the Update Button.
             case .checkForUpdates: return UpdateModel.shared != nil
@@ -256,8 +261,10 @@ extension CommandPalette {
             case .hideSidebar: return store.sidebarShown
             case .switchToSessions, .switchToBoard:
                 return store.sidebarModeSwitchRefusal == nil && store.sidebarModeSwitchTitle == command.rawValue
-            case .toggleBench: return store.board.isBenchShown != nil
-            case .chooseInPlay: return store.canChooseInPlay
+            case .toggleBench: return store.canToggleBench
+            case .chooseUnbenched: return store.canChooseUnbenched
+            case .raiseBenchLine: return store.canMoveBenchLine(.up)
+            case .lowerBenchLine: return store.canMoveBenchLine(.down)
             case .replaceFromBench: return store.canReplaceFromBench
             case .showTerminal: return !store.panelLayout.shows(.terminal) && store.canToggle(.terminal)
             case .hideTerminal: return store.panelLayout.shows(.terminal) && store.canToggle(.terminal)
@@ -295,7 +302,7 @@ extension CommandPalette {
         }
         switch command {
         case .newTopic, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .settleTopic,
-             .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .renameWindow, .editTags, .chooseInPlay, .replaceFromBench, .clearBrowserHistory,
+             .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .renameWindow, .editTags, .chooseUnbenched, .replaceFromBench, .clearBrowserHistory,
              .newWorktree, .removeWorktree: break
         default: close()
         }
@@ -319,14 +326,16 @@ extension CommandPalette {
         case .renameWindow:
             if let window = store.selectedWindow { begin(.text(.renameWindow(window)), text: window.name, keepingHistory: true) }
         case .editTags: if let id = store.activeTopicID { store.presentEditTags(of: id, keepingHistory: true) }
-        case .makeGuest: if let card = store.currentGuestCard { store.makeGuest(card) }
-        case .bench: if let card = store.currentGuestCard { store.bench(card) }
+        case .unbench: if let card = store.currentActionCard { store.unbench(card) }
+        case .bench: if let card = store.currentActionCard { store.bench(card) }
         case .moveTopicUp: store.moveActiveCard(.previous)
         case .moveTopicDown: store.moveActiveCard(.next)
-        case .pinTopic: if let card = store.currentGuestCard { store.pin(card, true) }
-        case .unpinTopic: if let card = store.currentGuestCard { store.pin(card, false) }
+        case .pinTopic: if let card = store.currentActionCard { store.pin(card, true) }
+        case .unpinTopic: if let card = store.currentActionCard { store.pin(card, false) }
         case .toggleBench: store.toggleBench()
-        case .chooseInPlay: store.presentChooseInPlay(keepingHistory: true)
+        case .chooseUnbenched: store.presentChooseUnbenched(keepingHistory: true)
+        case .raiseBenchLine: store.moveBenchLine(.up)
+        case .lowerBenchLine: store.moveBenchLine(.down)
         case .replaceFromBench: store.presentReplaceFromBench(keepingHistory: true)
         case .nextSession, .previousSession, .nextTopic, .previousTopic:
             if let step = command.keybinding?.step { store.step(step.level, step.direction) }

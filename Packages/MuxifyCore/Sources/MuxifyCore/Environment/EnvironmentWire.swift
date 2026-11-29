@@ -17,6 +17,7 @@ extension EnvironmentChange: Codable {
     private enum CodingKeys: String, CodingKey {
         case session, topic, value
         case openPlaces = "open_places"
+        case benchLine = "bench_line"
         case boardSessions = "board_sessions"
         case server
     }
@@ -27,8 +28,10 @@ extension EnvironmentChange: Codable {
             self = .session(id, try values.decodeIfPresent(EnvironmentSession.self, forKey: .value))
         } else if let id = try values.decodeIfPresent(String.self, forKey: .topic) {
             self = .topic(id, try values.decodeIfPresent(TopicRecord.self, forKey: .value))
-        } else if let places = try values.decodeIfPresent([OpenPlace].self, forKey: .openPlaces) {
-            self = .openPlaces(places)
+        } else if try values.decodeIfPresent([JSONValue].self, forKey: .openPlaces) != nil {
+            self = .openPlaces
+        } else if values.contains(.benchLine) {
+            self = .benchLine(try values.decode(Double?.self, forKey: .benchLine))
         } else if let boardSessions = try values.decodeIfPresent([BoardSession].self, forKey: .boardSessions) {
             self = .boardSessions(boardSessions)
         } else if let server = try values.decodeIfPresent(EnvironmentServer.self, forKey: .server) {
@@ -47,7 +50,8 @@ extension EnvironmentChange: Codable {
         case .topic(let id, let record):
             try values.encode(id, forKey: .topic)
             try values.encode(record, forKey: .value)
-        case .openPlaces(let places): try values.encode(places, forKey: .openPlaces)
+        case .openPlaces: try values.encode([JSONValue](), forKey: .openPlaces)
+        case .benchLine(let order): try values.encode(order, forKey: .benchLine)
         case .boardSessions(let boardSessions): try values.encode(boardSessions, forKey: .boardSessions)
         case .server(let server): try values.encode(server, forKey: .server)
         }

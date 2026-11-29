@@ -38,7 +38,7 @@ final class TopicRequestURLTests: XCTestCase {
     }
 
     func testLockAndUnlockAreGoneAndNameTheCommandToUse() {
-        for (path, verb) in [("lock", "make-guest"), ("unlock", "bench")] {
+        for (path, verb) in [("lock", "unbench"), ("unlock", "bench")] {
             XCTAssertThrowsError(try request("muxify://topic/\(path)?session=notes")) { error in
                 XCTAssertEqual((error as? TopicRequestError)?.description,
                                "muxify://topic/\(path) is gone. Use: muxify topic \(verb) --session <name>")

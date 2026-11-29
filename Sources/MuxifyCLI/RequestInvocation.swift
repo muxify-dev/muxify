@@ -55,12 +55,12 @@ struct RequestInvocation: Equatable {
         case zoomPane
         case kill(session: Bool)
         case pin(Bool)
-        /// Make a Guest of the Benched Topic.
+        /// Unbench of a Topic: the Benched Topic goes last above the Bench line.
+        case unbench
+        /// `topic make-guest`, an alias of `unbench` that says so on stderr (ADR 0106).
         case makeGuest
-        /// Bench of a Topic: the In Play Topic goes to the top of the Bench.
+        /// Bench of a Topic: the Topic above the Bench line goes first below it.
         case benchTopic
-        /// The Topic fills the Open Place at this In Play place, counted from 1.
-        case fillPlace(Int)
         /// Nil clears the Topic Note.
         case note(String?)
         /// The Topic's card, one place up or down.
@@ -69,9 +69,11 @@ struct RequestInvocation: Equatable {
         case placeCard(next: CardName, after: Bool)
         /// The card that trades places with the Topic's card, as a drag across the Bench line does.
         case tradeCard(with: CardName)
-        /// The cards In Play, in their order, and then the top of the Bench.
-        case chooseInPlay([CardName])
-        /// The Benched card that takes the place of the target's card In Play.
+        /// The cards above the Bench line, in their order; every other card that is not Pinned goes below it (ADR 0107).
+        case chooseUnbenched([CardName])
+        /// The Bench line one card up or down, or directly after a card (ADR 0106).
+        case moveBenchLine(BenchLineStep)
+        /// The Benched card that takes the position of the target's card above the Bench line.
         case replaceFromBench(with: CardName)
         /// The Session one place up or down among its Topic's Sessions, or a Board Session's card.
         case moveSession(TopicSessionPlacement)
@@ -100,8 +102,8 @@ struct RequestInvocation: Equatable {
                 return [.topic, .window, .pane]
             case .moveSession: return [.session, .boardSession, .pane]
             case .moveWholeSession: return [.session, .pane]
-            case .makeGuest: return [.topic, .session, .window, .pane]
-            case .replaceFromBench, .fillPlace: return [.topic, .session, .boardSession, .window, .pane]
+            case .unbench, .makeGuest: return [.topic, .session, .window, .pane]
+            case .replaceFromBench: return [.topic, .session, .boardSession, .window, .pane]
             case .benchTopic, .pin: return [.topic, .session, .boardSession, .window, .pane]
             case .reopen, .startFresh: return [.topic, .boardSession]
             case .moveWindow, .moveToNewTopic, .removeWindowFromTopic: return [.window, .pane]
@@ -116,7 +118,7 @@ struct RequestInvocation: Equatable {
             case .markRead(_, .session): return [.session, .window, .pane]
             case .markRead(_, .window): return [.window, .pane]
             case .markRead(_, .pane): return [.pane]
-            case .list, .environmentShow, .markAllRead, .chooseInPlay, .forgetSettled, .createWorktree, .removeWorktree, .listWorktrees,
+            case .list, .environmentShow, .markAllRead, .chooseUnbenched, .moveBenchLine, .forgetSettled, .createWorktree, .removeWorktree, .listWorktrees,
                  .visitSessionPath, .visitSession: return []
             }
         }
@@ -130,7 +132,7 @@ struct RequestInvocation: Equatable {
                 return .read
             // Each of these gives one end state however many times it runs: it sets a value, or it finds what its
             // first run made.
-            case .new, .tag, .note, .rename, .pin, .markRead, .markAllRead, .chooseInPlay, .sortSessions, .visitSessionPath,
+            case .new, .tag, .note, .rename, .pin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions, .visitSessionPath,
                  .visitSession:
                 return .rerun
             // Without a new Worktree, a second run finds the Session by its name. A new Worktree has setup that only
@@ -141,7 +143,7 @@ struct RequestInvocation: Equatable {
             // Session or a Window that tmux makes again, a Topic that is no longer where the first run found it.
             case .settle, .forget, .forgetSettled, .reopen, .startFresh, .moveWindow, .placeWindow, .moveToNewTopic, .moveToNewWindow,
                  .removeSessionFromTopic, .removeWindowFromTopic, .newWindow, .newSession, .renameSession, .renameWindow, .zoomPane, .kill,
-                 .makeGuest, .benchTopic, .fillPlace, .moveCard, .placeCard, .tradeCard, .replaceFromBench, .moveSession,
+                 .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .tradeCard, .replaceFromBench, .moveSession,
                  .moveWholeSession, .createWorktree, .removeWorktree:
                 return .inDoubt
             }
@@ -158,7 +160,7 @@ struct RequestInvocation: Equatable {
         /// A Tag change needs no SessionPath, and a command that shows a Topic finds only the SessionPaths of its Sessions.
         var findsAllSessionPaths: Bool {
             switch self {
-            case .new, .environmentShow, .tag, .note, .pin, .makeGuest, .benchTopic, .fillPlace, .moveCard, .placeCard, .tradeCard, .chooseInPlay, .replaceFromBench, .moveSession, .sortSessions, .markRead, .markAllRead,
+            case .new, .environmentShow, .tag, .note, .pin, .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .tradeCard, .chooseUnbenched, .replaceFromBench, .moveSession, .sortSessions, .markRead, .markAllRead,
                  .forgetSettled, .placeWindow, .zoomPane, .createWorktree, .removeWorktree, .listWorktrees, .visitSessionPath, .visitSession: return false
             default: return !showsTopic
             }
@@ -197,11 +199,12 @@ struct RequestInvocation: Equatable {
             case .placeWindow: return "window move"
             case .kill(let session): return session ? "session kill" : "window kill"
             case .pin(let pinned): return pinned ? "topic pin" : "topic unpin"
+            case .unbench: return "topic unbench"
             case .makeGuest: return "topic make-guest"
             case .benchTopic: return "topic bench"
-            case .fillPlace: return "topic fill-place"
+            case .moveBenchLine: return "board bench-line"
             case .moveCard, .placeCard, .tradeCard: return "topic move"
-            case .chooseInPlay: return "topic choose-in-play"
+            case .chooseUnbenched: return "topic choose-unbenched"
             case .replaceFromBench: return "topic replace-from-bench"
             case .moveSession, .moveWholeSession: return "session move"
             case .sortSessions: return "topic sort-sessions"
@@ -216,6 +219,12 @@ struct RequestInvocation: Equatable {
         }
     }
 
+    /// How `board bench-line` moves the line.
+    enum BenchLineStep: Equatable {
+        case up, down
+        case after(CardName)
+    }
+
     /// Where `session move` takes a whole Session.
     enum SessionDestination: Equatable {
         case topic(String)
@@ -223,19 +232,17 @@ struct RequestInvocation: Equatable {
     }
 
     /// A card of the Board as a command line names it: an open Topic by id or label, a Board Session by the name or id
-    /// of its live Session or by its own id, or an Open Place by id.
+    /// of its live Session or by its own id.
     enum CardName: Equatable {
         case topic(String)
         case session(String)
         case boardSession(String)
-        case openPlace(String)
 
         /// A Session name becomes its id here, because a card on the wire names a live Board Session by its tmux id.
         var ref: BoardCardRef {
             get throws {
                 switch self {
                 case .topic(let name): return .topic(.named(name))
-                case .openPlace(let id): return .openPlace(id)
                 case .boardSession(let id): return .boardSession(id)
                 case .session(let value):
                     guard let window = try TmuxServer.local.snapshot().windows.first(where: { $0.sessionID == value || $0.sessionName == value }),
@@ -378,6 +385,9 @@ extension RequestInvocation {
     /// Runs the command and prints its answer. With a Request, the ledger decides first: a Request that has its answer
     /// prints it again and changes nothing.
     func run() async throws -> Int32 {
+        if case .makeGuest = command {
+            FileHandle.standardError.write(Data("muxify: topic make-guest is now topic unbench; make-guest is an alias that Muxify will remove.\n".utf8))
+        }
         guard let request else { return try await answer().reply.emit() }
         let reply: RequestReply
         do {
@@ -478,7 +488,12 @@ extension RequestInvocation {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             // The snapshot is the whole answer of `environment show`, so it prints with no key around it.
-            if case .snapshot(let snapshot) = response { line(String(decoding: try encoder.encode(EnvironmentShown(snapshot: snapshot, sidebar: sidebar, capabilities: EnvironmentShown.cliCapabilities)), as: UTF8.self)) }
+            // Its `unpinned` stays the `in_play` mapping, and `bench_line_board` has the Bench line form (ADR 0106; protocol 3
+            // removes the mapping).
+            if case .snapshot(let snapshot) = response {
+                let shown = LegacyShown(forEnvironmentShow: snapshot, sidebar: sidebar, capabilities: EnvironmentShown.cliCapabilities)
+                line(String(decoding: try encoder.encode(shown), as: UTF8.self))
+            }
             else { line(String(decoding: try encoder.encode(response), as: UTF8.self)) }
         case .text:
             switch response {
@@ -647,13 +662,15 @@ extension RequestInvocation {
         case .placeWindow(let placement): return .moveWindow(to: placement)
         case .kill(let session): return session ? .killSession : .killWindow
         case .pin(let pinned): return pinned ? .pin : .unpin
-        case .makeGuest: return .makeGuest
+        case .unbench, .makeGuest: return .unbenchTopic
         case .benchTopic: return .benchTopic
-        case .fillPlace(let place): return .fillOpenPlace(place: place)
+        case .moveBenchLine(.up): return .moveBenchLine(.up)
+        case .moveBenchLine(.down): return .moveBenchLine(.down)
+        case .moveBenchLine(.after(let card)): return .moveBenchLine(.after(try card.ref))
         case .moveCard(let move): return .moveCard(move)
         case .placeCard(let other, let after): return .moveCard(after ? .after(try other.ref) : .before(try other.ref))
         case .tradeCard(let other): return .moveCard(.trade(try other.ref))
-        case .chooseInPlay(let cards): return .chooseInPlay(try cards.map { try $0.ref })
+        case .chooseUnbenched(let cards): return .chooseUnbenched(try cards.map { try $0.ref })
         case .replaceFromBench(let benched): return .replaceFromBench(with: try benched.ref)
         case .moveSession(let placement): return .moveSession(to: placement)
         case .moveWholeSession(.topic(let topic)): return .move(to: .topic(.named(topic)))
@@ -743,9 +760,10 @@ extension EnvironmentShown {
     /// The `capabilities` of `environment show --json`: the options that this command line takes and an older one
     /// does not. A caller sends `--request` only when the list has `request`, and reads `session-paths` with no Topic
     /// only when the list has `session-paths`, names a Board Session with `--board-session` only when the list has
-    /// `board`, and runs `go-to` only when the list has `go-to`. All are of this command line, so a `snapshot` item
+    /// `board`, runs `go-to` only when the list has `go-to`, and reads the Bench line in `bench_line_board` and sends
+    /// `unbench_topic`, `move_bench_line` and `choose_unbenched` only when the list has `bench-line`. All are of this command line, so a `snapshot` item
     /// has none.
-    static let cliCapabilities = ["request", "session-paths", "board", "go-to"]
+    static let cliCapabilities = ["request", "session-paths", "board", "go-to", "bench-line"]
 }
 
 /// The `--json` form of `topic show --conversations`.

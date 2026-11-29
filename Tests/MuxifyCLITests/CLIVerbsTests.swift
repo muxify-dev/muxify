@@ -135,7 +135,6 @@ final class CLIVerbsTests: XCTestCase {
             (["topic", "move", "--before", "Next"], request(.placeCard(next: .topic("Next"), after: false))),
             (["topic", "move", "--after-session", "notes", "--topic", "Fix"],
              request(.placeCard(next: .session("notes"), after: true), target: .topic(.named("Fix")))),
-            (["topic", "move", "--before-place", "cd69b134"], request(.placeCard(next: .openPlace("cd69b134"), after: false))),
             (["session", "move", "up", "--session", "notes"], request(.moveSession(.up), target: .sessionName("notes"))),
             (["session", "move", "down"], request(.moveSession(.down))),
             (["session", "move", "--new-topic", "--session", "notes"], request(.moveWholeSession(to: .newTopic(title: "")), target: .sessionName("notes"))),
@@ -144,14 +143,19 @@ final class CLIVerbsTests: XCTestCase {
              request(.moveWholeSession(to: .topic("Fix")), target: .pane(try XCTUnwrap(PaneID(rawValue: "%3"))))),
             (["topic", "sort-sessions", "--topic", "Fix"], request(.sortSessions, target: .topic(.named("Fix")))),
             (["topic", "replace-from-bench", "--with", "Next"], request(.replaceFromBench(with: .topic("Next")))),
-            (["topic", "fill-place", "2"], request(.fillPlace(2))),
-            (["topic", "fill-place", "1", "--topic", "Fix"], request(.fillPlace(1), target: .topic(.named("Fix")))),
-            (["topic", "choose-in-play", "--topic", "B", "--session", "notes", "--topic", "A"],
-             request(.chooseInPlay([.topic("B"), .session("notes"), .topic("A")]))),
+            (["topic", "unbench"], request(.unbench)),
+            (["topic", "unbench", "--session", "notes"], request(.unbench, target: .sessionName("notes"))),
+            (["topic", "make-guest", "--topic", "Fix"], request(.makeGuest, target: .topic(.named("Fix")))),
+            (["board", "bench-line", "up"], request(.moveBenchLine(.up))),
+            (["board", "bench-line", "down"], request(.moveBenchLine(.down))),
+            (["board", "bench-line", "--after", "Fix"], request(.moveBenchLine(.after(.topic("Fix"))))),
+            (["board", "bench-line", "--after-session", "notes"], request(.moveBenchLine(.after(.session("notes"))))),
+            (["board", "bench-line", "--after-board-session", "g1"], request(.moveBenchLine(.after(.boardSession("g1"))))),
+            (["topic", "choose-unbenched", "--topic", "B", "--session", "notes", "--topic", "A"],
+             request(.chooseUnbenched([.topic("B"), .session("notes"), .topic("A")]))),
             (["topic", "replace-from-bench", "--with", "Next", "--board-session", "g1"],
              request(.replaceFromBench(with: .topic("Next")), target: .boardSession("g1"))),
-            (["topic", "fill-place", "1", "--board-session", "g1"], request(.fillPlace(1), target: .boardSession("g1"))),
-            (["topic", "choose-in-play", "--board-session", "g1", "--topic", "A"], request(.chooseInPlay([.boardSession("g1"), .topic("A")]))),
+            (["topic", "choose-unbenched", "--board-session", "g1", "--topic", "A"], request(.chooseUnbenched([.boardSession("g1"), .topic("A")]))),
         ]
         for (arguments, expected) in cases {
             XCTAssertEqual(try CLICommand(arguments: arguments, environment: inside), expected, "\(arguments)")
@@ -159,21 +163,38 @@ final class CLIVerbsTests: XCTestCase {
         XCTAssertThrowsError(try CLICommand(arguments: ["topic", "replace-from-bench", "--with-session", "notes"], environment: inside)) {
             XCTAssertTrue("\($0)".contains("no Board Session is on the Bench"), "\($0)")
         }
+        XCTAssertThrowsError(try CLICommand(arguments: ["topic", "choose-unbenched"], environment: inside), "no card chosen") { error in
+            XCTAssertEqual((error as? CLIError)?.exitCode, 2)
+            XCTAssertTrue("\(error)".contains("at least one card"), "\(error)")
+        }
+        // The verbs of the Board before the Bench line fail with an error that names the new verb (ADR 0106).
+        for (arguments, named) in [(["topic", "fill-place", "2"], "topic unbench"), (["topic", "fill-place"], "topic unbench"),
+                                   (["topic", "choose-in-play", "--topic", "A"], "topic choose-unbenched"),
+                                   (["topic", "choose-in-play"], "topic choose-unbenched"),
+                                   (["topic", "move", "--before-place", "cd69b134"], "board bench-line"),
+                                   (["topic", "move", "--after-place", "cd69b134"], "board bench-line")] {
+            XCTAssertThrowsError(try CLICommand(arguments: arguments, environment: inside), "\(arguments)") { error in
+                XCTAssertEqual((error as? CLIError)?.exitCode, 2, "\(arguments)")
+                XCTAssertTrue("\(error)".contains(named), "\(arguments): \(error)")
+            }
+        }
         for arguments in [["topic", "pin", "now"], ["topic", "move"], ["topic", "move", "left"], ["topic", "move", "up", "down"],
                           ["topic", "move", "up", "--trade-with", "Next"], ["topic", "move", "--trade-with", ""],
                           ["topic", "move", "--trade-with", "A", "--trade-with-session", "notes"],
                           ["topic", "move", "--before", "A", "--after", "B"], ["topic", "move", "--before", "A", "--trade-with", "B"],
                           ["topic", "move", "up", "--before", "A"], ["topic", "move", "--after", ""], ["topic", "move", "--before", "A", "B"],
-                          ["topic", "move", "--before-place", "a", "--before-place", "b"],
+                          ["board", "bench-line"], ["board", "bench-line", "sideways"], ["board", "bench-line", "up", "down"],
+                          ["board", "bench-line", "up", "--after", "A"], ["board", "bench-line", "--after", ""],
+                          ["board", "bench-line", "--after", "A", "--after-session", "b"], ["board", "bench-line", "up", "--topic", "A"],
+                          ["topic", "unbench", "--board-session", "g1"], ["topic", "unbench", "now"],
                           ["session", "move", "up", "--window", "@1"], ["session", "move", "up", "--topic", "Fix"],
                           ["session", "move", "--new-topic", "--window", "@1"], ["session", "move", "--new-topic", "a", "b"],
                           ["session", "move", "--topic", "Fix", "--new-topic"], ["session", "move", "--topic", ""],
                           ["topic", "replace-from-bench"], ["topic", "replace-from-bench", "Next"],
                           ["topic", "replace-from-bench", "--with", "Next", "--with-session", "notes"],
                           ["topic", "replace-from-bench", "--with", "A", "--with", "B"], ["topic", "replace-from-bench", "--with", ""],
-                          ["topic", "choose-in-play"], ["topic", "choose-in-play", "A"], ["topic", "choose-in-play", "--topic", ""],
-                          ["topic", "choose-in-play", "--window", "@1"],
-                          ["topic", "fill-place"], ["topic", "fill-place", "0"], ["topic", "fill-place", "one"], ["topic", "fill-place", "1", "2"]] {
+                          ["topic", "choose-unbenched", "A"], ["topic", "choose-unbenched", "--topic", ""],
+                          ["topic", "choose-unbenched", "--window", "@1"]] {
             XCTAssertThrowsError(try CLICommand(arguments: arguments, environment: inside), "\(arguments)") { error in
                 XCTAssertEqual((error as? CLIError)?.exitCode, 2, "\(arguments)")
             }

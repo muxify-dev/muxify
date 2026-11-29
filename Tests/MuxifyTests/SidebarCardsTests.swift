@@ -10,7 +10,7 @@ final class SidebarCardsTests: XCTestCase {
                  savedSessionID: guest ? session : "")
     }
 
-    private let boardSessions = [BoardSession(id: "$4", order: 4, isGuest: true)]
+    private let boardSessions = [BoardSession(id: "$4", order: 4)]
 
     private func agent(in session: String, _ status: AgentStatus, unread: Bool = false) -> TmuxPane {
         TmuxPane(id: "%" + session.dropFirst() + status.rawValue, windowID: "@" + session.dropFirst(), command: "claude", agent: "claude",
@@ -29,14 +29,12 @@ final class SidebarCardsTests: XCTestCase {
             topic("pinned", order: 9) { $0.isPinned = true },
             topic("alpha", order: 0) { $0.isUnread = true },
             topic("beta", order: 2) { $0.sessions = [.object(["id": .string("saved"), "directory": .string("/work")])] },
-            topic("guest", order: 3) { $0.isGuest = true },
+            topic("guest", order: 3),
             topic("untitled-a", order: 5, title: "") { $0.slug = "untitled-2" },
             topic("untitled-b", order: 6, title: ""),
             topic("chores", order: 7) { $0.isUnread = true },
         ]
     }
-
-    private let openPlaces = [OpenPlace(id: "gap", order: 1)]
 
     private var tmux: TmuxSnapshot {
         let windows = [window("$1", topic: "pinned"), window("$2", topic: "alpha"), window("$3", topic: "guest"), window("$4", guest: true),
@@ -46,43 +44,36 @@ final class SidebarCardsTests: XCTestCase {
         return TmuxSnapshot(windows: windows, clients: [], panes: panes, serverRunning: true)
     }
 
-    private func config(inPlay: Int) -> Config {
-        var config = Config()
-        config.topics.inPlay = inPlay
-        return config
-    }
-
-    /// Each section as lines of `kind id label state mark`, as the Sidebar lists its cards.
-    private func sidebar(inPlay: Int) -> [String: [String]] {
+    /// Each section as lines of `kind id label state mark`, as the Sidebar lists its cards. The Bench line is after the
+    /// Board Session, so four cards show and three wait.
+    private func sidebar() -> [String: [String]] {
         let tmux = tmux
-        let model = BoardModel(records: records, openPlaces: openPlaces, boardSessions: boardSessions, windows: tmux.windows, config: config(inPlay: inPlay),
+        let model = BoardModel(records: records, benchLine: 4.5, boardSessions: boardSessions, windows: tmux.windows, config: Config(),
                                 selection: TopicSelection(), benchShown: true, agents: tmux.agents)
         var sections: [String: [String]] = [:]
         var section = "pinned"
         for item in model.list {
             switch item {
             case .card(let row):
-                if section == "pinned", !row.isPinned { section = "places" }
+                if section == "pinned", !row.isPinned { section = "above" }
                 switch row.id {
                 case .topic(let id): sections[section, default: []].append(["topic", id, row.title, row.state?.rawValue ?? "-", row.mark?.rawValue ?? "-"].joined(separator: " "))
                 case .session(let session): sections[section, default: []].append(["session", session, row.mark?.rawValue ?? "-"].joined(separator: " "))
                 case .noTopic: XCTFail("No Topic has no card")
                 }
-            case .openPlace(let id, _): sections[section, default: []].append("open " + id)
-            case .guestsLine: section = "guests"
-            case .benchLine: section = "bench"
+            case .benchLine: section = "below"
             case .noTopicSession: XCTFail("no No Topic Session is open")
             }
         }
         return sections
     }
 
-    func testEachInPlaySectionShowsItsCardsWithTheirLabelsStatesAndMarks() {
-        let shown = sidebar(inPlay: 2)
+    func testEachSectionShowsItsCardsWithTheirLabelsStatesAndMarks() {
+        let shown = sidebar()
         XCTAssertEqual(shown["pinned"], ["topic pinned Pinned live working"])
-        XCTAssertEqual(shown["places"], ["topic alpha Alpha live blocked", "open gap"], "the fixture covers an Open Place")
-        XCTAssertEqual(shown["guests"], ["topic guest Guest live -", "session $4 failed"])
-        XCTAssertEqual(shown["bench"], ["topic beta Beta dormant -", "topic untitled-a Untitled 2 empty -",
-                                        "topic untitled-b Untitled 1 live done", "topic chores Chores live unread"])
+        XCTAssertEqual(shown["above"], ["topic alpha Alpha live blocked", "topic beta Beta dormant -", "topic guest Guest live -",
+                                        "session $4 failed"])
+        XCTAssertEqual(shown["below"], ["topic untitled-a Untitled 2 empty -", "topic untitled-b Untitled 1 live done",
+                                        "topic chores Chores live unread"])
     }
 }

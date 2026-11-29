@@ -7,74 +7,50 @@ public enum TopicCards {
 
     /// What one step does, one case for each effect.
     public enum Outcome: Equatable, Sendable {
-        /// The card goes before or after a neighbor in its own section, or among the cards with its Pin.
+        /// The card goes before or after a neighbor among the cards on its side of the Bench line, or among the Pinned
+        /// cards.
         case reorder(TopicPlacement)
-        /// Down from the last place: the card becomes the top Guest and leaves an Open Place.
-        case toGuests
-        /// Up from the top Guest: the card fills the lowest Open Place.
-        case fill(openPlace: String)
-        /// Up from the top Guest, with every place full: the card trades with the card in the last place.
-        case trade(BoardCardID)
-        /// Up from the top Guest, with room in the places and no Open Place: the card takes the next place.
-        case takePlace
-        /// Down from the last Guest: a Topic goes to the top of the Bench, and a Board Session leaves the Board.
+        /// Down from the last card above the Bench line: the card goes first below it (ADR 0106).
         case bench
-        /// Up from a Benched card that has no card above it to reorder with: it becomes the last Guest. Up from the
-        /// No Topic Session that has no card makes it a Board Session at the end of the Guests, which is the same.
-        case makeGuest
-        /// The card is first (`up`) or last (`down`) in its section, or among the cards with its Pin.
+        /// Up from the first card below the Bench line, or from any Benched card when the Bench is hidden, so it has no
+        /// card above it to reorder with: the card goes last above the line.
+        case unbench
+        /// Up from the No Topic Session that has no card, Unbench of a Session: it becomes a Board Session directly above the Bench line.
+        case unbenchSession
+        /// The card is first (`up`) or last (`down`) among the cards with its Pin.
         case atEnd
         /// The list has no such card.
         case hidden
     }
 
-    /// The open Topics, the Board Sessions, live or Dormant, and the Open Places, in list order: Pinned first.
-    public static func order(records: [TopicRecord], boardSessions: [BoardSession] = [], openPlaces: [OpenPlace] = []) -> [BoardCard] {
-        TopicOrder.sorted(BoardCard.all(records: records, boardSessions: boardSessions, openPlaces: openPlaces))
+    /// The open Topics and the Board Sessions, live or Dormant, in list order and cut at the Bench line `benchLine`.
+    public static func order(records: [TopicRecord], boardSessions: [BoardSession] = [], benchLine: Double) -> BenchLineCut<BoardCard> {
+        BenchLineCut(BoardCard.all(records: records, boardSessions: boardSessions), line: benchLine)
     }
 
-    /// What one step does to the card. A card that is not Pinned moves inside its section of the cut
-    /// (`InPlayCut`), and a step past the end of a section goes into the next one. A hidden Bench has no card to reorder
-    /// with below its top, so Up from any Benched card makes a Guest.
-    public static func step(_ id: BoardCardID, _ step: Step, in cards: [BoardCard], inPlay: Int,
-                            benchShown: Bool = true) -> Outcome {
-        guard let card = cards.first(where: { $0.id == id }) else { return .hidden }
-        guard !card.isPinned else { return neighbor(of: id, step, in: cards.filter { $0.isPinned == card.isPinned }) }
-        if case .openPlace = card { return .hidden }
-        let cut = TopicOrder.cut(cards, inPlay: inPlay)
-        if cut.places.contains(where: { $0.id == id }) {
-            let outcome = neighbor(of: id, step, in: cut.places)
-            return outcome == .atEnd && step == .down ? .toGuests : outcome
+    /// What one step does to the card. The Bench line counts as a neighbor: a card steps past it from one side to the
+    /// other. A hidden Bench has no card to reorder with below the line, so Up from a Benched card then unbenches it.
+    public static func step(_ id: BoardCardID, _ step: Step, in cut: BenchLineCut<BoardCard>, benchShown: Bool = true) -> Outcome {
+        if let index = cut.pinned.firstIndex(where: { $0.id == id }) { return neighbor(index, step, in: cut.pinned) }
+        if let index = cut.above.firstIndex(where: { $0.id == id }) {
+            let outcome = neighbor(index, step, in: cut.above)
+            return outcome == .atEnd && step == .down ? .bench : outcome
         }
-        if cut.guests.contains(where: { $0.id == id }) {
-            let outcome = neighbor(of: id, step, in: cut.guests)
-            guard outcome == .atEnd else { return outcome }
-            return step == .down ? .bench : upFromTopGuest(cut: cut, inPlay: inPlay)
-        }
-        if cut.bench.contains(where: { $0.id == id }) {
-            let outcome = benchShown ? neighbor(of: id, step, in: cut.bench) : .atEnd
-            return outcome == .atEnd && step == .up ? .makeGuest : outcome
-        }
-        return .hidden
+        guard let index = cut.below.firstIndex(where: { $0.id == id }) else { return .hidden }
+        guard benchShown else { return step == .up ? .unbench : .atEnd }
+        let outcome = neighbor(index, step, in: cut.below)
+        return outcome == .atEnd && step == .up ? .unbench : outcome
     }
 
-    /// What one step does to the No Topic Session that has no card. Only Up does anything: Make a Guest, which makes it a
-    /// Board Session.
+    /// What one step does to the No Topic Session that has no card. Only Up does anything: it makes a Board Session.
     public static func stepSessionWithoutCard(_ step: Step) -> Outcome {
-        step == .up ? .makeGuest : .hidden
+        step == .up ? .unbenchSession : .hidden
     }
 
-    private static func upFromTopGuest(cut: InPlayCut<BoardCard>, inPlay: Int) -> Outcome {
-        if let open = cut.places.last(where: { $0.slot == .openPlace }), case .openPlace(let place) = open { return .fill(openPlace: place.id) }
-        if cut.places.count >= inPlay, let last = cut.places.last { return .trade(last.id) }
-        return .takePlace
-    }
-
-    private static func neighbor(of id: BoardCardID, _ step: Step, in zone: [BoardCard]) -> Outcome {
-        guard let index = zone.firstIndex(where: { $0.id == id }) else { return .hidden }
+    private static func neighbor(_ index: Int, _ step: Step, in cards: [BoardCard]) -> Outcome {
         switch step {
-        case .up: return index > 0 ? .reorder(.before(zone[index - 1].id)) : .atEnd
-        case .down: return index + 1 < zone.count ? .reorder(.after(zone[index + 1].id)) : .atEnd
+        case .up: return index > 0 ? .reorder(.before(cards[index - 1].id)) : .atEnd
+        case .down: return index + 1 < cards.count ? .reorder(.after(cards[index + 1].id)) : .atEnd
         }
     }
 }

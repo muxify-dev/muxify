@@ -123,11 +123,11 @@ enum PaletteFlow {
     case startSession
     /// Check cards of the Board, then go on with them.
     case check(CheckDraft)
-    /// Choose In Play: the card for one In Play place.
+    /// Choose Unbenched: the card for one position above the Bench line.
     case order(OrderDraft)
     case text(PaletteText)
     case confirm(PaletteConfirmation)
-    /// Replace from Bench: a Benched card takes the place of this card In Play.
+    /// Replace from Bench: a Benched card takes the place of this card above the Bench line.
     case replaceFromBench(TopicGroupID)
     /// Clear Browser History: a row for each `ClearRange`, and the chosen row clears.
     case clearHistory
@@ -135,8 +135,8 @@ enum PaletteFlow {
     @MainActor var placeholder: String {
         switch self {
         case .check: "Topics and Board Sessions, or #tag"
-        case .order(let draft): "What goes at place \(draft.place)?"
-        case .replaceFromBench: "What comes In Play?"
+        case .order(let draft): "What goes at position \(draft.position)?"
+        case .replaceFromBench: "What comes above the Bench line?"
         case .clearHistory: "Which visits?"
         case .move(let draft): draft.destination == .topics ? "Topic or new title" : "Destination Session"
         case .addSession: "Search Sessions and Session Paths"
@@ -200,7 +200,7 @@ extension CommandPalette {
         case .startSession: return "Start a Session"
         case .text(.worktreeName(let choice)): return "New Worktree › \(choice.displayName)"
         case .check(let draft): return "\(draft.action.title) › Check"
-        case .order(let draft): return "Choose In Play › Place \(draft.place)"
+        case .order(let draft): return "Choose Unbenched › Position \(draft.position)"
         case .replaceFromBench(let card): return "\(cardTitle(card)) › Replace from Bench"
         case .clearHistory: return "Clear Browser History"
         case .text(.tags(let field)):
@@ -592,6 +592,7 @@ extension CommandPalette {
             runCommandReturn(command)
             return
         }
+        if case .order(let draft) = flow, commandReturn { finishOrder(draft); return }
         if acceptsText { accept(.accept) }
         else if case .choice(let choice) = selected(in: results)?.pick.payload?.ref { accept(choice) }
         else if let row = selected(in: results) { perform(.jumpTo, on: row) }
@@ -723,6 +724,7 @@ extension CommandPalette {
 
     func handleFlow(_ trigger: KeyTrigger) -> Bool {
         if trigger == KeyTrigger(modifiers: [], key: .special(.enter)) { acceptSelected(); return true }
+        if case .order(let draft) = flow, trigger == KeyTrigger(modifiers: .command, key: .special(.enter)) { finishOrder(draft); return true }
         if trigger == KeyTrigger(modifiers: .command, key: .special(.enter)) { acceptSelected(commandReturn: true); return true }
         if case .confirm = flow, query.isEmpty, trigger == KeyTrigger(modifiers: [], key: .character(" ")) { toggleSelected(); return true }
         if case .check = flow {

@@ -132,7 +132,12 @@ final class HostEnvironmentLink: EnvironmentLink {
 
     // MARK: What it serves
 
-    var features: EnvironmentFeatures { serving ? [.topics, .git, .worktrees] : [] }
+    var features: EnvironmentFeatures {
+        guard serving else { return [] }
+        var features: EnvironmentFeatures = [.topics, .git, .worktrees]
+        if session?.supports(HostCapability.benchLine.rawValue) == true { features.insert(.benchLine) }
+        return features
+    }
     var publishesChanges: Bool { serving }
     var runsRequests: Bool { serving }
     var remembersTopics: Bool { serving }
@@ -351,7 +356,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         if state.topicContents != topics { events.send(.topics(state.topicContents)) }
         if changes.contains(where: {
             switch $0 {
-            case .topic, .openPlaces, .boardSessions: false
+            case .topic, .openPlaces, .benchLine, .boardSessions: false
             case .session, .server: true
             }
         }) {
@@ -664,9 +669,6 @@ final class HostEnvironmentLink: EnvironmentLink {
             return .failure(failure(error, changes: false, action: "New Worktree"))
         }
     }
-
-    /// An older Muxify's Board Sessions are a Mac's records only: nothing to gather on a Host.
-    func gatherGuests(local: EnvironmentService?) async -> TopicFailure? { nil }
 
     func markTopicsRead(_ ids: Set<String>) async throws {
         guard serving else { throw EnvironmentLinkError.unsupported("Topics") }

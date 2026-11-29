@@ -30,14 +30,16 @@ listed below.
 | `mark_read` | ⌘⇧R | Clear Unread for the Active Topic, or the current Session when there is no Active Topic |
 | `mark_unread` | ⌘⇧U | Mark the Active Topic Unread, or eligible Agents in the current Session when there is no Active Topic |
 | `mark_all_read` | Unbound | Clear Unread in the Active Environment |
-| `move_topic_up` | ⌥⌘↑ | Move the card of the Active Topic, or of the current Board Session, one card up among the cards with its Pin. A step past the Guests line or the Bench line changes the section of the card, one section for each step. It does nothing at the top, for No Topic, for a Settled Topic, and in Sessions mode |
-| `move_topic_down` | ⌥⌘↓ | Move the card of the Active Topic, or of the current Board Session, one card down among the cards with its Pin, or into the next In Play section as for Move Topic Up. It does nothing at the bottom, for No Topic, for a Settled Topic, and in Sessions mode |
-| `toggle_pin_topic` | Unbound | Pin the card of the Active Topic or of the current Board Session, or Unpin it while it is Pinned. Unpin puts the card at the end of the Guests. It does nothing for a Settled Topic and for a No Topic Session that has no card |
+| `move_topic_up` | ⌥⌘↑ | Move the card of the Active Topic, or of the current Board Session, one card up among the cards with its Pin. The Bench line counts as a card: a step past it moves the card across the [Bench line](configuration.md#the-bench-line). It does nothing at the top, for No Topic, for a Settled Topic, and in Sessions mode |
+| `move_topic_down` | ⌥⌘↓ | Move the card of the Active Topic, or of the current Board Session, one card down among the cards with its Pin, or across the Bench line as for Move Topic Up. It does nothing at the bottom, for No Topic, for a Settled Topic, and in Sessions mode |
+| `toggle_pin_topic` | Unbound | Pin the card of the Active Topic or of the current Board Session, or Unpin it while it is Pinned. Unpin puts the card last above the Bench line. It does nothing for a Settled Topic and for a No Topic Session that has no card |
 | `toggle_sidebar` | ⌘S, ⌃⌘S | Show or hide the Sidebar |
 | `toggle_sidebar_mode` | ⌥⌘T | Switch the Sidebar between the Board and Sessions, as the button of the other view does. A hidden Sidebar shows in the other view. While only one view can show (`sidebar.board` or `sidebar.sessions` is off, or a Remote App Window, which shows only Sessions), it changes nothing and an Explanation Pill says why. The Command and the View menu item are "Switch to Sessions" / "Switch to Board" |
-| `toggle_bench` | ⇧⌘S | Show or hide the Bench, the Topics after the ones [In Play](configuration.md#topics-in-play). It does nothing while the Board has no Bench line |
-| `choose_in_play` | ⇧⌥⌘S | Open Choose In Play: check the cards to put [In Play](configuration.md#topics-in-play), then choose the card for each place |
-| `replace_from_bench` | ⌥⌘S | Open Replace from Bench for the card you are on while it is [In Play](configuration.md#topics-in-play). Choose a Benched card. It takes the place, and your card goes to the end of the Bench |
+| `toggle_bench` | ⇧⌘S | Show or hide the Bench, the cards below the [Bench line](configuration.md#the-bench-line). It does nothing while the Board has no Bench line |
+| `choose_unbenched` | ⇧⌥⌘S | Open Choose Unbenched…: check the cards to put above the [Bench line](configuration.md#the-bench-line), then choose a position for each. The old name `choose_in_play` shows a Config problem |
+| `raise_bench_line` | Unbound | Move the Bench line up past one card, so one card fewer shows. A Board Session that it passes leaves the Board. It does nothing while no card is above the line |
+| `lower_bench_line` | Unbound | Move the Bench line down past one card, so one more card shows. It does nothing while no card is below the line |
+| `replace_from_bench` | ⌥⌘S | Open Replace from Bench for the card you are on while it is above the [Bench line](configuration.md#the-bench-line). Choose a Benched card. It takes the position, and your card goes to the end of the list |
 | `toggle_terminal` | ⌘J | Show or hide the current Window's Terminal. It does nothing while the Terminal is the only side shown |
 | `toggle_browser` | ⌘B | Show or hide the current Window's Browser. It does nothing while the Browser is the only side shown |
 | `toggle_git_view` | ⌘G | Show or hide the [Git View](configuration.md#git-view) of the current Window's repository |
@@ -115,15 +117,15 @@ Mark All as Read clears all Topic and Agent Unread marks in the Active Environme
 and appears when either kind of mark is set.
 
 Commands also lists Move Pane, Move Window, Move Session, Move Pane with Active
-Tab, Add a Session, Settle Topic, and Make a Guest or Bench. These use
+Tab, Add a Session, Settle Topic, and Unbench or Bench. These use
 the current item and appear when that item is available. Back returns from an input
 step to the Commands search.
 
-Commands also lists Move Topic Up and Move Topic Down, and Pin or Unpin. They
+Commands also lists Move Topic Up and Move Topic Down, Raise the Bench line and Lower the Bench line, and Pin or Unpin. They
 run at once on the Active Topic, as their keybindings do. Pin and Unpin also act
 on the card of the current Board Session. Move Topic Up and Move Topic Down also
 move the card of the current Board Session, and appear only when the card can
-move that way: among the cards with its Pin, or into the next In Play section.
+move that way: among the cards with its Pin, or across the Bench line. Raise and Lower the Bench line appear while a card is there to pass.
 
 Commands also lists Set Topic Note, and Clear Topic Note while the Active Topic
 has a Topic Note. Set Topic Note opens one field that starts with the current
@@ -229,7 +231,9 @@ keybindings:
   toggle_sidebar: [cmd+s, ctrl+cmd+s]
   toggle_sidebar_mode: alt+cmd+t
   toggle_bench: shift+cmd+s
-  choose_in_play: shift+alt+cmd+s
+  choose_unbenched: shift+alt+cmd+s
+  raise_bench_line: []
+  lower_bench_line: []
   replace_from_bench: alt+cmd+s
   toggle_terminal: cmd+j
   toggle_browser: cmd+b
@@ -377,8 +381,8 @@ conflict with the actions above:
 | `reveal_folder` | Unbound | Show the result's folder in Finder |
 | `kill_window` | Unbound | Confirm a kill of the highlighted Window |
 | `kill_session` | Unbound | Confirm a kill of the highlighted Session |
-| `make_guest` | Unbound | Make the highlighted Benched Topic or No Topic Session a Guest |
-| `bench` | Unbound | Bench the highlighted In Play Topic or Board Session. A Board Session's card leaves the Board, because the Bench holds only Topics |
+| `unbench` | Unbound | Unbench the highlighted Benched Topic or No Topic Session: its card goes last above the Bench line. The old name `make_guest` shows a Config problem |
+| `bench` | Unbound | Bench the highlighted Topic or Board Session above the Bench line. A Board Session's card leaves the Board, because the Bench holds only Topics |
 | `choose_pane` | ⌥1 | Select the Pane button in Move |
 | `choose_window` | ⌥2 | Select the Window button in Move |
 | `choose_session` | ⌥3 | Select the Session button in Move |

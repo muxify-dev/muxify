@@ -28,7 +28,7 @@ public struct Router: Equatable {
         case settled(next: TopicGroupID?)
         case commandFinished(IntentID, CommandResult, lastStartedRead: ReadNumber)
         case read(ReadNumber)
-        /// The Topic records or the Open Places changed, with no change in tmux and so no read.
+        /// The Topic records, the Board Sessions or the Bench line changed, with no change in tmux and so no read.
         case topicsChanged
         case serverChanged
     }
@@ -49,8 +49,6 @@ public struct Router: Equatable {
         public var ownClientWindow: WindowID?
         public var records: [TopicRecord]
         public var entryWindows: [TopicGroupID: WindowID]
-        /// The ids of the Open Places that hold an In Play place.
-        public var openPlaces: Set<String>
         /// The ids of the Board Sessions, live or Dormant.
         public var boardSessions: Set<String>
         public var hasTerminal: Bool
@@ -61,14 +59,13 @@ public struct Router: Equatable {
 
         public init(windows: [TmuxWindow] = [], ownClientWindow: WindowID? = nil,
                     records: [TopicRecord] = [], entryWindows: [TopicGroupID: WindowID] = [:],
-                    openPlaces: Set<String> = [], boardSessions: Set<String> = [], hasTerminal: Bool = true, allowAttach: Bool = false,
+                    boardSessions: Set<String> = [], hasTerminal: Bool = true, allowAttach: Bool = false,
                     rememberedWindow: WindowID? = nil, initialWindow: WindowID? = nil,
                     now: Date = Date()) {
             self.windows = windows
             self.ownClientWindow = ownClientWindow
             self.records = records
             self.entryWindows = entryWindows
-            self.openPlaces = openPlaces
             self.boardSessions = boardSessions
             self.hasTerminal = hasTerminal
             self.allowAttach = allowAttach
@@ -205,14 +202,12 @@ public struct Router: Equatable {
         return effects + attachIfNeeded(facts)
     }
 
-    /// The page's Topic or Board Session is gone, or its Open Place closed (a fill from elsewhere, or a lower
-    /// `topics.in_play`): the Location goes to the Window that the Client shows, or to none. Nil while the page stays.
+    /// The page's Topic or Board Session is gone: the Location goes to the Window that the Client shows, or to none. Nil while the page stays.
     private mutating func leaveGonePage(_ facts: Facts) -> [Effect]? {
         guard intent == nil else { return nil }
         switch location {
         case .emptyTopic(.topic(let topic))? where !facts.records.contains(where: { $0.id == topic }): break
         case .emptyTopic(.session(let id))? where !facts.boardSessions.contains(id): break
-        case .openPlace(let place)? where !facts.openPlaces.contains(place): break
         default: return nil
         }
         let destination = facts.ownClientWindow.map(Location.window)
