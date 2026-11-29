@@ -5,7 +5,7 @@ branch: muxify-propose-read-mode-for
 ---
 
 + Chat View
-  A Pane where an Agent runs, shown as a native chat of the Agent's conversation. In it, the user reads the Entries and answers the Approvals.
+  A Pane where an Agent runs, shown as a native chat of the Agent's conversation. In it, the user reads the Entries, answers the Approvals, and sends text to the Agent from an input, as a paste into the Agent's Pane.
   avoid: Read Mode, conversation mode, chat mode
   under: Agents
 
