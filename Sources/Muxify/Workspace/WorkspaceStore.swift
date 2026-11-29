@@ -2765,7 +2765,10 @@ final class WorkspaceStore {
             guard let self else { throw CancellationError() }
             return try await self.link.conversationEntries(request)
         }
-        chatView.typedKey = { [weak self] event in self?.typeIntoTerminal(event) }
+        chatView.runner = { [weak self] command in
+            guard let self else { throw CancellationError() }
+            return try await self.link.view(command)
+        }
         chatViews[windowID] = chatView
         return chatView
     }
@@ -2816,17 +2819,6 @@ final class WorkspaceStore {
             stopReadingTerminal()
             if terminalHasFocus { chatView.takeFocus() }
         }
-    }
-
-    /// A printable key typed in the Chat View: the Pane goes to its Terminal View, and the key to the terminal, so the user
-    /// never types into nothing.
-    private func typeIntoTerminal(_ event: NSEvent) {
-        guard let pane = chatPane else { return }
-        paneViews.switchView(of: pane, to: .terminal)
-        if let surface, let window = surface.window { window.makeFirstResponder(surface) }
-        syncChatView()
-        terminalVisibilityChanged()
-        surface?.keyDown(with: event)
     }
 
     /// The `conversation` subscription of a Pane through the link. Its items belong to the link that sends them: a new link, or

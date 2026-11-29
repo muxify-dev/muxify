@@ -535,6 +535,21 @@ enum TestDriver {
             }
             return ["rows": [], "pressed": perform(item)]
         }
+        // Types `text` into the first App Window, one key down for each character, at the view that has Focus there. The
+        // window stays behind: it needs no key window and no real key.
+        if name == "type" {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.windowController is AppWindowController }) else {
+                return ["rows": [], "pressed": false]
+            }
+            for character in text.map(String.init) {
+                guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                   context: nil, characters: character, charactersIgnoringModifiers: character,
+                                                   isARepeat: false, keyCode: 0) else { continue }
+                window.sendEvent(event)
+            }
+            return ["rows": [], "pressed": true]
+        }
         if name == "responder" {
             let classes = NSApp.windows.filter(\.isVisible).compactMap { $0.firstResponder.map { String(describing: type(of: $0)) } }
             // A first responder that is a field editor: its frame, the part of it that its field shows, and the
@@ -559,7 +574,11 @@ enum TestDriver {
                     // reaches the SwiftUI binding, so the editor takes the text and reports the change.
                     // The element is the field's cell; the field is its control view.
                     let field = object as? NSTextField ?? (object as? NSCell)?.controlView as? NSTextField
-                    if let editor = field?.currentEditor() as? NSTextView {
+                    if let textView = object as? NSTextView {
+                        // A text view of its own, such as the Chat View's input: it reports the change as typing does.
+                        textView.string = text
+                        textView.didChangeText()
+                    } else if let editor = field?.currentEditor() as? NSTextView {
                         if command["paste"] as? Bool == true {
                             // As ⌘V: the text goes in at the caret, which moves after it.
                             editor.insertText(text, replacementRange: editor.selectedRange())

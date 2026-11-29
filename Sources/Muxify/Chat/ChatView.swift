@@ -14,6 +14,32 @@ enum ChatScrollAnchor: Equatable {
     case offset(CGFloat)
 }
 
+/// Why the Chat View's input cannot send now. This is the one rule for it: the Approvals that a Chat Adapter opens come in
+/// the `head`'s `approvals`, and a new reason is a new case here.
+enum ChatSendBlock: Equatable {
+    /// The feed has not said yet which Agent runs in the Pane.
+    case waiting
+    /// No Agent runs in the Pane, so the text would go to what runs there now, such as a shell.
+    case agentEnded
+    /// The Agent waits for an answer: an open Approval, or, while Approvals are not read, a dialog in its terminal, which
+    /// its `blocked` Status tells. The text would go into that dialog.
+    case approval
+
+    static func of(_ head: ConversationHead?) -> ChatSendBlock? {
+        guard let head else { return .waiting }
+        guard head.agent != nil else { return .agentEnded }
+        return !head.approvals.isEmpty || head.status == .blocked ? .approval : nil
+    }
+
+    var reason: String {
+        switch self {
+        case .waiting: "Waiting for the Agent"
+        case .agentEnded: "Agent ended"
+        case .approval: "Answer the Approval first"
+        }
+    }
+}
+
 /// One conversation that the Chat View holds: the Pane's, or a sub-agent's that its thread row opened. Its Entries are a run
 /// of indexes with no gap, from the first one loaded to the last one sent.
 struct ChatConversation: Equatable {
@@ -89,6 +115,8 @@ struct ChatConversation: Equatable {
 /// shows. Each one in the stack keeps its subscription, so going back shows the parent as it is now, and a new conversation
 /// of the Pane closes the sub-agents of the old one. For the Panes it left, it keeps only the scroll anchors and the threads
 /// that were open, which it opens again when it follows the Pane again.
+///
+/// At the bottom, an input sends the user's text to the Pane's Agent as a paste into its Pane, then Enter.
 @MainActor
 @Observable
 final class ChatView {
@@ -100,10 +128,12 @@ final class ChatView {
     @ObservationIgnored var watcher: Watcher?
     /// Reads older Entries, and one whole Entry, through the Window's current link.
     @ObservationIgnored var reader: Reader?
-    /// A printable key typed while this view has Focus: the store switches the Pane to its Terminal View and sends the key.
-    @ObservationIgnored var typedKey: ((NSEvent) -> Void)?
+    /// Runs a tmux command through the Window's current link: the input's text goes to the Pane with it.
+    @ObservationIgnored var runner: ((ViewCommand) async throws -> String)?
     /// The list, which takes Focus.
     @ObservationIgnored weak var keyView: NSView?
+    /// The input at the bottom, which takes the keys that type text.
+    @ObservationIgnored weak var inputView: NSView?
 
     /// The Pane that the view follows, nil while the Terminal View shows.
     private(set) var paneID: String?
@@ -117,6 +147,15 @@ final class ChatView {
     /// Each new subscription gets a new serial, so that a late item of an old one is dropped.
     @ObservationIgnored private var serial = 0
     @ObservationIgnored private var wantsFocus = false
+
+    /// The text in the input, for the Pane that the view follows.
+    private(set) var draft = ""
+    /// The text in the input of each Pane the view left, kept while the Window lives.
+    @ObservationIgnored private var drafts: [String: String] = [:]
+    /// The Panes whose text is on its way to them.
+    private var sending: Set<String> = []
+    /// Why the last send to a Pane failed, until the user changes the text or sends again.
+    private var failures: [String: String] = [:]
 
     init(windowID: String) {
         self.windowID = windowID
@@ -140,9 +179,13 @@ final class ChatView {
     /// Follows the conversation of `paneID`, or none with nil. Following the Pane it follows already changes nothing.
     func follow(_ paneID: String?) {
         guard paneID != self.paneID else { return }
-        if let old = self.paneID { openThreads[old] = stack.compactMap(\.thread) }
+        if let old = self.paneID {
+            openThreads[old] = stack.compactMap(\.thread)
+            drafts[old] = draft.isEmpty ? nil : draft
+        }
         cancelAll()
         self.paneID = paneID
+        draft = paneID.flatMap { drafts.removeValue(forKey: $0) } ?? ""
         stack = [ChatConversation(serial: nextSerial(), thread: nil)]
         subscribe(stack[0], after: nil, have: nil)
         for thread in paneID.flatMap({ openThreads.removeValue(forKey: $0) }) ?? [] { push(thread) }
@@ -287,6 +330,66 @@ final class ChatView {
         return head.agent == nil ? "Agent ended" : "No turn yet"
     }
 
+    // MARK: Input
+
+    /// What the input says while it is empty: the Pane's Agent, which gets the text also while a sub-agent's chat shows.
+    var inputPrompt: String {
+        stack[0].head?.agent.map { "Message \($0.displayName)" } ?? "Message the Agent"
+    }
+
+    var sendBlock: ChatSendBlock? { ChatSendBlock.of(stack[0].head) }
+    var isSending: Bool { paneID.map(sending.contains) ?? false }
+    var sendFailure: String? { paneID.flatMap { failures[$0] } }
+
+    /// Send is on while the rule lets it, no send is on its way, and the text is more than white space.
+    var canSend: Bool {
+        sendBlock == nil && !isSending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The user changed the text in the input.
+    func edit(_ text: String) {
+        guard text != draft else { return }
+        draft = text
+        if let paneID { failures[paneID] = nil }
+    }
+
+    /// Sends the input's text to the Agent as the user's turn: a paste into its Pane, bracketed for an Agent that asked for
+    /// it, then Enter. The chat shows the text when the Agent writes it to its Transcript, not before. The input clears when
+    /// the text reached the Pane; a failure keeps the text and says why.
+    func send() {
+        guard canSend, let paneID, let runner else { return }
+        let typed = draft
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        sending.insert(paneID)
+        failures[paneID] = nil
+        Task { [weak self] in
+            var failure: String?
+            do {
+                _ = try await runner(.paste(pane: paneID, text: text))
+                // An Agent can take an Enter that comes with the paste as part of it.
+                try await Task.sleep(for: Self.enterDelay)
+                _ = try await runner(.sendKeys(target: paneID, keys: ["Enter"], literal: false, client: nil))
+            } catch {
+                failure = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+            }
+            self?.sent(typed, to: paneID, failure: failure)
+        }
+    }
+
+    /// The pause between the paste and its Enter, the phone's too.
+    static let enterDelay = Duration.milliseconds(150)
+
+    private func sent(_ typed: String, to pane: String, failure: String?) {
+        sending.remove(pane)
+        if let failure { return failures[pane] = "Not sent: \(failure)" }
+        // Text typed while the send was on its way stays.
+        if pane == paneID {
+            if draft == typed { draft = "" }
+        } else if drafts[pane] == typed {
+            drafts[pane] = nil
+        }
+    }
+
     // MARK: Scroll
 
     func anchor(for key: String?) -> ChatScrollAnchor {
@@ -300,10 +403,23 @@ final class ChatView {
 
     // MARK: Focus
 
-    /// Whether keys typed in the window are for the Chat View: its list has Focus.
+    /// Whether keys typed in the window are for the Chat View: its list or its input has Focus.
     var hasKeyFocus: Bool {
         guard let keyView, let window = keyView.window else { return false }
-        return window.firstResponder === keyView
+        return window.firstResponder === keyView || inputView.map { window.firstResponder === $0 } == true
+    }
+
+    /// A key that types text, typed on the list: the input takes Focus and the key. ↩ only moves Focus, so it never sends
+    /// the text that the input holds.
+    func typeIntoInput(_ event: NSEvent) {
+        guard let inputView, let window = inputView.window, window.makeFirstResponder(inputView) else { return }
+        if event.characters != "\r" { inputView.keyDown(with: event) }
+    }
+
+    /// ⎋ in the input: Focus goes back to the list, whose keys scroll it.
+    func leaveInput() {
+        guard let keyView, let window = keyView.window else { return }
+        window.makeFirstResponder(keyView)
     }
 
     /// Focus once the list is on screen, as a Chat View that has just appeared has none yet.

@@ -27,12 +27,17 @@ import subprocess
 import sys
 import time
 import unittest
+import uuid
 
+from scripts.verify import pane_recorder
 from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait
 from scripts.verify.topic_records import TopicRecords
 
 CLI = DEBUG_APP/'Contents/Resources/bin/muxify'
 OLD_BUILD = 'muxify 0123abc 1600000000'
+# The Claude Code fixture, a Transcript for an Agent Pane on the Host, and the conversation that it records.
+CLAUDE_FIXTURE = pathlib.Path(__file__).resolve().parents[3]/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures/claude-2.1.332.jsonl'
+CLAUDE_CONVERSATION = '6556aa6c-7edd-4a18-9ec2-72926dd97a52'
 # A Session Path root of the Host's Config: a folder of the Host's home, not of the Mac's.
 HOST_FOLDERS = 'muxify-verify-host-folders'
 RECORDER = '''import os, pathlib, sys, termios, tty
@@ -444,6 +449,35 @@ exec /bin/sh -c "$command"
         self.assertTrue(uploaded.is_relative_to(self.remote_tmp), 'the pasted path is not on the Host: %s' % uploaded)
         self.assertEqual(uploaded.name, source.name)
         self.assertEqual(uploaded.read_bytes(), content, 'the Host\'s file is not the dropped file')
+
+    def test_text_sent_from_the_chat_view_reaches_the_host_agents_pane_as_one_paste_and_one_enter(self):
+        self.use('serving')
+        self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
+        output, ready = self.s.root/'chat.input', self.s.root/'chat.ready'
+        pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', '=start:', '-n', 'chat',
+                           pane_recorder.start(self.s.root, output, ready))
+        wait(ready.exists, 'the Pane recorder did not start')
+        transcript = self.s.root/'chat-transcript'/(CLAUDE_CONVERSATION + '.jsonl')
+        transcript.parent.mkdir()
+        transcript.write_bytes(CLAUDE_FIXTURE.read_bytes())
+        for option, value in [('@muxify_agent', 'claude'), ('@muxify_agent_status', 'working'),
+                              ('@muxify_agent_conversation', CLAUDE_CONVERSATION), ('@muxify_agent_transcript', str(transcript))]:
+            self.s.tmux('set-option', '-p', '-t', pane, option, value)
+        tty = self.own_client_tty()
+        self.s.tmux('switch-client', '-c', tty, '-t', pane)
+        wait(lambda: self.s.tmux('display-message', '-p', '-c', tty, '#{pane_id}') == pane, 'the Client did not move to the recorder')
+        # The input sends once the Host Server's feed said which Agent runs: until then it says it waits.
+        self.s.wait_rows(lambda rs: self.s.has('chat-input', rs) and not self.s.has('chat-send-blocked', rs),
+                         'the Remote App Window shows no Chat View that can send to the Host\'s Agent Pane', seconds=30)
+
+        text = 'from the Remote App Window %s\nsecond line' % uuid.uuid4().hex[:8]
+        self.s.act('set', 'chat-input', text)
+        self.s.act('press', 'chat-send')
+        expected = b'\x1b[200~' + text.encode() + b'\x1b[201~\r'
+        wait(lambda: output.exists() and output.read_bytes() == expected,
+             lambda: 'the Host Pane got %r, not %r' % (output.read_bytes() if output.exists() else None, expected), seconds=20)
+        self.s.wait_rows(lambda rs: self.s.row('chat-input', rs).get('accessibilityValue', '') == '',
+                         'the input kept the text that reached the Host Pane')
 
     def test_a_fetch_from_the_git_view_asks_the_hosts_ssh_passphrase_hidden_and_the_answer_reaches_git(self):
         self.use('serving')

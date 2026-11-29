@@ -26,7 +26,7 @@ struct ChatListView: NSViewRepresentable {
 }
 
 /// The scroll view, its rows, the "↓ N new" pill, and the key view of the Chat View: it takes Focus, so typing never reaches
-/// the Terminal under it.
+/// the Terminal under it, and hands the keys that type text to the input.
 ///
 /// A row is made once and kept while its item does not change, so an append makes only the new row. While the last row is in
 /// view, a new row keeps it there. Else the first row in view stays where it is, also when older rows come in above it, and
@@ -97,12 +97,12 @@ final class ChatListContainer: NSView {
         DispatchQueue.main.async { [weak self] in self?.chatView.keyViewDidAppear() }
     }
 
-    /// A key that types text goes to the terminal, as the Chat View is read-only. ⎋ goes back from a sub-agent's conversation
-    /// to its parent's. Other keys that no keybind took do nothing, without a beep.
+    /// A key that types text goes to the Chat View's input, with Focus. ⎋ goes back from a sub-agent's conversation to its
+    /// parent's. Other keys that no keybind took do nothing, without a beep.
     override func keyDown(with event: NSEvent) {
         if event.characters == "\u{1b}", chatView.thread != nil { return chatView.back() }
         guard Self.typesText(event) else { return }
-        chatView.typedKey?(event)
+        chatView.typeIntoInput(event)
     }
 
     /// Whether the key makes a character or is ↩, with no ⌘: not an arrow, a function key, ⎋ or another control character.

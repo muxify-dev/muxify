@@ -1,5 +1,7 @@
 import AppKit
+import SwiftUI
 import XCTest
+import MuxifyTestSupport
 @testable import MuxifyCore
 
 /// The Chat View's rules (ADR 0108): which Panes open in it, that the switch stays with the Pane, what the view shows of
@@ -287,16 +289,147 @@ final class ChatViewTests: XCTestCase {
                          characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0)!
     }
 
-    func testAKeyThatTypesTextGoesToTheTerminalAndAnyOtherKeyDoesNothing() {
+    func testAKeyThatTypesTextGoesToTheInputAndAnyOtherKeyDoesNothing() {
         for typed in ["a", "A", " ", "/", "1", "é", "\r"] {
-            XCTAssertTrue(ChatListContainer.typesText(key(typed)), "\(typed.debugDescription) should go to the terminal")
+            XCTAssertTrue(ChatListContainer.typesText(key(typed)), "\(typed.debugDescription) should go to the input")
         }
         XCTAssertTrue(ChatListContainer.typesText(key("A", .shift)))
         let arrow = String(UnicodeScalar(NSUpArrowFunctionKey)!)
         for other in [arrow, "\u{1b}", "\u{7f}", "\t", "\u{3}"] {
             XCTAssertFalse(ChatListContainer.typesText(key(other)), "\(other.debugDescription) should do nothing")
         }
-        XCTAssertFalse(ChatListContainer.typesText(key("a", .command)), "a ⌘ key is for the menu, not the terminal")
+        XCTAssertFalse(ChatListContainer.typesText(key("a", .command)), "a ⌘ key is for the menu, not the input")
+    }
+
+    // MARK: The input
+
+    /// The Chat View drawn in a hidden window, as the App Window draws it, with its link's tmux commands sent to `link`.
+    private func drawn(on link: FakeEnvironmentLink) -> (chat: ChatView, window: NSWindow) {
+        _ = NSApplication.shared
+        let chat = chatView(on: link)
+        chat.runner = { try await link.view($0) }
+        let frame = NSRect(x: 0, y: 0, width: 600, height: 500)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ChatViewPanel(chatView: chat))
+        host.frame = frame
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return (chat, window)
+    }
+
+    private func sent(_ text: String, to pane: String) -> [ViewCommand] {
+        [.paste(pane: pane, text: text), .sendKeys(target: pane, keys: ["Enter"], literal: false, client: nil)]
+    }
+
+    func testAKeyTypedOnTheListGoesIntoTheInputAndReturnSendsItAsAPasteThenEnter() async throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        let list = try XCTUnwrap(chat.keyView), input = try XCTUnwrap(chat.inputView)
+        window.makeFirstResponder(list)
+
+        list.keyDown(with: key("h"))
+        XCTAssertTrue(window.firstResponder === input, "the input did not take Focus from the list")
+        XCTAssertTrue(chat.hasKeyFocus, "the input's Focus is not the Chat View's")
+        window.firstResponder?.keyDown(with: key("i"))
+        window.firstResponder?.keyDown(with: key("\r", .shift))
+        window.firstResponder?.keyDown(with: key("x"))
+        XCTAssertEqual(chat.draft, "hi\nx", "⇧↩ did not make a new line")
+        XCTAssertEqual(link.commands, [], "a key sent before ↩")
+
+        window.firstResponder?.keyDown(with: key("\r"))
+        await eventually("the paste and its Enter did not reach the Pane") { link.commands.count == 2 && chat.draft.isEmpty }
+        XCTAssertEqual(link.commands, sent("hi\nx", to: "%1"))
+        XCTAssertEqual(chat.draft, "", "the input kept the text that reached the Pane")
+        XCTAssertEqual(chat.entries, [], "the chat showed a message that the Agent did not write")
+        XCTAssertNil(chat.sendFailure)
+    }
+
+    func testReturnOnTheListOnlyMovesFocusToTheInputAndDoesNotSend() throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit("held")
+        let list = try XCTUnwrap(chat.keyView)
+        window.makeFirstResponder(list)
+        list.keyDown(with: key("\r"))
+        XCTAssertTrue(window.firstResponder === chat.inputView)
+        XCTAssertEqual(chat.draft, "held")
+        XCTAssertEqual(link.commands, [])
+    }
+
+    func testTheTextIsTrimmedAndBlankTextDoesNotSend() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.runner = { try await link.view($0) }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit(" \n\t ")
+        XCTAssertFalse(chat.canSend)
+        chat.send()
+        chat.edit("\n  go on  \n")
+        chat.send()
+        await eventually("the text did not reach the Pane") { link.commands.count == 2 }
+        XCTAssertEqual(link.commands, sent("go on", to: "%1"), "blank text sent, or the text was not trimmed")
+    }
+
+    func testSendIsOffWhileTheAgentWaitsForAnAnswerAndTheTextStays() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.runner = { try await link.view($0) }
+        chat.follow("%1")
+        chat.edit("yes")
+        XCTAssertEqual(chat.sendBlock, .waiting, "the input sends before the feed says which Agent runs")
+        for (item, block) in [(head("a", count: 0, status: .blocked), ChatSendBlock.approval),
+                              (.head(ConversationHead(agent: .claude, id: "a", count: 0, status: .working, approvals: ["p1"])), .approval),
+                              (head("a", count: 0, agent: nil, status: nil), .agentEnded)] {
+            link.sendConversation([item])
+            XCTAssertEqual(chat.sendBlock, block)
+            XCTAssertFalse(chat.canSend)
+            chat.send()
+        }
+        XCTAssertEqual(ChatSendBlock.approval.reason, "Answer the Approval first")
+        await settle { !link.commands.isEmpty }
+        XCTAssertEqual(link.commands, [], "the input sent while the Agent could not take it")
+        XCTAssertEqual(chat.draft, "yes", "the input lost the text it could not send")
+
+        link.sendConversation([head("a", count: 0, status: .working)])
+        XCTAssertNil(chat.sendBlock)
+        XCTAssertTrue(chat.canSend)
+    }
+
+    func testAFailedSendKeepsTheTextAndSaysWhyUntilTheTextChanges() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.runner = { _ in throw TmuxError.failed(status: 1, stderr: "can't find pane: %1") }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit("hello")
+        chat.send()
+        await eventually("the failed send said nothing") { chat.sendFailure != nil }
+        XCTAssertEqual(chat.draft, "hello")
+        XCTAssertTrue(chat.sendFailure?.contains("can't find pane") == true, String(describing: chat.sendFailure))
+        XCTAssertTrue(chat.canSend, "a failed send left Send off")
+        chat.edit("hello!")
+        XCTAssertNil(chat.sendFailure)
+    }
+
+    func testEachPaneKeepsTheTextInItsInput() {
+        let chat = ChatView(windowID: "@1")
+        chat.follow("%1")
+        chat.edit("for one")
+        chat.follow("%2")
+        XCTAssertEqual(chat.draft, "", "another Pane showed the first Pane's text")
+        chat.edit("for two")
+        chat.follow("%1")
+        XCTAssertEqual(chat.draft, "for one")
+        chat.follow("%2")
+        XCTAssertEqual(chat.draft, "for two")
     }
 
     // MARK: Focus

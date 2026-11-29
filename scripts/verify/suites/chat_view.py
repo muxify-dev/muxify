@@ -1,10 +1,11 @@
-"""The Chat View: an Agent Pane opens in a read-only list of its conversation in the Terminal's place, a Header icon, a
-keybind and the View menu switch the Pane to the Terminal View and back, the app keeps the switch for each Pane, and a
-Pane that runs a shell has only its Terminal View (ADR 0108).
+"""The Chat View: an Agent Pane opens in a list of its conversation in the Terminal's place, a Header icon, a keybind and
+the View menu switch the Pane to the Terminal View and back, the app keeps the switch for each Pane, and a Pane that runs
+a shell has only its Terminal View (ADR 0108). The input under the list sends the user's text to the Agent as a paste
+into its Pane, then Enter, and takes the keys typed on the list.
 
 The fixture is one tmux Window with two Panes: `sleep 600`, which carries the options of a Claude Code Agent and a copy of
 the Claude Code fixture as its Transcript, and a shell. A second Session holds a Pane with an 11 MB Transcript, for the
-perf checks. No Agent CLI runs: the Agent's options and its Transcript are files and tmux options of the sandbox.
+perf checks. A third Session's Agent Pane runs the Pane recorder, which records what the input sends. No Agent CLI runs: the Agent's options and its Transcript are files and tmux options of the sandbox.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.chat_view
@@ -18,6 +19,7 @@ import time
 import unittest
 import uuid
 
+from scripts.verify import pane_recorder
 from scripts.verify.sandbox import Sandbox, wait
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
@@ -28,6 +30,8 @@ CONVERSATION = '6556aa6c-7edd-4a18-9ec2-72926dd97a52'
 # The text of the fixture's first user Entry, which its scrubber wrote.
 FIRST_USER_TEXT = 'scrubbed 25'
 ICON = 'toggle-chat-view'
+# Where the check keeps its picture of the Chat View with its input, in the checkout's build folder.
+SHOTS = REPO/'build/verify/chat_view'
 
 
 class ChatView(unittest.TestCase):
@@ -51,6 +55,15 @@ class ChatView(unittest.TestCase):
         cls.big_agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat-big', '-x', '160', '-y', '40', 'sleep 600')
         cls.big_window = s.tmux('display-message', '-p', '-t', cls.big_agent, '#{window_id}')
         cls.mark_agent(cls.big_agent, cls.big_transcript)
+
+        # An Agent Pane whose program records what the input sends, in a Session of its own.
+        cls.sent = s.root/'sent.input'
+        ready = s.root/'sent.ready'
+        cls.send_agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat-send', '-x', '160', '-y', '40',
+                                pane_recorder.start(s.root, cls.sent, ready))
+        wait(ready.exists, 'the Pane recorder did not start')
+        cls.send_window = s.tmux('display-message', '-p', '-t', cls.send_agent, '#{window_id}')
+        cls.mark_agent(cls.send_agent, cls.transcript_copy(FIXTURE, 'send'))
 
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
         wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
@@ -142,6 +155,63 @@ class ChatView(unittest.TestCase):
         self.s.tmux('select-pane', '-t', self.shell)
         self.s.wait_rows(lambda rs: not self.s.has(ICON, rs), 'the Header icon shows for the shell Pane')
         self.assertFalse(self.s.has('chat-view'), 'the shell Pane shows a Chat View')
+
+    def input_text(self, rs=None):
+        return (self.s.row('chat-input', rs if rs is not None else self.s.rows()) or {}).get('accessibilityValue', '')
+
+    def responders(self):
+        return self.s.driver('responder')['responders']
+
+    def show_send_pane(self):
+        """The recorder's Agent Pane in its Chat View, with an empty input, Focus on the list and nothing recorded."""
+        self.s.show(self.send_window)
+        self.show_chat_view(self.send_agent)
+        self.s.act('set', 'chat-input', '')
+        if 'ChatInputTextView' in self.responders():
+            self.s.act('type', text='\x1b')
+        wait(lambda: 'ChatListContainer' in self.responders(), lambda: 'the list does not have Focus: %s' % self.responders())
+        self.sent.write_bytes(b'')
+
+    def test_text_sent_from_the_input_reaches_the_agents_pane_as_one_paste_and_one_enter(self):
+        self.show_send_pane()
+        text = 'first line %s\nsecond line' % uuid.uuid4().hex[:8]
+        self.s.act('set', 'chat-input', text)
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        self.s.act('snapshot', 'chat-view', str(SHOTS/'chat-view-input.png'))
+        self.s.act('press', 'chat-send')
+        expected = b'\x1b[200~' + text.encode() + b'\x1b[201~\r'
+        wait(lambda: self.sent.read_bytes() == expected, lambda: 'the Pane got %r, not %r' % (self.sent.read_bytes(), expected),
+             seconds=10)
+        self.s.wait_rows(lambda rs: self.input_text(rs) == '', 'the input kept the text that reached the Pane')
+        # Give a second Enter time to come, which must not.
+        time.sleep(1)
+        self.assertEqual(self.sent.read_bytes(), expected, 'more than one paste and one Enter reached the Pane')
+
+    def test_a_key_typed_on_the_list_goes_into_the_input_not_the_terminal(self):
+        self.show_send_pane()
+        self.s.act('type', text='ok')
+        wait(lambda: 'ChatInputTextView' in self.responders(), lambda: 'the input did not take Focus: %s' % self.responders())
+        self.s.wait_rows(lambda rs: self.input_text(rs) == 'ok', lambda: 'the input has %r, not the typed keys' % self.input_text())
+        # The keys must not reach the terminal, also later.
+        time.sleep(1)
+        self.assertEqual(self.sent.read_bytes(), b'', 'a key typed on the list reached the Pane')
+        self.assertTrue(self.s.has('chat-view'), 'a typed key switched the Pane to the Terminal View')
+
+    def test_send_is_off_while_the_agent_is_blocked_and_the_text_stays(self):
+        self.show_send_pane()
+        self.s.tmux('set-option', '-p', '-t', self.send_agent, '@muxify_agent_status', 'blocked')
+        try:
+            rs = self.s.wait_rows(lambda rs: self.s.has('chat-send-blocked', rs), 'the input does not say that Send is off')
+            note = self.s.row('chat-send-blocked', rs)
+            self.assertIn('Answer the Approval first', note.get('accessibilityLabel', '') + note.get('accessibilityValue', ''))
+            self.s.act('set', 'chat-input', 'not now')
+            self.s.driver('press', 'chat-send')
+            time.sleep(2)
+            self.assertEqual(self.sent.read_bytes(), b'', 'Send sent while the Agent was blocked')
+            self.assertEqual(self.input_text(), 'not now', 'the input lost the text it could not send')
+        finally:
+            self.s.tmux('set-option', '-p', '-t', self.send_agent, '@muxify_agent_status', 'working')
+        self.s.wait_rows(lambda rs: not self.s.has('chat-send-blocked', rs), 'Send stayed off after the Agent went on working')
 
     def last_row(self, rs):
         indexes = [int(r['accessibilityIdentifier'].rsplit('-', 1)[1]) for r in rs
