@@ -482,6 +482,12 @@ exec /bin/sh -c "$command"
     def test_a_tool_approval_on_the_host_shows_as_a_card_and_allow_once_answers_it(self):
         # The Extension's hook runs on the Host, with the Host's home and PATH: the Host Server is its watcher, and the
         # Remote App Window shows its card (ADR 0109).
+        # A Unix socket path holds at most 103 bytes on macOS. The hook's socket is `<state>/approvals/<tag>.<id>`, and this
+        # fixture's Host home under the Sandbox root is too long for it: the hook cannot listen, so the terminal keeps the
+        # Approval. A usual home, such as /Users/<name>, is far below the limit.
+        socket = self.home/'.local/state/muxify/approvals'/'00000000.00000000'
+        if len(str(socket).encode()) > 103:
+            self.skipTest('the Host\'s approval socket path is %d bytes, over the 103 of a Unix socket' % len(str(socket).encode()))
         self.use('serving')
         self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
         pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', '=start:', '-n', 'approval', 'sleep 600')
