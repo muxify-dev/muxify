@@ -612,6 +612,41 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         try await eventually("another terminal did not get the status line back") { try self.sessionStatus("other") == nil }
     }
 
+    /// The blink at Muxify's start: the Listener starts again in the Terminal's Session, and a hook of the user's from
+    /// before ADR 0099, at a lower index than Muxify's, turned `status` off for the Terminal and on for the Listener.
+    /// Muxify's entry runs after it, marks the Session at the Terminal's arrival and hides the status line again before
+    /// tmux draws the Terminal; no publisher runs here.
+    func testAControlClientThatArrivesInAHiddenSessionNeverShowsTheStatusLine() async throws {
+        try server.run(["new-session", "-d", "-s", "work"])
+        try server.run(["new-session", "-d", "-s", "other"])
+        try server.run(["set-option", "-g", "status-left", "STATUSLINE"])
+        try server.run(["set-option", "-g", "status-left-length", "20"])
+        // As the user's hook read MUXIFY_TERMINAL, which tmux reads in a hook from 3.8 on only.
+        let usersHook = "set-option -F status \"#{?#{m:* #{client_pid} *,#{\(TmuxStatusLine.terminals)}},off,on}\""
+        for hook in ["client-attached[0]", "client-session-changed[0]"] {
+            try server.run(["set-hook", "-g", hook, usersHook])
+        }
+        let output = Output()
+        _ = try await attachListedTerminal(to: "work", output: output)
+        try await eventually("the Terminal did not draw") { output.text.count > 100 }
+        XCTAssertEqual(try sessionStatus("work"), "off")
+
+        _ = try controlClient(attachingTo: "work")
+        _ = try controlClient(attachingTo: "other")
+        var other: String?
+        try await eventually("the control Clients did not attach") {
+            let clients = try self.controlClientNames()
+            other = clients.first { $0.session == "other" }?.name
+            return clients.count == 2
+        }
+        XCTAssertEqual(try sessionStatus("work"), "off", "a control Client's arrival showed the status line")
+        try server.run(["switch-client", "-c", try XCTUnwrap(other), "-t", "=work"])
+        XCTAssertEqual(try sessionStatus("work"), "off", "a control Client's move showed the status line")
+        // absence: the Terminal draws no status line after the control Clients arrived.
+        try await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertFalse(output.text.contains("STATUSLINE"), "the Terminal drew the status line")
+    }
+
     func testThePublisherForgetsTheTerminalsWhoseProcessEnded() async throws {
         try server.run(["new-session", "-d", "-s", "work"])
         let ended = Process()
@@ -928,6 +963,17 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     }
 
     /// The `status` that `session` sets itself, such as `off`; nil when it takes the global one.
+    /// The name and Session of each control Client.
+    private func controlClientNames() throws -> [(name: String, session: String)] {
+        let lines = try server.run(["list-clients", "-F", "#{client_control_mode} #{client_name} #{session_name}"])
+            .split(separator: "\n")
+        return lines.compactMap { line -> (name: String, session: String)? in
+            let fields = line.split(separator: " ").map(String.init)
+            guard fields.count == 3, fields[0] == "1" else { return nil }
+            return (name: fields[1], session: fields[2])
+        }
+    }
+
     private func sessionStatus(_ session: String) throws -> String? {
         let value = try server.run(["show-options", "-qv", "-t", "=" + session + ":", "status"]).trimmingCharacters(in: .whitespacesAndNewlines)
         return value.isEmpty ? nil : value
