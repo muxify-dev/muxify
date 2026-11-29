@@ -49,7 +49,7 @@ struct BenchLine: View {
         .foregroundStyle(.secondary)
         .padding(.horizontal, 8).frame(height: fontSize(20))
         .contentShape(Rectangle())
-        .listDrag(.benchLine, drag: drag, isEnabled: !store.changingTopic, onTap: { store.toggleBench() }) { placement in
+        .listDrag(.benchLine, drag: drag, isEnabled: !store.changingTopic && store.link.features.contains(.benchLine), onTap: { store.toggleBench() }) { placement in
             store.moveBenchLine(after: anchor(of: placement))
         }
         .accessibilityElement(children: .ignore)

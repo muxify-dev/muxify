@@ -488,9 +488,10 @@ extension RequestInvocation {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
             // The snapshot is the whole answer of `environment show`, so it prints with no key around it.
-            // Its `unpinned` stays the `in_play` mapping, and `bench_line_board` has the Bench line form (ADR 0106).
+            // Its `unpinned` stays the `in_play` mapping, and `bench_line_board` has the Bench line form (ADR 0106; protocol 3
+            // removes the mapping).
             if case .snapshot(let snapshot) = response {
-                let shown = EnvironmentShown(forEnvironmentShow: snapshot, sidebar: sidebar, capabilities: EnvironmentShown.cliCapabilities)
+                let shown = LegacyShown(forEnvironmentShow: snapshot, sidebar: sidebar, capabilities: EnvironmentShown.cliCapabilities)
                 line(String(decoding: try encoder.encode(shown), as: UTF8.self))
             }
             else { line(String(decoding: try encoder.encode(response), as: UTF8.self)) }

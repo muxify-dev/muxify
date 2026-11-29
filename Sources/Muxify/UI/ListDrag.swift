@@ -59,12 +59,16 @@ struct StackLayout<ID: Hashable> {
     /// scroll in alone, such as the Bench under the line, while the slots up to the fixed ones stay. Zero in a list
     /// with one scroll, so every top, landing and bound is in the terms of the screen.
     var areaScroll: CGFloat = 0
-    /// Items that are dividers themselves, such as the Bench line: cards trade across them as across a fixed divider, and
-    /// they move among the cards. Like a fixed slot, an item of this set ends the area that scrolls alone.
+    /// Items that are dividers, such as the Bench line: a card trades across one, and one moves among the cards. Like a
+    /// fixed slot, an item of this set ends the area that scrolls alone.
     var dividerItems: Set<ID> = []
 
+    private func isDivider(_ slot: StackSlot<ID>) -> Bool {
+        slot.item.map(dividerItems.contains) ?? false
+    }
+
     private func endsScrollingArea(_ slot: StackSlot<ID>) -> Bool {
-        slot.item.map(dividerItems.contains) ?? true
+        slot.item == nil || isDivider(slot)
     }
 
     func top(of slot: StackSlot<ID>, in order: [StackSlot<ID>]) -> CGFloat {
@@ -98,18 +102,17 @@ struct StackLayout<ID: Hashable> {
         return nil
     }
 
-    /// Where `id` lands with the pointer at `probe`, in a list that the fixed slots `dividers` split into sections. In
-    /// its own section, it lands as `placement` gives. Once the probe passes the middle of the next divider, the item is
-    /// across, and there it trades with the item under the probe, in any section past that divider. In a gap, or past
-    /// the last item, it trades with the nearest item the probe reached; before it reaches one, with none.
-    /// Without dividers, as `placement`. A divider that is an item (`dividerItems`) lands among the others as `placement`
-    /// gives, also above the first of them.
-    func landing(of id: ID, at probe: CGFloat, in order: [StackSlot<ID>], dividers: [String]) -> DropLanding<ID>? {
+    /// Where `id` lands with the pointer at `probe`, in a list that its dividers split into sections. In its own section,
+    /// it lands as `placement` gives. Once the probe passes the middle of the next divider, the item is across, and there
+    /// it trades with the item under the probe, in any section past that divider. In a gap, or past the last item, it
+    /// trades with the nearest item the probe reached; before it reaches one, with none. Without dividers, as `placement`.
+    /// A divider lands among the others as `placement` gives, also above the first of them.
+    func landing(of id: ID, at probe: CGFloat, in order: [StackSlot<ID>]) -> DropLanding<ID>? {
         guard let index = order.firstIndex(of: .item(id)) else { return nil }
         if dividerItems.contains(id) {
             return placement(of: id, at: probe, in: order).map(DropLanding.place)
         }
-        let lines = (dividers.compactMap { order.firstIndex(of: .fixed($0)) } + order.indices.filter { order[$0].item.map(dividerItems.contains) == true }).sorted()
+        let lines = order.indices.filter { isDivider(order[$0]) }
         guard !lines.isEmpty else { return placement(of: id, at: probe, in: order).map(DropLanding.place) }
         let above = lines.last { $0 < index }, below = lines.first { $0 > index }
         let top = { (slot: StackSlot<ID>) in self.top(of: slot, in: order) }
@@ -130,14 +133,14 @@ struct StackLayout<ID: Hashable> {
     /// down to the bottom of the view, past a divider that ends the list: the pointer, not the item's bottom edge,
     /// decides when it crosses. Without a known footroom, its bottom stops at the end of the last slot.
     func bounded(_ translation: CGFloat, of id: ID, in order: [StackSlot<ID>], headroom: CGFloat = .infinity,
-                 footroom: CGFloat = .infinity, dividers: [String] = []) -> CGFloat {
+                 footroom: CGFloat = .infinity) -> CGFloat {
         guard let first = order.first(where: { $0.item != nil }), let last = order.last(where: { $0.item != nil }) else {
             return translation
         }
         let top = top(of: .item(id), in: order)
         let low = max(self.top(of: first, in: order) - top, -max(headroom, 0))
         var high = max(low, self.top(of: last, in: order) + height(last) - top - height(.item(id)))
-        if dividers.contains(where: { order.contains(.fixed($0)) }) || order.contains(where: { $0.item.map(dividerItems.contains) == true }), let end = order.last {
+        if order.contains(where: isDivider), let end = order.last {
             high = max(high, footroom.isFinite ? footroom : self.top(of: end, in: order) + height(end) - top - height(.item(id)))
         }
         high = max(low, min(high, max(footroom, 0)))
@@ -196,8 +199,6 @@ final class ListDrag<ID: Hashable> {
     private(set) var pointer: CGFloat?
     /// The items' heights when the item lifted, and of the items that came into its list since.
     private(set) var layout: StackLayout<ID>
-    /// The fixed slots across which a drop trades. Without them, every drop places.
-    let dividers: [String]
     @ObservationIgnored private var heights: [StackSlot<ID>: CGFloat] = [:]
     /// Where each item stands in the visible part of its scroll view.
     @ObservationIgnored private var places: [ID: ItemPlace] = [:]
@@ -218,13 +219,10 @@ final class ListDrag<ID: Hashable> {
     /// How far below the lifted item's top the pointer pressed it.
     @ObservationIgnored private var grab: CGFloat = 0
 
-    /// `spacing` is the room between two items in the list's stack, and `dividers` the fixed slots across which a drop
-    /// trades.
-    /// `dividerItems` are the items that are dividers too, which the user can drag: a card trades across them, and they
-    /// land between cards.
-    init(spacing: CGFloat, tradesAcross dividers: [String] = [], dividerItems: Set<ID> = []) {
+    /// `spacing` is the room between two items in the list's stack. `dividerItems` are the items that divide the list, such
+    /// as the Bench line, which the user can drag: a card trades across one, and one lands between cards.
+    init(spacing: CGFloat, dividerItems: Set<ID> = []) {
         layout = StackLayout(heights: [:], spacing: spacing, dividerItems: dividerItems)
-        self.dividers = dividers
     }
 
     var dragged: ID? {
@@ -375,12 +373,12 @@ final class ListDrag<ID: Hashable> {
     private func land(_ id: ID) {
         updateLayout()
         self.translation = layout.bounded(rawTranslation + placeShift, of: id, in: order, headroom: headroom,
-                                          footroom: footroom, dividers: dividers)
+                                          footroom: footroom)
         // The pointer, kept on the item where `bounded` stops it: so it reaches no item out of view, and still crosses
         // a divider that ends the list.
         let place = layout.top(of: .item(id), in: order), drawn = place + self.translation
         let probe = min(max(place + grab + rawTranslation + placeShift, drawn), drawn + layout.height(.item(id)))
-        let landing = layout.landing(of: id, at: probe, in: order, dividers: dividers)
+        let landing = layout.landing(of: id, at: probe, in: order)
         guard landing != self.landing else { return }
         withAnimation(.spring(duration: 0.3, bounce: 0.15)) { self.landing = landing }
         if landing != .across(trade: nil) {

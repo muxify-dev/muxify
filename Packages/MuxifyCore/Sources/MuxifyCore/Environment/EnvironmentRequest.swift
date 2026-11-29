@@ -240,13 +240,10 @@ public enum BenchLineMove: Codable, Hashable, Sendable {
     private enum AfterCodingKeys: String, CodingKey { case _0 = "card" }
 }
 
-/// A card on the wire: a Topic, a live Board Session by its tmux id, a Board Session, live or Dormant, by its id, or
-/// an Open Place by its id. The Board has no Open Place now, so a ref to one names no card; it still decodes, for an
-/// older client.
+/// A card on the wire: a Topic, a live Board Session by its tmux id, or a Board Session, live or Dormant, by its id.
 public enum BoardCardRef: Codable, Hashable, Sendable {
     case topic(TopicRef)
     case liveSession(SessionID)
-    case openPlace(String)
     case boardSession(String)
 
     private enum CodingKeys: String, CodingKey {
@@ -257,8 +254,38 @@ public enum BoardCardRef: Codable, Hashable, Sendable {
 
     private enum TopicCodingKeys: String, CodingKey { case _0 = "ref" }
     private enum LiveSessionCodingKeys: String, CodingKey { case _0 = "session" }
-    private enum OpenPlaceCodingKeys: String, CodingKey { case _0 = "id" }
     private enum BoardSessionCodingKeys: String, CodingKey { case _0 = "id" }
+    private enum OpenPlaceCodingKeys: String, CodingKey { case _0 = "id" }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if values.contains(.topic) {
+            self = .topic(try values.nestedContainer(keyedBy: TopicCodingKeys.self, forKey: .topic).decode(TopicRef.self, forKey: ._0))
+        } else if values.contains(.liveSession) {
+            self = .liveSession(try values.nestedContainer(keyedBy: LiveSessionCodingKeys.self, forKey: .liveSession).decode(SessionID.self, forKey: ._0))
+        } else if values.contains(.boardSession) {
+            self = .boardSession(try values.nestedContainer(keyedBy: BoardSessionCodingKeys.self, forKey: .boardSession).decode(String.self, forKey: ._0))
+        } else {
+            // An older client's Open Place (ADR 0106, protocol 3 removes this): its id is the id of the Dormant Board
+            // Session that it stands for (`LegacySnapshot`), so the ref names that Board Session.
+            self = .boardSession(try values.nestedContainer(keyedBy: OpenPlaceCodingKeys.self, forKey: .openPlace).decode(String.self, forKey: ._0))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .topic(let topic):
+            var nested = values.nestedContainer(keyedBy: TopicCodingKeys.self, forKey: .topic)
+            try nested.encode(topic, forKey: ._0)
+        case .liveSession(let session):
+            var nested = values.nestedContainer(keyedBy: LiveSessionCodingKeys.self, forKey: .liveSession)
+            try nested.encode(session, forKey: ._0)
+        case .boardSession(let id):
+            var nested = values.nestedContainer(keyedBy: BoardSessionCodingKeys.self, forKey: .boardSession)
+            try nested.encode(id, forKey: ._0)
+        }
+    }
 }
 
 /// Where `move` puts its target.
@@ -386,7 +413,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// Choose Unbenched (ADR 0107): `cards` go above the Bench line in this order, and every other card that is not Pinned
     /// goes below it in its order. A Board Session that was above and is not chosen leaves the Board. It takes no target.
     case chooseUnbenched([BoardCardRef])
-    /// An older client's Choose In Play, which the Host runs as `chooseUnbenched` with the same cards, in list order
+    /// An older client's Choose In Play, which the Host runs as `chooseUnbenched` with the same cards, in the order that the client sends
     /// (ADR 0106). Protocol 3 removes it.
     case chooseInPlay([BoardCardRef])
     /// The Benched Topic `with` takes the position of the target's card, which must be above the Bench line. The target's card goes
@@ -636,9 +663,7 @@ public struct TopicFailure: Error, Codable, Hashable, Sendable, CustomStringConv
         public static let cardNotBelowLine = Kind(rawValue: "card_not_below_line")
         public static let cardPinned = Kind(rawValue: "card_pinned")
         /// An older Host refused to give a Board Session an In Play place. No Muxify sends it now; a reader still decodes it, until protocol 3 (ADR 0106).
-        public static let cardGuest = Kind(rawValue: "card_guest")
         public static let placeNotOpen = Kind(rawValue: "place_not_open")
-        public static let cardCannotFill = Kind(rawValue: "card_cannot_fill")
         public static let worktreeExists = Kind(rawValue: "worktree_exists")
         public static let worktreeUnavailable = Kind(rawValue: "worktree_unavailable")
         public static let worktreeAmbiguous = Kind(rawValue: "worktree_ambiguous")

@@ -350,8 +350,10 @@ extension EnvironmentCommand {
         case .show: return .read(.show)
         case .environmentShow: return .read(.environmentShow)
         case .listWorktrees(let all, let from): return .read(.listWorktrees(all: all, from: from))
-        case .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .chooseInPlay, .replaceFromBench, .unbenchTopic, .makeGuest, .benchTopic,
-             .fillOpenPlace, .markRead, .markAllRead:
+        // `.chooseInPlay`, `.makeGuest` and `.fillOpenPlace` are an older client's: `BoardForm.command` maps them first, so the
+        // lane that takes them only refuses (ADR 0106, protocol 3 removes them).
+        case .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .replaceFromBench, .unbenchTopic, .benchTopic,
+             .markRead, .markAllRead, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return .records
         case .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename,
              .reopen, .startFresh, .moveSession, .sortSessions, .newWindow, .newSession, .renameSession,
@@ -374,7 +376,7 @@ extension EnvironmentCommand {
             return .read
         // Each of these gives one end state however many times it runs: it sets a value, or it finds what its first
         // run made. A new Topic takes the Request's id, so a second run finds it.
-        case .create, .tags, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseUnbenched, .chooseInPlay, .sortSessions:
+        case .create, .tags, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions:
             return .rerun
         // With its exact name and no new Worktree, a second run finds the Session. A new Worktree has setup that only
         // the first run can type into the Session.
@@ -384,7 +386,7 @@ extension EnvironmentCommand {
         // a Window that tmux makes again, a Topic that is no longer where the first run found it.
         case .settle, .forget, .forgetSettled, .move, .removeFromTopic, .removeAndKill, .reopen, .startFresh, .moveSession, .newWindow,
              .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killWindow, .killSession, .moveCard, .moveBenchLine,
-             .replaceFromBench, .unbenchTopic, .makeGuest, .benchTopic, .fillOpenPlace, .createWorktree, .removeWorktree:
+             .replaceFromBench, .unbenchTopic, .benchTopic, .createWorktree, .removeWorktree, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return .inDoubt
         }
     }
@@ -411,12 +413,10 @@ extension EnvironmentCommand {
         case .moveCard: "Move Topic"
         case .moveBenchLine: "Move Bench Line"
         case .chooseUnbenched: "Choose Unbenched"
-        case .chooseInPlay: "Choose In Play"
         case .replaceFromBench: "Replace from Bench"
         case .unbenchTopic: "Unbench Topic"
-        case .makeGuest: "Make Guest"
         case .benchTopic: "Bench Topic"
-        case .fillOpenPlace: "Fill Open Place"
+        case .chooseInPlay, .makeGuest, .fillOpenPlace: "Older Request"
         case .markRead: "Mark as Read"
         case .markAllRead: "Mark All as Read"
         case .create: "New Topic"
@@ -457,8 +457,8 @@ extension EnvironmentCommand {
         case .markRead(_, let scope): return scope == .topic || scope == .topicMark
         case .markAllRead: return false
         case .list, .show, .environmentShow, .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename, .reopen, .startFresh,
-             .moveSession, .sortSessions, .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .chooseInPlay,
-             .replaceFromBench, .unbenchTopic, .makeGuest, .benchTopic, .fillOpenPlace, .forgetSettled:
+             .moveSession, .sortSessions, .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched,
+             .replaceFromBench, .unbenchTopic, .benchTopic, .forgetSettled, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return true
         }
     }

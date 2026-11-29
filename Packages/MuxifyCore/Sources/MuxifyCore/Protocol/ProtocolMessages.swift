@@ -60,10 +60,10 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// The movable Bench line (ADR 0106): the `bench_line` event of the `environment` subscription, `unpinned: {kind:
     /// "bench_line", above, below}` in `snapshot` items and `environment_show` answers, the failure kinds
     /// `card_not_above_line` and `card_not_below_line`, and the requests `unbench_topic`, `move_bench_line` and
-    /// `choose_unbenched`. A client that did not declare it gets no `bench_line` event and no `open_place` card: its
+    /// `choose_unbenched`. A client that did not declare it gets no `bench_line` event: its
     /// `unpinned` is `in_play` with the cards above the line as `places`, no `guests`, and the cards below as `bench`
-    /// (`EnvironmentSnapshot.inPlayForm`). The Host runs its `make_guest` as Unbench and its `choose_in_play` as Choose
-    /// Unbenched…, and refuses its `fill_open_place`. It implies `board`.
+    /// (`LegacySnapshot`). The Host runs its `make_guest` as Unbench and its `choose_in_play` as Choose
+    /// Unbenched…, and refuses its `fill_open_place`. A client with `board` gets no `open_place` card. It implies `board`.
     case benchLine = "bench-line"
 }
 

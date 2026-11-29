@@ -158,8 +158,7 @@ class TopicsSidebar(unittest.TestCase):
         return wait(found, message or 'no row ' + key)
 
     def bench_below_the_line(self):
-        """A Benched Topic below the line at ALL_ABOVE, so the Bench line row shows: the Sidebar draws the line only while
-        a card is below it."""
+        """A Benched Topic below the line at ALL_ABOVE, so the Bench has a card."""
         self.write_topic('zz-bench-sentinel', 'Bench sentinel', order=2 * ALL_ABOVE)
         self.s.wait_rows(lambda rs: self.s.has('topics-bench-line', rs), 'the Sidebar shows no Bench line')
 

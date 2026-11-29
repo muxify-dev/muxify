@@ -166,7 +166,9 @@ private struct BoardSection: View {
     private var boardList: some View {
         BodyCount.tick("Board")
         let parts = model.listParts
-        let hasBench = parts.bench != nil
+        // The line shows also above no Benched card that shows, and then no area scrolls under the block: the end of the list is
+        // the end of the content.
+        let hasBench = parts.bench.map { !$0.isEmpty } ?? false
         let geometry = geometry
         return ScrollView {
             // Not lazy: a lazy stack is one more accessibility element over all the cards, and a click tool

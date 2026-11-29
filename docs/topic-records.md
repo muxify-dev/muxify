@@ -277,7 +277,7 @@ Board: a row of the `board_sessions` table. The live Session points at its row
 with the tmux Session option `@muxify_session_id`, whose value is the row's `id`:
 
 ```sh
-sqlite3 ~/.local/state/muxify/muxify.db 'SELECT id, "order", pinned, guest, session FROM board_sessions'
+sqlite3 ~/.local/state/muxify/muxify.db 'SELECT id, "order", pinned, session FROM board_sessions'
 ```
 
 Only a No Topic Session can be a Board Session: a Session whose `@muxify_topic`

@@ -218,7 +218,7 @@ public struct TopicTransaction {
         case .reorder(let placement): try move(id, to: placement)
         case .bench: try bench(id)
         case .unbench: try unbench(id)
-        case .addToBoard, .atEnd, .hidden: break
+        case .unbenchSession, .atEnd, .hidden: break
         }
     }
 

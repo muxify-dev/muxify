@@ -261,7 +261,7 @@ extension CommandPalette {
             case .hideSidebar: return store.sidebarShown
             case .switchToSessions, .switchToBoard:
                 return store.sidebarModeSwitchRefusal == nil && store.sidebarModeSwitchTitle == command.rawValue
-            case .toggleBench: return store.board.isBenchShown != nil
+            case .toggleBench: return store.canToggleBench
             case .chooseUnbenched: return store.canChooseUnbenched
             case .raiseBenchLine: return store.canMoveBenchLine(.up)
             case .lowerBenchLine: return store.canMoveBenchLine(.down)

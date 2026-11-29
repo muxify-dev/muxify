@@ -88,7 +88,7 @@ struct CardSteps: Equatable {
 
     func canMove(_ step: TopicCards.Step) -> Bool {
         switch outcome(step) {
-        case .reorder, .bench, .unbench, .addToBoard: return true
+        case .reorder, .bench, .unbench, .unbenchSession: return true
         case .atEnd, .hidden: return false
         }
     }
@@ -365,9 +365,9 @@ struct BoardModel {
         }
         if let position = shown.firstIndex(where: { $0.id == card }) {
             if let below = shown[(position + 1)...].first(where: stays) { return below.id }
-            if showsInPlay, let first = shown.first(where: { !$0.isPinned && stays($0) }) { return first.id }
+            if isBoardView, let first = shown.first(where: { !$0.isPinned && stays($0) }) { return first.id }
         }
-        let candidate = { (row: Row) in stays(row) && !(showsInPlay && row.isPinned) }
+        let candidate = { (row: Row) in stays(row) && !(isBoardView && row.isPinned) }
         return rows[(index + 1)...].first(where: candidate)?.id ?? rows[..<index].last(where: candidate)?.id ?? .noTopic
     }
 
@@ -421,7 +421,9 @@ struct BoardModel {
 
     /// The cards of `rows` cut at the Bench line, as MuxifyCore orders them for the CLI too (`TopicCards`).
     private let cards: BenchLineCut<BoardCard>
-    private let isBoardView: Bool
+
+    /// The Sidebar is in the Board view: the list shows the Pinned cards and the cards above the Bench line.
+    var isBoardView: Bool { mode == .board }
 
     /// The cards that are not Pinned, cut at the Bench line, as `Board` cuts them. It does not follow the Sidebar mode,
     /// so the Bench Actions work in Sessions mode too.
@@ -500,8 +502,6 @@ struct BoardModel {
     let mode: SidebarMode
     /// `topics.tags`; nil while Tags are off.
     let tags: ConfigTags?
-    /// The list shows the cards above the Bench line: the Sidebar is in the Board view.
-    let showsInPlay: Bool
     var showsToggle: Bool { topicsEnabled && sessionsEnabled }
 
     init(records: [TopicRecord], benchLine: Double = TopicContents.lineAfterEveryCard, boardSessions: [BoardSession] = [], windows: [TmuxWindow], config: Config,
@@ -520,7 +520,6 @@ struct BoardModel {
         sessionIDsOnBoard = board.sessionIDsOnBoard
         boardSessionsBySession = board.boardSessionsBySession
         cards = board.order
-        isBoardView = self.mode == .board
         let groupID = board.group(of:)
         let windowsByID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let agentMarks = marks.panes
@@ -600,7 +599,6 @@ struct BoardModel {
         topicSessions = Dictionary((rows.flatMap(\.sessions) + noTopicSessions).map { ($0.id.session, $0) },
                                    uniquingKeysWith: { first, _ in first })
         self.rows = rows
-        showsInPlay = self.mode == .board
         list = Self.list(rows, cut: self.mode == .board ? cut : nil, benchShown: benchShown,
                          peek: benchPeek, location: active, noTopic: openedNoTopicSession)
         let settled = records.filter { $0.settledAt != nil }

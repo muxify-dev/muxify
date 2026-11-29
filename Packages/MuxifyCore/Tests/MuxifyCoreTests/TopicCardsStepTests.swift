@@ -38,7 +38,7 @@ final class TopicCardsStepTests: XCTestCase {
     func testAMissingCardIsNeverSteppedAndANoTopicSessionAddsToTheBoardOnUp() {
         let list = cut("a | b")
         XCTAssertEqual(TopicCards.step(.topic("gone"), .up, in: list), .hidden)
-        XCTAssertEqual(TopicCards.stepSessionWithoutCard(.up), .addToBoard)
+        XCTAssertEqual(TopicCards.stepSessionWithoutCard(.up), .unbenchSession)
         XCTAssertEqual(TopicCards.stepSessionWithoutCard(.down), .hidden)
     }
 }

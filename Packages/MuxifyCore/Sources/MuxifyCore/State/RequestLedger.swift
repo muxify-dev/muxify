@@ -368,7 +368,7 @@ extension TopicFailure {
         .topicUnavailable, .topicMembershipChanged, .topicAmbiguous, .sourceHasNoTopic, .noTarget, .unsupported,
         .sessionPathUnavailable, .duplicateSession, .tagUndefined, .branchUnavailable, .branchCheckedOut, .chooseSession,
         .topicsUnavailable, .sessionNameInvalid, .panesChanged, .cardAtEnd, .sessionAtEnd, .cardHidden, .windowNotInSession,
-        .cardNotInPlay, .cardNotBenched, .cardNotAboveLine, .cardNotBelowLine, .cardPinned, .cardGuest, .placeNotOpen, .cardCannotFill, .worktreeExists, .worktreeUnavailable,
+        .cardNotInPlay, .cardNotBenched, .cardNotAboveLine, .cardNotBelowLine, .cardPinned, .placeNotOpen, .worktreeExists, .worktreeUnavailable,
         .worktreeAmbiguous, .worktreeInUse, .worktreeHasChanges, .worktreeSetupInvalid, .worktreeNameInvalid,
     ]
 

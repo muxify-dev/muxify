@@ -554,7 +554,9 @@ final class ProtocolWireTests: XCTestCase {
         do { _ = try frame.payload(FocusEvent.self); return true } catch {}
         do { _ = try frame.payload(TopicDetailItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentItem.self); return true } catch {}
-        do { _ = try frame.payload(EnvironmentShown.self); return true } catch { return false }
+        do { _ = try frame.payload(EnvironmentShown.self); return true } catch {}
+        // The old form only encodes, so the readers of the fixtures that hold it are the test's.
+        do { _ = try frame.payload(OlderShownRead.self); return true } catch { return false }
     }
 
     func testTheSnapshotSubscriptionIsPinned() throws {

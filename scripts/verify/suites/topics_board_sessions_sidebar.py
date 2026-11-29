@@ -40,7 +40,8 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
 
     def imported_board_session(self, name, order):
         """A No Topic Session that an older Muxify kept on the list at `order`, with @muxify_lock, which the app imports
-        as a Board Session above the Bench line; returns (session id, card key, Board Session id)."""
+        as a Board Session last above the Bench line, whatever the order was; returns (session id, card key, Board Session
+        id)."""
         sid = self.new_session(name, self.beta)
         self.s.tmux('set-option', '-t', sid, '@muxify_lock', str(order))
         board_session_id = self.board_session_id(sid)
@@ -107,16 +108,15 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
         self.select_window(sid + ':')
         self.find(card, 'the Session is not a No Topic Session with its own card after Bench')
 
-    def test_a_card_that_an_older_muxify_kept_among_the_topics_is_above_the_bench_line_at_its_order(self):
+    def test_a_card_that_an_older_muxify_kept_among_the_topics_goes_last_above_the_bench_line(self):
         s = self.s
         self.bench_below_the_line()
         self.write_topic('gather-upper', 'Gather upper', order=0)
         self.write_topic('gather-lower', 'Gather lower', order=2)
         sid, key, board_session_id = self.imported_board_session('gather-notes', 1)
-        s.wait_rows(lambda rs: self.above('topic-gather-upper', key, rs) and self.above(key, 'topic-gather-lower', rs)
-                    and self.above('topic-gather-lower', 'topics-bench-line', rs),
-                    'the Board Session is not between the two Topics, above the Bench line')
-        self.assertEqual(self.board_session(board_session_id)['order'], 1, 'the import changed the order of the card')
+        s.wait_rows(lambda rs: self.above('topic-gather-upper', 'topic-gather-lower', rs) and self.above('topic-gather-lower', key, rs)
+                    and self.above(key, 'topics-bench-line', rs),
+                    'the Board Session is not under the two Topics, above the Bench line: the old order has no place on this Board')
 
     def test_new_topic_from_a_board_session_takes_its_position_and_ends_it(self):
         s = self.s
@@ -126,6 +126,7 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
         sid, key, board_session_id = self.imported_board_session('take-notes', 5)
         s.wait_rows(lambda rs: self.above('topic-take-lower', key, rs), 'the Board Session is not under the two Topics')
         before = set(self.records())
+        position = self.board_session(board_session_id)['order']
         s.act('action', key, 'New Topic from this Session')
         s.wait_rows(lambda rs: s.has('palette-row-new-topic', rs), 'New Topic from this Session did not open Move')
         s.act('focus', 'palette-search')
@@ -136,7 +137,7 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
         record = wait(lambda: next((r for i, r in self.records().items() if i not in before and r.get('title') == 'Taken place'), None),
                       'no Topic record for the Board Session')
         self.addCleanup(self.store.remove, record['id'])
-        self.assertEqual(record.get('order'), 5, json.dumps(record))
+        self.assertEqual(record.get('order'), position, json.dumps(record))
         wait(lambda: self.board_session(board_session_id) is None, 'the Topic made from the Board Session kept its row', seconds=10)
         self.assertEqual(s.tmux('show-options', '-qv', '-t', sid, '@muxify_topic'), record['id'])
         topic = 'topic-' + record['id']
@@ -147,14 +148,16 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
     def test_new_topic_from_the_only_window_of_a_board_session_takes_its_place(self):
         s = self.s
         self.bench_below_the_line()
-        sid, key, _ = self.imported_board_session('window-notes', 8)
+        sid, key, first_id = self.imported_board_session('window-notes', 8)
         _, later, later_id = self.imported_board_session('window-later', 9)
+        later_position = self.board_session(later_id)['order']
         s.wait_rows(lambda rs: self.above(key, later, rs), 'the first Board Session is not above the second')
         window = s.tmux('list-windows', '-t', sid, '-F', '#{window_id}')
         self.select_window(sid + ':')
         self.expand(key)
         s.wait_rows(lambda rs: s.has('topic-window-' + window, rs), 'the Board Session shows no row for its Window')
         before = set(self.records())
+        position = self.board_session(first_id)['order']
         # "New Topic from this Window" and "Move Window to Topic…" open the same Move step; SidebarView gives the Window
         # row the second as an accessibility action (topicMembershipActions), because the context menu takes the mouse.
         s.act('action', 'topic-window-' + window, 'Move Window to Topic…')
@@ -168,12 +171,12 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
                       'no Topic record for the Window')
         self.addCleanup(self.store.remove, record['id'])
         self.addCleanup(s.tmux_ok, 'kill-session', '-t', window)
-        self.assertEqual(record.get('order'), 8, json.dumps(record))
+        self.assertEqual(record.get('order'), position, json.dumps(record))
         topic = 'topic-' + record['id']
         rs = s.wait_rows(lambda rs: self.above(topic, later, rs) and key not in s.ids(rs),
                          'the new Topic did not take the place of the Board Session that its Window ended')
         self.assertNotIn('Guest', s.row(topic, rs).get('accessibilityValue', ''), self.describe(topic, rs))
-        self.assertEqual(self.board_session(later_id)['order'], 9, 'the other Board Session moved')
+        self.assertEqual(self.board_session(later_id)['order'], later_position, 'the other Board Session moved')
 
     def test_a_board_session_that_ends_on_the_same_server_ends_its_card_and_its_row(self):
         s = self.s

@@ -99,7 +99,7 @@ final class BenchTests: XCTestCase {
 
     func testTheOpenedNoTopicSessionMovesUpToAddItToTheBoard() {
         let inPlay = model(inPlay: 2, at: "@1")
-        XCTAssertEqual(inPlay.steps(of: TopicGroupID.noTopic).up, .addToBoard)
+        XCTAssertEqual(inPlay.steps(of: TopicGroupID.noTopic).up, .unbenchSession)
         XCTAssertTrue(inPlay.steps(of: TopicGroupID.noTopic).canMove(.up))
         XCTAssertFalse(inPlay.steps(of: TopicGroupID.noTopic).canMove(.down))
         XCTAssertFalse(model(inPlay: 2, at: "a").steps(of: TopicGroupID.noTopic).canMove(.up), "no Session is opened in No Topic")

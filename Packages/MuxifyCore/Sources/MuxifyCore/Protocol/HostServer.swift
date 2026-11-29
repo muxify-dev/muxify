@@ -648,7 +648,7 @@ final class HostEnvironment: @unchecked Sendable {
         let whole = EnvironmentShown(contents: state.topicContents, tmux: tmux, config: config)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        var shown: [BoardForm: EnvironmentShown] = [:]
+        var shown: [BoardForm: WireView] = [:]
         var changed: [BoardForm: Bool] = [:]
         for form in BoardForm.allCases {
             let view = form.shown(whole)
@@ -669,7 +669,15 @@ final class HostEnvironment: @unchecked Sendable {
     /// Runs an `EnvironmentRequest` with the Host's Config, as the App Window's own Client, then reads, so the
     /// events of what it changed go out before its answer. One with a Request id runs through the Request ledger, as
     /// `muxify --request` does (ADR 0093): a second send gets the first answer and changes nothing.
-    func run(_ environmentRequest: EnvironmentRequest, for request: ProtocolIncomingRequest, nonce: String?, form: BoardForm) {
+    func run(_ asked: EnvironmentRequest, for request: ProtocolIncomingRequest, nonce: String?, form: BoardForm) {
+        let environmentRequest: EnvironmentRequest
+        do {
+            var mapped = asked
+            mapped.command = try form.command(asked.command)
+            environmentRequest = mapped
+        } catch let failure as TopicFailure {
+            return request.fail(ProtocolError(.failed, failure.message, topicFailure: failure))
+        } catch { return request.fail(ProtocolError(.failed, Self.message(error))) }
         let command = environmentRequest.command
         let reads = command.onlyReads
         let pending = PendingRequest(environmentRequest)
@@ -706,7 +714,7 @@ final class HostEnvironment: @unchecked Sendable {
                 let failure = form.failure(failure)
                 request.fail(ProtocolError(.failed, failure.message, topicFailure: failure))
             } else if case .snapshot(let snapshot) = response {
-                request.finish(EnvironmentResponse.snapshot(form.snapshot(snapshot)))
+                request.finish(SnapshotAnswer(snapshot: form.snapshot(snapshot)))
             } else {
                 request.finish(response)
             }

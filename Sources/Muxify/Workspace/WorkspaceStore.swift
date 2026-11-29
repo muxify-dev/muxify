@@ -315,7 +315,7 @@ final class WorkspaceStore {
     /// Whether Raise or Lower the Bench line has a card to pass. Raise stops at the Pinned cards, and Lower at the end of
     /// the list.
     func canMoveBenchLine(_ direction: BenchLineMove) -> Bool {
-        guard link.features.contains(.topics), board.topicsEnabled, !changingTopic else { return false }
+        guard link.features.contains(.topics), link.features.contains(.benchLine), board.topicsEnabled, !changingTopic else { return false }
         let cut = board.cut
         switch direction {
         case .up: return !cut.above.isEmpty
@@ -334,7 +334,7 @@ final class WorkspaceStore {
     /// The Sidebar drag of the Bench line: it goes between `card` and the card after it, or, with no `card`, above the
     /// first card that is not Pinned. No card changes its order.
     func moveBenchLine(after card: BoardCardID?) {
-        guard !changingTopic else { return }
+        guard link.features.contains(.benchLine), !changingTopic else { return }
         if let card {
             guard let ref = Self.ref(of: card) else { return }
             perform(EnvironmentRequest(.moveBenchLine(.after(ref))))
@@ -348,11 +348,16 @@ final class WorkspaceStore {
     func tradeCard(_ id: BoardCardID, with other: BoardCardID) {
         let cut = board.cut
         guard let target = Self.target(of: id), let ref = Self.ref(of: other) else { return }
-        if !benchShown, benchPeek != .all, cut.below.contains(where: { $0.id.listID == id || $0.id.listID == other }) {
-            let leaving = cut.above.map(\.id).first { $0.listID == id || $0.listID == other }
-            benchPeek = leaving.map(BoardModel.BenchPeek.card)
+        if cut.below.contains(where: { $0.id.listID == id || $0.id.listID == other }) {
+            peekIfLeavingHiddenBench(cut.above.map(\.id).first { $0.listID == id || $0.listID == other })
         }
         perform(EnvironmentRequest(.moveCard(.trade(ref)), target: target))
+    }
+
+    /// While the Bench is hidden, a card that goes to the Bench shows under the line until the Sidebar folds it in.
+    private func peekIfLeavingHiddenBench(_ leaving: TopicGroupID?) {
+        guard let leaving, !benchShown, benchPeek != .all else { return }
+        benchPeek = .card(leaving)
     }
 
     /// Move Up and Move Down: MuxifyCore decides the step (`TopicCards.step`) with the Bench as the Sidebar shows it.
@@ -364,7 +369,7 @@ final class WorkspaceStore {
             perform(EnvironmentRequest(.unbenchTopic, target: .topic(.id(topic))))
             return
         }
-        if outcome == .bench, !benchShown, benchPeek != .all, board.activeTopic?.listID != id { benchPeek = TopicGroupID(id).map(BoardModel.BenchPeek.card) }
+        if outcome == .bench, board.activeTopic?.listID != id { peekIfLeavingHiddenBench(TopicGroupID(id)) }
         perform(EnvironmentRequest(.moveCard(step == .up ? .up : .down), target: target))
     }
 
@@ -411,18 +416,20 @@ final class WorkspaceStore {
 
     /// Whether the card is on the Board already: false for a Benched Topic or a No Topic Session with no card, which
     /// Unbench takes, and true for a Board Session, which has its card above the Bench line or Pinned.
-    /// Nil when Unbench does not apply: a Topic that is not on the Bench, a Session in an open Topic, or Topics
-    /// are off or Remote. A card leaves through Bench.
+    /// Nil when Unbench does not apply: a Topic that is not on the Bench, a Session in an open Topic, Topics are off or
+    /// Remote, or the Host does not know Unbench. A card leaves through Bench.
     func boardPresence(of card: ActionCard) -> Bool? {
         guard link.features.contains(.topics), board.topicsEnabled else { return nil }
+        let present: Bool?
         switch card {
         case .session(let id):
             guard let window = windows.first(where: { $0.sessionID == id }) else { return nil }
             if let topic = window.topicID, records.contains(where: { $0.id == topic && $0.settledAt == nil }) { return nil }
-            return board.sessionIDsOnBoard.contains(id)
-        case .boardSession(let id): return boardSession(id) == nil ? nil : true
-        case .topic(let id): return board.cut.below.contains { $0.id == .topic(id) } ? false : nil
+            present = board.sessionIDsOnBoard.contains(id)
+        case .boardSession(let id): present = boardSession(id) == nil ? nil : true
+        case .topic(let id): present = board.cut.below.contains { $0.id == .topic(id) } ? false : nil
         }
+        return present == false && !link.features.contains(.benchLine) ? nil : present
     }
 
     /// Bench applies to a card above the Bench line: a Topic or a Board Session that is not Pinned. Not to a Benched
@@ -1072,6 +1079,13 @@ final class WorkspaceStore {
         return items.isEmpty ? nil : CardTags(placement: config.sidebar.tagPlacement, items: items, identifier: row.id.accessibilityID)
     }
 
+    /// Whether Show Bench or Hide Bench has something to do: the Bench has a card to show, or it shows and can hide. The
+    /// Bench line shows also above an empty Bench, so the user can drag it, and then there is nothing to show.
+    var canToggleBench: Bool {
+        guard let shown = board.isBenchShown else { return false }
+        return shown || !board.cut.below.isEmpty
+    }
+
     /// Shows or hides the Bench, while the Board has one.
     func toggleBench() {
         guard board.isBenchShown != nil else { return }
@@ -1082,7 +1096,7 @@ final class WorkspaceStore {
     /// Choose Unbenched needs a card that is not Pinned. In Sessions mode too: the Bench line is in the Board, which
     /// both modes share.
     var canChooseUnbenched: Bool {
-        link.features.contains(.topics) && !changingTopic && board.topicsEnabled && board.rows.contains { !$0.isPinned }
+        link.features.contains(.topics) && link.features.contains(.benchLine) && !changingTopic && board.topicsEnabled && board.rows.contains { !$0.isPinned }
     }
 
     /// The check step of Choose Unbenched, with the cards above the Bench line checked.

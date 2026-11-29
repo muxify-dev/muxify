@@ -15,13 +15,10 @@ extension EnvironmentService {
         case .replaceFromBench(let benched): return replaceFromBench(request, with: benched, client: client)
         case .unbenchTopic: return unbench(request, client: client)
         case .benchTopic: return bench(request, client: client)
-        // The mapping for a client that did not declare `bench-line` (ADR 0106), which protocol 3 removes with the
-        // `in_play` form of the snapshot (`EnvironmentSnapshot.inPlayForm`).
-        case .chooseInPlay(let cards): return chooseUnbenched(cards)
-        case .makeGuest: return unbench(request, client: client)
-        case .fillOpenPlace(let place):
-            return .failed(TopicFailure(kind: .placeNotOpen, phase: .nothingChanged,
-                                        message: "In Play place \(place) is not an Open Place: the Board has no Open Places."))
+        // An older client's request, which `BoardForm.command` maps before it runs (ADR 0106, protocol 3 removes them).
+        case .chooseInPlay, .makeGuest, .fillOpenPlace:
+            return .failed(TopicFailure(kind: .unsupported, phase: .nothingChanged,
+                                        message: "This request is from a client older than the Bench line: use Choose Unbenched, Unbench or Raise."))
         case .markRead(let change, let scope): return markRead(request, change, scope: scope, client: client)
         case .markAllRead: return markRead(request, .read, scope: nil, client: client)
         default: preconditionFailure("\(request.command) is not in the records lane")
@@ -58,7 +55,7 @@ extension EnvironmentService {
                 case .hidden:
                     if let window = card.withoutCard { throw TopicRequestError.cardHidden(Self.unbenchFirst(window)) }
                     throw TopicRequestError.cardHidden("\(card.label) has no card on the Board.")
-                case .addToBoard:
+                case .unbenchSession:
                     guard let window = card.withoutCard else { return .changed(card.change) }
                     try addToBoard(window, snapshot: snapshot, client: client, phase: &phase)
                     return .changed(card.change)
@@ -244,8 +241,6 @@ extension EnvironmentService {
         case .topic(let topic): return .topic(try topic.resolve(in: contents.records).id)
         case .liveSession(let session): return .session(liveBoardSession(of: session.rawValue, contents: contents, snapshot: snapshot)?.id ?? session.rawValue)
         case .boardSession(let id): return .session(id)
-        // The Board has no Open Place, so a ref to one names no card.
-        case .openPlace: throw TopicOrder.Failure.sourceUnavailable
         }
     }
 

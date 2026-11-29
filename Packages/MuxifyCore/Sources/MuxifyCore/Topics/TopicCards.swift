@@ -15,8 +15,8 @@ public enum TopicCards {
         /// Up from the first card below the Bench line, or from any Benched card when the Bench is hidden, so it has no
         /// card above it to reorder with: the card goes last above the line.
         case unbench
-        /// Up from the No Topic Session that has no card: it becomes a Board Session directly above the Bench line.
-        case addToBoard
+        /// Up from the No Topic Session that has no card, Unbench of a Session: it becomes a Board Session directly above the Bench line.
+        case unbenchSession
         /// The card is first (`up`) or last (`down`) among the cards with its Pin.
         case atEnd
         /// The list has no such card.
@@ -44,7 +44,7 @@ public enum TopicCards {
 
     /// What one step does to the No Topic Session that has no card. Only Up does anything: it makes a Board Session.
     public static func stepSessionWithoutCard(_ step: Step) -> Outcome {
-        step == .up ? .addToBoard : .hidden
+        step == .up ? .unbenchSession : .hidden
     }
 
     private static func neighbor(_ index: Int, _ step: Step, in cards: [BoardCard]) -> Outcome {

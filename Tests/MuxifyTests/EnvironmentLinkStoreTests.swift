@@ -139,6 +139,24 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         XCTAssertFalse(remoteStore.palette.commands.contains(.installExtensions))
     }
 
+    func testAHostWithoutBenchLineGetsNoRaiseLowerLineDragOrChooseUnbenched() {
+        let link = FakeEnvironmentLink(isOnThisMac: false, features: [.topics, .git, .worktrees])
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        store.startLinkForTesting()
+        var first = TopicRecord(id: "a", title: "A"), second = TopicRecord(id: "b", title: "B")
+        (first.order, second.order) = (0, 1)
+        link.send(.topics(TopicContents(records: [first, second], benchLine: 0.5)))
+        XCTAssertFalse(store.canMoveBenchLine(.up), "Raise needs the Host's bench-line")
+        XCTAssertFalse(store.canMoveBenchLine(.down))
+        XCTAssertFalse(store.canChooseUnbenched)
+        XCTAssertNil(store.boardPresence(of: .topic("b")), "Unbench does not apply to a Benched Topic, which that Host cannot unbench")
+
+        link.features = .all
+        XCTAssertTrue(store.canMoveBenchLine(.up))
+        XCTAssertTrue(store.canChooseUnbenched)
+        XCTAssertEqual(store.boardPresence(of: .topic("b")), false)
+    }
+
     func testChangingTheActiveEnvironmentRetiresTheOldLinkAndDropsItsLateEvents() {
         var links: [FakeEnvironmentLink] = []
         let box = RemoteEnvironment(name: "box", host: "box", username: "user")

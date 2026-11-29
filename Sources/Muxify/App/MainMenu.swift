@@ -163,7 +163,7 @@ import MuxifyCore
                 store?.panesVisible.toggle()
             },
             item(store?.board.isBenchShown == true ? "Hide Bench" : "Show Bench", keybinds.firstTrigger(for: .toggleBench),
-                 enabled: store?.board.isBenchShown != nil) { store?.toggleBench() },
+                 enabled: store?.canToggleBench == true) { store?.toggleBench() },
             item(store?.currentGitView?.isOpen == true ? "Hide Git View" : "Show Git View", keybinds.firstTrigger(for: .toggleGitView),
                  enabled: store.map { $0.selectedWindow != nil && $0.gitViewRefusal == nil } ?? false) { store?.toggleGitView() },
             .separator(),

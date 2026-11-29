@@ -50,17 +50,4 @@ final class EnvironmentSnapshotTextTests: XCTestCase {
         let snapshot = try JSONDecoder().decode(EnvironmentSnapshot.self, from: Data(json.utf8))
         XCTAssertEqual(snapshot.text, "Bench line\n")
     }
-
-    func testASnapshotOfTheInPlayFormPrintsAsTheBenchLineForm() throws {
-        let json = #"""
-        {"tags":[],"sessions":[],"pinned":[],"no_topic":[],
-         "unpinned":{"kind":"in_play","limit":1,"guests":[],
-                     "places":[{"kind":"topic","mark":null,"sessions":[],
-                                "topic":{"id":"a","label":"Fix","note":null,"tags":[],"state":"empty"}}],
-                     "bench":[{"kind":"topic","mark":null,"sessions":[],
-                               "topic":{"id":"b","label":"Next","note":null,"tags":[],"state":"empty"}}]}}
-        """#
-        let snapshot = try JSONDecoder().decode(EnvironmentSnapshot.self, from: Data(json.utf8))
-        XCTAssertEqual(snapshot.text, "Above the Bench line\ntopic\ta\tFix\tempty\t\t\t\nBench line\nBelow the Bench line\ntopic\tb\tNext\tempty\t\t\t\n")
-    }
 }

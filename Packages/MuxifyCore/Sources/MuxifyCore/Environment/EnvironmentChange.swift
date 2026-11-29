@@ -175,7 +175,7 @@ public struct EnvironmentState: Equatable {
     }
 
     /// `changes` as a client that declared `board` but not `bench-line` reads them: without the `bench_line` event, which
-    /// it does not know (ADR 0106). Its Board comes from `EnvironmentSnapshot.inPlayForm`, not from its events.
+    /// it does not know (ADR 0106). Its Board comes from `LegacySnapshot`, not from its events.
     public func boardClientChanges(_ changes: [EnvironmentChange]) -> [EnvironmentChange] {
         changes.filter { if case .benchLine = $0 { false } else { true } }
     }

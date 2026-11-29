@@ -12,8 +12,11 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     static let git = EnvironmentFeatures(rawValue: 1 << 1)
     /// Muxify Worktree records and their Actions.
     static let worktrees = EnvironmentFeatures(rawValue: 1 << 2)
+    /// The movable Bench line (ADR 0106): Raise, Lower, the drag of the line, Unbench and Choose Unbenched. A Host Server
+    /// without `bench-line` does not know their requests.
+    static let benchLine = EnvironmentFeatures(rawValue: 1 << 3)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees]
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces

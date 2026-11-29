@@ -132,7 +132,12 @@ final class HostEnvironmentLink: EnvironmentLink {
 
     // MARK: What it serves
 
-    var features: EnvironmentFeatures { serving ? [.topics, .git, .worktrees] : [] }
+    var features: EnvironmentFeatures {
+        guard serving else { return [] }
+        var features: EnvironmentFeatures = [.topics, .git, .worktrees]
+        if session?.supports(HostCapability.benchLine.rawValue) == true { features.insert(.benchLine) }
+        return features
+    }
     var publishesChanges: Bool { serving }
     var runsRequests: Bool { serving }
     var remembersTopics: Bool { serving }
