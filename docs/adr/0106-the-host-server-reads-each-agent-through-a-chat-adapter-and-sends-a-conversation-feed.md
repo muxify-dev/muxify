@@ -20,3 +20,7 @@ The Mac app and the phone show an Agent's Pane as a Chat View. Both apps need th
 - **A request on open and on each Status change, in place of a subscription.** Rejected: the app misses the Entries written between two Status changes.
 - **Only built-in decoders in MuxifyCore, one per Agent.** Rejected: each new Agent, and each Agent's Approvals, would need Swift code and a Muxify release.
 - **Only files: every Agent writes `muxify-chat/1`, and answers go through a second file.** Rejected: answers through files race, and Claude Code and Codex would need a converter.
+
+## Consequences
+
+- **The feed sends Entries as plain items, not keyed events.** [ADR-0085](0085-the-mac-app-and-the-host-server-speak-newline-json-and-nothing-is-replayed.md) lets a newer keyed event replace an unsent one, and ends a client that cannot keep up. Under that rule, an Entry of a new conversation could go out before the `head` that tells the client to drop the old one. So each subscription sends its items in order through its own queue, and a slow client makes only its own subscription wait. The frames on the wire are the same.
