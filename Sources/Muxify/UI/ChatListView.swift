@@ -2,12 +2,14 @@ import AppKit
 import MuxifyCore
 import SwiftUI
 
-/// The Chat View's list of rows. It is AppKit because it is a long list that scrolls (ADR 0083), laid out with frames. One
-/// plain row for each Entry: user text, assistant text, and one line for each tool call and tool result.
+/// The Chat View's list of rows. It is AppKit because it is a long list that scrolls (ADR 0083), laid out with frames. The
+/// rows come from `ChatRowItem.rows`: user text, assistant text, a tool call with its result, a sub-agent's thread, a Marker.
 struct ChatListView: NSViewRepresentable {
     let chatView: ChatView
     let entries: [ConversationEntry]
-    let paneID: String?
+    let markers: [Marker]
+    /// The conversation's scroll anchor key: a new one starts the list again.
+    let anchorKey: String?
     let fontSize: CGFloat
 
     func makeNSView(context: Context) -> ChatListContainer {
@@ -19,24 +21,46 @@ struct ChatListView: NSViewRepresentable {
     func updateNSView(_ container: ChatListContainer, context: Context) {
         container.chatView = chatView
         chatView.keyView = container
-        container.show(entries, of: paneID, fontSize: fontSize)
+        container.show(entries, markers, of: anchorKey, fontSize: fontSize)
     }
 }
 
-/// The scroll view, its rows, and the key view of the Chat View: it takes Focus, so typing never reaches the Terminal under it.
+/// The scroll view, its rows, the "↓ N new" pill, and the key view of the Chat View: it takes Focus, so typing never reaches
+/// the Terminal under it.
+///
+/// A row is made once and kept while its item does not change, so an append makes only the new row. While the last row is in
+/// view, a new row keeps it there. Else the first row in view stays where it is, also when older rows come in above it, and
+/// the pill counts the rows that came after the user left the end.
 final class ChatListContainer: NSView {
     var chatView: ChatView
     private let scrollView = NSScrollView()
     private let document = FlippedView()
+    private let pill = NSButton()
     private var rows: [ChatRowView] = []
-    private var shownPane: String?
+    private var shownKey: String?
     private var fontSize: CGFloat = 13
-    /// Where the Pane's list goes once it has rows, as the Chat View kept it.
+    /// The rows that the user opened, by identifier.
+    private var openRows: Set<String> = []
+    /// Where the conversation's list goes once it has rows, as the Chat View kept it.
     private var pendingAnchor: ChatScrollAnchor? = .end
+    /// The index of the last Entry held.
+    private var lastEntry: Int?
+    /// What the list held when the user left the end: a row is new when it was not there and is not an older one that a
+    /// scroll up loaded, whose Entries come before `from`.
+    private var left: (from: Int, rows: Set<String>)?
     private var isLayingOut = false
 
     private static let margin: CGFloat = 16
-    private static let gap: CGFloat = 6
+    private static let gap: CGFloat = 8
+    /// A scroll closer than this to the top asks for older Entries.
+    private static let nearTop: CGFloat = 300
+
+    /// What keeps its place in a new layout.
+    private enum Keep {
+        case end
+        /// The row with this identifier, at this distance from the top of the view.
+        case row(String, CGFloat)
+    }
 
     init(chatView: ChatView) {
         self.chatView = chatView
@@ -48,6 +72,13 @@ final class ChatListContainer: NSView {
         NotificationCenter.default.addObserver(self, selector: #selector(scrolled), name: NSView.boundsDidChangeNotification,
                                                object: scrollView.contentView)
         addSubview(scrollView)
+        pill.bezelStyle = .rounded
+        pill.controlSize = .regular
+        pill.isHidden = true
+        pill.target = self
+        pill.action = #selector(pillPressed)
+        pill.setAccessibilityIdentifier("chat-new-entries")
+        addSubview(pill)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -66,9 +97,10 @@ final class ChatListContainer: NSView {
         DispatchQueue.main.async { [weak self] in self?.chatView.keyViewDidAppear() }
     }
 
-    /// A key that types text goes to the terminal, as the Chat View is read-only. Other keys that no keybind took do nothing,
-    /// without a beep.
+    /// A key that types text goes to the terminal, as the Chat View is read-only. ⎋ goes back from a sub-agent's conversation
+    /// to its parent's. Other keys that no keybind took do nothing, without a beep.
     override func keyDown(with event: NSEvent) {
+        if event.characters == "\u{1b}", chatView.thread != nil { return chatView.back() }
         guard Self.typesText(event) else { return }
         chatView.typedKey?(event)
     }
@@ -82,42 +114,89 @@ final class ChatListContainer: NSView {
 
     // MARK: Rows
 
-    /// Shows the Entries of `paneID`. A new Pane starts its list again, at the place the Chat View kept for it. The same Pane
-    /// keeps its rows that did not change, and stays at the end of the list when it was there.
-    func show(_ entries: [ConversationEntry], of paneID: String?, fontSize: CGFloat) {
-        if paneID != shownPane || fontSize != self.fontSize {
-            if paneID != shownPane { pendingAnchor = chatView.anchor(for: paneID) }
-            shownPane = paneID
+    /// Shows the rows of the conversation that `key` names. A new one starts its list again, at the place the Chat View kept
+    /// for it. The same one keeps the rows that did not change.
+    func show(_ entries: [ConversationEntry], _ markers: [Marker], of key: String?, fontSize: CGFloat) {
+        if key != shownKey || fontSize != self.fontSize {
+            if key != shownKey {
+                pendingAnchor = chatView.anchor(for: key)
+                openRows = []
+                left = nil
+            }
+            shownKey = key
             self.fontSize = fontSize
             rows.forEach { $0.removeFromSuperview() }
             rows = []
         }
-        let followsEnd = pendingAnchor == nil && isAtEnd
-        // The first row that differs from what is held: this and every later one is made again.
-        var same = 0
-        while same < rows.count, same < entries.count, rows[same].entry == entries[same] { same += 1 }
-        rows[same...].forEach { $0.removeFromSuperview() }
-        rows.removeSubrange(same...)
-        for entry in entries[same...] {
-            let row = ChatRowView(entry: entry, fontSize: fontSize)
-            document.addSubview(row)
-            rows.append(row)
+        let items = ChatRowItem.rows(entries: entries, markers: markers)
+        let keep = currentKeep()
+        if case .row = keep, left == nil { leaveEnd() }
+        lastEntry = entries.last?.entry.index
+        var held = Dictionary(rows.map { ($0.item.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var next: [ChatRowView] = []
+        next.reserveCapacity(items.count)
+        for item in items {
+            if let row = held.removeValue(forKey: item.id), row.item == item, row.isOpen == openRows.contains(item.id) {
+                next.append(row)
+            } else {
+                let row = ChatRowView(item: item, isOpen: openRows.contains(item.id), fontSize: fontSize) { [weak self] in self?.pressed($0) }
+                document.addSubview(row)
+                next.append(row)
+            }
         }
-        layOut(keepingEnd: followsEnd)
+        held.values.forEach { $0.removeFromSuperview() }
+        rows = next
+        layOut(keeping: keep)
+    }
+
+    private func pressed(_ item: ChatRowItem) {
+        switch item.row {
+        case .thread(let ref, _, _):
+            chatView.open(ref)
+        case .user(let entry), .assistant(let entry):
+            chatView.loadWhole(entry.entry.index)
+        case .tool(let call, let result):
+            if toggle(item) { [call, result].compactMap { $0 }.filter { $0.clipped != nil }.forEach { chatView.loadWhole($0.entry.index) } }
+        case .marker(_, let entry):
+            if toggle(item), let entry, entry.clipped != nil { chatView.loadWhole(entry.entry.index) }
+        }
+    }
+
+    /// Opens or closes the row, keeping the rows above it where they are. Whether it is open now.
+    private func toggle(_ item: ChatRowItem) -> Bool {
+        let open = openRows.insert(item.id).inserted
+        if !open { openRows.remove(item.id) }
+        guard let at = rows.firstIndex(where: { $0.item.id == item.id }) else { return open }
+        let keep = currentKeep()
+        let current = rows[at].item
+        rows[at].removeFromSuperview()
+        rows[at] = ChatRowView(item: current, isOpen: open, fontSize: fontSize) { [weak self] in self?.pressed($0) }
+        document.addSubview(rows[at])
+        layOut(keeping: keep)
+        return open
     }
 
     /// SwiftUI sizes this view without asking for a layout, so a new size places the rows at once.
     override func setFrameSize(_ newSize: NSSize) {
+        let keep = currentKeep()
         super.setFrameSize(newSize)
-        layOut(keepingEnd: pendingAnchor == nil && isAtEnd)
+        layOut(keeping: keep)
     }
 
     override func layout() {
         super.layout()
-        layOut(keepingEnd: pendingAnchor == nil && isAtEnd)
+        layOut(keeping: currentKeep())
     }
 
-    private func layOut(keepingEnd: Bool) {
+    /// What the next layout keeps in place: the end while the last row is in view, else the first row in view.
+    private func currentKeep() -> Keep? {
+        guard pendingAnchor == nil, !rows.isEmpty else { return nil }
+        if isAtEnd { return .end }
+        let top = scrollView.contentView.bounds.origin.y
+        return rows.first { $0.frame.maxY > top }.map { .row($0.item.id, $0.frame.minY - top) }
+    }
+
+    private func layOut(keeping keep: Keep?) {
         isLayingOut = true
         defer { isLayingOut = false }
         scrollView.frame = bounds
@@ -126,17 +205,26 @@ final class ChatListContainer: NSView {
         var y = Self.gap
         for row in rows {
             let height = row.height(for: rowWidth)
-            row.frame = NSRect(x: Self.margin, y: y, width: rowWidth, height: height)
+            let frame = NSRect(x: Self.margin, y: y, width: rowWidth, height: height)
+            if row.frame != frame { row.frame = frame }
             y += height + Self.gap
         }
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(y, scrollView.contentSize.height))
-        guard !rows.isEmpty else { return }
-        switch pendingAnchor {
-        case .end?: scrollToEnd()
-        case .offset(let offset)?: scrollTo(offset)
-        case nil: if keepingEnd { scrollToEnd() }
+        if !rows.isEmpty {
+            switch (pendingAnchor, keep) {
+            case (.end?, _), (nil, .end?): scrollToEnd()
+            case (.offset(let offset)?, _): scrollTo(offset)
+            case (nil, .row(let id, let distance)?):
+                if let row = rows.first(where: { $0.item.id == id }) { scrollTo(row.frame.minY - distance) }
+            case (nil, nil): break
+            }
+            if pendingAnchor != nil {
+                pendingAnchor = nil
+                left = nil
+            }
+            saveAnchor()
         }
-        pendingAnchor = nil
+        layOutPill()
     }
 
     // MARK: Scroll
@@ -151,96 +239,48 @@ final class ChatListContainer: NSView {
         scrollView.reflectScrolledClipView(scrollView.contentView)
     }
 
+    private func saveAnchor() {
+        chatView.setAnchor(isAtEnd ? .end : .offset(scrollView.contentView.bounds.origin.y), for: shownKey)
+    }
+
     @objc private func scrolled(_ note: Notification) {
         guard !isLayingOut, pendingAnchor == nil, !rows.isEmpty else { return }
-        chatView.setAnchor(isAtEnd ? .end : .offset(scrollView.contentView.bounds.origin.y), for: shownPane)
+        saveAnchor()
+        if isAtEnd {
+            left = nil
+        } else if left == nil {
+            leaveEnd()
+        }
+        layOutPill()
+        if scrollView.contentView.bounds.origin.y < Self.nearTop { chatView.loadOlder() }
+    }
+
+    // MARK: "↓ N new"
+
+    private func leaveEnd() {
+        left = ((lastEntry ?? -1) + 1, Set(rows.map(\.item.id)))
+    }
+
+    private func layOutPill() {
+        let count = left.map { left in rows.reduce(0) { $0 + ($1.item.index >= left.from && !left.rows.contains($1.item.id) ? 1 : 0) } } ?? 0
+        pill.isHidden = count == 0
+        guard count > 0 else { return }
+        let title = "↓ \(count) new"
+        if pill.title != title { pill.title = title }
+        let size = pill.fittingSize
+        pill.frame = NSRect(x: ((bounds.width - size.width) / 2).rounded(), y: 12, width: size.width, height: size.height)
+    }
+
+    @objc private func pillPressed() {
+        scrollToEnd()
     }
 
     // MARK: Accessibility
 
     override func isAccessibilityElement() -> Bool { false }
-    override func accessibilityChildren() -> [Any]? { rows }
+    override func accessibilityChildren() -> [Any]? { pill.isHidden ? rows : rows + [pill] }
 }
 
 private final class FlippedView: NSView {
     override var isFlipped: Bool { true }
-}
-
-/// One Entry as one plain row, drawn from its attributed text.
-final class ChatRowView: NSView {
-    let entry: ConversationEntry
-    private let text: NSAttributedString
-    private let fill: Bool
-    private let singleLine: Bool
-
-    private static let inset: CGFloat = 10
-
-    init(entry: ConversationEntry, fontSize: CGFloat) {
-        self.entry = entry
-        let body = entry.entry
-        let more = entry.clipped == nil ? "" : " …"
-        switch body.role {
-        case .user:
-            text = NSAttributedString(string: body.text + more, attributes: [.font: NSFont.systemFont(ofSize: fontSize),
-                                                                              .foregroundColor: NSColor.labelColor])
-            fill = true
-            singleLine = false
-        case .assistant:
-            text = NSAttributedString(string: body.text + more, attributes: [.font: NSFont.systemFont(ofSize: fontSize),
-                                                                              .foregroundColor: NSColor.labelColor])
-            fill = false
-            singleLine = false
-        case .toolCall:
-            text = NSAttributedString(string: "▸ \(body.tool ?? "tool")  \(Self.oneLine(body.text))",
-                                      attributes: [.font: NSFont.monospacedSystemFont(ofSize: fontSize * 0.9, weight: .regular),
-                                                   .foregroundColor: NSColor.secondaryLabelColor])
-            fill = false
-            singleLine = true
-        case .toolResult:
-            text = NSAttributedString(string: "↳ \(Self.oneLine(body.text))",
-                                      attributes: [.font: NSFont.monospacedSystemFont(ofSize: fontSize * 0.9, weight: .regular),
-                                                   .foregroundColor: NSColor.tertiaryLabelColor])
-            fill = false
-            singleLine = true
-        }
-        super.init(frame: .zero)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    private static func oneLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-    }
-
-    override var isFlipped: Bool { true }
-
-    private var padding: CGFloat { fill ? Self.inset : 0 }
-
-    private func textRect(width: CGFloat, height: CGFloat) -> NSRect {
-        NSRect(x: padding, y: padding, width: max(0, width - 2 * padding), height: max(0, height - 2 * padding))
-    }
-
-    func height(for width: CGFloat) -> CGFloat {
-        let font = text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
-        if singleLine || text.length == 0 { return ceil((font?.boundingRectForFont.height ?? 16)) }
-        let bounds = text.boundingRect(with: NSSize(width: max(1, width - 2 * padding), height: .greatestFiniteMagnitude),
-                                       options: [.usesLineFragmentOrigin, .usesFontLeading])
-        return ceil(bounds.height) + 2 * padding
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        if fill {
-            NSColor.labelColor.withAlphaComponent(0.07).setFill()
-            NSBezierPath(roundedRect: bounds, xRadius: 8, yRadius: 8).fill()
-        }
-        let options: NSString.DrawingOptions = singleLine ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
-        text.draw(with: textRect(width: bounds.width, height: bounds.height), options: options)
-    }
-
-    // MARK: Accessibility
-
-    override func isAccessibilityElement() -> Bool { true }
-    override func accessibilityRole() -> NSAccessibility.Role? { .staticText }
-    override func accessibilityIdentifier() -> String { "chat-row-\(entry.entry.index)" }
-    override func accessibilityLabel() -> String? { text.string }
 }

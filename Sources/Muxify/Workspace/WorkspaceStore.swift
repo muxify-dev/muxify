@@ -2761,6 +2761,10 @@ final class WorkspaceStore {
         chatView.watcher = { [weak self] target, after, have, onItems in
             self?.watchConversation(target, after: after, have: have, onItems) ?? EnvironmentSubscription {}
         }
+        chatView.reader = { [weak self] request in
+            guard let self else { throw CancellationError() }
+            return try await self.link.conversationEntries(request)
+        }
         chatView.typedKey = { [weak self] event in self?.typeIntoTerminal(event) }
         chatViews[windowID] = chatView
         return chatView

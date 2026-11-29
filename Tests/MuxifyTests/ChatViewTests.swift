@@ -136,6 +136,134 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.entries.map(\.entry.text), ["one", "two", "three"])
     }
 
+    // MARK: Rows
+
+    private func made(_ index: Int, _ role: Entry.Role, _ text: String = "text", tool: String? = nil, call: String? = nil,
+                      thread: ThreadRef? = nil, meta: Entry.Meta? = nil) -> ConversationEntry {
+        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, thread: thread, meta: meta, turn: 1))
+    }
+
+    func testACallAndItsResultMakeOneRowAResultWithNoCallItsOwnAndAMarkerSitsBeforeTheEntryItNames() {
+        let thread = ThreadRef(id: "a1", kind: .claude, title: "look around")
+        let entries = [
+            made(4, .toolResult, "an answer to a call before the first Entry", tool: "Read", call: "early"),
+            made(5, .user, "go"),
+            made(6, .toolCall, #"{"command":"ls"}"#, tool: "Bash", call: "c1"),
+            made(7, .toolCall, #"{"prompt":"look"}"#, tool: "Agent", call: "c2", thread: thread),
+            made(8, .toolResult, "a.txt", tool: "Bash", call: "c1"),
+            made(9, .user, "summary of what came before", meta: .compactSummary),
+            made(10, .assistant, "done"),
+            made(11, .user, "[Request interrupted by user]", meta: .interrupt),
+        ]
+        let markers = [Marker(before: 2, kind: .resumed), Marker(before: 9, kind: .compacted), Marker(before: 10, kind: .apiError),
+                       Marker(before: 12, kind: .aborted)]
+        let rows = ChatRowItem.rows(entries: entries, markers: markers)
+        XCTAssertEqual(rows.map(\.id), ["chat-row-4", "chat-row-5", "chat-row-6", "chat-row-7", "chat-marker-9-compacted",
+                                        "chat-marker-10-api_error", "chat-row-10", "chat-marker-11-aborted", "chat-marker-12-aborted"],
+                       "a Marker before an Entry that is not held shows; one outside does not")
+        XCTAssertEqual(rows[0].row, .tool(call: nil, result: entries[0]))
+        XCTAssertEqual(rows[2].row, .tool(call: entries[2], result: entries[4]), "a call and its result are not one row")
+        XCTAssertEqual(rows[3].row, .thread(thread, call: entries[3], result: nil))
+        XCTAssertEqual(rows[4].row, .marker(.compacted, entry: entries[5]), "the compaction's summary is not the Marker's")
+        XCTAssertEqual(rows[7].row, .marker(.aborted, entry: entries[7]), "an interrupt with no Marker is not drawn as one")
+        XCTAssertEqual(rows[8].row, .marker(.aborted, entry: nil))
+    }
+
+    func testAnAssistantsInlineMarkdownIsDrawnAndItsLinesStay() {
+        let text = ChatRowView.markdown("**bold** and `code`\nnext line", size: 13)
+        XCTAssertEqual(text.string, "bold and code\nnext line")
+        let bold = text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        XCTAssertTrue(bold?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+        let code = text.attribute(.font, at: (text.string as NSString).range(of: "code").location, effectiveRange: nil) as? NSFont
+        XCTAssertTrue(code?.isFixedPitch == true)
+    }
+
+    // MARK: Paging
+
+    private func entries(_ range: ClosedRange<Int>) -> [ConversationEntry] {
+        range.map { made($0, $0.isMultiple(of: 2) ? .user : .assistant, "Entry \($0)") }
+    }
+
+    private func settle(until done: () -> Bool) async {
+        for _ in 0..<200 where !done() { await Task.yield() }
+    }
+
+    func testAScrollNearTheTopAsksForTheEntriesBeforeTheFirstOnceAndKeepsTheRowInViewInPlace() async throws {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 400)] + entries(200...399).map(ConversationItem.entry))
+        let list = ChatListContainer(chatView: chat)
+        list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
+        list.show(chat.entries, chat.markers, of: chat.anchorKey, fontSize: 13)
+        let scrollView = try XCTUnwrap(list.subviews.compactMap { $0 as? NSScrollView }.first)
+        let clip = scrollView.contentView
+        XCTAssertGreaterThan(clip.bounds.origin.y, 1000, "the list did not open at its end")
+
+        clip.scroll(to: NSPoint(x: 0, y: 40))
+        clip.scroll(to: NSPoint(x: 0, y: 20))
+        await settle { !link.conversationRequests.isEmpty }
+        XCTAssertEqual(link.conversationRequests, [ConversationEntriesRequest(conversation: "a", .range(from: 0, to: 199))])
+        let firstInView = try XCTUnwrap(scrollView.documentView?.subviews.compactMap { $0 as? ChatRowView }
+            .first { $0.frame.maxY > clip.bounds.origin.y })
+        let distance = firstInView.frame.minY - clip.bounds.origin.y
+
+        link.answerConversationRequest(.success(entries(0...199)))
+        await settle { chat.entries.count == 400 }
+        XCTAssertEqual(chat.entries.first?.entry.index, 0)
+        list.show(chat.entries, chat.markers, of: chat.anchorKey, fontSize: 13)
+        let moved = try XCTUnwrap(scrollView.documentView?.subviews.compactMap { $0 as? ChatRowView }
+            .first { $0.item.id == firstInView.item.id })
+        XCTAssertEqual(moved.frame.minY - clip.bounds.origin.y, distance, accuracy: 0.5, "the row in view moved when older rows came in")
+        XCTAssertGreaterThan(clip.bounds.origin.y, 1000)
+        XCTAssertEqual(link.conversationRequests.count, 1, "the scroll back to the row asked again")
+    }
+
+    // MARK: Threads
+
+    func testAThreadOpensOverItsParentGoesBackAndANewConversationOfThePaneClosesIt() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        let thread = ThreadRef(id: "a1", kind: .claude, title: "look around")
+        chat.follow("%1")
+        link.sendConversation([head("p", count: 2), entry(0, .user, "go"),
+                               .entry(made(1, .toolCall, "{}", tool: "Agent", call: "c1", thread: thread))])
+
+        chat.open(thread)
+        XCTAssertEqual(link.watchedConversations.last?.target, .thread(id: "a1", kind: .claude, parent: "p"))
+        XCTAssertEqual(chat.thread, thread)
+        XCTAssertEqual(chat.anchorKey, "%1/a1")
+        link.sendConversation([head("a1", count: 1, status: nil), entry(0, .user, "look")])
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["look"])
+
+        link.sendConversation([head("p", count: 3, status: .blocked), entry(2, .assistant, "while it looks")], subscription: 0)
+        XCTAssertEqual(chat.thread, thread, "a head of the same conversation closed the thread")
+        XCTAssertEqual(chat.statusLine, "Claude Code · blocked", "the Status line does not follow the Pane while a thread shows")
+
+        chat.back()
+        XCTAssertNil(chat.thread)
+        XCTAssertEqual(link.cancelledConversations, 1, "going back left the thread's subscription")
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["go", "{}", "while it looks"], "the parent missed what came while the thread showed")
+
+        chat.open(thread)
+        link.sendConversation([head("q", count: 0)], subscription: 0)
+        XCTAssertNil(chat.thread, "the thread of the old conversation stayed open over the new one")
+        XCTAssertEqual(link.cancelledConversations, 2)
+    }
+
+    func testAPaneComesBackWithTheThreadThatWasOpen() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        let thread = ThreadRef(id: "a1", kind: .claude, title: "look around")
+        chat.follow("%1")
+        link.sendConversation([head("p", count: 0)])
+        chat.open(thread)
+        chat.follow("%2")
+        chat.follow("%1")
+        XCTAssertEqual(link.watchedConversations.suffix(2).map(\.target), [.pane("%1"), .thread(id: "a1", kind: .claude, parent: "p")])
+        XCTAssertEqual(chat.thread, thread)
+    }
+
     func testEachPaneKeepsItsScrollAnchor() {
         let chat = ChatView(windowID: "@1")
         XCTAssertEqual(chat.anchor(for: "%1"), .end, "a Pane opens at the last row")
@@ -148,6 +276,7 @@ final class ChatViewTests: XCTestCase {
     private func chatView(on link: FakeEnvironmentLink) -> ChatView {
         let chat = ChatView(windowID: "@1")
         chat.watcher = { target, after, have, onItems in link.watchConversation(target, after: after, have: have, onItems) }
+        chat.reader = { request in try await link.conversationEntries(request) }
         return chat
     }
 
