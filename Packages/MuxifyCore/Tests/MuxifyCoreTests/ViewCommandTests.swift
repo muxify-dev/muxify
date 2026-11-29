@@ -186,6 +186,19 @@ final class ViewCommandExecutorTests: DescriptorCheckedTestCase {
         XCTAssertFalse(text.contains("first-line"), text)
     }
 
+    func testAPasteLongerThanATmuxCommandLineArrivesWholeWithItsLineBreaks() throws {
+        // The terminal passes each byte on as it comes: no line editing, and a carriage return stays one.
+        let out = directory.appendingPathComponent("pasted")
+        let pane = try tmux(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=work:",
+                             "stty -icanon -icrnl -echo; exec cat > \(Tmux.shellQuote(out.path))"])
+        eventually("cat did not start") { (try? self.tmux(["display-message", "-p", "-t", pane, "#{pane_current_command}"])) == "cat" }
+        let text = "first line\nsecond é line\n" + String(repeating: "0123456789", count: 2000) + "\nlast"
+        try executor.run(.paste(pane: pane, text: text))
+        eventually("the paste did not arrive whole") { (try? String(contentsOf: out, encoding: .utf8)) == text }
+        XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), text)
+        XCTAssertEqual(try tmux(["list-buffers", "-F", "#{buffer_name}"]), "", "the paste left its buffer")
+    }
+
     func testSwitchClientMovesTheOwnClient() throws {
         try server.run(["new-session", "-d", "-s", "other", "-c", directory.path])
         let client = try attachClient(to: "work")
