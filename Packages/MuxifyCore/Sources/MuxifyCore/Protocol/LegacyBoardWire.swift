@@ -62,7 +62,10 @@ public struct LegacySnapshot: Encodable, Equatable, Sendable {
     }
 
     public init(_ snapshot: EnvironmentSnapshot, withoutBoard: Bool = false) {
-        guard case .benchLine(let above, let below) = snapshot.unpinned else { preconditionFailure("one form") }
+        let above: [EnvironmentSnapshot.Card], below: [EnvironmentSnapshot.Card]
+        switch snapshot.unpinned {
+        case .benchLine(let cardsAbove, let cardsBelow): (above, below) = (cardsAbove, cardsBelow)
+        }
         tags = snapshot.tags
         sessions = snapshot.sessions
         if withoutBoard {
