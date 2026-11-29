@@ -220,6 +220,14 @@ final class ViewCommandExecutorTests: DescriptorCheckedTestCase {
         }
     }
 
+    func testAPasteDropsControlCharactersButTabAndLineBreaks() throws {
+        // `ESC[201~` could end a bracketed paste early, a ^C could stop the Agent, and a NUL cannot go in a command line.
+        let text = "keep\ttab\r\nline\u{1B}[201~after\u{03}\u{07}\u{00}\u{7F}end"
+        let kept = "keep\ttab\r\nline[201~afterend"
+        let got = try pasted(text, expecting: kept.utf8.count)
+        XCTAssertEqual(Array(got.utf8), Array(kept.utf8))
+    }
+
     func testSwitchClientMovesTheOwnClient() throws {
         try server.run(["new-session", "-d", "-s", "other", "-c", directory.path])
         let client = try attachClient(to: "work")

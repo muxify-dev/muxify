@@ -227,9 +227,11 @@ public struct ViewCommandExecutor {
     private static func pasteBuffer() -> String { "muxify-paste-" + UUID().uuidString }
 
     /// Puts `text` in `buffer` part by part, then pastes it into `pane`: `-p` brackets it for a program that asked for a
-    /// bracketed paste, `-r` keeps each line break a line feed, and `-d` deletes the buffer.
+    /// bracketed paste, `-r` keeps each line break a line feed, and `-d` deletes the buffer. The control characters but
+    /// tab and the line breaks are dropped: an escape could end the bracketed paste early on a tmux that passes it on,
+    /// a ^C could stop the program, a NUL cannot go in a command line, and tmux pastes a DEL as the text `^?`.
     static func pasteSteps(_ text: String, into pane: String, buffer: String) -> [[String]] {
-        let scalars = Array(text.unicodeScalars)
+        let scalars = Array(text.unicodeScalars).filter { ($0.value >= 0x20 && $0.value != 0x7F) || ["\t", "\n", "\r"].contains($0) }
         let parts = stride(from: 0, to: max(scalars.count, 1), by: pastePart).map { start in
             var part = String.UnicodeScalarView()
             part.append(contentsOf: scalars[start..<min(start + pastePart, scalars.count)])
