@@ -157,6 +157,7 @@ final class CommandPalette {
                 actions.append(topic.isPinned ? .unpinTopic : .pinTopic)
                 if store.boardPresence(of: .topic(id)) == false { actions.append(.unbench) }
                 if store.canBench(.topic(id)) { actions.append(.bench) }
+                actions += benchLineActions(for: .topic(id))
             }
             if topic.settledAt != nil || (!topic.sessions.isEmpty && !store.windows.contains(where: { $0.topicID == id })) {
                 actions += [.reopenTopic, .startTopicFresh]
@@ -170,6 +171,7 @@ final class CommandPalette {
             if let pinned = store?.pinState(of: .session(session.id)) { actions += [pinned ? .unpinTopic : .pinTopic] }
             if store?.boardPresence(of: .session(session.id)) == false { actions += [.unbench] }
             if store?.canBench(.session(session.id)) == true { actions += [.bench] }
+            actions += benchLineActions(for: .session(session.id))
             actions += [.newSession, .rename, .newWindow, .killSession]
         case .window(let window):
             if store?.link.features.contains(.topics) == true { actions += [.move]; if window.topicID != nil { actions += [.removeFromTopic] } }
@@ -181,12 +183,20 @@ final class CommandPalette {
             actions += [.startTopicFresh]
             if let pinned = store?.pinState(of: .boardSession(id)) { actions += [pinned ? .unpinTopic : .pinTopic] }
             if store?.canBench(.boardSession(id)) == true { actions += [.bench] }
+            actions += benchLineActions(for: .boardSession(id))
         case .choice, .command, .tag: break
         }
         if !item.path.isEmpty { actions += [.copyFolder]; if store?.link.isOnThisMac == true { actions += [.revealFolder] } }
         if item.target != nil { actions += [.copyTmuxTarget] }
         if row.paste != nil { actions += [.pasteFolder] }
         return actions
+    }
+
+    /// Move Bench Line Above and Below, for the sides where the line is not yet.
+    private func benchLineActions(for card: WorkspaceStore.ActionCard) -> [PaletteAction] {
+        guard let store else { return [] }
+        return [(BenchLineSide.above, PaletteAction.moveBenchLineAbove), (.below, .moveBenchLineBelow)]
+            .filter { store.canMoveBenchLine($0.0, of: card) }.map(\.1)
     }
 
     func title(of action: PaletteAction, for row: PickRow<PaletteItem>) -> String {
@@ -237,6 +247,8 @@ final class CommandPalette {
         case .killSession: return "Kill Session"
         case .unbench: return "Unbench"
         case .bench: return "Bench"
+        case .moveBenchLineAbove: return "Move Bench Line Above"
+        case .moveBenchLineBelow: return "Move Bench Line Below"
         default: return action.rawValue
         }
     }

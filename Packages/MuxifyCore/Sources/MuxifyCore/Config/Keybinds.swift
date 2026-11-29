@@ -64,6 +64,8 @@ public enum ConfigAction: String, KeybindAction {
     case chooseUnbenched = "choose_unbenched"
     case raiseBenchLine = "raise_bench_line"
     case lowerBenchLine = "lower_bench_line"
+    case moveBenchLineAbove = "move_bench_line_above"
+    case moveBenchLineBelow = "move_bench_line_below"
     case replaceFromBench = "replace_from_bench"
     case toggleTerminal = "toggle_terminal"
     case toggleBrowser = "toggle_browser"
@@ -162,6 +164,8 @@ public enum ConfigAction: String, KeybindAction {
         .chooseUnbenched: ["shift+alt+cmd+s"],
         .raiseBenchLine: [],
         .lowerBenchLine: [],
+        .moveBenchLineAbove: [],
+        .moveBenchLineBelow: [],
         .replaceFromBench: ["alt+cmd+s"],
         .toggleTerminal: ["cmd+j"],
         .toggleBrowser: ["cmd+b"],
@@ -285,6 +289,8 @@ public enum PaletteAction: String, KeybindAction {
     case killSession = "kill_session"
     case unbench
     case bench = "bench"
+    case moveBenchLineAbove = "move_bench_line_above"
+    case moveBenchLineBelow = "move_bench_line_below"
     case choosePane = "choose_pane"
     case chooseWindow = "choose_window"
     case chooseSession = "choose_session"
@@ -322,6 +328,8 @@ public enum PaletteAction: String, KeybindAction {
         .killSession: [],
         .unbench: [],
         .bench: [],
+        .moveBenchLineAbove: [],
+        .moveBenchLineBelow: [],
         .choosePane: ["alt+1"],
         .chooseWindow: ["alt+2"],
         .chooseSession: ["alt+3"],

@@ -126,6 +126,7 @@ extension PaletteAction {
         case .killSession: .verb(.sessionKill)
         case .unbench: .verb(.topicUnbench)
         case .bench: .verb(.topicBench)
+        case .moveBenchLineAbove, .moveBenchLineBelow: .verb(.boardBenchLine)
         case .choosePane, .chooseWindow, .chooseSession: .verb(.windowMove)
         case .toggleIncludeTab: .noMirror("The Tab is the view of one App Window.")
         }

@@ -40,6 +40,8 @@ extension CommandPalette {
             case .pinTopic: close(); store.pin(.boardSession(id), true)
             case .unpinTopic: close(); store.pin(.boardSession(id), false)
             case .bench: close(); store.bench(.boardSession(id))
+            case .moveBenchLineAbove: close(); store.moveBenchLine(.above, of: .boardSession(id))
+            case .moveBenchLineBelow: close(); store.moveBenchLine(.below, of: .boardSession(id))
             default: break
             }
             return
@@ -58,6 +60,8 @@ extension CommandPalette {
             case .unpinTopic: close(); store.pin(.topic(id), false)
             case .unbench: close(); store.unbench(.topic(id))
             case .bench: close(); store.bench(.topic(id))
+            case .moveBenchLineAbove: close(); store.moveBenchLine(.above, of: .topic(id))
+            case .moveBenchLineBelow: close(); store.moveBenchLine(.below, of: .topic(id))
             case .reopenTopic: close(); store.reopenTopic(id, .reopen)
             case .startTopicFresh: close(); store.reopenTopic(id, .startFresh)
             default: break
@@ -94,6 +98,10 @@ extension CommandPalette {
             if let window { close(); store.pin(.session(window.sessionID), false) }
         case .bench:
             if let window { close(); store.bench(.session(window.sessionID)) }
+        case .moveBenchLineAbove:
+            if let window { close(); store.moveBenchLine(.above, of: .session(window.sessionID)) }
+        case .moveBenchLineBelow:
+            if let window { close(); store.moveBenchLine(.below, of: .session(window.sessionID)) }
         case .newWindow:
             if let window { close(); store.newWindow(beside: window) }
         case .removeFromTopicAndKill:

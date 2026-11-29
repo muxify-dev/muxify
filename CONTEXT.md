@@ -199,7 +199,7 @@ The Action that takes a card above the Bench line to the Bench: a Topic or a Boa
 _Avoid_: End Guest, Bench Topic, Snooze, hide, demote, Unlock, Remove from Board
 
 **Raise / Lower the Bench line**:
-Moving the Bench line past one card: Raise the Bench line shows one card fewer, and Lower the Bench line shows one card more. The keybinding actions are `raise_bench_line` and `lower_bench_line`, with no default keys, and the CLI verb is `muxify board bench-line up|down`. A drag of the line, or `muxify board bench-line --after <card>`, puts it between two cards. No card changes its order. A Board Session that Raise passes leaves the Board: a live Session stays as a No Topic Session, and a Dormant one is gone.
+Moving the Bench line past one card: Raise the Bench line shows one card fewer, and Lower the Bench line shows one card more. The keybinding actions are `raise_bench_line` and `lower_bench_line`, with no default keys, and the CLI verb is `muxify board bench-line up|down`. A drag of the line, or `muxify board bench-line --after <card>`, puts it between two cards. Move Bench Line Above and Move Bench Line Below, on a card that is not Pinned, put it directly above or below that card (`move_bench_line_above`, `move_bench_line_below`, no default keys), and show only where the line is not there already. No card changes its order. A Board Session that Raise passes leaves the Board: a live Session stays as a No Topic Session, and a Dormant one is gone.
 _Avoid_: Fold, Unfold, move the cut, change the In Play limit
 
 **Trade**:

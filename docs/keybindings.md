@@ -39,6 +39,8 @@ listed below.
 | `choose_unbenched` | ⇧⌥⌘S | Open Choose Unbenched…: check the cards to put above the [Bench line](configuration.md#the-bench-line), then choose a position for each. The old name `choose_in_play` shows a Config problem |
 | `raise_bench_line` | Unbound | Move the Bench line up past one card, so one card fewer shows. A Board Session that it passes leaves the Board. It does nothing while no card is above the line |
 | `lower_bench_line` | Unbound | Move the Bench line down past one card, so one more card shows. It does nothing while no card is below the line |
+| `move_bench_line_above` | Unbound | Put the Bench line directly above the card you are on, so it goes to the Bench. It does nothing for a Pinned card or while the line is there already |
+| `move_bench_line_below` | Unbound | Put the Bench line directly below the card you are on, so it and every card above it show. It does nothing for a Pinned card or while the line is there already |
 | `replace_from_bench` | ⌥⌘S | Open Replace from Bench for the card you are on while it is above the [Bench line](configuration.md#the-bench-line). Choose a Benched card. It takes the position, and your card goes to the end of the list |
 | `toggle_terminal` | ⌘J | Show or hide the current Window's Terminal. It does nothing while the Terminal is the only side shown |
 | `toggle_browser` | ⌘B | Show or hide the current Window's Browser. It does nothing while the Browser is the only side shown |
@@ -234,6 +236,8 @@ keybindings:
   choose_unbenched: shift+alt+cmd+s
   raise_bench_line: []
   lower_bench_line: []
+  move_bench_line_above: []
+  move_bench_line_below: []
   replace_from_bench: alt+cmd+s
   toggle_terminal: cmd+j
   toggle_browser: cmd+b
@@ -381,6 +385,8 @@ conflict with the actions above:
 | `reveal_folder` | Unbound | Show the result's folder in Finder |
 | `kill_window` | Unbound | Confirm a kill of the highlighted Window |
 | `kill_session` | Unbound | Confirm a kill of the highlighted Session |
+| `move_bench_line_above` | Unbound | Put the Bench line directly above the highlighted card. Shown only where the line is not there yet |
+| `move_bench_line_below` | Unbound | Put the Bench line directly below the highlighted card. Shown only where the line is not there yet |
 | `unbench` | Unbound | Unbench the highlighted Benched Topic or No Topic Session: its card goes last above the Bench line. The old name `make_guest` shows a Config problem |
 | `bench` | Unbound | Bench the highlighted Topic or Board Session above the Bench line. A Board Session's card leaves the Board, because the Bench holds only Topics |
 | `choose_pane` | ⌥1 | Select the Pane button in Move |

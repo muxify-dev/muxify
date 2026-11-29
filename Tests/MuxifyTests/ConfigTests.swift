@@ -1072,6 +1072,14 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(config.keybinds.action(for: trigger("ctrl+alt+down"), focus: nil), .lowerBenchLine)
     }
 
+    func testMoveBenchLineAboveAndBelowHaveNoDefaultKeysAndTakeTheKeysTheConfigGives() throws {
+        XCTAssertEqual(try load("").keybinds.triggers[.moveBenchLineAbove], [])
+        XCTAssertEqual(try load("").keybinds.triggers[.moveBenchLineBelow], [])
+        let config = try load("keybindings:\n  move_bench_line_above: ctrl+alt+u\n  move_bench_line_below: ctrl+alt+d")
+        XCTAssertEqual(config.keybinds.action(for: trigger("ctrl+alt+u"), focus: nil), .moveBenchLineAbove)
+        XCTAssertEqual(config.keybinds.action(for: trigger("ctrl+alt+d"), focus: nil), .moveBenchLineBelow)
+    }
+
     func testTopicsInPlayIsAConfigProblemThatNamesTheBenchLineWhateverItsValue() throws {
         XCTAssertEqual(try load("").problems, [])
         for value in ["4", "0", "2.5", "three", ""] {

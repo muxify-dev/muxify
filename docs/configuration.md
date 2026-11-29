@@ -290,7 +290,10 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   the Bench line (`raise_bench_line`, or the Command "Raise the Bench line", or
   the line's menu) moves it up past one card, so one card fewer shows. Lower the
   Bench line (`lower_bench_line`) moves it down past one card, so one more card
-  shows. Neither action has a default key; bind them in `keybindings`.
+  shows. Neither action has a default key; bind them in `keybindings`. A card that
+  is not Pinned has two more moves, Move Bench Line Above and Below
+  (`move_bench_line_above`, `move_bench_line_below`, the card's menu and its
+  Command Palette actions), which put the line directly above or below that card.
   `muxify board bench-line up`, `down` and `--after <id|label>` make the same
   moves. No card changes its order when the line moves. A drag cannot put the line
   above the first card; Raise does that.

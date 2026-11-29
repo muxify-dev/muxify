@@ -47,6 +47,33 @@ final class BenchTests: XCTestCase {
         XCTAssertEqual(all.step(.topic, .previous, from: .topic("d")), .topic("c"), "and back over it")
     }
 
+    func testMoveBenchLineAboveAndBelowNameTheDragThatPutsTheLineNextToTheCard() {
+        // Pinned, then a, b | c, d.
+        let board = model(inPlay: 2)
+        XCTAssertEqual(board.benchLineSlot(.above, of: .topic("a")), .top, "the first card that is not Pinned: the top")
+        XCTAssertEqual(board.benchLineSlot(.above, of: .topic("b")), .after(.topic("a")), "a card in the middle: after the card before it")
+        XCTAssertEqual(board.benchLineSlot(.above, of: .topic("d")), .after(.topic("c")), "a card on the Bench goes after the card before it")
+        XCTAssertEqual(board.benchLineSlot(.below, of: .topic("a")), .after(.topic("a")))
+        XCTAssertEqual(board.benchLineSlot(.below, of: .topic("c")), .after(.topic("c")), "a Benched card and every card above it show")
+    }
+
+    func testMoveBenchLineAboveAndBelowAreAbsentWhereTheLineIsAlreadyThere() {
+        let board = model(inPlay: 2)
+        XCTAssertNil(board.benchLineSlot(.below, of: .topic("b")), "the line is directly below the last card above it")
+        XCTAssertNil(board.benchLineSlot(.above, of: .topic("c")), "and directly above the first card below it")
+        XCTAssertNotNil(board.benchLineSlot(.above, of: .topic("b")))
+        XCTAssertNotNil(board.benchLineSlot(.below, of: .topic("c")))
+        XCTAssertNil(model(inPlay: 0).benchLineSlot(.above, of: .topic("a")), "the line is above every card")
+        XCTAssertNil(model(inPlay: 4).benchLineSlot(.below, of: .topic("d")), "the line is below every card")
+    }
+
+    func testMoveBenchLineAboveAndBelowAreNotForAPinnedCardOrOneOffTheBoard() {
+        let board = model(inPlay: 2)
+        XCTAssertNil(board.benchLineSlot(.above, of: .topic("pinned")))
+        XCTAssertNil(board.benchLineSlot(.below, of: .topic("pinned")))
+        XCTAssertNil(board.benchLineSlot(.below, of: .topic("missing")))
+    }
+
     func testTheLineShowsWhenNoCardIsBelowItSoTheMouseCanReachIt() {
         XCTAssertEqual(shown(model(inPlay: 4, at: "d")), ["topic-pinned", "topic-a", "topic-b", "topic-c", "topic-d", "bench-line"])
         XCTAssertEqual(shown(model(inPlay: 0, at: "@1")), ["topic-pinned", "bench-line", "no-topic"],
