@@ -187,7 +187,8 @@ class ChatViewApprovals(unittest.TestCase):
     def test_terminal_answer_closes_the_card(self):
         command = 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
         use, result = self.tool_records(command)
-        # Claude Code writes the call to its Transcript before it asks: the hook's Approval names that call.
+        # The call is in the Transcript before the hook starts, so the Approval names it at once. Claude Code 2.1.332 writes
+        # it about 0.1 s after the hook starts; the core tests cover a call that comes after the Approval.
         self.append(use)
         process, _ = self.hook(command)
         self.card()
