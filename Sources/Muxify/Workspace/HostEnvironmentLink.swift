@@ -801,6 +801,12 @@ final class HostEnvironmentLink: EnvironmentLink {
         return EnvironmentSubscription { task.cancel() }
     }
 
+    /// The server's `conversation_entries`, a Host Read: one whose channel ends fails, and the Chat View asks again later.
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
+        guard features.contains(.conversation) else { throw EnvironmentLinkError.unsupported("The Chat View") }
+        return try await call(HostRequest.conversationEntries(request), as: ConversationEntries.self).entries
+    }
+
     // MARK: Retiring
 
     /// Ends the channel, so every waiting request fails at once, then retires the master.

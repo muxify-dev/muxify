@@ -293,6 +293,9 @@ protocol EnvironmentLink: AnyObject {
     /// that. Items come on the main thread, in order. A link without `.conversation` sends none.
     func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
+    /// `conversation_entries`: a range of at most `ConversationFeed.rangeCount` Entries of the conversation with the id that a
+    /// `head` named, cut as the pushed ones are, or one whole Entry. A link without `.conversation` throws `unsupported`.
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry]
 
     // MARK: Retiring
 

@@ -141,6 +141,22 @@ final class FakeEnvironmentLink: EnvironmentLink {
         (subscription.map { conversationHandlers[$0] } ?? conversationHandlers.last)?(items)
     }
 
+    /// Every `conversation_entries` the store asked for.
+    private(set) var conversationRequests: [ConversationEntriesRequest] = []
+    private var conversationAnswers: [CheckedContinuation<[ConversationEntry], Error>] = []
+
+    /// Waits for `answerConversationRequest`, as a request on a channel waits for the server's answer.
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
+        conversationRequests.append(request)
+        return try await withCheckedThrowingContinuation { conversationAnswers.append($0) }
+    }
+
+    /// Answers the oldest `conversation_entries` that waits.
+    func answerConversationRequest(_ result: Result<[ConversationEntry], Error>) {
+        guard !conversationAnswers.isEmpty else { return }
+        conversationAnswers.removeFirst().resume(with: result)
+    }
+
     /// The link a Host link hands over when its Host Server cannot run.
     var fallback: FakeEnvironmentLink?
     /// How many times the store started the Host Server again.

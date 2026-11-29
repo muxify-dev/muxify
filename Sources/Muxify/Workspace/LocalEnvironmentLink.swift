@@ -163,6 +163,17 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         return EnvironmentSubscription { subscription.cancel() }
     }
 
+    /// Reads the Transcript off the main thread, from the tail that a subscription holds when one does.
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
+        let conversations = conversations
+        return try await Task.detached(priority: .userInitiated) {
+            switch request.selection {
+            case .range(let from, let to): return try conversations.entries(of: request.conversation, from: from, to: to)
+            case .whole(let index): return [try conversations.entry(of: request.conversation, at: index)]
+            }
+        }.value
+    }
+
     override func didRetire() {
         super.didRetire()
         publisher.stop()
