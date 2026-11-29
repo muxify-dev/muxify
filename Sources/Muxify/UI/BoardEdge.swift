@@ -25,29 +25,58 @@ extension View {
     }
 }
 
-/// The line between the In Play cards and the Bench. A click shows or hides the Bench. It has no count and no Agent
-/// marks, so it does not pull the user's attention to the Bench.
+/// The Bench line: the cards above it show and the cards below it are the Bench. A click shows or hides the Bench, a
+/// drag drops the line between two cards, and Raise and Lower move it past one card (ADR 0106). It has no count and
+/// no Agent marks, so it does not pull the user's attention to the Bench.
 struct BenchLine: View {
     let isBenchShown: Bool
-    let action: () -> Void
+    let store: WorkspaceStore
+    let drag: ListDrag<BoardCardID>
+    /// The line and the cards the drag can reach, as the stack shows them now.
+    let order: [StackSlot<BoardCardID>]
+    /// The cards that are not Pinned, in list order: a drop anchors the line to one of them.
+    let cards: [BoardCardID]
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
         let title = isBenchShown ? "Hide Bench" : "Bench"
-        Button(action: action) {
-            HStack(spacing: 8) {
-                Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
-                Text(title).font(fontSize.font(11, weight: .semibold)).lineLimit(1).fixedSize()
-                Image(systemName: isBenchShown ? "chevron.up" : "chevron.down").font(fontSize.font(9, weight: .bold))
-                Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8).frame(height: fontSize(20))
-            .contentShape(Rectangle())
+        HStack(spacing: 8) {
+            Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
+            Text(title).font(fontSize.font(11, weight: .semibold)).lineLimit(1).fixedSize()
+            Image(systemName: isBenchShown ? "chevron.up" : "chevron.down").font(fontSize.font(9, weight: .bold))
+            Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 8).frame(height: fontSize(20))
+        .contentShape(Rectangle())
+        .listDrag(.benchLine, drag: drag, isEnabled: !store.changingTopic, onTap: { store.toggleBench() }) { placement in
+            store.moveBenchLine(after: anchor(of: placement))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isButton)
         .accessibilityLabel(title)
         .accessibilityIdentifier("topics-bench-line")
+        .accessibilityAction(.default) { store.toggleBench() }
+        .accessibilityActions { moves }
+        .contextMenu { moves }
+        .listDragItem(.benchLine, drag: drag, shown: order, cornerRadius: 6)
+    }
+
+    @ViewBuilder
+    private var moves: some View {
+        Button("Raise the Bench line") { store.moveBenchLine(.up) }
+            .disabled(!store.canMoveBenchLine(.up))
+        Button("Lower the Bench line") { store.moveBenchLine(.down) }
+            .disabled(!store.canMoveBenchLine(.down))
+    }
+
+    /// The card that the line goes directly after when it lands at `placement`. The drag never lands the line above
+    /// the first card, so a `before` always has a card ahead of it.
+    private func anchor(of placement: DropPlacement<BoardCardID>) -> BoardCardID? {
+        switch placement {
+        case .after(let card): return card
+        case .before(let card): return cards.firstIndex(of: card).flatMap { $0 > 0 ? cards[$0 - 1] : nil }
+        }
     }
 }
 

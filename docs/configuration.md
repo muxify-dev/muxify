@@ -247,8 +247,8 @@ topics:
 
 After a computer restart, tmux comes back with none of your Sessions, so every
 open Topic and every Board Session is Dormant until you go to it. With `true`,
-Muxify Reopens every Dormant Topic by itself when it launches: Pinned, In Play,
-Guests and the Bench, and then every Dormant Board Session. It is the same
+Muxify Reopens every Dormant Topic by itself when it launches: Pinned, above
+the Bench line and the Bench, and then every Dormant Board Session. It is the same
 Reopen as going to the card, so the remembered Sessions, Windows, Panes, Tabs
 and Agents are created again, one card after another.
 Settled Topics stay Settled, Empty Topics create nothing, and a Topic that
@@ -265,167 +265,141 @@ open by itself once a Topic is Reopened. A Remote Environment has no Topics
 that is not a boolean counts as `false` and appears in the Config problems
 banner.
 
-## Topics In Play
+## The Bench line
 
-```yaml
-topics:
-  in_play: 3
-```
+The Board has one movable line, the Bench line. The Pinned cards always show.
+Under them is one list of the other open Topics and Board Sessions, with the
+Bench line in it. The cards above the line show. The cards below it are the
+Bench: they keep their place on the Board, their Sessions and their Agents, but
+they hide behind the line until you show them. No number sets the line. It
+stays between the same two cards until you move it.
 
-`topics.in_play` is the number of In Play places. The Board shows the Pinned
-Topics, the Topics and Board Sessions in these places, and the Guests. These
-cards are In Play. The other open Topics are the Bench. They keep their place
-on the Board, their Sessions and their Agents, but they hide behind one line
-under the In Play cards. The value is a whole number of 1 or more, and 3 when
-you do not set it. Any other value appears in the Config problems banner, and
-Muxify uses 3. When you make the value smaller, a Board Session past the last
-place shows among the Guests.
+`topics.in_play` is gone. A Config that sets it shows a Config problem, and you
+can remove the line. So is `topics.insert_position`. The first time this Muxify
+opens its state database, it puts the line where the older sections ended, after
+the last Guest of the older Muxify, so every card stays on the side it was on.
 
-In Play is the only way the Board lists its cards. An older Muxify showed
-every card in one list until you set `in_play`. The first time this Muxify
-runs, the first 5 Topics that are not Pinned take the places, each Session
-that the older Muxify kept as a card becomes a Board Session among the Guests,
-and the other Topics go to the Bench. No Topic is lost: click the Bench line, or press
-⇧⌘S, to show them.
-`topics.insert_position` is gone. A Config that sets it shows a Config
-problem, and you can remove the line.
-
-- Pinned cards, Topics and Board Sessions, always show, and they do not count
-  toward `in_play`.
-- The Sidebar shows the Pinned cards, then the `in_play` In Play places, then
-  a "Guests" line and the Guests, then the Bench line and the Bench. A Guest
-  never shows between two places. The Guests line shows only when there is a
-  Guest.
-- A Guest is a card In Play above the limit, with a "Guest" mark. Make a Guest
-  (Sidebar menu, Command Palette, `muxify topic make-guest`) puts a Benched
-  Topic or a No Topic Session at the end of the Guests, and no other card goes
-  to the Bench. A No Topic Session that you make a Guest becomes a Board
-  Session. `muxify topic make-guest --session <name>` makes one too.
+- Pinned cards, Topics and Board Sessions, always show. The line never goes
+  above them.
+- The line reads "Bench" while the Bench is hidden and "Hide Bench" while it
+  shows. A click on it, `toggle_bench` (⇧⌘S), View > Show Bench and the Toggle
+  Bench Command show or hide the Bench. It shows only while a card is below it, so
+  with every card above the line only the Raise and Lower Commands and keys reach
+  it. It has no count and no Agent marks.
+- Move the line in one of three ways. Drag it and let go between two cards. Raise
+  the Bench line (`raise_bench_line`, or the Command "Raise the Bench line", or
+  the line's menu) moves it up past one card, so one card fewer shows. Lower the
+  Bench line (`lower_bench_line`) moves it down past one card, so one more card
+  shows. Neither action has a default key; bind them in `keybindings`.
+  `muxify board bench-line up`, `down` and `--after <id|label>` make the same
+  moves. No card changes its order when the line moves. A drag cannot put the line
+  above the first card; Raise does that.
+- A card that joins or leaves above the line changes the number of cards that
+  show by one, and no card crosses the line by itself. When you Settle, Forget
+  or Pin a card above the line, the list above it is one card shorter and no
+  Benched card comes up.
+- A new Topic goes directly above the line: New Topic, `muxify topic new` and
+  Move to a new Topic. One Raise hides it again. A Topic made from a Board
+  Session, or from its last Window or Pane, takes the Board Session's position. A
+  Settled Topic that Reopen or Start Fresh brings back goes first below the line,
+  so it is on the Bench. A Pinned Topic that returns goes last among the Pinned
+  cards. A Dormant Topic keeps its position.
+- Unbench (Sidebar menu, Command Palette, `muxify topic unbench`) puts a Benched
+  Topic or a No Topic Session last above the line, and no other card goes
+  below it. A No Topic Session that you unbench becomes a Board Session.
+  `muxify topic unbench --session <name>` unbenches one too.
+  `muxify topic make-guest` is an older name of `topic unbench`.
 - A Board Session is a No Topic Session that has a card on the Board, live or
-  Dormant. Its card takes an In Play place or is a Guest, by the rules of a
-  Topic's card. Move Topic Up and Move Topic Down, a trade, Fill an Open Place
-  and Choose In Play work on it as on a Topic. `muxify session move
-  up` and `down` move its card, and `--board-session <id>` names it, also a
+  Dormant. Its card is Pinned or above the line. Move Topic Up and Move Topic
+  Down, a trade and Choose Unbenched work on it as on a Topic. `muxify session
+  move up` and `down` move its card, and `--board-session <id>` names it, also a
   Dormant one. Pin and Unpin work on it as on a Topic, and a Pinned one stays
   among the Pinned cards, also Dormant. It is never on the Bench. Settle, Forget,
   the Topic Note and Tags are for Topics only. On the Board, its card shows a
   small terminal glyph before its title. A Topic's card has none, and Sessions
-  mode does not show the glyph. A Dormant Board Session keeps its place, In Play
-  or among the Guests, and Reopen and Start Fresh bring it back there.
-- Bench (Sidebar menu, Command Palette) takes a card out of In Play. An In Play
-  Topic or a Guest Topic goes to the top of the Bench, as `muxify topic bench`
-  does. The Topic keeps its Sessions and Agents, and a Guest Topic loses its
-  mark. The Bench holds only Topics, so Bench takes the card of a Board Session,
-  live or Dormant, off the Board, as `muxify topic bench --session <name>` and
-  `--board-session <id>` do. A live Session stays as a No Topic Session, and a
-  Dormant one is gone. Each move that would send a Board Session to the Bench
-  does the same: Move Topic Down from the last Guest, a trade with a Benched
-  Topic, Replace from Bench on it, and Choose In Play when it held a place and
-  gets none.
+  mode does not show the glyph. A Dormant Board Session keeps its position above
+  the line, and Reopen and Start Fresh bring it back there.
+- Bench (Sidebar menu, Command Palette) takes a card from above the line to the
+  Bench. A Topic goes first below the line, as `muxify topic bench` does, and
+  keeps its Sessions and Agents. The Bench holds only Topics, so Bench takes the
+  card of a Board Session, live or Dormant, off the Board, as `muxify topic bench
+  --session <name>` and `--board-session <id>` do. A live Session stays as a No
+  Topic Session, and a Dormant one is gone. Each move that sends a Board Session
+  below the line does the same: Move Topic Down from the last card above the
+  line, Raise the Bench line past it, a trade with a Benched Topic, Replace from
+  Bench on it, and Choose Unbenched when it gets no position above the line.
+  Raise can end a Dormant Board Session without an Action on that card.
+- Move Topic Up and Move Topic Down have one rule: a card steps past its
+  neighbour, and the Bench line counts as a neighbour. Down on the last card above
+  the line puts it first below the line, and Up on the first card below the line
+  puts it last above. A Pinned card moves only among the Pinned cards. You stay on
+  the card. Up on the opened No Topic Session unbenches it, and it has no Down.
 - When you Settle, Forget or Bench the card that you are on, Muxify opens the
-  next card that shows. After the last card that shows, it opens the first In
-  Play card. It never opens a Pinned Topic this way. After Bench, when no
-  other card is In Play, you stay on the Benched card.
-- When a card leaves an In Play place, by Settle, Forget, Pin or Bench,
-  its place becomes an Open Place, a dashed card "Open Place". A Board Session
-  in a place whose Session goes into a Topic, or ends, leaves an Open Place
-  too. No Benched card
-  moves up, and the other places keep their positions. The Topic records keep
-  the Open Place (the `open_places` table of the state database), so it stays
-  after a restart of Muxify or tmux, until you fill it. A click on an Open Place lists
-  the Guests, both Topics and Board Sessions, then the Benched Topics. The card
-  that you choose takes the place, and a Guest loses its mark. `muxify topic
-  fill-place` does the same, and its `--session` and `--board-session` options
-  name a Board Session. When
-  a Guest leaves, by Settle, Pin, Bench or the end of its
-  Session, it leaves no Open Place, and the Guests get one card shorter.
-- A drag inside one section reorders the cards there, and the Guest mark stays
-  on its card. A drag across the Guests line or the Bench line that you let go
-  on a card on the other side is a trade. The two cards exchange their places,
-  and no other card moves. Each card takes the mark of its new section. A Guest
-  that comes into a place loses its mark, and a card that comes into the Guests
-  gets it. A Guest dropped on an Open Place fills it. A Board Session trades
-  as a Topic does. When a trade would send it to the Bench, its card leaves
-  the Board, because the Bench holds only Topics. Replace
-  from Bench on a Guest gives its mark to the card that comes in.
-- A new Topic is a Guest: New Topic, `muxify topic new` and Move to a new
-  Topic put it at the end of the Guests, also when an In Play place is free.
-  Move it In Play or to the Bench yourself. A Settled Topic that Reopen or Start
-  Fresh brings back goes to the top of the Bench, right after the In Play cards.
-  It does not fill an Open Place. When the Board has fewer cards than
-  `in_play`, it goes last. A Pinned Topic that returns goes last among the
-  Pinned cards. A Dormant Topic keeps its place.
-- Pin puts a Topic or a Board Session last among the Pinned cards. From an In
-  Play place it leaves an Open Place, and a Guest loses its mark. Unpin puts the
-  card at the end of the Guests, as a Guest, also when an In Play place is free,
-  so it never fills an Open Place.
-  A Topic made from a Board Session, or from its last Window or Pane, takes the
-  Board Session's place and section: its In Play place, or its place among the
-  Guests.
-- Choose In Play… (`choose_in_play`, ⇧⌥⌘S) sets which cards are In Play, and
-  in what order. It opens in the palette with a box on each open Topic that is
-  not Pinned and on each Board Session, and the cards In Play, in the places
-  and among the Guests, start checked. A
-  query such as `#work` narrows the rows. Space in an empty field, ⇥ or a
-  click checks or unchecks a row, and ⌘A checks every row that shows. ↩ goes
-  on with the checked cards, or with the highlighted card when none is
-  checked. The note tells how many checked cards come after the last place
-  when you check more cards than `in_play`, and how many places stay Open
-  Places when you check fewer. Then you choose the card for each
-  place in turn, one place for each checked card. The places after the In Play
-  places are the top of the Bench, and the note tells when a place is on the
-  Bench. The rows keep the order of the Board, so ↩ on each place keeps it. ⌫ in the
-  empty field goes back one place. The last card needs no choice. A Guest that
-  you choose for a place loses its mark. A Guest that you do not choose stays
-  a Guest, checked or not, and has no place on the Bench to choose. A Board
-  Session that held a place and gets none leaves the Board, because the Bench
-  holds only Topics. When you
-  check fewer cards than `in_play`, the other places are Open Places. The
-  cards that you did not check keep their order under the checked cards.
-  `muxify topic choose-in-play` does the same. Its `--session` and
-  `--board-session` options name a Board Session.
+  next card that shows. After the last card that shows, it opens the first card
+  above the line. It never opens a Pinned Topic this way. After Bench, when no
+  other card is above the line, you stay on the Benched card.
+- A drag on one side of the line moves the card among the cards on that side.
+- A drag across the line trades: let go on a card on the other side, and the two
+  cards change places. No other card moves, so the line stays under the same
+  number of cards. While the drag is over a card, that card shows a "⇄ Trade"
+  mark, and the place that you lifted your card from shows the card that will
+  land there. Let go across the line but not on a card, and nothing changes.
+  Pinned cards do not trade. A Board Session that a trade sends below the line
+  leaves the Board.
+- A card above the line dragged down past the hidden line shows the Bench until you
+  let go. Then the Bench hides again, and the card that went to the Bench goes in
+  under the line. The card that you are on, shown alone under the hidden line, can
+  trade up with any card above the line the same way. The line lifted over a
+  hidden Bench shows it the same way, so you can drop the line between its cards.
+- `muxify topic move --trade-with <id|label>` and `--trade-with-session
+  <name|id>` make the same trade. They do not change the Location.
+- Pin puts a Topic or a Board Session last among the Pinned cards. Unpin puts the
+  card last above the line.
+- Choose Unbenched… (`choose_unbenched`, ⇧⌥⌘S) sets which cards are above the
+  line, and in what order. It opens in the palette with a box on each open Topic
+  that is not Pinned and on each Board Session, in the order of the Board. The
+  cards above the line start checked. A query such as `#work` narrows the rows.
+  Space in an empty field, ⇥ or a click checks or unchecks a row, and ⌘A checks
+  every row that shows. ↩ goes on with the checked cards, or with the highlighted
+  card when none is checked. Then you give each checked card a position: the steps
+  are "Position 1", "Position 2" and so on, and each lists the checked cards that
+  have none yet, in the order of the Board, so ↩ on each step keeps that order. ⌫
+  in the empty field goes back one position, and from Position 1 to the checks.
+  ⌘↩ gives the other cards their list order and ends. The last card needs no
+  choice. The checked cards are then the cards above the line. The unchecked cards
+  that were above it go first below it, in their order, and a Board Session among
+  them leaves the Board, because the Bench holds only Topics. The cards that were
+  already below the line keep their order. `muxify topic choose-unbenched
+  <card>…` does the same, and takes the cards in order. `muxify topic
+  choose-in-play` and `topic fill-place` are gone, and their error names the new
+  verb.
 - Replace from Bench… (`replace_from_bench`, ⌥⌘S) works on the card that you
-  are on while it is In Play, a Topic or a Board Session. Choose a Benched Topic
-  in the palette; a query such as `#work` narrows the rows. The Topic that you
-  choose takes the place, your card goes to the end of the Bench, and you go to
-  the Topic that you chose. A Board Session leaves the Board instead, because
-  the Bench holds only Topics. On a Guest, the Topic that you choose gets the
-  Guest mark. Both Actions show in the Board view and in Sessions
+  are on while it is above the line, a Topic or a Board Session. Choose a Benched
+  Topic in the palette; a query such as `#work` narrows the rows. The Topic that
+  you choose takes the position, your card goes to the end of the list, and you go
+  to the Topic that you chose. A Board Session leaves the Board instead, because
+  the Bench holds only Topics. Both Actions show in the Board view and in Sessions
   mode. `muxify topic replace-from-bench` makes the same change, but it does not
   change the Location, as `muxify topic move` does not. Its `--session` and
   `--board-session` options name a Board Session to replace.
-- The line reads "Bench" while the Bench is hidden and "Hide Bench" while it
-  shows. A click on it, `toggle_bench` (⇧⌘S), View > Show Bench and the Toggle
-  Bench Command show or hide the Bench. The line shows only while the Bench has
-  a card. It has no count and no Agent marks.
 - The Bench stays as you leave it. Going to a card, by a click, a Hint, a
   Topic step or a Command Palette, does not show or hide it.
 - The card that you are on always shows. When it is on the Bench, after a
   Command Palette jump for example, it shows directly under the line: alone
   while the Bench is hidden, and above the other Benched cards while it shows.
-  So it does not move when the Bench shows or hides, and its place on the Board
+  So it does not move when the Bench shows or hides, and its position on the Board
   does not change. The Bench does not show for a jump.
 - The No Topic Session that you are on shows directly under the line, above the
-  first Benched card. It does not count toward `in_play`.
-- Hints and ⌃1 … ⌃9 number only the cards that show. To reach a hidden Benched
-  card, show the Bench or use a Command Palette. Show Next Topic, Move Topic Up
-  and Move Topic Down still go through every card.
-- A drag on one side of the line moves the card among the cards on that side.
-- A drag across the line trades: let go on a card on the other side, and the
-  two cards change places. No other card moves. While the drag is over a card,
-  that card shows a "⇄ Trade" mark, and the place that you lifted your card
-  from shows the card that will land there. Let go across the line but not on a
-  card, and nothing changes. Pinned cards do not trade.
-- An In Play card dragged down past the hidden line shows the Bench until you
-  let go. Then the Bench hides again, and the card that went to the Bench goes
-  in under the line. The card that you are on, shown alone under the hidden
-  line, can trade up with any In Play card the same way.
-- `muxify topic move --trade-with <id|label>` and `--trade-with-session
-  <name|id>` make the same trade. They do not change the Location.
+  first Benched card.
+- Hints and ⌃1 … ⌃9 number only the cards that show, and never the line. To reach a
+  hidden Benched card, show the Bench or use a Command Palette. Show Next Topic, Move
+  Topic Up and Move Topic Down still go through every card.
 - The "N more below" pill counts only the cards that show.
 
-Each App Window shows or hides its own Bench, and a restart hides it. The
-Sessions mode and the Settled group have no Bench.
+Each App Window shows or hides its own Bench, and a restart hides it. The Bench
+line is kept by the machine that has the Topics, so the Mac, a Remote App Window
+and the phone show the same split. The Sessions mode and the Settled group have
+no Bench.
 
 ## Tags
 
@@ -752,20 +726,18 @@ icons do not grow.
 These follow the size:
 
 - The whole Sidebar. That is every text in it: Topic and Session cards with
-  their titles, Summaries, Topic Notes, the Guest mark, "N more…", a Settled
+  their titles, Summaries, Topic Notes, the Pin mark, "N more…", a Settled
   Topic's age and the Settle and Reopen links; the Session headings and the
   idle labels of a Topic; Window, Pane and Agent rows with their
   Summaries and custom parts; remembered Windows; Tag chips and Tag Marks; the
-  Bench and Guests lines, the "N more" pills over the list's edges and Open
-  Places; the Settled group's header and "Show N more"; the Board and Sessions
+  Bench line, the "N more" pills over the list's edges; the Settled group's header and "Show N more"; the Board and Sessions
   buttons; the drag labels "⇄ Trade" and "lands here"; the Agents heading and
   the empty states. The symbols beside that text grow with it: card and row
   icons, chevrons, and the dots of Row marks and Agent marks.
 - The fixed heights and widths in the Sidebar that hold text: the corner of a
-  card, the "N more…" button, the Bench and Guests lines, the edge pills, Open
-  Places, the Settled header and "Show N more", and the least height of the
+  card, the "N more…" button, the Bench line, the edge pills, the Settled header and "Show N more", and the least height of the
   Sessions and Agents sections. The Bench works the same at every size: it
-  scrolls alone under the cards In Play, and when it shows, the card of the
+  scrolls alone under the cards above the line, and when it shows, the card of the
   Location stays where it was, or moves down only by the height of the "more
   above" pill, which grows with the size.
 - The Sidebar's width. Its resize bounds of 180 to 420 points and its default
@@ -1917,7 +1889,7 @@ sidebar:
 | `line` | Chips on their own line under the title, before Dormant or Empty. When they do not all fit, the line ends with `+N`. |
 
 In `corner` and `title`, the title line is, from left to right: the title, the
-Hint, the Pin or the Guest mark, and the Tags. Tag editing
+Hint, the Pin mark, and the Tags. Tag editing
 does not depend on this setting: Edit Tags… and `#` in New Topic work whenever
 `topics.tags` exists.
 

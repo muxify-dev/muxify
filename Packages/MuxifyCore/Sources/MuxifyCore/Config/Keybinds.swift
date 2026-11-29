@@ -61,7 +61,9 @@ public enum ConfigAction: String, KeybindAction {
     case toggleSidebar = "toggle_sidebar"
     case toggleSidebarMode = "toggle_sidebar_mode"
     case toggleBench = "toggle_bench"
-    case chooseInPlay = "choose_in_play"
+    case chooseUnbenched = "choose_unbenched"
+    case raiseBenchLine = "raise_bench_line"
+    case lowerBenchLine = "lower_bench_line"
     case replaceFromBench = "replace_from_bench"
     case toggleTerminal = "toggle_terminal"
     case toggleBrowser = "toggle_browser"
@@ -157,7 +159,9 @@ public enum ConfigAction: String, KeybindAction {
         .toggleSidebar: ["cmd+s", "ctrl+cmd+s"],
         .toggleSidebarMode: ["alt+cmd+t"],
         .toggleBench: ["shift+cmd+s"],
-        .chooseInPlay: ["shift+alt+cmd+s"],
+        .chooseUnbenched: ["shift+alt+cmd+s"],
+        .raiseBenchLine: [],
+        .lowerBenchLine: [],
         .replaceFromBench: ["alt+cmd+s"],
         .toggleTerminal: ["cmd+j"],
         .toggleBrowser: ["cmd+b"],
@@ -279,7 +283,7 @@ public enum PaletteAction: String, KeybindAction {
     case revealFolder = "reveal_folder"
     case killWindow = "kill_window"
     case killSession = "kill_session"
-    case makeGuest = "make_guest"
+    case unbench
     case bench = "bench"
     case choosePane = "choose_pane"
     case chooseWindow = "choose_window"
@@ -316,7 +320,7 @@ public enum PaletteAction: String, KeybindAction {
         .revealFolder: [],
         .killWindow: [],
         .killSession: [],
-        .makeGuest: [],
+        .unbench: [],
         .bench: [],
         .choosePane: ["alt+1"],
         .chooseWindow: ["alt+2"],

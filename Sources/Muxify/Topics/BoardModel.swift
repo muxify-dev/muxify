@@ -299,7 +299,7 @@ struct BoardModel {
     /// Benched cards that a drag across the Bench line shows for a moment while the Bench is hidden. The user's choice
     /// to show or hide the Bench stays as it is.
     enum BenchPeek: Equatable {
-        /// An In Play card crossed the hidden line: the Bench shows until the card goes back above the line or the drag ends.
+        /// A card above the line crossed the hidden line, or the line is lifted: the Bench shows until the card goes back above the line or the drag ends.
         case all
         /// The card that a trade sent to the hidden Bench shows under the line, then folds into it.
         case card(TopicGroupID)
@@ -325,7 +325,8 @@ struct BoardModel {
         var dragSlot: StackSlot<BoardCardID> {
             switch self {
             case .card(let row): return row.id.listID.map(StackSlot.item) ?? .fixed(id)
-            case .benchLine, .noTopicSession: return .fixed(id)
+            case .benchLine: return .item(.benchLine)
+            case .noTopicSession: return .fixed(id)
             }
         }
 
@@ -342,9 +343,9 @@ struct BoardModel {
     /// The open Topics and the Board Sessions, in one order; `groups` lists the others. No Topic has no row.
     let rows: [Row]
     /// The Next Topic after `card` leaves the list together with the Topics `others`: the nearest card below it that the Sidebar
-    /// shows and that stays. With In Play and no such card, the first In Play card that stays, also when the Bench is
-    /// empty, so a Settle in In Play does not go to a hidden Bench. Else the nearest row below that stays, else above;
-    /// with In Play, never a Pinned card, which is not In Play.
+    /// shows and that stays. With no such card, the first card above the Bench line that stays, also when the Bench is
+    /// empty, so a Settle above the line does not go to a hidden Bench. Else the nearest row below that stays, else above;
+    /// on the Board, never a Pinned card.
     func nextTopic(after card: TopicGroupID, skipping others: Set<String> = []) -> TopicGroupID {
         guard let index = rows.firstIndex(where: { $0.id == card }) else { return .noTopic }
         func stays(_ row: Row) -> Bool {
@@ -375,10 +376,10 @@ struct BoardModel {
         return row?.title
     }
 
-    /// The Pinned and In Play cards, then the Bench line, the opened No Topic Session and the Benched cards that
+    /// The Pinned cards and the cards above the Bench line, then the Bench line, the opened No Topic Session and the Benched cards that
     /// show, in list order. Without a Bench: the cards of `rows`, then the opened No Topic Session.
     let list: [ListItem]
-    /// The Board in two parts: the items that stay at the top of the Sidebar (the Pinned and In Play cards, the
+    /// The Board in two parts: the items that stay at the top of the Sidebar (the Pinned cards and the cards above the line, the
     /// Bench line and the opened No Topic Session), and the Benched cards that show, which scroll alone under them.
     /// `bench` is nil without a Bench line, and then every item is in `top`.
     var listParts: (top: ArraySlice<ListItem>, bench: ArraySlice<ListItem>?) {
@@ -421,8 +422,8 @@ struct BoardModel {
     let cut: BenchLineCut<Row>
 
     /// The slots of `list` that the item `id` can reach in a drag: the cards with its Pin and, among the cards that are
-    /// not Pinned, the Bench line and the opened No Topic Session, which a card passes. A card that crosses the line
-    /// trades with a card on the other side.
+    /// not Pinned, the Bench line, which the user drags too, and the opened No Topic Session, which a card passes. A card
+    /// that crosses the line trades with a card on the other side.
     func dragSlots(around id: ListItem.ID) -> [StackSlot<BoardCardID>] {
         func isPinned(_ item: ListItem) -> Bool {
             if case .card(let row) = item { return row.isPinned }
@@ -493,7 +494,7 @@ struct BoardModel {
     let mode: SidebarMode
     /// `topics.tags`; nil while Tags are off.
     let tags: ConfigTags?
-    /// The list shows In Play places: the Sidebar is in the Board view.
+    /// The list shows the cards above the Bench line: the Sidebar is in the Board view.
     let showsInPlay: Bool
     var showsToggle: Bool { topicsEnabled && sessionsEnabled }
 

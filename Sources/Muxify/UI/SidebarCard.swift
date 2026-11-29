@@ -125,7 +125,7 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 9, style: .continuous) }
 }
 
-/// The border of the card that holds the selected Window, or of the Open Place whose page shows: the colours of a
+/// The border of the card that holds the selected Window: the colours of a
 /// Balatro card's edge, around the card. SwiftUI animates `angle`, so a change of it turns the colours. Metal draws it:
 /// drawn into the layer, the angular gradient is painted by the CPU on each frame of the turn, which lasts most of a
 /// second after each switch.
@@ -204,7 +204,7 @@ struct CardHeader<Details: View>: View {
     var tags: CardTags? = nil
     /// The Topic Note. Every card shows it whole on its own line, softer on a closed card.
     var note: String? = nil
-    /// The characters of the title and of the Note that a search matched, as the Open Place page marks them.
+    /// The characters of the title and of the Note that a search matched, as the card marks them.
     var titleMarks: [Int] = []
     var noteMarks: [Int] = []
     /// A word in the top-right corner, on the title's first line, such as how long ago a Topic was Settled. The
@@ -226,7 +226,7 @@ struct CardHeader<Details: View>: View {
 
     private var showsSummary: Bool { !isOpen && !summary.isEmpty }
 
-    /// Tag Marks and Tag chips sit in the right corner of the title's first line, after the Pin or the Guest mark.
+    /// Tag Marks and Tag chips sit in the right corner of the title's first line, after the Pin mark.
     private var tagsInTitleLine: CardTags? {
         guard let tags, tags.placement == .corner || tags.placement == .title else { return nil }
         return tags

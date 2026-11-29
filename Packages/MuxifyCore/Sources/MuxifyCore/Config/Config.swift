@@ -1480,6 +1480,7 @@ private struct ConfigReader {
         "move_keyboard_to_terminal": .focusTerminal,
         "new_topic_from_pane": .movePane,
         "move_session_to_topic": .moveSession,
+        "choose_in_play": .chooseUnbenched,
     ]
 
     /// The same for `keybindings.command_palette`. Its old move_* names are
@@ -1501,7 +1502,8 @@ private struct ConfigReader {
         "move_session": .chooseSession,
         "include_tab": .toggleIncludeTab,
         "new_worktree": .toggleNewWorktree,
-        "lock_session": .makeGuest,
+        "make_guest": .unbench,
+        "lock_session": .unbench,
         "unlock_session": .bench,
     ]
 
@@ -1520,7 +1522,7 @@ private struct ConfigReader {
                 continue
             }
             if name == "toggle_lock" {
-                problem(at: key, "toggle_lock is gone: use make_guest and bench in keybindings.command_palette, or move_topic_up on the opened No Topic Session")
+                problem(at: key, "toggle_lock is gone: use unbench and bench in keybindings.command_palette, or move_topic_up on the opened No Topic Session")
                 continue
             }
             if let renamed = Self.removedActions[name] {

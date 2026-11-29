@@ -13,7 +13,7 @@ import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, wait
-from scripts.verify.topic_records import TopicRecords
+from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 # The app reads tmux and the Topic records once per second.
 REFRESH_LIMIT = 2.0
@@ -54,6 +54,7 @@ class TopicsSidebar(unittest.TestCase):
         # moves to another Session in place of detaching.
         s.tmux('set-option', '-g', 'detach-on-destroy', 'off')
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-agentsVisible', 'YES'])
+        cls.store.set_bench_line(ALL_ABOVE)
 
     @classmethod
     def make_repositories(cls):
@@ -81,6 +82,8 @@ class TopicsSidebar(unittest.TestCase):
             subprocess.run(['/usr/bin/git', '-C', str(cls.alpha), 'worktree', 'add', '-q', str(path), '-b', name], check=True)
 
     def setUp(self):
+        # Every card shows, unless the check puts the Bench line after some of them.
+        self.store.set_bench_line(ALL_ABOVE)
         if self.s.has('palette-search'):
             self.s.driver('action', 'palette-search', 'Close')
             self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'Palette did not close')
@@ -154,21 +157,11 @@ class TopicsSidebar(unittest.TestCase):
             return rs if self.s.has(key, rs) else None
         return wait(found, message or 'no row ' + key)
 
-    def move_into_a_place(self, key):
-        """Steps the card up with its Move Up action until it holds an In Play place, as the user does with the key:
-        through the Guests, then into the lowest Open Place, the next free place, or a Trade with the last place.
-        Returns the rows once the card is no Guest."""
-        s = self.s
-        for _ in range(12):
-            rs = self.find(key)
-            row = s.row(key, rs)
-            if 'Guest' not in row.get('accessibilityValue', ''):
-                return rs
-            before = (row.get('frame'), row.get('accessibilityValue'))
-            s.act('action', key, 'Move Up')
-            s.wait_rows(lambda rs: s.has(key, rs) and (s.row(key, rs).get('frame'), s.row(key, rs).get('accessibilityValue')) != before,
-                        'Move Up did not move the card ' + key)
-        self.fail('Move Up did not take the card %s into an In Play place' % key)
+    def bench_below_the_line(self):
+        """A Benched Topic below the line at ALL_ABOVE, so the Bench line row shows: the Sidebar draws the line only while
+        a card is below it."""
+        self.write_topic('zz-bench-sentinel', 'Bench sentinel', order=2 * ALL_ABOVE)
+        self.s.wait_rows(lambda rs: self.s.has('topics-bench-line', rs), 'the Sidebar shows no Bench line')
 
     def no_topic_cards(self, rs):
         """The Session IDs of the No Topic cards. The Topic list has one only while the selected Window is in No Topic."""

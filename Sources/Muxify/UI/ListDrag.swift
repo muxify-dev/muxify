@@ -59,6 +59,13 @@ struct StackLayout<ID: Hashable> {
     /// scroll in alone, such as the Bench under the line, while the slots up to the fixed ones stay. Zero in a list
     /// with one scroll, so every top, landing and bound is in the terms of the screen.
     var areaScroll: CGFloat = 0
+    /// Items that are dividers themselves, such as the Bench line: cards trade across them as across a fixed divider, and
+    /// they move among the cards. Like a fixed slot, an item of this set ends the area that scrolls alone.
+    var dividerItems: Set<ID> = []
+
+    private func endsScrollingArea(_ slot: StackSlot<ID>) -> Bool {
+        slot.item.map(dividerItems.contains) ?? true
+    }
 
     func top(of slot: StackSlot<ID>, in order: [StackSlot<ID>]) -> CGFloat {
         var top: CGFloat = 0
@@ -67,7 +74,7 @@ struct StackLayout<ID: Hashable> {
             top += height(other) + spacing
         }
         guard areaScroll != 0, let index = order.firstIndex(of: slot),
-              let lastFixed = order.lastIndex(where: { $0.item == nil }), index > lastFixed else { return top }
+              let lastFixed = order.lastIndex(where: endsScrollingArea), index > lastFixed else { return top }
         return top - areaScroll
     }
 
@@ -95,10 +102,15 @@ struct StackLayout<ID: Hashable> {
     /// its own section, it lands as `placement` gives. Once the probe passes the middle of the next divider, the item is
     /// across, and there it trades with the item under the probe, in any section past that divider. In a gap, or past
     /// the last item, it trades with the nearest item the probe reached; before it reaches one, with none.
-    /// Without dividers, as `placement`.
+    /// Without dividers, as `placement`. A divider that is an item (`dividerItems`) lands among the others as `placement`
+    /// gives, but never above the first of them.
     func landing(of id: ID, at probe: CGFloat, in order: [StackSlot<ID>], dividers: [String]) -> DropLanding<ID>? {
         guard let index = order.firstIndex(of: .item(id)) else { return nil }
-        let lines = dividers.compactMap { order.firstIndex(of: .fixed($0)) }.sorted()
+        if dividerItems.contains(id) {
+            let afterFirst = order.firstIndex { $0.item != nil && $0.item != id }.map { $0 + 1 } ?? order.count
+            return placement(of: id, at: probe, in: order, side: min(afterFirst, index)..<order.count).map(DropLanding.place)
+        }
+        let lines = (dividers.compactMap { order.firstIndex(of: .fixed($0)) } + order.indices.filter { order[$0].item.map(dividerItems.contains) == true }).sorted()
         guard !lines.isEmpty else { return placement(of: id, at: probe, in: order).map(DropLanding.place) }
         let above = lines.last { $0 < index }, below = lines.first { $0 > index }
         let top = { (slot: StackSlot<ID>) in self.top(of: slot, in: order) }
@@ -126,7 +138,7 @@ struct StackLayout<ID: Hashable> {
         let top = top(of: .item(id), in: order)
         let low = max(self.top(of: first, in: order) - top, -max(headroom, 0))
         var high = max(low, self.top(of: last, in: order) + height(last) - top - height(.item(id)))
-        if dividers.contains(where: { order.contains(.fixed($0)) }), let end = order.last {
+        if dividers.contains(where: { order.contains(.fixed($0)) }) || order.contains(where: { $0.item.map(dividerItems.contains) == true }), let end = order.last {
             high = max(high, footroom.isFinite ? footroom : self.top(of: end, in: order) + height(end) - top - height(.item(id)))
         }
         high = max(low, min(high, max(footroom, 0)))
@@ -209,8 +221,10 @@ final class ListDrag<ID: Hashable> {
 
     /// `spacing` is the room between two items in the list's stack, and `dividers` the fixed slots across which a drop
     /// trades.
-    init(spacing: CGFloat, tradesAcross dividers: [String] = []) {
-        layout = StackLayout(heights: [:], spacing: spacing)
+    /// `dividerItems` are the items that are dividers too, which the user can drag: a card trades across them, and they
+    /// land between cards.
+    init(spacing: CGFloat, tradesAcross dividers: [String] = [], dividerItems: Set<ID> = []) {
+        layout = StackLayout(heights: [:], spacing: spacing, dividerItems: dividerItems)
         self.dividers = dividers
     }
 
@@ -661,7 +675,7 @@ private struct ScrollTopInsetKey: EnvironmentKey {
 
 extension EnvironmentValues {
     /// Where the visible part of the scroll view starts for this view, below the scroll view's top: the bottom of a
-    /// block that sticks there, such as the In Play cards over the Bench. An open card's header sticks at it.
+    /// block that sticks there, such as the cards above the Bench line over the Bench. An open card's header sticks at it.
     var scrollTopInset: CGFloat {
         get { self[ScrollTopInsetKey.self] }
         set { self[ScrollTopInsetKey.self] = newValue }
@@ -708,7 +722,7 @@ private struct TradeMark: View {
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
-        // Inside the card's frame: the In Play block covers the gap under the Bench line, and would cut a border that
+        // Inside the card's frame: the block above the line covers the gap under the Bench line, and would cut a border that
         // reaches past the top Benched card.
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         shape.fill(Color.tradeMark.opacity(0.1))

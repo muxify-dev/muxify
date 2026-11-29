@@ -3,7 +3,7 @@
 import unittest
 
 from scripts.verify.sandbox import Sandbox, frame, wait
-from scripts.verify.topic_records import TopicRecords
+from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
 
@@ -20,6 +20,7 @@ class PaletteNextTopic(unittest.TestCase):
         cls.base = s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'base', '-c', str(cls.project), SHELL)
         s.tmux('set-option', '-g', 'detach-on-destroy', 'off')
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
+        cls.store.set_bench_line(ALL_ABOVE)
 
     def check_next(self, placement):
         s = self.s
@@ -28,7 +29,7 @@ class PaletteNextTopic(unittest.TestCase):
         windows = {}
         for index, name in enumerate(names):
             self.store.put(dict(
-                id=name, title=name, slug=name,
+                id=name, title=name, slug=name, order=index,
                 created_at='2026-01-0%dT00:00:00Z' % (index + 1)))
             self.addCleanup(self.store.remove, name)
             sid = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', name,
@@ -41,7 +42,7 @@ class PaletteNextTopic(unittest.TestCase):
         rs = s.wait_rows(lambda rs: all(s.has('topic-' + name, rs) for name in names), 'The Topic cards did not show')
         order = sorted(names, key=lambda name: -frame(s.row('topic-' + name, rs))[1])
         current = order[-1] if placement == 'last' else order[0]
-        # The last card that shows has no card below it, so the first In Play card opens.
+        # The last card that shows has no card below it, so the first card above the Bench line opens.
         expected = order[0] if placement == 'last' else order[1] if placement == 'below' else None
         self.s.show(windows[current])
         s.press_menu_item('Settle Topic…')
@@ -72,7 +73,7 @@ class PaletteNextTopic(unittest.TestCase):
     def test_settle_opens_the_topic_below(self):
         self.check_next('below')
 
-    def test_settle_of_the_last_card_opens_the_first_card_in_play(self):
+    def test_settle_of_the_last_card_opens_the_first_card_above_the_bench_line(self):
         self.check_next('last')
 
     def test_settle_opens_no_topic_when_no_other_topic_remains(self):

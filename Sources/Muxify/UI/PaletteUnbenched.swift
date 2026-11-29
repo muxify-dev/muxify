@@ -1,30 +1,22 @@
 import MuxifyCore
 
-/// Choose In Play after its check step: one choose-a-row step for each checked card, from the first place. The places
-/// after the `places` In Play places are the top of the Bench.
+/// Choose Unbenched after its check step: one choose-a-row step for each checked card, from Position 1 (ADR 0107).
 struct OrderDraft: Equatable {
     /// The checked cards, in list order.
     let cards: [TopicGroupID]
-    /// The In Play places.
-    let places: Int
-    /// The checked cards that never wait on the Bench: a Guest that no place takes stays a Guest, and a Board Session
-    /// that no place takes leaves the Board. Neither has a place on the Bench to choose.
-    var benchless: Set<TopicGroupID> = []
-    /// The card chosen for each place so far.
+    /// The card chosen for each position so far.
     var placed: [TopicGroupID] = []
 
-    /// The rows of the next place: the cards not placed yet, in list order, so ↩ on each place keeps the order. Once
-    /// the In Play places are full, without the cards that never wait on the Bench.
-    var remaining: [TopicGroupID] {
-        cards.filter { !placed.contains($0) && (placed.count < places || !benchless.contains($0)) }
-    }
+    /// The rows of the next position: the cards not placed yet, in list order, so ↩ on each position keeps the order.
+    var remaining: [TopicGroupID] { cards.filter { !placed.contains($0) } }
 
-    var place: Int { placed.count + 1 }
+    var position: Int { placed.count + 1 }
 
-    var placeIsOnBench: Bool { place > places }
-
-    /// The order to write once no choice is left: one card remains, and it fills the last place.
+    /// The order to write once no choice is left: one card remains, and it takes the last position.
     var chosen: [TopicGroupID]? { remaining.count <= 1 ? placed + remaining : nil }
+
+    /// The order that ⌘↩ writes: the chosen cards, then the others in list order.
+    var listOrdered: [TopicGroupID] { placed + remaining }
 
     func placing(_ card: TopicGroupID) -> OrderDraft {
         var next = self
@@ -34,25 +26,30 @@ struct OrderDraft: Equatable {
 }
 
 extension CommandPalette {
-    /// Opens the step of the next place, or writes the order when no choice is left. Each place keeps the one before it
-    /// in the history, so ⌫ in the empty field goes back one place, and from the first place to the checks.
+    /// Opens the step of the next position, or writes the order when no choice is left. Each position keeps the one
+    /// before it in the history, so ⌫ in the empty field goes back one position, and from Position 1 to the checks.
     func order(_ draft: OrderDraft) {
         guard let store else { return }
-        if let chosen = draft.chosen { store.chooseInPlay(chosen) } else { begin(.order(draft), keepingHistory: true) }
+        if let chosen = draft.chosen { store.chooseUnbenched(chosen) } else { begin(.order(draft), keepingHistory: true) }
     }
 
-    /// Whether the place is on the Bench, and the cards placed so far, by place.
+    /// ⌘↩: the cards that have no position yet take their list order, and the Command ends.
+    func finishOrder(_ draft: OrderDraft) {
+        store?.chooseUnbenched(draft.listOrdered)
+    }
+
+    /// The cards placed so far, by position.
     func orderNote(_ draft: OrderDraft) -> String {
         let placed = draft.placed.enumerated().map { "\($0.offset + 1) \(cardTitle($0.element))" }
-        var parts = draft.placeIsOnBench ? ["Place \(draft.place) is on the Bench."] : []
-        parts += placed.isEmpty ? ["↩ on each place keeps the list order."] : ["Placed: " + placed.joined(separator: ", "), "⌫ goes back one place"]
+        let parts = placed.isEmpty ? ["↩ on each position keeps the list order", "⌘↩ gives the rest their list order"]
+            : ["Placed: " + placed.joined(separator: ", "), "⌫ goes back one position", "⌘↩ gives the rest their list order"]
         return parts.joined(separator: " · ")
     }
 
     func orderRows(_ draft: OrderDraft) -> PickList<PaletteItem> {
         guard let store else { return .empty }
-        let candidates = draft.remaining.compactMap { id in store.board.rows.first { $0.id == id } }.map { cardCandidate($0, choice: .card($0.id), prefix: "place-") }
-        return FuzzyRanker.list([PickSectionInput(id: "place", title: "Place \(draft.place)", rule: .ranked(showsWhenEmpty: true),
+        let candidates = draft.remaining.compactMap { id in store.board.rows.first { $0.id == id } }.map { cardCandidate($0, choice: .card($0.id), prefix: "position-") }
+        return FuzzyRanker.list([PickSectionInput(id: "position", title: "Position \(draft.position)", rule: .ranked(showsWhenEmpty: true),
                                                   candidates: candidates)], query: FuzzyQuery(query), rules: PickRules())
     }
 

@@ -36,10 +36,6 @@ class TopicsBenchScrollSidebar(TopicsSidebar):
         """A shown Bench of BENCHED closed cards under one card In Play, scrolled to its top. Returns the identifiers of
         the Benched cards in list order."""
         s = self.s
-        self.addCleanup(self.config.write_text, self.config_text)
-        # An Open Place that a check leaves would take the In Play place of the next check.
-        self.addCleanup(self.store.set_open_places, [])
-        self.config.write_text(self.config_text + 'topics:\n  in_play: 1\n')
         topic = prefix + '-a'
         self.write_topic(topic, topic.capitalize(), order=0)
         self.new_session('beta/' + topic, self.beta, topic=topic)
@@ -48,6 +44,7 @@ class TopicsBenchScrollSidebar(TopicsSidebar):
             topic = '%s-t%02d' % (prefix, order)
             self.write_topic(topic, topic.capitalize(), order=order)
             bench.append('topic-' + topic)
+        self.store.place_bench_line(above=1)
         s.wait_rows(lambda rs: s.has(LINE, rs) and s.has('topic-%s-a' % prefix, rs), 'the Board has no Bench line')
         if s.row(LINE).get('accessibilityLabel') == 'Bench':
             s.act('press', LINE)

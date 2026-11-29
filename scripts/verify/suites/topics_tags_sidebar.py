@@ -13,7 +13,7 @@ import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, wait
-from scripts.verify.topic_records import TopicRecords
+from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
 TAGS = '  tags:\n    work: {color: blue}\n    personal: {}\n'
@@ -39,6 +39,8 @@ class TopicsTagsSidebar(unittest.TestCase):
         cls.base = s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'base', '-c', str(cls.project), SHELL)
         s.tmux('set-option', '-g', 'detach-on-destroy', 'off')
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-agentsVisible', 'YES', '-sidebarWorkView', 'Topics'])
+        cls.store.set_bench_line(ALL_ABOVE)
+        cls.next_order = 0
 
     @classmethod
     def config_text(cls, sidebar=CORNER, tags=TAGS):
@@ -54,6 +56,8 @@ class TopicsTagsSidebar(unittest.TestCase):
 
     def topic(self, name, tags, session=True, **fields):
         """A Topic record with `tags`, and a live Session in it unless `session` is false; returns its Window."""
+        type(self).next_order += 1
+        fields.setdefault('order', type(self).next_order)
         self.store.put(dict(id=name, title=fields.pop('title', name), slug=name, tags=tags, **fields))
         self.addCleanup(self.store.remove, name)
         if not session:

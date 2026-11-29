@@ -131,16 +131,16 @@ final class WorkspaceStore {
     /// What waits for the running Topic change: requests, and key steps that Move Topic Up and Down presses made meanwhile.
     private enum TopicIntent {
         case request(EnvironmentRequest, TopicPresentation)
-        case move(GuestCard, TopicCards.Step)
+        case move(ActionCard, TopicCards.Step)
 
-        func isMove(of card: GuestCard) -> Bool {
+        func isMove(of card: ActionCard) -> Bool {
             if case .move(card, _) = self { return true }
             return false
         }
     }
     @ObservationIgnored private var topicRequests: [TopicIntent] = []
     /// The card whose queued step is running; a failure of it drops that card's other queued steps.
-    @ObservationIgnored private var stepInFlight: GuestCard?
+    @ObservationIgnored private var stepInFlight: ActionCard?
     /// A Topic change ended and no snapshot after it is applied yet. A Session points at its Board Session with a tmux option,
     /// so until then the model can show a new Board Session as Dormant, and a queued step waits.
     @ObservationIgnored private var topicSnapshotPending = false
@@ -312,6 +312,31 @@ final class WorkspaceStore {
         perform(EnvironmentRequest(.moveCard(move), target: target))
     }
 
+    /// Whether Raise or Lower the Bench line has a card to pass. Raise stops at the Pinned cards, and Lower at the end of
+    /// the list.
+    func canMoveBenchLine(_ direction: BenchLineMove) -> Bool {
+        guard link.features.contains(.topics), board.topicsEnabled, !changingTopic else { return false }
+        let cut = board.cut
+        switch direction {
+        case .up: return !cut.above.isEmpty
+        case .down: return !cut.below.isEmpty
+        case .after: return true
+        }
+    }
+
+    /// Raise (`.up`) or Lower (`.down`) the Bench line past one card. Raise can take a Board Session off the Board, as
+    /// the service decides.
+    func moveBenchLine(_ direction: BenchLineMove) {
+        guard canMoveBenchLine(direction) else { return }
+        perform(EnvironmentRequest(.moveBenchLine(direction)))
+    }
+
+    /// The Sidebar drag of the Bench line: it goes between `card` and the card after it. No card changes its order.
+    func moveBenchLine(after card: BoardCardID?) {
+        guard let card, let ref = Self.ref(of: card), !changingTopic else { return }
+        perform(EnvironmentRequest(.moveBenchLine(.after(ref))))
+    }
+
     /// The Sidebar drag across the Bench line: the two cards exchange their places. While the Bench is hidden, the card
     /// that goes to the Bench shows under the line until the Sidebar folds it in.
     func tradeCard(_ id: BoardCardID, with other: BoardCardID) {
@@ -355,9 +380,9 @@ final class WorkspaceStore {
         }
     }
 
-    /// A card that Pin, Make a Guest and Bench act on: a Topic, a live No Topic Session by its tmux id, which has a card when
+    /// A card that Pin, Unbench and Bench act on: a Topic, a live No Topic Session by its tmux id, which has a card when
     /// it is a Board Session, or a Board Session, live or Dormant, by its id.
-    enum GuestCard: Equatable {
+    enum ActionCard: Equatable {
         case topic(String)
         case session(String)
         case boardSession(String)
@@ -372,7 +397,7 @@ final class WorkspaceStore {
     }
 
     /// The card that `card` is on the Board; a No Topic Session that is not a Board Session has none of its own.
-    private func group(of card: GuestCard) -> TopicGroupID {
+    private func group(of card: ActionCard) -> TopicGroupID {
         switch card {
         case .topic(let id): .topic(id)
         case .session(let id): board.boardSessionsBySession[id].map(TopicGroupID.session) ?? .noTopic
@@ -380,11 +405,11 @@ final class WorkspaceStore {
         }
     }
 
-    /// Whether Make a Guest has made the card's Guest already: false for a Benched Topic or a No Topic Session with no
-    /// card, which Make a Guest takes, and true for a Board Session, which has its card, in a place or among the Guests.
-    /// Nil when Make a Guest does not apply: a Topic that is not on the Bench, a Session in an open Topic, or Topics
+    /// Whether the card is on the Board already: false for a Benched Topic or a No Topic Session with no card, which
+    /// Unbench takes, and true for a Board Session, which has its card above the Bench line or Pinned.
+    /// Nil when Unbench does not apply: a Topic that is not on the Bench, a Session in an open Topic, or Topics
     /// are off or Remote. A card leaves through Bench.
-    func guestState(of card: GuestCard) -> Bool? {
+    func boardPresence(of card: ActionCard) -> Bool? {
         guard link.features.contains(.topics), board.topicsEnabled else { return nil }
         switch card {
         case .session(let id):
@@ -396,19 +421,19 @@ final class WorkspaceStore {
         }
     }
 
-    /// Bench applies to a card In Play: a Topic in an In Play place, a Guest Topic or a Board Session that is not
-    /// Pinned, which is always In Play. Not to a Benched Topic or a Pinned card.
-    func canBench(_ card: GuestCard) -> Bool {
+    /// Bench applies to a card above the Bench line: a Topic or a Board Session that is not Pinned. Not to a Benched
+    /// Topic or a Pinned card.
+    func canBench(_ card: ActionCard) -> Bool {
         guard link.features.contains(.topics), board.topicsEnabled else { return false }
         switch card {
         case .topic(let id): return board.cut.above.contains { $0.id == .topic(id) }
-        case .session, .boardSession: return guestState(of: card) == true && pinState(of: card) == false
+        case .session, .boardSession: return boardPresence(of: card) == true && pinState(of: card) == false
         }
     }
 
     /// Whether the card is Pinned. Nil when Pin does not apply: a Settled Topic, a No Topic Session that has no card, or
     /// Topics are off.
-    func pinState(of card: GuestCard) -> Bool? {
+    func pinState(of card: ActionCard) -> Bool? {
         guard link.features.contains(.topics), board.topicsEnabled else { return nil }
         switch card {
         case .topic(let id): return records.first { $0.id == id && $0.settledAt == nil }?.isPinned
@@ -417,9 +442,9 @@ final class WorkspaceStore {
         }
     }
 
-    /// Pin and Unpin go through the Topic service, as `muxify topic pin` and `unpin` do. Unpin puts the card at the end
-    /// of the Guests.
-    func pin(_ card: GuestCard, _ pinned: Bool) {
+    /// Pin and Unpin go through the Topic service, as `muxify topic pin` and `unpin` do. Unpin puts the card last above
+    /// the Bench line.
+    func pin(_ card: ActionCard, _ pinned: Bool) {
         guard let state = pinState(of: card), state != pinned, let target = card.target else { return }
         perform(EnvironmentRequest(pinned ? .pin : .unpin, target: target))
     }
@@ -427,8 +452,8 @@ final class WorkspaceStore {
     /// Bench goes through the Topic service, as `muxify topic bench` does. A Topic goes to the top of the Bench; a
     /// Board Session has no record to wait there, so its card leaves the Board and a live one waits in No Topic. When the
     /// user is on the card, the Next Topic opens, as after Settle, but only when it shows: the card's Sessions stay, so
-    /// with no other card In Play the user stays on it rather than on another Benched card.
-    func bench(_ card: GuestCard) {
+    /// with no other card above the line the user stays on it rather than on another Benched card.
+    func bench(_ card: ActionCard) {
         guard canBench(card), !changingTopic else { return }
         guard let target = card.target else { return }
         let request = EnvironmentRequest(.benchTopic, target: target)
@@ -442,45 +467,44 @@ final class WorkspaceStore {
         return board.nextTopic(after: card)
     }
 
-    /// The card that the Pin, Unpin, Make a Guest and Bench Commands act on: the Active Topic, else the Session of the
+    /// The card that the Pin, Unpin, Unbench and Bench Commands act on: the Active Topic, else the Session of the
     /// Location.
-    var currentGuestCard: GuestCard? {
+    var currentActionCard: ActionCard? {
         if let id = activeTopicID { return .topic(id) }
         return selectedWindow.map { .session($0.sessionID) }
     }
 
     /// Unbench goes through the Topic service, as `muxify topic unbench` does (ADR 0032). A No Topic Session
     /// becomes a Board Session directly above the Bench line.
-    func makeGuest(_ card: GuestCard) {
-        guard guestState(of: card) == false, let target = card.target else { return }
+    func unbench(_ card: ActionCard) {
+        guard boardPresence(of: card) == false, let target = card.target else { return }
         perform(EnvironmentRequest(.unbenchTopic, target: target))
     }
 
     /// Whether Move Topic Up (`previous`) or Down (`next`) can move the card of the Active Topic or Board Session, as
     /// the card's own Move Up and Move Down do. Not at that end of the cards with its Pin, for a Settled
-    /// Topic, and outside the Board view, where the cards do not show. The opened No Topic Session has Up only: Make a
-    /// Guest.
+    /// Topic, and outside the Board view, where the cards do not show. The opened No Topic Session has Up only: Unbench.
     /// While a change runs or waits for its snapshot, a press waits in the queue instead, up to `queuedMoveLimit` for
     /// the card. The queued step is decided when it runs, so a press at the end of the cards is accepted and then does
     /// nothing.
     func canMoveActiveCard(_ direction: StepDirection) -> Bool {
         guard link.features.contains(.topics), board.mode == .board, let active = board.activeTopic else { return false }
         if changingTopic || topicSnapshotPending {
-            guard let card = currentGuestCard else { return false }
+            guard let card = currentActionCard else { return false }
             return topicRequests.filter { $0.isMove(of: card) }.count < Self.queuedMoveLimit
         }
         return board.steps(of: active).canMove(direction == .previous ? .up : .down)
     }
 
     func moveActiveCard(_ direction: StepDirection) {
-        guard canMoveActiveCard(direction), let card = currentGuestCard else { return }
+        guard canMoveActiveCard(direction), let card = currentActionCard else { return }
         topicRequests.append(.move(card, direction == .previous ? .up : .down))
         drainTopicRequests()
     }
 
     /// The step of a queued press, on the model as the last change left it. The card may have moved, left, or reached
     /// the end of the cards meanwhile: then this step and the card's other queued steps are dropped.
-    private func performQueuedMove(_ card: GuestCard, _ step: TopicCards.Step) {
+    private func performQueuedMove(_ card: ActionCard, _ step: TopicCards.Step) {
         let group: TopicGroupID?
         switch card {
         case .topic(let id): group = .topic(id)
@@ -493,13 +517,13 @@ final class WorkspaceStore {
             return
         }
         stepInFlight = card
-        if let id = group.listID { moveCard(id, step) } else { makeGuest(card) }
+        if let id = group.listID { moveCard(id, step) } else { unbench(card) }
         if !changingTopic { stepInFlight = nil }
     }
 
     /// Pin or Unpin of the card of the Location, as the `pin_topic` key does.
     func togglePinOfCurrentCard() {
-        guard let card = currentGuestCard, let pinned = pinState(of: card) else { return }
+        guard let card = currentActionCard, let pinned = pinState(of: card) else { return }
         pin(card, !pinned)
     }
 
@@ -1050,27 +1074,26 @@ final class WorkspaceStore {
         benchShown.toggle()
     }
 
-    /// Choose In Play needs a card that is not Pinned. In Sessions mode too: In Play is a place in
-    /// the Board, which both modes share.
-    var canChooseInPlay: Bool {
+    /// Choose Unbenched needs a card that is not Pinned. In Sessions mode too: the Bench line is in the Board, which
+    /// both modes share.
+    var canChooseUnbenched: Bool {
         link.features.contains(.topics) && !changingTopic && board.topicsEnabled && board.rows.contains { !$0.isPinned }
     }
 
-    /// The check step of Choose In Play, with the cards above the Bench line checked. STOPGAP until step 5 renames it: its
-    /// limit is how many cards are above the line now, as `topics.in_play` was before ADR 0106.
-    func presentChooseInPlay(keepingHistory: Bool = false) {
-        guard canChooseInPlay else { return }
-        let draft = CheckDraft(action: .chooseInPlay(places: board.cut.above.count), checked: Set(board.cut.above.map(\.id)))
+    /// The check step of Choose Unbenched, with the cards above the Bench line checked.
+    func presentChooseUnbenched(keepingHistory: Bool = false) {
+        guard canChooseUnbenched else { return }
+        let draft = CheckDraft(action: .chooseUnbenched, checked: Set(board.cut.above.map(\.id)))
         palette.begin(.check(draft), keepingHistory: keepingHistory)
     }
 
-    /// Choose In Play goes through the Topic service, as `muxify topic choose-in-play` does.
-    func chooseInPlay(_ cards: [TopicGroupID]) {
+    /// Choose Unbenched goes through the Topic service, as `muxify topic choose-unbenched` does.
+    func chooseUnbenched(_ cards: [TopicGroupID]) {
         perform(EnvironmentRequest(.chooseUnbenched(cards.compactMap { $0.listID.flatMap(Self.ref(of:)) })))
     }
 
-    /// The card of the Location while it is In Play and the Bench has a card for Replace from Bench to put in its place.
-    /// In Sessions mode too: In Play is a place on the Board, which both modes share.
+    /// The card of the Location while it is above the Bench line and the Bench has a card for Replace from Bench to put in its place.
+    /// In Sessions mode too: the Bench line is in the Board, which both modes share.
     private var replaceableCard: TopicGroupID? {
         guard link.features.contains(.topics), !changingTopic, board.topicsEnabled, let active = board.activeTopic else { return nil }
         let cards = board.cut
@@ -1085,7 +1108,7 @@ final class WorkspaceStore {
     }
 
     /// Replace from Bench goes through the Topic service, as `muxify topic replace-from-bench` does. Then the Location
-    /// goes to the card that came In Play; the command line leaves the Location, as its other order verbs do.
+    /// goes to the card that came above the line; the command line leaves the Location, as its other order verbs do.
     func replaceFromBench(_ card: TopicGroupID, with benched: TopicGroupID) {
         guard let target = card.listID.flatMap(Self.target(of:)), let ref = benched.listID.flatMap(Self.ref(of:)) else { return }
         perform(EnvironmentRequest(.replaceFromBench(with: ref), target: target), presenting: .goTo(benched))
@@ -1111,7 +1134,7 @@ final class WorkspaceStore {
     private var router = Router()
     var location: Location? { router.location }
     var selectedWindowID: String? { location?.windowID?.rawValue }
-    /// A page shows in the Terminal's place: an Empty Topic page or an Open Place page.
+    /// A page shows in the Terminal's place: an Empty Topic page.
     var showsPage: Bool {
         guard let location else { return false }
         return location.windowID == nil
@@ -3147,7 +3170,9 @@ final class WorkspaceStore {
         case .toggleSidebar: toggleSidebar()
         case .toggleSidebarMode: toggleSidebarMode()
         case .toggleBench: toggleBench()
-        case .chooseInPlay: presentChooseInPlay()
+        case .chooseUnbenched: presentChooseUnbenched()
+        case .raiseBenchLine: moveBenchLine(.up)
+        case .lowerBenchLine: moveBenchLine(.down)
         case .replaceFromBench: presentReplaceFromBench()
         case .toggleTerminal: toggle(.terminal)
         case .toggleBrowser: toggle(.browser)

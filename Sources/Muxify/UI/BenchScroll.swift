@@ -3,7 +3,7 @@ import Foundation
 import MuxifyCore
 
 /// The Board's one scroll offset, split into what the block at its top does and what the Bench under it does.
-/// The block (the Pinned and In Play cards, the Bench line and the opened No Topic Session) sticks to the top of the
+/// The block (the Pinned cards and the cards above the line, the Bench line and the opened No Topic Session) sticks to the top of the
 /// viewport, and the Benched cards scroll under it. A block taller than the viewport leaves room for first scrolls with
 /// the content until `leastAreaHeight` of the Bench shows under it, and sticks there.
 struct BenchGeometry: Equatable {

@@ -3,41 +3,38 @@ import MuxifyCore
 /// What a check step does with the cards that go on from it. Each Action that starts with a check step is a case, and
 /// the compiler finds every place that must answer for it.
 enum CheckAction: Equatable {
-    /// Choose In Play: the Topics that are not Pinned and the Board Sessions, with the cards In Play checked first: the
-    /// places and the Guests. Going on fills the `places` In Play places one at a time from the checked cards; a place
-    /// that no checked card fills is an Open Place. Of the other checked cards, a Topic in a place or on the Bench goes
-    /// to the top of the Bench, a Guest stays a Guest, and a Board Session in a place leaves the Board.
-    case chooseInPlay(places: Int)
+    /// Choose Unbenched (ADR 0107): every open card that is not Pinned, with the cards above the Bench line checked.
+    /// Going on gives each checked card a position, and the checked cards are then the cards above the line. The
+    /// unchecked cards that were above it go first below it, and a Board Session among them leaves the Board.
+    case chooseUnbenched
 
     var title: String {
         switch self {
-        case .chooseInPlay: "Choose In Play"
+        case .chooseUnbenched: "Choose Unbenched"
         }
     }
 
     /// The cards that the step lists, in list order.
     func listed(_ topics: BoardModel) -> [BoardModel.Row] {
         switch self {
-        case .chooseInPlay: topics.rows.filter { !$0.isPinned }
+        case .chooseUnbenched: topics.rows.filter { !$0.isPinned }
         }
     }
 
     /// What going on with `count` cards does, for the note line.
     func outcome(_ count: Int) -> String {
         switch self {
-        case .chooseInPlay(let places):
-            let open = places - count
-            return "\(count) checked for \(places) In Play \(places == 1 ? "place" : "places")."
-                + (count > places ? " The last \(count - places) go to the top of the Bench; a Guest of them stays a Guest, and a Board Session leaves the Board." : "")
-                + (open > 0 ? " \(open) \(open == 1 ? "place stays an Open Place" : "places stay Open Places")." : "")
+        case .chooseUnbenched:
+            guard count > 0 else { return "Nothing checked: ↩ goes on with the highlighted card." }
+            return "\(count) checked: \(count == 1 ? "it goes" : "they go") above the Bench line. The unchecked cards that were above it go first below it, and a Board Session among them leaves the Board."
         }
     }
 
     /// Runs the Action on the cards that go on, in list order.
     @MainActor func goOn(with ids: [TopicGroupID], in palette: CommandPalette) {
         switch self {
-        case .chooseInPlay(let places):
-            palette.order(OrderDraft(cards: ids, places: places, benchless: Set(ids.filter(\.isBoardSession))))
+        case .chooseUnbenched:
+            palette.order(OrderDraft(cards: ids))
         }
     }
 }

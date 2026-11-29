@@ -56,7 +56,7 @@ extension CommandPalette {
             case .addSessionToTopic: store.refreshSessionPaths(); begin(.addSession(topic), keepingHistory: true)
             case .pinTopic: close(); store.pin(.topic(id), true)
             case .unpinTopic: close(); store.pin(.topic(id), false)
-            case .makeGuest: close(); store.makeGuest(.topic(id))
+            case .unbench: close(); store.unbench(.topic(id))
             case .bench: close(); store.bench(.topic(id))
             case .reopenTopic: close(); store.reopenTopic(id, .reopen)
             case .startTopicFresh: close(); store.reopenTopic(id, .startFresh)
@@ -86,8 +86,8 @@ extension CommandPalette {
             if let window { begin(.confirm(PaletteConfirmation(.killWindow(window))), keepingHistory: true) }
         case .killSession:
             if let window { begin(.confirm(PaletteConfirmation(.killSession(window))), keepingHistory: true) }
-        case .makeGuest:
-            if let window { close(); store.makeGuest(.session(window.sessionID)) }
+        case .unbench:
+            if let window { close(); store.unbench(.session(window.sessionID)) }
         case .pinTopic:
             if let window { close(); store.pin(.session(window.sessionID), true) }
         case .unpinTopic:

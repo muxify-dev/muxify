@@ -1039,13 +1039,37 @@ final class ConfigTests: XCTestCase {
             unlock_session: alt+9
         """)
         XCTAssertEqual(config.problems, [
-            ConfigProblem(path: root, line: 2, message: "toggle_lock is gone: use make_guest and bench in keybindings.command_palette, "
+            ConfigProblem(path: root, line: 2, message: "toggle_lock is gone: use unbench and bench in keybindings.command_palette, "
                 + "or move_topic_up on the opened No Topic Session"),
-            ConfigProblem(path: root, line: 4, message: "lock_session is gone: use make_guest"),
+            ConfigProblem(path: root, line: 4, message: "lock_session is gone: use unbench"),
             ConfigProblem(path: root, line: 5, message: "unlock_session is gone: use bench"),
         ])
         XCTAssertNil(config.keybinds.action(for: trigger("cmd+l"), focus: nil))
         XCTAssertNil(config.paletteKeybinds.action(for: trigger("alt+8")))
+    }
+
+    func testChooseInPlayAndMakeGuestAreGoneAndEachProblemNamesTheNewAction() throws {
+        let config = try load("""
+        keybindings:
+          choose_in_play: ctrl+alt+7
+          command_palette:
+            make_guest: alt+9
+        """)
+        XCTAssertEqual(config.problems, [
+            ConfigProblem(path: root, line: 2, message: "choose_in_play is gone: use choose_unbenched"),
+            ConfigProblem(path: root, line: 4, message: "make_guest is gone: use unbench"),
+        ])
+        XCTAssertEqual(config.keybinds.action(for: trigger("shift+alt+cmd+s"), focus: nil), .chooseUnbenched, "the default key stays")
+        XCTAssertNil(config.keybinds.action(for: trigger("ctrl+alt+7"), focus: nil))
+    }
+
+    func testRaiseAndLowerTheBenchLineHaveNoDefaultKeysAndTakeTheKeysTheConfigGives() throws {
+        XCTAssertEqual(try load("").keybinds.triggers[.raiseBenchLine], [])
+        XCTAssertEqual(try load("").keybinds.triggers[.lowerBenchLine], [])
+        let config = try load("keybindings:\n  raise_bench_line: ctrl+alt+up\n  lower_bench_line: ctrl+alt+down")
+        XCTAssertEqual(config.problems, [])
+        XCTAssertEqual(config.keybinds.action(for: trigger("ctrl+alt+up"), focus: nil), .raiseBenchLine)
+        XCTAssertEqual(config.keybinds.action(for: trigger("ctrl+alt+down"), focus: nil), .lowerBenchLine)
     }
 
     func testTopicsInPlayIsAConfigProblemThatNamesTheBenchLineWhateverItsValue() throws {

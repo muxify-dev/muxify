@@ -13,12 +13,6 @@ from scripts.verify.sandbox import wait
 
 
 class PaletteCurrentCommands(PaletteFixture):
-    @classmethod
-    def config_text(cls, tags=None):
-        # The checks move four Topics among 5 In Play places, the default until 07dd51f (#134) made it 3; with 3, the
-        # fourth Topic waits on the hidden Bench.
-        return super().config_text(tags) + 'topics:\n  in_play: 5\n'
-
     def back(self, title):
         self.s.act('action', 'palette-search', 'Back')
         self.s.wait_rows(lambda rs: self.s.row('palette-search', rs).get('accessibilityValue') == title
@@ -230,13 +224,14 @@ class PaletteCurrentCommands(PaletteFixture):
         wait(lambda: self.cards('end-') == ['end-a', 'end-cur', 'end-z'], 'the Active Topic did not start in the middle')
         for _ in range(3):
             self.press_key('⌥⌘↓')
-        wait(lambda: self.cards('end-') == ['end-a', 'end-z', 'end-cur'], 'Move Topic Down did not move the Active Topic to the end: %s' % self.cards('end-'))
+        wait(lambda: self.cards('end-')[:2] == ['end-a', 'end-z'] and self.cards('end-')[2] == 'end-cur', 'Move Topic Down did not move the Active Topic past end-z: %s' % self.cards('end-'))
         time.sleep(2)
-        self.assertEqual(self.cards('end-'), ['end-a', 'end-z', 'end-cur'], 'a press past the end moved a card')
+        # The second press stepped the card across the Bench line, the third went on among the Benched cards; a card
+        # keeps its order unless a press moves it, so the other two stay where they were.
+        self.assertEqual(self.cards('end-')[:2], ['end-a', 'end-z'], 'a press past the end moved another card')
         self.assertTrue(self.s.driver('dump', timeout=5)['rows'], 'the app stopped answering, as with a failure alert, after presses past the end')
-        # The presses took the card past the cards In Play, and then to the Guests or to the Bench. Up from each of
-        # these changes the card's order or its Guest mark.
-        state = lambda: (self.record('end-cur').get('order'), self.record('end-cur').get('guest', False))
+        # The presses took the card past the last card above the Bench line, and then onto the Bench. Up changes its order.
+        state = lambda: self.record('end-cur').get('order')
         before = state()
         self.press_key('⌥⌘↑')
         wait(lambda: state() != before, 'Move Topic Up did not run after the presses past the end: %s' % (before,))

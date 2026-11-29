@@ -155,7 +155,7 @@ final class CommandPalette {
                 if topic.note != nil { actions.append(.clearTopicNote) }
                 if store.topicConfig.tags != nil { actions.append(.editTags) }
                 actions.append(topic.isPinned ? .unpinTopic : .pinTopic)
-                if store.guestState(of: .topic(id)) == false { actions.append(.makeGuest) }
+                if store.boardPresence(of: .topic(id)) == false { actions.append(.unbench) }
                 if store.canBench(.topic(id)) { actions.append(.bench) }
             }
             if topic.settledAt != nil || (!topic.sessions.isEmpty && !store.windows.contains(where: { $0.topicID == id })) {
@@ -168,7 +168,7 @@ final class CommandPalette {
                 if session.windows.first?.topicID != nil { actions += [.removeFromTopic, .removeFromTopicAndKill] }
             }
             if let pinned = store?.pinState(of: .session(session.id)) { actions += [pinned ? .unpinTopic : .pinTopic] }
-            if store?.guestState(of: .session(session.id)) == false { actions += [.makeGuest] }
+            if store?.boardPresence(of: .session(session.id)) == false { actions += [.unbench] }
             if store?.canBench(.session(session.id)) == true { actions += [.bench] }
             actions += [.newSession, .rename, .newWindow, .killSession]
         case .window(let window):
@@ -235,7 +235,7 @@ final class CommandPalette {
         case .revealFolder: return "Reveal in Finder"
         case .killWindow: return "Kill Window"
         case .killSession: return "Kill Session"
-        case .makeGuest: return "Make a Guest"
+        case .unbench: return "Unbench"
         case .bench: return "Bench"
         default: return action.rawValue
         }

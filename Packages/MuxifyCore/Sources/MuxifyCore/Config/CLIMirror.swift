@@ -124,7 +124,7 @@ extension PaletteAction {
         case .newWindow: .verb(.windowNew)
         case .killWindow: .verb(.windowKill)
         case .killSession: .verb(.sessionKill)
-        case .makeGuest: .verb(.topicUnbench)
+        case .unbench: .verb(.topicUnbench)
         case .bench: .verb(.topicBench)
         case .choosePane, .chooseWindow, .chooseSession: .verb(.windowMove)
         case .toggleIncludeTab: .noMirror("The Tab is the view of one App Window.")

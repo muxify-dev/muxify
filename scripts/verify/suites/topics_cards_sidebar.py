@@ -26,11 +26,6 @@ AGENT_WINDOW_FIELDS = ['session', 'topic', 'window', 'pane', 'pane_pid', 'comman
 class TopicsCardsSidebar(TopicsSidebar):
     def setUp(self):
         super().setUp()
-        # Forget, Settle and Pin of an In Play card leave an Open Place that keeps its place (bf1fc3a). With 3 places
-        # (07dd51f), those that earlier checks left put this check's Topics on the hidden Bench, where find misses them.
-        self.store.set_open_places([])
-        self.s.wait_rows(lambda rs: not any(key.startswith('open-place-') for key in self.s.ids(rs)),
-                         lambda: 'the Sidebar still shows an Open Place: %s' % self.store.open_places())
 
     def wait_selected(self, window):
         """Waits until the app selects the Window. tmux moves the client at once, but the app follows it only at its
@@ -46,23 +41,24 @@ class TopicsCardsSidebar(TopicsSidebar):
     def client_windows(self):
         return self.s.tmux('list-clients', '-F', '#{window_id}').split()
 
-    def test_a_new_topic_is_a_guest_under_a_board_session_among_the_guests_also_with_a_free_place(self):
+    def test_a_new_topic_goes_directly_above_the_bench_line_under_a_board_session_with_no_mark(self):
+        self.bench_below_the_line()
         self.write_topic('insert-pin', 'Pinned', order=0, pinned=True)
         self.write_topic('insert-existing', 'Existing', order=0)
-        sid = self.new_session('insert-guest', self.beta)
+        sid = self.new_session('insert-session', self.beta)
         # As an older Muxify kept it on the list; the app imports it as a Board Session, and the Session then points at it.
         self.s.tmux('set-option', '-t', sid, '@muxify_lock', '2')
         board_session_id = wait(lambda: self.s.tmux('show-options', '-qv', '-t', sid, '@muxify_session_id'),
                                 'the Board Session was not imported')
         self.addCleanup(self.store.remove_board_session, board_session_id)
-        guest = 'board-session-' + board_session_id
-        self.find(guest)
-        key = 'topic-' + self.create_topic('Inserted as a Guest')['id']
-        expected = ['topic-insert-pin', 'topic-insert-existing', guest, key]
+        board_session = 'board-session-' + board_session_id
+        self.find(board_session)
+        key = 'topic-' + self.create_topic('Inserted above the line')['id']
+        expected = ['topic-insert-pin', 'topic-insert-existing', board_session, key, 'topics-bench-line']
         def shown(rs):
             return [row for row in self.s.ids(rs) if row in expected]
-        self.s.wait_rows(lambda rs: shown(rs) == expected and 'Guest' in self.s.row(key, rs).get('accessibilityValue', ''),
-                         lambda: 'the new Topic is not a Guest under the Board Session: %s' % shown(self.s.rows()))
+        self.s.wait_rows(lambda rs: shown(rs) == expected and 'Guest' not in self.s.row(key, rs).get('accessibilityValue', ''),
+                         lambda: 'the new Topic is not directly above the Bench line under the Board Session: %s' % shown(self.s.rows()))
 
     def test_window_moved_to_topic_keeps_its_panes_agent_and_browser(self):
         s = self.s

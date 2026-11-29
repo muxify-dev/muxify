@@ -39,7 +39,7 @@ import subprocess
 import unittest
 
 from scripts.verify.sandbox import Sandbox, frame, wait
-from scripts.verify.topic_records import TopicRecords
+from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
 # The padding of an open card's header, which does not scale: `CardHeader` in Sources/Muxify/UI/SidebarCard.swift has
@@ -60,9 +60,6 @@ HEADER_BUTTONS = ['toggle-git-view', 'header-environment-selector', 'toggle-maxi
                   'toggle-terminal', 'toggle-browser']
 # `HeaderTextButton` has 8 points on each side of its text.
 HEADER_BUTTON_SIDES = 8 + 8
-IN_PLAY = '  in_play: 1\n'
-# Every Topic of setUpClass In Play, so each card shows, when a check sets no `topics.in_play`. The default is 3 (#134).
-ALL_IN_PLAY = '  in_play: 5\n'
 LAUNCH_ARGS = ['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-agentsVisible', 'YES', '-sidebarWorkView', 'Topics']
 # The Git View's width in the Git View checks. Its List pane takes 30% of it, but at least 240 points at 12 and 360 at 18
 # (`GitListMetrics` in Sources/Muxify/UI/GitListMetrics.swift), and at 760 both are less than half of it. So the List
@@ -94,7 +91,7 @@ PALETTE_ROW = 52
 PALETTE_VISIBLE_ROWS = 6.5
 PALETTE_WIDTH = 700
 PALETTE_MARGIN = 48
-# Dormant Topics, so that Choose In Play, which lists every Topic that is not Pinned, lists more rows than it shows.
+# Dormant Topics, so that Choose Unbenched, which lists every Topic that is not Pinned, lists more rows than it shows.
 PICK_TOPICS = ['fs-pick-%02d' % n for n in range(10)]
 # Find in Pane's bar is 34 points high at 12 and at most 420 wide, 10 points inside the Terminal's corner (`findBar` in
 # Sources/Muxify/UI/ContentView.swift).
@@ -174,14 +171,14 @@ class InterfaceFontSize(unittest.TestCase):
                 s.tmux('new-window', '-d', '-t', sid + ':', '-n', name, '-c', str(cls.project), SHELL)
             cls.windows[topic_id] = s.tmux('list-windows', '-t', sid + ':', '-F', '#{window_id}').split()
         s.launch(LAUNCH_ARGS)
+        store.set_bench_line(ALL_ABOVE)
         s.wait_rows(lambda rs: all(s.has('topic-' + topic_id, rs) for topic_id in cls.windows), 'the Topic cards do not show')
 
     @classmethod
     def write_config(cls, extra, topics=''):
         """The Config with `extra` after the Session Paths, so that `extra` keeps its line numbers, then a `topics`
         section that ends with `topics`."""
-        cls.config.write_text('sessions:\n  paths:\n    - path: ' + str(cls.project) + '\n' + extra + 'topics:\n'
-                              + (topics or ALL_IN_PLAY))
+        cls.config.write_text('sessions:\n  paths:\n    - path: ' + str(cls.project) + '\n' + extra + ('topics:\n' + topics if topics else ''))
 
     def set_size(self, size, topics='', extra=''):
         """Writes `ui.font_size`, then `extra`, and waits until the Sidebar has the width of an undragged Sidebar at that
@@ -697,11 +694,14 @@ class InterfaceFontSize(unittest.TestCase):
         for order, topic_id in enumerate(PICK_TOPICS):
             self.store.put(dict(id=topic_id, title=topic_id, slug=topic_id, order=100 + order))
             self.addCleanup(self.store.remove, topic_id)
+        # The pick Topics are below the Bench line, so Choose Unbenched lists them unchecked.
+        self.store.place_bench_line(above=1)
+        self.addCleanup(self.store.set_bench_line, ALL_ABOVE)
         rows = lambda rs: [key for key in s.ids(rs) if key.startswith('palette-row-topic-')]
         value = lambda key, rs: s.row(key, rs).get('accessibilityValue', '')
         highlighted = lambda rs: next((key for key in rows(rs) if 'selected' in value(key, rs)), None)
         for size in [12, 18]:
-            self.set_size(size, topics=IN_PLAY)
+            self.set_size(size)
             row_height = PALETTE_ROW * size / 12
 
             def in_view(key, rs):
@@ -714,9 +714,9 @@ class InterfaceFontSize(unittest.TestCase):
                         and abs(top - bottom - row_height) <= ROUNDING)
 
             self.addCleanup(self.close_palette)
-            s.run_command('Choose In Play…')
+            s.run_command('Choose Unbenched…')
             rs = s.wait_rows(lambda rs: s.has(PALETTE_LIST, rs) and highlighted(rs) and in_view(highlighted(rs), rs),
-                             'Choose In Play does not show its highlighted row at %s' % size)
+                             'Choose Unbenched does not show its highlighted row at %s' % size)
             # 6.5 rows of the size, and one header, show before the list scrolls.
             list_bottom, list_top = frame(s.row(PALETTE_LIST, rs))
             self.assertAlmostEqual(list_top - list_bottom, PALETTE_VISIBLE_ROWS * row_height, delta=ROUNDING,

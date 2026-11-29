@@ -1,9 +1,11 @@
-"""The Topic records of a sandbox: the `topics` and `open_places` tables of `state/muxify/muxify.db`, read and
+"""The Topic records of a sandbox: the `topics` and `bench_line` tables of `state/muxify/muxify.db`, read and
 written with Python's `sqlite3`, as another process writes them. `worktrees()` reads the Muxify Worktree records of
-the `worktrees` table, and `board_sessions()` the Board Sessions of the `board_sessions` table.
+the `worktrees` table, and `board_sessions()` the Board Sessions of the `board_sessions` table. The Bench line is one
+number, its `order` among the cards' `order`: `bench_line()` reads it, `place_bench_line(above=N)` puts it after the first
+N cards that are not Pinned.
 
 A record is a dict in the shape the old `topics.json` had: the columns by name, with `sessions` and `tags` as lists,
-`pinned`, `guest` and `unread` as `True` or left out, `session_order` as `'manual'` or left out, and every other
+`pinned` and `unread` as `True` or left out, `session_order` as `'manual'` or left out, and every other
 column left out when it is NULL. A write is one transaction that changes only the rows it names. No write takes a lock
 of Muxify's own: SQLite's own locks keep two writers apart, and a writer waits up to 10 seconds for another, as the app
 does.
@@ -16,7 +18,7 @@ from pathlib import Path
 
 # The columns of `topics` besides `id`.
 TEXT = ['title', 'slug', 'created_at', 'settled_at', 'session_order', 'note']
-FLAGS = ['pinned', 'guest', 'unread']
+FLAGS = ['pinned', 'unread']
 LISTS = ['sessions', 'tags']
 COLUMNS = TEXT + ['order'] + FLAGS + LISTS
 
@@ -39,11 +41,16 @@ SCHEMA = [
         stderr TEXT, exit_code INTEGER, created_at REAL NOT NULL)''',
     '''CREATE TABLE IF NOT EXISTS visits (environment TEXT, place TEXT NOT NULL, visited_at REAL NOT NULL)''',
     '''CREATE UNIQUE INDEX IF NOT EXISTS visits_place ON visits (IFNULL(environment, ''), place)''',
+    '''CREATE TABLE IF NOT EXISTS bench_line ("order" REAL NOT NULL)''',
     '''CREATE TABLE IF NOT EXISTS board_sessions (
         id TEXT PRIMARY KEY NOT NULL, "order" REAL NOT NULL, guest INTEGER NOT NULL DEFAULT 0, session TEXT NOT NULL DEFAULT '{}',
         pinned INTEGER NOT NULL DEFAULT 0)''',
 ]
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
+
+# A Bench line below every card that a check seeds, so each card shows. A check that needs the Bench puts the line after
+# the cards it wants above it with `place_bench_line`.
+ALL_ABOVE = 1e9
 
 
 class TopicRecords:
@@ -108,18 +115,16 @@ class TopicRecords:
         return record
 
     def read(self):
-        """A dict with `records`, a list of records in id order, and `open_places`, as `topics.json` had them."""
+        """A dict with `records`, a list of records in id order, as `topics.json` had them."""
         if not self.path.exists():
-            return {'records': [], 'open_places': []}
+            return {'records': []}
         with self._connection() as connection:
             connection.row_factory = sqlite3.Row
             try:
                 records = [self._record(row) for row in connection.execute('SELECT * FROM topics ORDER BY id')]
-                places = [dict(id=row['id'], order=row['order'])
-                          for row in connection.execute('SELECT id, "order" FROM open_places ORDER BY rowid')]
             finally:
                 connection.row_factory = None
-        return {'records': records, 'open_places': places}
+        return {'records': records}
 
     def records(self):
         """Every record, by id."""
@@ -132,17 +137,22 @@ class TopicRecords:
     def ids(self):
         return sorted(self.records())
 
-    def open_places(self):
-        return self.read()['open_places']
+    def bench_line(self):
+        """The Bench line's `order`, or None while the database has no row for it."""
+        if not self.path.exists():
+            return None
+        with self._connection() as connection:
+            row = connection.execute('SELECT "order" FROM bench_line').fetchone()
+        return row[0] if row else None
 
     def board_sessions(self):
-        """Every Board Session, in id order, as a dict with its `id`, its `order`, `pinned`, `guest` and its Remembered
+        """Every Board Session, in id order, as a dict with its `id`, its `order`, `pinned` and its Remembered
         `session`."""
         if not self.path.exists():
             return []
         with self._connection() as connection:
-            rows = connection.execute('SELECT id, "order", pinned, guest, session FROM board_sessions ORDER BY id').fetchall()
-        return [{'id': row[0], 'order': row[1], 'pinned': bool(row[2]), 'guest': bool(row[3]), 'session': json.loads(row[4] or '{}')}
+            rows = connection.execute('SELECT id, "order", pinned, session FROM board_sessions ORDER BY id').fetchall()
+        return [{'id': row[0], 'order': row[1], 'pinned': bool(row[2]), 'session': json.loads(row[3] or '{}')}
                 for row in rows]
 
     def worktrees(self):
@@ -202,19 +212,35 @@ class TopicRecords:
         with self._connection(write=True) as connection:
             connection.execute('DELETE FROM topics WHERE id = ?', (topic_id,))
 
-    def set_open_places(self, places):
+    def set_bench_line(self, order):
+        """Writes the Bench line's `order`: the one row of `bench_line`."""
         with self._connection(write=True) as connection:
-            connection.execute('DELETE FROM open_places')
-            connection.executemany('INSERT INTO open_places (id, "order") VALUES (?, ?)',
-                                   [(place['id'], place['order']) for place in places])
+            connection.execute('DELETE FROM bench_line')
+            connection.execute('INSERT INTO bench_line ("order") VALUES (?)', (order,))
+
+    def place_bench_line(self, above):
+        """Puts the Bench line after the first `above` cards that are not Pinned, by `order`: open Topics and Board
+        Sessions. The cards keep their orders, so no card changes side but the ones the line passes."""
+        with self._connection() as connection:
+            orders = [row[0] for row in connection.execute(
+                'SELECT "order" FROM topics WHERE settled_at IS NULL AND pinned = 0 AND "order" IS NOT NULL '
+                'UNION ALL SELECT "order" FROM board_sessions WHERE pinned = 0')]
+        orders.sort()
+        if above <= 0:
+            order = orders[0] - 1 if orders else 0
+        elif above >= len(orders):
+            order = orders[-1] + 1 if orders else 0
+        else:
+            order = (orders[above - 1] + orders[above]) / 2
+        self.set_bench_line(order)
 
     def put_board_session(self, board_session):
-        """Writes a Board Session, a dict with `id`, `order`, `pinned` (not Pinned when left out), `guest` (a Guest when
-        left out) and `session`, in the place of the row with its id, or as a new row."""
+        """Writes a Board Session, a dict with `id`, `order`, `pinned` (not Pinned when left out) and `session`, in
+        the place of the row with its id, or as a new row."""
         with self._connection(write=True) as connection:
-            connection.execute('INSERT OR REPLACE INTO board_sessions (id, "order", pinned, guest, session) VALUES (?, ?, ?, ?, ?)',
+            connection.execute('INSERT OR REPLACE INTO board_sessions (id, "order", pinned, session) VALUES (?, ?, ?, ?)',
                                (board_session['id'], board_session['order'], int(board_session.get('pinned', False)),
-                                int(board_session.get('guest', True)), json.dumps(board_session.get('session') or {}, sort_keys=True)))
+                                json.dumps(board_session.get('session') or {}, sort_keys=True)))
 
     def remove_board_session(self, board_session_id):
         """Removes the Board Session with this id. Nothing happens when there is none."""

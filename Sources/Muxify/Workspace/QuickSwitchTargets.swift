@@ -79,8 +79,7 @@ enum QuickSwitchTarget: Hashable {
 }
 
 struct QuickSwitchTargets {
-    /// The targets of Select Card 1 to 9, by number. An Open Place has a number too, so the cards under it keep theirs
-    /// when a place opens or fills.
+    /// The targets of Select Card 1 to 9, by number. The Bench line has none: it is no card.
     let cards: [QuickSwitchTarget]
     let windows: [QuickSwitchTarget]
     /// The Windows a Topic Window step goes through: the Active Topic's in Sidebar order in the Board view, the
@@ -89,7 +88,7 @@ struct QuickSwitchTargets {
     let tabs: [QuickSwitchTarget]
     /// The Sessions a Session step goes through: every Session in Sessions mode, the Active Topic's in the Board view.
     let sessions: [QuickSwitchTarget]
-    /// The rows of the Board, Board Sessions included, in either Sidebar mode. A Topic step skips an Open Place.
+    /// The rows of the Board, Board Sessions included, in either Sidebar mode. The Bench line is no row.
     let topics: [QuickSwitchTarget]
 
     func target(for selection: QuickSwitchSelection) -> QuickSwitchTarget? {
@@ -114,7 +113,7 @@ struct QuickSwitchTargets {
         }
         guard !targets.isEmpty else { return nil }
         guard let index = current.flatMap(targets.firstIndex(of:)) else {
-            // No step stops on an Open Place, so from its page a Topic step goes to the card beside it.
+            // A current card that no Topic step stops on goes to the card beside it.
             if level == .topic, let current, let position = cards.firstIndex(of: current) {
                 let beside = direction == .next ? cards[(position + 1)...].first(where: targets.contains)
                     : cards[..<position].last(where: targets.contains)

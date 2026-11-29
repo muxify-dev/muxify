@@ -1,4 +1,4 @@
-"""Topics in the Sidebar: the Topics after the ones In Play wait on the Bench, behind one line.
+"""Topics in the Sidebar: the cards below the Bench line wait on the Bench, behind that one line.
 
 The Bench line is a button, so `press` shows or hides the Bench through its accessibility action.
 
@@ -15,19 +15,15 @@ from scripts.verify.sandbox import frame, wait
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 LINE = 'topics-bench-line'
-GUESTS = 'topics-guests-line'
 # The band of the "more above" pill at 12 (`EdgePill.designHeight` in UI/TopicsListEdge.swift).
 PILL = 30
 
 
 class TopicsBenchSidebar(TopicsSidebar):
     def bench_topics(self, prefix, dormant=0, in_play=1):
-        """Topics <prefix>-a, -b and -c in that order, each with one live Session, and `in_play` of them In Play. `dormant` more
-        Topics with no Session, <prefix>-t03 on, make the Bench longer than the Sidebar. Returns the Window of each live
-        Topic by its card identifier."""
-        self.addCleanup(self.config.write_text, self.config_text)
-        # An Open Place that a check leaves would take the In Play place of the next check.
-        self.addCleanup(self.store.set_open_places, [])
+        """Topics <prefix>-a, -b and -c in that order, each with one live Session, and the Bench line after the first
+        `in_play` of them. `dormant` more Topics with no Session, <prefix>-t03 on, make the Bench longer than the
+        Sidebar. Returns the Window of each live Topic by its card identifier."""
         windows = {}
         for order, name in enumerate(['a', 'b', 'c']):
             topic = '%s-%s' % (prefix, name)
@@ -37,21 +33,16 @@ class TopicsBenchSidebar(TopicsSidebar):
         for order in range(3, 3 + dormant):
             topic = '%s-t%02d' % (prefix, order)
             self.write_topic(topic, topic.capitalize(), order=order)
-        # Without an in_play line the Config gives 3 places, so each of the three cards shows when the app has read its
-        # record. A cut of a list that the app has read only in part would put a card in the wrong section.
+        # The line goes in after the cards are in the records, so it falls between two of them.
+        self.store.place_bench_line(above=in_play)
         cards = ['topic-%s-%s' % (prefix, name) for name in 'abc']
-        self.s.wait_rows(lambda rs: all(self.s.has(card, rs) for card in cards),
-                         lambda: 'the Sidebar does not show %s: %s' % (cards, self.s.ids()))
-        self.config.write_text(self.config_text + 'topics:\n  in_play: %d\n' % in_play)
-        # The app reads the Config a moment after the write. Until then the last check's in_play still cuts the list,
-        # and an Action on a card acts on the wrong cut.
         expected = cards[:in_play]
         def in_play_cards(rs):
             ids = self.s.ids(rs)
             ids = ids[:ids.index(LINE)] if LINE in ids else ids
             return [key for key in ids if key.startswith('topic-%s-' % prefix)]
         self.s.wait_rows(lambda rs: in_play_cards(rs) == expected,
-                         lambda: 'the Sidebar does not show In Play %s: %s' % (expected, in_play_cards(self.s.rows())))
+                         lambda: 'the Sidebar does not show %s above the line: %s' % (expected, in_play_cards(self.s.rows())))
         return windows
 
     def long_bench(self, prefix):
@@ -178,10 +169,9 @@ class TopicsBenchSidebar(TopicsSidebar):
 
     def no_bench_line(self):
         """The failure message of a wait for the Bench line: what the Sidebar and the Topic records show instead."""
-        orders = sorted((r.get('order', 0), r['id'], r.get('guest', False)) for r in self.records().values()
-                        if not r.get('settled_at'))
-        return ('with topics.in_play: 1, the Sidebar shows no Bench line: rows %s; open records %s; open places %s'
-                % (self.s.ids(), orders, self.store.open_places()))
+        orders = sorted((r.get('order', 0), r['id']) for r in self.records().values() if not r.get('settled_at'))
+        return ('the Sidebar shows no Bench line: rows %s; open records %s; line %s'
+                % (self.s.ids(), orders, self.store.bench_line()))
 
     def line(self, rs):
         return self.s.row(LINE, rs).get('accessibilityLabel')
@@ -203,17 +193,6 @@ class TopicsBenchSidebar(TopicsSidebar):
             self.s.act(command, LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Hide Bench', 'the Bench did not show')
 
-    def test_a_new_topic_is_the_last_guest(self):
-        s = self.s
-        self.bench_topics('bench-new')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.show_bench()
-        key = 'topic-' + self.create_topic('Bench new')['id']
-        expected = ['topic-bench-new-a', GUESTS, key, LINE, 'topic-bench-new-b', 'topic-bench-new-c']
-        shown = lambda rs: [k for k in s.ids(rs) if k in expected]
-        s.wait_rows(lambda rs: shown(rs) == expected and 'Guest' in s.row(key, rs).get('accessibilityValue', ''),
-                    lambda: 'the new Topic is not a Guest above the Bench line: %s' % shown(s.rows()))
-
     def card_key(self, key):
         """The Select Card key of the card whose Hint is `key`, for the `quick-switch-input` action. Each key goes
         through HintVerification, as `quick_switch_hints` presses keys, so the check takes no focus."""
@@ -223,149 +202,84 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertRegex(number or '', r'^[1-9]$', 'the Hint of %s is not a card number' % key)
         return 'Press ⌃' + number
 
-    def open_place_page(self, prefix, guests=()):
-        """Topics <prefix>-a, -b and -c, with -a and then an Open Place In Play, and the Location on that Open Place's
-        page. `guests` are Guest Topics <prefix>-<name> after the Open Place."""
+    def test_unbench_puts_a_benched_topic_last_above_the_line_and_bench_puts_it_first_below(self):
+        # The card's accessibility actions are its context menu (`listActions` in UI/SidebarView.swift).
         s = self.s
-        windows = self.bench_topics(prefix, in_play=2)
-        s.show(windows['topic-%s-a' % prefix])
-        for index, name in enumerate(guests):
-            self.write_topic('%s-%s' % (prefix, name), '%s-%s' % (prefix.capitalize(), name), order=0.6 + index / 10,
-                             guest=True)
-        self.store.set_open_places([{'id': prefix + '-place', 'order': 0.5}])
-        s.act('action', 'quick-switch-input', self.card_key('hint-open-place-2'))
-        s.wait_rows(lambda rs: s.has('open-place-page', rs) and s.row('open-place-2', rs).get('accessibilityValue') == 'selected',
-                    lambda: 'the Open Place key did not show its page as the Location: %s' % s.ids())
-
-    def search_field_has_focus(self):
-        return any(name.endswith('FieldEditor') for name in self.s.driver('responder')['responders'])
-
-    def test_settling_a_card_in_play_leaves_an_open_place_whose_page_its_hint_key_shows_and_return_fills(self):
-        s = self.s
-        windows = self.bench_topics('bench-settle', in_play=2)
+        self.bench_topics('bench-unbench')
         s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        s.show(windows['topic-bench-settle-a'])
+        self.show_bench()
+        c = 'topic-bench-unbench-c'
+        s.wait_rows(lambda rs: s.has(c, rs), 'the Bench did not show')
+        self.act_until(c, 'Unbench', 'bench-unbench', 'a c | b', 'Unbench did not put the card last above the line')
+        s.wait_rows(lambda rs: self.cards('bench-unbench', rs) == ['topic-bench-unbench-a', c, LINE, 'topic-bench-unbench-b'],
+                    lambda: 'the Sidebar does not show c above the line: %s' % self.cards('bench-unbench', s.rows()))
+        self.act_until(c, 'Bench', 'bench-unbench', 'a | c b', 'Bench did not put the card first below the line')
 
-        def settle_opened():
-            # The menu item follows the Location about a second after the Sidebar, so it can still settle the last Topic.
-            if s.has('palette-search'):
-                s.act('action', 'palette-search', 'Close')
-            s.driver('press', 'Settle Topic…')
-            found, rs = self.rows_until(lambda rs: any(key.startswith('palette-row-session-') for key in s.ids(rs)), seconds=3)
-            return found is not None and 'Bench-settle-a' in self.describe('palette-breadcrumb', rs)
-        wait(settle_opened, 'Settle did not open for the card In Play', seconds=20)
-
-        def settled():
-            # The step takes no ↩ while another change of the Topics runs, as after the last check's clean-up, or while
-            # the Settle that the last press started still runs.
-            if not s.has('palette-search'):
-                return True
-            s.driver('press', 'palette-accept')
-            return False
-        wait(settled, 'Settle did not close the palette')
-        wait(lambda: self.layout('bench-settle') == '_ b c',
-             'Settle did not leave an Open Place, or a Benched card moved up: %s' % self.layout('bench-settle'))
-
-        def page_shows(rs):
-            return (s.has('open-place-page', rs) and s.row('open-place-1', rs).get('accessibilityValue') == 'selected'
-                    and s.has('open-place-row-topic-bench-settle-c', rs))
-
-        open_place = self.card_key('hint-open-place-1')
-        s.act('action', 'quick-switch-input', open_place)
-        rs = s.wait_rows(page_shows, lambda: 'the Open Place key did not show its page as the Location: %s' % s.ids())
-        self.assertFalse(s.has('palette-search', rs), 'the Open Place opened a palette')
-        self.assertIn('Open Place 1', self.describe('open-place-title', rs))
-        self.assertEqual([k for k in s.ids(rs) if k.startswith('open-place-row-')], ['open-place-row-topic-bench-settle-c'],
-                         'the page does not list the hidden Bench alone, without the In Play card')
-
-        s.act('action', 'quick-switch-input', self.card_key('hint-topic-bench-settle-b'))
-        s.wait_shown(windows['topic-bench-settle-b'])
-        s.wait_rows(lambda rs: not s.has('open-place-page', rs), 'Select Card did not leave the Open Place page')
-        self.assertEqual(self.layout('bench-settle'), '_ b c', 'leaving the page filled the Open Place')
-
-        s.act('action', 'quick-switch-input', open_place)
-        s.wait_rows(page_shows, 'the Open Place key did not come back to its page')
-        s.act('set', 'open-place-search', 'settle-c')
-        s.wait_rows(lambda rs: s.row('open-place-row-topic-bench-settle-c', rs).get('accessibilityValue') == 'selected',
-                    'the search did not keep and select the Bench row')
-
-        def filled():
-            if self.layout('bench-settle') == 'c b':
-                return True
-            # ↩ goes to the page while its field has Focus, which the app gives it a turn after the page shows.
-            s.act('action', 'quick-switch-input', 'Send Return')
-            return False
-        wait(filled, lambda: 'Return did not fill the Open Place: %s' % self.layout('bench-settle'))
-        s.wait_shown(windows['topic-bench-settle-c'])
-        s.wait_rows(lambda rs: not s.has('open-place-1', rs) and not s.has('open-place-page', rs),
-                    'the filled Open Place or its page still shows')
-
-    def test_the_open_place_page_takes_focus_and_keeps_its_location_through_hints_and_escape_until_its_place_closes(self):
+    def test_a_new_topic_goes_directly_above_the_line(self):
         s = self.s
-        self.open_place_page('open-page-keys')
-        wait(self.search_field_has_focus,
-             lambda: 'the search field did not take Focus on arrival: %s' % s.driver('responder')['responders'])
+        self.bench_topics('bench-new')
+        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
+        self.show_bench()
+        key = 'topic-' + self.create_topic('Bench new')['id']
+        expected = ['topic-bench-new-a', key, LINE, 'topic-bench-new-b', 'topic-bench-new-c']
+        shown = lambda rs: [k for k in s.ids(rs) if k in expected]
+        s.wait_rows(lambda rs: shown(rs) == expected, lambda: 'the new Topic is not directly above the line: %s' % shown(s.rows()))
 
-        def on_page(rs):
-            return s.has('open-place-page', rs) and s.row('open-place-2', rs).get('accessibilityValue') == 'selected'
+    def test_dragging_the_bench_line_between_two_cards_moves_only_the_line(self):
+        s = self.s
+        self.bench_topics('bench-line-move')
+        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
+        self.show_bench()
+        p = 'topic-bench-line-move-'
+        s.wait_rows(lambda rs: self.cards('bench-line-move', rs) == [p + 'a', LINE, p + 'b', p + 'c'],
+                    lambda: 'the Bench did not show: %s' % self.cards('bench-line-move', s.rows()))
+        sequence, line = self.card_sequence('bench-line-move'), self.store.bench_line()
+        s.act('drag', LINE, p + 'b', edge='bottom')
+        wait(lambda: self.store.bench_line() != line, 'the drag did not move the line', seconds=5)
+        self.assertEqual(self.layout('bench-line-move'), 'a b | c')
+        self.assertEqual(self.card_sequence('bench-line-move'), sequence, 'the drag of the line changed the order of the cards')
+        s.wait_rows(lambda rs: self.cards('bench-line-move', rs) == [p + 'a', p + 'b', LINE, p + 'c'],
+                    lambda: 'the Sidebar does not split after b: %s' % self.cards('bench-line-move', s.rows()))
 
-        # `Send Return` and `Send Escape` deliver a key down with no key up, and a key still down keeps the Hints hidden.
-        s.act('action', 'quick-switch-input', 'Reset Hints')
-        s.act('action', 'quick-switch-input', 'Hold Control')
-        try:
-            rs = s.wait_rows(lambda rs: s.row('hint-topic-open-page-keys-a', rs).get('accessibilityValue', '').startswith('⌃'),
-                             lambda: 'holding ⌃ on the page did not show the Hints: %s' % self.describe('hint-topic-open-page-keys-a', s.rows()))
-            self.assertTrue(on_page(rs), 'holding ⌃ left the Open Place page')
-        finally:
-            s.act('action', 'quick-switch-input', 'Release modifiers')
-
-        s.act('action', 'quick-switch-input', 'Send Escape')
+    def test_raise_and_lower_the_bench_line_move_it_past_one_card_and_no_card_changes_order(self):
+        s = self.s
+        self.bench_topics('bench-raise', in_play=2)
+        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
+        self.show_bench()
+        p = 'topic-bench-raise-'
+        sequence = self.card_sequence('bench-raise')
+        def act_until_layout(action, expected):
+            def done():
+                if self.layout('bench-raise') == expected:
+                    return True
+                s.driver('action', LINE, action)
+                return False
+            wait(done, lambda: '%s did not give %s: %s' % (action, expected, self.layout('bench-raise')), seconds=15, step=1)
+        act_until_layout('Raise the Bench line', 'a | b c')
+        s.wait_rows(lambda rs: self.cards('bench-raise', rs) == [p + 'a', LINE, p + 'b', p + 'c'],
+                    lambda: 'Raise did not show one card fewer: %s' % self.cards('bench-raise', s.rows()))
+        act_until_layout('Lower the Bench line', 'a b | c')
+        act_until_layout('Lower the Bench line', 'a b c |')
+        line = self.store.bench_line()
+        s.driver('action', LINE, 'Lower the Bench line')
         time.sleep(2)
-        self.assertTrue(on_page(s.rows()), '⎋ with no query left the Open Place page or its Location')
+        self.assertEqual(self.store.bench_line(), line, 'Lower moved the line at the end of the list')
+        self.assertEqual(self.card_sequence('bench-raise'), sequence, 'Raise or Lower changed the order of the cards')
 
-        s.act('set', 'open-place-search', 'zzqq')
-        rs = s.wait_rows(lambda rs: s.has('open-place-no-match', rs),
-                         lambda: 'a query with no match shows no No Topic matches text: %s' % s.ids())
-        texts = [r.get('accessibilityLabel', '') + r.get('accessibilityValue', '') for r in rs]
-        self.assertTrue(any('No Topic matches ‘zzqq’' in text for text in texts),
-                        'the page does not name the query that matches no Topic: %s' % self.describe('open-place-no-match', rs))
-        s.act('action', 'quick-switch-input', 'Send Escape')
-        rs = s.wait_rows(lambda rs: not s.has('open-place-no-match', rs) and not s.row('open-place-search', rs).get('accessibilityValue'),
-                         lambda: '⎋ did not clear the query: %s' % self.describe('open-place-search', s.rows()))
-        self.assertTrue(on_page(rs), '⎋ with a query left the Open Place page')
-
-        self.store.set_open_places([])
-        s.wait_rows(lambda rs: not s.has('open-place-page', rs),
-                    lambda: 'the page still shows after its place closed elsewhere: %s' % s.ids())
-
-    def test_the_open_place_page_lists_guests_then_the_bench_and_a_click_on_a_guest_fills_the_place(self):
+    def test_the_card_keys_number_only_cards_and_skip_the_bench_line(self):
         s = self.s
-        prefix = 'open-page-list'
-        self.open_place_page(prefix, guests=['g1', 'g2'])
-        expected = ['open-place-section-guests', 'open-place-row-topic-%s-g1' % prefix, 'open-place-row-topic-%s-g2' % prefix,
-                    'open-place-section-bench', 'open-place-row-topic-%s-b' % prefix, 'open-place-row-topic-%s-c' % prefix]
-        listed = lambda rs: [k for k in s.ids(rs) if k.startswith(('open-place-section-', 'open-place-row-'))]
-        s.wait_rows(lambda rs: listed(rs) == expected,
-                    lambda: 'the page does not list the Guests, then the Bench, in list order: %s' % listed(s.rows()))
-
-        s.act('click', 'open-place-row-topic-%s-g2' % prefix)
-        wait(lambda: not self.records()[prefix + '-g2'].get('guest') and not self.store.open_places(),
-             lambda: 'a click on the Guest did not fill the place or left its Guest mark: %s' % self.layout(prefix))
-
-    def test_the_open_place_page_with_no_guest_or_benched_topic_shows_its_empty_state_and_the_new_topic_key(self):
-        s = self.s
-        windows = self.bench_topics('open-page-empty', in_play=3)
-        s.show(windows['topic-open-page-empty-a'])
-        self.config.write_text(self.config_text + 'topics:\n  in_play: 4\n')
-        self.store.set_open_places([{'id': 'open-page-empty-place', 'order': 0.5}])
-        s.act('action', 'quick-switch-input', self.card_key('hint-open-place-2'))
-        rs = s.wait_rows(lambda rs: s.has('open-place-empty', rs),
-                         lambda: 'the page shows no empty state: %s' % [k for k in s.ids() if k.startswith('open-place')])
-        texts = [r.get('accessibilityLabel', '') + r.get('accessibilityValue', '') for r in rs]
-        self.assertIn('No Guest Topics or Benched Topics', texts, 'the empty state does not say why the page is empty')
-        self.assertRegex(s.row('open-place-new-topic', rs).get('accessibilityLabel', ''), r'^New Topic \(.+\)$',
-                         'the empty state does not show the New Topic key')
+        windows = self.bench_topics('bench-keys')
+        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
+        p = 'topic-bench-keys-'
+        self.hide_bench()
+        self.assertEqual(self.card_key('hint-' + p + 'a'), 'Press ⌃1')
+        self.assertFalse(s.has('hint-bench-line'), 'the Bench line has a Hint')
+        self.show_bench()
+        s.wait_rows(lambda rs: s.has(p + 'c', rs), 'the Bench did not show')
+        keys = [self.card_key('hint-' + p + name) for name in 'abc']
+        self.assertEqual(keys, ['Press ⌃1', 'Press ⌃2', 'Press ⌃3'], 'the numbers skip or count the line')
+        s.act('action', 'quick-switch-input', keys[1])
+        s.wait_shown(windows[p + 'b'])
 
     def test_settle_of_the_last_card_in_play_opens_the_first_card_in_play_not_the_hidden_bench(self):
         s = self.s
@@ -397,20 +311,9 @@ class TopicsBenchSidebar(TopicsSidebar):
         s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
         self.hide_bench()
         s.show(windows['topic-bench-leave-b'])
-        self.act_until('topic-bench-leave-b', 'Bench', 'bench-leave', 'a _ b c',
-                       lambda: 'Bench did not put the card on top of the Bench and leave an Open Place: %s' % self.layout('bench-leave'))
+        self.act_until('topic-bench-leave-b', 'Bench', 'bench-leave', 'a | b c',
+                       lambda: 'Bench did not put the card on top of the Bench: %s' % self.layout('bench-leave'))
         s.wait_shown(windows['topic-bench-leave-a'])
-
-    def test_a_card_in_play_dropped_next_to_an_open_place_moves_past_it(self):
-        s = self.s
-        self.bench_topics('bench-open-drag', in_play=2)
-        self.store.set_open_places([dict(id='bench-open-drag-place', order=0.5)])
-        s.wait_rows(lambda rs: s.has('open-place-2', rs) and s.has('topic-bench-open-drag-a', rs),
-                    'the Sidebar shows no Open Place under a: %s' % s.ids())
-        self.assertEqual(self.layout('bench-open-drag'), 'a _ b c')
-        s.act('drag', 'topic-bench-open-drag-a', 'open-place-2', edge='bottom')
-        wait(lambda: self.layout('bench-open-drag') == '_ a b c',
-             'a card let go under the Open Place did not move past it: %s' % self.layout('bench-open-drag'))
 
     def test_a_card_in_play_follows_the_pointer_past_the_hidden_line_and_the_bench_opens_only_for_the_pointer(self):
         # The drag presses the card's centre and lets go 8 points under the top of the 20-point line, so the pointer
@@ -437,14 +340,13 @@ class TopicsBenchSidebar(TopicsSidebar):
         time.sleep(1)
         self.assertEqual(self.layout('bench-past-line'), saved, 'a card let go above the line changed the order')
 
-    def test_bench_puts_a_card_in_play_on_top_of_the_bench_and_leaves_an_open_place(self):
+    def test_bench_puts_a_card_above_the_line_on_top_of_the_bench(self):
         # The card's accessibility actions are its context menu (`listActions` in UI/SidebarView.swift).
         s = self.s
         self.bench_topics('bench-topic')
         s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.act_until('topic-bench-topic-a', 'Bench', 'bench-topic', '_ a b c',
-                       lambda: 'Bench did not leave an Open Place and put the card on top of the Bench: %s' % self.layout('bench-topic'))
-        s.wait_rows(lambda rs: s.has('open-place-1', rs), 'the Sidebar shows no Open Place')
+        self.act_until('topic-bench-topic-a', 'Bench', 'bench-topic', '| a b c',
+                       lambda: 'Bench did not put the card on top of the Bench: %s' % self.layout('bench-topic'))
 
     def test_the_bench_line_shows_the_bench_and_going_to_a_topic_leaves_it_shown(self):
         s = self.s
@@ -483,12 +385,11 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertEqual(self.line(s.rows()), 'Bench', 'going to a Benched Topic showed the whole Bench')
 
     def layout(self, prefix):
-        """The cards of the check's Topics and the Open Places in the order that the app wrote: `name(G)` is a Guest and
-        `_` an Open Place. The app writes the order that the Sidebar shows, so this is the Sidebar order after a restart
+        """The cards of the check's Topics in the order that the app wrote, with `|` for the Bench line. The app writes the order that the Sidebar shows, so this is the Sidebar order after a restart
         too. The dump of a shown Bench lists the block over the Bench in no fixed order, so a check reads this."""
-        cards = [(r.get('order', 0), r['id'][len(prefix) + 1:] + ('(G)' if r.get('guest') else ''))
+        cards = [(r.get('order', 0), r['id'][len(prefix) + 1:])
                  for r in self.records().values() if r['id'].startswith(prefix + '-') and not r.get('settled_at')]
-        cards += [(p['order'], '_') for p in self.store.open_places()]
+        cards.append((self.store.bench_line(), '|'))
         return ' '.join(name for _, name in sorted(cards))
 
     def act_until(self, key, action, prefix, expected, message):
@@ -504,6 +405,11 @@ class TopicsBenchSidebar(TopicsSidebar):
     def cards(self, prefix, rs):
         """The cards of the check's Topics and the Bench line, in Sidebar order."""
         return [key for key in self.s.ids(rs) if key.startswith('topic-' + prefix) and '-session-' not in key or key == LINE]
+
+    def card_sequence(self, prefix):
+        """The ids of the check's Topics by order. The app numbers the cards and the line 0, 1, 2… when it moves the line,
+        so a card's number can change, but the cards stay in their order."""
+        return [i for i, _ in sorted(self.orders(prefix).items(), key=lambda item: item[1])]
 
     def orders(self, prefix):
         return {i: r.get('order') for i, r in self.records().items() if i.startswith(prefix + '-')}
@@ -742,42 +648,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         expected = [other if name == a else a if name == other else name for name in before]
         s.act('drag', 'topic-%s-a' % prefix, target)
         wait(lambda: by_order() == expected, 'the card In Play did not trade with %s: %s' % (other, by_order()), seconds=5)
-
-    def test_make_a_guest_puts_a_benched_topic_under_the_guests_line_and_bench_puts_it_on_top_of_the_bench(self):
-        # The card's accessibility actions are its context menu (`listActions` in UI/SidebarView.swift).
-        s = self.s
-        self.bench_topics('bench-guest')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.show_bench()
-        guest = 'topic-bench-guest-c'
-        s.wait_rows(lambda rs: s.has(guest, rs), 'the Bench did not show')
-        self.act_until(guest, 'Make a Guest', 'bench-guest', 'a c(G) b',
-                       'the Guest is not at the end of the Guests, or a card went to the Bench')
-        s.wait_rows(lambda rs: s.has(GUESTS, rs) and 'Guest' in s.row(guest, rs).get('accessibilityValue', ''),
-                    'the Sidebar shows no Guests line, or the card shows no Guest mark: %s' % self.describe(guest, s.rows()))
-
-        self.act_until(guest, 'Bench', 'bench-guest', 'a c b',
-                       'Bench did not put the Guest at the top of the Bench, or it left an Open Place')
-        s.wait_rows(lambda rs: not s.has(GUESTS, rs), 'the Guests line shows with no Guest')
-
-    def test_a_guest_dragged_across_the_guests_line_trades_and_the_marks_change_sides(self):
-        s = self.s
-        self.bench_topics('guest-trade')
-        a, c = 'topic-guest-trade-a', 'topic-guest-trade-c'
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.show_bench()
-        s.wait_rows(lambda rs: s.has(c, rs), 'the Bench did not show')
-        self.act_until(c, 'Make a Guest', 'guest-trade', 'a c(G) b', 'Make a Guest did not make c a Guest')
-        s.wait_rows(lambda rs: s.has(GUESTS, rs), 'the Sidebar shows no Guests line')
-        s.act('drag', c, a)
-        wait(lambda: self.layout('guest-trade') == 'c a(G) b',
-             'the Guest did not trade with the card In Play, or the mark did not change sides: %s' % self.layout('guest-trade'))
-
-        self.act_until(c, 'Bench', 'guest-trade', '_ a(G) c b', 'Bench did not leave an Open Place')
-        s.wait_rows(lambda rs: s.has('open-place-1', rs), 'the Sidebar shows no Open Place')
-        s.act('drag', a, 'open-place-1')
-        wait(lambda: self.layout('guest-trade') == 'a c b',
-             'the Guest dropped on the Open Place did not fill it without its mark: %s' % self.layout('guest-trade'))
 
 
 if __name__ == '__main__':
