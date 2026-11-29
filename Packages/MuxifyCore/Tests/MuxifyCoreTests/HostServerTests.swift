@@ -26,6 +26,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
     private var socket: String { directory.appendingPathComponent("s").path }
     /// The Host's `TMPDIR`, where uploads go.
     private var uploads: URL { directory.appendingPathComponent("tmp", isDirectory: true) }
+    /// The folders of the Approval rendezvous, in place of the user's own.
+    private var runtime: URL { directory.appendingPathComponent("r", isDirectory: true) }
 
     override class func setUp() {
         super.setUp()
@@ -39,10 +41,12 @@ final class HostServerTests: DescriptorCheckedTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tmux = TmuxServer(socketPath: socket, configPath: "/dev/null")
         paths = MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path], home: "/nonexistent")
-        for name in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR"] { saved[name] = ProcessInfo.processInfo.environment[name] }
+        for name in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR", "MUXIFY_RUNTIME_DIR"] { saved[name] = ProcessInfo.processInfo.environment[name] }
         unsetenv("TMUX")
         unsetenv("TMUX_PANE")
         setenv("TMUX_TMPDIR", directory.path, 1)
+        // Each Host Server's context takes its Approval folders from here.
+        setenv("MUXIFY_RUNTIME_DIR", runtime.path, 1)
         try tmux.run(["new-session", "-d", "-s", "work", "-x", "120", "-y", "40", "-c", directory.path])
         try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true)
     }
@@ -1137,7 +1141,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let plainEvents = plain.subscribe(HostRequest.subscribe(.conversation(watched)), as: ConversationItem.self)
         consumers.append(Task { do { for try await item in events { received.add(item) } } catch {} })
         consumers.append(Task { do { for try await item in plainEvents { plainReceived.add(item) } } catch {} })
-        let folders = ApprovalFolders(state: paths.state)
+        let folders = ApprovalFolders(root: runtime)
         await eventually("the watcher holds the conversation") { folders.isWatched(conversation) }
 
         let payload = try JSONEncoder().encode(ClaudeApprovalsTests.payload())

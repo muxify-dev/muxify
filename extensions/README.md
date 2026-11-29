@@ -175,6 +175,13 @@ The script looks for `muxify` on `PATH`, then at `~/.local/bin/muxify`, then at
 `/Applications/Muxify.app/Contents/Resources/bin/muxify`. Claude Code does not
 always give hooks the PATH of your shell, so the two fixed places matter.
 
+The hook and Muxify meet in `/tmp/muxify-<uid>/`, as tmux does in
+`/tmp/tmux-<uid>/`. Muxify makes the folder with mode 0700. When another user
+owns it, or it is a link or open to other users, the Chat View gets no
+Approvals and the terminal keeps each one. The Mac app's Diagnostics log and
+the Host Server's log say "approvals off" with the reason.
+`MUXIFY_RUNTIME_DIR` names another folder, for tests.
+
 ## Codex
 
 Codex works in its default shared-daemon mode. Its Extension records Status by

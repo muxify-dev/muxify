@@ -8,10 +8,12 @@ struct ApprovalInvocation: Equatable {
     var agent: AgentKind
     var timeout: TimeInterval?
     var paths: MuxifyPaths
+    /// Names the folders of the rendezvous: `MUXIFY_RUNTIME_DIR` only.
+    var environment: [String: String]
 
     func run() {
         let payload = FileHandle.standardInput.readDataToEndOfFile()
-        guard let hook = ApprovalHook(agent: agent, payload: payload, timeout: timeout, folders: ApprovalFolders(state: paths.state),
+        guard let hook = ApprovalHook(agent: agent, payload: payload, timeout: timeout, folders: ApprovalFolders(environment: environment),
                                       ledger: paths),
               let decision = hook.run()
         else { return }

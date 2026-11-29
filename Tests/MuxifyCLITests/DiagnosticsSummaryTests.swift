@@ -134,7 +134,7 @@ final class DiagnosticsSummaryTests: XCTestCase {
     func testTheProblemThatTurnsApprovalsOffIsAnErrorKind() throws {
         let folder = try fixtureFolder()
         let long = URL(fileURLWithPath: "/Users/me/" + String(repeating: "l", count: 100))
-        let problem = try XCTUnwrap(ApprovalFolders(state: long).socketProblem)
+        let problem = try XCTUnwrap(ApprovalFolders(root: long).socketProblem)
         FileManager.default.createFile(atPath: folder.appendingPathComponent("muxify-2026-11-08.log").path,
                                        contents: Data("2026-11-08 09:00:00.000 \(problem)\n".utf8))
         let text = try DiagnosticsSummaryInvocation(date: "2026-11-08", folder: folder).text()

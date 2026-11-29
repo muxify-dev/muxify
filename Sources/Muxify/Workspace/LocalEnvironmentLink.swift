@@ -17,7 +17,7 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     /// It is this Mac's watcher of Approvals (ADR 0109).
     private let conversations = ConversationFeed(
         roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: FileManager.default.homeDirectoryForCurrentUser),
-        approvals: ApprovalFolders(state: MuxifyPaths().state), ledger: MuxifyPaths(), log: { Diagnostics.report($0) })
+        approvals: ApprovalFolders(), ledger: MuxifyPaths(), log: { Diagnostics.report($0) })
 
     /// The first read of the records is now, so a subscriber starts with them and not with an empty list.
     init(topics: TopicStore = TopicStore(paths: MuxifyPaths())) {

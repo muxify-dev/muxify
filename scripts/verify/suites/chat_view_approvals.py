@@ -104,7 +104,7 @@ class ChatViewApprovals(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
 
     def watched(self):
-        folder = self.s.root/'state/muxify/watching'
+        folder = self.s.root/'run/watching'
         return folder.exists() and any(name.startswith(CONVERSATION + '.') for name in os.listdir(folder))
 
     def hook(self, command=None):

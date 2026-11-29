@@ -12,14 +12,56 @@ import Foundation
 // presence file in `watching/` for each conversation that a Chat View shows, finds the socket through a folder event and
 // connects. The protocol is newline JSON, local to one machine.
 
-/// The two folders of the rendezvous, in Muxify's state folder.
+/// The two folders of the rendezvous, in a short folder of the user, as tmux keeps its sockets in `/tmp/tmux-<uid>`. A
+/// socket path under the home or the state folder can pass the 103 bytes that a Unix socket path holds. The folder
+/// depends on nothing but the user, so the hook and every watcher agree on it: a hook can run in the Codex daemon, whose
+/// `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` can differ from the watcher's.
 public struct ApprovalFolders: Sendable {
+    /// `MUXIFY_RUNTIME_DIR` when it is set and not empty, so a test or a sandbox keeps its own; else `/tmp/muxify-<uid>`.
+    public let root: URL
     public let approvals: URL
     public let watching: URL
+    /// The only user that may own `root`.
+    private let user: uid_t
 
-    public init(state: URL) {
-        approvals = state.appendingPathComponent("approvals", isDirectory: true)
-        watching = state.appendingPathComponent("watching", isDirectory: true)
+    public init(root: URL, user: uid_t = getuid()) {
+        self.root = root
+        self.user = user
+        approvals = root.appendingPathComponent("approvals", isDirectory: true)
+        watching = root.appendingPathComponent("watching", isDirectory: true)
+    }
+
+    public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
+        let named = environment["MUXIFY_RUNTIME_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        self.init(root: URL(fileURLWithPath: named ?? "/tmp/muxify-\(getuid())", isDirectory: true))
+    }
+
+    /// Makes the folders when they are missing, as after a restart or a `/tmp` cleaner, and gives why no Approval may
+    /// use them, nil when they are safe. In `/tmp`, another user can make `root` first or put a link in its place: then
+    /// a hook would offer an Approval to that user, and a watcher would answer theirs.
+    func prepare() -> String? {
+        if mkdir(root.path, 0o700) != 0, errno != EEXIST {
+            return "approvals off: cannot make \(root.path): \(String(cString: strerror(errno)))"
+        }
+        var info = stat()
+        guard lstat(root.path, &info) == 0 else { return "approvals off: cannot read \(root.path): \(String(cString: strerror(errno)))" }
+        let kind = info.st_mode & S_IFMT
+        let problem: String? = if kind == S_IFLNK {
+            "is a symbolic link"
+        } else if kind != S_IFDIR {
+            "is not a folder"
+        } else if info.st_uid != user {
+            "belongs to another user (uid \(info.st_uid))"
+        } else if info.st_mode & 0o077 != 0 {
+            "is open to other users (mode \(String(info.st_mode & 0o777, radix: 8)))"
+        } else {
+            nil
+        }
+        if let problem { return "approvals off: \(root.path) \(problem), so the terminal keeps every Approval" }
+        for folder in [approvals, watching] where mkdir(folder.path, 0o700) != 0 && errno != EEXIST {
+            return "approvals off: cannot make \(folder.path): \(String(cString: strerror(errno)))"
+        }
+        return nil
     }
 
     /// The first 8 hex digits of the SHA-256 of the conversation id: a socket name stays short, because macOS refuses a
@@ -44,10 +86,7 @@ public struct ApprovalFolders: Sendable {
             guard descriptor >= 0 else { continue }
             if flock(descriptor, LOCK_SH | LOCK_NB) == 0 {
                 // Only the file that was checked goes, not one that took its name since.
-                var checked = stat(), named = stat()
-                if fstat(descriptor, &checked) == 0, stat(path, &named) == 0, checked.st_dev == named.st_dev, checked.st_ino == named.st_ino {
-                    unlink(path)
-                }
+                if file(at: path, is: descriptor) { unlink(path) }
             } else {
                 watched = true
             }
@@ -64,6 +103,12 @@ public struct ApprovalFolders: Sendable {
         return "approvals off: a hook's socket path in \(approvals.path) has \(path.utf8.count) bytes, but a Unix socket path holds at most "
             + "\(most), so the terminal keeps every Approval"
     }
+}
+
+/// Whether the file at `path` is the open file `descriptor`: a file can take the name of another between two system calls.
+private func file(at path: String, is descriptor: Int32) -> Bool {
+    var held = stat(), named = stat()
+    return fstat(descriptor, &held) == 0 && stat(path, &named) == 0 && held.st_dev == named.st_dev && held.st_ino == named.st_ino
 }
 
 /// What the hook sends a watcher first: the Approval as the Agent sent it.
@@ -270,11 +315,9 @@ public final class ApprovalHook: @unchecked Sendable {
 
     /// Waits for the decision, or returns nil at once when nobody watches. Blocks the calling thread.
     public func run() -> String? {
-        guard folders.isWatched(offer.conversation) else { return nil }
+        guard folders.prepare() == nil, folders.isWatched(offer.conversation) else { return nil }
         let path = folders.socket(conversation: offer.conversation, id: offer.id)
-        guard (try? FileManager.default.createDirectory(at: folders.approvals, withIntermediateDirectories: true,
-                                                        attributes: [.posixPermissions: 0o700])) != nil,
-              let listener = Self.listen(at: path) else { return nil }
+        guard let listener = Self.listen(at: path) else { return nil }
         defer {
             unlink(path)
             close(listener)
@@ -494,6 +537,9 @@ public final class ApprovalWatcher: @unchecked Sendable {
 
     /// How many ended Approvals a watcher remembers. An answer that comes later than this many ends gets `unknown`.
     static let endedLimit = 256
+    /// How often a watcher looks that its folders and presence files are still in place. A `/tmp` cleaner takes a file
+    /// that nobody used for 3 days (macOS) or 10 days (systemd).
+    public static let refreshInterval: TimeInterval = 3600
 
     private let folders: ApprovalFolders
     /// The watcher's own part of its presence file names. Each App Window has a watcher in the one app process, so the
@@ -510,6 +556,9 @@ public final class ApprovalWatcher: @unchecked Sendable {
     /// The Approvals that ended, oldest first, at most `endedLimit`.
     private var ended: [(id: String, end: End)] = []
     private var folderWatcher: FolderWatcher?
+    /// The `approvals` folder that `folderWatcher` hears. A folder made again is another one, which inotify does not hear.
+    private var watchedFolder: String?
+    private var refresher: DispatchSourceTimer?
     private var stopped = false
 
     private final class Connection {
@@ -533,12 +582,22 @@ public final class ApprovalWatcher: @unchecked Sendable {
         case foreign
     }
 
-    /// `log` gets each problem that turns Approvals off, once in the process.
-    public init(folders: ApprovalFolders, log: @escaping @Sendable (String) -> Void = { _ in }, event: @escaping @Sendable (Event) -> Void) {
+    /// `log` gets each problem that turns Approvals off, once in the process. Every `refresh` seconds the watcher makes
+    /// again what a cleaner took.
+    public init(folders: ApprovalFolders, refresh: TimeInterval = ApprovalWatcher.refreshInterval,
+                log: @escaping @Sendable (String) -> Void = { _ in }, event: @escaping @Sendable (Event) -> Void) {
         self.folders = folders
         self.log = log
         self.event = event
         if let problem = folders.socketProblem { report(problem) }
+        let refresher = DispatchSource.makeTimerSource(queue: queue)
+        refresher.schedule(deadline: .now() + refresh, repeating: refresh)
+        refresher.setEventHandler { [weak self] in
+            guard let self, !stopped, !modes.isEmpty, keepInPlace() else { return }
+            scan()
+        }
+        refresher.resume()
+        self.refresher = refresher
     }
 
     /// Shows `conversation` with `mode`, or no longer shows it with nil.
@@ -546,7 +605,7 @@ public final class ApprovalWatcher: @unchecked Sendable {
         queue.async { [self] in
             guard !stopped, modes[conversation] != mode else { return }
             modes[conversation] = mode
-            if mode == .watch { holdPresence(conversation) } else { releasePresence(conversation) }
+            if mode != .watch { releasePresence(conversation) }
             for (id, connection) in connections where connection.conversation == conversation {
                 if let mode {
                     connection.mode = mode
@@ -555,8 +614,7 @@ public final class ApprovalWatcher: @unchecked Sendable {
                     drop(id)
                 }
             }
-            if mode != nil { startWatchingFolder() }
-            scan()
+            if mode != nil, keepInPlace() { scan() }
         }
     }
 
@@ -597,6 +655,7 @@ public final class ApprovalWatcher: @unchecked Sendable {
     public func stop() {
         queue.sync {
             stopped = true
+            refresher?.cancel()
             folderWatcher?.stop()
             folderWatcher = nil
             for conversation in Array(presence.keys) { releasePresence(conversation) }
@@ -606,9 +665,38 @@ public final class ApprovalWatcher: @unchecked Sendable {
 
     // MARK: Presence
 
+    /// Puts back what this watcher needs in the folders: the folders, a presence file for each watched conversation, and
+    /// the folder event. It touches each file that it holds, so a cleaner never finds it old. False when the folders
+    /// are not safe: then the watcher holds no presence and joins no hook.
+    private func keepInPlace() -> Bool {
+        if let problem = folders.prepare() {
+            report(problem)
+            for conversation in Array(presence.keys) { releasePresence(conversation) }
+            return false
+        }
+        for path in [folders.root, folders.approvals, folders.watching].map(\.path) { utimes(path, nil) }
+        for (conversation, descriptor) in presence {
+            if file(at: presencePath(conversation), is: descriptor) {
+                futimes(descriptor, nil)
+            } else {
+                releasePresence(conversation)
+            }
+        }
+        for (conversation, mode) in modes where mode == .watch { holdPresence(conversation) }
+        var folder = stat()
+        let identity = stat(folders.approvals.path, &folder) == 0 ? "\(folder.st_dev).\(folder.st_ino)" : nil
+        if folderWatcher == nil || identity != watchedFolder {
+            folderWatcher?.stop()
+            let watcher = FolderWatcher(queue: queue) { [weak self] in self?.scan() }
+            watcher.watch([folders.approvals.path])
+            folderWatcher = watcher
+            watchedFolder = identity
+        }
+        return true
+    }
+
     private func holdPresence(_ conversation: String) {
         guard presence[conversation] == nil else { return }
-        try? FileManager.default.createDirectory(at: folders.watching, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The file takes its name only once it is locked. A hook's check never finds it unlocked, so it never takes it
         // for a dead watcher's file and removes it, and its shared lock never meets this exclusive one.
         let path = presencePath(conversation)
@@ -626,7 +714,7 @@ public final class ApprovalWatcher: @unchecked Sendable {
 
     private func releasePresence(_ conversation: String) {
         guard let descriptor = presence.removeValue(forKey: conversation) else { return }
-        unlink(presencePath(conversation))
+        if file(at: presencePath(conversation), is: descriptor) { unlink(presencePath(conversation)) }
         close(descriptor)
     }
 
@@ -635,14 +723,6 @@ public final class ApprovalWatcher: @unchecked Sendable {
     }
 
     // MARK: Finding hooks
-
-    private func startWatchingFolder() {
-        guard folderWatcher == nil else { return }
-        try? FileManager.default.createDirectory(at: folders.approvals, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let watcher = FolderWatcher(queue: queue) { [weak self] in self?.scan() }
-        watcher.watch([folders.approvals.path])
-        folderWatcher = watcher
-    }
 
     /// Connects to each socket of a conversation that it shows and that it has not joined yet.
     private func scan() {

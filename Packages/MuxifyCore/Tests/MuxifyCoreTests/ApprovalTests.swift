@@ -91,7 +91,8 @@ final class ApprovalRendezvousTests: XCTestCase {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("mxa-" + UUID().uuidString.prefix(8), isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root!) }
-        folders = ApprovalFolders(state: root)
+        // The rendezvous makes its own folder, open only to its user.
+        folders = ApprovalFolders(root: root.appendingPathComponent("r", isDirectory: true))
     }
 
     func testTagIsTheStartOfTheSHA256() {
@@ -141,8 +142,79 @@ final class ApprovalRendezvousTests: XCTestCase {
         XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: folders.approvals.path)) ?? [], [])
     }
 
+    /// The folders follow neither the home nor the state folder, whose paths can be too long for a socket, nor
+    /// `XDG_RUNTIME_DIR`, which one process of the user can have and another not.
+    func testTheFoldersAreAShortFolderOfTheUserUnlessTheOverrideNamesOne() {
+        let long = "/home/" + String(repeating: "l", count: 100)
+        let user = ApprovalFolders(environment: ["HOME": long, "XDG_STATE_HOME": long + "/state", "XDG_RUNTIME_DIR": "/run/user/501"])
+        XCTAssertEqual(user.root.path, "/tmp/muxify-\(getuid())")
+        XCTAssertNil(user.socketProblem)
+        XCTAssertEqual(ApprovalFolders(environment: ["MUXIFY_RUNTIME_DIR": "/tmp/r"]).root.path, "/tmp/r")
+        XCTAssertEqual(ApprovalFolders(environment: ["MUXIFY_RUNTIME_DIR": ""]).root.path, "/tmp/muxify-\(getuid())", "an empty value is unset")
+    }
+
+    /// In `/tmp` another user can make the folder first, or put a link in its place. Then no watcher holds a presence
+    /// there, each says why, and nothing is written through the link.
+    func testAWatcherRefusesAFolderThatIsNotOnlyItsUsers() throws {
+        let elsewhere = root.appendingPathComponent("elsewhere", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let link = root.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: elsewhere)
+        let open = root.appendingPathComponent("open", isDirectory: true)
+        try FileManager.default.createDirectory(at: open, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let file = root.appendingPathComponent("file")
+        FileManager.default.createFile(atPath: file.path, contents: nil)
+        let cases: [(ApprovalFolders, String)] = [
+            (ApprovalFolders(root: link), "is a symbolic link"),
+            (ApprovalFolders(root: open), "is open to other users"),
+            (ApprovalFolders(root: file), "is not a folder"),
+            (ApprovalFolders(root: root.appendingPathComponent("theirs", isDirectory: true), user: getuid() + 1), "belongs to another user"),
+        ]
+        for (folders, why) in cases {
+            let messages = Messages()
+            let watcher = ApprovalWatcher(folders: folders, log: { messages.add($0) }) { _ in }
+            watcher.show(ClaudeApprovalsTests.conversation, .watch)
+            // The watcher has run the show once its queue answers.
+            _ = watcher.offers(of: ClaudeApprovalsTests.conversation)
+            watcher.stop()
+            XCTAssertFalse(folders.holdsPresence(ClaudeApprovalsTests.conversation), why)
+            XCTAssertTrue(messages.all.contains { $0.hasPrefix("approvals off: \(folders.root.path) ") && $0.contains(why) }, "\(why): \(messages.all)")
+        }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: elsewhere.path), [], "a watcher wrote through the link")
+    }
+
+    /// A hook offers nothing in a folder that others can write, even when a watcher's presence is there.
+    func testTheHookRefusesAFolderThatOthersCanWrite() throws {
+        let watcher = ApprovalWatcher(folders: folders) { _ in }
+        defer { watcher.stop() }
+        watcher.show(ClaudeApprovalsTests.conversation, .watch)
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
+        XCTAssertEqual(chmod(folders.root.path, 0o777), 0)
+        let result = start(hook())
+        wait(for: [result], timeout: 0.5)
+        XCTAssertNil(result.decision)
+        XCTAssertEqual((try? FileManager.default.contentsOfDirectory(atPath: folders.approvals.path)) ?? [], [])
+    }
+
+    /// A `/tmp` cleaner, or a hand, can take the folder while a watcher runs. The watcher makes it again and holds its
+    /// presence again, so the next hook still reaches it.
+    func testAWatcherMakesTheFolderAgainWhenItIsGone() throws {
+        let events = Events()
+        let watcher = ApprovalWatcher(folders: folders, refresh: 0.1) { events.add($0) }
+        defer { watcher.stop() }
+        watcher.show(ClaudeApprovalsTests.conversation, .watch)
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
+        try FileManager.default.removeItem(at: folders.root)
+        eventually("presence again") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
+        let result = start(hook())
+        eventually("offer") { events.opened.count == 1 }
+        watcher.answer(try XCTUnwrap(events.opened.first).id, request: nil, decision: "{}") { _ in }
+        wait(for: [result], timeout: 5)
+        XCTAssertEqual(result.decision, "{}")
+    }
+
     func testAPresenceFileWithNoLockIsRemovedAndDoesNotCount() throws {
-        try FileManager.default.createDirectory(at: folders.watching, withIntermediateDirectories: true)
+        XCTAssertNil(folders.prepare())
         let stale = folders.watching.appendingPathComponent("\(ClaudeApprovalsTests.conversation).99999")
         FileManager.default.createFile(atPath: stale.path, contents: nil)
         XCTAssertFalse(folders.isWatched(ClaudeApprovalsTests.conversation))
@@ -237,7 +309,7 @@ final class ApprovalRendezvousTests: XCTestCase {
 
     func testNoWatcherJoinsWithinTheLimitSoTheHookReturns() throws {
         // A presence that nobody serves: a lock held by this test, with no watcher behind it.
-        try FileManager.default.createDirectory(at: folders.watching, withIntermediateDirectories: true)
+        XCTAssertNil(folders.prepare())
         let path = folders.watching.appendingPathComponent("\(ClaudeApprovalsTests.conversation).1").path
         let descriptor = open(path, O_RDWR | O_CREAT, 0o600)
         XCTAssertEqual(flock(descriptor, LOCK_EX), 0)
@@ -380,7 +452,7 @@ final class ApprovalRendezvousTests: XCTestCase {
         let watcher = ApprovalWatcher(folders: folders) { events.add($0) }
         defer { watcher.stop() }
         let id = "0badf00d"
-        try FileManager.default.createDirectory(at: folders.approvals, withIntermediateDirectories: true)
+        XCTAssertNil(folders.prepare())
         let listener = try XCTUnwrap(listeningSocket(at: folders.socket(conversation: ClaudeApprovalsTests.conversation, id: id)))
         defer { close(listener) }
         watcher.show(ClaudeApprovalsTests.conversation, .watch)
@@ -409,6 +481,13 @@ private func listeningSocket(at path: String) -> Int32? {
     }
     guard descriptor >= 0, bound == 0, listen(descriptor, 4) == 0 else { return nil }
     return descriptor
+}
+
+final class Messages: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [String] = []
+    func add(_ message: String) { lock.lock(); stored.append(message); lock.unlock() }
+    var all: [String] { lock.lock(); defer { lock.unlock() }; return stored }
 }
 
 extension ApprovalFolders {
@@ -441,7 +520,7 @@ final class ConversationFeedApprovalTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         roots = TranscriptRoots(environment: [:], home: root)
         paths = MuxifyPaths(environment: ["XDG_STATE_HOME": root.appendingPathComponent("s").path], home: root.path)
-        folders = ApprovalFolders(state: paths.state)
+        folders = ApprovalFolders(root: root.appendingPathComponent("r"))
         transcript = roots.claude.appendingPathComponent("-work/\(Self.conversation).jsonl")
         try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
         try append(#"{"type":"user","message":{"role":"user","content":"Make the file x"}}"#,
@@ -587,18 +666,11 @@ final class ConversationFeedApprovalTests: XCTestCase {
     /// makes a feed, so the message comes once in the process.
     func testAStateFolderTooLongForTheSocketIsReportedOnceInTheProcess() {
         let messages = Messages()
-        let long = ApprovalFolders(state: paths.state.appendingPathComponent(String(repeating: "l", count: 100)))
+        let long = ApprovalFolders(root: folders.root.appendingPathComponent(String(repeating: "l", count: 100)))
         for approvals in [folders!, long, long] {
             ConversationFeed(roots: roots, approvals: approvals, ledger: paths, log: { messages.add($0) }).stop()
         }
         XCTAssertEqual(messages.all.count, 1, "\(messages.all)")
         XCTAssertTrue(messages.all.first?.hasPrefix("approvals off: a hook's socket path in \(long.approvals.path) has ") == true, "\(messages.all)")
-    }
-
-    private final class Messages: @unchecked Sendable {
-        private let lock = NSLock()
-        private var stored: [String] = []
-        func add(_ message: String) { lock.lock(); stored.append(message); lock.unlock() }
-        var all: [String] { lock.lock(); defer { lock.unlock() }; return stored }
     }
 }

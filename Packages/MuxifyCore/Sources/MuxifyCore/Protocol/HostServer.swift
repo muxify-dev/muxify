@@ -22,6 +22,8 @@ public struct HostServerContext: @unchecked Sendable {
     public var gitNetwork: GitNetworkRunner
     /// Where uploads go: the Host's `TMPDIR`, else `/tmp`.
     public var temporaryDirectory: String
+    /// Where the Approval hooks of this machine listen and the watchers say what they show (ADR 0109).
+    public var approvals: ApprovalFolders
 
     public init(paths: MuxifyPaths = MuxifyPaths(), tmux: TmuxServer = .local,
                 config: (@Sendable () async throws -> Config)? = nil,
@@ -29,8 +31,9 @@ public struct HostServerContext: @unchecked Sendable {
                 home: String = NSHomeDirectory(),
                 socketID: String = String(getpid()),
                 git: GitReader = GitReader(), gitWriter: GitWriter = GitWriter(), gitNetwork: GitNetworkRunner? = nil,
-                temporaryDirectory: String? = nil) {
+                temporaryDirectory: String? = nil, approvals: ApprovalFolders = ApprovalFolders()) {
         self.paths = paths
+        self.approvals = approvals
         self.tmux = tmux
         self.home = home
         self.config = config ?? { [paths] in try Self.configFile(paths) }
@@ -364,7 +367,7 @@ final class HostEnvironment: @unchecked Sendable {
         uploads = HostUploads(directory: context.temporaryDirectory)
         details = HostTopicDetails { [context] topics in await Self.details(of: topics, context: context, log: log) }
         conversations = ConversationFeed(roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: URL(fileURLWithPath: context.home)),
-                                         approvals: ApprovalFolders(state: context.paths.state), ledger: context.paths,
+                                         approvals: context.approvals, ledger: context.paths,
                                          log: { log("muxify server: \($0)") })
     }
 

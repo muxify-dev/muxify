@@ -1195,7 +1195,7 @@ enum CLIVerbs {
                 guard let seconds = TimeInterval(value), seconds > 0 else { throw CLIError("--timeout takes a number of seconds above 0", exitCode: 2) }
                 return seconds
             }
-            return .agentApproval(ApprovalInvocation(agent: kind, timeout: timeout, paths: parsed.paths))
+            return .agentApproval(ApprovalInvocation(agent: kind, timeout: timeout, paths: parsed.paths, environment: parsed.environment))
         },
     ]
 }

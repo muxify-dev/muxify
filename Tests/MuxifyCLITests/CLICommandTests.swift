@@ -520,9 +520,9 @@ final class CLICommandTests: XCTestCase {
         let environment = ["HOME": "/home/me"]
         let paths = MuxifyPaths(environment: environment, home: "/home/me")
         XCTAssertEqual(try CLICommand(arguments: ["agent", "approval", "--agent", "claude", "--timeout", "600"], environment: environment),
-                       .agentApproval(ApprovalInvocation(agent: .claude, timeout: 600, paths: paths)))
+                       .agentApproval(ApprovalInvocation(agent: .claude, timeout: 600, paths: paths, environment: environment)))
         XCTAssertEqual(try CLICommand(arguments: ["agent", "approval", "--agent", "claude"], environment: environment),
-                       .agentApproval(ApprovalInvocation(agent: .claude, timeout: nil, paths: paths)))
+                       .agentApproval(ApprovalInvocation(agent: .claude, timeout: nil, paths: paths, environment: environment)))
         let errors: [([String], String)] = [
             ([], "--agent takes claude"),
             (["--agent", "codex"], "--agent takes claude"),

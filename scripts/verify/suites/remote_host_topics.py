@@ -64,6 +64,8 @@ class RemoteHostTopics(unittest.TestCase):
         cls.home = home = s.root/'remote-home'
         (home/'.config/muxify').mkdir(parents=True)
         cls.remote_tmp = remote_tmp = s.root/'remote-tmp'
+        # The Host's own folder of the Approval rendezvous, as another machine has its own `/tmp/muxify-<uid>`.
+        cls.host_run = s.root/'host-run'
         remote_tmp.mkdir()
         cls.host_folder = home/HOST_FOLDERS/'host-folder-alpha'
         cls.host_folder.mkdir(parents=True)
@@ -91,14 +93,14 @@ class RemoteHostTopics(unittest.TestCase):
         fake = s.root/'ssh'
         fake.write_text('''#!/bin/bash
 unset TMUX TMUX_PANE XDG_CONFIG_HOME XDG_STATE_HOME
-export TMUX_TMPDIR=%s TMPDIR=%s HOME=%s PATH=%s:"$PATH"
+export TMUX_TMPDIR=%s TMPDIR=%s HOME=%s MUXIFY_RUNTIME_DIR=%s PATH=%s:"$PATH"
 for arg do
     if [ "$arg" = -O ]; then exit 0; fi
     if [ "$arg" = -tt ]; then exec 2>&1; fi
     command=$arg
 done
 exec /bin/sh -c "$command"
-''' % tuple(shlex.quote(str(p)) for p in [s.root/'tmux', remote_tmp, home, cls.host_bin]))
+''' % tuple(shlex.quote(str(p)) for p in [s.root/'tmux', remote_tmp, home, cls.host_run, cls.host_bin]))
         fake.chmod(0o755)
         s.app_env['MUXIFY_TEST_SSH'] = str(fake)
         # The install chain finds a CLI on the PATH; an old one would be updated from here, which serves nothing.
@@ -482,12 +484,8 @@ exec /bin/sh -c "$command"
     def test_a_tool_approval_on_the_host_shows_as_a_card_and_allow_once_answers_it(self):
         # The Extension's hook runs on the Host, with the Host's home and PATH: the Host Server is its watcher, and the
         # Remote App Window shows its card (ADR 0109).
-        # A Unix socket path holds at most 103 bytes on macOS. The hook's socket is `<state>/approvals/<tag>.<id>`, and this
-        # fixture's Host home under the Sandbox root is too long for it: the hook cannot listen, so the terminal keeps the
-        # Approval. A usual home, such as /Users/<name>, is far below the limit.
-        socket = self.home/'.local/state/muxify/approvals'/'00000000.00000000'
-        if len(str(socket).encode()) > 103:
-            self.skipTest('the Host\'s approval socket path is %d bytes, over the 103 of a Unix socket' % len(str(socket).encode()))
+        # The Host's home is too long for a Unix socket path. The hook and the Host Server still meet in the short folder.
+        self.assertGreater(len(str(self.home/'.local/state/muxify/approvals/00000000.00000000').encode()), 103)
         self.use('serving')
         self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
         pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', '=start:', '-n', 'approval', 'sleep 600')
@@ -501,12 +499,13 @@ exec /bin/sh -c "$command"
         self.s.tmux('switch-client', '-c', tty, '-t', pane)
         wait(lambda: self.s.tmux('display-message', '-p', '-c', tty, '#{pane_id}') == pane, 'the Client did not move to the Agent Pane')
         self.s.wait_rows(lambda rs: self.s.has('chat-status', rs), 'the Remote App Window shows no Chat View of the Host\'s Agent', seconds=30)
-        watching = self.home/'.local/state/muxify/watching'
+        watching = self.host_run/'watching'
         wait(lambda: watching.exists() and any(n.startswith(CLAUDE_CONVERSATION + '.') for n in os.listdir(watching)),
              'the Host Server holds no presence file for the Chat View', seconds=10)
 
         environment = {k: v for k, v in self.s.env.items() if k not in ('TMUX', 'TMUX_PANE', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME')}
-        environment.update(HOME=str(self.home), TMUX_TMPDIR=str(self.s.root/'tmux'), PATH=str(self.host_bin) + ':' + environment.get('PATH', ''))
+        environment.update(HOME=str(self.home), TMUX_TMPDIR=str(self.s.root/'tmux'), MUXIFY_RUNTIME_DIR=str(self.host_run),
+                           PATH=str(self.host_bin) + ':' + environment.get('PATH', ''))
         command = 'touch %s' % (self.s.root/'remote-x1')
         body = dict(session_id=CLAUDE_CONVERSATION, transcript_path=str(transcript), cwd=str(self.projects), permission_mode='default',
                     hook_event_name='PermissionRequest', tool_name='Bash', tool_input=dict(command=command, description='Make a file'),

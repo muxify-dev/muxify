@@ -103,7 +103,8 @@ class Sandbox:
         # tmux takes default-shell from SHELL when the server starts, and runs each Pane command through it.
         # The user's zsh startup files replace XDG_CONFIG_HOME, so a Pane with their shell reads their Config.
         self.app_env = dict(TMUX_TMPDIR=str(self.root/'tmux'), XDG_CONFIG_HOME=str(self.root/'config'),
-                            XDG_STATE_HOME=str(self.root/'state'), MUXIFY_TEST_DRIVER=str(self.driver_dir),
+                            XDG_STATE_HOME=str(self.root/'state'), MUXIFY_RUNTIME_DIR=str(self.root/'run'),
+                            MUXIFY_TEST_DRIVER=str(self.driver_dir),
                             PATH=os.environ.get('PATH', ''), SHELL='/bin/sh')
         self.env = dict(os.environ, **self.app_env)
         # tmux uses the socket in $TMUX before TMUX_TMPDIR.

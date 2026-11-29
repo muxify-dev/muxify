@@ -19,11 +19,12 @@ final class ApprovalHookProcessTests: XCTestCase {
         addTeardownBlock { [root] in try? FileManager.default.removeItem(at: root!) }
         try FileManager.default.createSymbolicLink(at: bin.appendingPathComponent("muxify"), withDestinationURL: Self.cli)
         let state = root.appendingPathComponent("s").path
-        folders = ApprovalFolders(state: MuxifyPaths(environment: ["XDG_STATE_HOME": state], home: root.path).state)
         var inherited = ProcessInfo.processInfo.environment
         inherited.removeValue(forKey: "TMUX")
         inherited.removeValue(forKey: "TMUX_PANE")
-        environment = inherited.merging(["PATH": "\(bin.path):/usr/bin:/bin", "HOME": root.path, "XDG_STATE_HOME": state]) { $1 }
+        environment = inherited.merging(["PATH": "\(bin.path):/usr/bin:/bin", "HOME": root.path, "XDG_STATE_HOME": state,
+                                         "MUXIFY_RUNTIME_DIR": root.appendingPathComponent("r").path]) { $1 }
+        folders = ApprovalFolders(environment: environment)
     }
 
     /// The CLI beside this test bundle: `muxify-app-cli` from the app's Xcode build, `muxify` from `swift test`.
@@ -73,6 +74,20 @@ final class ApprovalHookProcessTests: XCTestCase {
         try input.fileHandleForWriting.close()
         eventually("the offer") { events.opened == 1 }
         return process
+    }
+
+    /// A home or a state folder too long for a Unix socket path still gets its card: the hook and the watcher meet in
+    /// the short folder that only `MUXIFY_RUNTIME_DIR` changes.
+    func testAHomeTooLongForASocketStillReachesTheWatcher() throws {
+        let long = root.appendingPathComponent(String(repeating: "h", count: 110), isDirectory: true)
+        try FileManager.default.createDirectory(at: long, withIntermediateDirectories: true)
+        environment["HOME"] = long.path
+        environment["XDG_STATE_HOME"] = long.appendingPathComponent(".local/state").path
+        folders = ApprovalFolders(environment: environment)
+        let events = Events()
+        let hook = try offered([Self.script], events: events)
+        XCTAssertEqual(events.opened, 1)
+        hook.terminate()
     }
 
     /// Claude Code ends the hook at its timeout, or after Esc, with a signal to the shell that it started.
