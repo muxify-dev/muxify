@@ -75,6 +75,10 @@ public struct ApprovalFolders: Sendable {
         approvals.appendingPathComponent("\(Self.tag(of: conversation)).\(id)").path
     }
 
+    /// Where a hook's socket is bound before it listens. A watcher skips this name, so it never connects to a socket
+    /// that does not listen yet, gets refused, and removes it as a dead hook's socket.
+    static func unready(_ socket: String) -> String { socket + ".new" }
+
     /// Whether a watcher holds a presence file of the conversation now. Each file that no process locks is removed, as its
     /// watcher is gone.
     public func isWatched(_ conversation: String) -> Bool {
@@ -97,7 +101,7 @@ public struct ApprovalFolders: Sendable {
 
     /// Why no hook can listen in `approvals`, nil when one can. Then every hook gives its Approval to the terminal.
     public var socketProblem: String? {
-        let path = socket(conversation: "", id: "00000000")
+        let path = Self.unready(socket(conversation: "", id: "00000000"))
         guard BrowserAgentChannel.address(path) == nil else { return nil }
         let most = MemoryLayout.size(ofValue: sockaddr_un().sun_path) - 1
         return "approvals off: a hook's socket path in \(approvals.path) has \(path.utf8.count) bytes, but a Unix socket path holds at most "
@@ -378,15 +382,18 @@ public final class ApprovalHook: @unchecked Sendable {
         offer.deadline.map { $0 - Date().timeIntervalSince1970 < 3 } ?? false ? .timeout : .interrupt
     }
 
+    /// Listens at `path`. The socket takes that name only once it listens: a bound socket refuses a connection until then.
     private static func listen(at path: String) -> Int32? {
-        guard var address = BrowserAgentChannel.address(path) else { return nil }
-        unlink(path)
+        let unready = ApprovalFolders.unready(path)
+        guard var address = BrowserAgentChannel.address(unready) else { return nil }
+        unlink(unready)
         let descriptor = socket(AF_UNIX, rendezvousStream, 0)
         guard descriptor >= 0 else { return nil }
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Glue.bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
-        guard bound == 0, chmod(path, 0o600) == 0, Glue.listen(descriptor, 16) == 0 else {
+        guard bound == 0, chmod(unready, 0o600) == 0, Glue.listen(descriptor, 16) == 0, rename(unready, path) == 0 else {
+            if bound == 0 { unlink(unready) }
             close(descriptor)
             return nil
         }
@@ -556,8 +563,6 @@ public final class ApprovalWatcher: @unchecked Sendable {
     /// The Approvals that ended, oldest first, at most `endedLimit`.
     private var ended: [(id: String, end: End)] = []
     private var folderWatcher: FolderWatcher?
-    /// The `approvals` folder that `folderWatcher` hears. A folder made again is another one, which inotify does not hear.
-    private var watchedFolder: String?
     private var refresher: DispatchSourceTimer?
     private var stopped = false
 
@@ -683,15 +688,12 @@ public final class ApprovalWatcher: @unchecked Sendable {
             }
         }
         for (conversation, mode) in modes where mode == .watch { holdPresence(conversation) }
-        var folder = stat()
-        let identity = stat(folders.approvals.path, &folder) == 0 ? "\(folder.st_dev).\(folder.st_ino)" : nil
-        if folderWatcher == nil || identity != watchedFolder {
-            folderWatcher?.stop()
-            let watcher = FolderWatcher(queue: queue) { [weak self] in self?.scan() }
-            watcher.watch([folders.approvals.path])
-            folderWatcher = watcher
-            watchedFolder = identity
-        }
+        // inotify hears a folder, not a name, so a folder made again needs a new watch. Linux can give the new folder the
+        // number of the old one, so the watch starts again each time; the caller scans after it.
+        folderWatcher?.stop()
+        let watcher = FolderWatcher(queue: queue) { [weak self] in self?.scan() }
+        watcher.watch([folders.approvals.path])
+        folderWatcher = watcher
         return true
     }
 
