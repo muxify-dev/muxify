@@ -234,6 +234,8 @@ public enum BenchLineMove: Codable, Hashable, Sendable {
     case down
     /// Directly after the card, as a drag of the line drops it.
     case after(BoardCardRef)
+    /// Above the first card that is not Pinned, as a drag of the line to the top drops it.
+    case top
 
     private enum AfterCodingKeys: String, CodingKey { case _0 = "card" }
 }
@@ -387,8 +389,8 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// An older client's Choose In Play, which the Host runs as `chooseUnbenched` with the same cards, in list order
     /// (ADR 0106). Protocol 3 removes it.
     case chooseInPlay([BoardCardRef])
-    /// The Benched Topic `with` takes the position of the target's card, which must be In Play. The target's card goes
-    /// to the end of the Bench, and a Board Session leaves the Board.
+    /// The Benched Topic `with` takes the position of the target's card, which must be above the Bench line. The target's card goes
+    /// to the end of the list, and a Board Session leaves the Board.
     case replaceFromBench(with: BoardCardRef)
     /// Unbench (ADR 0106): the target's Topic or Board Session below the Bench line goes last above it. A target Session in
     /// no Topic gets a row in the state database, which makes it a Board Session directly above the line. A card above the
@@ -399,7 +401,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// Bench: the target's Topic above the Bench line goes first below it. A target Board Session, live or Dormant, leaves
     /// the Board, and the other cards keep their positions.
     case benchTopic
-    /// An older client's fill of an In Play place. The Board has no Open Place, so the Host refuses it with
+    /// An older client's fill of an In Play place (ADR 0106). The Board has no Open Place, so the Host refuses it with
     /// `place_not_open`. Protocol 3 removes it.
     case fillOpenPlace(place: Int)
     /// Marks the `scope` of the target Read or Unread: the Topic Unread of a Topic, and each Agent there that
@@ -633,7 +635,7 @@ public struct TopicFailure: Error, Codable, Hashable, Sendable, CustomStringConv
         /// The card is not below the Bench line.
         public static let cardNotBelowLine = Kind(rawValue: "card_not_below_line")
         public static let cardPinned = Kind(rawValue: "card_pinned")
-        /// An older Host refused to give a Board Session an In Play place. No Muxify sends it now; a reader still decodes it.
+        /// An older Host refused to give a Board Session an In Play place. No Muxify sends it now; a reader still decodes it, until protocol 3 (ADR 0106).
         public static let cardGuest = Kind(rawValue: "card_guest")
         public static let placeNotOpen = Kind(rawValue: "place_not_open")
         public static let cardCannotFill = Kind(rawValue: "card_cannot_fill")

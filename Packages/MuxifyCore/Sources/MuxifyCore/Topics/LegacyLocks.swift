@@ -2,7 +2,7 @@ import Foundation
 
 extension BoardSession {
     /// Moves each card that an older Muxify kept in the tmux option `legacyOption`, its Lock, into the `board_sessions`
-    /// table as a Board Session among the Guests, with the order that the option had, then removes the option. The new
+    /// table as a Board Session, with the order that the option had, then removes the option. The new
     /// row's id is the Session's `sessionRecordID`, so two Muxify processes that import one Session at the same time
     /// make one row. A Session in an open Topic had no card, so only its option goes. `run` runs one tmux command. Once
     /// every command ran, `snapshot` is as tmux has it now, so its reader needs no second read. True when there was

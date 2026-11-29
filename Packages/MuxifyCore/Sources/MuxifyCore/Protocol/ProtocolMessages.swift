@@ -47,12 +47,13 @@ public enum HostCapability: String, CaseIterable, Sendable {
     case browserTabs = "browser-tabs"
     /// `status_line`: the Host Server's Listener hides tmux's status line in the Terminal's Sessions (ADR 0099).
     case statusLine = "status-line"
-    /// The Board Sessions, which take an In Play place or are Guests, and which a tmux restart keeps: the
+    /// The Board Sessions, which a tmux restart keeps and which sit above the Bench line or are Pinned: the
     /// `board_sessions` event of the `environment` subscription, `dormant_session` cards in `snapshot` items and
     /// `environment_show` answers, and the `board_session` target and card of an `environment` request, which `reopen`,
-    /// `start_fresh`, `bench_topic`, `fill_open_place` and the card moves take. A client
+    /// `start_fresh`, `bench_topic` and the card moves take. A client
     /// that did not declare it gets no `board_sessions` event, and no card for a Dormant Board Session; it still gets a
-    /// live one as a `session` card, and an Open Place card for a Dormant one in an In Play place.
+    /// live one as a `session` card, and, by the old-client mapping that protocol 3 removes (ADR 0106), an Open Place
+    /// card for a Dormant one in an In Play place.
     case board
     /// `go_to`: the Mac app's whole Go to… list, and `visit_session`: a visit to a Session (ADR 0105).
     case goTo = "go-to"

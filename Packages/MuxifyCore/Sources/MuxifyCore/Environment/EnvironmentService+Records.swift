@@ -108,6 +108,7 @@ extension EnvironmentService {
                 case .up: transaction.raiseBenchLine()
                 case .down: transaction.lowerBenchLine()
                 case .after: try transaction.moveBenchLine(after: anchor!)
+                case .top: try transaction.moveBenchLine(after: nil)
                 }
             }
             return .changed(TopicChange(topicID: nil))

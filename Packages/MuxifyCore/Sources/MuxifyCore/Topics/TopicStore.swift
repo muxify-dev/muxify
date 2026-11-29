@@ -245,8 +245,8 @@ public struct TopicTransaction {
         put(TopicOrder.loweringBenchLine(in: entries))
     }
 
-    /// Moves the Bench line to directly after the card `id`.
-    public mutating func moveBenchLine(after id: BoardCardID) throws {
+    /// Moves the Bench line to directly after the card `id`, or, with no `id`, above the first card that is not Pinned.
+    public mutating func moveBenchLine(after id: BoardCardID?) throws {
         put(try TopicOrder.movingBenchLine(after: id, in: entries))
     }
 

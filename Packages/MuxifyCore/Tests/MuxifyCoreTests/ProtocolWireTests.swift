@@ -622,6 +622,7 @@ final class ProtocolWireTests: XCTestCase {
         for (command, pinned) in [(EnvironmentCommand.unbenchTopic, #"{"unbench_topic":{}}"#),
                                   (.moveBenchLine(.up), #"{"move_bench_line":{"move":{"up":{}}}}"#),
                                   (.moveBenchLine(.down), #"{"move_bench_line":{"move":{"down":{}}}}"#),
+                                  (.moveBenchLine(.top), #"{"move_bench_line":{"move":{"top":{}}}}"#),
                                   (.moveBenchLine(.after(.topic(.id("t1")))),
                                    #"{"move_bench_line":{"move":{"after":{"card":{"topic":{"ref":{"id":"t1"}}}}}}}"#),
                                   (.chooseUnbenched([.topic(.id("t1")), .boardSession("s1")]),

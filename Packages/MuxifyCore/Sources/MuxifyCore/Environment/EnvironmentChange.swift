@@ -8,7 +8,7 @@ public enum EnvironmentChange: Equatable {
     /// One Topic record, or nil when it is gone.
     case topic(String, TopicRecord?)
     /// The Open Places that an older Host sent. This Host sends none, and a state ignores them (ADR 0086: no key leaves a
-    /// protocol).
+    /// protocol; ADR 0106 removes it in protocol 3).
     case openPlaces
     /// The stored order of the Bench line (ADR 0106), or nil while none is stored. Only to a client that declared
     /// `bench-line`: an older one does not know the key (`EnvironmentState.boardClientChanges`).

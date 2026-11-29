@@ -207,7 +207,7 @@ final class TopicOrderTests: XCTestCase {
                        "a place reorders among the places")
     }
 
-    func testTheBenchLineItemLandsBetweenCardsNeverAboveTheFirstAndACardTradesAcrossIt() {
+    func testTheBenchLineItemLandsBetweenCardsAlsoAboveTheFirstAndACardTradesAcrossIt() {
         // a at 0–40, b at 46–86, the line at 92–112, c at 118–158, d at 164–204.
         var layout = StackLayout(heights: [.item("a"): 40, .item("b"): 40, .item("line"): 20, .item("c"): 40, .item("d"): 40], spacing: 6)
         layout.dividerItems = ["line"]
@@ -216,8 +216,8 @@ final class TopicOrderTests: XCTestCase {
         XCTAssertEqual(layout.landing(of: "line", at: 150, in: order, dividers: []), .place(.after("c")), "past c's middle at 138")
         XCTAssertNil(layout.landing(of: "line", at: 130, in: order, dividers: []), "not yet past c's middle: the line stays")
         XCTAssertEqual(layout.landing(of: "line", at: 60, in: order, dividers: []), .place(.before("b")), "up past b's middle at 66")
-        XCTAssertEqual(layout.landing(of: "line", at: -50, in: order, dividers: []), .place(.before("b")),
-                       "it never lands above the first card: Raise does that")
+        XCTAssertEqual(layout.landing(of: "line", at: -50, in: order, dividers: []), .place(.before("a")),
+                       "it lands above the first card, so no card shows under the Pinned cards")
         XCTAssertEqual(layout.landing(of: "b", at: 150, in: order, dividers: []), .across(trade: "c"), "a card crosses the line item and trades")
         XCTAssertNil(layout.landing(of: "b", at: 80, in: order, dividers: []), "above the line a card has no landing yet")
     }

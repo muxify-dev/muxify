@@ -73,7 +73,7 @@ struct RequestInvocation: Equatable {
         case chooseUnbenched([CardName])
         /// The Bench line one card up or down, or directly after a card (ADR 0106).
         case moveBenchLine(BenchLineStep)
-        /// The Benched card that takes the place of the target's card In Play.
+        /// The Benched card that takes the position of the target's card above the Bench line.
         case replaceFromBench(with: CardName)
         /// The Session one place up or down among its Topic's Sessions, or a Board Session's card.
         case moveSession(TopicSessionPlacement)

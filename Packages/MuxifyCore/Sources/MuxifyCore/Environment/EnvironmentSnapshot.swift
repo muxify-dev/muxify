@@ -62,7 +62,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
     }
 
     /// One card of the Board. Each card has `sessions`: the Topic's own Session order, the one live Board Session, or
-    /// none for a Dormant Board Session and an Open Place.
+    /// none for a Dormant Board Session, and for an Open Place of the old-client mapping.
     public enum Card: Codable, Hashable, Sendable {
         case topic(Topic, mark: CardMark?, sessions: [String])
         /// A live Board Session.
@@ -71,7 +71,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         /// kind of its own, not a `session` with no Session, so a reader that knows only the other kinds can draw it
         /// as a card it does not know.
         case dormantSession(id: String, name: String)
-        /// Only in the `in_play` places of a reader that did not declare `board`. No other reader gets one.
+        /// Only in the `in_play` places of a reader that did not declare `board`: the old-client mapping, which protocol 3 removes (ADR 0106). No other reader gets one.
         case openPlace(id: String)
 
         private enum Kind: String, Codable { case topic, session, dormantSession = "dormant_session", openPlace = "open_place" }

@@ -103,12 +103,11 @@ struct StackLayout<ID: Hashable> {
     /// across, and there it trades with the item under the probe, in any section past that divider. In a gap, or past
     /// the last item, it trades with the nearest item the probe reached; before it reaches one, with none.
     /// Without dividers, as `placement`. A divider that is an item (`dividerItems`) lands among the others as `placement`
-    /// gives, but never above the first of them.
+    /// gives, also above the first of them.
     func landing(of id: ID, at probe: CGFloat, in order: [StackSlot<ID>], dividers: [String]) -> DropLanding<ID>? {
         guard let index = order.firstIndex(of: .item(id)) else { return nil }
         if dividerItems.contains(id) {
-            let afterFirst = order.firstIndex { $0.item != nil && $0.item != id }.map { $0 + 1 } ?? order.count
-            return placement(of: id, at: probe, in: order, side: min(afterFirst, index)..<order.count).map(DropLanding.place)
+            return placement(of: id, at: probe, in: order).map(DropLanding.place)
         }
         let lines = (dividers.compactMap { order.firstIndex(of: .fixed($0)) } + order.indices.filter { order[$0].item.map(dividerItems.contains) == true }).sorted()
         guard !lines.isEmpty else { return placement(of: id, at: probe, in: order).map(DropLanding.place) }

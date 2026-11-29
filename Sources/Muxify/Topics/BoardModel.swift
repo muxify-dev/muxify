@@ -652,13 +652,12 @@ struct BoardModel {
     /// The Pinned cards, then the cards above the Bench line, then the Bench line and the Benched cards (`BenchLineCut`). A
     /// shown Bench shows each Benched card at its place in the list. While the Bench is hidden, only the Location's card
     /// and the card that `peek` holds show from it. The opened No Topic Session shows right under the Bench line and
-    /// counts toward nothing. Without `cut`, every card is in list order.
+    /// counts toward nothing. The line shows also when no card is below it, so the user can drag it. Without `cut`, every card is in list order.
     private static func list(_ rows: [Row], cut: BenchLineCut<Row>?, benchShown: Bool, peek: BenchPeek?, location: TopicGroupID?,
                              noTopic: Session?) -> [ListItem] {
         let opened = noTopic.map { [ListItem.noTopicSession($0)] } ?? []
         guard let cut else { return rows.map(ListItem.card) + opened }
         let front = rows.filter(\.isPinned).map(ListItem.card) + cut.above.map(ListItem.card)
-        guard !cut.below.isEmpty else { return front + opened }
         let shown = benchShown || peek == .all
         let benchCards = shown ? cut.below : cut.below.filter { $0.id == location || peek == .card($0.id) }
         return front + [.benchLine(isBenchShown: shown)] + opened + benchCards.map(ListItem.card)

@@ -13,7 +13,7 @@ public struct ReopenAtLaunch: Sendable {
         return Self.dormant(contents: contents, windows: windows)
     }
 
-    /// Every Dormant open Topic, in record order, whether Pinned, In Play, a Guest or on the Bench: not Settled,
+    /// Every Dormant open Topic, in record order, whether Pinned, above the Bench line or on the Bench: not Settled,
     /// remembering a Session, and with no live Session. An Empty Topic remembers none, so Reopen would create nothing.
     /// Then every Dormant Board Session, in id order: a Board Session with no live Session.
     public static func dormant(contents: TopicContents, windows: [TmuxWindow]) -> [BoardCardID] {

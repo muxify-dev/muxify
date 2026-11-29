@@ -153,6 +153,42 @@ final class BenchLineTests: XCTestCase {
         XCTAssertEqual(sidebar(board), "a b c |", "with no card below it, Lower changes nothing")
     }
 
+    /// The order of each card, by name: what a move of the line must not change when space exists.
+    private func cardOrders(_ transaction: TopicTransaction) -> [String: Double] {
+        Dictionary(uniqueKeysWithValues: transaction.records.map { ($0.id, $0.order ?? .nan) })
+    }
+
+    func testRaiseAndLowerChangeOnlyTheLineWhenAnOrderFitsBetweenItsNeighbours() throws {
+        var board = transaction("a b c | d e")
+        let before = cardOrders(board)
+        board.raiseBenchLine()
+        XCTAssertEqual(sidebar(board), "a b | c d e")
+        XCTAssertEqual(cardOrders(board), before)
+        board.lowerBenchLine()
+        board.lowerBenchLine()
+        XCTAssertEqual(sidebar(board), "a b c d | e")
+        XCTAssertEqual(cardOrders(board), before)
+        try board.moveBenchLine(after: nil)
+        XCTAssertEqual(sidebar(board), "| a b c d e")
+        XCTAssertEqual(cardOrders(board), before)
+        try board.moveBenchLine(after: .topic("e"))
+        XCTAssertEqual(sidebar(board), "a b c d e |")
+        XCTAssertEqual(cardOrders(board), before)
+    }
+
+    func testTheLineRenumbersTheCardsOnlyWhenNoOrderFitsBetweenItsNeighbours() {
+        var a = TopicRecord(id: "a", title: "a"), b = TopicRecord(id: "b", title: "b"), c = TopicRecord(id: "c", title: "c")
+        a.order = 1
+        b.order = 1.nextUp
+        c.order = 6
+        var board = TopicTransaction(records: [a, b, c])
+        board.benchLine = 5
+        XCTAssertEqual(sidebar(board), "a b | c")
+        board.raiseBenchLine()
+        XCTAssertEqual(sidebar(board), "a | b c", "no order fits between two neighbouring orders, so the cards are renumbered")
+        XCTAssertEqual(Set(cardOrders(board).values).count, 3)
+    }
+
     func testMoveTheLineAfterACard() throws {
         var board = transaction("a b | c d e")
         try board.moveBenchLine(after: .topic("d"))

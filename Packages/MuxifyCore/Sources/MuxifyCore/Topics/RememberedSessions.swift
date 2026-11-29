@@ -91,7 +91,7 @@ extension TopicRecord {
 
 extension BoardSession {
     /// A new Board Session for the live No Topic Session of `window`, at `order`. Its id is the Session's
-    /// `sessionRecordID`, so two Make a Guest of one Session make one Board Session, and it remembers the Session as
+    /// `sessionRecordID`, so two Unbench of one Session make one Board Session, and it remembers the Session as
     /// `snapshot` shows it.
     public init(session window: TmuxWindow, order: Double, isGuest: Bool, snapshot: TmuxSnapshot) {
         let members = snapshot.windows.filter { $0.sessionID == window.sessionID }

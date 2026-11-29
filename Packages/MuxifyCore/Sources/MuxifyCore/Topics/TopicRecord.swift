@@ -60,7 +60,8 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
     public var hasManualSessionOrder = false
     /// The Topic stays above every Topic that is not Pinned (`pinned: true`).
     public var isPinned = false
-    /// The Topic is a Guest: In Play above `topics.in_play` (`guest: true`).
+    /// The Guest mark of an older Muxify (`guest: true`). The order ignores it (ADR 0106); the record still reads and writes it, for
+    /// the import of the Bench line and for an older build, until protocol 3.
     public var isGuest = false
     public var isUnread = false
     /// The record keeps them in `tags` as an array of names, A→Z.

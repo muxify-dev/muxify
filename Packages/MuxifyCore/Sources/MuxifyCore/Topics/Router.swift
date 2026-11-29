@@ -28,7 +28,7 @@ public struct Router: Equatable {
         case settled(next: TopicGroupID?)
         case commandFinished(IntentID, CommandResult, lastStartedRead: ReadNumber)
         case read(ReadNumber)
-        /// The Topic records or the Open Places changed, with no change in tmux and so no read.
+        /// The Topic records, the Board Sessions or the Bench line changed, with no change in tmux and so no read.
         case topicsChanged
         case serverChanged
     }

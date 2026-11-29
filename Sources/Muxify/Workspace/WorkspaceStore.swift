@@ -320,7 +320,7 @@ final class WorkspaceStore {
         switch direction {
         case .up: return !cut.above.isEmpty
         case .down: return !cut.below.isEmpty
-        case .after: return true
+        case .after, .top: return true
         }
     }
 
@@ -331,10 +331,16 @@ final class WorkspaceStore {
         perform(EnvironmentRequest(.moveBenchLine(direction)))
     }
 
-    /// The Sidebar drag of the Bench line: it goes between `card` and the card after it. No card changes its order.
+    /// The Sidebar drag of the Bench line: it goes between `card` and the card after it, or, with no `card`, above the
+    /// first card that is not Pinned. No card changes its order.
     func moveBenchLine(after card: BoardCardID?) {
-        guard let card, let ref = Self.ref(of: card), !changingTopic else { return }
-        perform(EnvironmentRequest(.moveBenchLine(.after(ref))))
+        guard !changingTopic else { return }
+        if let card {
+            guard let ref = Self.ref(of: card) else { return }
+            perform(EnvironmentRequest(.moveBenchLine(.after(ref))))
+        } else {
+            perform(EnvironmentRequest(.moveBenchLine(.top)))
+        }
     }
 
     /// The Sidebar drag across the Bench line: the two cards exchange their places. While the Bench is hidden, the card

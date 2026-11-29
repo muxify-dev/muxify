@@ -70,8 +70,8 @@ struct BenchLine: View {
             .disabled(!store.canMoveBenchLine(.down))
     }
 
-    /// The card that the line goes directly after when it lands at `placement`. The drag never lands the line above
-    /// the first card, so a `before` always has a card ahead of it.
+    /// The card that the line goes directly after when it lands at `placement`. Nil when the line lands above the first
+    /// card, which the line can do, up to the first card that is not Pinned.
     private func anchor(of placement: DropPlacement<BoardCardID>) -> BoardCardID? {
         switch placement {
         case .after(let card): return card

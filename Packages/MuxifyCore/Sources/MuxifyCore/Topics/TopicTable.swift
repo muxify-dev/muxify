@@ -34,7 +34,7 @@ enum TopicTable {
     )
 
     /// One row for each Board Session, keyed by its id, which the live Session has in `@muxify_session_id`. `guest`
-    /// is its Guest mark, as in `topics` (step 7 adds `pinned`), and `session` its Remembered Session as JSON text, written whole.
+    /// is the Guest mark of an older Muxify, kept for it (ADR 0106; step 7 adds `pinned`), and `session` its Remembered Session as JSON text, written whole.
     static let boardSessionsMigration = StateDatabase.Migration(
         """
         CREATE TABLE board_sessions (
@@ -54,7 +54,8 @@ enum TopicTable {
 
     /// Step 8: the Bench line of the Environment, one row with its place in the order of the cards (ADR 0106). The
     /// columns `topics.guest` and `board_sessions.guest` and the table `open_places` stay, since an older build reads
-    /// them; the new code reads and writes none of them, except `importBenchLine`.
+    /// them. The schema changes only by adding (ADR 0079), and the removal waits for protocol 3 (ADR 0106). The new code
+    /// reads and writes none of them, except `importBenchLine`.
     static let benchLineMigration = StateDatabase.Migration(
         #"CREATE TABLE bench_line ("order" REAL NOT NULL)"#
     )
@@ -115,8 +116,7 @@ enum TopicTable {
 
     // MARK: - Reads and writes
 
-    /// Every record in id order, by bytes, the Open Places in the order they were added, and the Board Sessions in id
-    /// order. A Board Session's `session` that is not JSON reads as an empty object.
+    /// Every record in id order, by bytes, and the Board Sessions in id order. A Board Session's `session` that is not JSON reads as an empty object.
     static func contents(_ connection: SQLiteConnection) throws -> TopicContents {
         let records = try connection.query("SELECT id, \(quoted.joined(separator: ", ")) FROM topics ORDER BY id") { row in
             record(id: row.text(0) ?? "", Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, row.value(Int32($0 + 1))) }))
@@ -191,8 +191,8 @@ enum TopicTable {
 
     /// The first Bench line of an Environment, from the three sections that ADR 0106 replaces. It runs on every open and
     /// does nothing once `bench_line` has its row, so a second run changes nothing. The cut is the old rule on the stored
-    /// order: a card that is not a Guest takes a place while `places` remain, an Open Place row takes one too, a Board
-    /// Session past the last place counts as a Guest, and a Guest is above the line. The line goes after the last card
+    /// order of the old Board: a card that is not a Guest takes an In Play place while `places` remain, an Open Place
+    /// row takes one too, a Board Session past the last place counts as a Guest, and a Guest is above the line. The line goes after the last card
     /// above; a Benched card that the stored order puts before it shows too, so no card is lost. The Open Places are
     /// dropped, and so is a `bench-line` row of `open_places` from an earlier step. A fresh database has no card, so its
     /// line is one row with the order -1.

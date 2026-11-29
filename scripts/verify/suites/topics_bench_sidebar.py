@@ -241,6 +241,27 @@ class TopicsBenchSidebar(TopicsSidebar):
         s.wait_rows(lambda rs: self.cards('bench-line-move', rs) == [p + 'a', p + 'b', LINE, p + 'c'],
                     lambda: 'the Sidebar does not split after b: %s' % self.cards('bench-line-move', s.rows()))
 
+    def test_the_line_shows_with_no_card_below_it_and_a_drag_brings_it_up_and_above_the_first_card(self):
+        s = self.s
+        self.bench_topics('bench-line-end', in_play=3)
+        p = 'topic-bench-line-end-'
+        all_above = [p + 'a', p + 'b', p + 'c', LINE]
+        s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == all_above,
+                    lambda: 'the line does not show under the last card: %s' % self.cards('bench-line-end', s.rows()))
+        self.assertEqual(self.layout('bench-line-end'), 'a b c |')
+        orders = self.orders('bench-line-end')
+        s.act('drag', LINE, p + 'b')
+        wait(lambda: self.layout('bench-line-end') == 'a | b c', lambda: 'the drag did not bring the line up: %s' % self.layout('bench-line-end'), seconds=5)
+        s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == [p + 'a', LINE], 'the Bench did not hide the cards below the line')
+        self.show_bench()
+        s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == [p + 'a', LINE, p + 'b', p + 'c'],
+                    lambda: 'the Bench does not hold b and c: %s' % self.cards('bench-line-end', s.rows()))
+        s.act('drag', LINE, p + 'a')
+        wait(lambda: self.layout('bench-line-end') == '| a b c', lambda: 'the drag did not put the line above the first card: %s' % self.layout('bench-line-end'), seconds=5)
+        self.assertEqual(self.orders('bench-line-end'), orders, 'a drag of the line changed the order of a card')
+        s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == [LINE, p + 'a', p + 'b', p + 'c'],
+                    lambda: 'the Sidebar does not show the line above every card: %s' % self.cards('bench-line-end', s.rows()))
+
     def test_raise_and_lower_the_bench_line_move_it_past_one_card_and_no_card_changes_order(self):
         s = self.s
         self.bench_topics('bench-raise', in_play=2)
@@ -407,8 +428,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         return [key for key in self.s.ids(rs) if key.startswith('topic-' + prefix) and '-session-' not in key or key == LINE]
 
     def card_sequence(self, prefix):
-        """The ids of the check's Topics by order. The app numbers the cards and the line 0, 1, 2… when it moves the line,
-        so a card's number can change, but the cards stay in their order."""
+        """The ids of the check's Topics by order."""
         return [i for i, _ in sorted(self.orders(prefix).items(), key=lambda item: item[1])]
 
     def orders(self, prefix):

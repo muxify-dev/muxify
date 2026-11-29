@@ -47,6 +47,12 @@ final class BenchTests: XCTestCase {
         XCTAssertEqual(all.step(.topic, .previous, from: .topic("d")), .topic("c"), "and back over it")
     }
 
+    func testTheLineShowsWhenNoCardIsBelowItSoTheMouseCanReachIt() {
+        XCTAssertEqual(shown(model(inPlay: 4, at: "d")), ["topic-pinned", "topic-a", "topic-b", "topic-c", "topic-d", "bench-line"])
+        XCTAssertEqual(shown(model(inPlay: 0, at: "@1")), ["topic-pinned", "bench-line", "no-topic"],
+                       "with no card above it either, the line stays directly under the Pinned cards")
+    }
+
     func testTheNextTopicIsTheNextCardThatShowsElseTheFirstInPlayCard() {
         // In Play: a, b. Bench: c, d.
         XCTAssertEqual(model(inPlay: 2, at: "a").nextTopic(after: .topic("a")), .topic("b"), "the next In Play card")
@@ -122,11 +128,11 @@ final class BenchTests: XCTestCase {
         QuickSwitchTargets(model: model, sessions: [], windows: [], tabIDs: []).cards
     }
 
-    func testWithNoCardLeftForTheBenchTheListHasNoBenchLine() {
+    func testWithNoCardLeftForTheBenchTheListKeepsTheBenchLineAndItIsNoCard() {
         let wide = model(inPlay: 4, at: "@1")
-        XCTAssertEqual(shown(wide), ["topic-pinned", "topic-a", "topic-b", "topic-c", "topic-d", "no-topic"])
+        XCTAssertEqual(shown(wide), ["topic-pinned", "topic-a", "topic-b", "topic-c", "topic-d", "bench-line", "no-topic"])
         XCTAssertEqual(wide.list.compactMap(\.cardID?.quickSwitchTarget), wide.rows.compactMap(\.id.quickSwitchTarget))
-        XCTAssertNil(wide.isBenchShown)
+        XCTAssertEqual(wide.isBenchShown, false, "the line is there, with an empty Bench behind it")
     }
 
     func testPinnedCardsAlwaysShowAndDoNotCountTowardInPlay() {
@@ -178,7 +184,7 @@ final class BenchTests: XCTestCase {
         XCTAssertFalse(topics.isBenched(.topic("a")))
         XCTAssertEqual(model(inPlay: 2).listParts.bench?.map(\.id), [], "a hidden Bench away from the Location shows no card")
         let wide = model(inPlay: 4, at: "@1")
-        XCTAssertNil(wide.listParts.bench, "without a Bench line every item is at the top")
+        XCTAssertEqual(wide.listParts.bench?.map(\.id), [], "with no card below the line, the Bench holds nothing")
         XCTAssertEqual(wide.listParts.top.map(\.id), shown(wide))
         XCTAssertEqual(wide.benchCardIDs, [])
     }
