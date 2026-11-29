@@ -3,7 +3,7 @@ import MuxifyCore
 
 /// The Chat View in the Terminal's place: the Status line of the Agent above the list of its Entries, or, in a sub-agent's
 /// chat, the way back to the parent's; in an empty list's place, what the Agent has not done yet or the end of it; under the
-/// list, the input that sends the user's text to the Agent.
+/// list, the cards of the open Approvals, then the input that sends the user's text to the Agent.
 struct ChatViewPanel: View {
     let chatView: ChatView
     @Environment(\.interfaceFontSize) private var fontSize
@@ -48,6 +48,18 @@ struct ChatViewPanel: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("chat-empty")
                 }
+            }
+            if !chatView.approvals.isEmpty {
+                VStack(spacing: 8) {
+                    ForEach(chatView.approvals, id: \.id) { approval in
+                        ApprovalCard(approval: approval, answering: chatView.answering.contains(approval.id),
+                                     failure: chatView.answerFailures[approval.id]) { option, text in
+                            chatView.answer(approval, option: option, text: text)
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
             }
             Divider()
             input

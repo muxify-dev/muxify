@@ -125,8 +125,8 @@ final class HostEnvironmentLinkTests: XCTestCase {
 
         link.startServer()
         await eventually("the server's hello and first state did not give the link its features") { link.features.contains(.topics) }
-        XCTAssertEqual(link.features, [.topics, .git, .worktrees, .benchLine, .conversation],
-                       "the Host's server keeps its Muxify Worktrees, declares bench-line and reads conversations")
+        XCTAssertEqual(link.features, [.topics, .git, .worktrees, .benchLine, .conversation, .approvals],
+                       "the Host's server keeps its Muxify Worktrees, declares bench-line, reads conversations and holds Approvals")
         XCTAssertTrue(link.publishesChanges, "the server's events replace the poll")
         XCTAssertEqual(Array(heard.prefix(2)), ["features", "topics"])
     }
@@ -186,12 +186,16 @@ final class HostEnvironmentLinkTests: XCTestCase {
     }
 
     /// A server that did not declare `conversation` is never sent its subscription (ADR 0086): the link serves no Chat View, and a
-    /// subscription made anyway stays on the Mac. A server that declared it gets the subscription, with `after` and `have`.
+    /// subscription made anyway stays on the Mac. A server that declared it gets the subscription, with `after` and `have`, and
+    /// with `watch` only when it declared `approvals` too: a server that holds no Approvals never sees the key set.
     func testTheLinkSendsNoConversationSubscriptionToAServerThatDidNotDeclareTheCapability() async throws {
         let paths = paths!, tmux = tmux!
-        for declared in [false, true] {
+        let cases: [(declared: [HostCapability], watch: Bool?)] = [([], nil), ([.conversation], false), ([.conversation, .approvals], true)]
+        for (declaredNow, watch) in cases {
+            let declared = !declaredNow.isEmpty
             let seen = ConversationSubscriptions()
-            let capabilities = HostProtocol.capabilities.filter { declared || $0 != HostCapability.conversation.rawValue }
+            let left = Set([HostCapability.conversation, .approvals].filter { !declaredNow.contains($0) }.map(\.rawValue))
+            let capabilities = HostProtocol.capabilities.filter { !left.contains($0) }
             let link = link(capabilities: capabilities, serve: { request, _ in
                 guard let body = try? request.body(HostRequest.self) else { return request.fail(ProtocolError(.invalid, "no request")) }
                 switch body {
@@ -204,9 +208,11 @@ final class HostEnvironmentLinkTests: XCTestCase {
             link.startServer()
             await eventually("the server's first state did not make the link serve") { link.features.contains(.topics) }
             XCTAssertEqual(link.features.contains(.conversation), declared,
-                           "the link's features do not follow the server's hello (declared \(declared))")
+                           "the link's features do not follow the server's hello (declared \(declaredNow))")
+            XCTAssertEqual(link.features.contains(.approvals), watch == true,
+                           "the link's features do not follow the server's hello (declared \(declaredNow))")
 
-            let subscription = link.watchConversation(.pane("%7"), after: 4, have: "abc") { _ in }
+            let subscription = link.watchConversation(.pane("%7"), after: 4, have: "abc", watch: true) { _ in }
             if declared {
                 await eventually("the subscription did not reach the server") { !seen.all.isEmpty }
             } else {
@@ -214,7 +220,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
                 try await Task.sleep(nanoseconds: 300_000_000)
             }
             subscription.cancel()
-            XCTAssertEqual(seen.all, declared ? [ConversationSubscription(.pane("%7"), after: 4, have: "abc")] : [],
+            XCTAssertEqual(seen.all, watch.map { [ConversationSubscription(.pane("%7"), after: 4, have: "abc", watch: $0)] } ?? [],
                            declared ? "the subscription did not reach the server" : "a conversation subscription went to a server that did not declare the capability")
             link.retire(flushing: [])
         }

@@ -151,12 +151,16 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         EnvironmentSubscription {}
     }
 
-    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         EnvironmentSubscription {}
     }
 
     func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
         throw EnvironmentLinkError.unsupported("The Chat View")
+    }
+
+    func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
+        throw EnvironmentLinkError.unsupported("Approvals")
     }
 }

@@ -137,6 +137,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         var features: EnvironmentFeatures = [.topics, .git, .worktrees]
         if session?.supports(HostCapability.benchLine.rawValue) == true { features.insert(.benchLine) }
         if session?.supports(HostCapability.conversation.rawValue) == true { features.insert(.conversation) }
+        if features.contains(.conversation), session?.supports(HostCapability.approvals.rawValue) == true { features.insert(.approvals) }
         return features
     }
     var publishesChanges: Bool { serving }
@@ -784,11 +785,11 @@ final class HostEnvironmentLink: EnvironmentLink {
 
     /// The server's `conversation` subscription, sent only to a server that declared the capability. Its items stop when the
     /// channel ends; the store subscribes again when the link's features change.
-    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         guard serving, let client, features.contains(.conversation) else { return EnvironmentSubscription {} }
         lastSent = Date()
-        let subscription = ConversationSubscription(target, after: after, have: have)
+        let subscription = ConversationSubscription(target, after: after, have: have, watch: watch && features.contains(.approvals))
         let items = client.subscribe(HostRequest.subscribe(.conversation(subscription)), as: ConversationItem.self)
         let task = Task { @MainActor [weak self] in
             do {
@@ -805,6 +806,12 @@ final class HostEnvironmentLink: EnvironmentLink {
     func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
         guard features.contains(.conversation) else { throw EnvironmentLinkError.unsupported("The Chat View") }
         return try await call(HostRequest.conversationEntries(request), as: ConversationEntries.self).entries
+    }
+
+    /// The server's `answer`. Its Request id makes a resend after a lost channel apply once.
+    func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
+        guard features.contains(.approvals) else { throw EnvironmentLinkError.unsupported("Approvals") }
+        return try await call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
     }
 
     // MARK: Retiring

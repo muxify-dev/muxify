@@ -14,8 +14,10 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     /// What the publisher's events left.
     private var state = EnvironmentState()
     /// The Chat View's Entries, read from this Mac's Transcripts in process, as a Host Server reads them (ADR 0108).
+    /// It is this Mac's watcher of Approvals (ADR 0109).
     private let conversations = ConversationFeed(
-        roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: FileManager.default.homeDirectoryForCurrentUser))
+        roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: FileManager.default.homeDirectoryForCurrentUser),
+        approvals: ApprovalFolders(state: MuxifyPaths().state), ledger: MuxifyPaths())
 
     /// The first read of the records is now, so a subscriber starts with them and not with an empty list.
     init(topics: TopicStore = TopicStore(paths: MuxifyPaths())) {
@@ -154,10 +156,10 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         return snapshot
     }
 
-    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         nonisolated(unsafe) let onItems = onItems
-        let subscription = conversations.subscribe(target, after: after, have: have) { items in
+        let subscription = conversations.subscribe(target, after: after, have: have, approvals: true, watch: watch) { items in
             DispatchQueue.main.async { onItems(items) }
         }
         return EnvironmentSubscription { subscription.cancel() }
@@ -172,6 +174,11 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
             case .whole(let index): return [try conversations.entry(of: request.conversation, at: index)]
             }
         }.value
+    }
+
+    /// The answer goes to the hook's socket off the main thread.
+    func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
+        try await conversations.answer(answer)
     }
 
     override func didRetire() {

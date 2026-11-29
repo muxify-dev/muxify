@@ -2758,8 +2758,16 @@ final class WorkspaceStore {
     private func chatView(for windowID: String) -> ChatView {
         if let chatView = chatViews[windowID] { return chatView }
         let chatView = ChatView(windowID: windowID)
-        chatView.watcher = { [weak self] target, after, have, onItems in
-            self?.watchConversation(target, after: after, have: have, onItems) ?? EnvironmentSubscription {}
+        chatView.watcher = { [weak self] target, after, have, watch, onItems in
+            self?.watchConversation(target, after: after, have: have, watch: watch, onItems) ?? EnvironmentSubscription {}
+        }
+        chatView.answerer = { [weak self] answer in
+            guard let self else { throw CancellationError() }
+            return try await self.link.answer(answer)
+        }
+        chatView.showTerminal = { [weak self] in
+            guard let self, self.chatPane != nil, self.chatViews[windowID] === self.currentChatView else { return }
+            self.toggleChatView()
         }
         chatView.reader = { [weak self] request in
             guard let self else { throw CancellationError() }
@@ -2819,7 +2827,9 @@ final class WorkspaceStore {
         for (id, chatView) in chatViews where offered == nil || id != selectedWindowID { chatView.follow(nil) }
         let wasShown = chatViewWasShown
         chatViewWasShown = shown != nil
-        if let offered, let windowID = selectedWindowID { chatView(for: windowID).follow(offered.id) }
+        // Only a Chat View in the Terminal's place holds the hooks of the Pane's Approvals: in the Terminal View, they go to
+        // the terminal at once.
+        if let offered, let windowID = selectedWindowID { chatView(for: windowID).follow(offered.id, watching: shown != nil) }
         guard shown != nil, let chatView = currentChatView else {
             if wasShown, currentChatView?.hasKeyFocus == true { focusTerminal() }
             return
@@ -2832,10 +2842,10 @@ final class WorkspaceStore {
 
     /// The `conversation` subscription of a Pane through the link. Its items belong to the link that sends them: a new link, or
     /// new features, need a new subscription, which the Chat View makes on `linkChanged`.
-    private func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+    private func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                                    _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         let current = generation
-        return link.watchConversation(target, after: after, have: have) { [weak self] items in
+        return link.watchConversation(target, after: after, have: have, watch: watch) { [weak self] items in
             guard let self, self.generation == current else { return }
             onItems(items)
         }

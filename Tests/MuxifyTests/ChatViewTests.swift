@@ -275,10 +275,104 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.anchor(for: "%2"), .end)
     }
 
+    // MARK: Approvals
+
+    private func approval(_ id: String) -> Approval {
+        Approval(id: id, kind: .tool, title: "Allow Bash: touch x?", body: "", terminal: .live, options: [
+            Approval.Option(id: "allow", label: "Allow once", style: .primary),
+            Approval.Option(id: "deny", label: "Deny…", style: .destructive, takesText: true),
+            Approval.Option(id: "terminal", label: "Answer in Terminal", toTerminal: true),
+        ])
+    }
+
+    private func head(_ id: String, count: Int, approvals: [String]) -> ConversationItem {
+        .head(ConversationHead(agent: .claude, id: id, count: count, status: .working, approvals: approvals))
+    }
+
+    func testAnApprovalShowsAsACardUntilItClosesAndSendStaysOffWhileItIsOpen() {
+        let chat = ChatView(windowID: "@1")
+        chat.receive([head("a", count: 1, approvals: []), entry(0, .user, "hi")])
+        chat.edit("go on")
+        XCTAssertTrue(chat.canSend)
+
+        chat.receive([.approval(approval("p1")), head("a", count: 1, approvals: ["p1"])])
+        XCTAssertEqual(chat.approvals.map(\.id), ["p1"])
+        XCTAssertEqual(chat.sendBlock, .approval, "Send was on while a card was open")
+        XCTAssertFalse(chat.canSend)
+
+        chat.receive([.approvalClosed(ApprovalClosed(id: "p1", by: .terminal)), head("a", count: 1, approvals: [])])
+        XCTAssertEqual(chat.approvals, [], "the card stayed after its Approval closed")
+        XCTAssertNil(chat.sendBlock)
+
+        chat.receive([.approval(approval("p2")), head("a", count: 1, approvals: ["p2"])])
+        chat.receive([head("a", count: 1, approvals: [])])
+        XCTAssertEqual(chat.approvals, [], "a card stayed that the head no longer names")
+        chat.receive([.approval(approval("p3")), head("a", count: 1, approvals: ["p3"]), head("b", count: 0, approvals: [])])
+        XCTAssertEqual(chat.approvals, [], "a new conversation kept the old one's card")
+    }
+
+    func testOnlyAChatViewInTheTerminalsPlaceHoldsTheHooksAndTheOldHoldEndsAfterTheNewOneStarts() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        XCTAssertEqual(link.watchedConversations.map(\.watch), [false], "a Pane in its Terminal View held the hooks")
+        link.sendConversation([head("a", count: 1, approvals: []), entry(0, .user, "hi")])
+
+        chat.follow("%1", watching: true)
+        XCTAssertEqual(link.watchedConversations.map(\.watch), [false, true])
+        XCTAssertEqual(link.watchedConversations.last?.after, 0, "holding the hooks asked for the Entries again")
+        XCTAssertEqual(link.cancelledConversations, 1)
+        chat.follow("%1", watching: true)
+        XCTAssertEqual(link.watchedConversations.count, 2, "the same hold subscribed again")
+
+        chat.open(ThreadRef(id: "a1", kind: .claude, title: "helper"))
+        XCTAssertEqual(link.watchedConversations.last?.watch, false, "a sub-agent's subscription held the hooks: its Approvals come on the Pane's")
+
+        chat.back()
+        chat.follow("%1", watching: false)
+        XCTAssertEqual(link.watchedConversations.last?.watch, false, "the Terminal View kept the hooks")
+        XCTAssertEqual(link.watchedConversations.last?.target, .pane("%1"))
+        chat.follow(nil, watching: true)
+        XCTAssertFalse(chat.watching, "a view that follows no Pane holds hooks")
+    }
+
+    func testAnAnswerGoesWithItsTextAndARefusalTakesTheCardAway() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        var terminal = 0
+        chat.showTerminal = { terminal += 1 }
+        chat.follow("%1", watching: true)
+        link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
+
+        let card = chat.approvals[0]
+        chat.answer(card, option: card.options[1], text: "not now")
+        chat.answer(card, option: card.options[0])
+        await eventually("the answer did not go") { chat.answering.isEmpty }
+        XCTAssertEqual(link.approvalAnswers.count, 1, "a second tap sent a second answer while the first was on its way")
+        XCTAssertEqual(link.approvalAnswers.first?.option, "deny")
+        XCTAssertEqual(link.approvalAnswers.first?.text, "not now")
+        XCTAssertNotNil(link.approvalAnswers.first?.request, "the answer had no Request id, so a resend could apply twice")
+        XCTAssertEqual(chat.approvals.map(\.id), ["p1"], "a won answer took the card before the Approval closed")
+
+        link.approvalAnswerResult = .success(ApprovalAnswerResult(refusal: .answered))
+        chat.answer(card, option: card.options[0], text: "dropped")
+        await eventually("the refusal did not take the card") { chat.approvals.isEmpty }
+        XCTAssertNil(link.approvalAnswers.last?.text, "an option without a field sent text")
+        XCTAssertEqual(terminal, 0)
+
+        link.sendConversation([.approval(approval("p2")), head("a", count: 0, approvals: ["p2"])])
+        link.approvalAnswerResult = .failure(EnvironmentLinkError.unsupported("Approvals"))
+        chat.answer(chat.approvals[0], option: chat.approvals[0].options[2])
+        await eventually("the failure did not show") { chat.answerFailures["p2"] != nil }
+        XCTAssertEqual(chat.approvals.map(\.id), ["p2"], "a failed answer took the card")
+        XCTAssertEqual(terminal, 1, "\"Answer in Terminal\" did not switch the Pane to its Terminal View")
+    }
+
     private func chatView(on link: FakeEnvironmentLink) -> ChatView {
         let chat = ChatView(windowID: "@1")
-        chat.watcher = { target, after, have, onItems in link.watchConversation(target, after: after, have: have, onItems) }
+        chat.watcher = { target, after, have, watch, onItems in link.watchConversation(target, after: after, have: have, watch: watch, onItems) }
         chat.reader = { request in try await link.conversationEntries(request) }
+        chat.answerer = { answer in try await link.answer(answer) }
         return chat
     }
 

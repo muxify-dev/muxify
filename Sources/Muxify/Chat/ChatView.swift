@@ -81,6 +81,8 @@ struct ChatConversation: Equatable {
     var loadingOlder = false
     /// A load of older Entries failed: the list asks for none until the conversation starts again.
     var olderFailed = false
+    /// The open Approvals that the feed sent, in the order they opened: only those that the `head` names.
+    var approvals: [Approval] = []
 
     func target(in paneID: String) -> ConversationTarget {
         thread.map { .thread(id: $0.ref.id, kind: $0.ref.kind, parent: $0.parent) } ?? .pane(paneID)
@@ -97,6 +99,8 @@ struct ChatConversation: Equatable {
                     markers = []
                     olderFailed = false
                 }
+                // The head names every open Approval, of a new conversation too: an `approval` item may come just before it.
+                approvals.removeAll { !new.approvals.contains($0.id) }
                 // A Transcript that got shorter: the Entries from `count` on are gone.
                 entries.removeAll { $0.entry.index >= new.count }
                 markers.removeAll { $0.before > new.count }
@@ -106,6 +110,10 @@ struct ChatConversation: Equatable {
             case .marker(let marker):
                 guard !markers.contains(marker) else { continue }
                 markers.insert(marker, at: markers.firstIndex { $0.before > marker.before } ?? markers.endIndex)
+            case .approval(let approval):
+                if let at = approvals.firstIndex(where: { $0.id == approval.id }) { approvals[at] = approval } else { approvals.append(approval) }
+            case .approvalClosed(let closed):
+                approvals.removeAll { $0.id == closed.id }
             }
         }
     }
@@ -139,8 +147,10 @@ struct ChatConversation: Equatable {
 @MainActor
 @Observable
 final class ChatView {
-    typealias Watcher = (ConversationTarget, Int?, String?, @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
+    /// The target, `after`, `have`, and `watch`, which holds the hooks of the Pane's Approvals.
+    typealias Watcher = (ConversationTarget, Int?, String?, Bool, @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
     typealias Reader = (ConversationEntriesRequest) async throws -> [ConversationEntry]
+    typealias Answerer = (ApprovalAnswer) async throws -> ApprovalAnswerResult
     typealias Runner = @MainActor (ViewCommand) async throws -> String
 
     let windowID: String
@@ -151,6 +161,10 @@ final class ChatView {
     /// Makes the runner of one send: it runs tmux commands through the Window's link of this moment, and throws
     /// `ChatSendStop.linkChanged` once that link has changed.
     @ObservationIgnored var makeRunner: (() -> Runner)?
+    /// Sends an answer to an Approval through the Window's current link.
+    @ObservationIgnored var answerer: Answerer?
+    /// Switches the Pane to its Terminal View, for an option that gives the Approval back to the terminal.
+    @ObservationIgnored var showTerminal: (() -> Void)?
     /// The list, which takes Focus.
     @ObservationIgnored weak var keyView: NSView?
     /// The input at the bottom, which takes the keys that type text.
@@ -158,6 +172,9 @@ final class ChatView {
 
     /// The Pane that the view follows, nil while the Terminal View shows.
     private(set) var paneID: String?
+    /// The view shows the Pane in the Terminal's place, so its subscription holds the hooks of the Pane's Approvals. While
+    /// the Pane shows its Terminal View, the view still follows it, and an Approval goes to the terminal at once.
+    private(set) var watching = false
     /// The Pane's conversation first, then each open sub-agent's. Never empty.
     private(set) var stack: [ChatConversation] = [ChatConversation(serial: 0, thread: nil)]
 
@@ -197,9 +214,16 @@ final class ChatView {
 
     // MARK: Following
 
-    /// Follows the conversation of `paneID`, or none with nil. Following the Pane it follows already changes nothing.
-    func follow(_ paneID: String?) {
-        guard paneID != self.paneID else { return }
+    /// Follows the conversation of `paneID`, or none with nil, and holds the hooks of its Approvals while `watching`. Following
+    /// the Pane it follows already changes only the hold.
+    func follow(_ paneID: String?, watching: Bool = false) {
+        let watching = paneID != nil && watching
+        guard paneID != self.paneID else {
+            guard watching != self.watching else { return }
+            self.watching = watching
+            return subscribeAgain(at: 0)
+        }
+        self.watching = watching
         if let old = self.paneID {
             openThreads[old] = stack.compactMap(\.thread)
             drafts[old] = draft.isEmpty ? nil : draft
@@ -216,14 +240,19 @@ final class ChatView {
     /// the last one that the view holds.
     func linkChanged() {
         guard paneID != nil else { return }
-        for (at, conversation) in stack.enumerated() {
-            subscriptions.removeValue(forKey: conversation.serial)?.cancel()
-            let again = ChatConversation(serial: nextSerial(), thread: conversation.thread, head: conversation.head,
-                                     entries: conversation.entries, markers: conversation.markers)
-            stack[at] = again
-            let held = again.head?.id.flatMap { id in again.entries.last.map { (after: $0.entry.index, have: id) } }
-            subscribe(again, after: held?.after, have: held?.have)
-        }
+        for at in stack.indices { subscribeAgain(at: at) }
+    }
+
+    /// A new subscription for the conversation at `at`, which keeps what the view holds. The old one ends after the new one
+    /// starts, so a hook that the view holds sees no moment without a watcher.
+    private func subscribeAgain(at index: Int) {
+        let conversation = stack[index]
+        let again = ChatConversation(serial: nextSerial(), thread: conversation.thread, head: conversation.head,
+                                     entries: conversation.entries, markers: conversation.markers, approvals: conversation.approvals)
+        stack[index] = again
+        let held = again.head?.id.flatMap { id in again.entries.last.map { (after: $0.entry.index, have: id) } }
+        subscribe(again, after: held?.after, have: held?.have)
+        subscriptions.removeValue(forKey: conversation.serial)?.cancel()
     }
 
     private func nextSerial() -> Int {
@@ -234,7 +263,8 @@ final class ChatView {
     private func subscribe(_ conversation: ChatConversation, after: Int?, have: String?) {
         guard let paneID, let watcher else { return }
         let serial = conversation.serial
-        subscriptions[serial] = watcher(conversation.target(in: paneID), after, have) { [weak self] items in
+        let watch = watching && conversation.thread == nil
+        subscriptions[serial] = watcher(conversation.target(in: paneID), after, have, watch) { [weak self] items in
             self?.receive(items, into: serial)
         }
     }
@@ -349,6 +379,45 @@ final class ChatView {
     var emptyState: String? {
         guard entries.isEmpty, let head else { return nil }
         return head.agent == nil ? "Agent ended" : "No turn yet"
+    }
+
+    // MARK: Approvals
+
+    /// The Pane's open Approvals, a sub-agent's too: they show also while a sub-agent's chat shows, since the Pane's Agent waits.
+    var approvals: [Approval] { stack[0].approvals }
+    /// The Approvals whose answer is on its way.
+    private(set) var answering: Set<String> = []
+    /// Why the last answer to an Approval did not reach it, until the user answers again.
+    private(set) var answerFailures: [String: String] = [:]
+
+    /// Sends the user's pick to the Approval's hook. The card goes when its `approval_closed` comes; a refusal says that the
+    /// Approval was closed already, so the card goes at once. An option that gives the Approval back to the terminal also
+    /// switches the Pane to its Terminal View.
+    func answer(_ approval: Approval, option: Approval.Option, text: String? = nil) {
+        guard !answering.contains(approval.id), approvals.contains(where: { $0.id == approval.id }), let answerer else { return }
+        answering.insert(approval.id)
+        answerFailures[approval.id] = nil
+        let answer = ApprovalAnswer(request: RequestID(UUID().uuidString), approval: approval.id, option: option.id,
+                                    text: option.takesText ? text : nil)
+        let serial = stack[0].serial
+        Task { [weak self] in
+            let outcome: Result<ApprovalAnswerResult, Error>
+            do { outcome = .success(try await answerer(answer)) } catch { outcome = .failure(error) }
+            self?.answered(approval.id, in: serial, outcome: outcome, toTerminal: option.toTerminal)
+        }
+    }
+
+    private func answered(_ id: String, in serial: Int, outcome: Result<ApprovalAnswerResult, Error>, toTerminal: Bool) {
+        answering.remove(id)
+        switch outcome {
+        case .success(let result):
+            if result.refusal != nil, let at = stack.firstIndex(where: { $0.serial == serial }) {
+                stack[at].approvals.removeAll { $0.id == id }
+            }
+        case .failure(let error):
+            answerFailures[id] = "Not answered: " + ((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+        }
+        if toTerminal { showTerminal?() }
     }
 
     // MARK: Input

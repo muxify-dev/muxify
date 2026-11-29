@@ -18,8 +18,10 @@ struct EnvironmentFeatures: OptionSet, Sendable {
 
     /// The Conversation Feed: an Agent's Entries, for the Chat View (ADR 0106).
     static let conversation = EnvironmentFeatures(rawValue: 1 << 4)
+    /// The Approvals of a Pane's conversation, which a Chat View shows as cards and answers (ADR 0107).
+    static let approvals = EnvironmentFeatures(rawValue: 1 << 5)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation]
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces
@@ -290,12 +292,16 @@ protocol EnvironmentLink: AnyObject {
 
     /// The `conversation` subscription of `target`: its first items are a `head` and the last Entries, or, when `have` is
     /// the id of the conversation that the caller holds and `after` the index of its last Entry, only the Entries after
-    /// that. Items come on the main thread, in order. A link without `.conversation` sends none.
-    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+    /// that. Items come on the main thread, in order. A link without `.conversation` sends none. With `.approvals`, a Pane's
+    /// items also hold its open Approvals, and `watch`, which a Chat View that shows the Pane sends, holds their hooks.
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
     /// `conversation_entries`: a range of at most `ConversationFeed.rangeCount` Entries of the conversation with the id that a
     /// `head` named, cut as the pushed ones are, or one whole Entry. A link without `.conversation` throws `unsupported`.
     func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry]
+    /// `answer`: picks an option of an open Approval. A refusal says that another answer won or that the Approval closed.
+    /// A link without `.approvals` throws `unsupported`.
+    func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult
 
     // MARK: Retiring
 

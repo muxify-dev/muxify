@@ -123,14 +123,14 @@ final class FakeEnvironmentLink: EnvironmentLink {
     }
 
     /// The targets of every `conversation` subscription the store made, with the `after` and `have` it sent.
-    private(set) var watchedConversations: [(target: ConversationTarget, after: Int?, have: String?)] = []
+    private(set) var watchedConversations: [(target: ConversationTarget, after: Int?, have: String?, watch: Bool)] = []
     private var conversationHandlers: [([ConversationItem]) -> Void] = []
     /// How many `conversation` subscriptions were cancelled.
     private(set) var cancelledConversations = 0
 
-    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?,
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
-        watchedConversations.append((target, after, have))
+        watchedConversations.append((target, after, have, watch))
         conversationHandlers.append(onItems)
         return EnvironmentSubscription { [weak self] in MainActor.assumeIsolated { self?.cancelledConversations += 1 } }
     }
@@ -155,6 +155,16 @@ final class FakeEnvironmentLink: EnvironmentLink {
     func answerConversationRequest(_ result: Result<[ConversationEntry], Error>) {
         guard !conversationAnswers.isEmpty else { return }
         conversationAnswers.removeFirst().resume(with: result)
+    }
+
+    /// Every `answer` the store sent.
+    private(set) var approvalAnswers: [ApprovalAnswer] = []
+    /// What each `answer` gets: the hook's result, or a failure of the channel.
+    var approvalAnswerResult: Result<ApprovalAnswerResult, Error> = .success(.won)
+
+    func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
+        approvalAnswers.append(answer)
+        return try approvalAnswerResult.get()
     }
 
     /// The link a Host link hands over when its Host Server cannot run.
