@@ -1176,5 +1176,26 @@ enum CLIVerbs {
                 """) { parsed in
             .agentConversation(try AgentConversationInvocation(parsed))
         },
+        CLIVerb(path: .agentApproval, synopsis: "--agent <kind> [--timeout <seconds>]",
+                options: [.value("--agent"), .value("--timeout")],
+                help: """
+                The approval hook of an Agent's Extension runs this with the hook's
+                JSON on stdin. When a Chat View shows the Agent's conversation, it waits
+                for an answer there and prints the decision for the Agent. With no
+                Chat View, no answer, or an answer in the terminal, it prints nothing,
+                and the Agent asks in its terminal. It always exits 0.
+                  --agent <kind>        the Agent: claude
+                  --timeout <seconds>   the hook's timeout; it stops 1 second before
+                """) { parsed in
+            guard parsed.operands.isEmpty else { throw CLIError.usage }
+            guard let kind = try parsed.value("--agent").flatMap(AgentKind.init(rawValue:)), kind == .claude else {
+                throw CLIError("--agent takes claude", exitCode: 2)
+            }
+            let timeout = try parsed.value("--timeout").map { value in
+                guard let seconds = TimeInterval(value), seconds > 0 else { throw CLIError("--timeout takes a number of seconds above 0", exitCode: 2) }
+                return seconds
+            }
+            return .agentApproval(ApprovalInvocation(agent: kind, timeout: timeout, paths: parsed.paths))
+        },
     ]
 }

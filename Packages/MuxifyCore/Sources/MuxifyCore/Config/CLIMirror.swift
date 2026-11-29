@@ -62,6 +62,7 @@ public enum CLIVerbPath: String, CaseIterable, Sendable {
     case windowKill = "window kill"
     case agentList = "agent list"
     case agentConversation = "agent conversation"
+    case agentApproval = "agent approval"
     case topicMarkRead = "topic mark-read"
     case topicMarkUnread = "topic mark-unread"
     case sessionMarkRead = "session mark-read"
