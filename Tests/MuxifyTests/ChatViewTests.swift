@@ -345,9 +345,10 @@ final class ChatViewTests: XCTestCase {
         link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
 
         let card = chat.approvals[0]
+        chat.approvalTexts["p1"] = "not now"
         chat.answer(card, .option(card.options[1], text: "not now"))
         chat.answer(card, .option(card.options[0], text: nil))
-        await eventually("the answer did not go") { chat.answering.isEmpty }
+        await eventually("the answer did not come back") { chat.approvalTexts["p1"] == nil }
         XCTAssertEqual(link.approvalAnswers.count, 1, "a second tap sent a second answer while the first was on its way")
         XCTAssertEqual(link.approvalAnswers.first?.option, "deny")
         XCTAssertEqual(link.approvalAnswers.first?.text, "not now")
@@ -355,10 +356,13 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.approvals.map(\.id), ["p1"], "a won answer took the card before the Approval closed")
 
         link.approvalAnswerResult = .success(ApprovalAnswerResult(refusal: .answered))
-        chat.answer(card, .option(card.options[0], text: "dropped"))
-        await eventually("the refusal did not take the card") { chat.approvals.isEmpty }
+        link.sendConversation([.approval(approval("p3")), head("a", count: 0, approvals: ["p1", "p3"])])
+        chat.answer(chat.approvals[1], .option(chat.approvals[1].options[0], text: "dropped"))
+        await eventually("the refusal did not take the card") { chat.approvals.map(\.id) == ["p1"] }
         XCTAssertNil(link.approvalAnswers.last?.text, "an option without a field sent text")
+        XCTAssertFalse(chat.answering.contains("p3"), "a refused card stayed off")
         XCTAssertEqual(terminal, 0)
+        link.sendConversation([.approvalClosed(ApprovalClosed(id: "p1", by: .chat)), head("a", count: 0, approvals: [])])
 
         link.sendConversation([.approval(approval("p2")), head("a", count: 0, approvals: ["p2"])])
         link.approvalAnswerResult = .failure(EnvironmentLinkError.unsupported("Approvals"))
@@ -366,6 +370,26 @@ final class ChatViewTests: XCTestCase {
         await eventually("the failure did not show") { chat.answerFailures["p2"] != nil }
         XCTAssertEqual(chat.approvals.map(\.id), ["p2"], "a failed answer took the card")
         XCTAssertEqual(terminal, 1, "\"Answer in Terminal\" did not switch the Pane to its Terminal View")
+    }
+
+    /// The answer wins before its `approval_closed` comes. Until then the card stays off, so a fast second tap sends nothing.
+    func testAWonAnswerKeepsTheCardOffUntilItsApprovalCloses() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1", watching: true)
+        link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
+        let card = chat.approvals[0]
+        chat.approvalTexts["p1"] = "x"
+        chat.answer(card, .option(card.options[0], text: nil))
+        await eventually("the answer did not come back") { chat.approvalTexts["p1"] == nil }
+        XCTAssertTrue(chat.answering.contains("p1"), "the card was live again after its answer won")
+        chat.answer(card, .option(card.options[1], text: "no"))
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(link.approvalAnswers.map(\.option), ["allow"], "a second tap after the won answer sent a second answer")
+
+        link.sendConversation([.approvalClosed(ApprovalClosed(id: "p1", by: .chat)), head("a", count: 0, approvals: [])])
+        XCTAssertEqual(chat.approvals, [])
+        XCTAssertFalse(chat.answering.contains("p1"), "the closed Approval stayed in the answers on their way")
     }
 
     func testAQuestionsPicksGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView() async {
@@ -380,7 +404,7 @@ final class ChatViewTests: XCTestCase {
                                                               multi: false, other: false)])
         link.sendConversation([.approval(question), head("a", count: 0, approvals: ["q1"])])
         chat.answer(chat.approvals[0], .answers(["0": ["0"]]))
-        await eventually("the answer did not go") { chat.answering.isEmpty }
+        await eventually("the answer did not go") { !link.approvalAnswers.isEmpty }
         XCTAssertEqual(link.approvalAnswers.first?.answers, ["0": ["0"]])
         XCTAssertNil(link.approvalAnswers.first?.option)
         XCTAssertNotNil(link.approvalAnswers.first?.request)

@@ -290,6 +290,7 @@ final class ChatView {
         conversation.apply(items)
         guard conversation != stack[at] else { return }
         stack[at] = conversation
+        if at == 0 { answering.formIntersection(conversation.approvals.map(\.id)) }
         // The sub-agents open belong to the conversation that their row was in: a new one of the Pane closes them.
         if at == 0, stack.count > 1, stack[1].thread?.parent != conversation.head?.id { close(after: 0) }
     }
@@ -385,7 +386,7 @@ final class ChatView {
 
     /// The Pane's open Approvals, a sub-agent's too: they show also while a sub-agent's chat shows, since the Pane's Agent waits.
     var approvals: [Approval] { stack[0].approvals }
-    /// The Approvals whose answer is on its way.
+    /// The Approvals whose answer is on its way, or won and waits for its `approval_closed`: their cards take no second answer.
     private(set) var answering: Set<String> = []
     /// Why the last answer to an Approval did not reach it, until the user answers again.
     private(set) var answerFailures: [String: String] = [:]
@@ -415,14 +416,17 @@ final class ChatView {
     }
 
     private func answered(_ id: String, in serial: Int, outcome: Result<ApprovalAnswerResult, Error>, toTerminal: Bool) {
-        answering.remove(id)
         switch outcome {
         case .success(let result):
             approvalTexts[id] = nil
-            if result.refusal != nil, let at = stack.firstIndex(where: { $0.serial == serial }) {
+            // A won answer keeps the card off until its `approval_closed` takes it: a second tap now would answer twice.
+            guard result.refusal != nil else { break }
+            answering.remove(id)
+            if let at = stack.firstIndex(where: { $0.serial == serial }) {
                 stack[at].approvals.removeAll { $0.id == id }
             }
         case .failure(let error):
+            answering.remove(id)
             answerFailures[id] = "Not answered: " + ((error as? LocalizedError)?.errorDescription ?? String(describing: error))
         }
         if toTerminal { showTerminal?() }
