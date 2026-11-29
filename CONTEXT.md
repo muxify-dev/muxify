@@ -123,7 +123,7 @@ The Topic of the App Window's Location: the Topic of its Window or of its Empty 
 _Avoid_: current Topic, selected Topic, focused Topic
 
 **Next Topic**:
-The Topic or Board Session that Muxify opens when the card that the user is on leaves the Sidebar by Settle, Forget or Bench: the nearest card below it that the Sidebar shows. With no such card, the first In Play card, also when the Bench is empty. Else the nearest row below it on the Board that stays, else the nearest such row above it, else No Topic. It is never a Pinned card.
+The Topic or Board Session that Muxify opens when the card that the user is on leaves the Sidebar by Settle, Forget or Bench: the nearest card below it that the Sidebar shows. With no such card, the first card above the Bench line, also when the Bench is empty. Else the nearest row below it on the Board that stays, else the nearest such row above it, else No Topic. It is never a Pinned card, and never the Bench line.
 _Avoid_: following Topic, previous Topic, last Topic
 
 **Tag**:
@@ -139,7 +139,7 @@ An optional line of text on a Topic that tells the user what they were doing the
 _Avoid_: next step, comment, description, memo, Summary (when you mean the Note)
 
 **Settle**:
-To mark a Topic as done. It leaves the Sidebar, its Sessions are killed or leave the Topic, and its record stays so that it can be reopened. A Topic that held an In Play place leaves an Open Place there.
+To mark a Topic as done. It leaves the Sidebar, its Sessions are killed or leave the Topic, and its record stays so that it can be reopened. A Topic above the Bench line leaves no gap: the cards above get one card fewer, and no Benched card comes up.
 _Avoid_: close, archive, resolve, complete
 
 **Reopen**:
@@ -163,64 +163,60 @@ A Command that Forgets, in one step, every Settled Topic that was Settled more t
 _Avoid_: prune, clean up, auto-forget
 
 **Dormant**:
-An open Topic that has no live Sessions but remembers Sessions, or a Board Session that has no live Session, for example after a tmux restart. Its card stays at its place in the Sidebar, In Play or among the Guests, dimmed, until the user goes to it, which Reopens it. A Dormant Topic can also be Settled, and a Dormant Board Session Benched. With `topics.reopen_at_launch`, Muxify Reopens every Dormant Topic and Dormant Board Session by itself when it launches.
+An open Topic that has no live Sessions but remembers Sessions, or a Board Session that has no live Session, for example after a tmux restart. Its card stays at its position on the Board, dimmed, until the user goes to it, which Reopens it. A Dormant Topic can also be Settled. Bench on a Dormant Board Session takes its card off the Board, and the Board Session is gone. With `topics.reopen_at_launch`, Muxify Reopens every Dormant Topic and Dormant Board Session by itself when it launches.
 _Avoid_: inactive, sleeping, suspended
 
 **Empty**:
 An open Topic that has no live Session and remembers no Session: the user stopped, removed or moved away its last Session or Window. Going to it offers Add a Session; nothing is Reopened.
 _Avoid_: Dormant (when it remembers no Session), blank, cleared
 
-**In Play**:
-The In Play places and the Guests. It is the only way the Board lists its cards. The number of places is the number that the Config gives, and 5 when the Config gives none. Each place holds an open Topic or a Board Session that is not Pinned and is not a Guest. A place that holds no card is an Open Place. The Sidebar shows the Pinned cards, then the places, then the Guests line and the Guests, then the Bench line. A Guest never shows between two places.
-_Avoid_: active Topics, focus Topics, front Topics, WIP limit
+**Bench line**:
+The one line in the Board's list of the cards that are not Pinned. The cards above it show, and the cards below it are the Bench. It is a position in the order, so it stays between the same two cards until the user moves it: a card that joins or leaves above it changes the number of cards that show, and no card crosses it by itself. Raise the Bench line, Lower the Bench line, a drag of the line and Choose Unbenched… move it. It can go up to the Pinned cards, so no other card shows, and down to the end of the list. A new Topic goes directly above it. A new Topic from a Board Session, or from its last Window or Pane, takes the Board Session's position. The Bench line is not a card: it has no Hint, and ⌃N and the Next Topic never go to it. It shows no count and no Agent marks. Each Environment has one Bench line, kept on its machine, so the Mac and the phone show the same split.
+_Avoid_: Fold, cut, In Play, In Play limit, Guests line, WIP limit
 
 **Bench**:
-The open Topics on the Board that are not Pinned, not Guests and hold no In Play place. The Sidebar hides them behind the Bench line until the user shows the Bench. A Benched Topic keeps its place on the Board, its Sessions and its Agents. A Topic that comes back goes to the top of the Bench. A new Topic is a Guest, at the end of the Guests; a new Topic from a Board Session, or from its last Window or Pane, takes the Board Session's place. The Bench holds only Topics: a Board Session is never Benched.
+The open Topics on the Board below the Bench line. The Sidebar hides them until the user shows the Bench with Toggle Bench; then they scroll in an area of their own. While the Bench is hidden, the card of the Location shows alone, directly under the Bench line. A Benched Topic keeps its position on the Board, its Sessions and its Agents. A Topic that Reopen or Start Fresh brings back goes first below the Bench line. The Bench holds only Topics: a Board Session that crosses the Bench line leaves the Board.
 _Avoid_: backlog, queue, hidden Topics, overflow, Snooze (when you mean the Bench)
 
-**Choose In Play**:
-A Command that sets which open Topics and Board Sessions are In Play, and in what order. The user checks them, then chooses the one for each place in turn. The cards In Play, in the places and among the Guests, start checked. A Guest that takes a place loses its Guest mark. A Guest that takes no place stays a Guest. The other checked Topics go to the top of the Bench. A Board Session that held a place and gets none leaves the Board, because the Bench holds only Topics. When the user checks fewer cards than there are places, the other places are Open Places.
-_Avoid_: In Play Prioritisation Session, prioritise, reorder, Zen
+**Choose Unbenched…**:
+A Command that sets which open Topics and Board Sessions are above the Bench line, and in what order. Its Check step lists every open card that is not Pinned, in Board order, with the cards above the Bench line checked. Then the user gives each checked card a position, "Position 1", "Position 2" and so on: ↩ keeps the list order, and ⌘↩ gives the other cards their list order and ends. The checked cards are then the cards above the Bench line. The unchecked cards that were above it go first below it, in their order, and a Board Session among them leaves the Board. The cards below keep their order. `muxify topic choose-unbenched <card>…` does the same.
+_Avoid_: Choose In Play, picker, prioritise, reorder, Zen
 
 **Replace from Bench**:
-An Action on an In Play card. A Benched Topic that the user chooses takes its position, and the replaced card goes to the end of the Bench. On a Guest, the card that comes in gets the Guest mark. A replaced Board Session leaves the Board, because the Bench holds only Topics.
+An Action on a card above the Bench line. A Benched Topic that the user chooses takes its position, and the replaced card goes to the end of the Bench. A replaced Board Session leaves the Board, because the Bench holds only Topics.
 _Avoid_: Done, Switch Topic Places, swap, Snooze
 
 **Pin**:
-To keep a card, a Topic or a Board Session, above every card that is not Pinned, in each list of Topics, until you Unpin it. A Pinned card is neither In Play nor Benched. Unpin puts it at the end of the Guests, as a Guest.
+To keep a card, a Topic or a Board Session, above every card that is not Pinned, in each list of Topics, until you Unpin it. A Pinned card always shows: the Bench line never goes above it. It is never Benched, and the Next Topic is never a Pinned card. Unpin puts the card last above the Bench line.
 _Avoid_: favorite, star, sticky, keep on top
 
-**Guest**:
-A card In Play above the number that the Config gives: a Topic or a Board Session with the Guest mark. It does not count toward that number, and it shows under the Guests line, after the In Play places. It never waits on the Bench, and when it leaves it leaves no Open Place. Every new Topic is a Guest: it goes to the end of the Guests, also when an In Play place is free. A new Topic from a Board Session, or from the last Window or Pane of a Board Session, takes the Board Session's place and its section: its In Play place, or its place among the Guests.
-_Avoid_: visitor, temporary Topic, extra slot, Pin (when you mean a Guest), Guest Session (say a Board Session in the Guests)
-
-**Make a Guest**:
-An Action on a Benched Topic or on a No Topic Session that has no card. The card goes to the end of the Guests, directly above the Bench line, as a Guest. No other card goes to the Bench. The Session becomes a Board Session.
-_Avoid_: put In Play, promote, Lock Session
+**Unbench**:
+An Action on a Benched Topic or on a No Topic Session that has no card. The card goes last above the Bench line. No other card goes below the Bench line. The Session becomes a Board Session. `muxify topic make-guest` is an older name of `muxify topic unbench`.
+_Avoid_: Make a Guest, put In Play, promote, Lock Session
 
 **Bench (the Action)**:
-The Action that takes a card out of In Play: a Topic or a Board Session, in an In Play place or among the Guests, live or Dormant. A Topic goes to the top of the Bench and keeps its Sessions and Agents, and a Guest Topic loses its Guest mark. The Bench holds only Topics, so Bench takes a Board Session's card off the Board: a live Session stays as a No Topic Session, and a Dormant one is gone. Each move that would send a Board Session to the Bench does the same. From an In Play place the card leaves an Open Place there; a Guest leaves none. When the user is on the card, the Next Topic opens if the Sidebar shows it.
+The Action that takes a card above the Bench line to the Bench: a Topic or a Board Session, live or Dormant. A Topic goes first below the Bench line and keeps its Sessions and Agents. The Bench holds only Topics, so Bench takes a Board Session's card off the Board: a live Session stays as a No Topic Session, and a Dormant one is gone. Each move that takes a Board Session below the Bench line does the same. When the user is on the card, the Next Topic opens if the Sidebar shows it.
 _Avoid_: End Guest, Bench Topic, Snooze, hide, demote, Unlock, Remove from Board
 
-**Open Place**:
-An In Play place that no card fills. Settle, Forget, Pin and Bench on a card in an In Play place leave an Open Place at its place, and so does a Board Session in a place whose card leaves the Board. No Benched card moves up, and the other places keep their positions. The Open Place stays until the user fills it with a Guest or a Benched Topic, also after Muxify or tmux restarts. The Sidebar shows it as a dashed card with its Hint. A click or the Hint's key goes to its Open Place page.
-_Avoid_: empty slot, hole, gap, free place
+**Raise / Lower the Bench line**:
+Moving the Bench line past one card: Raise the Bench line shows one card fewer, and Lower the Bench line shows one card more. The keybinding actions are `raise_bench_line` and `lower_bench_line`, with no default keys, and the CLI verb is `muxify board bench-line up|down`. A drag of the line, or `muxify board bench-line --after <card>`, puts it between two cards. No card changes its order. A Board Session that Raise passes leaves the Board: a live Session stays as a No Topic Session, and a Dormant one is gone.
+_Avoid_: Fold, Unfold, move the cut, change the In Play limit
 
 **Trade**:
-A Sidebar drag that takes a card across the Guests line or the Bench line and lets it go on a card on the other side. The two cards exchange their places on the Board, and no other card moves. Each card takes the mark of the section it comes into. A Guest that comes into an In Play place loses its Guest mark, and a card that comes into the Guests gets it. A Guest dropped on an Open Place fills it. A Board Session that a Trade sends to the Bench leaves the Board.
+A Sidebar drag that takes a card across the Bench line and lets it go on a card on the other side. The two cards exchange their positions on the Board, and no other card moves, so the Bench line stays under the same number of cards. A Board Session that a Trade sends below the Bench line leaves the Board.
 _Avoid_: swap, Replace from Bench (when the replaced card does not go to the end of the Bench), exchange
 
 **Move Up / Move Down**:
-A key step of one card on the Board: Move Topic Up and Move Topic Down, the Move buttons of a card, and `muxify topic move up|down`. Inside a section it is a reorder. A step that would cross the Guests line or the Bench line changes the card's section instead, one section per step. Down from the last place makes the card the top Guest and leaves an Open Place. Up from the top Guest fills the lowest Open Place, or Trades with the last place when no place is open. Down from the last Guest is Bench. Up from the top of the Bench, or from any Benched card while the Bench is hidden, is Make a Guest. The user stays on the card, also on a hidden Bench. Up on the opened No Topic Session, which has no card, is Make a Guest: it becomes a Board Session at the end of the Guests. It has no Down. The CLI acts as if the Bench shows. Presses of the key made while a step runs each make one more step, and stop silently at the end.
+A key step of one card on the Board: Move Topic Up and Move Topic Down, the Move buttons of a card, and `muxify topic move up|down`. The card steps past its neighbour, and the Bench line counts as a neighbour. Down from the last card above the Bench line puts the card first below it, and Up from the first card below puts it last above. A Board Session that steps below the Bench line leaves the Board. A Pinned card moves only among the Pinned cards. The user stays on the card, also on a hidden Bench. Up on the opened No Topic Session, which has no card, is Unbench: it becomes a Board Session last above the Bench line. It has no Down. The CLI uses the same rule. Presses of the key made while a step runs each make one more step, and stop silently at the end.
 _Avoid_: shift, nudge, Trade (when you mean a key step)
 
 **Board**:
-The cards of an Environment's open Topics and Board Sessions in one order, and the Sidebar view that shows them: the Pinned cards, the In Play places, the Guests and the Bench. Switch to Board shows it, and `muxify environment show` lists it.
+The cards of an Environment's open Topics and Board Sessions in one order, and the Sidebar view that shows them: the Pinned cards, then one list with the Bench line in it. The cards above the Bench line show, and the cards below it are the Bench. Switch to Board shows it, and `muxify environment show` lists it.
 _Avoid_: Topics list, Topics view, Topics mode, list of Topics
 
 **Board Session**:
-A No Topic Session that has a card on the Board, live or Dormant. Its card is Pinned, takes an In Play place or is a Guest, by the rules of a Topic's card, but it is never on the Bench, and it cannot be Settled, Forgotten, Noted or Tagged. Make a Guest of a No Topic Session makes one, and Bench takes its card off the Board. The state database keeps its place and its Remembered Session, and the live Session points at it with `@muxify_session_id`, so a tmux restart does not end it: it is Dormant until the user opens it. When its Session goes into a Topic or ends while Muxify watches, its card leaves the Board.
-_Avoid_: Lock, Locked Session, Guest Session (say a Board Session in the Guests), Session card (the Config key `sidebar.session_cards`), `@muxify_lock` (the tmux option of an older Muxify)
+A No Topic Session that has a card on the Board, live or Dormant. Its card is Pinned or above the Bench line, by the rules of a Topic's card, but it is never on the Bench, and it cannot be Settled, Forgotten, Noted or Tagged. Unbench of a No Topic Session makes one. Bench, and each move that takes its card below the Bench line, takes its card off the Board. The state database keeps its position and its Remembered Session, and the live Session points at it with `@muxify_session_id`, so a tmux restart does not end it: it is Dormant until the user opens it. When its Session goes into a Topic or ends while Muxify watches, its card leaves the Board.
+_Avoid_: Lock, Locked Session, Guest Session, Session card (the Config key `sidebar.session_cards`), `@muxify_lock` (the tmux option of an older Muxify)
 
 ### Browser
 
@@ -322,16 +318,12 @@ A native macOS Muxify window, with its own Active Environment, Location, termina
 _Avoid_: instance, Window (without "App", when you mean the native window)
 
 **Location**:
-What an App Window shows in the Terminal's place: a Window, an Empty Topic page or an Open Place page. Each App Window has one Location, and the Active Topic comes from it. An Open Place page has no Active Topic.
+What an App Window shows in the Terminal's place: a Window or an Empty Topic page. Each App Window has one Location, and the Active Topic comes from it.
 _Avoid_: place, focus, selection, current Window (when an Empty Topic page shows)
 
 **Empty Topic page**:
 The page in the Terminal's place for a Topic with no live Session, whether Empty, Dormant or Settled, for a Dormant Board Session, or for No Topic when it has no Window. It offers Add a Session, or Reopen and Start Fresh.
 _Avoid_: Topic page, empty view, Empty (when you mean the page of a Dormant or Settled Topic)
-
-**Open Place page**:
-The page in the Terminal's place for an Open Place: a search field and the Guests, then the Benched Topics, in the order of the Board, each drawn as its Sidebar card. Typing hides the cards that do not match. A click or ↩ on a row fills the place with that card and opens it. ⎋ only clears the search. Every App Window keybind still acts on it.
-_Avoid_: Home window, Home, fill sheet, Fill Open Place step
 
 **Intent**:
 A move to a Location that the Terminal does not show yet, such as a click on a Window row before tmux switches the Client. An App Window has at most one Intent, and a new one replaces it.
@@ -358,7 +350,7 @@ tmux showing one Pane of a Window alone, until the user zooms it again. It never
 _Avoid_: Maximize (when you mean a Pane), full screen
 
 **Hint**:
-The key that Muxify shows on a Topic or Session card, an Open Place, a Window row, a Tab or the Terminal while the user holds a modifier alone, such as ⌃2, or at all times on the cards, Window rows and Tabs where the Config turns that on. When it shows at all times, it is the key alone, such as 2. Pressing that key goes to what the Hint is on.
+The key that Muxify shows on a Topic or Session card, a Window row, a Tab or the Terminal while the user holds a modifier alone, such as ⌃2, or at all times on the cards, Window rows and Tabs where the Config turns that on. When it shows at all times, it is the key alone, such as 2. Pressing that key goes to what the Hint is on. The Bench line has no Hint, and ⌃N counts only the cards that show.
 _Avoid_: badge, number, label, Notification (when you mean the key mark)
 
 **Summary**:
@@ -412,7 +404,7 @@ The ranked list of an Action's step, such as Add a Session or Move. Each has a n
 _Avoid_: picker, dropdown, menu
 
 **Check step**:
-A palette step that lists Topics and Board Sessions with a box on each, before an Action on the checked ones. Choose In Play starts with it.
+A palette step that lists Topics and Board Sessions with a box on each, before an Action on the checked ones. Choose Unbenched… starts with it.
 _Avoid_: pick step, chips, mark, multi-select, selection
 
 ### Git
