@@ -20,12 +20,12 @@ final class BenchTests: XCTestCase {
     private func model(inPlay: Int, benchShown: Bool = false, at place: String? = nil,
                        records: [TopicRecord]? = nil, windows: [TmuxWindow]? = nil,
                        boardSessions: [BoardSession] = [], benchPeek: BoardModel.BenchPeek? = nil) -> BoardModel {
-        var config = Config()
-        config.topics.inPlay = inPlay
+        let config = Config()
+        let line = BenchLineFixture(records: records ?? self.records, boardSessions: boardSessions, above: inPlay)
         let location: Location? = place.map { place in
             place.hasPrefix("@") ? .window(WindowID(rawValue: place)!) : .emptyTopic(.topic(place))
         }
-        return BoardModel(records: records ?? self.records, boardSessions: boardSessions, windows: windows ?? self.windows, config: config,
+        return BoardModel(records: line.records, benchLine: line.benchLine, boardSessions: line.boardSessions, windows: windows ?? self.windows, config: config,
                            selection: TopicSelection(), location: location, benchShown: benchShown, benchPeek: benchPeek)
     }
 
@@ -243,9 +243,7 @@ final class BenchTests: XCTestCase {
     }
 
     func testSessionsModeHasNoBench() {
-        var config = Config()
-        config.topics.inPlay = 1
-        let sessions = BoardModel(records: records, windows: windows, config: config, selection: TopicSelection(), mode: .sessions)
+        let sessions = BoardModel(records: records, windows: windows, config: Config(), selection: TopicSelection(), mode: .sessions)
         XCTAssertNil(sessions.isBenchShown)
     }
 }

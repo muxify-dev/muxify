@@ -83,8 +83,7 @@ public struct Board {
 
     public init(records: [TopicRecord], benchLine: Double? = nil, boardSessions: [BoardSession] = [], windows: [TmuxWindow], marks: AgentMarks,
                 topics: Config.Topics) {
-        let order = TopicCards.order(records: records, boardSessions: boardSessions, benchLine: benchLine,
-                                     defaultLinePosition: topics.inPlay)
+        let order = TopicCards.order(records: records, boardSessions: boardSessions, benchLine: benchLine)
         let open = Set(order.records.map(\.id))
         let boardSessionsBySession = order.boardSessions.bySession(in: windows, open: open).mapValues(\.id)
         let labels = TopicLabels(records)

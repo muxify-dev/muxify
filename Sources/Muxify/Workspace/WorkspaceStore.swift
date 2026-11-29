@@ -1057,10 +1057,11 @@ final class WorkspaceStore {
         link.features.contains(.topics) && !changingTopic && board.topicsEnabled && board.rows.contains { !$0.isPinned }
     }
 
-    /// The check step of Choose In Play, with the cards In Play checked: the places and the Guests.
+    /// The check step of Choose In Play, with the cards above the Bench line checked. STOPGAP until step 5 renames it: its
+    /// limit is how many cards are above the line now, as `topics.in_play` was before ADR 0106.
     func presentChooseInPlay(keepingHistory: Bool = false) {
         guard canChooseInPlay else { return }
-        let draft = CheckDraft(action: .chooseInPlay(places: topicConfig.inPlay), checked: Set(board.cut.above.map(\.id)))
+        let draft = CheckDraft(action: .chooseInPlay(places: board.cut.above.count), checked: Set(board.cut.above.map(\.id)))
         palette.begin(.check(draft), keepingHistory: keepingHistory)
     }
 

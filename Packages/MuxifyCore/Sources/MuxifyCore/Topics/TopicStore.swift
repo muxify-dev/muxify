@@ -16,22 +16,18 @@ public struct TopicContents: Equatable, Sendable {
     }
 }
 
-/// The Topic records in the state database: the `topics`, `open_places` (the Bench line's row) and `board_sessions` tables (`TopicTable`). It
+/// The Topic records in the state database: the `topics`, `bench_line` (one row) and `board_sessions` tables (`TopicTable`). It
 /// keeps no records of its own: every read and write goes to the database, so the app and the command line tool can
 /// both write. Each store has its own connection, which its copies share.
 public struct TopicStore: Sendable {
     public let paths: MuxifyPaths
-    /// The Config's `topics.in_play`. STOPGAP until the Bench line has its own table and import: with no Bench line
-    /// stored, it goes after this many cards.
-    public let inPlay: Int
     /// The Request that the command line runs through this store. Each write puts its `started` row in the ledger, in
     /// the transaction of the records, so the row is there exactly when the records changed. Nil in the app.
     public let request: PendingRequest?
     private let database: StateConnection
 
-    public init(paths: MuxifyPaths, inPlay: Int = Config.Topics.defaultInPlay, request: PendingRequest? = nil) {
+    public init(paths: MuxifyPaths, request: PendingRequest? = nil) {
         self.paths = paths
-        self.inPlay = inPlay
         self.request = request
         database = StateConnection(paths: paths)
     }
@@ -72,7 +68,7 @@ public struct TopicStore: Sendable {
         try database.use(creating: true) { connection in
             try connection.transaction {
                 let start = try TopicTable.contents(connection)
-                var transaction = TopicTransaction(records: start.records, inPlay: inPlay)
+                var transaction = TopicTransaction(records: start.records)
                 transaction.boardSessions = start.boardSessions
                 transaction.benchLine = start.benchLine
                 let result = try body(&transaction)
@@ -96,14 +92,11 @@ public struct TopicTransaction {
     public private(set) var records: [TopicRecord]
     /// The Board Sessions, live or Dormant, which share the records' order.
     public internal(set) var boardSessions: [BoardSession] = []
-    /// The stored order of the Bench line, which shares the records' order; nil while none is stored.
+    /// The stored order of the Bench line, which shares the records' order. The state database always has one.
     public internal(set) var benchLine: Double?
-    /// The Config's `topics.in_play`: where the Bench line goes while none is stored (see `TopicStore.inPlay`).
-    public let inPlay: Int
 
-    init(records: [TopicRecord], inPlay: Int = Config.Topics.defaultInPlay) {
+    init(records: [TopicRecord]) {
         self.records = records
-        self.inPlay = inPlay
     }
 
     public enum Failure: Error, CustomStringConvertible {
@@ -118,7 +111,7 @@ public struct TopicTransaction {
 
     /// The cards and the Bench line, in no order.
     public var entries: [BoardCard] {
-        BoardCard.all(records: records, boardSessions: boardSessions, benchLine: benchLine, defaultLinePosition: inPlay)
+        BoardCard.all(records: records, boardSessions: boardSessions, benchLine: benchLine)
     }
 
     /// Adds a new Topic directly above the Bench line. In the place of the Board Session `replacedSession`, whose card
@@ -292,15 +285,8 @@ public struct TopicTransaction {
         put(BoardChange(changed))
     }
 
-    /// Writes the change into the transaction. A change is computed from `entries`, which put a Bench line there while none
-    /// is stored, so the line is stored first, with the orders that gave it a place.
+    /// Writes the change into the transaction.
     private mutating func put(_ change: BoardChange) {
-        if benchLine == nil {
-            let cards = entries
-            records = cards.records
-            boardSessions = cards.boardSessions
-            benchLine = cards.benchLineOrder
-        }
         for record in change.entries.records {
             if let index = records.firstIndex(where: { $0.id == record.id }) { records[index] = record }
             else { records.append(record) }

@@ -30,10 +30,17 @@ final class EnvironmentSnapshotTests: XCTestCase {
 
     private func snapshot(_ records: [TopicRecord], benchLine: Double? = nil, boardSessions: [BoardSession] = [], windows: [TmuxWindow],
                           agents: [AgentPane] = [],
-                          inPlay: Int = Config.Topics.defaultInPlay, tags: ConfigTags? = nil) -> EnvironmentSnapshot {
+                          inPlay: Int = 3, tags: ConfigTags? = nil) -> EnvironmentSnapshot {
         var topics = Config.Topics()
-        topics.inPlay = inPlay
         topics.tags = tags
+        // Without a stored line, the line goes after the first `inPlay` cards that are not Pinned.
+        var records = records, boardSessions = boardSessions, benchLine = benchLine
+        if benchLine == nil {
+            let change = TopicOrder.placingFirstBenchLine(after: inPlay, in: records.map(BoardCard.topic) + boardSessions.map(BoardCard.session))
+            for changed in change.entries.records { records[records.firstIndex { $0.id == changed.id }!] = changed }
+            for changed in change.entries.boardSessions { boardSessions[boardSessions.firstIndex { $0.id == changed.id }!] = changed }
+            benchLine = change.entries.benchLineOrder
+        }
         let panes = agents.enumerated().map { index, agent in
             TmuxPane(id: "%\(index)", windowID: windows.first { $0.sessionID == agent.session }!.id, command: "claude", agent: "claude",
                      agentStatus: agent.status.rawValue, unread: agent.unread)

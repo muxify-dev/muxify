@@ -54,6 +54,7 @@ final class TopicStoreTests: XCTestCase {
     /// Inserts the records as they are, as another writer left them.
     private func seed(_ records: TopicRecord...) throws {
         for record in records { try paths.seedTopicRecords(record) }
+        try paths.seedBenchLine(1_000)
     }
 
     private func stored(_ id: String) throws -> [String: SQLiteValue] {
@@ -207,8 +208,9 @@ final class TopicStoreTests: XCTestCase {
     private func shown(_ store: TopicStore) throws -> [String] { TopicOrder.sorted(try records(store).map(BoardCard.topic)).records.map(\.id) }
 
     func testPinPutsATopicLastAmongPinnedCardsAndUnpinLastAboveTheBenchLine() throws {
-        let store = TopicStore(paths: paths, inPlay: 2)
+        let store = TopicStore(paths: paths)
         try seed(record("a", order: 0), record("b", order: 1), record("c", order: 2), record("d", order: 3), record("e", order: 4))
+        try paths.seedBenchLine(1.5)
         try store.write { try $0.pin(.topic("c"), true) }
         XCTAssertEqual(try shown(store), ["c", "a", "b", "d", "e"])
         try store.write { try $0.pin(.topic("e"), true) }
@@ -217,14 +219,14 @@ final class TopicStoreTests: XCTestCase {
         XCTAssertEqual(try shown(store), ["e", "a", "b", "c", "d"], "Unpin puts the Topic last above the line")
         XCTAssertEqual(try records(store).filter(\.isPinned).map(\.id), ["e"])
         let contents = try store.read()
-        let cut = TopicOrder.cut(BoardCard.all(records: contents.records, benchLine: contents.benchLine, defaultLinePosition: 2))
+        let cut = TopicOrder.cut(BoardCard.all(records: contents.records, benchLine: contents.benchLine))
         XCTAssertEqual(cut.above.map(\.id), [.topic("a"), .topic("b"), .topic("c")])
         XCTAssertEqual(cut.below.map(\.id), [.topic("d")])
         XCTAssertThrowsError(try store.write { try $0.pin(.topic("missing"), true) })
     }
 
     func testThePinOfABoardSessionIsSavedAndSurvivesARead() throws {
-        let store = TopicStore(paths: paths, inPlay: 2)
+        let store = TopicStore(paths: paths)
         try seed(record("a", order: 0))
         try store.write { $0.addToBoard(BoardSession(id: "s1", order: 0, isGuest: true)) }
         try store.write { try $0.pin(.session("s1"), true) }
@@ -237,7 +239,8 @@ final class TopicStoreTests: XCTestCase {
         let store = TopicStore(paths: paths)
         var pinned = record("p", order: 0)
         pinned.isPinned = true
-        try seed(record("a", order: .greatestFiniteMagnitude), pinned)
+        try seed(record("a", order: Double.greatestFiniteMagnitude.nextDown), pinned)
+        try paths.seedBenchLine(.greatestFiniteMagnitude)
         try store.write { try $0.pin(.topic("p"), false) }
         XCTAssertEqual(try shown(store), ["a", "p"])
         XCTAssertTrue(try records(store).allSatisfy { !$0.isPinned && $0.order?.isFinite == true })

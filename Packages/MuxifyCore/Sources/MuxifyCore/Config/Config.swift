@@ -117,9 +117,10 @@ public struct Config: Equatable {
         public var sessionOrder = SessionOrder.oldestFirst
         /// Nil: Tags are off, and `#` in New Topic is plain title text.
         public var tags: ConfigTags?
-        public static let defaultInPlay = 3
-        /// The number of In Play places. The other regular cards that are not Pinned wait on the Bench.
-        public var inPlay = defaultInPlay
+        /// What `topics.in_play` was, for the one-time import of the Bench line (`TopicTable.importBenchLine`) and for
+        /// nothing else: the number of In Play places, when the Config sets one. The Config also gets a problem.
+        public static let importedInPlayDefault = 3
+        public internal(set) var importedInPlay: Int?
         /// The days that Forget Settled Older Than… offers first. It forgets nothing by itself.
         public var forgetSettledOlderThan = 14
         /// When Muxify launches, it Reopens every Dormant open Topic, once per launch per Environment. False: Dormant
@@ -574,12 +575,6 @@ public struct Config: Equatable {
         #   # oldest_first or newest_first. Once you move a Session, the Topic
         #   # keeps your order, and a new Session goes to this order's end.
         #   session_order: oldest_first
-        #   # The number of In Play places. The Sidebar shows the Pinned cards,
-        #   # the cards in these places and the Guests. The other Topics wait on
-        #   # the Bench, behind one line that shows them. A new Topic is a Guest
-        #   # at the end of the Guests, and so is a card that you Unpin. A
-        #   # returning Settled Topic goes to the top of the Bench.
-        #   in_play: 3
         #   # The number of days that Forget Settled Older Than… offers first.
         #   # It forgets the Settled Topics that were Settled more days ago.
         #   # Muxify never forgets a Topic by itself.
@@ -900,7 +895,8 @@ private struct ConfigReader {
                 config.topics.sessionOrder = order
             case "tags": readTags(value)
             case "in_play":
-                if let places = count(value, "topics.in_play", atLeast: 1) { config.topics.inPlay = places }
+                if value.tag == Yams.Tag(.int), let places = value.int, places >= 1 { config.topics.importedInPlay = places }
+                problem(at: key, "topics.in_play is gone: the Bench line splits the cards, and you move it in the Sidebar")
             case "forget_settled_older_than":
                 if let days = count(value, "topics.forget_settled_older_than", atLeast: 1) { config.topics.forgetSettledOlderThan = days }
             case "reopen_at_launch":

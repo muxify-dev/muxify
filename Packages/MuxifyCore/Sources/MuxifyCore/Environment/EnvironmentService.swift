@@ -31,7 +31,7 @@ public struct EnvironmentService: Sendable {
         self.notifications = notifications
         self.worktreesRoot = worktreesRoot
         self.request = request
-        store = TopicStore(paths: paths, inPlay: topics.inPlay, request: request)
+        store = TopicStore(paths: paths, request: request)
     }
 
     /// `client` is the host's tmux client: the one that types keys for a plan and that switches to the result.
@@ -73,7 +73,7 @@ public struct EnvironmentService: Sendable {
     /// tmux gave it.
     func serverSnapshot() throws -> TmuxSnapshot {
         var snapshot = try server.snapshot()
-        _ = try? BoardSession.importLegacy(from: &snapshot, into: TopicStore(paths: paths, inPlay: topics.inPlay)) { try server.run($0) }
+        _ = try? BoardSession.importLegacy(from: &snapshot, into: TopicStore(paths: paths)) { try server.run($0) }
         return snapshot
     }
 

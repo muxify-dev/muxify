@@ -76,13 +76,10 @@ public enum BoardCard: Equatable, Sendable {
     case benchLine(order: Double)
 
     /// The open and Settled Topics of `records`, the Board Sessions, live or Dormant, and the Bench line. `benchLine` is
-    /// its stored order. STOPGAP until the Bench line has its own table: with none stored, the line goes after the first
-    /// `defaultLinePosition` cards that are not Pinned.
-    public static func all(records: [TopicRecord], boardSessions: [BoardSession] = [], benchLine: Double? = nil,
-                           defaultLinePosition: Int = Config.Topics.defaultInPlay) -> [BoardCard] {
+    /// its stored order. The state database always stores one; with nil the list has no line, and every card is above it.
+    public static func all(records: [TopicRecord], boardSessions: [BoardSession] = [], benchLine: Double? = nil) -> [BoardCard] {
         let cards = records.map(BoardCard.topic) + boardSessions.map(BoardCard.session)
-        if let benchLine { return cards + [.benchLine(order: benchLine)] }
-        return TopicOrder.addingDefaultBenchLine(after: defaultLinePosition, to: cards)
+        return benchLine.map { cards + [.benchLine(order: $0)] } ?? cards
     }
 
     public var id: BoardCardID {
@@ -282,16 +279,45 @@ public enum TopicOrder {
         BenchLineCut(sorted(entries).filter { !$0.isPinned }, isLine: \.isBenchLine)
     }
 
-    /// STOPGAP until the Bench line has its own table: `cards` with a Bench line after the first `count` of those that are
-    /// not Pinned. When no finite order fits between that card and the next, the cards that are not Pinned take the
-    /// orders 0, 1, 2… here, in memory, so the line gets one; a write that touches them saves it.
-    static func addingDefaultBenchLine(after count: Int, to cards: [BoardCard]) -> [BoardCard] {
+    /// The one-time import of the old three sections: how many of the open cards of `cards` that are not Pinned, in order,
+    /// are above the Bench line when `places` In Play places hold them (see `TopicTable.importBenchLine`). It is the
+    /// count up to the last card that the old Board showed. `openPlaceOrders` are the Open Place rows, each of which
+    /// held a place in its order among the cards.
+    static func cardsAboveInTheOldSections(_ cards: [BoardCard], openPlaceOrders: [Double], places: Int) -> Int {
+        let zone = sorted(cards).filter { !$0.isPinned }
+        var free = places
+        var above = 0
+        var pendingPlaces = openPlaceOrders.filter(\.isFinite).sorted()[...]
+        for (index, card) in zone.enumerated() {
+            while let place = pendingPlaces.first, place < rank(card) {
+                pendingPlaces = pendingPlaces.dropFirst()
+                if free > 0 { free -= 1 }
+            }
+            let isGuest: Bool
+            switch card {
+            case .topic(let record): isGuest = record.isGuest
+            case .session(let session): isGuest = session.isGuest
+            case .benchLine: continue
+            }
+            if isGuest { above = index + 1 }
+            else if free > 0 {
+                free -= 1
+                above = index + 1
+            } else if case .session = card { above = index + 1 }
+        }
+        return above
+    }
+
+    /// The first Bench line of an Environment: the change that puts it after the first `count` of the open cards of
+    /// `cards` that are not Pinned. It holds the line and, only when no finite order fits between the card before it and
+    /// the one after, the cards that are not Pinned with the orders 0, 1, 2… that make room. No other card changes.
+    static func placingFirstBenchLine(after count: Int, in cards: [BoardCard]) -> BoardChange {
         let zone = sorted(cards).filter { !$0.isPinned }
         let index = min(max(count, 0), zone.count)
         let lower = index > 0 ? rank(zone[index - 1]) : nil, upper = index < zone.count ? rank(zone[index]) : nil
-        if let order = rank(between: lower, and: upper) { return cards + [.benchLine(order: order)] }
-        let renumbered = Dictionary(zone.enumerated().map { ($1.id, $1.with(order: Double($0))) }, uniquingKeysWith: { first, _ in first })
-        return cards.map { renumbered[$0.id] ?? $0 } + [.benchLine(order: Double(index) - 0.5)]
+        if let order = rank(between: lower, and: upper) { return BoardChange([.benchLine(order: order)]) }
+        let renumbered = zone.enumerated().map { $1.with(order: Double($0)) }
+        return BoardChange(renumbered + [.benchLine(order: Double(index) - 0.5)])
     }
 
     /// A move stays among the entries with the same pin: an anchor in the other part puts the entry at the edge of its

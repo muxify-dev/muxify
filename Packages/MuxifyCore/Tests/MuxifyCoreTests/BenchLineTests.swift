@@ -212,13 +212,8 @@ final class BenchLineTests: XCTestCase {
         XCTAssertEqual(board.boardSessions.map(\.id).sorted(), ["below", "keep"], "only a card that crossed the line leaves")
     }
 
-    func testNoLineStoredPutsItAfterTheFirstCardsAndAWriteKeepsIt() throws {
-        var board = TopicTransaction(records: ["a", "b", "c", "d"].enumerated().map { index, id in
-            var record = TopicRecord(id: id, title: id)
-            record.order = Double(index)
-            return record
-        }, inPlay: 2)
-        XCTAssertEqual(sidebar(board), "a b | c d")
+    func testABenchKeepsTheStoredLine() throws {
+        var board = transaction("a b | c d")
         try board.bench(.topic("a"))
         XCTAssertEqual(sidebar(board), "b | a c d")
         XCTAssertNotNil(board.benchLine)

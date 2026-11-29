@@ -3,10 +3,9 @@ import XCTest
 
 final class TopicNavigationTests: XCTestCase {
     private func model(_ records: [TopicRecord], _ windows: [TmuxWindow], _ selection: TopicSelection,
-                       inPlay: Int = Config.Topics.defaultInPlay) -> BoardModel {
-        var config = Config()
-        config.topics.inPlay = inPlay
-        return BoardModel(records: records, windows: windows, config: config, selection: selection,
+                       inPlay: Int = 3) -> BoardModel {
+        let line = BenchLineFixture(records: records, above: inPlay)
+        return BoardModel(records: line.records, benchLine: line.benchLine, windows: windows, config: Config(), selection: selection,
                         location: selection.windowLocation)
     }
 

@@ -2080,7 +2080,7 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
 
         let shown = try await run(cli, arguments: ["environment", "show"], environment: environment)
         XCTAssertEqual(shown.status, 0, shown.output)
-        XCTAssertTrue(shown.stdout.contains("In Play (3)\n1\tdormant session\t\(boardSession.id)\tnotes\n"), shown.stdout)
+        XCTAssertTrue(shown.stdout.contains("In Play (1)\n1\tdormant session\t\(boardSession.id)\tnotes\n"), shown.stdout)
 
         let reopened = try await run(cli, arguments: ["topic", "reopen", "--board-session", boardSession.id], environment: environment)
         XCTAssertEqual(reopened.status, 0, reopened.output)

@@ -42,7 +42,7 @@ extension EnvironmentService {
             switch move {
             case .up, .down:
                 let cards = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions,
-                                             benchLine: contents.benchLine, defaultLinePosition: topics.inPlay)
+                                             benchLine: contents.benchLine)
                 let step: TopicCards.Step = move == .up ? .up : .down
                 var outcome = TopicCards.step(card.id, step, in: cards)
                 // The No Topic Session has no card, which `card` let through for this step.
@@ -115,7 +115,7 @@ extension EnvironmentService {
             let card = try self.card(request.target, caller: request.caller, contents: contents, snapshot: snapshot, client: client,
                                      allowSessionWithoutCard: true)
             let cards = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions,
-                                         benchLine: contents.benchLine, defaultLinePosition: topics.inPlay)
+                                         benchLine: contents.benchLine)
             if let window = card.withoutCard {
                 try addToBoard(window, snapshot: snapshot, client: client, phase: &phase)
             } else if TopicOrder.cut(cards).below.contains(where: { $0.id == card.id }) {

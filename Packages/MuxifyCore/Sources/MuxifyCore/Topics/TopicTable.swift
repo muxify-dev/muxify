@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Topic records, the Bench line and the Board Sessions in the state database: the `topics`, `open_places` and
+/// The Topic records, the Bench line and the Board Sessions in the state database: the `topics`, `bench_line` and
 /// `board_sessions` tables, how a record maps to a row, and the one-time import of `topics.json`.
 enum TopicTable {
     /// One row for each Topic, keyed by its id. Each scalar field has a column; `sessions` and `tags` are JSON text,
@@ -50,6 +50,13 @@ enum TopicTable {
     /// ignores this one.
     static let boardSessionPinsMigration = StateDatabase.Migration(
         "ALTER TABLE board_sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
+    )
+
+    /// Step 8: the Bench line of the Environment, one row with its place in the order of the cards (ADR 0106). The
+    /// columns `topics.guest` and `board_sessions.guest` and the table `open_places` stay, since an older build reads
+    /// them; the new code reads and writes none of them, except `importBenchLine`.
+    static let benchLineMigration = StateDatabase.Migration(
+        #"CREATE TABLE bench_line ("order" REAL NOT NULL)"#
     )
 
     /// The columns of a record besides `id`, in the order `values(of:)` gives them.
@@ -106,10 +113,6 @@ enum TopicTable {
         value?.text.flatMap { try? JSONDecoder().decode(type, from: Data($0.utf8)) }
     }
 
-    /// STOPGAP until step 3 adds the `bench_line` table and its import: the Bench line is the one row of `open_places`
-    /// with this id. The Open Places that an older build wrote stay there, and nothing reads them.
-    static let benchLineRow = "bench-line"
-
     // MARK: - Reads and writes
 
     /// Every record in id order, by bytes, the Open Places in the order they were added, and the Board Sessions in id
@@ -118,7 +121,7 @@ enum TopicTable {
         let records = try connection.query("SELECT id, \(quoted.joined(separator: ", ")) FROM topics ORDER BY id") { row in
             record(id: row.text(0) ?? "", Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, row.value(Int32($0 + 1))) }))
         }
-        let benchLine = try connection.query(#"SELECT "order" FROM open_places WHERE id = ?"#, benchLineRow) { $0.double(0) }.first
+        let benchLine = try connection.query(#"SELECT "order" FROM bench_line LIMIT 1"#) { $0.double(0) }.first
         let boardSessions = try connection.query(#"SELECT id, "order", pinned, guest, session FROM board_sessions ORDER BY id"#) { row in
             BoardSession(id: row.text(0) ?? "", order: row.double(1), isPinned: row.value(2).isTrue, isGuest: row.value(3).isTrue,
                          session: decoded(JSONValue.self, row.value(4)) ?? .object([:]))
@@ -149,7 +152,7 @@ enum TopicTable {
                 continue
             }
             let was = values(of: old), now = values(of: record)
-            let changed = columns.filter { was[$0] != now[$0] }
+            let changed = columns.filter { $0 != "guest" && was[$0] != now[$0] }
             guard !changed.isEmpty else { continue }
             let sets = changed.map { "\"\($0)\" = ?" }.joined(separator: ", ")
             let statement = try connection.prepare("UPDATE topics SET \(sets) WHERE id = ?")
@@ -157,7 +160,8 @@ enum TopicTable {
             while try statement.step() {}
         }
         if let order = end.benchLine, order != start.benchLine {
-            try connection.execute(#"INSERT OR REPLACE INTO open_places (id, "order") VALUES (?, ?)"#, benchLineRow, order)
+            try connection.execute("DELETE FROM bench_line")
+            try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, order)
         }
         let boardSessions = Dictionary(start.boardSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let boardSessionIDs = Set(end.boardSessions.map(\.id))
@@ -177,16 +181,43 @@ enum TopicTable {
             if old.isPinned != boardSession.isPinned {
                 try connection.execute("UPDATE board_sessions SET pinned = ? WHERE id = ?", boardSession.isPinned, boardSession.id)
             }
-            if old.isGuest != boardSession.isGuest {
-                try connection.execute("UPDATE board_sessions SET guest = ? WHERE id = ?", boardSession.isGuest, boardSession.id)
-            }
             if old.session != boardSession.session {
                 try connection.execute("UPDATE board_sessions SET session = ? WHERE id = ?", json(boardSession.session), boardSession.id)
             }
         }
     }
 
-    // MARK: - The import
+    // MARK: - The imports
+
+    /// The first Bench line of an Environment, from the three sections that ADR 0106 replaces. It runs on every open and
+    /// does nothing once `bench_line` has its row, so a second run changes nothing. The cut is the old rule on the stored
+    /// order: a card that is not a Guest takes a place while `places` remain, an Open Place row takes one too, a Board
+    /// Session past the last place counts as a Guest, and a Guest is above the line. The line goes after the last card
+    /// above; a Benched card that the stored order puts before it shows too, so no card is lost. The Open Places are
+    /// dropped, and so is a `bench-line` row of `open_places` from an earlier step. A fresh database has no card, so its
+    /// line is one row with the order -1.
+    static func importBenchLine(_ connection: SQLiteConnection, _ paths: MuxifyPaths, report: (String) -> Void) throws {
+        guard try connection.query("SELECT COUNT(*) FROM bench_line") { $0.int(0) }.first == 0 else { return }
+        let contents = try contents(connection)
+        let openPlaces = try connection.query(#"SELECT "order" FROM open_places WHERE id <> 'bench-line'"#) { $0.double(0) }
+        var places = Config.Topics.importedInPlayDefault
+        if case .success(let config) = Config.load(path: paths.configFile.path, read: { try? String(contentsOfFile: $0, encoding: .utf8) }) {
+            places = config.topics.importedInPlay ?? places
+        }
+        let cards = BoardCard.all(records: contents.records, boardSessions: contents.boardSessions)
+        let above = TopicOrder.cardsAboveInTheOldSections(cards, openPlaceOrders: openPlaces, places: places)
+        let change = TopicOrder.placingFirstBenchLine(after: above, in: cards)
+        for entry in change.entries {
+            switch entry {
+            case .topic(let record):
+                try connection.execute(#"UPDATE topics SET "order" = ? WHERE id = ?"#, record.order, record.id)
+            case .session(let boardSession):
+                try connection.execute(#"UPDATE board_sessions SET "order" = ? WHERE id = ?"#, boardSession.order, boardSession.id)
+            case .benchLine(let order):
+                try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, order)
+            }
+        }
+    }
 
     /// `topics.json` as an older Muxify wrote it: an object with a `records` array. Its `open_places` array is not
     /// imported, since no card fills an Open Place any more (ADR 0106).

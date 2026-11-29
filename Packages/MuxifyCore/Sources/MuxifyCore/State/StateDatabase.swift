@@ -33,11 +33,13 @@ public enum StateDatabase {
         VisitTable.migration,
         TopicTable.boardSessionsMigration,
         TopicTable.boardSessionPinsMigration,
+        TopicTable.benchLineMigration,
     ]
 
     /// The one-time imports, run after `migrations` on every open.
     static let imports: [Import] = [
         TopicTable.importRecordsFile,
+        TopicTable.importBenchLine,
         WorktreeTable.importRecordFiles,
         BrowserHistoryTable.importFile,
     ]

@@ -23,10 +23,8 @@ public enum TopicCards {
 
     /// The open Topics, the Board Sessions, live or Dormant, and the Bench line, in list order: Pinned first.
     /// `benchLine` is the Bench line's stored order; see `BoardCard.all` for the case that none is stored.
-    public static func order(records: [TopicRecord], boardSessions: [BoardSession] = [], benchLine: Double? = nil,
-                             defaultLinePosition: Int = Config.Topics.defaultInPlay) -> [BoardCard] {
-        TopicOrder.sorted(BoardCard.all(records: records, boardSessions: boardSessions, benchLine: benchLine,
-                                        defaultLinePosition: defaultLinePosition))
+    public static func order(records: [TopicRecord], boardSessions: [BoardSession] = [], benchLine: Double? = nil) -> [BoardCard] {
+        TopicOrder.sorted(BoardCard.all(records: records, boardSessions: boardSessions, benchLine: benchLine))
     }
 
     /// What one step does to the card. The Bench line counts as a neighbor, so the card moves one place in the whole

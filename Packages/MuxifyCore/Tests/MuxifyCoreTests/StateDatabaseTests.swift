@@ -53,7 +53,7 @@ final class StateDatabaseTests: XCTestCase {
         try stepSix.execute(#"INSERT INTO board_sessions (id, "order", guest, session) VALUES (?, ?, ?, ?)"#, "s2", 2.0, false, "{}")
 
         let connection = try StateDatabase.open(paths)
-        XCTAssertEqual(try StateDatabase.userVersion(connection), 7)
+        XCTAssertEqual(try StateDatabase.userVersion(connection), 8)
         XCTAssertEqual(try TopicTable.contents(connection).boardSessions, [
             BoardSession(id: "s1", order: 1, isPinned: false, isGuest: true, session: .object(["name": .string("notes")])),
             BoardSession(id: "s2", order: 2, isPinned: false, isGuest: false),
@@ -105,7 +105,7 @@ final class StateDatabaseTests: XCTestCase {
                 throw Refused()
             })
         }
-        let other = try StateDatabase.open(paths)
+        let other = try StateDatabase.open(paths, migrations: [StateDatabase.Migration("CREATE TABLE notes (text TEXT)")], imports: [])
         XCTAssertEqual(try other.query("SELECT text FROM notes") { $0.text(0) }, ["kept"])
     }
 
@@ -184,7 +184,7 @@ final class StateDatabaseTests: XCTestCase {
         b.tags = [Tag(name: "backend")!, Tag(name: "ops")!]
         b.note = "Bisect"
         XCTAssertEqual(contents.records, [a, b])
-        XCTAssertNil(contents.benchLine, "an Open Place of an older Muxify is no Bench line")
+        XCTAssertEqual(contents.benchLine, -1, "an Open Place of an older Muxify is no card: the line is the one that the import wrote")
         XCTAssertEqual(try paths.storedJSON("b", "tags"), .array([.string("backend"), .string("ops")]))
     }
 
@@ -213,8 +213,102 @@ final class StateDatabaseTests: XCTestCase {
             XCTAssertTrue(problems.first?.hasPrefix("\(paths.topicRecords.path) is not a Topic records file") == true, "\(problems)")
             XCTAssertEqual(try Data(contentsOf: paths.topicRecords), Data(text.utf8), "the file is left for the user")
             XCTAssertFalse(FileManager.default.fileExists(atPath: migratedFile.path))
-            XCTAssertEqual(try TopicStore(paths: paths).read(), TopicContents(records: []))
+            XCTAssertEqual(try TopicStore(paths: paths).read(), TopicContents(records: [], benchLine: -1))
         }
+    }
+
+    // MARK: - The Bench line
+
+    /// A step-7 database, as an older Muxify left it, with `config` as the Config file when given.
+    private func stepSevenDatabase(config: String? = nil) throws -> SQLiteConnection {
+        if let config {
+            let file = root.appendingPathComponent("config.yaml")
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            try Data(config.utf8).write(to: file)
+            paths = MuxifyPaths(environment: ["XDG_STATE_HOME": root.path, "MUXIFY_CONFIG": file.path], home: "/nonexistent")
+        }
+        let connection = try StateDatabase.open(paths, migrations: Array(StateDatabase.migrations.prefix(7)), imports: [])
+        XCTAssertEqual(try StateDatabase.userVersion(connection), 7)
+        return connection
+    }
+
+    private func insertTopic(_ connection: SQLiteConnection, _ id: String, order: Double, guest: Bool = false, pinned: Bool = false) throws {
+        try connection.execute(#"INSERT INTO topics (id, title, "order", guest, pinned) VALUES (?, ?, ?, ?, ?)"#, id, id, order, guest, pinned)
+    }
+
+    private func cardIDs(_ contents: TopicContents) -> [String] {
+        TopicOrder.sorted(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)).map { card in
+            switch card {
+            case .topic(let record): return record.id
+            case .session(let session): return "~" + session.id
+            case .benchLine: return "|"
+            }
+        }
+    }
+
+    func testStepEightTurnsTheThreeSectionsIntoOneLineAfterTheLastGuestAndKeepsEveryCardInOrder() throws {
+        let old = try stepSevenDatabase(config: "topics:\n  in_play: 3\n")
+        // Two places, an Open Place, four Guests (two Topics, two Board Sessions), then 36 Benched cards.
+        try insertTopic(old, "place0", order: 0)
+        try insertTopic(old, "place1", order: 1)
+        try old.execute(#"INSERT INTO open_places (id, "order") VALUES ('free', 2)"#)
+        try insertTopic(old, "guest0", order: 3, guest: true)
+        try old.execute(#"INSERT INTO board_sessions (id, "order", guest) VALUES ('g1', 4, 1), ('g2', 5, 1)"#)
+        try insertTopic(old, "guest3", order: 6, guest: true)
+        for index in 0..<36 { try insertTopic(old, String(format: "bench%02d", index), order: Double(7 + index)) }
+        try insertTopic(old, "pinned", order: 0, pinned: true)
+        let ordersBefore = try old.query(#"SELECT "order" FROM topics ORDER BY id"#) { $0.double(0) }
+        XCTAssertEqual(ordersBefore.count, 41, "39 Topics and the Pinned one, besides the two Board Sessions")
+
+        let connection = try StateDatabase.open(paths)
+        let contents = try TopicTable.contents(connection)
+        var expected = ["pinned", "place0", "place1", "guest0", "~g1", "~g2", "guest3", "|"]
+        expected.insert(contentsOf: (0..<36).map { String(format: "bench%02d", $0) }, at: expected.endIndex)
+        XCTAssertEqual(cardIDs(contents), expected, "the line is after the sixth card, and the 42 cards keep their order")
+        XCTAssertEqual(contents.records.count + contents.boardSessions.count, 42 + 1, "the 42 cards and the Pinned one; no Open Place")
+        XCTAssertEqual(TopicOrder.cut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine))
+            .above.count, 6)
+        XCTAssertEqual(contents.records.map(\.order), ordersBefore, "no card gets another order")
+
+        let second = try StateDatabase.open(paths)
+        XCTAssertEqual(try TopicTable.contents(second), contents, "a second open changes nothing")
+        XCTAssertEqual(try second.query("SELECT COUNT(*) FROM bench_line") { $0.int(0) }, [1])
+    }
+
+    func testTheImportReadsInPlayFromTheConfigAndNeverAgain() throws {
+        let old = try stepSevenDatabase(config: "topics:\n  in_play: 1\n")
+        for (index, id) in ["a", "b", "c"].enumerated() { try insertTopic(old, id, order: Double(index)) }
+        let first = try TopicTable.contents(try StateDatabase.open(paths))
+        XCTAssertEqual(cardIDs(first), ["a", "|", "b", "c"])
+        try Data("topics:\n  in_play: 3\n".utf8).write(to: root.appendingPathComponent("config.yaml"))
+        XCTAssertEqual(cardIDs(try TopicTable.contents(try StateDatabase.open(paths))), ["a", "|", "b", "c"], "the Config is read once")
+    }
+
+    func testTheImportDropsAnOpenPlaceThatTheStopgapWroteAsABenchLine() throws {
+        let old = try stepSevenDatabase()
+        for (index, id) in ["a", "b", "c", "d", "e"].enumerated() { try insertTopic(old, id, order: Double(index)) }
+        try old.execute(#"INSERT INTO open_places (id, "order") VALUES ('bench-line', 0.5)"#)
+        XCTAssertEqual(cardIDs(try TopicTable.contents(try StateDatabase.open(paths))), ["a", "b", "c", "|", "d", "e"],
+                       "the default of 3 places, and the stopgap row is no place")
+    }
+
+    func testAnOlderWriterThatSavesAfterTheImportLosesNoCard() throws {
+        let old = try stepSevenDatabase()
+        for (index, id) in ["a", "b", "c", "d"].enumerated() { try insertTopic(old, id, order: Double(index)) }
+        let imported = try TopicTable.contents(try StateDatabase.open(paths))
+        // The older build knows no bench_line: it writes its guest marks and an Open Place, and adds a Topic.
+        try old.execute("UPDATE topics SET guest = 1 WHERE id = 'd'")
+        try old.execute(#"INSERT INTO open_places (id, "order") VALUES ('free', 9)"#)
+        try insertTopic(old, "late", order: 10)
+        let after = try TopicTable.contents(try StateDatabase.open(paths))
+        XCTAssertEqual(Set(cardIDs(after)), Set(cardIDs(imported) + ["late"]))
+        XCTAssertEqual(after.benchLine, imported.benchLine, "the older writer leaves the line where it was")
+    }
+
+    func testAFreshDatabaseHasOneLineAndNoCard() throws {
+        let connection = try StateDatabase.open(paths)
+        XCTAssertEqual(try connection.query(#"SELECT "order" FROM bench_line"#) { $0.double(0) }, [-1])
+        XCTAssertEqual(cardIDs(try TopicTable.contents(connection)), ["|"])
     }
 
     // MARK: - The import of the Muxify Worktree record files

@@ -54,10 +54,18 @@ extension MuxifyPaths {
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
 
+    /// Puts the Bench line at `order`, as another writer does.
+    func seedBenchLine(_ order: Double) throws {
+        try withStateDatabase { connection in
+            try connection.execute("DELETE FROM bench_line")
+            try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, order)
+        }
+    }
+
     /// The stored order of the Bench line; nil when none is stored.
     func storedBenchLine() throws -> Double? {
         try withStateDatabase { connection in
-            try connection.query(#"SELECT "order" FROM open_places WHERE id = ?"#, TopicTable.benchLineRow) { $0.double(0) }.first
+            try connection.query(#"SELECT "order" FROM bench_line"#) { $0.double(0) }.first
         }
     }
 }

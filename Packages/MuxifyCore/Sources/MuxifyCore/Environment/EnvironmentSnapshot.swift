@@ -194,9 +194,9 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         }
         pinned = list.pinned.map(Card.init)
         // STOPGAP until step 4 adds the Bench line to the wire: the phone's `in_play` form, with the cards above the line
-        // as its places, no Guests, and the cards below it as its Bench. Its `limit` keeps the Config's number (ADR 0106).
+        // as its places, no Guests, and the cards below it as its Bench. Its `limit` is the number of cards above (ADR 0106).
         let cut = list.cut
-        unpinned = .inPlay(limit: max(topics.inPlay, cut.above.count), places: cut.above.map(Card.init), guests: [],
+        unpinned = .inPlay(limit: cut.above.count, places: cut.above.map(Card.init), guests: [],
                            bench: cut.below.map(Card.init))
         noTopic = firsts.filter { list.group(of: $0) == .noTopic }.map(\.sessionID)
     }
