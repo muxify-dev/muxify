@@ -4,45 +4,18 @@ import XCTest
 /// The order of the Board with one Bench line (ADR 0106). A Sidebar is written as its cards in order: `📌name` is
 /// Pinned, `~name` is a Board Session, `|` is the Bench line. The cards before the line show; the cards after it wait.
 final class BenchLineTests: XCTestCase {
-    /// The transaction for `sidebar`, with each card and the line in the order that it has there.
-    private func transaction(_ sidebar: String) -> TopicTransaction {
-        var records: [TopicRecord] = [], boardSessions: [BoardSession] = [], line: Double?
-        for (order, card) in sidebar.split(separator: " ").enumerated() {
-            var name = String(card)
-            if name == "|" {
-                line = Double(order)
-                continue
-            }
-            let pinned = name.hasPrefix("📌")
-            if pinned { name.removeFirst() }
-            if name.hasPrefix("~") {
-                boardSessions.append(BoardSession(id: String(name.dropFirst()), order: Double(order), isPinned: pinned, isGuest: false))
-                continue
-            }
-            var record = TopicRecord(id: name, title: name)
-            record.order = Double(order)
-            record.isPinned = pinned
-            records.append(record)
-        }
-        var transaction = TopicTransaction(records: records)
-        transaction.boardSessions = boardSessions
-        transaction.benchLine = line
-        return transaction
-    }
+    private func transaction(_ sidebar: String) -> TopicTransaction { SidebarNotation(sidebar).transaction }
 
     /// The Sidebar as the transaction's order shows it.
     private func sidebar(_ transaction: TopicTransaction) -> String {
-        let all = transaction.entries
-        let pinned = TopicOrder.sorted(all).filter(\.isPinned).map { "📌" + name($0) }
-        let cut = TopicOrder.cut(all)
-        return (pinned + cut.above.map(name) + ["|"] + cut.below.map(name)).joined(separator: " ")
+        let cut = transaction.cut
+        return (cut.pinned.map { "📌" + name($0) } + cut.above.map(name) + ["|"] + cut.below.map(name)).joined(separator: " ")
     }
 
     private func name(_ entry: BoardCard) -> String {
         switch entry {
         case .topic(let record): return record.id
         case .session(let session): return "~" + session.id
-        case .benchLine: return "|"
         }
     }
 
@@ -68,9 +41,9 @@ final class BenchLineTests: XCTestCase {
 
     func testANewBoardSessionLandsDirectlyAboveTheLineAndAnotherAddKeepsIt() {
         var board = transaction("a b | c")
-        board.addToBoard(BoardSession(id: "s", order: 0, isGuest: false, session: .object(["name": .string("s")])))
+        board.addToBoard(BoardSession(id: "s", order: 0, session: .object(["name": .string("s")])))
         let before = board.entries
-        board.addToBoard(BoardSession(id: "s", order: 0, isGuest: false))
+        board.addToBoard(BoardSession(id: "s", order: 0))
         XCTAssertEqual(board.entries, before)
         XCTAssertEqual(sidebar(board), "a b ~s | c")
     }
@@ -195,7 +168,7 @@ final class BenchLineTests: XCTestCase {
         XCTAssertEqual(sidebar(board), "a b c d | e")
         try board.moveBenchLine(after: .topic("a"))
         XCTAssertEqual(sidebar(board), "a | b c d e")
-        XCTAssertThrowsError(try board.moveBenchLine(after: .benchLine))
+        XCTAssertThrowsError(try board.moveBenchLine(after: .topic("gone")))
     }
 
     func testMovingTheLineAboveABoardSessionTakesItOffTheBoard() throws {
@@ -216,7 +189,7 @@ final class BenchLineTests: XCTestCase {
         try board.trade(.session("s"), with: .topic("b"))
         XCTAssertEqual(sidebar(board), "a b |")
         XCTAssertTrue(board.boardSessions.isEmpty)
-        XCTAssertThrowsError(try board.trade(.benchLine, with: .topic("a")))
+        XCTAssertThrowsError(try board.trade(.topic("gone"), with: .topic("a")))
     }
 
     func testReplaceFromBenchPutsTheReplacedCardAtTheEndOfTheList() throws {
@@ -252,14 +225,14 @@ final class BenchLineTests: XCTestCase {
         var board = transaction("a b | c d")
         try board.bench(.topic("a"))
         XCTAssertEqual(sidebar(board), "b | a c d")
-        XCTAssertNotNil(board.benchLine)
+        XCTAssertEqual(board.benchLine, 2, "Bench writes only the card: the line keeps its order")
     }
 
     /// Move Up and Move Down count the line as a neighbor: a step past it moves the card across.
     func testMoveStepsCountTheLineAsANeighbor() throws {
         var board = transaction("a b | c d")
         func step(_ id: String, _ step: TopicCards.Step, benchShown: Bool = true) throws {
-            let outcome = TopicCards.step(.topic(id), step, in: board.entries, benchShown: benchShown)
+            let outcome = TopicCards.step(.topic(id), step, in: board.cut, benchShown: benchShown)
             try board.apply(outcome, to: .topic(id))
         }
         try step("b", .down)
@@ -274,8 +247,63 @@ final class BenchLineTests: XCTestCase {
 
     func testMovingABoardSessionPastTheLineTakesItOffTheBoard() throws {
         var board = transaction("a ~s | b")
-        try board.apply(TopicCards.step(.session("s"), .down, in: board.entries), to: .session("s"))
+        try board.apply(TopicCards.step(.session("s"), .down, in: board.cut), to: .session("s"))
         XCTAssertEqual(sidebar(board), "a | b")
         XCTAssertTrue(board.boardSessions.isEmpty)
+    }
+
+    /// What the transaction writes for `body`: each card's order and the line's, by name, for the entries that changed.
+    private func writes(_ transaction: TopicTransaction, _ body: (inout TopicTransaction) throws -> Void) rethrows -> [String: Double] {
+        var after = transaction
+        try body(&after)
+        func orders(_ transaction: TopicTransaction) -> [String: Double] {
+            var orders = Dictionary(uniqueKeysWithValues: transaction.entries.map { (name($0), $0.order ?? .nan) })
+            orders["|"] = transaction.benchLine
+            return orders
+        }
+        let before = orders(transaction)
+        return orders(after).filter { before[$0.key] != $0.value }
+    }
+
+    func testANewTopicWritesOnlyTheNewTopicWhenAnOrderFits() throws {
+        let board = transaction("📌notes a b c | d e f")
+        let written = try writes(board) { try $0.create(TopicRecord(id: "new", title: "new")) }
+        XCTAssertEqual(Array(written.keys), ["new"], "no other card and not the line is written")
+        var after = board
+        try after.create(TopicRecord(id: "new", title: "new"))
+        XCTAssertEqual(sidebar(after), "📌notes a b c new | d e f")
+    }
+
+    func testUnpinAndUnbenchWriteOnlyTheMovedCardWhenAnOrderFits() throws {
+        let board = transaction("📌notes 📌docs a b | c d e")
+        XCTAssertEqual(Array(try writes(board) { try $0.pin(.topic("docs"), false) }.keys), ["docs"])
+        XCTAssertEqual(Array(try writes(board) { try $0.unbench(.topic("d")) }.keys), ["d"])
+        XCTAssertEqual(Array(try writes(board) { try $0.bench(.topic("a")) }.keys), ["a"])
+    }
+
+    func testANewBoardSessionWritesOnlyItself() {
+        let board = transaction("a b | c")
+        XCTAssertEqual(Array(writes(board) { $0.addToBoard(BoardSession(id: "s", order: 99)) }.keys), ["~s"],
+                       "the order that the Board Session carries is ignored: it gets the order of its place")
+    }
+
+    func testTheCardsAreRenumberedOnlyWhenNoOrderFitsAboveTheLine() throws {
+        var a = TopicRecord(id: "a", title: "a"), b = TopicRecord(id: "b", title: "b"), c = TopicRecord(id: "c", title: "c")
+        a.order = 1
+        b.order = 1.nextUp
+        c.order = 6
+        var board = TopicTransaction(records: [a, b, c])
+        board.benchLine = 5
+        try board.create(TopicRecord(id: "new", title: "new"))
+        XCTAssertEqual(sidebar(board), "a b new | c", "no order fits between 1.nextUp and the line at 5? one does, so the line and c stay")
+        XCTAssertEqual(board.records.first { $0.id == "c" }?.order, 6)
+        XCTAssertEqual(board.benchLine, 5)
+    }
+
+    func testALegacyBoardSessionImportLandsLastAboveTheLineWhateverItsOldOrder() {
+        var board = transaction("a b | c d")
+        board.addToBoard(BoardSession(id: "old", order: -50))
+        board.addToBoard(BoardSession(id: "older", order: 500))
+        XCTAssertEqual(sidebar(board), "a b ~old ~older | c d")
     }
 }

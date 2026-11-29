@@ -155,7 +155,6 @@ final class CLIVerbsTests: XCTestCase {
              request(.chooseUnbenched([.topic("B"), .session("notes"), .topic("A")]))),
             (["topic", "replace-from-bench", "--with", "Next", "--board-session", "g1"],
              request(.replaceFromBench(with: .topic("Next")), target: .boardSession("g1"))),
-            (["topic", "choose-unbenched"], request(.chooseUnbenched([]))),
             (["topic", "choose-unbenched", "--board-session", "g1", "--topic", "A"], request(.chooseUnbenched([.boardSession("g1"), .topic("A")]))),
         ]
         for (arguments, expected) in cases {
@@ -163,6 +162,10 @@ final class CLIVerbsTests: XCTestCase {
         }
         XCTAssertThrowsError(try CLICommand(arguments: ["topic", "replace-from-bench", "--with-session", "notes"], environment: inside)) {
             XCTAssertTrue("\($0)".contains("no Board Session is on the Bench"), "\($0)")
+        }
+        XCTAssertThrowsError(try CLICommand(arguments: ["topic", "choose-unbenched"], environment: inside), "no card chosen") { error in
+            XCTAssertEqual((error as? CLIError)?.exitCode, 2)
+            XCTAssertTrue("\(error)".contains("at least one card"), "\(error)")
         }
         // The verbs of the Board before the Bench line fail with an error that names the new verb (ADR 0106).
         for (arguments, named) in [(["topic", "fill-place", "2"], "topic unbench"), (["topic", "fill-place"], "topic unbench"),

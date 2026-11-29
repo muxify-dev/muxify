@@ -72,19 +72,21 @@ class TopicServiceTestCase: DescriptorCheckedTestCase {
     }
 
     /// The Board as the app orders it: Topic titles and `session:` with the Session name for a Board Session. With
-    /// `line`, `|` is the Bench line. The service's `topics.in_play` is where the line goes while none is stored.
+    /// `line`, `|` is the Bench line.
     fileprivate func topicList(line: Bool = false) throws -> [String] {
         let windows = try server.snapshot().windows
         let contents = try TopicStore(paths: paths).read()
-        let cards = BoardCard.all(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
-        return TopicOrder.sorted(cards).compactMap { entry in
-            switch entry {
-            case .topic(let record): return record.title ?? record.id
-            case .session(let boardSession):
-                return "session:" + (windows.first { $0.savedSessionID == boardSession.id }?.sessionName ?? boardSession.name)
-            case .benchLine: return line ? "|" : nil
+        let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
+        func names(_ cards: [BoardCard]) -> [String] {
+            cards.map { entry in
+                switch entry {
+                case .topic(let record): return record.title ?? record.id
+                case .session(let boardSession):
+                    return "session:" + (windows.first { $0.savedSessionID == boardSession.id }?.sessionName ?? boardSession.name)
+                }
             }
         }
+        return names(cut.pinned + cut.above) + (line ? ["|"] : []) + names(cut.below)
     }
 
     fileprivate func boardSessions() throws -> [BoardSession] { try TopicStore(paths: paths).read().boardSessions }
@@ -946,7 +948,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         guard case .snapshot(let shown) = service().handle(EnvironmentRequest(.environmentShow)) else { return XCTFail("no snapshot") }
         let notes = try XCTUnwrap(try server.snapshot().windows.first { $0.sessionName == "notes" })
         XCTAssertEqual(shown.cards.last, .session(notes.sessionID, mark: nil), "the Board Session keeps its card")
-        XCTAssertEqual(try boardSessions().map(\.order), [5])
+        XCTAssertEqual(try boardSessions().count, 1)
         XCTAssertEqual(try boardSessions().first?.id, notes.savedSessionID, "the Session points at its new Board Session")
         XCTAssertEqual(try server.run(["show-options", "-qv", "-t", "notes", BoardSession.legacyOption]).trimmingCharacters(in: .whitespacesAndNewlines), "")
     }
@@ -958,7 +960,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         let pending = PendingRequest(id: id, verb: "topic pin", words: [], callerPane: nil, workingDirectory: "/")
         let requested = EnvironmentService(paths: paths, server: server, request: pending)
         _ = try failure(requested.handle(EnvironmentRequest(.pin, target: .topic(.id("gone")))))
-        XCTAssertEqual(try boardSessions().map(\.order), [5], "the request imports the Board Session")
+        XCTAssertEqual(try boardSessions().count, 1, "the request imports the Board Session")
         XCTAssertEqual(try RequestLedger(paths: paths).lookup(pending), .new, "a Request that changed nothing is not started")
     }
 
@@ -1072,18 +1074,16 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         let returning = try regularTopic("Returning", using: service)
         XCTAssertEqual(try topicList(line: true), ["First", "Returning", "|"])
         try server.run(["new-session", "-d", "-s", "notes", "-c", sessionPath.folder.path])
-        try server.run(["set-option", "-t", "notes", BoardSession.legacyOption, String(Double.greatestFiniteMagnitude)])
+        _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
         try TopicStore(paths: paths).write { try $0.update(returning) { $0.settledAt = "2026-10-01T00:00:00Z" } }
         _ = try change(service.handle(EnvironmentRequest(.reopen, target: .topic(.id(returning)))))
-        XCTAssertEqual(try topicList(line: true), ["First", "|", "Returning", "session:notes"])
+        XCTAssertEqual(try topicList(line: true), ["First", "session:notes", "|", "Returning"])
         let notes = try XCTUnwrap(boardSessions().first).id
         _ = try change(service.handle(EnvironmentRequest(.moveCard(.after(.boardSession(notes))), target: .topic(.named("First")))))
-        XCTAssertEqual(try topicList(line: true), ["|", "Returning", "session:notes", "First"])
-        XCTAssertLessThan(try XCTUnwrap(boardSessions().first).order, Double.greatestFiniteMagnitude,
-                          "a move past a Board Session with an extreme order must save normalized ranks")
+        XCTAssertEqual(try topicList(line: true), ["session:notes", "First", "|", "Returning"])
         try TopicStore(paths: paths).write { try $0.update(returning) { $0.settledAt = "2026-10-01T00:00:00Z" } }
         _ = try change(service.handle(EnvironmentRequest(.startFresh, target: .topic(.id(returning)))))
-        XCTAssertEqual(try topicList(line: true), ["|", "Returning", "session:notes", "First"])
+        XCTAssertEqual(try topicList(line: true), ["session:notes", "First", "|", "Returning"])
     }
 
     func testANewTopicGoesDirectlyAboveTheLineAndAReturningTopicGoesToTheTopOfTheBench() throws {
@@ -1125,6 +1125,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
             ([.topic(.named("A")), .topic(.named("Pinned"))], .cardPinned),
             ([.topic(.named("A")), .topic(.named("A"))], .unsupported),
             ([.topic(.named("Missing"))], .topicUnavailable),
+            ([], .unsupported),
         ]
         for (cards, kind) in refused {
             let refusal = try failure(service.handle(EnvironmentRequest(.chooseUnbenched(cards))))

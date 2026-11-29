@@ -20,9 +20,15 @@ extension TopicGroupID {
         switch listID {
         case .topic(let id): self = .topic(id)
         case .session(let id): self = .session(id)
-        case .benchLine: return nil
         }
     }
+}
+
+/// What a Sidebar drag moves, or lands next to: a card, or the Bench line, which is no card (ADR 0106). It exists in the
+/// app only, so a card operation never meets the line: ⌃N, Hints and every list of cards hold `BoardCardID`.
+enum BoardDragID: Hashable {
+    case card(BoardCardID)
+    case benchLine
 }
 
 /// The group row after the open Topics and the No Topic card in the Board view.
@@ -82,7 +88,7 @@ struct CardSteps: Equatable {
 
     func canMove(_ step: TopicCards.Step) -> Bool {
         switch outcome(step) {
-        case .reorder, .unbench, .addToBoard: return true
+        case .reorder, .bench, .unbench, .addToBoard: return true
         case .atEnd, .hidden: return false
         }
     }
@@ -322,9 +328,9 @@ struct BoardModel {
             }
         }
 
-        var dragSlot: StackSlot<BoardCardID> {
+        var dragSlot: StackSlot<BoardDragID> {
             switch self {
-            case .card(let row): return row.id.listID.map(StackSlot.item) ?? .fixed(id)
+            case .card(let row): return row.id.listID.map { .item(.card($0)) } ?? .fixed(id)
             case .benchLine: return .item(.benchLine)
             case .noTopicSession: return .fixed(id)
             }
@@ -413,8 +419,8 @@ struct BoardModel {
         }.first
     }
 
-    /// The cards of `rows` and the Bench line, as MuxifyCore orders them for the CLI too (`TopicCards`).
-    private let cards: [BoardCard]
+    /// The cards of `rows` cut at the Bench line, as MuxifyCore orders them for the CLI too (`TopicCards`).
+    private let cards: BenchLineCut<BoardCard>
     private let isBoardView: Bool
 
     /// The cards that are not Pinned, cut at the Bench line, as `Board` cuts them. It does not follow the Sidebar mode,
@@ -424,7 +430,7 @@ struct BoardModel {
     /// The slots of `list` that the item `id` can reach in a drag: the cards with its Pin and, among the cards that are
     /// not Pinned, the Bench line, which the user drags too, and the opened No Topic Session, which a card passes. A card
     /// that crosses the line trades with a card on the other side.
-    func dragSlots(around id: ListItem.ID) -> [StackSlot<BoardCardID>] {
+    func dragSlots(around id: ListItem.ID) -> [StackSlot<BoardDragID>] {
         func isPinned(_ item: ListItem) -> Bool {
             if case .card(let row) = item { return row.isPinned }
             return false
@@ -498,7 +504,7 @@ struct BoardModel {
     let showsInPlay: Bool
     var showsToggle: Bool { topicsEnabled && sessionsEnabled }
 
-    init(records: [TopicRecord], benchLine: Double? = nil, boardSessions: [BoardSession] = [], windows: [TmuxWindow], config: Config,
+    init(records: [TopicRecord], benchLine: Double = TopicContents.lineAfterEveryCard, boardSessions: [BoardSession] = [], windows: [TmuxWindow], config: Config,
          selection: TopicSelection,
          location: Location? = nil,
          mode: SidebarMode = .board, groups groupsState: TopicGroupsState = TopicGroupsState(), benchShown: Bool = false,
@@ -577,7 +583,7 @@ struct BoardModel {
         }
         let labels = board.labels
         self.labels = labels
-        let rows = board.entries.compactMap { $0.card.map(row) }
+        let rows = board.cards.map(row)
         let rowsByID = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let cut = board.cut.compactMap { rowsByID[$0.id] }
         self.cut = cut

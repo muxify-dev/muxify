@@ -164,7 +164,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         links[0].send(.topics(TopicContents(records: [TopicRecord(id: "late", title: "Late")], benchLine: 1)))
         XCTAssertEqual(store.windows, [], "a retired link's late events are dropped")
         XCTAssertEqual(store.records, [])
-        XCTAssertNil(store.benchLine)
+        XCTAssertEqual(store.benchLine, TopicContents.lineAfterEveryCard)
 
         links[1].send(.snapshot(snapshot([window("@2")])))
         XCTAssertEqual(store.windows.map(\.id), ["@2"])
@@ -187,7 +187,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let next = [TopicRecord(id: "c", title: "C")]
         link.send(.topics(TopicContents(records: next)))
         XCTAssertEqual(store.records, next)
-        XCTAssertNil(store.benchLine)
+        XCTAssertEqual(store.benchLine, TopicContents.lineAfterEveryCard)
         link.send(.snapshot(snapshot([window("@3")])))
         XCTAssertEqual(store.windows.map(\.id), ["@3"])
     }

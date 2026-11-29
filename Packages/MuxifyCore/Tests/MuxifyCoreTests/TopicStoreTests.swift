@@ -219,7 +219,7 @@ final class TopicStoreTests: XCTestCase {
         XCTAssertEqual(try shown(store), ["e", "a", "b", "c", "d"], "Unpin puts the Topic last above the line")
         XCTAssertEqual(try records(store).filter(\.isPinned).map(\.id), ["e"])
         let contents = try store.read()
-        let cut = TopicOrder.cut(BoardCard.all(records: contents.records, benchLine: contents.benchLine))
+        let cut = TopicCards.order(records: contents.records, benchLine: contents.benchLine)
         XCTAssertEqual(cut.above.map(\.id), [.topic("a"), .topic("b"), .topic("c")])
         XCTAssertEqual(cut.below.map(\.id), [.topic("d")])
         XCTAssertThrowsError(try store.write { try $0.pin(.topic("missing"), true) })
@@ -228,7 +228,7 @@ final class TopicStoreTests: XCTestCase {
     func testThePinOfABoardSessionIsSavedAndSurvivesARead() throws {
         let store = TopicStore(paths: paths)
         try seed(record("a", order: 0))
-        try store.write { $0.addToBoard(BoardSession(id: "s1", order: 0, isGuest: true)) }
+        try store.write { $0.addToBoard(BoardSession(id: "s1", order: 0)) }
         try store.write { try $0.pin(.session("s1"), true) }
         XCTAssertEqual(try store.read().boardSessions.map(\.isPinned), [true])
         try store.write { try $0.pin(.session("s1"), false) }
@@ -332,7 +332,7 @@ final class TopicStoreTests: XCTestCase {
             var pinned = record("p", order: 0)
             pinned.isPinned = true
             var transaction = TopicTransaction(records: [pinned, record("a", order: edge)])
-            transaction.boardSessions = [BoardSession(id: "guest", order: edge, isGuest: true)]
+            transaction.boardSessions = [BoardSession(id: "guest", order: edge)]
             try transaction.create(record("new", order: nil))
             let shown = TopicOrder.sorted(transaction.entries)
             XCTAssertEqual(shown.records.map(\.id), ["p", "a", "new"])

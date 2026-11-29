@@ -794,7 +794,9 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         _ = start()
         try await eventually("the Board Session was not imported") { try store.read().boardSessions.count == 1 }
         let boardSession = try XCTUnwrap(store.read().boardSessions.first)
-        XCTAssertEqual(boardSession.order, 7, "the Board Session keeps its order")
+        let contents = try store.read()
+        XCTAssertEqual(TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
+            .above.map(\.id), [.session(boardSession.id)], "its old order of 7 has no place here: it is last above the Bench line")
         XCTAssertEqual(boardSession.name, "notes")
         try await eventually("the option stayed") {
             try self.server.run(["show-options", "-qv", "-t", "=notes:", BoardSession.legacyOption]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

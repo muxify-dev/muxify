@@ -11,8 +11,8 @@ final class EnvironmentSnapshotTests: XCTestCase {
                  sessionCreated: created)
     }
 
-    private func boardSession(_ session: String, order: Double, isGuest: Bool = true) -> BoardSession {
-        BoardSession(id: "board" + session, order: order, isGuest: isGuest, session: .object(["name": .string("s" + session.dropFirst())]))
+    private func boardSession(_ session: String, order: Double) -> BoardSession {
+        BoardSession(id: "board" + session, order: order, session: .object(["name": .string("s" + session.dropFirst())]))
     }
 
     private func topic(_ id: String, order: Double, title: String? = nil) -> TopicRecord {
@@ -34,18 +34,13 @@ final class EnvironmentSnapshotTests: XCTestCase {
         var topics = Config.Topics()
         topics.tags = tags
         // Without a stored line, the line goes after the first `inPlay` cards that are not Pinned.
-        var records = records, boardSessions = boardSessions, benchLine = benchLine
-        if benchLine == nil {
-            let change = TopicOrder.placingFirstBenchLine(after: inPlay, in: records.map(BoardCard.topic) + boardSessions.map(BoardCard.session))
-            for changed in change.entries.records { records[records.firstIndex { $0.id == changed.id }!] = changed }
-            for changed in change.entries.boardSessions { boardSessions[boardSessions.firstIndex { $0.id == changed.id }!] = changed }
-            benchLine = change.entries.benchLineOrder
-        }
+        let line = BenchLineFixture(records: records, boardSessions: boardSessions, above: inPlay)
         let panes = agents.enumerated().map { index, agent in
             TmuxPane(id: "%\(index)", windowID: windows.first { $0.sessionID == agent.session }!.id, command: "claude", agent: "claude",
                      agentStatus: agent.status.rawValue, unread: agent.unread)
         }
-        return EnvironmentSnapshot(contents: TopicContents(records: records, benchLine: benchLine, boardSessions: boardSessions),
+        return EnvironmentSnapshot(contents: TopicContents(records: line.records, benchLine: benchLine ?? line.benchLine,
+                                                           boardSessions: line.boardSessions),
                                    tmux: TmuxSnapshot(windows: windows, clients: [], panes: panes, serverRunning: true),
                                    topics: topics, notifications: Config.Notifications())
     }
@@ -152,7 +147,7 @@ final class EnvironmentSnapshotTests: XCTestCase {
 
     func testABoardSessionInAPlaceIsACardOfThePlacesAndAnOlderReaderSeesAnOpenPlaceForADormantOne() {
         let shown = snapshot([topic("a", order: 0), topic("b", order: 3)],
-                             boardSessions: [boardSession("$2", order: 1, isGuest: false), boardSession("$3", order: 2, isGuest: false)],
+                             boardSessions: [boardSession("$2", order: 1), boardSession("$3", order: 2)],
                              windows: [window("$1", topic: "a"), window("$2", guest: true)], inPlay: 3)
         XCTAssertEqual(sections(shown)?.places, ["topic:a", "session:$2", "dormant:board$3"])
         XCTAssertEqual(sections(shown)?.bench, ["topic:b"], "the Bench holds only Topics")
@@ -305,7 +300,7 @@ final class EnvironmentSnapshotTests: XCTestCase {
     }
 
     func testAReaderWithoutBenchLineGetsInPlayWithTheCardsAboveAsPlacesNoGuestsAndTheCardsBelowAsBench() throws {
-        let dormant = boardSession("$3", order: 1, isGuest: false)
+        let dormant = boardSession("$3", order: 1)
         let shown = snapshot([topic("a", order: 0), topic("c", order: 3)], benchLine: 2, boardSessions: [dormant], windows: [window("$1", topic: "a")])
         let older = shown.inPlayForm
         guard case .inPlay(let limit, let places, let guests, let bench) = older.unpinned else { return XCTFail("\(older.unpinned)") }

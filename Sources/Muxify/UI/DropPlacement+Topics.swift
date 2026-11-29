@@ -1,11 +1,13 @@
 import MuxifyCore
 
-extension DropPlacement where ID == BoardCardID {
-    /// The placement of a dragged Topic or Board Session card, as the Topic order takes it.
-    var topicPlacement: TopicPlacement {
+extension DropPlacement where ID == BoardDragID {
+    /// The placement of a dragged Topic or Board Session card next to another card, as the Topic order takes it. Nil next
+    /// to the Bench line, which is no card: a card crosses the line only by a trade.
+    var topicPlacement: TopicPlacement? {
         switch self {
-        case .before(let id): return .before(id)
-        case .after(let id): return .after(id)
+        case .before(.card(let id)): return .before(id)
+        case .after(.card(let id)): return .after(id)
+        case .before(.benchLine), .after(.benchLine): return nil
         }
     }
 }

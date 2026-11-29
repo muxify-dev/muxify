@@ -31,9 +31,9 @@ extension View {
 struct BenchLine: View {
     let isBenchShown: Bool
     let store: WorkspaceStore
-    let drag: ListDrag<BoardCardID>
+    let drag: ListDrag<BoardDragID>
     /// The line and the cards the drag can reach, as the stack shows them now.
-    let order: [StackSlot<BoardCardID>]
+    let order: [StackSlot<BoardDragID>]
     /// The cards that are not Pinned, in list order: a drop anchors the line to one of them.
     let cards: [BoardCardID]
     @Environment(\.interfaceFontSize) private var fontSize
@@ -72,10 +72,11 @@ struct BenchLine: View {
 
     /// The card that the line goes directly after when it lands at `placement`. Nil when the line lands above the first
     /// card, which the line can do, up to the first card that is not Pinned.
-    private func anchor(of placement: DropPlacement<BoardCardID>) -> BoardCardID? {
+    private func anchor(of placement: DropPlacement<BoardDragID>) -> BoardCardID? {
         switch placement {
-        case .after(let card): return card
-        case .before(let card): return cards.firstIndex(of: card).flatMap { $0 > 0 ? cards[$0 - 1] : nil }
+        case .after(.card(let card)): return card
+        case .before(.card(let card)): return cards.firstIndex(of: card).flatMap { $0 > 0 ? cards[$0 - 1] : nil }
+        case .before(.benchLine), .after(.benchLine): return nil
         }
     }
 }

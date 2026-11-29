@@ -21,16 +21,25 @@ final class TopicOrderTests: XCTestCase {
             switch $0.id {
             case .topic(let id): return id
             case .session(let id): return "session:" + id
-            case .benchLine: return "|"
             }
         }
     }
 
-    private func shown(_ entries: [BoardCard]) -> [String] { ids(TopicOrder.sorted(entries)) }
+    /// The Board with its Bench line at `line`; with none, every card is above the line.
+    private func cut(_ entries: [BoardCard], line: Double = TopicContents.lineAfterEveryCard) -> BenchLineCut<BoardCard> {
+        BenchLineCut(entries, line: line)
+    }
+
+    /// The cards in order; with a `line`, the Bench line is `|` among them.
+    private func shown(_ entries: [BoardCard], line: Double? = nil) -> [String] {
+        guard let line else { return ids(TopicOrder.sorted(entries)) }
+        let cut = cut(entries, line: line)
+        return ids(cut.pinned + cut.above) + ["|"] + ids(cut.below)
+    }
 
     /// The entries that a move writes.
-    private func moving(_ id: BoardCardID, _ placement: TopicPlacement, in entries: [BoardCard]) throws -> [BoardCard] {
-        try TopicOrder.moving(id, to: placement, in: entries).entries
+    private func moving(_ id: BoardCardID, _ placement: TopicPlacement, in entries: [BoardCard], line: Double = TopicContents.lineAfterEveryCard) throws -> [BoardCard] {
+        try TopicOrder.moving(id, to: placement, in: cut(entries, line: line)).entries
     }
 
     func testADraggedCardPassesAnotherWhenThePointerPassesItsMiddle() {
@@ -374,19 +383,18 @@ final class TopicOrderTests: XCTestCase {
     }
 
     func testAReturningTopicGoesFirstBelowTheLineAfterMovesAndAtFiniteLimits() throws {
-        let original = [record("a", order: 0), record("b", order: 1), record("c", order: 2)].map(BoardCard.topic) + [.benchLine(order: 0.5)]
-        let moved = applying(try moving(.topic("c"), .before(.topic("a")), in: original), to: original)
-        XCTAssertEqual(shown(moved), ["c", "a", "|", "b"])
+        let original = [record("a", order: 0), record("b", order: 1), record("c", order: 2)].map(BoardCard.topic)
+        let moved = applying(try moving(.topic("c"), .before(.topic("a")), in: original, line: 0.5), to: original)
+        XCTAssertEqual(shown(moved, line: 0.5), ["c", "a", "|", "b"])
         let new = TopicRecord(newTopic: "new", title: "New", slug: "new", now: Date())
-        let placed = applying(TopicOrder.inserting(new, in: moved), to: moved)
-        XCTAssertEqual(shown(placed), ["c", "a", "|", "new", "b"])
+        let placed = applying(TopicOrder.inserting(.topic(new), in: cut(moved, line: 0.5)).entries, to: moved)
+        XCTAssertEqual(shown(placed, line: 0.5), ["c", "a", "|", "new", "b"])
         let extreme = [record("a", order: -.greatestFiniteMagnitude), record("b", order: .greatestFiniteMagnitude)].map(BoardCard.topic)
-            + [.benchLine(order: 0)]
-        let inserted = applying(TopicOrder.inserting(record("new", order: nil), in: extreme), to: extreme)
-        XCTAssertEqual(shown(inserted), ["a", "|", "new", "b"], "first below the line")
+        let inserted = applying(TopicOrder.inserting(.topic(record("new", order: nil)), in: cut(extreme, line: 0)).entries, to: extreme)
+        XCTAssertEqual(shown(inserted, line: 0), ["a", "|", "new", "b"], "first below the line")
         XCTAssertTrue(inserted.allSatisfy { $0.order?.isFinite == true })
-        let bottom = applying(try moving(.topic("a"), .after(.topic("b")), in: extreme), to: extreme)
-        XCTAssertEqual(shown(bottom), ["|", "b", "a"])
+        let bottom = applying(try moving(.topic("a"), .after(.topic("b")), in: extreme, line: 0), to: extreme)
+        XCTAssertEqual(shown(bottom, line: 0), ["|", "b", "a"], "the renumber gives the line the order 0 too")
         XCTAssertTrue(bottom.allSatisfy { $0.order?.isFinite == true })
     }
 
@@ -394,19 +402,21 @@ final class TopicOrderTests: XCTestCase {
         var pinned = record("p", order: 9)
         pinned.isPinned = true
         let entries = [pinned, record("a", order: 0), record("b", order: 1)].map(BoardCard.topic)
-            + [.session(BoardSession(id: "$1", order: 0.5, isGuest: false)), .benchLine(order: 2)]
-        XCTAssertEqual(shown(entries), ["p", "a", "session:$1", "b", "|"])
-        let appended = applying(TopicOrder.appendingBoardSession(BoardSession(id: "$2", order: 0, isGuest: false), in: entries).entries, to: entries)
-        XCTAssertEqual(shown(appended), ["p", "a", "session:$1", "b", "session:$2", "|"])
-        let moved = applying(try moving(.session("$2"), .before(.topic("p")), in: appended), to: appended)
-        XCTAssertEqual(shown(moved), ["p", "session:$2", "a", "session:$1", "b", "|"], "a Board Session that is not Pinned stays below the Pinned cards")
-        let added = applying(TopicOrder.inserting(record("new", order: nil), in: moved), to: moved)
-        XCTAssertEqual(shown(added), ["p", "session:$2", "a", "session:$1", "b", "|", "new"], "a returning Topic goes first below the line")
+            + [.session(BoardSession(id: "$1", order: 0.5))]
+        XCTAssertEqual(shown(entries, line: 2), ["p", "a", "session:$1", "b", "|"])
+        let appended = applying(TopicOrder.placingLastAbove(.session(BoardSession(id: "$2", order: 0)), in: cut(entries, line: 2)).entries,
+                                to: entries)
+        XCTAssertEqual(shown(appended, line: 2), ["p", "a", "session:$1", "b", "session:$2", "|"])
+        let moved = applying(try moving(.session("$2"), .before(.topic("p")), in: appended, line: 2), to: appended)
+        XCTAssertEqual(shown(moved, line: 2), ["p", "session:$2", "a", "session:$1", "b", "|"],
+                       "a Board Session that is not Pinned stays below the Pinned cards")
+        let added = applying(TopicOrder.inserting(.topic(record("new", order: nil)), in: cut(moved, line: 2)).entries, to: moved)
+        XCTAssertEqual(shown(added, line: 2), ["p", "session:$2", "a", "session:$1", "b", "|", "new"], "a returning Topic goes first below the line")
     }
 
     func testARenumberGivesTheBoardSessionsTheirNewOrderToo() throws {
         let entries = [record("a", order: 0), record("b", order: Double(0).nextUp)].map(BoardCard.topic)
-            + [.session(BoardSession(id: "$1", order: 2, isGuest: true))]
+            + [.session(BoardSession(id: "$1", order: 2))]
         let edits = try moving(.session("$1"), .before(.topic("b")), in: entries)
         XCTAssertEqual(shown(applying(edits, to: entries)), ["a", "session:$1", "b"])
         XCTAssertEqual(edits.boardSessions.map(\.id), ["$1"])

@@ -262,7 +262,7 @@ public struct EnvironmentService: Sendable {
         switch error {
         case let error as TopicRequestError:
             switch error {
-            case .invalidURL, .targetAndTopics, .removedForm: return .unsupported
+            case .invalidURL, .targetAndTopics, .removedForm, .noCardsChosen: return .unsupported
             case .undefinedTags: return .tagUndefined
             case .noTarget: return .noTarget
             case .sessionPathUnavailable: return .sessionPathUnavailable
@@ -305,7 +305,7 @@ public struct EnvironmentService: Sendable {
             case .sourceUnavailable, .anchorUnavailable: return .topicUnavailable
             case .notAboveLine: return .cardNotAboveLine
             case .notBelowLine: return .cardNotBelowLine
-            case .pinned, .benchLine: return .cardPinned
+            case .pinned: return .cardPinned
             case .chosenTwice: return .unsupported
             }
         case let error as MuxifyWorktreeError:
@@ -527,6 +527,8 @@ public enum TopicRequestError: Error, CustomStringConvertible {
     case boardSessionLive(String)
     /// An old form of a request that now fails, with the message that names the new form.
     case removedForm(String)
+    /// Choose Unbenched with no card: the result must have at least one card above the Bench line (ADR 0107).
+    case noCardsChosen
 
     public var description: String {
         switch self {
@@ -545,6 +547,7 @@ public enum TopicRequestError: Error, CustomStringConvertible {
         case .sessionUnavailable(let name): return "No tmux Session has the name \(name)."
         case .targetAndTopics: return "The request names a target and a list of Topics. Name only one of them."
         case .removedForm(let message): return message
+        case .noCardsChosen: return "Choose Unbenched needs at least one card: the cards above the Bench line cannot be none. To hide the rest, raise the Bench line."
         case .chooseSession(let topic, let sessions):
             return "The Topic \(topic) has more than one Session: \(sessions.joined(separator: ", ")). Choose one with --session."
         case .topicEmpty(let topic, let id, let dormant):

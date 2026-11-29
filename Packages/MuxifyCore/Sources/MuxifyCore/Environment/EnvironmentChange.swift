@@ -93,7 +93,8 @@ public struct EnvironmentState: Equatable {
 
     /// The Topic records in id order, as the state database lists them, the Board Sessions.
     public var topicContents: TopicContents {
-        TopicContents(records: topics.values.sorted { $0.id < $1.id }, benchLine: benchLine, boardSessions: boardSessions)
+        TopicContents(records: topics.values.sorted { $0.id < $1.id }, benchLine: benchLine ?? TopicContents.lineAfterEveryCard,
+                      boardSessions: boardSessions)
     }
 
     /// The Sessions in tmux's order: by name, each with its Windows and Panes in the order they came.

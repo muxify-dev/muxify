@@ -1,19 +1,17 @@
 import Foundation
 
-/// One entry of the Board's order: an open Topic, a Board Session or the Bench line (ADR 0106).
+/// One card of the Board's order: an open Topic or a Board Session (ADR 0106). The Bench line is not a card: it has no
+/// id, so no card operation can name it.
 public enum BoardCardID: Hashable, Sendable {
     case topic(String)
     /// A Board Session, by its id: the row id of the `board_sessions` table.
     case session(String)
-    /// The Bench line: the one entry that cuts the cards that are not Pinned into those above it, which show, and those
-    /// below it, which are hidden.
-    case benchLine
 }
 
 /// A Board Session: the row of the `board_sessions` table that gives a No Topic Session a card on the Board. It keeps
-/// the card's order, in the same scale as the Topic records, its Pin, the Guest mark that an older Muxify wrote (kept until protocol 3), and the Session's Remembered Session, in
-/// the shape of one entry of a Topic record's `sessions`. The live Session points at it with `@muxify_session_id`, so a
-/// tmux restart does not end it: with no such Session, the Board Session is Dormant, and Reopen creates its Session again.
+/// the card's order, in the same scale as the Topic records, its Pin, and the Session's Remembered Session, in the shape
+/// of one entry of a Topic record's `sessions`. The live Session points at it with `@muxify_session_id`, so a tmux
+/// restart does not end it: with no such Session, the Board Session is Dormant, and Reopen creates its Session again.
 public struct BoardSession: Codable, Equatable, Sendable {
     /// The tmux option where an older Muxify kept the order of a Session's card, its Lock. Muxify reads it once, to
     /// import that card as a Board Session.
@@ -23,16 +21,12 @@ public struct BoardSession: Codable, Equatable, Sendable {
     public var order: Double
     /// The card is Pinned, as a Pinned Topic is: above every card that is not Pinned, and so above the Bench line.
     public var isPinned: Bool
-    /// The Guest mark of an older Muxify. The order ignores it (ADR 0106); the state database still reads and writes it,
-    /// and the import of the Bench line reads it.
-    public var isGuest: Bool
     public var session: JSONValue
 
-    public init(id: String, order: Double, isPinned: Bool = false, isGuest: Bool, session: JSONValue = .object([:])) {
+    public init(id: String, order: Double, isPinned: Bool = false, session: JSONValue = .object([:])) {
         self.id = id
         self.order = order
         self.isPinned = isPinned
-        self.isGuest = isGuest
         self.session = session
     }
 
@@ -47,14 +41,13 @@ public struct BoardSession: Codable, Equatable, Sendable {
         return linked.filter { $0.sessionID == first.sessionID }
     }
 
-    private enum CodingKeys: String, CodingKey { case id, order, isPinned = "pinned", isGuest = "guest", session }
+    private enum CodingKeys: String, CodingKey { case id, order, isPinned = "pinned", guest, session }
 
     /// As every key of the `environment` subscription, each one but the id decodes when it is missing.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(id: try values.decode(String.self, forKey: .id), order: try values.decodeIfPresent(Double.self, forKey: .order) ?? 0,
                   isPinned: try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false,
-                  isGuest: try values.decodeIfPresent(Bool.self, forKey: .isGuest) ?? false,
                   session: try values.decodeIfPresent(JSONValue.self, forKey: .session) ?? .object([:]))
     }
 
@@ -64,29 +57,26 @@ public struct BoardSession: Codable, Equatable, Sendable {
         try values.encode(order, forKey: .order)
         // An optional key: absent is false, so the row of a card that is not Pinned reads as before.
         if isPinned { try values.encode(isPinned, forKey: .isPinned) }
-        try values.encode(isGuest, forKey: .isGuest)
+        // The Guest mark is gone from the domain, but protocol 2 never lets a key leave (ADR 0086, rule 1), so the old
+        // key still goes out, always false.
+        try values.encode(false, forKey: .guest)
         try values.encode(session, forKey: .session)
     }
 }
 
+/// A card of the Board: an open or Settled Topic, or a Board Session.
 public enum BoardCard: Equatable, Sendable {
     case topic(TopicRecord)
     case session(BoardSession)
-    /// The Bench line, with its place in the order (ADR 0106).
-    case benchLine(order: Double)
 
-    /// The open and Settled Topics of `records`, the Board Sessions, live or Dormant, and the Bench line. `benchLine` is
-    /// its stored order. The state database always stores one; with nil the list has no line, and every card is above it.
-    public static func all(records: [TopicRecord], boardSessions: [BoardSession] = [], benchLine: Double? = nil) -> [BoardCard] {
-        let cards = records.map(BoardCard.topic) + boardSessions.map(BoardCard.session)
-        return benchLine.map { cards + [.benchLine(order: $0)] } ?? cards
+    public static func all(records: [TopicRecord], boardSessions: [BoardSession] = []) -> [BoardCard] {
+        records.map(BoardCard.topic) + boardSessions.map(BoardCard.session)
     }
 
     public var id: BoardCardID {
         switch self {
         case .topic(let record): return .topic(record.id)
         case .session(let session): return .session(session.id)
-        case .benchLine: return .benchLine
         }
     }
 
@@ -94,7 +84,6 @@ public enum BoardCard: Equatable, Sendable {
         switch self {
         case .topic(let record): return record.order
         case .session(let session): return session.order
-        case .benchLine(let order): return order
         }
     }
 
@@ -102,13 +91,13 @@ public enum BoardCard: Equatable, Sendable {
         switch self {
         case .topic(let record): return record.isPinned
         case .session(let session): return session.isPinned
-        case .benchLine: return false
         }
     }
 
-    public var isBenchLine: Bool {
-        if case .benchLine = self { return true }
-        return false
+    /// The order as the sort reads it: a card with no finite order counts as 0.
+    var rank: Double {
+        guard let order, order.isFinite else { return 0 }
+        return order
     }
 
     fileprivate var isOpen: Bool {
@@ -125,7 +114,6 @@ public enum BoardCard: Equatable, Sendable {
         switch self {
         case .topic(let record): return record.id
         case .session(let session): return session.id
-        case .benchLine: return ""
         }
     }
 
@@ -137,8 +125,6 @@ public enum BoardCard: Equatable, Sendable {
         case .session(var session):
             session.order = order
             return .session(session)
-        case .benchLine:
-            return .benchLine(order: order)
         }
     }
 
@@ -150,32 +136,71 @@ public enum BoardCard: Equatable, Sendable {
         case .session(var session):
             session.isPinned = pinned
             return .session(session)
-        case .benchLine:
-            return self
         }
     }
 }
 
-/// The cards that are not Pinned, cut at the Bench line: those above it show, those below it are hidden (ADR 0106).
+/// The Board as its order operations see it: the Pinned cards, then the other cards cut at the Bench line, those above
+/// it, which show, and those below it, the Bench (ADR 0106), and the line's own stored order. The line is not a card, so
+/// a card list never holds it. Every operation of `TopicOrder` takes a cut and puts the arrangement that it wants back
+/// through `landing`.
 public struct BenchLineCut<Card> {
+    public let pinned: [Card]
     public let above: [Card]
     public let below: [Card]
+    /// The order of the Bench line, in the same scale as the cards' orders.
+    public let line: Double
 
-    public init(above: [Card], below: [Card]) {
+    public init(pinned: [Card] = [], above: [Card], below: [Card], line: Double) {
+        self.pinned = pinned
         self.above = above
         self.below = below
+        self.line = line
     }
 
     public func compactMap<T>(_ transform: (Card) -> T?) -> BenchLineCut<T> {
-        BenchLineCut<T>(above: above.compactMap(transform), below: below.compactMap(transform))
+        BenchLineCut<T>(pinned: pinned.compactMap(transform), above: above.compactMap(transform),
+                        below: below.compactMap(transform), line: line)
+    }
+}
+
+extension BenchLineCut where Card == BoardCard {
+    /// The open cards of `cards` in order, cut by their order at the Bench line `line`: a card whose order is not past
+    /// the line's is above it, so a card and the line with one order put the card above.
+    public init(_ cards: [BoardCard], line: Double) {
+        let open = TopicOrder.sorted(cards)
+        let others = open.filter { !$0.isPinned }
+        self.init(pinned: open.filter(\.isPinned), above: others.filter { $0.rank <= line },
+                  below: others.filter { $0.rank > line }, line: line)
     }
 
-    /// `cards` in order, with the Bench line among them: the cards before it are above, the cards after it below. The
-    /// line itself is in neither. With no line in `cards`, every card is above it.
-    public init(_ cards: [Card], isLine: (Card) -> Bool) {
-        let index = cards.firstIndex(where: isLine)
-        above = index.map { Array(cards[..<$0]) } ?? cards
-        below = index.map { Array(cards[($0 + 1)...]) } ?? []
+    var cards: [BoardCard] { pinned + above + below }
+
+    func card(_ id: BoardCardID) -> BoardCard? { cards.first { $0.id == id } }
+}
+
+public enum TopicPlacement: Equatable, Sendable {
+    case before(BoardCardID)
+    case after(BoardCardID)
+
+    public var anchorID: BoardCardID {
+        switch self {
+        case .before(let id), .after(let id): return id
+        }
+    }
+}
+
+/// What a change of the Board writes: the cards with a new order, the Bench line's new order when it moved, and the
+/// Board Sessions whose cards leave the Board.
+public struct BoardChange: Equatable, Sendable {
+    public var entries: [BoardCard]
+    public var benchLine: Double?
+    public var endedSessions: [String]
+
+    public init(_ entries: [BoardCard] = [], benchLine: Double? = nil, endedSessions: [String] = []) {
+        self.entries = entries
+        self.benchLine = benchLine
+        self.endedSessions = endedSessions
     }
 }
 
@@ -186,12 +211,6 @@ extension Array where Element == BoardCard {
 
     public var boardSessions: [BoardSession] {
         compactMap { if case .session(let session) = $0 { return session }; return nil }
-    }
-
-    /// The order of the Bench line entry, if the list has it.
-    public var benchLineOrder: Double? {
-        for card in self { if case .benchLine(let order) = card { return order } }
-        return nil
     }
 }
 
@@ -212,42 +231,20 @@ extension Array where Element == BoardSession {
     }
 }
 
-public enum TopicPlacement: Equatable, Sendable {
-    case before(BoardCardID)
-    case after(BoardCardID)
-
-    public var anchorID: BoardCardID {
-        switch self {
-        case .before(let id), .after(let id): return id
-        }
-    }
-}
-
-/// What a change of the Board writes: the entries with a new order, and the Board Sessions whose cards leave the Board.
-public struct BoardChange: Equatable, Sendable {
-    public var entries: [BoardCard]
-    public var endedSessions: [String]
-
-    public init(_ entries: [BoardCard], endedSessions: [String] = []) {
-        self.entries = entries
-        self.endedSessions = endedSessions
-    }
-}
-
-/// The order of the Board (ADR 0106). Topics, Board Sessions and the Bench line share it, and a Board Session moves,
-/// renumbers and clamps by the rules of a Topic that is not Pinned. Each change returns only the entries it changed.
+/// The order of the Board (ADR 0106). Topics and Board Sessions share it, with the Bench line, and a Board Session moves
+/// and clamps by the rules of a Topic that is not Pinned. Each operation takes the Board's `BenchLineCut` and returns
+/// only what it changed.
 ///
-/// The Sidebar shows the cards that are not Pinned cut at the Bench line (`BenchLineCut`): the cards above the line
-/// show, the cards below it are hidden. The Bench holds only Topics: a change that would send a Board Session from above
-/// the line to below it takes its card off the Board.
+/// The Sidebar shows the cards above the Bench line and hides those below it. The Bench holds only Topics: a change that
+/// would send a Board Session from above the line to below it takes its card off the Board.
 public enum TopicOrder {
     public enum Failure: Error, CustomStringConvertible {
         case sourceUnavailable, anchorUnavailable
         /// Replace from Bench and Bench: the card is not above the Bench line. Replace from Bench and Unbench: the card
         /// is not below it.
         case notAboveLine, notBelowLine
-        /// A Pinned card is never above or below the Bench line, and the Bench line is not a card.
-        case pinned, benchLine
+        /// A Pinned card is neither above nor below the Bench line.
+        case pinned
         /// Choose Unbenched: a card is chosen twice.
         case chosenTwice
 
@@ -258,301 +255,265 @@ public enum TopicOrder {
             case .notAboveLine: return "The card is not above the Bench line: it is below it, or Pinned."
             case .notBelowLine: return "The card is not below the Bench line."
             case .pinned: return "A Pinned card is neither above nor below the Bench line."
-            case .benchLine: return "The Bench line is not a card."
             case .chosenTwice: return "A card is chosen twice."
             }
         }
     }
 
-    /// The Pinned cards first, then the others; each part in its own hand-set order.
+    /// The open cards, the Pinned cards first, then the others; each part in its own hand-set order.
     public static func sorted(_ entries: [BoardCard]) -> [BoardCard] {
         entries.filter(\.isOpen).sorted {
             if $0.isPinned != $1.isPinned { return $0.isPinned }
-            if rank($0) != rank($1) { return rank($0) < rank($1) }
+            if $0.rank != $1.rank { return $0.rank < $1.rank }
             if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
             return $0.tieBreak < $1.tieBreak
         }
     }
 
-    /// The open cards that are not Pinned, cut at the Bench line.
-    public static func cut(_ entries: [BoardCard]) -> BenchLineCut<BoardCard> {
-        BenchLineCut(sorted(entries).filter { !$0.isPinned }, isLine: \.isBenchLine)
+    /// The card `id` when it exists and is not Pinned: the cards that cross the Bench line, trade or anchor it. A card
+    /// that is not there throws `missing`.
+    static func unpinnedCard(_ id: BoardCardID, in cut: BenchLineCut<BoardCard>, missing: Failure = .sourceUnavailable) throws -> BoardCard {
+        guard let card = cut.card(id) else { throw missing }
+        guard !card.isPinned else { throw Failure.pinned }
+        return card
     }
 
-    /// The one-time import of the old three sections: how many of the open cards of `cards` that are not Pinned, in order,
-    /// are above the Bench line when `places` In Play places hold them (see `TopicTable.importBenchLine`). It is the
-    /// count up to the last card that the old Board showed. `openPlaceOrders` are the Open Place rows, each of which
-    /// held a place in its order among the cards.
-    static func cardsAboveInTheOldSections(_ cards: [BoardCard], openPlaceOrders: [Double], places: Int) -> Int {
-        let zone = sorted(cards).filter { !$0.isPinned }
-        var free = places
-        var above = 0
-        var pendingPlaces = openPlaceOrders.filter(\.isFinite).sorted()[...]
-        for (index, card) in zone.enumerated() {
-            while let place = pendingPlaces.first, place < rank(card) {
-                pendingPlaces = pendingPlaces.dropFirst()
-                if free > 0 { free -= 1 }
-            }
-            let isGuest: Bool
-            switch card {
-            case .topic(let record): isGuest = record.isGuest
-            case .session(let session): isGuest = session.isGuest
-            case .benchLine: continue
-            }
-            if isGuest { above = index + 1 }
-            else if free > 0 {
-                free -= 1
-                above = index + 1
-            } else if case .session = card { above = index + 1 }
-        }
-        return above
-    }
+    // MARK: - The operations
 
-    /// The first Bench line of an Environment: the change that puts it after the first `count` of the open cards of
-    /// `cards` that are not Pinned. It holds the line and, only when no finite order fits between the card before it and
-    /// the one after, the cards that are not Pinned with the orders 0, 1, 2… that make room. No other card changes.
-    static func placingFirstBenchLine(after count: Int, in cards: [BoardCard]) -> BoardChange {
-        let zone = sorted(cards).filter { !$0.isPinned }
-        let index = min(max(count, 0), zone.count)
-        let lower = index > 0 ? rank(zone[index - 1]) : nil, upper = index < zone.count ? rank(zone[index]) : nil
-        if let order = rank(between: lower, and: upper) { return BoardChange([.benchLine(order: order)]) }
-        let renumbered = zone.enumerated().map { $1.with(order: Double($0)) }
-        return BoardChange(renumbered + [.benchLine(order: Double(index) - 0.5)])
-    }
-
-    /// A move stays among the entries with the same pin: an anchor in the other part puts the entry at the edge of its
-    /// own. The Bench line is a neighbor like a card, so a card moves across it. A Board Session that crosses from above
-    /// the line to below it leaves the Board.
-    public static func moving(_ id: BoardCardID, to placement: TopicPlacement, in entries: [BoardCard]) throws -> BoardChange {
-        let original = sorted(entries)
-        guard let source = original.first(where: { $0.id == id }) else { throw Failure.sourceUnavailable }
-        guard let anchor = original.first(where: { $0.id == placement.anchorID }) else { throw Failure.anchorUnavailable }
-        let zone = original.filter { $0.isPinned == source.isPinned }
-        let target: TopicPlacement
-        if anchor.isPinned == source.isPinned { target = placement }
-        else { target = source.isPinned ? .after(zone.last!.id) : .before(zone.first!.id) }
-        guard id != target.anchorID else { return BoardChange([]) }
-        var ordered = zone.filter { $0.id != id }
-        let anchorIndex = ordered.firstIndex { $0.id == target.anchorID }!
+    /// A move stays among the cards with the same pin: an anchor in the other part puts the card at the edge of its own.
+    /// The Bench line is a neighbor like a card, so a card moves across it. A Board Session that crosses from above the
+    /// line to below it leaves the Board.
+    public static func moving(_ id: BoardCardID, to placement: TopicPlacement, in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
+        guard let source = cut.card(id) else { throw Failure.sourceUnavailable }
+        guard let anchor = cut.card(placement.anchorID) else { throw Failure.anchorUnavailable }
+        guard id != placement.anchorID else { return BoardChange() }
+        let original = source.isPinned ? cut.pinned.map(Slot.card) : cut.slots
+        let target: TopicPlacement? = anchor.isPinned == source.isPinned ? placement : nil
+        var slots = original.filter { $0.id != .card(id) }
         let index: Int
-        switch target {
-        case .before: index = anchorIndex
-        case .after: index = anchorIndex + 1
+        switch (target, source.isPinned) {
+        case (.before(let anchor)?, _): index = slots.firstIndex { $0.id == .card(anchor) }!
+        case (.after(let anchor)?, _): index = slots.firstIndex { $0.id == .card(anchor) }! + 1
+        case (nil, true): index = slots.count
+        case (nil, false): index = 0
         }
-        ordered.insert(source, at: index)
-        guard ordered.map(\.id) != zone.map(\.id) else { return BoardChange([]) }
-        if !source.isPinned, crossing(ordered, from: zone) != [] { return landing(ordered, from: zone) }
-        return BoardChange(placing(source, at: index, in: ordered, others: original.filter { $0.isPinned != source.isPinned }))
+        slots.insert(.card(source), at: index)
+        guard slots.map(\.id) != original.map(\.id) else { return BoardChange() }
+        return source.isPinned ? numbering(slots, moved: [.card(id)]) : cut.landing(slots, moved: [.card(id)])
     }
 
     /// Pin puts the card, a Topic or a Board Session, last among the Pinned cards. Unpin puts it last above the Bench
     /// line (ADR 0106).
-    public static func pinning(_ id: BoardCardID, _ pinned: Bool, in entries: [BoardCard]) throws -> BoardChange {
-        guard let found = sorted(entries).first(where: { $0.id == id }), !found.isBenchLine else { throw Failure.sourceUnavailable }
-        guard found.isPinned != pinned else { return BoardChange([]) }
-        guard pinned else { return appendingAboveLine(found.pinned(false), in: entries) }
-        return BoardChange(inserting(found.pinned(true), in: entries))
+    public static func pinning(_ id: BoardCardID, _ pinned: Bool, in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
+        guard let found = cut.card(id) else { throw Failure.sourceUnavailable }
+        guard found.isPinned != pinned else { return BoardChange() }
+        guard pinned else { return placingLastAbove(found.pinned(false), in: cut) }
+        return numbering((cut.pinned + [found.pinned(true)]).map(Slot.card), moved: [.card(id)])
     }
 
     /// Places a Topic that Reopen or Start Fresh brings back at the top of the Bench: first below the Bench line. A
     /// Pinned Topic has no Bench, so it goes last among the Pinned cards.
-    public static func inserting(_ record: TopicRecord, in entries: [BoardCard]) -> [BoardCard] {
-        inserting(.topic(record), in: entries)
+    public static func inserting(_ card: BoardCard, in cut: BenchLineCut<BoardCard>) -> BoardChange {
+        guard !card.isPinned else { return numbering((cut.pinned.filter { $0.id != card.id } + [card]).map(Slot.card), moved: [.card(card.id)]) }
+        return cut.landing(above: cut.above.filter { $0.id != card.id }, below: [card] + cut.below.filter { $0.id != card.id },
+                           moved: [.card(card.id)])
     }
 
-    private static func inserting(_ source: BoardCard, in entries: [BoardCard]) -> [BoardCard] {
-        let original = sorted(entries).filter { $0.id != source.id }
-        var zone = original.filter { $0.isPinned == source.isPinned }
-        let index = source.isPinned ? zone.count : min((zone.firstIndex(where: \.isBenchLine) ?? zone.count) + 1, zone.count)
-        zone.insert(source, at: index)
-        return placing(source, at: index, in: zone, others: original.filter { $0.isPinned != source.isPinned })
+    /// A new Topic, a new Board Session, a card that Unpin brings back and a card that Unbench brings up go directly
+    /// above the Bench line: last above it, and no other card moves.
+    public static func placingLastAbove(_ card: BoardCard, in cut: BenchLineCut<BoardCard>) -> BoardChange {
+        cut.landing(above: cut.above.filter { $0.id != card.id } + [card], below: cut.below.filter { $0.id != card.id },
+                    moved: [.card(card.id)])
     }
 
-    /// A new Topic, or a card that Unpin brings back, goes directly above the Bench line (D2, D7): last above it, and no
-    /// other card moves.
-    public static func appendingAboveLine(_ card: BoardCard, in entries: [BoardCard]) -> BoardChange {
-        var zone = unpinnedZone(entries).filter { $0.id != card.id }
-        zone.insert(card, at: zone.firstIndex(where: \.isBenchLine)!)
-        return BoardChange(normalized(zone, from: unpinnedZone(entries)))
-    }
-
-    /// A new Topic goes directly above the Bench line.
-    static func appendingAboveLine(_ record: TopicRecord, in entries: [BoardCard]) -> BoardChange {
-        appendingAboveLine(.topic(record), in: entries)
-    }
-
-    /// Puts a new Board Session directly above the Bench line, as a new Topic goes.
-    static func appendingBoardSession(_ session: BoardSession, in entries: [BoardCard]) -> BoardChange {
-        var session = session
-        // NaN is never an index, so a renumber gives the new Board Session its order too.
-        session.order = .nan
-        return appendingAboveLine(.session(session), in: entries)
-    }
-
-    /// Choose Unbenched (ADR 0107): `chosen` go above the Bench line in this order, and every other card that is not Pinned goes
-    /// below it in its current relative order. A Board Session that was above and is not chosen leaves the Board.
-    public static func choosingUnbenched(_ chosen: [BoardCardID], in entries: [BoardCard]) throws -> BoardChange {
+    /// Choose Unbenched (ADR 0107): `chosen` go above the Bench line in this order, and every other card that is not
+    /// Pinned goes below it in its current relative order. A Board Session that was above and is not chosen leaves the
+    /// Board.
+    public static func choosingUnbenched(_ chosen: [BoardCardID], in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
         guard Set(chosen).count == chosen.count else { throw Failure.chosenTwice }
-        let original = unpinnedZone(entries)
-        let cards = try chosen.map { id in
-            guard let entry = sorted(entries).first(where: { $0.id == id }) else { throw Failure.sourceUnavailable }
-            guard !entry.isBenchLine else { throw Failure.benchLine }
-            guard !entry.isPinned else { throw Failure.pinned }
-            return entry
-        }
+        let cards = try chosen.map { try unpinnedCard($0, in: cut) }
         let taken = Set(chosen)
-        let others = original.filter { !$0.isBenchLine && !taken.contains($0.id) }
-        return landing(cards + [original.first(where: \.isBenchLine)!] + others, from: original)
+        let others = (cut.above + cut.below).filter { !taken.contains($0.id) }
+        // The Benched cards that stay Benched keep their orders; everything else is placed before them.
+        let staying = Set(cut.below.map(\.id)).subtracting(taken)
+        let moved = Set((cards + others).map(\.id).filter { !staying.contains($0) }.map(SlotID.card) + [.line])
+        return cut.landing(above: cards, below: others, moved: moved)
     }
 
     /// Replace from Bench: `benched`, below the Bench line, takes the position of `card`, above it, and `card` goes to
     /// the end of the list. A Board Session that goes there leaves the Board.
-    public static func replacingFromBench(_ card: BoardCardID, with benched: BoardCardID, in entries: [BoardCard]) throws -> BoardChange {
-        let original = unpinnedZone(entries)
-        let cut = BenchLineCut(original, isLine: \.isBenchLine)
+    public static func replacingFromBench(_ card: BoardCardID, with benched: BoardCardID, in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
         guard let replaced = cut.above.first(where: { $0.id == card }) else { throw Failure.notAboveLine }
         guard let incoming = cut.below.first(where: { $0.id == benched }) else { throw Failure.notBelowLine }
-        let swapped = original.filter { $0.id != benched }.map { $0.id == card ? incoming : $0 }
-        return landing(swapped + [replaced], from: original)
+        return cut.landing(above: cut.above.map { $0.id == card ? incoming : $0 },
+                           below: cut.below.filter { $0.id != benched } + [replaced], moved: [.card(card), .card(benched)])
     }
 
     /// A trade: two cards that are not Pinned exchange their positions, and no other card moves, across the Bench line
     /// too. A Board Session that lands below the line leaves the Board.
-    public static func trading(_ card: BoardCardID, with other: BoardCardID, in entries: [BoardCard]) throws -> BoardChange {
-        let all = sorted(entries)
-        guard let source = all.first(where: { $0.id == card }) else { throw Failure.sourceUnavailable }
-        guard let anchor = all.first(where: { $0.id == other }) else { throw Failure.anchorUnavailable }
-        guard !source.isBenchLine, !anchor.isBenchLine else { throw Failure.benchLine }
-        guard !source.isPinned, !anchor.isPinned else { throw Failure.pinned }
-        let original = unpinnedZone(entries)
-        return landing(original.map { $0.id == card ? anchor : $0.id == other ? source : $0 }, from: original)
+    public static func trading(_ card: BoardCardID, with other: BoardCardID, in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
+        let source = try unpinnedCard(card, in: cut)
+        let anchor = try unpinnedCard(other, in: cut, missing: .anchorUnavailable)
+        func swapped(_ cards: [BoardCard]) -> [BoardCard] { cards.map { $0.id == card ? anchor : $0.id == other ? source : $0 } }
+        return cut.landing(above: swapped(cut.above), below: swapped(cut.below), moved: [.card(card), .card(other)])
     }
 
     /// Bench: the card above the Bench line goes first below it. A Board Session leaves the Board.
-    public static func benching(_ id: BoardCardID, in entries: [BoardCard]) throws -> BoardChange {
-        let original = unpinnedZone(entries)
-        let cut = BenchLineCut(original, isLine: \.isBenchLine)
-        guard let entry = cut.above.first(where: { $0.id == id }) else { throw Failure.notAboveLine }
-        return landing(cut.above.filter { $0.id != id } + [original.first(where: \.isBenchLine)!, entry] + cut.below, from: original)
+    public static func benching(_ id: BoardCardID, in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
+        guard let card = cut.above.first(where: { $0.id == id }) else { throw Failure.notAboveLine }
+        return cut.landing(above: cut.above.filter { $0.id != id }, below: [card] + cut.below, moved: [.card(id)])
     }
 
     /// Unbench: the card below the Bench line goes last above it, and no other card moves.
-    public static func unbenching(_ id: BoardCardID, in entries: [BoardCard]) throws -> BoardChange {
-        let cut = BenchLineCut(unpinnedZone(entries), isLine: \.isBenchLine)
-        guard let entry = cut.below.first(where: { $0.id == id }) else { throw Failure.notBelowLine }
-        return appendingAboveLine(entry, in: entries)
+    public static func unbenching(_ id: BoardCardID, in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
+        guard let card = cut.below.first(where: { $0.id == id }) else { throw Failure.notBelowLine }
+        return placingLastAbove(card, in: cut)
     }
 
     /// Raise the Bench line: it moves above the last card above it, which is below it now. A Board Session leaves the
     /// Board then, live or Dormant. With no card above it, nothing changes.
-    public static func raisingBenchLine(in entries: [BoardCard]) -> BoardChange {
-        let original = unpinnedZone(entries)
-        let cut = BenchLineCut(original, isLine: \.isBenchLine)
-        guard let passed = cut.above.last else { return BoardChange([]) }
-        return landingLine(in: Array(cut.above.dropLast()) + [original.first(where: \.isBenchLine)!, passed] + cut.below, from: original)
+    public static func raisingBenchLine(in cut: BenchLineCut<BoardCard>) -> BoardChange {
+        guard let passed = cut.above.last else { return BoardChange() }
+        return cut.landing(above: Array(cut.above.dropLast()), below: [passed] + cut.below, moved: [.line])
     }
 
     /// Lower the Bench line: it moves below the first card below it, which is above it now. With no card below it,
     /// nothing changes.
-    public static func loweringBenchLine(in entries: [BoardCard]) -> BoardChange {
-        let original = unpinnedZone(entries)
-        let cut = BenchLineCut(original, isLine: \.isBenchLine)
-        guard let passed = cut.below.first else { return BoardChange([]) }
-        return landingLine(in: cut.above + [passed, original.first(where: \.isBenchLine)!] + Array(cut.below.dropFirst()), from: original)
+    public static func loweringBenchLine(in cut: BenchLineCut<BoardCard>) -> BoardChange {
+        guard let passed = cut.below.first else { return BoardChange() }
+        return cut.landing(above: cut.above + [passed], below: Array(cut.below.dropFirst()), moved: [.line])
     }
 
     /// Moves the Bench line to directly after the card `id`, or, with no `id`, above the first card that is not Pinned. A
     /// Board Session that was above and is below now leaves the Board.
-    public static func movingBenchLine(after id: BoardCardID?, in entries: [BoardCard]) throws -> BoardChange {
-        if let id {
-            guard let anchor = sorted(entries).first(where: { $0.id == id }) else { throw Failure.anchorUnavailable }
-            guard !anchor.isBenchLine else { throw Failure.benchLine }
-            guard !anchor.isPinned else { throw Failure.pinned }
+    public static func movingBenchLine(after id: BoardCardID?, in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
+        if let id { _ = try unpinnedCard(id, in: cut, missing: .anchorUnavailable) }
+        let cards = cut.above + cut.below
+        let count = id.map { id in cards.firstIndex { $0.id == id }! + 1 } ?? 0
+        return cut.landing(above: Array(cards[..<count]), below: Array(cards[count...]), moved: [.line])
+    }
+
+    // MARK: - Landing
+
+    /// An entry of the order that is not Pinned: a card or the Bench line.
+    enum SlotID: Hashable {
+        case card(BoardCardID)
+        case line
+    }
+
+    enum Slot: Equatable {
+        case card(BoardCard)
+        case line(Double)
+
+        var id: SlotID {
+            switch self {
+            case .card(let card): return .card(card.id)
+            case .line: return .line
+            }
         }
-        let original = unpinnedZone(entries)
-        var zone = original.filter { !$0.isBenchLine }
-        zone.insert(original.first(where: \.isBenchLine)!, at: id.map { id in zone.firstIndex { $0.id == id }! + 1 } ?? 0)
-        return landingLine(in: zone, from: original)
+
+        var rank: Double {
+            switch self {
+            case .card(let card): return card.rank
+            case .line(let order): return order
+            }
+        }
+
+        func with(order: Double) -> Slot {
+            switch self {
+            case .card(let card): return .card(card.with(order: order))
+            case .line: return .line(order)
+            }
+        }
     }
 
-    /// The open cards that are not Pinned in order, with the Bench line. A list with no Bench line gets one last.
-    private static func unpinnedZone(_ entries: [BoardCard]) -> [BoardCard] {
-        let zone = sorted(entries).filter { !$0.isPinned }
-        return zone.contains(where: \.isBenchLine) ? zone : zone + [.benchLine(order: .nan)]
+    /// `slots` with a new order for each of `moved`, and the entries that changed. A moved entry gets a finite order
+    /// strictly between the entries on each side of it that did not move, and no other entry changes. Only when no such
+    /// order fits, because the entries that stay are not in increasing order or two of them have no room between them,
+    /// every entry is numbered 0, 1, 2… by its place.
+    static func numbering(_ slots: [Slot], moved: Set<SlotID>) -> BoardChange {
+        let placed = fitting(slots, moved: moved) ?? slots.enumerated().map { $1.with(order: Double($0)) }
+        var change = BoardChange()
+        for (old, new) in zip(slots, placed) where moved.contains(old.id) || old != new {
+            switch new {
+            case .card(let card): change.entries.append(card)
+            case .line(let order): change.benchLine = order
+            }
+        }
+        return change
     }
 
-    /// The Board Sessions that are above the Bench line in `original` and below it in `zone`.
-    private static func crossing(_ zone: [BoardCard], from original: [BoardCard]) -> [String] {
-        let above = Set(BenchLineCut(original, isLine: \.isBenchLine).above.map(\.id))
-        return BenchLineCut(zone, isLine: \.isBenchLine).below.compactMap { card in
-            if case .session(let session) = card, above.contains(card.id) { return session.id }
+    private static func fitting(_ slots: [Slot], moved: Set<SlotID>) -> [Slot]? {
+        let staying = slots.filter { !moved.contains($0.id) }.map(\.rank)
+        guard zip(staying, staying.dropFirst()).allSatisfy({ $0 < $1 }) else { return nil }
+        var placed = slots
+        var start = 0
+        while start < slots.count {
+            guard moved.contains(slots[start].id) else {
+                start += 1
+                continue
+            }
+            let end = slots[start...].firstIndex { !moved.contains($0.id) } ?? slots.count
+            guard let orders = spread(end - start, between: start > 0 ? slots[start - 1].rank : nil,
+                                      and: end < slots.count ? slots[end].rank : nil) else { return nil }
+            for (offset, order) in orders.enumerated() { placed[start + offset] = slots[start + offset].with(order: order) }
+            start = end
+        }
+        return placed
+    }
+
+    /// `count` increasing, finite orders strictly between `lower` and `upper`; nil when they do not fit. With neither
+    /// bound the first order is -1.
+    private static func spread(_ count: Int, between lower: Double?, and upper: Double?) -> [Double]? {
+        let orders: [Double]
+        switch (lower, upper) {
+        case (nil, nil): orders = (0..<count).map { Double($0) - 1 }
+        case (let lower?, nil): orders = (0..<count).map { lower + Double($0 + 1) }
+        case (nil, let upper?): orders = (0..<count).map { upper - Double(count - $0) }
+        case (let lower?, let upper?):
+            orders = (0..<count).map { index in
+                let share = Double(index + 1) / Double(count + 1)
+                return lower * (1 - share) + upper * share
+            }
+        }
+        guard orders.allSatisfy(\.isFinite), zip(orders, orders.dropFirst()).allSatisfy({ $0 < $1 }),
+              orders.first.map({ first in lower.map { first > $0 } ?? true }) ?? true,
+              orders.last.map({ last in upper.map { last < $0 } ?? true }) ?? true else { return nil }
+        return orders
+    }
+}
+
+extension BenchLineCut where Card == BoardCard {
+    /// The cards that are not Pinned and the Bench line, in order.
+    fileprivate var slots: [TopicOrder.Slot] { above.map(TopicOrder.Slot.card) + [.line(line)] + below.map(TopicOrder.Slot.card) }
+
+    /// The arrangement `above`, the line and `below` as the new order of the cards that are not Pinned, when this cut is
+    /// the order now: the one place where every operation turns an arrangement into writes. The entries in `moved` get
+    /// an order between their new neighbors and nothing else changes (`TopicOrder.numbering`). Each Board Session that
+    /// was above the line and is below it leaves the Board, since the Bench holds only Topics, and the neighbors are the
+    /// cards that stay. An arrangement that changes no card's side or place changes nothing.
+    fileprivate func landing(above newAbove: [BoardCard], below newBelow: [BoardCard], moved: Set<TopicOrder.SlotID>) -> BoardChange {
+        guard newAbove.map(\.id) != above.map(\.id) || newBelow.map(\.id) != below.map(\.id) else { return BoardChange() }
+        let wasAbove = Set(above.map(\.id))
+        let ended = newBelow.compactMap { card -> String? in
+            if case .session(let session) = card, wasAbove.contains(card.id) { return session.id }
             return nil
         }
-    }
-
-    /// `zone` as the new order: each Board Session that `crossing` finds leaves the Board, since the Bench holds only
-    /// Topics.
-    private static func landing(_ zone: [BoardCard], from original: [BoardCard]) -> BoardChange {
-        let ended = crossing(zone, from: original)
-        let kept = zone.filter { card in
+        let kept = newBelow.filter { card in
             if case .session(let session) = card { return !ended.contains(session.id) }
             return true
         }
-        return BoardChange(normalized(kept, from: original), endedSessions: ended)
+        var change = TopicOrder.numbering(newAbove.map(TopicOrder.Slot.card) + [.line(line)] + kept.map(TopicOrder.Slot.card), moved: moved)
+        change.endedSessions = ended
+        return change
     }
 
-    /// `zone` as the new order when only the Bench line moved: the line takes an order between its new neighbors, and no
-    /// card changes. Only when no finite order fits there, every card that is not Pinned is renumbered. Each Board Session
-    /// that `crossing` finds leaves the Board, so the neighbors are the cards that stay.
-    private static func landingLine(in zone: [BoardCard], from original: [BoardCard]) -> BoardChange {
-        let ended = crossing(zone, from: original)
-        let kept = zone.filter { card in
-            if case .session(let session) = card { return !ended.contains(session.id) }
-            return true
+    /// `landing` of the arrangement `slots`, which holds the Bench line among the cards.
+    fileprivate func landing(_ slots: [TopicOrder.Slot], moved: Set<TopicOrder.SlotID>) -> BoardChange {
+        let index = slots.firstIndex { $0.id == .line }!
+        func cards(_ part: ArraySlice<TopicOrder.Slot>) -> [BoardCard] {
+            part.compactMap { if case .card(let card) = $0 { return card }; return nil }
         }
-        let index = kept.firstIndex(where: \.isBenchLine)!
-        return BoardChange(placing(kept[index], at: index, in: kept, others: []), endedSessions: ended)
-    }
-
-    /// Gives `source`, at `index` in `zone`, an order between its neighbors there, or renumbers every open entry
-    /// when no order fits between them.
-    private static func placing(_ source: BoardCard, at index: Int, in zone: [BoardCard], others: [BoardCard]) -> [BoardCard] {
-        if let value = rank(between: index > 0 ? rank(zone[index - 1]) : nil,
-                            and: index + 1 < zone.count ? rank(zone[index + 1]) : nil) {
-            return [source.with(order: value)]
-        }
-        let renumbered = normalized(source.isPinned ? zone + others : others + zone)
-        return renumbered.contains { $0.id == source.id } ? renumbered : renumbered + [source]
-    }
-
-    private static func rank(_ entry: BoardCard) -> Double {
-        guard let order = entry.order, order.isFinite else { return 0 }
-        return order
-    }
-
-    private static func rank(between lower: Double?, and upper: Double?) -> Double? {
-        let candidate: Double
-        switch (lower, upper) {
-        case (nil, nil): return -1
-        case (nil, let upper?): candidate = upper - 1 < upper ? upper - 1 : upper.nextDown
-        case (let lower?, nil): candidate = lower + 1 > lower ? lower + 1 : lower.nextUp
-        case (let lower?, let upper?):
-            guard lower < upper else { return nil }
-            let midpoint = lower / 2 + upper / 2
-            candidate = midpoint > lower && midpoint < upper ? midpoint : lower.nextUp
-        }
-        guard candidate.isFinite, lower.map({ candidate > $0 }) ?? true,
-              upper.map({ candidate < $0 }) ?? true else { return nil }
-        return candidate
-    }
-
-    /// Numbers `entries` 0, 1, 2… and returns those that differ from their entry in `original`: a new order, a new
-    /// mark, or an entry that `original` does not have.
-    private static func normalized(_ entries: [BoardCard], from original: [BoardCard]? = nil) -> [BoardCard] {
-        let original = original ?? entries
-        return entries.enumerated().compactMap { index, entry in
-            let placed = entry.with(order: Double(index))
-            return original.contains(placed) ? nil : placed
-        }
+        return landing(above: cards(slots[..<index]), below: cards(slots[(index + 1)...]), moved: moved)
     }
 }

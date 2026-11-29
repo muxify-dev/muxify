@@ -796,7 +796,7 @@ enum CLIVerbs {
                 you name go above the line, in the order that you name them. Every other card
                 that is not Pinned goes below it, in its order. A Board Session that was above
                 the line and that you do not name leaves the Board, because the Bench holds
-                only Topics. When you name no card, no card shows under the Pinned cards.
+                only Topics. Name at least one card. To hide every card, raise the Bench line.
                   --topic <id|label>       an open Topic that is not Pinned; give one for each card
                   --session <name|id>      the live Session of a Board Session
                   --board-session <id>     a Board Session, also a Dormant one, by the id that
@@ -811,6 +811,9 @@ enum CLIVerbs {
                 }
             }
             guard parsed.operands.isEmpty else { throw CLIError.usage }
+            guard !cards.isEmpty else {
+                throw CLIError("topic choose-unbenched needs at least one card. To hide the rest, raise the Bench line: muxify board bench-line up", exitCode: 2)
+            }
             return .request(try RequestInvocation(.chooseUnbenched(cards), parsed: parsed))
         },
         CLIVerb(path: .topicChooseInPlay, synopsis: "[--topic <id|label> | --session <name|id> | --board-session <id>]... [--json]",

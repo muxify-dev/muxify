@@ -138,7 +138,7 @@ public struct GoToInput {
         guard let board else { return nil }
         let members = Dictionary(grouping: windows, by: board.group(of:))
         let active = activeTopic
-        let cards = board.entries.compactMap(\.card).filter { card in tag.map { tag in card.tags.contains { $0.tag == tag } } ?? true }
+        let cards = board.cards.filter { card in tag.map { tag in card.tags.contains { $0.tag == tag } } ?? true }
         return PickSectionInput(id: "topics", title: "Topics", rule: .ranked(showsWhenEmpty: true),
                                 candidates: cards.compactMap { topicCandidate($0, members: members[$0.id] ?? [], isCurrent: active == $0.id) },
                                 currentLast: true)

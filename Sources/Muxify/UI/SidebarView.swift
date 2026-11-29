@@ -121,7 +121,7 @@ private struct BoardSection: View {
     @Environment(\.interfaceFontSize) private var fontSize
     let store: WorkspaceStore
     let model: BoardModel
-    @State private var drag = ListDrag<BoardCardID>(spacing: 6, dividerItems: [.benchLine])
+    @State private var drag = ListDrag<BoardDragID>(spacing: 6, dividerItems: [.benchLine])
     /// The cards whose "N more…" the user pressed.
     @State private var showingAllRows: Set<TopicGroupID> = []
     /// The No Topic Session cards whose "N more…" the user pressed, by Session ID.
@@ -196,7 +196,7 @@ private struct BoardSection: View {
                     return
                 }
                 guard !store.benchShown, store.benchPeek != .all, let dragged = drag.dragged,
-                      model.cut.above.contains(where: { $0.id.listID == dragged })
+                      model.cut.above.contains(where: { $0.id.listID.map(BoardDragID.card) == dragged })
                 else { return }
                 store.benchPeek = .all
             }
@@ -267,7 +267,7 @@ private struct BoardSection: View {
                                                    indicatorHeight: geometry.indicatorHeight, driver: driver))
         case .benchLine(let isBenchShown):
             BenchLine(isBenchShown: isBenchShown, store: store, drag: drag, order: model.dragSlots(around: item.id),
-                      cards: model.cut.above.map(\.id).compactMap(\.listID) + model.cut.below.map(\.id).compactMap(\.listID))
+                      cards: (model.cut.above + model.cut.below).compactMap(\.id.listID))
         case .noTopicSession(let opened):
             noTopicCard(opened).listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
         }
@@ -289,7 +289,7 @@ private struct BoardSection: View {
     }
 
     @ViewBuilder
-    private func listCard(_ topic: BoardModel.Row, order: [StackSlot<BoardCardID>]) -> some View {
+    private func listCard(_ topic: BoardModel.Row, order: [StackSlot<BoardDragID>]) -> some View {
         let state = store.topicCardState(topic, titles: model.titles, holdsSelection: topic.id == model.activeTopic,
                                          showsAllRows: showingAllRows.contains(topic.id), showsTags: true)
         if case .session(let boardSession) = topic.id {
@@ -341,7 +341,7 @@ private struct BoardSection: View {
 /// of the Bench area under the block that sticks, or of the whole list without a Bench line. A view of its own, so only
 /// it draws again as the pointer moves.
 private struct EdgeAutoScroller: View {
-    let drag: ListDrag<BoardCardID>
+    let drag: ListDrag<BoardDragID>
     let driver: ScrollDriver
     let viewportTop: CGFloat
     let geometry: BenchGeometry?
@@ -693,9 +693,9 @@ enum TopicCardPlace: Equatable {
 
 /// What a card on the Board needs to move among the cards with its Pin.
 struct BoardPlace: Equatable {
-    let drag: ListDrag<BoardCardID>
+    let drag: ListDrag<BoardDragID>
     /// The Topic and Board Session cards among which it moves, in list order, and the views between them that slide.
-    let order: [StackSlot<BoardCardID>]
+    let order: [StackSlot<BoardDragID>]
     let steps: CardSteps
     let rename: (String) -> Void
 
@@ -837,9 +837,9 @@ struct TopicCard: View, Equatable {
             }
         }
         .modifier(CardHandle(list: list, listID: listID, isEnabled: !store.changingTopic, onTap: press, onDrop: { drop in
-            if let listID { store.moveTopic(listID, to: drop.topicPlacement) }
+            if let listID, let placement = drop.topicPlacement { store.moveTopic(listID, to: placement) }
         }, onTrade: { other in
-            if let listID { store.tradeCard(listID, with: other) }
+            if let listID, case .card(let other) = other { store.tradeCard(listID, with: other) }
         }))
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(topic.id.accessibilityID)
@@ -974,12 +974,12 @@ private struct CardHandle: ViewModifier {
     let listID: BoardCardID?
     let isEnabled: Bool
     let onTap: () -> Void
-    let onDrop: (DropPlacement<BoardCardID>) -> Void
-    let onTrade: (BoardCardID) -> Void
+    let onDrop: (DropPlacement<BoardDragID>) -> Void
+    let onTrade: (BoardDragID) -> Void
 
     func body(content: Content) -> some View {
         if let list, let listID {
-            content.listDrag(listID, drag: list.drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop, onTrade: onTrade)
+            content.listDrag(.card(listID), drag: list.drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop, onTrade: onTrade)
         } else {
             content.onTapGesture(perform: onTap).takesFirstClick()
         }
@@ -993,7 +993,7 @@ private struct CardItem: ViewModifier {
 
     func body(content: Content) -> some View {
         if let list, let listID {
-            content.listDragItem(listID, drag: list.drag, shown: list.order, cornerRadius: 9)
+            content.listDragItem(.card(listID), drag: list.drag, shown: list.order, cornerRadius: 9)
         } else {
             content
         }
@@ -1024,8 +1024,8 @@ private struct BoardSessionCard: View, Equatable {
     /// The Board Session's id.
     let boardSession: String
     let onShowAllRows: () -> Void
-    let drag: ListDrag<BoardCardID>
-    let order: [StackSlot<BoardCardID>]
+    let drag: ListDrag<BoardDragID>
+    let order: [StackSlot<BoardDragID>]
     let steps: CardSteps
     @Environment(\.interfaceFontSize) private var fontSize
 
@@ -1068,7 +1068,7 @@ private struct BoardSessionCard: View, Equatable {
             Divider()
             actions
         }
-        .listDragItem(id, drag: drag, shown: order, cornerRadius: 9)
+        .listDragItem(.card(id), drag: drag, shown: order, cornerRadius: 9)
     }
 
     private var header: some View {
@@ -1081,10 +1081,10 @@ private struct BoardSessionCard: View, Equatable {
                 BellMark()
             }
         }
-        .listDrag(id, drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
-            store.moveTopic(id, to: drop.topicPlacement)
+        .listDrag(.card(id), drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
+            if let placement = drop.topicPlacement { store.moveTopic(id, to: placement) }
         } onTrade: { other in
-            store.tradeCard(id, with: other)
+            if case .card(let other) = other { store.tradeCard(id, with: other) }
         }
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(row.id.accessibilityID)

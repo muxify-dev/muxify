@@ -4,12 +4,16 @@ import Foundation
 public struct TopicContents: Equatable, Sendable {
     /// The Topic records, in id order.
     public var records: [TopicRecord]
-    /// The stored order of the Bench line (ADR 0106), or nil while none is stored.
-    public var benchLine: Double?
+    /// The stored order of the Bench line (ADR 0106).
+    public var benchLine: Double
     /// The Board Sessions, live or Dormant, in id order.
     public var boardSessions: [BoardSession] = []
 
-    public init(records: [TopicRecord], benchLine: Double? = nil, boardSessions: [BoardSession] = []) {
+    /// The Bench line's order for a reader that has none stored yet, as before a Mac's first `bench_line` event: after
+    /// every card, so every card is above the line.
+    public static let lineAfterEveryCard = Double.greatestFiniteMagnitude
+
+    public init(records: [TopicRecord], benchLine: Double = lineAfterEveryCard, boardSessions: [BoardSession] = []) {
         self.records = records
         self.benchLine = benchLine
         self.boardSessions = boardSessions
@@ -92,8 +96,8 @@ public struct TopicTransaction {
     public private(set) var records: [TopicRecord]
     /// The Board Sessions, live or Dormant, which share the records' order.
     public internal(set) var boardSessions: [BoardSession] = []
-    /// The stored order of the Bench line, which shares the records' order. The state database always has one.
-    public internal(set) var benchLine: Double?
+    /// The stored order of the Bench line, which shares the records' order.
+    public internal(set) var benchLine = TopicContents.lineAfterEveryCard
 
     init(records: [TopicRecord]) {
         self.records = records
@@ -109,10 +113,13 @@ public struct TopicTransaction {
         }
     }
 
-    /// The cards and the Bench line, in no order.
+    /// The cards, in no order.
     public var entries: [BoardCard] {
-        BoardCard.all(records: records, boardSessions: boardSessions, benchLine: benchLine)
+        BoardCard.all(records: records, boardSessions: boardSessions)
     }
+
+    /// The Board as the order operations take it.
+    var cut: BenchLineCut<BoardCard> { BenchLineCut(entries, line: benchLine) }
 
     /// Adds a new Topic directly above the Bench line. In the place of the Board Session `replacedSession`, whose card
     /// leaves the Board, it takes that card's place: among the Pinned cards, above the line, or below it. A Pinned
@@ -128,8 +135,7 @@ public struct TopicTransaction {
             placed.isPinned = replaced.isPinned
             return put(BoardChange([.topic(placed)], endedSessions: [replaced.id]))
         }
-        if record.isPinned { return put(TopicOrder.inserting(record, in: entries)) }
-        put(TopicOrder.appendingAboveLine(record, in: entries))
+        put(record.isPinned ? TopicOrder.inserting(.topic(record), in: cut) : TopicOrder.placingLastAbove(.topic(record), in: cut))
     }
 
     public mutating func update(_ id: String, _ mutate: (inout TopicRecord) throws -> Void) throws {
@@ -170,9 +176,9 @@ public struct TopicTransaction {
         let record = TopicTable.record(id: current.id, merged)
         try TopicStore.check(record)
         if current.settledAt != nil, record.settledAt == nil {
-            return put(TopicOrder.inserting(record, in: entries))
+            return put(TopicOrder.inserting(.topic(record), in: cut))
         }
-        put([.topic(record)])
+        put(BoardChange([.topic(record)]))
     }
 
     /// Changes the Tags of the open Topic `id`, and nothing else in it. The app and the CLI both change Tags here,
@@ -198,11 +204,11 @@ public struct TopicTransaction {
     }
 
     public mutating func move(_ id: BoardCardID, to placement: TopicPlacement) throws {
-        put(try TopicOrder.moving(id, to: placement, in: entries))
+        put(try TopicOrder.moving(id, to: placement, in: cut))
     }
 
     public mutating func trade(_ id: BoardCardID, with other: BoardCardID) throws {
-        put(try TopicOrder.trading(id, with: other, in: entries))
+        put(try TopicOrder.trading(id, with: other, in: cut))
     }
 
     /// Writes what one step of a card does (`TopicCards.step`), with the operation that each effect already has.
@@ -210,6 +216,7 @@ public struct TopicTransaction {
     public mutating func apply(_ outcome: TopicCards.Outcome, to id: BoardCardID) throws {
         switch outcome {
         case .reorder(let placement): try move(id, to: placement)
+        case .bench: try bench(id)
         case .unbench: try unbench(id)
         case .addToBoard, .atEnd, .hidden: break
         }
@@ -217,60 +224,54 @@ public struct TopicTransaction {
 
     /// Pin or Unpin of a Topic or a Board Session. Unpin puts the card last above the Bench line.
     public mutating func pin(_ id: BoardCardID, _ pinned: Bool) throws {
-        put(try TopicOrder.pinning(id, pinned, in: entries))
+        put(try TopicOrder.pinning(id, pinned, in: cut))
     }
 
     /// Choose Unbenched: `chosen` go above the Bench line in this order, and every other card goes below it.
     public mutating func chooseUnbenched(_ chosen: [BoardCardID]) throws {
-        put(try TopicOrder.choosingUnbenched(chosen, in: entries))
+        put(try TopicOrder.choosingUnbenched(chosen, in: cut))
     }
 
     /// Bench: the card above the Bench line goes first below it, and a Board Session leaves the Board.
     public mutating func bench(_ id: BoardCardID) throws {
-        put(try TopicOrder.benching(id, in: entries))
+        put(try TopicOrder.benching(id, in: cut))
     }
 
     /// Unbench: the card below the Bench line goes last above it.
     public mutating func unbench(_ id: BoardCardID) throws {
-        put(try TopicOrder.unbenching(id, in: entries))
+        put(try TopicOrder.unbenching(id, in: cut))
     }
 
     /// Raise the Bench line past the last card above it. A Board Session that it passes leaves the Board.
     public mutating func raiseBenchLine() {
-        put(TopicOrder.raisingBenchLine(in: entries))
+        put(TopicOrder.raisingBenchLine(in: cut))
     }
 
     /// Lower the Bench line past the first card below it.
     public mutating func lowerBenchLine() {
-        put(TopicOrder.loweringBenchLine(in: entries))
+        put(TopicOrder.loweringBenchLine(in: cut))
     }
 
     /// Moves the Bench line to directly after the card `id`, or, with no `id`, above the first card that is not Pinned.
     public mutating func moveBenchLine(after id: BoardCardID?) throws {
-        put(try TopicOrder.movingBenchLine(after: id, in: entries))
+        put(try TopicOrder.movingBenchLine(after: id, in: cut))
     }
 
     public mutating func replaceFromBench(_ card: BoardCardID, with benched: BoardCardID) throws {
-        put(try TopicOrder.replacingFromBench(card, with: benched, in: entries))
+        put(try TopicOrder.replacingFromBench(card, with: benched, in: cut))
     }
 
-    /// Add a No Topic Session to the Board: its new Board Session goes directly above the Bench line. A Board Session
-    /// with that id keeps its place, so a second add of the same Session changes nothing.
+    /// Add a No Topic Session to the Board: its new Board Session goes directly above the Bench line, whatever order it
+    /// carries, as an older Muxify's imported Lock does. A Board Session with that id keeps its place, so a second add of
+    /// the same Session changes nothing.
     public mutating func addToBoard(_ session: BoardSession) {
         guard !boardSessions.contains(where: { $0.id == session.id }) else { return }
-        put(TopicOrder.appendingBoardSession(session, in: entries))
+        put(TopicOrder.placingLastAbove(.session(session), in: cut))
     }
 
     /// Takes the Board Session's card off the Board, when its Session went into a Topic or ended.
     public mutating func takeOffBoard(_ id: String) {
         boardSessions.removeAll { $0.id == id }
-    }
-
-    /// The import of a card that an older Muxify kept in the tmux option `BoardSession.legacyOption`: it keeps the
-    /// order that the option had. A Board Session with that id stays as it is.
-    public mutating func importBoardSession(_ session: BoardSession) {
-        guard !boardSessions.contains(where: { $0.id == session.id }) else { return }
-        boardSessions.append(session)
     }
 
     /// Saves a Board Session's Remembered Session, with the same rule as `remember(_:of:)`: the last write wins, and
@@ -279,10 +280,6 @@ public struct TopicTransaction {
         guard let index = boardSessions.firstIndex(where: { $0.id == id }) else { return false }
         boardSessions[index].session = session
         return true
-    }
-
-    private mutating func put(_ changed: [BoardCard]) {
-        put(BoardChange(changed))
     }
 
     /// Writes the change into the transaction.
@@ -295,7 +292,7 @@ public struct TopicTransaction {
             if let index = boardSessions.firstIndex(where: { $0.id == boardSession.id }) { boardSessions[index] = boardSession }
             else { boardSessions.append(boardSession) }
         }
-        if let order = change.entries.benchLineOrder { benchLine = order }
+        if let order = change.benchLine { benchLine = order }
         boardSessions.removeAll { change.endedSessions.contains($0.id) }
     }
 }

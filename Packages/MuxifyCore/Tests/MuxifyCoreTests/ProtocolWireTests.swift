@@ -19,7 +19,7 @@ final class ProtocolWireTests: XCTestCase {
         topics.tags = ConfigTags([TagDefinition(tag: backend)])
         var ship = TopicRecord(id: "t1", title: "Ship music")
         ship.tags = [backend]
-        let logs = BoardSession(id: "s1", order: 1, isGuest: true, session: .object([
+        let logs = BoardSession(id: "s1", order: 1, session: .object([
             "id": .string("s1"), "name": .string("music-logs"), "base_name": .string("music-logs"), "directory": .string("/code/logs"),
             "windows": .array([]),
         ]))
@@ -27,7 +27,7 @@ final class ProtocolWireTests: XCTestCase {
                        .fixture(id: "@2", sessionID: "$2", sessionName: "muxify", sessionPath: "/code/muxify")]
         let marks = AgentMarks([], notifications: Config.Notifications())
         let input = GoToInput(
-            board: Board(records: [ship], boardSessions: [logs], windows: windows, marks: marks, topics: topics),
+            board: Board(records: [ship], benchLine: TopicContents.lineAfterEveryCard, boardSessions: [logs], windows: windows, marks: marks, topics: topics),
             records: [ship], windows: windows, sessionPaths: ["music", "muxify"].map { SessionPath(path: "/code/" + $0, name: $0) },
             sessionMarks: marks.sessions, tags: topics.tags,
             visits: [.topic(.topic("t1")): Date(timeIntervalSince1970: 1_763_090_000), .session(name: "muxify"): Date(timeIntervalSince1970: 1_763_096_400)],
@@ -103,10 +103,10 @@ final class ProtocolWireTests: XCTestCase {
             .object(["id": .string(id), "name": .string(name), "base_name": .string(name), "directory": .string("/work/" + name),
                      "windows": .array([])])
         }
-        let guest = BoardSession(id: "s1", order: 3, isGuest: true, session: remembered("s1", "notes"))
-        let placed = BoardSession(id: "s2", order: 1, isGuest: false, session: remembered("s2", "scratch"))
-        let pinnedLive = BoardSession(id: "s3", order: 0, isPinned: true, isGuest: false, session: remembered("s3", "docs"))
-        let pinnedDormant = BoardSession(id: "s4", order: 1, isPinned: true, isGuest: false, session: remembered("s4", "logs"))
+        let guest = BoardSession(id: "s1", order: 3, session: remembered("s1", "notes"))
+        let placed = BoardSession(id: "s2", order: 1, session: remembered("s2", "scratch"))
+        let pinnedLive = BoardSession(id: "s3", order: 0, isPinned: true, session: remembered("s3", "docs"))
+        let pinnedDormant = BoardSession(id: "s4", order: 1, isPinned: true, session: remembered("s4", "logs"))
         let boardSessions = [guest, placed, pinnedLive, pinnedDormant]
         let docs = TmuxWindow.fixture(id: "@6", sessionID: "$6", sessionName: "docs", savedSessionID: "s3")
         let shown = EnvironmentShown(contents: TopicContents(records: [], boardSessions: boardSessions),
@@ -436,7 +436,7 @@ final class ProtocolWireTests: XCTestCase {
         let changes: [EnvironmentChange] = [
             .session("$1", EnvironmentSession(windows: [window], panes: [pane])), .session("$9", nil),
             .topic("t1", record), .topic("t2", nil), .openPlaces, .benchLine(2.5), .benchLine(nil),
-            .boardSessions([BoardSession(id: "s1", order: 2, isGuest: true, session: .object(["name": .string("work"), "directory": .string("/w")]))]),
+            .boardSessions([BoardSession(id: "s1", order: 2, session: .object(["name": .string("work"), "directory": .string("/w")]))]),
             .server(EnvironmentServer(isRunning: false, home: "/home/u", hostName: "box")),
         ]
         let line = try ProtocolLine.item(id: 1, EnvironmentItem(changes: changes))
@@ -705,7 +705,10 @@ final class ProtocolWireTests: XCTestCase {
                 XCTAssertEqual(lines, try goToFrames().map { $0.dropLast() }, "the Go to messages still encode as pinned")
             }
             if folder.lastPathComponent == "5-board" {
-                XCTAssertEqual(lines, try boardFrames().map { $0.dropLast() }, "the Board's messages still encode as pinned")
+                // The Guest mark is gone from the domain, so the Host sends `"guest":false` where the released frame had
+                // `true`; the key itself stays (ADR 0086, rule 1).
+                let released = lines.map { Data(String(decoding: $0, as: UTF8.self).replacingOccurrences(of: #""guest":true"#, with: #""guest":false"#).utf8) }
+                XCTAssertEqual(released, try boardFrames().map { $0.dropLast() }, "the Board's messages still encode as pinned")
             }
             if folder.lastPathComponent == "4-status-line" {
                 XCTAssertEqual(lines, try statusLineFrames().map { $0.dropLast() }, "the status line's messages still encode as pinned")

@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+import MuxifyTestSupport
 
 final class TopicNavigationTests: XCTestCase {
     private func model(_ records: [TopicRecord], _ windows: [TmuxWindow], _ selection: TopicSelection,

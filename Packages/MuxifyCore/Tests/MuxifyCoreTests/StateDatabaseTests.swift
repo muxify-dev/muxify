@@ -55,8 +55,8 @@ final class StateDatabaseTests: XCTestCase {
         let connection = try StateDatabase.open(paths)
         XCTAssertEqual(try StateDatabase.userVersion(connection), 8)
         XCTAssertEqual(try TopicTable.contents(connection).boardSessions, [
-            BoardSession(id: "s1", order: 1, isPinned: false, isGuest: true, session: .object(["name": .string("notes")])),
-            BoardSession(id: "s2", order: 2, isPinned: false, isGuest: false),
+            BoardSession(id: "s1", order: 1, isPinned: false, session: .object(["name": .string("notes")])),
+            BoardSession(id: "s2", order: 2, isPinned: false),
         ])
         XCTAssertEqual(try connection.query(#"SELECT id, guest, session FROM board_sessions ORDER BY id"#) { $0.text(0) }, ["s1", "s2"],
                        "an older build reads the table by its named columns")
@@ -151,7 +151,8 @@ final class StateDatabaseTests: XCTestCase {
         let columns = try connection.query("SELECT name FROM pragma_table_info('topics') ORDER BY cid") { $0.text(0) ?? "" }
         var expected = ["id"] + TopicTable.columns
         expected.insert("outcome", at: 3)
-        XCTAssertEqual(columns, expected, "the dead outcome column stays, since a migration never drops one")
+        expected.insert("guest", at: 9)
+        XCTAssertEqual(columns, expected, "the dead outcome and guest columns stay, since a migration never drops one")
         XCTAssertEqual(try connection.query("SELECT name FROM pragma_table_info('open_places') ORDER BY cid") { $0.text(0) ?? "" },
                        ["id", "order"])
         try connection.execute("INSERT INTO topics (id, slug) VALUES ('a', 'same'), ('b', 'same')")
@@ -174,7 +175,6 @@ final class StateDatabaseTests: XCTestCase {
         a.order = -.greatestFiniteMagnitude
         a.hasManualSessionOrder = true
         a.isUnread = true
-        a.isGuest = true
         a.settledAt = "2026-10-01T00:00:00Z"
         a.createdAt = "2026-09-01T00:00:00Z"
         a.sessions = [.object(["id": .string("s"), "future": .object(["large": .unsignedInteger(UInt64.max)])])]
@@ -184,6 +184,8 @@ final class StateDatabaseTests: XCTestCase {
         b.tags = [Tag(name: "backend")!, Tag(name: "ops")!]
         b.note = "Bisect"
         XCTAssertEqual(contents.records, [a, b])
+        XCTAssertEqual(try paths.withStateDatabase { try $0.query("SELECT id FROM topics WHERE guest = 1") { $0.text(0) ?? "" } }, ["a"],
+                       "the Guest mark of an old file stays in its column, for the import of the line and for an older build")
         XCTAssertEqual(contents.benchLine, -1, "an Open Place of an older Muxify is no card: the line is the one that the import wrote")
         XCTAssertEqual(try paths.storedJSON("b", "tags"), .array([.string("backend"), .string("ops")]))
     }
@@ -237,13 +239,14 @@ final class StateDatabaseTests: XCTestCase {
     }
 
     private func cardIDs(_ contents: TopicContents) -> [String] {
-        TopicOrder.sorted(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)).map { card in
+        let cut = BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine)
+        func name(_ card: BoardCard) -> String {
             switch card {
             case .topic(let record): return record.id
             case .session(let session): return "~" + session.id
-            case .benchLine: return "|"
             }
         }
+        return (cut.pinned + cut.above).map(name) + ["|"] + cut.below.map(name)
     }
 
     func testStepEightTurnsTheThreeSectionsIntoOneLineAfterTheLastGuestAndKeepsEveryCardInOrder() throws {
@@ -266,7 +269,7 @@ final class StateDatabaseTests: XCTestCase {
         expected.insert(contentsOf: (0..<36).map { String(format: "bench%02d", $0) }, at: expected.endIndex)
         XCTAssertEqual(cardIDs(contents), expected, "the line is after the sixth card, and the 42 cards keep their order")
         XCTAssertEqual(contents.records.count + contents.boardSessions.count, 42 + 1, "the 42 cards and the Pinned one; no Open Place")
-        XCTAssertEqual(TopicOrder.cut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine))
+        XCTAssertEqual(BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine)
             .above.count, 6)
         XCTAssertEqual(contents.records.map(\.order), ordersBefore, "no card gets another order")
 
@@ -282,14 +285,6 @@ final class StateDatabaseTests: XCTestCase {
         XCTAssertEqual(cardIDs(first), ["a", "|", "b", "c"])
         try Data("topics:\n  in_play: 3\n".utf8).write(to: root.appendingPathComponent("config.yaml"))
         XCTAssertEqual(cardIDs(try TopicTable.contents(try StateDatabase.open(paths))), ["a", "|", "b", "c"], "the Config is read once")
-    }
-
-    func testTheImportDropsAnOpenPlaceThatTheStopgapWroteAsABenchLine() throws {
-        let old = try stepSevenDatabase()
-        for (index, id) in ["a", "b", "c", "d", "e"].enumerated() { try insertTopic(old, id, order: Double(index)) }
-        try old.execute(#"INSERT INTO open_places (id, "order") VALUES ('bench-line', 0.5)"#)
-        XCTAssertEqual(cardIDs(try TopicTable.contents(try StateDatabase.open(paths))), ["a", "b", "c", "|", "d", "e"],
-                       "the default of 3 places, and the stopgap row is no place")
     }
 
     func testAnOlderWriterThatSavesAfterTheImportLosesNoCard() throws {

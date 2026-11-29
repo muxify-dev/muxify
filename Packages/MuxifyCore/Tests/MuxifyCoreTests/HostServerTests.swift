@@ -412,7 +412,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
     }
 
     func testOnlyAClientThatDeclaredBoardGetsTheBoardSessionsAndTheDormantCards() async throws {
-        let dormant = BoardSession(id: "gone", order: 0, isGuest: true, session: .object(["name": .string("notes"), "directory": .string("/tmp")]))
+        let dormant = BoardSession(id: "gone", order: 0, session: .object(["name": .string("notes"), "directory": .string("/tmp")]))
         try TopicStore(paths: paths).write { $0.addToBoard(dormant) }
 
         let newer = try await connect(capabilities: ["snapshot", "board"])
@@ -438,7 +438,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
     /// The Topics above and below the Bench line in the state database.
     private func benchSides() throws -> (above: [String], below: [String]) {
         let contents = try TopicStore(paths: paths).read()
-        let cut = TopicOrder.cut(TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine))
+        let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
         func ids(_ cards: [BoardCard]) -> [String] { cards.compactMap { if case .topic(let id) = $0.id { id } else { nil } } }
         return (ids(cut.above), ids(cut.below))
     }
@@ -544,6 +544,13 @@ final class HostServerTests: DescriptorCheckedTestCase {
         try await run(.chooseInPlay([.topic(.id("c")), .topic(.id("a"))]))
         XCTAssertEqual(try benchSides().above, ["c", "a"], "Choose In Play is Choose Unbenched with the cards in the order of the list")
         XCTAssertEqual(try benchSides().below, ["b"])
+        do {
+            try await run(.chooseInPlay([]))
+            XCTFail("the cards above the line cannot be none")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.topicFailure?.kind, .unsupported)
+        }
+        XCTAssertEqual(try benchSides().above, ["c", "a"], "a refused empty choice changed nothing")
 
         do {
             try await run(.fillOpenPlace(place: 1), target: .topic(.id("b")))
@@ -571,7 +578,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
 
     func testAnOlderMacGetsTheLockOrderOnTheWindowsOfALiveBoardSessionAndAgainWhenItsCardMoves() async throws {
         try tmux.run(["set-option", "-t", "=work:", "@muxify_session_id", "g1"])
-        try TopicStore(paths: paths).write { $0.addToBoard(BoardSession(id: "g1", order: 0, isGuest: true)) }
+        try TopicStore(paths: paths).write { $0.addToBoard(BoardSession(id: "g1", order: 0)) }
         let order = try XCTUnwrap(TopicStore(paths: paths).read().boardSessions.first).order
         let work = try sessionID("work")
         let older = subscribeLockOrders(try await connect())
@@ -594,7 +601,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let newer = subscribeSnapshot(try await connect(capabilities: ["snapshot", "board"]))
         await eventually("no first items") { !older.items.isEmpty && !newer.items.isEmpty }
 
-        let dormant = BoardSession(id: "gone", order: 0, isGuest: true, session: .object(["name": .string("notes")]))
+        let dormant = BoardSession(id: "gone", order: 0, session: .object(["name": .string("notes")]))
         try TopicStore(paths: paths).write { $0.addToBoard(dormant) }
         await eventually("the newer phone got no Dormant card") {
             newer.items.last?.snapshot.cards.contains(.dormantSession(id: "gone", name: "notes")) == true

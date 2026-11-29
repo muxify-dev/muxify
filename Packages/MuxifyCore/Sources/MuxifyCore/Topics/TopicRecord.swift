@@ -60,9 +60,6 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
     public var hasManualSessionOrder = false
     /// The Topic stays above every Topic that is not Pinned (`pinned: true`).
     public var isPinned = false
-    /// The Guest mark of an older Muxify (`guest: true`). The order ignores it (ADR 0106); the record still reads and writes it, for
-    /// the import of the Bench line and for an older build, until protocol 3.
-    public var isGuest = false
     public var isUnread = false
     /// The record keeps them in `tags` as an array of names, A→Z.
     public var tags: Set<Tag> = []
@@ -78,7 +75,7 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, title, slug, order, sessions
         case createdAt = "created_at", settledAt = "settled_at"
-        case sessionOrder = "session_order", pinned, guest, unread, tags, note
+        case sessionOrder = "session_order", pinned, unread, tags, note
     }
 
     public init(from decoder: Decoder) throws {
@@ -95,7 +92,6 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
         sessions = try values.decodeIfPresent([JSONValue].self, forKey: .sessions) ?? []
         hasManualSessionOrder = (try? values.decodeIfPresent(String.self, forKey: .sessionOrder)) == "manual"
         isPinned = (try? values.decodeIfPresent(Bool.self, forKey: .pinned)) == true
-        isGuest = (try? values.decodeIfPresent(Bool.self, forKey: .guest)) == true
         isUnread = (try? values.decodeIfPresent(Bool.self, forKey: .unread)) == true
         note = try values.decodeIfPresent(String.self, forKey: .note)
         // An entry is read as the user types a Tag, so `Backend` and `#backend` are the Tag `backend`. An entry that is
@@ -121,7 +117,6 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
         if hasManualSessionOrder { try values.encode("manual", forKey: .sessionOrder) }
         if isUnread { try values.encode(true, forKey: .unread) }
         if isPinned { try values.encode(true, forKey: .pinned) }
-        if isGuest { try values.encode(true, forKey: .guest) }
         try values.encodeIfPresent(note, forKey: .note)
         if !tags.isEmpty { try values.encode(tags.sorted().map(\.name), forKey: .tags) }
     }

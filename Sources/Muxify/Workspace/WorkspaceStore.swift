@@ -364,7 +364,7 @@ final class WorkspaceStore {
             perform(EnvironmentRequest(.unbenchTopic, target: .topic(.id(topic))))
             return
         }
-        if outcome == .reorder(.after(.benchLine)), !benchShown, benchPeek != .all, board.activeTopic?.listID != id { benchPeek = TopicGroupID(id).map(BoardModel.BenchPeek.card) }
+        if outcome == .bench, !benchShown, benchPeek != .all, board.activeTopic?.listID != id { benchPeek = TopicGroupID(id).map(BoardModel.BenchPeek.card) }
         perform(EnvironmentRequest(.moveCard(step == .up ? .up : .down), target: target))
     }
 
@@ -374,7 +374,6 @@ final class WorkspaceStore {
         switch card {
         case .topic(let id): return .topic(.id(id))
         case .session(let id): return .boardSession(id)
-        case .benchLine: return nil
         }
     }
 
@@ -382,7 +381,6 @@ final class WorkspaceStore {
         switch card {
         case .topic(let id): return .topic(.id(id))
         case .session(let id): return .boardSession(id)
-        case .benchLine: return nil
         }
     }
 
@@ -1019,7 +1017,8 @@ final class WorkspaceStore {
 
     /// The Topic records, the Bench line's order and the Board Sessions, as the link's last `topics` event left them.
     private(set) var records: [TopicRecord] = []
-    private(set) var benchLine: Double?
+    /// The Bench line's order; after every card until the link sends one, so every card shows.
+    private(set) var benchLine = TopicContents.lineAfterEveryCard
     private(set) var boardSessions: [BoardSession] = []
     var topicSelection = TopicSelection()
     private(set) var topicBranches = TopicBranches()
@@ -1627,7 +1626,7 @@ final class WorkspaceStore {
         linkSubscription = nil
         link = next
         records = []
-        benchLine = nil
+        benchLine = TopicContents.lineAfterEveryCard
         boardSessions = []
         subscribeToLink()
         startPolling()

@@ -48,10 +48,9 @@ extension EnvironmentService {
             let change: (inout TopicTransaction) throws -> Void
             switch move {
             case .up, .down:
-                let cards = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions,
-                                             benchLine: contents.benchLine)
+                let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
                 let step: TopicCards.Step = move == .up ? .up : .down
-                var outcome = TopicCards.step(card.id, step, in: cards)
+                var outcome = TopicCards.step(card.id, step, in: cut)
                 // The No Topic Session has no card, which `card` let through for this step.
                 if outcome == .hidden, card.withoutCard != nil { outcome = TopicCards.stepSessionWithoutCard(step) }
                 switch outcome {
@@ -63,7 +62,7 @@ extension EnvironmentService {
                     guard let window = card.withoutCard else { return .changed(card.change) }
                     try addToBoard(window, snapshot: snapshot, client: client, phase: &phase)
                     return .changed(card.change)
-                case .reorder, .unbench:
+                case .reorder, .bench, .unbench:
                     change = { try $0.apply(outcome, to: card.id) }
                 }
             case .before(let ref):
@@ -86,6 +85,7 @@ extension EnvironmentService {
     /// Choose Unbenched writes the order of the Board, as a card move does.
     private func chooseUnbenched(_ cards: [BoardCardRef]) -> EnvironmentResponse {
         do {
+            guard !cards.isEmpty else { throw TopicRequestError.noCardsChosen }
             let snapshot = try serverSnapshot()
             let contents = try store.read()
             let chosen = try cards.map { try listID($0, contents: contents, snapshot: snapshot) }
@@ -140,11 +140,10 @@ extension EnvironmentService {
             let contents = try store.read()
             let card = try self.card(request.target, caller: request.caller, contents: contents, snapshot: snapshot, client: client,
                                      allowSessionWithoutCard: true)
-            let cards = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions,
-                                         benchLine: contents.benchLine)
+            let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
             if let window = card.withoutCard {
                 try addToBoard(window, snapshot: snapshot, client: client, phase: &phase)
-            } else if TopicOrder.cut(cards).below.contains(where: { $0.id == card.id }) {
+            } else if cut.below.contains(where: { $0.id == card.id }) {
                 try store.write { try $0.unbench(card.id) }
             }
             return .changed(card.change)
@@ -157,7 +156,7 @@ extension EnvironmentService {
     /// `@muxify_session_id` first, so a live Session never shows its own card as Dormant, then the Board Session goes
     /// directly above the Bench line.
     private func addToBoard(_ window: TmuxWindow, snapshot: TmuxSnapshot, client: String?, phase: inout TopicFailure.Phase) throws {
-        let boardSession = BoardSession(session: window, order: .nan, isGuest: true, snapshot: snapshot)
+        let boardSession = BoardSession(session: window, snapshot: snapshot)
         try executor.run([.tmux(["set-option", "-t", window.sessionID, "@muxify_session_id", boardSession.id])], client: client)
         phase = .changesStarted
         try store.write { $0.addToBoard(boardSession) }
@@ -348,7 +347,6 @@ private extension BoardCardID {
         case .session(let id):
             let session = contents.boardSessions.first { $0.id == id }?.windows(in: snapshot.windows, open: contents.records.openTopicIDs).first
             return TopicChange(topicID: nil, session: session.flatMap { SessionID(rawValue: $0.sessionID) })
-        case .benchLine: return TopicChange(topicID: nil)
         }
     }
 }

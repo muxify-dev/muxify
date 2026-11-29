@@ -71,7 +71,7 @@ final class BenchTests: XCTestCase {
                        "with no other In Play card, a Benched card, not the Pinned Topic next in the order")
         XCTAssertEqual(model(inPlay: 1, at: "a", records: Array(pinnedBetween.prefix(2))).nextTopic(after: .topic("a")), .noTopic,
                        "with only a Pinned Topic left, no Topic")
-        XCTAssertEqual(model(inPlay: 2, at: "@1", windows: [.fixture(savedSessionID: "$1")], boardSessions: [BoardSession(id: "$1", order: 1.5, isGuest: false)])
+        XCTAssertEqual(model(inPlay: 2, at: "@1", windows: [.fixture(savedSessionID: "$1")], boardSessions: [BoardSession(id: "$1", order: 1.5)])
                         .nextTopic(after: .session("$1")), .topic("a"),
                        "a Board Session, the last card that shows, goes to the first card above the line")
         let onlyInPlay = model(inPlay: 1, at: "a")
@@ -83,7 +83,7 @@ final class BenchTests: XCTestCase {
         let hidden = model(inPlay: 2)
         XCTAssertFalse(hidden.steps(of: TopicGroupID.topic("pinned")).canMove(.up), "a Pinned card stays among the Pinned cards")
         XCTAssertFalse(hidden.steps(of: TopicGroupID.topic("a")).canMove(.up), "the first card has no Up")
-        XCTAssertEqual(hidden.steps(of: TopicGroupID.topic("b")).down, .reorder(.after(.benchLine)), "the last card above the line goes across it")
+        XCTAssertEqual(hidden.steps(of: TopicGroupID.topic("b")).down, .bench, "the last card above the line goes across it")
         for card in ["c", "d"] {
             XCTAssertTrue(hidden.steps(of: TopicGroupID.topic(card)).canMove(.up), "Up from the Benched \(card) is Unbench")
             XCTAssertEqual(hidden.steps(of: TopicGroupID.topic(card)).up, .unbench)
@@ -91,7 +91,7 @@ final class BenchTests: XCTestCase {
         }
 
         let shown = model(inPlay: 2, benchShown: true)
-        XCTAssertEqual(shown.steps(of: TopicGroupID.topic("c")).up, .reorder(.before(.benchLine)))
+        XCTAssertEqual(shown.steps(of: TopicGroupID.topic("c")).up, .unbench)
         XCTAssertEqual(shown.steps(of: TopicGroupID.topic("d")).up, .reorder(.before(.topic("c"))))
         XCTAssertTrue(shown.steps(of: TopicGroupID.topic("c")).canMove(.down))
         XCTAssertFalse(shown.steps(of: TopicGroupID.topic("d")).canMove(.down))
@@ -106,19 +106,19 @@ final class BenchTests: XCTestCase {
     }
 
     func testABoardSessionStepsAmongTheCardsAndDownAcrossTheLine() {
-        let topics = model(inPlay: 3, windows: [.fixture(savedSessionID: "$1")], boardSessions: [BoardSession(id: "$1", order: 1.5, isGuest: false)])
+        let topics = model(inPlay: 3, windows: [.fixture(savedSessionID: "$1")], boardSessions: [BoardSession(id: "$1", order: 1.5)])
         XCTAssertEqual(topics.steps(of: TopicGroupID.session("$1")).up, .reorder(.before(.topic("b"))))
         XCTAssertTrue(topics.steps(of: TopicGroupID.session("$1")).canMove(.up))
-        XCTAssertEqual(topics.steps(of: TopicGroupID.session("$1")).down, .reorder(.after(.benchLine)), "which takes its card off the Board")
+        XCTAssertEqual(topics.steps(of: TopicGroupID.session("$1")).down, .bench, "which takes its card off the Board")
     }
 
     func testABoardSessionAboveTheLineShowsAmongTheCardsAndOneBelowItIsHiddenWithTheBench() {
         let windows: [TmuxWindow] = [.fixture(id: "@2", sessionID: "$2", savedSessionID: "$2")]
-        let session = [BoardSession(id: "$2", order: 0.5, isGuest: false)]
+        let session = [BoardSession(id: "$2", order: 0.5)]
         let placed = model(inPlay: 2, windows: windows, boardSessions: session)
         XCTAssertEqual(shown(placed), ["topic-pinned", "topic-a", "board-session-$2", "bench-line"])
         XCTAssertEqual(placed.cut.below.map(\.id), [.topic("b"), .topic("c"), .topic("d")])
-        XCTAssertEqual(placed.steps(of: TopicGroupID.session("$2")).down, .reorder(.after(.benchLine)))
+        XCTAssertEqual(placed.steps(of: TopicGroupID.session("$2")).down, .bench)
         let below = model(inPlay: 1, windows: windows, boardSessions: session)
         XCTAssertEqual(shown(below), ["topic-pinned", "topic-a", "bench-line"], "a card below the line is hidden, as a Benched Topic is")
         XCTAssertEqual(below.cut.below.map(\.id), [.session("$2"), .topic("b"), .topic("c"), .topic("d")])
@@ -147,7 +147,7 @@ final class BenchTests: XCTestCase {
 
     func testChooseUnbenchedListsEveryCardAboveAndBelowTheLine() {
         let withSession = model(inPlay: 2, windows: [.fixture(id: "@2", sessionID: "$2", savedSessionID: "$2")],
-                                boardSessions: [BoardSession(id: "$2", order: 0.5, isGuest: false)])
+                                boardSessions: [BoardSession(id: "$2", order: 0.5)])
         XCTAssertEqual(CheckAction.chooseUnbenched.listed(withSession).map(\.id),
                        [.topic("a"), .session("$2"), .topic("b"), .topic("c"), .topic("d")], "Choose Unbenched lists a Board Session")
     }
@@ -201,31 +201,31 @@ final class BenchTests: XCTestCase {
 
     func testADragReachesTheCardsWithItsPinAndTheLineItemAndTheNoTopicSessionStayAmongThem() {
         let topics = model(inPlay: 2, benchShown: true, at: "@1")
-        let unpinned: [StackSlot<BoardCardID>] = [.item(.topic("a")), .item(.topic("b")), .item(.benchLine), .fixed("no-topic"),
-                                                  .item(.topic("c")), .item(.topic("d"))]
+        let unpinned: [StackSlot<BoardDragID>] = [.item(.card(.topic("a"))), .item(.card(.topic("b"))), .item(.benchLine), .fixed("no-topic"),
+                                                  .item(.card(.topic("c"))), .item(.card(.topic("d")))]
         XCTAssertEqual(topics.dragSlots(around: "topic-a"), unpinned)
         XCTAssertEqual(topics.dragSlots(around: "topic-d"), unpinned)
         XCTAssertEqual(topics.dragSlots(around: "bench-line"), unpinned, "the line slides with the cards it is between")
-        XCTAssertEqual(topics.dragSlots(around: "topic-pinned"), [.item(.topic("pinned"))], "a Pinned card trades with none")
+        XCTAssertEqual(topics.dragSlots(around: "topic-pinned"), [.item(.card(.topic("pinned")))], "a Pinned card trades with none")
     }
 
     func testWhileTheBenchIsHiddenEveryCardCanReachTheOtherSideOfTheLine() {
         let topics = model(inPlay: 2, at: "d")
-        let unpinned: [StackSlot<BoardCardID>] = [.item(.topic("a")), .item(.topic("b")), .item(.benchLine), .item(.topic("d"))]
+        let unpinned: [StackSlot<BoardDragID>] = [.item(.card(.topic("a"))), .item(.card(.topic("b"))), .item(.benchLine), .item(.card(.topic("d")))]
         XCTAssertEqual(topics.dragSlots(around: "topic-a"), unpinned, "an In Play card can cross the hidden line")
         XCTAssertEqual(topics.dragSlots(around: "topic-d"), unpinned)
         let onBoard = model(inPlay: 2, at: "@2", windows: [.fixture(), .fixture(id: "@2", sessionID: "$2", savedSessionID: "$2")],
-                           boardSessions: [BoardSession(id: "$2", order: 0.5, isGuest: false)])
+                           boardSessions: [BoardSession(id: "$2", order: 0.5)])
         XCTAssertEqual(onBoard.dragSlots(around: "board-session-$2"),
-                       [.item(.topic("a")), .item(.session("$2")), .item(.benchLine)])
+                       [.item(.card(.topic("a"))), .item(.card(.session("$2"))), .item(.benchLine)])
     }
 
     func testUnderTheShownLineTheBenchedCardsReorderAmongEachOtherAroundTheLocationsCard() {
         let records = records + [topic("e", order: 4)]
         let topics = model(inPlay: 2, benchShown: true, at: "d", records: records)
         XCTAssertEqual(shown(topics), ["topic-pinned", "topic-a", "topic-b", "bench-line", "topic-c", "topic-d", "topic-e"])
-        let unpinned: [StackSlot<BoardCardID>] = [.item(.topic("a")), .item(.topic("b")), .item(.benchLine),
-                                                  .item(.topic("c")), .item(.topic("d")), .item(.topic("e"))]
+        let unpinned: [StackSlot<BoardDragID>] = [.item(.card(.topic("a"))), .item(.card(.topic("b"))), .item(.benchLine),
+                                                  .item(.card(.topic("c"))), .item(.card(.topic("d"))), .item(.card(.topic("e")))]
         XCTAssertEqual(topics.dragSlots(around: "topic-c"), unpinned, "the Location's card is a place to land as each other card")
         XCTAssertEqual(topics.dragSlots(around: "topic-d"), unpinned)
         XCTAssertEqual(topics.dragSlots(around: "topic-a"), unpinned)
