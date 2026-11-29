@@ -405,7 +405,8 @@ final class ChatView {
         case .option(let option, let text):
             (ApprovalAnswer(request: request, approval: approval.id, option: option.id, text: option.takesText ? text : nil), option.toTerminal)
         case .answers(let answers):
-            (ApprovalAnswer(request: request, approval: approval.id, option: nil, answers: answers), false)
+            (ApprovalAnswer(request: request, approval: approval.id, option: nil, answers: answers.picks,
+                            other: answers.other.isEmpty ? nil : answers.other), false)
         }
         let serial = stack[0].serial
         Task { [weak self] in

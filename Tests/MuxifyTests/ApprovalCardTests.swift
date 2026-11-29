@@ -3,21 +3,67 @@ import XCTest
 @testable import Muxify
 
 final class ApprovalCardTests: XCTestCase {
-    private func question(_ id: String, multi: Bool) -> Approval.Question {
+    private func question(_ id: String, multi: Bool, other: Bool = true) -> Approval.Question {
         Approval.Question(id: id, text: "Question \(id)?", options: ["0", "1", "2"].map { Approval.Option(id: $0, label: "Label \($0)") },
-                          multi: multi, other: false)
+                          multi: multi, other: other)
     }
 
     func testOneQuestionThatTakesOneLabelAnswersAtTheTap() {
         var picks = QuestionPicks(questions: [question("0", multi: false)])
-        XCTAssertTrue(picks.answersAtOnce)
-        XCTAssertEqual(picks.tap("2", of: question("0", multi: false)), ["0": ["2"]])
+        XCTAssertFalse(picks.waitsForSend)
+        XCTAssertEqual(picks.tap("2", of: question("0", multi: false)), QuestionPicks.Answer(picks: ["0": ["2"]], other: [:]))
+    }
+
+    // MARK: Other
+
+    func testOtherOnOneQuestionWaitsForAWordedAnswerAndALabelStillAnswersAtTheTap() {
+        let one = question("0", multi: false)
+        var picks = QuestionPicks(questions: [one])
+        picks.toggleOther(of: one)
+        XCTAssertTrue(picks.isWriting("0"))
+        XCTAssertTrue(picks.waitsForSend, "an open Other field did not wait for Send")
+        XCTAssertFalse(picks.complete, "Send was on with no text")
+        picks.type(" \n", of: "0")
+        XCTAssertFalse(picks.complete, "Send was on with a blank text")
+        picks.type(" Purple, dark ", of: "0")
+        XCTAssertTrue(picks.complete)
+        XCTAssertEqual(picks.answer, QuestionPicks.Answer(picks: [:], other: ["0": "Purple, dark"]))
+        XCTAssertEqual(picks.tap("1", of: one), QuestionPicks.Answer(picks: ["0": ["1"]], other: [:]),
+                       "a label did not answer at the tap, without the text")
+        XCTAssertFalse(picks.isWriting("0"), "a label kept the Other field of a question that takes one answer")
+    }
+
+    func testOtherTakesThePlaceOfThePickOfAQuestionThatTakesOneAnswer() {
+        let one = question("0", multi: false), many = question("1", multi: true)
+        var picks = QuestionPicks(questions: [one, many])
+        XCTAssertNil(picks.tap("2", of: one))
+        picks.toggleOther(of: one)
+        XCTAssertEqual(picks.picked["0"] ?? [], [], "Other kept the pick of a question that takes one answer")
+        picks.type("Purple", of: "0")
+        XCTAssertNil(picks.tap("0", of: many))
+        picks.toggleOther(of: many)
+        picks.type("Kiwi, gold", of: "1")
+        XCTAssertTrue(picks.complete)
+        XCTAssertEqual(picks.answer, QuestionPicks.Answer(picks: ["1": ["0"]], other: ["0": "Purple", "1": "Kiwi, gold"]),
+                       "a question that takes more lost its pick or its text")
+        picks.toggleOther(of: many)
+        XCTAssertFalse(picks.isWriting("1"))
+        XCTAssertEqual(picks.answer.other, ["0": "Purple"], "a closed Other field kept its text")
+        XCTAssertNil(picks.tap("1", of: one))
+        XCTAssertFalse(picks.isWriting("0"), "a label kept the Other field of a question that takes one answer")
+    }
+
+    func testAQuestionWithoutOtherOpensNoField() {
+        let closed = question("0", multi: true, other: false)
+        var picks = QuestionPicks(questions: [closed])
+        picks.toggleOther(of: closed)
+        XCTAssertFalse(picks.isWriting("0"), "a question that takes no typed answer opened a field")
     }
 
     func testSeveralQuestionsWaitForALabelEachBeforeSendIsOn() {
         let one = question("0", multi: false), many = question("1", multi: true)
         var picks = QuestionPicks(questions: [one, many])
-        XCTAssertFalse(picks.answersAtOnce)
+        XCTAssertTrue(picks.waitsForSend)
         XCTAssertFalse(picks.complete, "Send was on with no label")
         XCTAssertNil(picks.tap("0", of: one), "a tap answered before Send")
         XCTAssertNil(picks.tap("2", of: one))
@@ -38,7 +84,7 @@ final class ApprovalCardTests: XCTestCase {
 
     func testOneQuestionThatTakesMoreLabelsWaitsForSend() {
         var picks = QuestionPicks(questions: [question("0", multi: true)])
-        XCTAssertFalse(picks.answersAtOnce)
+        XCTAssertTrue(picks.waitsForSend)
         XCTAssertNil(picks.tap("1", of: question("0", multi: true)))
         XCTAssertTrue(picks.complete)
     }

@@ -392,7 +392,7 @@ final class ChatViewTests: XCTestCase {
         XCTAssertFalse(chat.answering.contains("p1"), "the closed Approval stayed in the answers on their way")
     }
 
-    func testAQuestionsPicksGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView() async {
+    func testAQuestionsPicksAndTypedAnswersGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView() async {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         var terminal = 0
@@ -403,12 +403,21 @@ final class ChatViewTests: XCTestCase {
                                 questions: [Approval.Question(id: "0", text: "Which colour?", options: [Approval.Option(id: "0", label: "Red")],
                                                               multi: false, other: false)])
         link.sendConversation([.approval(question), head("a", count: 0, approvals: ["q1"])])
-        chat.answer(chat.approvals[0], .answers(["0": ["0"]]))
+        chat.answer(chat.approvals[0], .answers(.init(picks: ["0": ["0"]], other: [:])))
         await eventually("the answer did not go") { !link.approvalAnswers.isEmpty }
         XCTAssertEqual(link.approvalAnswers.first?.answers, ["0": ["0"]])
+        XCTAssertNil(link.approvalAnswers.first?.other, "an answer with no typed text sent other")
         XCTAssertNil(link.approvalAnswers.first?.option)
         XCTAssertNotNil(link.approvalAnswers.first?.request)
         XCTAssertEqual(terminal, 0, "a question's answer switched the Pane to its Terminal View")
+
+        link.approvalAnswerResult = .success(ApprovalAnswerResult(refusal: .answered))
+        link.sendConversation([.approval(Approval(id: "q2", kind: .question, title: "", body: "", terminal: .live, options: [],
+                                                  questions: question.questions)), head("a", count: 0, approvals: ["q1", "q2"])])
+        chat.answer(chat.approvals[1], .answers(.init(picks: [:], other: ["0": "Purple"])))
+        await eventually("the typed answer did not go") { link.approvalAnswers.count == 2 }
+        XCTAssertEqual(link.approvalAnswers.last?.other, ["0": "Purple"])
+        XCTAssertEqual(link.approvalAnswers.last?.answers, [:])
     }
 
     private func chatView(on link: FakeEnvironmentLink) -> ChatView {

@@ -3,13 +3,13 @@ import MuxifyCore
 
 /// An open Approval of the Pane's Agent, as the last row of the Chat View: what the Agent asks, and one button for each option
 /// that its Chat Adapter gave. An option that `confirm`s takes a second tap, and one that `takesText` opens a field in the
-/// card, whose text goes with the answer. A question shows its questions with a button for each label, and a plan its text.
-/// The terminal dialog stays live: the first answer wins.
+/// card, whose text goes with the answer. A question shows its questions with a button for each label, under it the label's
+/// description, and "Other…" for a typed answer; a plan shows its text. The terminal dialog stays live: the first answer wins.
 struct ApprovalCard: View {
-    /// What the user answered: an option of the Approval, or a label for each of its questions.
+    /// What the user answered: an option of the Approval, or an answer to each of its questions.
     enum Pick {
         case option(Approval.Option, text: String?)
-        case answers([String: [String]])
+        case answers(QuestionPicks.Answer)
     }
 
     let approval: Approval
@@ -24,12 +24,14 @@ struct ApprovalCard: View {
     @State private var confirming: String?
     /// The option whose text field is open.
     @State private var writing: String?
-    /// The labels picked so far, for questions that wait for "Send answers".
+    /// The labels picked and the answers typed so far, for questions that wait for "Send answers".
     @State private var picks: QuestionPicks
     /// The plan's text, made once for the Approval: each redraw of the Chat View makes the card again, and each made the
     /// plan's lines again.
     @State private var planText = PlanText.Memo()
     @FocusState private var fieldHasFocus: Bool
+    /// The question whose "Other…" field has Focus.
+    @FocusState private var otherHasFocus: String?
 
     init(approval: Approval, answering: Bool, failure: String?, text: Binding<String>, answer: @escaping (Pick) -> Void) {
         self.approval = approval
@@ -122,13 +124,16 @@ struct ApprovalCard: View {
                         .accessibilityIdentifier("approval-question-\(question.id)")
                     // A row of labels, or a column when the row is wider than the card.
                     ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 6) { pickButtons(question) }
+                        HStack(alignment: .top, spacing: 6) { pickButtons(question) }
                         VStack(alignment: .leading, spacing: 6) { pickButtons(question) }
+                    }
+                    if picks.isWriting(question.id) {
+                        otherField(question)
                     }
                 }
             }
-            if !picks.answersAtOnce {
-                Button("Send answers") { answer(.answers(picks.picked)) }
+            if picks.waitsForSend {
+                Button("Send answers") { answer(.answers(picks.answer)) }
                     .buttonStyle(.borderedProminent)
                     .disabled(!picks.complete)
                     .accessibilityIdentifier("approval-send-answers")
@@ -136,19 +141,53 @@ struct ApprovalCard: View {
         }
     }
 
+    /// The field of a typed answer, as Claude Code's own "Type something": ↩ sends the answers once each question has one.
+    private func otherField(_ question: Approval.Question) -> some View {
+        TextField("Your answer", text: Binding { picks.typed[question.id] ?? "" } set: { picks.type($0, of: question.id) })
+            .textFieldStyle(.roundedBorder)
+            .focused($otherHasFocus, equals: question.id)
+            .onSubmit { if picks.complete { answer(.answers(picks.answer)) } }
+            .accessibilityIdentifier("approval-other-text-\(question.id)")
+            // The field appears at the tap on "Other…": it takes Focus once it is in the window.
+            .task { otherHasFocus = question.id }
+    }
+
+    @ViewBuilder
     private func pickButtons(_ question: Approval.Question) -> some View {
         ForEach(question.options, id: \.id) { option in
             let picked = picks.isPicked(option.id, of: question.id)
             Button {
                 if let answers = picks.tap(option.id, of: question) { answer(.answers(answers)) }
             } label: {
-                Label(option.label, systemImage: "checkmark")
-                    .labelStyle(PickLabelStyle(picked: picked))
+                VStack(alignment: .leading, spacing: 2) {
+                    Label(option.label, systemImage: "checkmark")
+                        .labelStyle(PickLabelStyle(picked: picked))
+                    if !option.description.isEmpty {
+                        Text(option.description)
+                            .font(fontSize.font(11))
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.leading)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
             }
             .buttonStyle(.bordered)
             .tint(picked ? .accentColor : nil)
             .accessibilityIdentifier("approval-pick-\(question.id)-\(option.id)")
             .accessibilityValue(picked ? "on" : "off")
+        }
+        if question.other {
+            let writing = picks.isWriting(question.id)
+            Button {
+                picks.toggleOther(of: question)
+            } label: {
+                Label("Other…", systemImage: "checkmark")
+                    .labelStyle(PickLabelStyle(picked: writing))
+            }
+            .buttonStyle(.bordered)
+            .tint(writing ? .accentColor : nil)
+            .accessibilityIdentifier("approval-other-\(question.id)")
+            .accessibilityValue(writing ? "on" : "off")
         }
     }
 
@@ -239,23 +278,43 @@ private struct PickLabelStyle: LabelStyle {
     }
 }
 
-/// The labels picked on a question card, by question id. One question that takes one label answers at its first tap.
-/// Several questions, or one that takes more labels, wait for "Send answers" until each question has its label.
+/// The answers on a question card, by question id: the labels picked, and the text typed in an open "Other…" field. One
+/// question that takes one answer answers at the tap of a label. Several questions, one that takes more answers, or an open
+/// "Other…" field wait for "Send answers" until each question has its answer.
 struct QuestionPicks: Equatable {
+    /// What goes in `answer`: the picks and the typed texts, each by question id.
+    struct Answer: Equatable {
+        var picks: [String: [String]]
+        var other: [String: String]
+    }
+
     let questions: [Approval.Question]
     private(set) var picked: [String: [String]] = [:]
+    /// The text of each question whose "Other…" field is open.
+    private(set) var typed: [String: String] = [:]
 
-    var answersAtOnce: Bool { questions.count == 1 && !questions[0].multi }
+    private var answersAtOnce: Bool { questions.count == 1 && !questions[0].multi }
 
-    /// Each question has a label, so "Send answers" is on.
-    var complete: Bool { questions.allSatisfy { !(picked[$0.id] ?? []).isEmpty } }
+    /// The card shows "Send answers": a tap on a label does not answer by itself.
+    var waitsForSend: Bool { !answersAtOnce || !typed.isEmpty }
+
+    /// Each question has an answer, so "Send answers" is on.
+    var complete: Bool { questions.allSatisfy { !(picked[$0.id] ?? []).isEmpty || Self.worded(typed[$0.id]) != nil } }
+
+    /// The answers to send: the picks, and each typed text that has words, without the spaces around them.
+    var answer: Answer {
+        Answer(picks: picked.filter { !$0.value.isEmpty }, other: typed.compactMapValues(Self.worded))
+    }
 
     func isPicked(_ option: String, of question: String) -> Bool { picked[question]?.contains(option) == true }
 
+    func isWriting(_ question: String) -> Bool { typed[question] != nil }
+
     /// A tap on a label: it answers at once, and gives the answers to send, or it picks the label, or unpicks it. A question
-    /// that takes one label swaps its pick.
-    mutating func tap(_ option: String, of question: Approval.Question) -> [String: [String]]? {
-        if answersAtOnce { return [question.id: [option]] }
+    /// that takes one answer swaps its pick, and closes its "Other…" field.
+    mutating func tap(_ option: String, of question: Approval.Question) -> Answer? {
+        if !question.multi { typed[question.id] = nil }
+        if answersAtOnce { return Answer(picks: [question.id: [option]], other: [:]) }
         var labels = picked[question.id] ?? []
         if let at = labels.firstIndex(of: option) {
             labels.remove(at: at)
@@ -264,6 +323,27 @@ struct QuestionPicks: Equatable {
         }
         picked[question.id] = labels
         return nil
+    }
+
+    /// A tap on "Other…": it opens the field, in place of the pick of a question that takes one answer, or closes it and
+    /// drops its text.
+    mutating func toggleOther(of question: Approval.Question) {
+        guard question.other else { return }
+        if typed[question.id] != nil {
+            typed[question.id] = nil
+        } else {
+            typed[question.id] = ""
+            if !question.multi { picked[question.id] = [] }
+        }
+    }
+
+    mutating func type(_ text: String, of question: String) {
+        guard typed[question] != nil else { return }
+        typed[question] = text
+    }
+
+    private static func worded(_ text: String?) -> String? {
+        text.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

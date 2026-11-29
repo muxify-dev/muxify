@@ -319,6 +319,36 @@ class ChatViewApprovals(unittest.TestCase):
         self.assertEqual(decision['updatedInput']['answers'], {'Which colour?': 'Blue', 'Which sizes?': 'Small, Large'})
         self.assertEqual(decision['updatedInput']['questions'], body['tool_input']['questions'])
 
+    def test_question_card_shows_descriptions_and_sends_typed_answers_in_claude_codes_form(self):
+        # The forms that Claude Code 2.1.332 gave its own "Other" in the terminal (issue 08, desktop 08c): a question that
+        # takes one answer gets the text as it is; a multi question gets its labels, then the text, in JSON quotes when it
+        # holds ", ".
+        body = question_payload(self.transcript, self.s.root, [('Which colour?', ['Red', 'Green', 'Blue'], False),
+                                                               ('Which fruits?', ['Apple', 'Plum', 'Fig'], True)])
+        process, _ = self.hook(body=body)
+        rs = self.card('the questions did not show as a card', key='approval-other-0')
+        pick = self.s.row('approval-pick-0-0', rs)
+        self.assertIn('Red paint', pick.get('accessibilityLabel', '') + pick.get('accessibilityValue', ''),
+                      'the option has no description under its label')
+        self.assertTrue(self.s.has('approval-other-1', rs), 'the multi question offers no "Other…"')
+        self.s.act('press', 'approval-other-0')
+        self.s.wait_rows(lambda rs: self.s.has('approval-other-text-0', rs), '"Other…" did not open a text field')
+        self.s.act('set', 'approval-other-text-0', 'Purple, dark')
+        for key in ('approval-pick-1-0', 'approval-pick-1-1', 'approval-other-1'):
+            self.s.act('press', key)
+        self.s.wait_rows(lambda rs: self.s.has('approval-other-text-1', rs), '"Other…" did not open a text field')
+        self.s.act('set', 'approval-other-text-1', 'Kiwi, gold')
+        self.s.wait_rows(lambda rs: self.s.row('approval-other-text-1', rs).get('accessibilityValue') == 'Kiwi, gold',
+                         'the field does not hold the text')
+        self.assertIsNone(process.poll(), 'a typed answer went before Send')
+        self.snapshot('question-other-card.png')
+        self.s.act('press', 'approval-send-answers')
+        output, _ = finish(process, 5)
+        decision = json.loads(output)['hookSpecificOutput']['decision']
+        self.assertEqual(decision['updatedInput']['answers'],
+                         {'Which colour?': 'Purple, dark', 'Which fruits?': 'Apple, Plum, "Kiwi, gold"'})
+        self.assertEqual(decision['updatedInput']['questions'], body['tool_input']['questions'])
+
     def test_plan_card_change_sends_deny_with_the_text(self):
         plan = '# Plan\n\n1. Make the file **x**\n2. Check it with `ls`'
         process, _ = self.hook(body=plan_payload(self.transcript, self.s.root, plan))
