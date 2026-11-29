@@ -54,8 +54,8 @@ struct ChatViewPanel: View {
                     ForEach(chatView.approvals, id: \.id) { approval in
                         ApprovalCard(approval: approval, answering: chatView.answering.contains(approval.id),
                                      failure: chatView.answerFailures[approval.id],
-                                     text: Binding { chatView.approvalTexts[approval.id] ?? "" } set: { chatView.approvalTexts[approval.id] = $0 }) { option, text in
-                            chatView.answer(approval, option: option, text: text)
+                                     text: Binding { chatView.approvalTexts[approval.id] ?? "" } set: { chatView.approvalTexts[approval.id] = $0 }) { pick in
+                            chatView.answer(approval, pick)
                         }
                     }
                 }

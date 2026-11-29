@@ -395,17 +395,22 @@ final class ChatView {
     /// Sends the user's pick to the Approval's hook. The card goes when its `approval_closed` comes; a refusal says that the
     /// Approval was closed already, so the card goes at once. An option that gives the Approval back to the terminal also
     /// switches the Pane to its Terminal View.
-    func answer(_ approval: Approval, option: Approval.Option, text: String? = nil) {
+    func answer(_ approval: Approval, _ pick: ApprovalCard.Pick) {
         guard !answering.contains(approval.id), approvals.contains(where: { $0.id == approval.id }), let answerer else { return }
         answering.insert(approval.id)
         answerFailures[approval.id] = nil
-        let answer = ApprovalAnswer(request: RequestID(UUID().uuidString), approval: approval.id, option: option.id,
-                                    text: option.takesText ? text : nil)
+        let request = RequestID(UUID().uuidString)
+        let (answer, toTerminal) = switch pick {
+        case .option(let option, let text):
+            (ApprovalAnswer(request: request, approval: approval.id, option: option.id, text: option.takesText ? text : nil), option.toTerminal)
+        case .answers(let answers):
+            (ApprovalAnswer(request: request, approval: approval.id, option: nil, answers: answers), false)
+        }
         let serial = stack[0].serial
         Task { [weak self] in
             let outcome: Result<ApprovalAnswerResult, Error>
             do { outcome = .success(try await answerer(answer)) } catch { outcome = .failure(error) }
-            self?.answered(approval.id, in: serial, outcome: outcome, toTerminal: option.toTerminal)
+            self?.answered(approval.id, in: serial, outcome: outcome, toTerminal: toTerminal)
         }
     }
 

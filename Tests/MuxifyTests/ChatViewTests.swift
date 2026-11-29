@@ -345,8 +345,8 @@ final class ChatViewTests: XCTestCase {
         link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
 
         let card = chat.approvals[0]
-        chat.answer(card, option: card.options[1], text: "not now")
-        chat.answer(card, option: card.options[0])
+        chat.answer(card, .option(card.options[1], text: "not now"))
+        chat.answer(card, .option(card.options[0], text: nil))
         await eventually("the answer did not go") { chat.answering.isEmpty }
         XCTAssertEqual(link.approvalAnswers.count, 1, "a second tap sent a second answer while the first was on its way")
         XCTAssertEqual(link.approvalAnswers.first?.option, "deny")
@@ -355,17 +355,36 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.approvals.map(\.id), ["p1"], "a won answer took the card before the Approval closed")
 
         link.approvalAnswerResult = .success(ApprovalAnswerResult(refusal: .answered))
-        chat.answer(card, option: card.options[0], text: "dropped")
+        chat.answer(card, .option(card.options[0], text: "dropped"))
         await eventually("the refusal did not take the card") { chat.approvals.isEmpty }
         XCTAssertNil(link.approvalAnswers.last?.text, "an option without a field sent text")
         XCTAssertEqual(terminal, 0)
 
         link.sendConversation([.approval(approval("p2")), head("a", count: 0, approvals: ["p2"])])
         link.approvalAnswerResult = .failure(EnvironmentLinkError.unsupported("Approvals"))
-        chat.answer(chat.approvals[0], option: chat.approvals[0].options[2])
+        chat.answer(chat.approvals[0], .option(chat.approvals[0].options[2], text: nil))
         await eventually("the failure did not show") { chat.answerFailures["p2"] != nil }
         XCTAssertEqual(chat.approvals.map(\.id), ["p2"], "a failed answer took the card")
         XCTAssertEqual(terminal, 1, "\"Answer in Terminal\" did not switch the Pane to its Terminal View")
+    }
+
+    func testAQuestionsPicksGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        var terminal = 0
+        chat.showTerminal = { terminal += 1 }
+        chat.follow("%1", watching: true)
+        let question = Approval(id: "q1", kind: .question, title: "Claude Code asks", body: "", terminal: .live,
+                                options: [Approval.Option(id: "terminal", label: "Answer in Terminal", toTerminal: true)],
+                                questions: [Approval.Question(id: "0", text: "Which colour?", options: [Approval.Option(id: "0", label: "Red")],
+                                                              multi: false, other: false)])
+        link.sendConversation([.approval(question), head("a", count: 0, approvals: ["q1"])])
+        chat.answer(chat.approvals[0], .answers(["0": ["0"]]))
+        await eventually("the answer did not go") { chat.answering.isEmpty }
+        XCTAssertEqual(link.approvalAnswers.first?.answers, ["0": ["0"]])
+        XCTAssertNil(link.approvalAnswers.first?.option)
+        XCTAssertNotNil(link.approvalAnswers.first?.request)
+        XCTAssertEqual(terminal, 0, "a question's answer switched the Pane to its Terminal View")
     }
 
     private func chatView(on link: FakeEnvironmentLink) -> ChatView {

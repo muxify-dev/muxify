@@ -1,6 +1,6 @@
-"""Claude Code tool Approvals in the Chat View (ADR 0107, ADR 0109): while a Chat View shows a Claude Code Pane, the
-Extension's `PermissionRequest` hook holds the Approval, the Chat View shows it as a card, and the card's answer is the
-hook's decision. The terminal keeps the Approval when no Chat View shows the Pane, when the Chat View goes, and when
+"""Claude Code Approvals in the Chat View (ADR 0107, ADR 0109): while a Chat View shows a Claude Code Pane, the
+Extension's `PermissionRequest` hook holds the Approval (a tool, a question or a plan), the Chat View shows it as a card,
+and the card's answer is the hook's decision. The terminal keeps the Approval when no Chat View shows the Pane, when the Chat View goes, and when
 the terminal answers first.
 
 The fixture is one Agent Pane, `sleep 600`, which carries the options of a Claude Code Agent and a copy of the Claude
@@ -18,6 +18,7 @@ import pathlib
 import statistics
 import subprocess
 import sys
+import threading
 import time
 import unittest
 import uuid
@@ -42,6 +43,22 @@ def payload(command, transcript, cwd):
                 tool_input=dict(command=command, description='Make a file for the check'),
                 permission_suggestions=[dict(type='addRules', rules=[dict(toolName='Bash', ruleContent=command)],
                                              behavior='allow', destination='localSettings')])
+
+
+def question_payload(transcript, cwd, questions):
+    """An `AskUserQuestion` payload in the shape that Claude Code 2.1.332 sends. `questions`: (text, labels, multi)."""
+    return dict(session_id=CONVERSATION, transcript_path=str(transcript), cwd=str(cwd), permission_mode='default',
+                hook_event_name='PermissionRequest', tool_name='AskUserQuestion',
+                tool_input=dict(questions=[dict(question=text, header=text.split()[-1].rstrip('?'), multiSelect=multi,
+                                                options=[dict(label=label, description=label + ' paint') for label in labels])
+                                           for text, labels, multi in questions]))
+
+
+def plan_payload(transcript, cwd, plan):
+    """An `ExitPlanMode` payload in the shape that Claude Code 2.1.332 sends: it puts the plan file's text in."""
+    return dict(session_id=CONVERSATION, transcript_path=str(transcript), cwd=str(cwd), permission_mode='plan',
+                hook_event_name='PermissionRequest', tool_name='ExitPlanMode',
+                tool_input=dict(plan=plan, planFilePath=str(cwd/'plan.md')))
 
 
 def start_hook(env, body):
@@ -107,15 +124,19 @@ class ChatViewApprovals(unittest.TestCase):
         folder = self.s.root/'run/watching'
         return folder.exists() and any(name.startswith(CONVERSATION + '.') for name in os.listdir(folder))
 
-    def hook(self, command=None):
+    def hook(self, command=None, body=None):
         command = command or 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
-        process = start_hook(self.hook_env, payload(command, self.transcript, self.s.root))
+        process = start_hook(self.hook_env, body or payload(command, self.transcript, self.s.root))
         # A check that fails while the hook waits must not leave its card to the next check.
         self.addCleanup(lambda: process.poll() is None and (process.kill(), process.wait()))
         return process, command
 
-    def card(self, message='the Approval did not show as a card'):
-        return self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs), message, seconds=10)
+    def card(self, message='the Approval did not show as a card', key='approval-option-allow'):
+        return self.s.wait_rows(lambda rs: self.s.has(key, rs), message, seconds=10)
+
+    def snapshot(self, name):
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        self.s.act('snapshot', 'chat-view', str(SHOTS/name))
 
     def append(self, record):
         with self.transcript.open('a') as file:
@@ -143,8 +164,7 @@ class ChatViewApprovals(unittest.TestCase):
         note = self.s.row('chat-send-blocked', rs)
         self.assertIn('Answer the Approval first', note.get('accessibilityLabel', '') + note.get('accessibilityValue', ''),
                       'Send was on while a card was open')
-        SHOTS.mkdir(parents=True, exist_ok=True)
-        self.s.act('snapshot', 'chat-view', str(SHOTS/'approval-card.png'))
+        self.snapshot('approval-card.png')
         self.s.act('press', 'approval-option-allow')
         output, _ = finish(process, 5)
         self.assertEqual(output, ALLOW)
@@ -235,6 +255,102 @@ class ChatViewApprovals(unittest.TestCase):
         print('chat_view_approvals: answer latency ms: %s; median %.0f, p95 %.0f'
               % (' '.join('%.0f' % (t * 1000) for t in times), statistics.median(times) * 1000, p95 * 1000), file=sys.stderr)
         self.assertLess(p95, .5, 'the p95 answer latency is %.0f ms' % (p95 * 1000))
+
+    # Questions and plans (issue 08).
+
+    def test_question_card_answers_with_its_label(self):
+        body = question_payload(self.transcript, self.s.root, [('Which colour?', ['Red', 'Green', 'Blue'], False)])
+        process, _ = self.hook(body=body)
+        rs = self.card('the question did not show as a card', key='approval-pick-0-1')
+        question = self.s.row('approval-question-0', rs)
+        self.assertIn('Which colour?', question.get('accessibilityLabel', '') + question.get('accessibilityValue', ''))
+        self.assertTrue(self.s.has('approval-option-terminal', rs), '"Answer in Terminal" is missing from the card')
+        self.assertFalse(self.s.has('approval-send-answers', rs), 'one question that takes one label waits for Send')
+        self.snapshot('question-card.png')
+        self.s.act('press', 'approval-pick-0-1')
+        output, _ = finish(process, 5)
+        self.assertEqual(json.loads(output), dict(hookSpecificOutput=dict(hookEventName='PermissionRequest', decision=dict(
+            behavior='allow', updatedInput=dict(body['tool_input'], answers={'Which colour?': 'Green'})))))
+        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its answer', seconds=5)
+
+    def test_several_questions_send_a_label_each_and_join_the_labels_of_a_multi_question(self):
+        body = question_payload(self.transcript, self.s.root, [('Which colour?', ['Red', 'Green', 'Blue'], False),
+                                                               ('Which sizes?', ['Small', 'Medium', 'Large'], True)])
+        process, _ = self.hook(body=body)
+        self.card('the questions did not show as a card', key='approval-send-answers')
+        for pick in ('approval-pick-0-0', 'approval-pick-0-2', 'approval-pick-1-2', 'approval-pick-1-0'):
+            self.s.act('press', pick)
+        rs = self.s.wait_rows(lambda rs: self.s.row('approval-pick-1-0', rs).get('accessibilityValue') == 'on', 'the pick did not show')
+        self.assertEqual(self.s.row('approval-pick-0-0', rs).get('accessibilityValue'), 'off', 'a question that takes one label kept two')
+        self.assertIsNone(process.poll(), 'a pick answered before Send')
+        self.snapshot('questions-card.png')
+        self.s.act('press', 'approval-send-answers')
+        output, _ = finish(process, 5)
+        decision = json.loads(output)['hookSpecificOutput']['decision']
+        self.assertEqual(decision['updatedInput']['answers'], {'Which colour?': 'Blue', 'Which sizes?': 'Small, Large'})
+        self.assertEqual(decision['updatedInput']['questions'], body['tool_input']['questions'])
+
+    def test_plan_card_change_sends_deny_with_the_text(self):
+        plan = '# Plan\n\n1. Make the file **x**\n2. Check it with `ls`'
+        process, _ = self.hook(body=plan_payload(self.transcript, self.s.root, plan))
+        rs = self.card('the plan did not show as a card', key='approval-option-change')
+        self.assertTrue(self.s.has('approval-option-terminal', rs), '"Approve in Terminal" is missing from the card')
+        self.assertFalse(self.s.has('approval-option-allow', rs), 'the plan card offers an allow')
+        shown = self.s.row('approval-body', rs)
+        self.assertIn('Make the file x', shown.get('accessibilityLabel', '') + shown.get('accessibilityValue', ''),
+                      'the plan text is not on the card, or its markdown shows as marks')
+        self.snapshot('plan-card.png')
+        self.s.act('press', 'approval-option-change')
+        self.s.wait_rows(lambda rs: self.s.has('approval-text', rs), '"Change the plan…" did not open the text field in the card')
+        self.s.act('set', 'approval-text', 'add tests')
+        self.s.wait_rows(lambda rs: self.s.row('approval-text', rs).get('accessibilityValue') == 'add tests', 'the field does not hold the text')
+        self.s.act('press', 'approval-text-send')
+        output, _ = finish(process, 5)
+        self.assertEqual(output, '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"add tests"}}}')
+
+    def test_plan_card_approve_in_terminal_returns_no_decision_and_shows_the_terminal(self):
+        process, _ = self.hook(body=plan_payload(self.transcript, self.s.root, '1. Make the file x'))
+        self.card('the plan did not show as a card', key='approval-option-change')
+        self.s.act('press', 'approval-option-terminal')
+        output, _ = finish(process, 5)
+        self.assertEqual(output, '', '"Approve in Terminal" made a decision')
+        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), '"Approve in Terminal" did not show the Terminal View')
+
+    def drawn_after_hook_start(self, body, key):
+        """Seconds from the hook's start to the first drawn frame of the card, by the driver's `watch`."""
+        result = {}
+        watcher = threading.Thread(target=lambda: result.update(self.s.driver('dump', watch=['approval-card'], watch_seconds=3, timeout=20)))
+        watcher.start()
+        # The driver reads its command every 20 ms; the watch must run before the hook starts.
+        time.sleep(.3)
+        started = time.time()
+        process, _ = self.hook(body=body)
+        watcher.join()
+        appeared = result.get('appeared', {}).get('approval-card')
+        self.assertIsNotNone(appeared, 'the card did not draw within the watch')
+        self.assertTrue(self.s.has(key, result['rows']), 'the card that drew is not the one of the check')
+        process.kill()
+        process.wait()
+        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its hook ended', seconds=5)
+        return appeared - started
+
+    def test_a_50_kb_plan_card_draws_within_twice_the_tool_cards_time(self):
+        # Metric: the time from the hook's start to the first drawn frame of the card. Probe: the driver's `watch` on the
+        # card. Baseline: the same probe for a tool card, in the same run. 10 runs each, in turns.
+        line = '- Step %04d: change the parser so that it reads one **more** field, and test it with `make test`.\n'
+        plan = '# A long plan\n\n' + ''.join(line % n for n in range(1, 10000))
+        plan = plan.encode()[:50 * 1024].decode(errors='ignore')
+        tools, plans = [], []
+        for _ in range(10):
+            command = 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
+            tools.append(self.drawn_after_hook_start(payload(command, self.transcript, self.s.root), 'approval-option-allow'))
+            plans.append(self.drawn_after_hook_start(plan_payload(self.transcript, self.s.root, plan), 'approval-option-change'))
+        tool, plan_time = statistics.median(tools), statistics.median(plans)
+        print('chat_view_approvals: hook start to drawn card, ms; tool: %s, median %.0f; 50 KB plan: %s, median %.0f'
+              % (' '.join('%.0f' % (t * 1000) for t in tools), tool * 1000, ' '.join('%.0f' % (t * 1000) for t in plans),
+                 plan_time * 1000), file=sys.stderr)
+        self.assertLess(plan_time, .5, 'the plan card took %.0f ms' % (plan_time * 1000))
+        self.assertLess(plan_time, 2 * tool, 'the plan card took %.0f ms, the tool card %.0f ms' % (plan_time * 1000, tool * 1000))
 
 
 if __name__ == '__main__':

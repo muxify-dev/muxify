@@ -401,7 +401,8 @@ enum TestDriver {
     /// The option `watch` runs a command and then reads the frames of the elements it names after each pass of the main
     /// run loop, for `watch_seconds`. A run loop observer that comes after Core Animation's commit sees each layout
     /// that is drawn, so a view that is somewhere else for one frame shows in the answer. It answers `frames`: for each
-    /// identifier, its frames (x, y, width, height in screen points) in the order they came, each once until it changes.
+    /// identifier, its frames (x, y, width, height in screen points) in the order they came, each once until it changes,
+    /// and `appeared`: for each identifier, the Unix time of the first drawn frame that had it, to time a view's arrival.
     /// A `drag` or `click` takes many ticks: the frames come from its whole path, and `watch_seconds` count from its end.
     private final class Watch: Steps {
         let nonce: String
@@ -412,6 +413,7 @@ enum TestDriver {
         private var result: [String: Any] = [:]
         private var objects: [String: NSObject] = [:]
         private var frames: [String: [[Double]]] = [:]
+        private var appeared: [String: Double] = [:]
         private var observer: CFRunLoopObserver?
 
         init(nonce: String, watched: [String], seconds: Double, command: [String: Any]) {
@@ -449,11 +451,14 @@ enum TestDriver {
             if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
             observer = nil
             result["frames"] = frames
+            result["appeared"] = appeared
             result["rows"] = TestDriver.dump().map(\.row)
             return result
         }
 
         private func sample() {
+            // The time of this frame, before the dump that finds a new element, which can take long in a big tree.
+            let now = Date().timeIntervalSince1970
             if watched.contains(where: { objects[$0] == nil }) {
                 for element in TestDriver.dump() {
                     if let identifier = element.row["accessibilityIdentifier"], watched.contains(identifier) {
@@ -464,6 +469,7 @@ enum TestDriver {
             for identifier in watched {
                 guard let frame = (objects[identifier]?.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue else { continue }
                 let value = [frame.minX, frame.minY, frame.width, frame.height].map(Double.init)
+                if appeared[identifier] == nil { appeared[identifier] = now }
                 if frames[identifier]?.last != value { frames[identifier, default: []].append(value) }
             }
         }
