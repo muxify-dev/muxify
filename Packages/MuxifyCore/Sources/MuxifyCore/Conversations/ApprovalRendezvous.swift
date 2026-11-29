@@ -43,13 +43,26 @@ public struct ApprovalFolders: Sendable {
             let descriptor = open(path, O_RDONLY)
             guard descriptor >= 0 else { continue }
             if flock(descriptor, LOCK_SH | LOCK_NB) == 0 {
-                unlink(path)
+                // Only the file that was checked goes, not one that took its name since.
+                var checked = stat(), named = stat()
+                if fstat(descriptor, &checked) == 0, stat(path, &named) == 0, checked.st_dev == named.st_dev, checked.st_ino == named.st_ino {
+                    unlink(path)
+                }
             } else {
                 watched = true
             }
             close(descriptor)
         }
         return watched
+    }
+
+    /// Why no hook can listen in `approvals`, nil when one can. Then every hook gives its Approval to the terminal.
+    public var socketProblem: String? {
+        let path = socket(conversation: "", id: "00000000")
+        guard BrowserAgentChannel.address(path) == nil else { return nil }
+        let most = MemoryLayout.size(ofValue: sockaddr_un().sun_path) - 1
+        return "approvals off: a hook's socket path in \(approvals.path) has \(path.utf8.count) bytes, but a Unix socket path holds at most "
+            + "\(most), so the terminal keeps every Approval"
     }
 }
 
@@ -140,6 +153,16 @@ final class RendezvousSocket: @unchecked Sendable {
         return BrowserAgentChannel.write(all: line, to: descriptor)
     }
 
+    /// Sends `line` when `admit`, run while no other line can be sent, says so. A line that another thread sends once
+    /// `admit` has run comes after `line`. Gives what `admit` gave.
+    func send(_ line: Data, if admit: () -> Bool) -> Bool {
+        writeLock.lock()
+        defer { writeLock.unlock() }
+        guard admit() else { return false }
+        BrowserAgentChannel.write(all: line, to: descriptor)
+        return true
+    }
+
     /// The next line, nil at the end of the connection. One reader only.
     func readLine() -> Data? {
         while true {
@@ -210,10 +233,12 @@ private enum Glue {
 
 /// `muxify agent approval`: holds one Approval while a Chat View shows its conversation, and gives the first answer back as
 /// the decision to print. It returns nil, no decision, when nobody watches the conversation, when no watcher joins within
-/// `joinLimit`, when the last watcher leaves, when the terminal answered, and at its deadline: the terminal keeps the
-/// Approval then.
+/// `joinLimit`, when the last watcher leaves, when the terminal answered, at its deadline, and when the Agent that waits
+/// for it ends: the terminal keeps the Approval then.
 public final class ApprovalHook: @unchecked Sendable {
     public static let joinLimit: TimeInterval = 1
+    /// How often the hook looks whether the processes above it still run.
+    static let lineCheck: TimeInterval = 0.25
 
     private let folders: ApprovalFolders
     private let ledger: MuxifyPaths?
@@ -224,6 +249,7 @@ public final class ApprovalHook: @unchecked Sendable {
     // `lock` guards these.
     private var connections: [ObjectIdentifier: (socket: RendezvousSocket, watches: Bool)] = [:]
     private var everWatched = false
+    /// Set once, by the first that decides: nothing else decides after it.
     private var outcome: (decision: String?, closed: ApprovalClosed.By)?
 
     /// Nil when the payload names no conversation. `ledger` names the state whose Request ledger gets the row of the
@@ -279,22 +305,34 @@ public final class ApprovalHook: @unchecked Sendable {
         let signals = [SIGTERM, SIGINT, SIGHUP].map { number in
             signal(number, SIG_IGN)
             let source = DispatchSource.makeSignalSource(signal: number, queue: queue)
-            source.setEventHandler { [self] in
-                let near = offer.deadline.map { $0 - Date().timeIntervalSince1970 < 3 } ?? false
-                finish(nil, closed: near ? .timeout : .interrupt)
-            }
+            source.setEventHandler { [self] in finish(nil, closed: endedFromOutside()) }
             source.resume()
             return source
         }
+        // The Agent reads the decision from the shell that it started for the hook, and that shell from this process. When
+        // the Agent ends the shell, or ends itself, nobody takes the decision any more, and an answer must not win.
+        let line = ProcessLine()
+        let lineWatch = DispatchSource.makeTimerSource(queue: queue)
+        lineWatch.schedule(deadline: .now() + Self.lineCheck, repeating: Self.lineCheck)
+        lineWatch.setEventHandler { [self] in
+            if !line.isWhole { finish(nil, closed: endedFromOutside()) }
+        }
+        lineWatch.resume()
         signal(SIGPIPE, SIG_IGN)
         finished.wait()
         signals.forEach { $0.cancel() }
+        lineWatch.cancel()
         lock.lock()
         let decision = outcome?.decision
         let all = connections.values.map(\.socket)
         lock.unlock()
         all.forEach { $0.shutDown() }
         return decision
+    }
+
+    /// Why the hook ends when something else ends it: at its deadline the Agent stopped it, else something else did.
+    private func endedFromOutside() -> ApprovalClosed.By {
+        offer.deadline.map { $0 - Date().timeIntervalSince1970 < 3 } ?? false ? .timeout : .interrupt
     }
 
     private static func listen(at path: String) -> Int32? {
@@ -313,14 +351,24 @@ public final class ApprovalHook: @unchecked Sendable {
     }
 
     private func joined(_ socket: RendezvousSocket) {
-        lock.lock()
-        guard outcome == nil else {
-            lock.unlock()
+        var late: ApprovalClosed.By?
+        // The offer is the first line, sent before `announce` can see the connection, so no watcher hears an Approval
+        // close before it hears the Approval.
+        let admitted = socket.send(RendezvousLine.encode(RendezvousLine.FromHook(offer: offer))) { [self] in
+            lock.lock()
+            defer { lock.unlock() }
+            if let outcome {
+                late = outcome.closed
+                return false
+            }
+            connections[ObjectIdentifier(socket)] = (socket, false)
+            return true
+        }
+        guard admitted else {
+            // A watcher that joins after the decision hears how the Approval closed, and nothing else.
+            if let late { socket.send(RendezvousLine.encode(RendezvousLine.FromHook(closed: late))) }
             return
         }
-        connections[ObjectIdentifier(socket)] = (socket, false)
-        lock.unlock()
-        socket.send(RendezvousLine.encode(RendezvousLine.FromHook(offer: offer)))
         Thread { [self] in
             while let line = socket.readLine() {
                 guard let op = try? JSONDecoder().decode(RendezvousLine.Op.self, from: line) else { continue }
@@ -341,15 +389,13 @@ public final class ApprovalHook: @unchecked Sendable {
             lock.unlock()
             if nobody { finish(nil, closed: .terminal) }
         case "answer":
-            lock.lock()
-            let first = outcome == nil
-            lock.unlock()
-            guard first else { return }
-            // The row goes in before the reply, so a resend that reaches a Host Server after this hook ends finds it.
+            guard claim(op.decision, closed: op.decision == nil ? .terminal : .chat) else { return }
+            // Only the winner gets here. Its row goes in before the reply, so a resend that reaches a Host Server after
+            // this hook ends finds it.
             if let ledger, let request = op.request.flatMap(RequestID.init) {
                 try? RequestLedger(paths: ledger).finish(PendingRequest(answer: request, approval: offer.id), reply: RequestReply(stdout: ""))
             }
-            finish(op.decision, closed: op.decision == nil ? .terminal : .chat, winner: (socket, op.request))
+            announce(winner: (socket, op.request))
         case "close":
             finish(nil, closed: op.by ?? .terminal)
         default:
@@ -365,14 +411,23 @@ public final class ApprovalHook: @unchecked Sendable {
         if nobody { finish(nil, closed: .terminal) }
     }
 
-    /// Decides once: the winner hears `answered`, then every connection hears how the Approval closed.
-    private func finish(_ decision: String?, closed: ApprovalClosed.By, winner: (RendezvousSocket, String?)? = nil) {
+    private func finish(_ decision: String?, closed: ApprovalClosed.By) {
+        if claim(decision, closed: closed) { announce(winner: nil) }
+    }
+
+    /// Takes the decision, when nothing took it before. True for the one call that takes it.
+    private func claim(_ decision: String?, closed: ApprovalClosed.By) -> Bool {
         lock.lock()
-        guard outcome == nil else {
-            lock.unlock()
-            return
-        }
+        defer { lock.unlock() }
+        guard outcome == nil else { return false }
         outcome = (decision, closed)
+        return true
+    }
+
+    /// After the claim: the winner hears `answered`, then every connection hears how the Approval closed, and `run` returns.
+    private func announce(winner: (RendezvousSocket, String?)?) {
+        lock.lock()
+        let closed = outcome?.closed ?? .terminal
         let all = connections.values.map(\.socket)
         lock.unlock()
         if let (socket, request) = winner {
@@ -381,6 +436,41 @@ public final class ApprovalHook: @unchecked Sendable {
         let line = RendezvousLine.encode(RendezvousLine.FromHook(closed: closed))
         all.forEach { $0.send(line) }
         finished.signal()
+    }
+}
+
+/// The line of parents from this process up to the init process, as it was at the start. A process that ends gives its
+/// children to the init process (or to a subreaper) at once, also while it waits to be reaped, so the line breaks at the
+/// first ancestor that ends, and a reused pid cannot mend it.
+struct ProcessLine {
+    private var links: [(child: pid_t, parent: pid_t)] = []
+
+    init() {
+        var child = getpid(), parent = getppid()
+        while parent > 1, links.count < 64 {
+            links.append((child, parent))
+            guard let next = Self.parent(of: parent) else { break }
+            (child, parent) = (parent, next)
+        }
+    }
+
+    var isWhole: Bool { links.allSatisfy { Self.parent(of: $0.child) == $0.parent } }
+
+    /// The parent of a running process, nil when it runs no more.
+    static func parent(of pid: pid_t) -> pid_t? {
+        if pid == getpid() { return getppid() }
+        #if canImport(Darwin)
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var name: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&name, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_eproc.e_ppid
+        #else
+        // `/proc/<pid>/stat`: the pid, the name in parentheses, the state, then the parent.
+        guard let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8), let end = stat.lastIndex(of: ")") else { return nil }
+        let fields = stat[stat.index(after: end)...].split(separator: " ")
+        return fields.count > 1 ? pid_t(fields[1]) : nil
+        #endif
     }
 }
 
@@ -402,14 +492,23 @@ public final class ApprovalWatcher: @unchecked Sendable {
         case closed(ApprovalClosed, conversation: String)
     }
 
+    /// How many ended Approvals a watcher remembers. An answer that comes later than this many ends gets `unknown`.
+    static let endedLimit = 256
+
     private let folders: ApprovalFolders
-    private let pid = getpid()
+    /// The watcher's own part of its presence file names. Each App Window has a watcher in the one app process, so the
+    /// pid alone does not tell two watchers apart.
+    private let owner = "\(getpid()).\(String(format: "%08x", UInt32.random(in: 0...UInt32.max)))"
     private let queue = DispatchQueue(label: "dev.muxify.approval-watcher")
     private let event: @Sendable (Event) -> Void
+    private let log: @Sendable (String) -> Void
     // Only `queue` touches these.
     private var modes: [String: Mode] = [:]
     private var presence: [String: Int32] = [:]
+    /// The open connections: a closed or dropped one leaves, with its socket and its offer.
     private var connections: [String: Connection] = [:]
+    /// The Approvals that ended, oldest first, at most `endedLimit`.
+    private var ended: [(id: String, end: End)] = []
     private var folderWatcher: FolderWatcher?
     private var stopped = false
 
@@ -418,9 +517,6 @@ public final class ApprovalWatcher: @unchecked Sendable {
         let conversation: String
         var offer: ApprovalOffer?
         var mode: Mode
-        var closed: ApprovalClosed.By?
-        /// Dropped by this watcher: it no longer shows the conversation.
-        var dropped = false
         var answers: [(request: String?, done: @Sendable (ApprovalAnswerResult) -> Void)] = []
 
         init(socket: RendezvousSocket, conversation: String, mode: Mode) {
@@ -430,9 +526,19 @@ public final class ApprovalWatcher: @unchecked Sendable {
         }
     }
 
-    public init(folders: ApprovalFolders, event: @escaping @Sendable (Event) -> Void) {
+    /// How an Approval that this watcher joined ended. Its socket is not joined again, and a late answer gets its refusal.
+    private enum End {
+        case closed(ApprovalClosed.By)
+        /// The hook named another conversation, or spoke a version that this watcher does not know.
+        case foreign
+    }
+
+    /// `log` gets each problem that turns Approvals off, once in the process.
+    public init(folders: ApprovalFolders, log: @escaping @Sendable (String) -> Void = { _ in }, event: @escaping @Sendable (Event) -> Void) {
         self.folders = folders
+        self.log = log
         self.event = event
+        if let problem = folders.socketProblem { report(problem) }
     }
 
     /// Shows `conversation` with `mode`, or no longer shows it with nil.
@@ -441,13 +547,12 @@ public final class ApprovalWatcher: @unchecked Sendable {
             guard !stopped, modes[conversation] != mode else { return }
             modes[conversation] = mode
             if mode == .watch { holdPresence(conversation) } else { releasePresence(conversation) }
-            for connection in connections.values where connection.conversation == conversation && connection.closed == nil {
+            for (id, connection) in connections where connection.conversation == conversation {
                 if let mode {
                     connection.mode = mode
                     if connection.offer != nil { connection.socket.send(Self.op(mode)) }
                 } else {
-                    connection.dropped = true
-                    connection.socket.shutDown()
+                    drop(id)
                 }
             }
             if mode != nil { startWatchingFolder() }
@@ -458,31 +563,34 @@ public final class ApprovalWatcher: @unchecked Sendable {
     /// The open Approvals of a conversation, in the order they came.
     public func offers(of conversation: String) -> [ApprovalOffer] {
         queue.sync {
-            connections.values.filter { $0.conversation == conversation && $0.closed == nil && !$0.dropped }
+            connections.values.filter { $0.conversation == conversation }
                 .compactMap(\.offer).sorted { ($0.deadline ?? 0, $0.id) < ($1.deadline ?? 0, $1.id) }
         }
     }
 
     /// The offer of an open Approval.
     public func offer(_ id: String) -> ApprovalOffer? {
-        queue.sync { connections[id].flatMap { $0.closed == nil ? $0.offer : nil } }
+        queue.sync { connections[id]?.offer }
     }
 
     /// Sends an answer to the hook of `id`: a decision, or none to give the Approval back to the terminal.
     public func answer(_ id: String, request: RequestID?, decision: String?, done: @escaping @Sendable (ApprovalAnswerResult) -> Void) {
         queue.async { [self] in
-            guard let connection = connections[id], connection.offer != nil, !connection.dropped else { return done(.init(refusal: .unknown)) }
-            if let closed = connection.closed { return done(.init(refusal: closed == .chat ? .answered : .stale)) }
-            connection.answers.append((request?.rawValue, done))
-            connection.socket.send(RendezvousLine.encode(RendezvousLine.Op(op: "answer", request: request?.rawValue, decision: decision)))
+            if let connection = connections[id], connection.offer != nil {
+                connection.answers.append((request?.rawValue, done))
+                connection.socket.send(RendezvousLine.encode(RendezvousLine.Op(op: "answer", request: request?.rawValue, decision: decision)))
+            } else if case .closed(let by) = ended.last(where: { $0.id == id })?.end {
+                done(.init(refusal: by == .chat ? .answered : .stale))
+            } else {
+                done(.init(refusal: .unknown))
+            }
         }
     }
 
     /// The terminal answered the Approval: the hook gives it back to the terminal and every watcher hears it closed.
     public func closeByTerminal(_ id: String) {
         queue.async { [self] in
-            guard let connection = connections[id], connection.closed == nil else { return }
-            connection.socket.send(RendezvousLine.encode(RendezvousLine.Op(op: "close", by: .terminal)))
+            connections[id]?.socket.send(RendezvousLine.encode(RendezvousLine.Op(op: "close", by: .terminal)))
         }
     }
 
@@ -492,10 +600,7 @@ public final class ApprovalWatcher: @unchecked Sendable {
             folderWatcher?.stop()
             folderWatcher = nil
             for conversation in Array(presence.keys) { releasePresence(conversation) }
-            for connection in connections.values {
-                connection.dropped = true
-                connection.socket.shutDown()
-            }
+            for id in Array(connections.keys) { drop(id) }
         }
     }
 
@@ -504,10 +609,15 @@ public final class ApprovalWatcher: @unchecked Sendable {
     private func holdPresence(_ conversation: String) {
         guard presence[conversation] == nil else { return }
         try? FileManager.default.createDirectory(at: folders.watching, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        // The file takes its name only once it is locked. A hook's check never finds it unlocked, so it never takes it
+        // for a dead watcher's file and removes it, and its shared lock never meets this exclusive one.
         let path = presencePath(conversation)
-        let descriptor = open(path, O_RDWR | O_CREAT, 0o600)
-        guard descriptor >= 0 else { return }
-        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+        let unnamed = folders.watching.appendingPathComponent(".\(conversation).\(owner)").path
+        let descriptor = open(unnamed, O_RDWR | O_CREAT | O_TRUNC, 0o600)
+        guard descriptor >= 0 else { return report("approvals off: cannot make a presence file in \(folders.watching.path): \(Self.error())") }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0, rename(unnamed, path) == 0 else {
+            report("approvals off: cannot lock a presence file in \(folders.watching.path): \(Self.error())")
+            unlink(unnamed)
             close(descriptor)
             return
         }
@@ -521,7 +631,7 @@ public final class ApprovalWatcher: @unchecked Sendable {
     }
 
     private func presencePath(_ conversation: String) -> String {
-        folders.watching.appendingPathComponent("\(conversation).\(pid)").path
+        folders.watching.appendingPathComponent("\(conversation).\(owner)").path
     }
 
     // MARK: Finding hooks
@@ -534,7 +644,7 @@ public final class ApprovalWatcher: @unchecked Sendable {
         folderWatcher = watcher
     }
 
-    /// Connects to each socket of a conversation that it shows and that it has no connection to yet.
+    /// Connects to each socket of a conversation that it shows and that it has not joined yet.
     private func scan() {
         guard !stopped else { return }
         let tags = Dictionary(modes.keys.map { (ApprovalFolders.tag(of: $0), $0) }, uniquingKeysWith: { first, _ in first })
@@ -542,32 +652,35 @@ public final class ApprovalWatcher: @unchecked Sendable {
         for name in names {
             let parts = name.split(separator: ".")
             guard parts.count == 2, parts[0].count == 8, parts[1].count == 8, let conversation = tags[String(parts[0])],
-                  connections[String(parts[1])] == nil, let mode = modes[conversation] else { continue }
+                  let mode = modes[conversation] else { continue }
+            let id = String(parts[1])
+            guard connections[id] == nil, !ended.contains(where: { $0.id == id }) else { continue }
             let path = folders.approvals.appendingPathComponent(name).path
             let (socket, refused) = RendezvousSocket.connect(to: path)
             guard let socket else {
                 if refused { unlink(path) }
                 continue
             }
-            let id = String(parts[1])
             let connection = Connection(socket: socket, conversation: conversation, mode: mode)
             connections[id] = connection
+            // The thread holds the socket until the connection ends, so the socket's descriptor closes with the thread.
             Thread { [weak self] in
                 while let line = socket.readLine() {
                     guard let message = try? JSONDecoder().decode(RendezvousLine.FromHook.self, from: line) else { continue }
                     self?.queue.async { self?.heard(message, id: id, connection: connection) }
                 }
-                self?.queue.async { self?.ended(id: id, connection: connection) }
+                self?.queue.async { self?.closed(id: id, connection: connection, by: nil) }
             }.start()
         }
     }
 
     private func heard(_ message: RendezvousLine.FromHook, id: String, connection: Connection) {
+        // A line that comes after the connection closed or was dropped is too late: an offer then must open nothing.
+        guard connections[id] === connection else { return }
         if let offer = message.offer {
             // Two conversations can share a tag, and a newer hook can speak a version that this watcher does not know.
-            guard offer.v == ApprovalOffer.version, offer.id == id, offer.conversation == connection.conversation, !connection.dropped else {
-                connection.dropped = true
-                return connection.socket.shutDown()
+            guard offer.v == ApprovalOffer.version, offer.id == id, offer.conversation == connection.conversation else {
+                return end(id, .foreign)
             }
             connection.offer = offer
             connection.socket.send(Self.op(connection.mode))
@@ -576,26 +689,59 @@ public final class ApprovalWatcher: @unchecked Sendable {
         if let answered = message.answered, let at = connection.answers.firstIndex(where: { $0.request == answered.request }) {
             connection.answers.remove(at: at).done(.won)
         }
-        if let by = message.closed { markClosed(id: id, connection: connection, by: by) }
+        if let by = message.closed { closed(id: id, connection: connection, by: by) }
     }
 
-    /// The connection stays in `connections`, closed: a late answer is refused `stale`, and the socket is not joined again.
-    private func ended(id: String, connection: Connection) {
-        if connection.closed == nil {
-            // A hook that was killed ends with no `closed` line: at its deadline the Agent stopped it, else something else did.
-            let near = connection.offer?.deadline.map { $0 - Date().timeIntervalSince1970 < 3 } ?? false
-            markClosed(id: id, connection: connection, by: near ? .timeout : .interrupt)
+    /// The hook closed the Approval, or, with no `by`, the connection ended with no `closed` line: the hook was killed.
+    private func closed(id: String, connection: Connection, by: ApprovalClosed.By?) {
+        guard connections[id] === connection else { return }
+        // A killed hook ends with no `closed` line: at its deadline the Agent stopped it, else something else did.
+        let by = by ?? (connection.offer?.deadline.map { $0 - Date().timeIntervalSince1970 < 3 } ?? false ? .timeout : .interrupt)
+        let offer = connection.offer
+        end(id, .closed(by))
+        if offer != nil { event(.closed(ApprovalClosed(id: id, by: by), conversation: connection.conversation)) }
+    }
+
+    /// The connection leaves, and the Approval is remembered as ended.
+    private func end(_ id: String, _ end: End) {
+        guard let connection = connections.removeValue(forKey: id) else { return }
+        let refusal: ApprovalAnswerResult.Refusal = if case .closed(.chat) = end { .answered } else { .stale }
+        for answer in connection.answers { answer.done(.init(refusal: refusal)) }
+        connection.socket.shutDown()
+        ended.append((id, end))
+        if ended.count > Self.endedLimit { ended.removeFirst(ended.count - Self.endedLimit) }
+    }
+
+    /// This watcher no longer shows the conversation: the connection leaves and the Approval is not remembered, so the
+    /// watcher joins it again when it shows the conversation again.
+    private func drop(_ id: String) {
+        guard let connection = connections.removeValue(forKey: id) else { return }
+        for answer in connection.answers { answer.done(.init(refusal: .stale)) }
+        connection.socket.shutDown()
+    }
+
+    // MARK: Reports
+
+    /// Each problem once in the process: every App Window has a watcher, and they all meet the same folders.
+    private func report(_ problem: String) {
+        if Self.reported.insert(problem) { log(problem) }
+    }
+
+    private static let reported = ReportedProblems()
+
+    private final class ReportedProblems: @unchecked Sendable {
+        private let lock = NSLock()
+        private var all: Set<String> = []
+
+        /// True the first time `problem` comes.
+        func insert(_ problem: String) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return all.insert(problem).inserted
         }
     }
 
-    private func markClosed(id: String, connection: Connection, by: ApprovalClosed.By) {
-        guard connection.closed == nil else { return }
-        connection.closed = by
-        for answer in connection.answers { answer.done(.init(refusal: by == .chat ? .answered : .stale)) }
-        connection.answers = []
-        connection.socket.shutDown()
-        if connection.offer != nil, !connection.dropped { event(.closed(ApprovalClosed(id: id, by: by), conversation: connection.conversation)) }
-    }
+    private static func error() -> String { String(cString: strerror(errno)) }
 
     private static func op(_ mode: Mode) -> Data {
         RendezvousLine.encode(RendezvousLine.Op(op: mode == .watch ? "watch" : "list"))

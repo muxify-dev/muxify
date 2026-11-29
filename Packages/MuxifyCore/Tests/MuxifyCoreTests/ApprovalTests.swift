@@ -22,6 +22,12 @@ final class ClaudeApprovalsTests: XCTestCase {
         return .object(fields)
     }
 
+    /// The shape of a Claude Code 2.1 `PermissionRequest` payload for a plan, which the terminal answers.
+    static func planPayload() -> JSONValue {
+        .object(["session_id": .string(conversation), "hook_event_name": .string("PermissionRequest"), "tool_name": .string("ExitPlanMode"),
+                 "tool_input": .object(["plan": .string("1. Make the file x")]), "permission_mode": .string("plan")])
+    }
+
     func testToolPayloadBecomesAToolApprovalWithTheOptionsOfTheContract() throws {
         let approval = try XCTUnwrap(ClaudeApprovals.approval(id: "0a1b2c3d", payload: Self.payload(), entries: []))
         XCTAssertEqual(approval.kind, .tool)
@@ -150,7 +156,7 @@ final class ApprovalRendezvousTests: XCTestCase {
         defer { first.stop(); second.stop() }
         first.show(ClaudeApprovalsTests.conversation, .watch)
         second.show(ClaudeApprovalsTests.conversation, .list)
-        eventually("presence") { folders.isWatched(ClaudeApprovalsTests.conversation) }
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
         let hook = hook()
         let result = start(hook)
         eventually("both watchers got the offer") { events.opened.count == 2 }
@@ -171,7 +177,7 @@ final class ApprovalRendezvousTests: XCTestCase {
         let watcher = ApprovalWatcher(folders: folders) { _ in }
         defer { watcher.stop() }
         watcher.show(ClaudeApprovalsTests.conversation, .watch)
-        eventually("presence") { folders.isWatched(ClaudeApprovalsTests.conversation) }
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
         let hook = hook(ledger: paths)
         let result = start(hook)
         eventually("offer") { watcher.offer(hook.id) != nil }
@@ -185,7 +191,7 @@ final class ApprovalRendezvousTests: XCTestCase {
         let events = Events()
         let watcher = ApprovalWatcher(folders: folders) { events.add($0) }
         watcher.show(ClaudeApprovalsTests.conversation, .watch)
-        eventually("presence") { folders.isWatched(ClaudeApprovalsTests.conversation) }
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
         let result = start(hook())
         eventually("offer") { events.opened.count == 1 }
         let left = Date()
@@ -202,7 +208,7 @@ final class ApprovalRendezvousTests: XCTestCase {
         let watcher = ApprovalWatcher(folders: folders) { events.add($0) }
         defer { watcher.stop() }
         watcher.show(ClaudeApprovalsTests.conversation, .watch)
-        eventually("presence") { folders.isWatched(ClaudeApprovalsTests.conversation) }
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
         let result = start(hook())
         eventually("offer") { events.opened.count == 1 }
         watcher.show(ClaudeApprovalsTests.conversation, .list)
@@ -216,7 +222,7 @@ final class ApprovalRendezvousTests: XCTestCase {
         let watcher = ApprovalWatcher(folders: folders) { events.add($0) }
         defer { watcher.stop() }
         watcher.show(ClaudeApprovalsTests.conversation, .watch)
-        eventually("presence") { folders.isWatched(ClaudeApprovalsTests.conversation) }
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
         let hook = hook()
         let result = start(hook)
         eventually("offer") { events.opened.count == 1 }
@@ -247,12 +253,176 @@ final class ApprovalRendezvousTests: XCTestCase {
         let watcher = ApprovalWatcher(folders: folders) { events.add($0) }
         defer { watcher.stop() }
         watcher.show(ClaudeApprovalsTests.conversation, .watch)
-        eventually("presence") { folders.isWatched(ClaudeApprovalsTests.conversation) }
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
         let result = start(hook(timeout: 2))
         wait(for: [result], timeout: 4)
         XCTAssertNil(result.decision)
         XCTAssertEqual(result.seconds, 1, accuracy: 0.5)
         eventually("closed by timeout") { events.closed.map(\.by) == [.timeout] }
+    }
+
+    /// The Mac app's watcher lives as long as the app, so each Approval that closes must give its descriptor back.
+    func testAClosedApprovalGivesBackItsDescriptorAndStillRefusesALateAnswer() {
+        let watcher = ApprovalWatcher(folders: folders) { _ in }
+        defer { watcher.stop() }
+        watcher.show(ClaudeApprovalsTests.conversation, .watch)
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
+        let before = Self.openDescriptors()
+        var ids: [String] = []
+        for _ in 0..<40 {
+            let hook = hook()
+            let result = start(hook)
+            eventually("offer") { watcher.offer(hook.id) != nil }
+            watcher.closeByTerminal(hook.id)
+            wait(for: [result], timeout: 5)
+            ids.append(hook.id)
+        }
+        eventually("the descriptors of the closed Approvals are closed") { Self.openDescriptors() < before + 10 }
+        let stale = expectation(description: "stale")
+        watcher.answer(ids[0], request: nil, decision: "{}") { XCTAssertEqual($0, .init(refusal: .stale)); stale.fulfill() }
+        wait(for: [stale], timeout: 2)
+    }
+
+    private static func openDescriptors() -> Int {
+        (try? FileManager.default.contentsOfDirectory(atPath: "/dev/fd").count) ?? 0
+    }
+
+    /// Each App Window has a watcher of its own in the one app process.
+    func testTwoWatchersOfOneProcessEachKeepTheConversationWatched() {
+        let events = Events()
+        let first = ApprovalWatcher(folders: folders) { _ in }
+        let second = ApprovalWatcher(folders: folders) { events.add($0) }
+        defer { first.stop(); second.stop() }
+        first.show(ClaudeApprovalsTests.conversation, .watch)
+        second.show(ClaudeApprovalsTests.conversation, .watch)
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
+        _ = second.offers(of: ClaudeApprovalsTests.conversation)
+        first.show(ClaudeApprovalsTests.conversation, nil)
+        _ = first.offers(of: ClaudeApprovalsTests.conversation)
+        XCTAssertTrue(folders.holdsPresence(ClaudeApprovalsTests.conversation), "the second watcher still shows the conversation")
+        let hook = hook()
+        let result = start(hook)
+        eventually("the second watcher got the offer") { events.opened.count == 1 }
+        let won = expectation(description: "won")
+        second.answer(hook.id, request: nil, decision: "{}") { XCTAssertEqual($0, .won); won.fulfill() }
+        wait(for: [won, result], timeout: 5)
+        XCTAssertEqual(result.decision, "{}")
+    }
+
+    /// The hook's check locks and removes presence files at any time, also while a watcher makes its own.
+    func testAHooksCheckWhileAWatcherStartsNeverLosesThePresence() {
+        let watcher = ApprovalWatcher(folders: folders) { _ in }
+        defer { watcher.stop() }
+        let checking = Flag(true)
+        let folders = folders!
+        for _ in 0..<4 {
+            Thread {
+                while checking.value { _ = folders.isWatched(ClaudeApprovalsTests.conversation) }
+            }.start()
+        }
+        var lost = 0
+        for _ in 0..<2000 {
+            watcher.show(ClaudeApprovalsTests.conversation, .watch)
+            _ = watcher.offers(of: ClaudeApprovalsTests.conversation)
+            if !folders.holdsPresence(ClaudeApprovalsTests.conversation) { lost += 1 }
+            watcher.show(ClaudeApprovalsTests.conversation, nil)
+            _ = watcher.offers(of: ClaudeApprovalsTests.conversation)
+        }
+        checking.value = false
+        XCTAssertEqual(lost, 0, "starts whose presence a hook's check took away")
+    }
+
+    final class Flag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: Bool
+        init(_ value: Bool) { stored = value }
+        var value: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return stored }
+            set { lock.lock(); stored = newValue; lock.unlock() }
+        }
+    }
+
+    /// Two answers that reach the hook at once: one wins, and only it is in the Request ledger, so a resend of the
+    /// other is never told that it won.
+    func testTwoAnswersAtOnceLeaveOneWinnerInTheLedger() throws {
+        let paths = MuxifyPaths(environment: ["XDG_STATE_HOME": root.path], home: root.path)
+        let first = ApprovalWatcher(folders: folders) { _ in }
+        let second = ApprovalWatcher(folders: folders) { _ in }
+        defer { first.stop(); second.stop() }
+        first.show(ClaudeApprovalsTests.conversation, .watch)
+        second.show(ClaudeApprovalsTests.conversation, .list)
+        eventually("presence") { folders.holdsPresence(ClaudeApprovalsTests.conversation) }
+        for _ in 0..<20 {
+            let hook = hook(ledger: paths)
+            let result = start(hook)
+            eventually("both offers") { first.offer(hook.id) != nil && second.offer(hook.id) != nil }
+            let requests = [RequestID(UUID().uuidString.lowercased())!, RequestID(UUID().uuidString.lowercased())!]
+            let wins = Flag(false), answered = expectation(description: "both answered")
+            answered.expectedFulfillmentCount = 2
+            for (watcher, request) in zip([first, second], requests) {
+                watcher.answer(hook.id, request: request, decision: "{}") { result in
+                    if result == .won { wins.value = true }
+                    answered.fulfill()
+                }
+            }
+            wait(for: [result, answered], timeout: 5)
+            let rows = try requests.filter {
+                if case .replay = try RequestLedger(paths: paths).lookup(PendingRequest(answer: $0, approval: hook.id)) { true } else { false }
+            }
+            XCTAssertEqual(rows.count, 1, "the ledger rows of one Approval")
+            XCTAssertTrue(wins.value)
+        }
+    }
+
+    /// A hook that decides while a watcher joins: the watcher must not show an Approval that it already heard closed.
+    func testAWatcherIgnoresAnOfferThatComesAfterTheClose() throws {
+        let events = Events()
+        let watcher = ApprovalWatcher(folders: folders) { events.add($0) }
+        defer { watcher.stop() }
+        let id = "0badf00d"
+        try FileManager.default.createDirectory(at: folders.approvals, withIntermediateDirectories: true)
+        let listener = try XCTUnwrap(listeningSocket(at: folders.socket(conversation: ClaudeApprovalsTests.conversation, id: id)))
+        defer { close(listener) }
+        watcher.show(ClaudeApprovalsTests.conversation, .watch)
+        let peer = RendezvousSocket(accept(listener, nil, nil))
+        let offer = ApprovalOffer(id: id, agent: .claude, conversation: ClaudeApprovalsTests.conversation,
+                                  payload: ClaudeApprovalsTests.payload(), deadline: nil)
+        peer.send(RendezvousLine.encode(RendezvousLine.FromHook(closed: .terminal)) + RendezvousLine.encode(RendezvousLine.FromHook(offer: offer)))
+        while peer.readLine() != nil {}
+        // absence: the watcher has read both lines; an `opened` event would come in this time.
+        Thread.sleep(forTimeInterval: 0.3)
+        XCTAssertTrue(events.opened.isEmpty, "an offer after the close opens nothing")
+        XCTAssertNil(watcher.offer(id))
+    }
+}
+
+/// A listening socket as the hook makes one.
+private func listeningSocket(at path: String) -> Int32? {
+    guard var address = BrowserAgentChannel.address(path) else { return nil }
+    #if canImport(Glibc)
+    let descriptor = socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+    #else
+    let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+    #endif
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+    }
+    guard descriptor >= 0, bound == 0, listen(descriptor, 4) == 0 else { return nil }
+    return descriptor
+}
+
+extension ApprovalFolders {
+    /// Whether a watcher holds a presence of the conversation, as the hook's check finds it, but with no clean-up: the
+    /// hook's own check removes each file that it can lock, so a test that polls it races the watcher that it waits for.
+    func holdsPresence(_ conversation: String) -> Bool {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: watching.path)) ?? []
+        return names.contains { name in
+            guard name.hasPrefix(conversation + ".") else { return false }
+            let descriptor = open(watching.appendingPathComponent(name).path, O_RDONLY)
+            guard descriptor >= 0 else { return false }
+            defer { close(descriptor) }
+            return flock(descriptor, LOCK_SH | LOCK_NB) != 0
+        }
     }
 }
 
@@ -313,8 +483,8 @@ final class ConversationFeedApprovalTests: XCTestCase {
         return received
     }
 
-    private func hook() -> (ApprovalHook, ApprovalRendezvousTests.ResultBox) {
-        let payload = try! JSONEncoder().encode(ClaudeApprovalsTests.payload())
+    private func hook(_ payload: JSONValue = ClaudeApprovalsTests.payload()) -> (ApprovalHook, ApprovalRendezvousTests.ResultBox) {
+        let payload = try! JSONEncoder().encode(payload)
         let hook = ApprovalHook(agent: .claude, payload: payload, timeout: 600, folders: folders, ledger: paths)!
         return (hook, ApprovalRendezvousTests.start(hook))
     }
@@ -322,7 +492,7 @@ final class ConversationFeedApprovalTests: XCTestCase {
     func testAWatcherGetsTheApprovalWithItsCallAndTheTerminalsResultClosesIt() throws {
         let feed = feed()
         let watching = subscribe(feed, watch: true), listing = subscribe(feed, watch: false), without = subscribe(feed, approvals: false, watch: true)
-        eventually("watched") { folders.isWatched(Self.conversation) }
+        eventually("watched") { folders.holdsPresence(Self.conversation) }
         let (hook, result) = hook()
         eventually("the Approval and its head") { watching.lastHead?.approvals == [hook.id] && listing.lastHead?.approvals == [hook.id] }
         XCTAssertEqual(watching.approvals.last?.call, "toolu_1", "the call from the tail")
@@ -342,7 +512,7 @@ final class ConversationFeedApprovalTests: XCTestCase {
     func testTheFirstAnswerWinsAResendGetsItsResultAndOtherAnswersAreRefused() async throws {
         let feed = feed()
         let watching = subscribe(feed, watch: true)
-        await eventually("watched") { folders.isWatched(Self.conversation) }
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
         let (hook, result) = hook()
         await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
         do {
@@ -368,7 +538,7 @@ final class ConversationFeedApprovalTests: XCTestCase {
     func testAnAnswerToTheTerminalGivesTheApprovalBackAndALaterAnswerIsStale() async throws {
         let feed = feed()
         let watching = subscribe(feed, watch: true)
-        await eventually("watched") { folders.isWatched(Self.conversation) }
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
         let (hook, result) = hook()
         await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
         let handed = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "terminal"))
@@ -378,5 +548,57 @@ final class ConversationFeedApprovalTests: XCTestCase {
         await eventually("closed by terminal") { watching.closed == [ApprovalClosed(id: hook.id, by: .terminal)] }
         let late = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "allow"))
         XCTAssertEqual(late, ApprovalAnswerResult(refusal: .stale))
+    }
+    /// The hook fires before the tail reads the call, and the terminal's answer comes with the call in one read.
+    func testATerminalAnswerThatComesInOneReadWithItsCallClosesTheApproval() throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        eventually("watched") { folders.holdsPresence(Self.conversation) }
+        let (hook, result) = hook(ClaudeApprovalsTests.payload(command: "touch y"))
+        eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
+        XCTAssertNil(watching.approvals.last?.call, "the tail has not read the call yet")
+        try append(#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_2","name":"Bash","input":{"command":"touch y","description":"Make the file x"}}]}}"#,
+                   #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_2","content":"done"}]}}"#)
+        wait(for: [result], timeout: 5)
+        XCTAssertNil(result.decision, "the terminal answered, so the hook decides nothing")
+        eventually("closed by terminal") { watching.closed == [ApprovalClosed(id: hook.id, by: .terminal)] }
+    }
+
+    /// The card of a plan offers only the terminal, so an answer must not approve the plan.
+    func testAPlanApprovalTakesOnlyTheTerminalOption() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        let (hook, result) = hook(ClaudeApprovalsTests.planPayload())
+        await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
+        XCTAssertEqual(watching.approvals.last?.options.map(\.id), ["terminal"])
+        for option in ["allow", "always", "deny"] {
+            do {
+                let answered = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: option, text: "x"))
+                XCTFail("the plan took '\(option)': \(answered)")
+            } catch ConversationFeedError.invalidAnswer {}
+        }
+        let handed = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "terminal"))
+        XCTAssertEqual(handed, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertNil(result.decision)
+    }
+    /// A state folder whose socket path is longer than a Unix socket path can be turns Approvals off. Each App Window
+    /// makes a feed, so the message comes once in the process.
+    func testAStateFolderTooLongForTheSocketIsReportedOnceInTheProcess() {
+        let messages = Messages()
+        let long = ApprovalFolders(state: paths.state.appendingPathComponent(String(repeating: "l", count: 100)))
+        for approvals in [folders!, long, long] {
+            ConversationFeed(roots: roots, approvals: approvals, ledger: paths, log: { messages.add($0) }).stop()
+        }
+        XCTAssertEqual(messages.all.count, 1, "\(messages.all)")
+        XCTAssertTrue(messages.all.first?.hasPrefix("approvals off: a hook's socket path in \(long.approvals.path) has ") == true, "\(messages.all)")
+    }
+
+    private final class Messages: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [String] = []
+        func add(_ message: String) { lock.lock(); stored.append(message); lock.unlock() }
+        var all: [String] { lock.lock(); defer { lock.unlock() }; return stored }
     }
 }

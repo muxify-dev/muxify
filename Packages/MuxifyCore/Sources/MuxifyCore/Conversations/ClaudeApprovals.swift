@@ -9,15 +9,17 @@ public enum ClaudeApprovals {
     }
 
     /// The Approval of a `PermissionRequest` payload, with the id that its hook gave it. `entries` are the Pane's
-    /// conversation, where the tool call may show: its id becomes `call`. Nil for a payload of another event.
-    public static func approval(id: String, payload: JSONValue, entries: [Entry]) -> Approval? {
+    /// conversation, where the tool call may show: its id becomes `call`. Entries from `newFrom` on came after the
+    /// Approval, so a call there is its own even when it has its result: the terminal answered before the tail read the
+    /// call. Nil for a payload of another event.
+    public static func approval(id: String, payload: JSONValue, entries: [Entry], newFrom: Int? = nil) -> Approval? {
         guard payload["hook_event_name"]?.string == "PermissionRequest", let tool = payload["tool_name"]?.string else { return nil }
         let input = payload["tool_input"] ?? .object([:])
         let thread = payload["agent_id"]?.string.flatMap { $0.isEmpty ? nil : $0 }.map { agent in
             entries.last { $0.thread?.id == agent }?.thread
                 ?? ThreadRef(id: agent, kind: .claude, title: payload["agent_type"]?.string ?? "")
         }
-        let call = thread == nil ? self.call(tool: tool, input: input, in: entries) : nil
+        let call = thread == nil ? self.call(tool: tool, input: input, in: entries, newFrom: newFrom ?? entries.count) : nil
         let terminal = Approval.Option(id: ToolOption.terminal.rawValue, label: "Answer in Terminal", toTerminal: true)
         switch tool {
         case "AskUserQuestion":
@@ -39,14 +41,15 @@ public enum ClaudeApprovals {
         }
     }
 
-    /// The hook's output for `option` of the Approval made from `payload`. Nil for an option that the Approval does not have.
+    /// The hook's output for `option` of the Approval made from `payload`. Nil for an option that the Approval does not
+    /// have: the hook runs for every tool, also for a plan or a question, whose card offers only the terminal.
     public static func decision(option: String, text: String?, payload: JSONValue) -> ApprovalDecision? {
+        guard approval(id: "", payload: payload, entries: [])?.options.contains(where: { $0.id == option }) == true else { return nil }
         switch ToolOption(rawValue: option) {
         case .allow:
             return .decide(output(Decision(behavior: "allow")))
         case .always:
-            guard let suggestions = payload["permission_suggestions"]?.array, !suggestions.isEmpty else { return nil }
-            return .decide(output(Decision(behavior: "allow", updatedPermissions: suggestions)))
+            return .decide(output(Decision(behavior: "allow", updatedPermissions: payload["permission_suggestions"]?.array ?? [])))
         case .deny:
             let message = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return .decide(output(Decision(behavior: "deny", message: message.isEmpty ? "The user denied this in the Chat View." : message)))
@@ -57,13 +60,13 @@ public enum ClaudeApprovals {
         }
     }
 
-    /// The id of the call that `tool` with `input` asks for: the last call of that tool and input with no result yet.
-    /// The payload has no `tool_use_id`, so this is the one link to the Transcript.
-    static func call(tool: String, input: JSONValue, in entries: [Entry]) -> String? {
+    /// The id of the call that `tool` with `input` asks for: the last call of that tool and input with no result yet, or
+    /// one from `newFrom` on. The payload has no `tool_use_id`, so this is the one link to the Transcript.
+    static func call(tool: String, input: JSONValue, in entries: [Entry], newFrom: Int) -> String? {
         let answered = Set(entries.lazy.filter { $0.role == .toolResult }.compactMap(\.call))
         let wanted: Data? = canonical(input)
-        for entry in entries.reversed() where entry.role == .toolCall && entry.tool == tool {
-            guard let call = entry.call, !answered.contains(call) else { continue }
+        for (at, entry) in entries.enumerated().reversed() where entry.role == .toolCall && entry.tool == tool {
+            guard let call = entry.call, at >= newFrom || !answered.contains(call) else { continue }
             let text: Data? = canonical(entry.text)
             if text == wanted { return call }
         }

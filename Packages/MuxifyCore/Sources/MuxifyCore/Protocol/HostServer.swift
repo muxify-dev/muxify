@@ -364,7 +364,8 @@ final class HostEnvironment: @unchecked Sendable {
         uploads = HostUploads(directory: context.temporaryDirectory)
         details = HostTopicDetails { [context] topics in await Self.details(of: topics, context: context, log: log) }
         conversations = ConversationFeed(roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: URL(fileURLWithPath: context.home)),
-                                         approvals: ApprovalFolders(state: context.paths.state), ledger: context.paths)
+                                         approvals: ApprovalFolders(state: context.paths.state), ledger: context.paths,
+                                         log: { log("muxify server: \($0)") })
     }
 
     func stop() {

@@ -114,13 +114,14 @@ public final class ConversationFeed: @unchecked Sendable {
 
     /// `fileOpened` is called each time a tail opens a Transcript to read it. A test counts these. Without `approvals`
     /// no subscriber gets an Approval; `ledger` names the state whose Request ledger holds the rows that the hooks write for
-    /// `answer`. Each use opens the ledger and closes it again.
+    /// `answer`. Each use opens the ledger and closes it again. `log` gets each problem that turns Approvals off, once in
+    /// the process.
     public init(roots: TranscriptRoots, approvals: ApprovalFolders? = nil, ledger: MuxifyPaths? = nil,
-                fileOpened: @escaping @Sendable () -> Void = {}) {
+                log: @escaping @Sendable (String) -> Void = { _ in }, fileOpened: @escaping @Sendable () -> Void = {}) {
         self.roots = roots
         self.ledger = ledger
         opened = fileOpened
-        watcher = approvals.map { ApprovalWatcher(folders: $0) { [weak self] event in self?.heard(event) } }
+        watcher = approvals.map { ApprovalWatcher(folders: $0, log: log) { [weak self] event in self?.heard(event) } }
     }
 
     // MARK: - Subscribing
@@ -342,8 +343,9 @@ public final class ConversationFeed: @unchecked Sendable {
         private let deliver: @Sendable ([ConversationItem]) -> Void
         private let takesApprovals: Bool
         private let watch: Bool
-        /// The open Approvals of the conversation that this subscriber was sent, with the offers they came from.
-        private var approvals: [(offer: ApprovalOffer, approval: Approval)] = []
+        /// The open Approvals of the conversation that this subscriber was sent, with the offers they came from, and the
+        /// count of Entries when each came: a call after that is new.
+        private var approvals: [(offer: ApprovalOffer, approval: Approval, since: Int)] = []
         private var interest: Interest?
         /// The `after` and `have` of the subscribe, used for the first head only.
         private var resume: (after: Int, have: String)?
@@ -542,11 +544,12 @@ public final class ConversationFeed: @unchecked Sendable {
         private func approved(_ offers: [ApprovalOffer], entries: [Entry]) -> [Approval] {
             var changed: [Approval] = []
             for offer in offers {
+                let known = approvals.firstIndex { $0.offer.id == offer.id }
+                let since = known.map { approvals[$0].since } ?? entries.count
                 var made: Approval? = switch offer.agent {
-                case .claude: ClaudeApprovals.approval(id: offer.id, payload: offer.payload, entries: entries)
+                case .claude: ClaudeApprovals.approval(id: offer.id, payload: offer.payload, entries: entries, newFrom: since)
                 case .codex, .pi, .opencode: nil
                 }
-                let known = approvals.firstIndex { $0.offer.id == offer.id }
                 // Once the call has its result, it is no longer an open call to find: keep the one found before.
                 if let known, made?.call == nil { made?.call = approvals[known].approval.call }
                 guard let approval = made else { continue }
@@ -555,7 +558,7 @@ public final class ConversationFeed: @unchecked Sendable {
                     guard approvals[at].approval != approval else { continue }
                     approvals[at].approval = approval
                 } else {
-                    approvals.append((offer, approval))
+                    approvals.append((offer, approval, since))
                 }
                 changed.append(approval)
             }

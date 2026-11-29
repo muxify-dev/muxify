@@ -130,6 +130,17 @@ final class DiagnosticsSummaryTests: XCTestCase {
         XCTAssertTrue(text.contains("  2026-11-08  idle p50 -  with input p50 -  bursts 0  freezes 0  peak mem -\n"), text)
     }
 
+    /// The Mac app writes the problem that turns Approvals off to the Diagnostics log, and the summary counts it.
+    func testTheProblemThatTurnsApprovalsOffIsAnErrorKind() throws {
+        let folder = try fixtureFolder()
+        let long = URL(fileURLWithPath: "/Users/me/" + String(repeating: "l", count: 100))
+        let problem = try XCTUnwrap(ApprovalFolders(state: long).socketProblem)
+        FileManager.default.createFile(atPath: folder.appendingPathComponent("muxify-2026-11-08.log").path,
+                                       contents: Data("2026-11-08 09:00:00.000 \(problem)\n".utf8))
+        let text = try DiagnosticsSummaryInvocation(date: "2026-11-08", folder: folder).text()
+        XCTAssertTrue(text.contains("Errors 1 kinds\n") && text.contains("approvals off\n"), text)
+    }
+
     // MARK: Fixture
 
     /// Two day files and some other files of a Diagnostics folder.
