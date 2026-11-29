@@ -23,11 +23,16 @@ public enum TmuxStatusLine {
     static let hookIndex = 77
     static let hooks = ["client-attached", "client-session-changed"]
 
-    /// Runs in the hooks' Client and Session. A Muxify Terminal hides a status line that shows; another terminal, not a
-    /// control Client, gives a marked Session its status line back.
-    static let hookCommand = "if-shell -F \"#{m:* #{client_pid} *,#{\(terminals)}}\" "
-        + "\"if-shell -F '#{?#{==:#{status},off},,1}' 'set-option status off ; set-option \(marker) 1'\" "
-        + "\"if-shell -F '#{?\(marker),#{?client_control_mode,,1},}' 'set-option -u status ; set-option -u \(marker)'\""
+    /// Runs in the hooks' Client and Session. A Muxify Terminal hides a status line that shows and marks the Session,
+    /// as `hiding` does, also when an entry before Muxify's turned `status` off already; another terminal, not a
+    /// control Client, gives a marked Session its status line back. A control Client draws nothing, so in a marked
+    /// Session it hides the status line again: tmux runs a hook's entries in order, and an entry of the user's before
+    /// Muxify's can turn `status` on for any Client, as the Listener's start in the Terminal's Session is one.
+    static let hookCommand = "if-shell -F \"#{m:* #{client_pid} *,#{\(terminals)}}\" {"
+        + " if-shell -F \"#{?#{==:#{status},off},,1}\" { set-option status off } ; set-option \(marker) 1"
+        + " } { if-shell -F \"#{\(marker)}\" { if-shell -F \"#{client_control_mode}\" {"
+        + " if-shell -F \"#{?#{==:#{status},off},,1}\" { set-option status off }"
+        + " } { set-option -u status ; set-option -u \(marker) } } }"
 
     /// The hooks that hide the status line for a Muxify Terminal and give it back to another terminal.
     public static let settingHooks: [[String]] = hooks.map { ["set-hook", "-g", "\($0)[\(hookIndex)]", hookCommand] }
