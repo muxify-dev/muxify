@@ -141,6 +141,45 @@ final class ClaudeApprovalsTests: XCTestCase {
         XCTAssertNil(decide(Self.payload(), answers: ["0": ["0"]]), "picks for a tool")
     }
 
+    /// `answers` maps each question's text to its label, so two questions whose texts are equal, also only under Unicode
+    /// canonical equivalence, would share one key and one answer would be lost. Such a set goes to the terminal only.
+    func testQuestionsWithEqualTextsAreAnsweredInTheTerminalOnly() throws {
+        for texts in [["Which colour?", "Which colour?"], ["Caf\u{E9}?", "Cafe\u{301}?"]] {
+            let questions: [JSONValue] = texts.map { text in
+                .object(["question": .string(text), "header": .string("H"), "multiSelect": .bool(false),
+                         "options": .array([.object(["label": .string("A")]), .object(["label": .string("B")])])])
+            }
+            let payload = JSONValue.object(["hook_event_name": .string("PermissionRequest"), "tool_name": .string("AskUserQuestion"),
+                                            "tool_input": .object(["questions": .array(questions)])])
+            let approval = try XCTUnwrap(ClaudeApprovals.approval(id: "q", payload: payload, entries: []))
+            XCTAssertEqual(approval.kind, .question)
+            XCTAssertEqual(approval.title, "Claude Code asks 2 questions")
+            XCTAssertEqual(approval.questions, [], "\(texts): the card offered picks that would lose an answer")
+            XCTAssertEqual(approval.options.map(\.id), ["terminal"])
+            XCTAssertEqual(approval.body, texts.joined(separator: "\n"), "the card did not say what is asked")
+            XCTAssertNil(decide(payload, answers: ["0": ["0"], "1": ["1"]]), "\(texts): picks went out with one answer lost")
+            XCTAssertEqual(decide(payload, option: "terminal"), .toTerminal)
+        }
+    }
+
+    /// A question's "Other" text goes through the terminal (`other: false`), so picks that come with a text are refused, not
+    /// sent with the text dropped.
+    func testPicksWithATextAreRefused() {
+        XCTAssertNil(decide(Self.questionPayload(), answers: ["0": ["1"]], text: "Dark green"))
+        XCTAssertNil(decide(Self.questionPayload(), answers: ["0": ["1"]], text: ""))
+        XCTAssertNotNil(decide(Self.questionPayload(), answers: ["0": ["1"]]))
+    }
+
+    /// "Change the plan…" sends the user's text to the model: with no text there is nothing to change, so it is refused, also
+    /// from a remote client.
+    func testAPlanChangeWithNoTextIsRefused() {
+        let payload = Self.planPayload()
+        XCTAssertNil(decide(payload, option: "change"))
+        XCTAssertNil(decide(payload, option: "change", text: ""))
+        XCTAssertNil(decide(payload, option: "change", text: " \n\t "))
+        XCTAssertNotNil(decide(payload, option: "change", text: "add tests"))
+    }
+
     func testPlanPayloadBecomesAPlanApprovalWithThePlanText() throws {
         let plan = "# Plan\n\n1. Make the file x\n2. **Test** it"
         let approval = try XCTUnwrap(ClaudeApprovals.approval(id: "p", payload: Self.planPayload(plan: plan), entries: []))
@@ -160,8 +199,6 @@ final class ClaudeApprovalsTests: XCTestCase {
         let payload = Self.planPayload()
         XCTAssertEqual(decide(payload, option: "change", text: " add tests "),
                        .decide(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"add tests"}}}"#))
-        XCTAssertEqual(decide(payload, option: "change"),
-                       .decide(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"The user wants another plan."}}}"#))
         XCTAssertEqual(decide(payload, option: "terminal"), .toTerminal)
         for option in ClaudeApprovals.OptionID.allCases.map(\.rawValue) + ["nope"] {
             if case .decide(let output) = decide(payload, option: option, text: "x") {

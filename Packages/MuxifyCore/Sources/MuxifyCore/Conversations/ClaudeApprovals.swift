@@ -24,9 +24,13 @@ public enum ClaudeApprovals {
         switch tool {
         case "AskUserQuestion":
             let questions = questions(input)
+            // `answers` keys each answer by its question's text, so questions with equal texts would lose an answer: the
+            // card then only says what is asked, and the terminal answers.
+            let texts = questions.map(\.text)
+            let keyed = Set(texts).count == texts.count
             return Approval(id: id, kind: .question, title: questions.count == 1 ? "\(who) asks" : "\(who) asks \(questions.count) questions",
-                            body: "", call: call, thread: thread, terminal: .live,
-                            options: [option(.terminal, "Answer in Terminal", toTerminal: true)], questions: questions)
+                            body: keyed ? "" : texts.joined(separator: "\n"), call: call, thread: thread, terminal: .live,
+                            options: [option(.terminal, "Answer in Terminal", toTerminal: true)], questions: keyed ? questions : [])
         case "ExitPlanMode":
             // A hook cannot approve a plan: Claude Code ignores its `allow`. So the card asks for another plan, or hands the
             // plan to the terminal's dialog.
@@ -49,11 +53,13 @@ public enum ClaudeApprovals {
 
     /// The hook's output for `answer` to the Approval made from `payload`: an option, or the picks of a question. Nil for
     /// an answer that the Approval does not offer. The hook runs for every tool, so this one check keeps each answer to
-    /// what its card shows: a plan offers no `allow`, and a question takes one pick for each of its questions.
+    /// what its card shows: a plan offers no `allow` and changes only with a text, and a question takes one pick for each of
+    /// its questions and no text.
     public static func decision(for answer: ApprovalAnswer, payload: JSONValue) -> ApprovalDecision? {
         guard let approval = approval(id: "", payload: payload, entries: []) else { return nil }
         guard let option = answer.option else {
-            guard approval.kind == .question, let picks = answer.answers, let answers = labels(of: picks, in: approval.questions),
+            // "Other" text goes through the terminal, so picks that come with a text would drop it.
+            guard approval.kind == .question, answer.text == nil, let picks = answer.answers, let answers = labels(of: picks, in: approval.questions),
                   case .object(var input) = payload["tool_input"] ?? .object([:]) else { return nil }
             input["answers"] = .object(answers.mapValues(JSONValue.string))
             return .decide(output(Decision(behavior: "allow", updatedInput: .object(input))))
@@ -68,7 +74,9 @@ public enum ClaudeApprovals {
         case .deny:
             return .decide(output(Decision(behavior: "deny", message: text.isEmpty ? "The user denied this in the Chat View." : text)))
         case .change:
-            return .decide(output(Decision(behavior: "deny", message: text.isEmpty ? "The user wants another plan." : text)))
+            // The text is what the model changes the plan by: without one there is no change to ask for.
+            guard !text.isEmpty else { return nil }
+            return .decide(output(Decision(behavior: "deny", message: text)))
         case .terminal:
             return .toTerminal
         case nil:

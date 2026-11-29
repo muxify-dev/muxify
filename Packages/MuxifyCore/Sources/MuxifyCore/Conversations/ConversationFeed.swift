@@ -198,7 +198,7 @@ public final class ConversationFeed: @unchecked Sendable {
             case .decide(let output): decision = output
             case .toTerminal: decision = nil
             case nil:
-                throw ConversationFeedError.invalidAnswer(answer.option.map { "the Approval has no option '\($0)'" }
+                throw ConversationFeedError.invalidAnswer(answer.option.map { "the Approval does not take option '\($0)' with this text" }
                     ?? "the answers do not fit the Approval's questions")
             }
         }
