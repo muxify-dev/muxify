@@ -86,3 +86,108 @@ class ClaudeExtensionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+INSTALLER = ROOT / "extensions/install.sh"
+APPROVAL = ROOT / "extensions/claude/muxify-approval.sh"
+APPROVAL_COMMAND = 'sh "$HOME/.claude/hooks/muxify-approval.sh"'
+BUNDLED_MUXIFY = Path("/Applications/Muxify.app/Contents/Resources/bin/muxify")
+PAYLOAD = json.dumps(dict(hook_event_name="PermissionRequest", tool_name="Bash", tool_input=dict(command="ls")))
+
+
+def script_timeout():
+    return int(next(line for line in APPROVAL.read_text().splitlines() if line.startswith("timeout=")).split("=")[1])
+
+
+@unittest.skipUnless(shutil.which("jq"), "the Claude Code installer requires jq")
+class ClaudeApprovalInstallTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="muxify-claude-approval-")
+        self.addCleanup(temp.cleanup)
+        self.home = Path(os.path.realpath(temp.name))
+        (self.home / ".claude").mkdir()
+        self.settings = self.home / ".claude/settings.json"
+
+    def install(self):
+        env = {k: v for k, v in os.environ.items() if k not in ("CODEX_HOME", "TMUX", "TMUX_PANE")}
+        env["HOME"] = str(self.home)
+        result = subprocess.run(["sh", str(INSTALLER)], text=True, capture_output=True, env=env, timeout=30)
+        self.assertEqual((result.returncode, result.stderr), (0, ""), result.stdout)
+
+    def approval_hooks(self):
+        entries = json.loads(self.settings.read_text())["hooks"]["PermissionRequest"]
+        return [h for e in entries for h in e["hooks"] if h["command"] == APPROVAL_COMMAND]
+
+    def test_installs_the_approval_hook_once_for_permission_request_with_the_script_timeout(self):
+        self.install()
+        self.assertEqual(self.approval_hooks(), [dict(type="command", command=APPROVAL_COMMAND, timeout=script_timeout())])
+        hooks = json.loads(self.settings.read_text())["hooks"]
+        self.assertEqual([e for e, entries in hooks.items() if any(h["command"] == APPROVAL_COMMAND for x in entries for h in x["hooks"])],
+                         ["PermissionRequest"])
+        script = self.home / ".claude/hooks/muxify-approval.sh"
+        self.assertEqual(script.read_bytes(), APPROVAL.read_bytes())
+        self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+
+    def test_sets_the_timeout_of_an_existing_entry_that_runs_the_same_command(self):
+        self.settings.write_text(json.dumps({"hooks": {"PermissionRequest": [
+            {"hooks": [{"type": "command", "command": APPROVAL_COMMAND, "timeout": 5}]}]}}))
+        self.install()
+        self.assertEqual(self.approval_hooks(), [dict(type="command", command=APPROVAL_COMMAND, timeout=script_timeout())])
+
+    def test_the_status_hooks_keep_their_timeout(self):
+        self.install()
+        status = [h for e in json.loads(self.settings.read_text())["hooks"]["PermissionRequest"]
+                  for h in e["hooks"] if "muxify-status.sh" in h["command"]]
+        self.assertEqual([h["timeout"] for h in status], [5])
+
+    def test_a_second_run_changes_nothing(self):
+        self.settings.write_text("{}")
+        self.install()
+        before = self.settings.read_bytes()
+        backup = self.settings.with_name("settings.json.bak")
+        backup_before = (backup.read_bytes(), backup.stat().st_mtime_ns)
+        self.install()
+        self.assertEqual(self.settings.read_bytes(), before)
+        self.assertEqual((backup.read_bytes(), backup.stat().st_mtime_ns), backup_before)
+
+
+class ClaudeApprovalHookTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="muxify-claude-approval-")
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(os.path.realpath(temp.name))
+        self.home = self.directory / "home"
+        self.home.mkdir()
+        self.bin = self.directory / "bin"
+        self.bin.mkdir()
+
+    def stub(self, output, status=0):
+        stub = self.bin / "muxify"
+        stub.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >"{self.directory}/argv"\ncat >"{self.directory}/stdin"\n'
+                        f"printf '%s' '{output}'\nexit {status}\n")
+        stub.chmod(0o755)
+
+    def run_hook(self):
+        # PATH holds the stub directory and the system tools only; TMUX and TMUX_PANE are unset.
+        env = dict(HOME=str(self.home), PATH=f"{self.bin}:/usr/bin:/bin")
+        return subprocess.run(["sh", str(APPROVAL)], input=PAYLOAD, text=True, capture_output=True, env=env, timeout=10)
+
+    def test_prints_what_muxify_prints_and_passes_the_payload_and_arguments(self):
+        decision = '{"hookSpecificOutput":{"decision":{"behavior":"allow"}}}'
+        self.stub(decision)
+        result = self.run_hook()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, decision, ""))
+        self.assertEqual((self.directory / "argv").read_text().split(),
+                         ["agent", "approval", "--agent", "claude", "--timeout", str(script_timeout())])
+        self.assertEqual(script_timeout(), 600)
+        self.assertEqual((self.directory / "stdin").read_text(), PAYLOAD)
+
+    def test_a_failed_muxify_prints_nothing_and_exits_zero(self):
+        self.stub("half an answer", status=1)
+        result = self.run_hook()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    @unittest.skipIf(BUNDLED_MUXIFY.exists(), "the bundled muxify of this machine would be found")
+    def test_no_muxify_anywhere_prints_nothing_and_exits_zero(self):
+        result = self.run_hook()
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))

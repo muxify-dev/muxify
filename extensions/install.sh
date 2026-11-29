@@ -18,13 +18,15 @@ failed=0
 
 # add_hook_entries <file> <entries>
 #
-# <entries> is a JSON object {"<Event>": <entry>, ...}, each entry in the
-# hooks-file shape {"matcher"?: "...", "hooks": [{"type": "command",
+# <entries> is a JSON object {"<Event>": <entry>, ...} (an array of entries
+# for an event is allowed too), each entry in the hooks-file shape {"matcher"?: "...", "hooks": [{"type": "command",
 # "command": "...", ...}]}. Appends each entry to the file's .hooks.<Event>
-# list unless that event already has a hook running the identical command.
+# list unless that event already has a hook running the identical command; a
+# hook that already runs it gets the new entry's "timeout", so a changed timeout
+# reaches users who installed before.
 # Other entries, their order and every other key are left as they are. When
-# something is added, the file is first copied to <file>.bak; when nothing is
-# missing, neither file is written. A missing or empty file counts as {}.
+# something changes, the file is first copied to <file>.bak; when nothing
+# changes, neither file is written. A missing or empty file counts as {}.
 add_hook_entries() {
 	hooks_file=$1
 	merged=$(
@@ -32,9 +34,13 @@ add_hook_entries() {
 			jq --argjson add "$2" '
 				. as $doc
 				| def runs($cmd): any((.hooks // [])[]; .command == $cmd);
-				reduce ($add | to_entries[]) as $e (.;
-					if any((.hooks[$e.key] // [])[]; runs($e.value.hooks[0].command)) then .
-					else .hooks[$e.key] = (.hooks[$e.key] // []) + [$e.value]
+				def settimeout($cmd; $t):
+					map(if has("hooks") then .hooks |= map(if .command == $cmd and $t != null then .timeout = $t else . end) else . end);
+				reduce ($add | to_entries[] | .key as $event | (.value | if type == "array" then . else [.] end)[] | {event: $event, entry: .}) as $e (.;
+					$e.entry.hooks[0] as $h
+					| if any((.hooks[$e.event] // [])[]; runs($h.command))
+					then .hooks[$e.event] |= settimeout($h.command; $h.timeout)
+					else .hooks[$e.event] = (.hooks[$e.event] // []) + [$e.entry]
 					end)
 				| if . == $doc then empty else . end'
 	) || return 1
@@ -57,8 +63,9 @@ install_skill() {
 		cp -R "$here/skills/muxify" "$1/muxify"
 }
 
-# Claude Code: one hook script for every event, registered in settings.json,
-# and the muxify skill.
+# Claude Code: one status hook script for every event and one approval hook
+# script for PermissionRequest, registered in settings.json, and the muxify
+# skill.
 install_claude() {
 	claude_dir=$HOME/.claude
 	if [ ! -d "$claude_dir" ]; then
@@ -82,10 +89,24 @@ install_claude() {
 				(if $event == "PreToolUse" then {matcher: "AskUserQuestion|ExitPlanMode"} else {} end)
 				+ {hooks: [{type: "command", command: $cmd, timeout: 5}]})')
 
+	approval_script=$claude_dir/hooks/muxify-approval.sh
+	approval_command='sh "$HOME/.claude/hooks/muxify-approval.sh"'
+	# The approval script's timeout= line is the one source of its hook timeout.
+	approval_timeout=$(sed -n 's/^timeout=\([0-9][0-9]*\)$/\1/p' "$here/claude/muxify-approval.sh")
+	if [ -z "$approval_timeout" ]; then
+		echo "claude: failed (no timeout in the approval hook script)"
+		return 1
+	fi
+	# PermissionRequest already has the status entry, so its value becomes a list.
+	claude_entries=$(printf '%s' "$claude_entries" | jq --arg cmd "$approval_command" --argjson timeout "$approval_timeout" '
+		.PermissionRequest = [.PermissionRequest, {hooks: [{type: "command", command: $cmd, timeout: $timeout}]}]')
+
 	if [ -e "$claude_script" ]; then result=updated; else result=installed; fi
 	if ! { mkdir -p "$claude_dir/hooks" &&
 		cp "$here/claude/muxify-status.sh" "$claude_script" &&
-		chmod 755 "$claude_script"; }; then
+		chmod 755 "$claude_script" &&
+		cp "$here/claude/muxify-approval.sh" "$approval_script" &&
+		chmod 755 "$approval_script"; }; then
 		echo "claude: failed (could not copy the hook script)"
 		return 1
 	fi

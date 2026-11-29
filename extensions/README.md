@@ -6,7 +6,7 @@ doing. There is one folder per Agent:
 
 | Folder      | Agent       | Extension                                   |
 | ----------- | ----------- | ------------------------------------------- |
-| `claude/`   | Claude Code | `muxify-status.sh`, a hook script           |
+| `claude/`   | Claude Code | `muxify-status.sh` and `muxify-approval.sh`, hook scripts |
 | `codex/`    | Codex CLI   | `muxify-status.sh`, a hook script           |
 | `opencode/` | OpenCode 2  | `muxify-status/`, a TUI plugin directory    |
 | `pi/`       | Pi          | `muxify-status.ts`, an extension file       |
@@ -77,14 +77,20 @@ For Claude Code (detected by `~/.claude`), the installer:
 
 - copies `claude/muxify-status.sh` to `~/.claude/hooks/muxify-status.sh`
   (a copy, not a symlink);
+- copies `claude/muxify-approval.sh` to `~/.claude/hooks/muxify-approval.sh`;
 - adds one hook entry per event below to `~/.claude/settings.json`, each
   running `sh "$HOME/.claude/hooks/muxify-status.sh"` synchronously (so events
   stay in order) with a 5 second timeout. The `PreToolUse` entry has the
   matcher `AskUserQuestion|ExitPlanMode`;
+- adds one more `PermissionRequest` entry that runs
+  `sh "$HOME/.claude/hooks/muxify-approval.sh"` with the timeout from the
+  `timeout=` line of that script (see [Approval hook](#approval-hook));
 - copies `settings.json` to `settings.json.bak` before changing it, adds an
   entry only when that event has no hook with the identical command yet, never
   touches or reorders other entries (Raycast, herdr, lavish …) or other keys,
-  and leaves both files alone when nothing is missing;
+  and leaves both files alone when nothing is missing. A hook that already runs
+  one of these commands gets the timeout of the new entry, so a changed timeout
+  reaches installed copies. The same holds for Codex;
 - needs `jq`; without it, it prints `claude: failed (jq not found)` and changes
   nothing;
 - replaces `~/.claude/skills/muxify/` with a copy of `skills/muxify/`, and
@@ -147,6 +153,27 @@ nothing and always exits 0.
 Known gap: Claude Code fires no hook when you press Esc to interrupt a turn or
 deny a permission prompt, so the Status keeps its last value (working or
 blocked) until the next event, such as your next prompt.
+
+### Approval hook
+
+`claude/muxify-approval.sh` is a POSIX `sh` script that Claude Code runs for
+`PermissionRequest` only, next to the status hook. It lets a Chat View answer
+a tool permission. The script passes the payload on stdin to
+`muxify agent approval --agent claude --timeout 600` and prints what that
+prints: the hook's JSON decision. It prints it only when `muxify` exits 0.
+
+When no Chat View shows the Pane, `muxify` returns at once with no decision.
+The script then prints nothing and exits 0, and the terminal dialog works as
+before. The same holds when `muxify` is not found or exits non-zero. The script
+always exits 0 and never reads `TMUX` or `TMUX_PANE`.
+
+The hook timeout is 600 seconds. The `timeout=600` line at the top of the script
+is its one source: the installer reads it. After 600 seconds Claude Code ends
+the hook, and the terminal dialog still works.
+
+The script looks for `muxify` on `PATH`, then at `~/.local/bin/muxify`, then at
+`/Applications/Muxify.app/Contents/Resources/bin/muxify`. Claude Code does not
+always give hooks the PATH of your shell, so the two fixed places matter.
 
 ## Codex
 
