@@ -31,9 +31,12 @@ public struct Approval: Equatable, Sendable {
         /// What the option changes past this one answer, one line each in plain words, such as the settings that "Always
         /// allow…" writes. The Chat Adapter writes them, so every client shows the same words.
         public var effects: [String]
+        /// What the option means, in the Agent's words, under its label: an `AskUserQuestion` option's description. Empty
+        /// when the Agent gave none.
+        public var description: String
 
         public init(id: String, label: String, style: Style = .normal, takesText: Bool = false, confirm: Bool = false, toTerminal: Bool = false,
-                    effects: [String] = []) {
+                    effects: [String] = [], description: String = "") {
             self.id = id
             self.label = label
             self.style = style
@@ -41,21 +44,23 @@ public struct Approval: Equatable, Sendable {
             self.confirm = confirm
             self.toTerminal = toTerminal
             self.effects = effects
+            self.description = description
         }
 
         private enum CodingKeys: String, CodingKey {
-            case id, label, style, confirm, effects
+            case id, label, style, confirm, effects, description
             case takesText = "takes_text"
             case toTerminal = "to_terminal"
         }
 
-        /// `effects` is left out when there are none, so a client from before it reads the same Option.
+        /// `effects` and `description` are left out when there are none, so a client from before them reads the same Option.
         public init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             self.init(id: try values.decode(String.self, forKey: .id), label: try values.decode(String.self, forKey: .label),
                       style: try values.decode(Style.self, forKey: .style), takesText: try values.decode(Bool.self, forKey: .takesText),
                       confirm: try values.decode(Bool.self, forKey: .confirm), toTerminal: try values.decode(Bool.self, forKey: .toTerminal),
-                      effects: try values.decodeIfPresent([String].self, forKey: .effects) ?? [])
+                      effects: try values.decodeIfPresent([String].self, forKey: .effects) ?? [],
+                      description: try values.decodeIfPresent(String.self, forKey: .description) ?? "")
         }
 
         public func encode(to encoder: Encoder) throws {
@@ -67,6 +72,7 @@ public struct Approval: Equatable, Sendable {
             try values.encode(confirm, forKey: .confirm)
             try values.encode(toTerminal, forKey: .toTerminal)
             if !effects.isEmpty { try values.encode(effects, forKey: .effects) }
+            if !description.isEmpty { try values.encode(description, forKey: .description) }
         }
     }
 
@@ -76,6 +82,7 @@ public struct Approval: Equatable, Sendable {
         public var text: String
         public var options: [Option]
         public var multi: Bool
+        /// The question takes a typed answer, "Other…", in `ApprovalAnswer.other`.
         public var other: Bool
 
         public init(id: String, text: String, options: [Option], multi: Bool, other: Bool) {
@@ -137,14 +144,18 @@ public struct ApprovalAnswer: Equatable, Sendable {
     public var option: String?
     /// For a question: the option ids that the user picked, by question id.
     public var answers: [String: [String]]?
+    /// For a question that takes `other`: the text that the user typed, by question id.
+    public var other: [String: String]?
     /// The text of an option that `takesText`.
     public var text: String?
 
-    public init(request: RequestID?, approval: String, option: String?, answers: [String: [String]]? = nil, text: String? = nil) {
+    public init(request: RequestID?, approval: String, option: String?, answers: [String: [String]]? = nil, other: [String: String]? = nil,
+                text: String? = nil) {
         self.request = request
         self.approval = approval
         self.option = option
         self.answers = answers
+        self.other = other
         self.text = text
     }
 }

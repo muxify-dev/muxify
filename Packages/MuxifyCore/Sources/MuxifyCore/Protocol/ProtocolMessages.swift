@@ -660,15 +660,17 @@ extension Approval: Codable {
     }
 }
 
-/// `option`, `answers` and `text` are `null` when they are none.
+/// `option`, `answers` and `text` are `null` when they are none. `other` came later: it is left out when it is none, so an
+/// answer without typed text reads and writes as before it.
 extension ApprovalAnswer: Codable {
-    private enum CodingKeys: String, CodingKey { case request, approval, option, answers, text }
+    private enum CodingKeys: String, CodingKey { case request, approval, option, answers, other, text }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(request: try values.decodeIfPresent(RequestID.self, forKey: .request), approval: try values.decode(String.self, forKey: .approval),
                   option: try values.decodeIfPresent(String.self, forKey: .option),
                   answers: try values.decodeIfPresent([String: [String]].self, forKey: .answers),
+                  other: try values.decodeIfPresent([String: String].self, forKey: .other),
                   text: try values.decodeIfPresent(String.self, forKey: .text))
     }
 
@@ -678,6 +680,7 @@ extension ApprovalAnswer: Codable {
         try values.encode(approval, forKey: .approval)
         try values.encode(option, forKey: .option)
         try values.encode(answers, forKey: .answers)
+        try values.encodeIfPresent(other, forKey: .other)
         try values.encode(text, forKey: .text)
     }
 }

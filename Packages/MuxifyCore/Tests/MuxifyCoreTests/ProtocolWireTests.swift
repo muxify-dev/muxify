@@ -72,8 +72,8 @@ final class ProtocolWireTests: XCTestCase {
     /// The Approvals (`approvals`), pinned in `8-approvals`. The phone copies these frames. A Chat View subscribes with
     /// `watch`; the head lists the open Approval, and its `approval` item comes with its call. The first `answer` wins and
     /// closes it `by: chat`; a later one is refused `answered`, a refusal that is an answer, not a failure. A client that did
-    /// not declare it is answered `unsupported` for `answer`. Then a question, answered with picks and no option, and a
-    /// plan, answered with "Change the plan…" and its text.
+    /// not declare it is answered `unsupported` for `answer`. Then a question, answered with picks and no option, a
+    /// plan, answered with "Change the plan…" and its text, and two questions, answered with picks and typed answers.
     private func approvalFrames() throws -> [Data] {
         let capabilities = ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line", "board", "go-to",
                             "conversation", "approvals"]
@@ -94,6 +94,8 @@ final class ProtocolWireTests: XCTestCase {
         let approval = try XCTUnwrap(ClaudeApprovals.approval(id: id, payload: payload, entries: entries.map(\.entry)))
         precondition(approval.call == "toolu_01Ah7Qm2", "the fixture's call is found in the tail")
         let question = try XCTUnwrap(ClaudeApprovals.approval(id: "1b2c3d4e", payload: ClaudeApprovalsTests.questionPayload(), entries: []))
+        let questions = try XCTUnwrap(ClaudeApprovals.approval(id: "3d4e5f6a", payload: ClaudeApprovalsTests.questionPayload(several: true),
+                                                               entries: []))
         let plan = try XCTUnwrap(ClaudeApprovals.approval(id: "2c3d4e5f", payload: ClaudeApprovalsTests.planPayload(plan: "# Plan\n\n1. Make the file x"),
                                                           entries: []))
         func item(_ id: Int, _ item: ConversationItem) throws -> Data { try ProtocolLine.item(id: id, item) }
@@ -125,6 +127,14 @@ final class ProtocolWireTests: XCTestCase {
                                                                               approval: plan.id, option: "change", text: "add tests"))),
             try ProtocolLine.ok(id: 6, ApprovalAnswerResult.won),
             try item(1, .approvalClosed(ApprovalClosed(id: plan.id, by: .chat))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .working))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .blocked, approvals: [questions.id]))),
+            try item(1, .approval(questions)),
+            try ProtocolLine.request(id: 7, HostRequest.answer(ApprovalAnswer(request: RequestID("7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d")!,
+                                                                              approval: questions.id, option: nil, answers: ["1": ["0", "2"]],
+                                                                              other: ["0": "Purple, dark", "1": "Kiwi, gold"]))),
+            try ProtocolLine.ok(id: 7, ApprovalAnswerResult.won),
+            try item(1, .approvalClosed(ApprovalClosed(id: questions.id, by: .chat))),
             try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .working))),
         ]
     }
@@ -834,22 +844,40 @@ final class ProtocolWireTests: XCTestCase {
         }
     }
 
-    /// The newest folder holds exactly this release's messages; every folder, this one and those of earlier
-    /// releases, decodes.
-    /// `effects` came after the first Approval frames: an Option without it reads as one with none, and one with none is
-    /// written without it.
-    func testAnOptionWithoutEffectsReadsAndWritesAsBefore() throws {
+    /// `effects` and `description` came after the first Approval frames: an Option without them reads as one with none, and
+    /// one with none is written without them.
+    func testAnOptionWithoutEffectsOrDescriptionReadsAndWritesAsBefore() throws {
         let before = #"{"confirm":true,"id":"always","label":"Always allow…","style":"normal","takes_text":false,"to_terminal":false}"#
         let option = try JSONDecoder().decode(Approval.Option.self, from: Data(before.utf8))
         XCTAssertEqual(option.effects, [])
+        XCTAssertEqual(option.description, "")
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys
         XCTAssertEqual(String(decoding: try encoder.encode(option), as: UTF8.self), before)
         var with = option
         with.effects = ["Allow edits without asking for this session"]
+        with.description = "Paint it red"
+        XCTAssertTrue(String(decoding: try encoder.encode(with), as: UTF8.self).contains(#""description":"Paint it red""#))
         XCTAssertEqual(try JSONDecoder().decode(Approval.Option.self, from: encoder.encode(with)), with)
     }
 
+    /// `other` came after the first Approval frames: an answer without it reads as one with no typed answers, and one with none
+    /// is written without it.
+    func testAnAnswerWithoutOtherReadsAndWritesAsBefore() throws {
+        let before = #"{"answers":{"0":["1"]},"approval":"q","option":null,"request":null,"text":null}"#
+        let answer = try JSONDecoder().decode(ApprovalAnswer.self, from: Data(before.utf8))
+        XCTAssertNil(answer.other)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(String(decoding: try encoder.encode(answer), as: UTF8.self), before)
+        var with = answer
+        with.other = ["1": "Kiwi, gold"]
+        XCTAssertTrue(String(decoding: try encoder.encode(with), as: UTF8.self).contains(#""other":{"1":"Kiwi, gold"}"#))
+        XCTAssertEqual(try JSONDecoder().decode(ApprovalAnswer.self, from: encoder.encode(with)), with)
+    }
+
+    /// The newest folder holds exactly this release's messages; every folder, this one and those of earlier
+    /// releases, decodes.
     func testEveryReleasesFixturesDecode() throws {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)

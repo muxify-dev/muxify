@@ -43,8 +43,16 @@ final class ClaudeApprovalsTests: XCTestCase {
                         "permission_mode": .string("default")])
     }
 
-    private func decide(_ payload: JSONValue, option: String? = nil, answers: [String: [String]]? = nil, text: String? = nil) -> ApprovalDecision? {
-        ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: option, answers: answers, text: text), payload: payload)
+    private func decide(_ payload: JSONValue, option: String? = nil, answers: [String: [String]]? = nil, other: [String: String]? = nil,
+                        text: String? = nil) -> ApprovalDecision? {
+        ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: option, answers: answers, other: other, text: text),
+                                 payload: payload)
+    }
+
+    /// The `answers` of the hook's output for `answer`, nil when it does not answer.
+    private func answers(_ payload: JSONValue, _ picks: [String: [String]]? = nil, other: [String: String]? = nil) throws -> JSONValue? {
+        guard case .decide(let output) = decide(payload, answers: picks, other: other) else { return nil }
+        return try JSONDecoder().decode(JSONValue.self, from: Data(output.utf8))["hookSpecificOutput"]?["decision"]?["updatedInput"]?["answers"]
     }
 
     func testToolPayloadBecomesAToolApprovalWithTheOptionsOfTheContract() throws {
@@ -184,8 +192,11 @@ final class ClaudeApprovalsTests: XCTestCase {
         XCTAssertEqual(approval.questions.map(\.id), ["0", "1"])
         XCTAssertEqual(approval.questions.map(\.text), ["Which colour?", "Which sizes?"])
         XCTAssertEqual(approval.questions.map(\.multi), [false, true])
+        XCTAssertEqual(approval.questions.map(\.other), [true, true], "a question does not offer \"Other…\"")
         XCTAssertEqual(approval.questions[0].options.map(\.label), ["Red", "Green", "Blue"])
         XCTAssertEqual(approval.questions[0].options.map(\.id), ["0", "1", "2"])
+        XCTAssertEqual(approval.questions[1].options.map(\.description), ["Small paint", "Medium paint", "Large paint"],
+                       "an option lost the description that AskUserQuestion gave it")
         XCTAssertEqual(try XCTUnwrap(ClaudeApprovals.approval(id: "q", payload: Self.questionPayload(), entries: [])).title, "Claude Code asks")
     }
 
@@ -237,8 +248,37 @@ final class ClaudeApprovalsTests: XCTestCase {
         }
     }
 
-    /// A question's "Other" text goes through the terminal (`other: false`), so picks that come with a text are refused, not
-    /// sent with the text dropped.
+    /// A typed answer takes the form that Claude Code 2.1.332 itself wrote for "Type something" in desktop 08c's run, and took
+    /// from the hook in the same form: for a question that takes one answer, the text as it is; for a `multiSelect`
+    /// question, after its picked labels, and in JSON quotes when it holds ", " or a quote mark.
+    func testATypedAnswerTakesTheFormOfClaudeCodesOwnOther() throws {
+        let payload = Self.questionPayload(several: true)
+        XCTAssertEqual(try answers(payload, ["1": ["2", "0"]], other: ["0": " Purple, dark\n", "1": "Kiwi, gold"]),
+                       .object(["Which colour?": .string("Purple, dark"), "Which sizes?": .string(#"Small, Large, "Kiwi, gold""#)]))
+        XCTAssertEqual(try answers(Self.questionPayload(), other: ["0": "Purple"]), .object(["Which colour?": .string("Purple")]))
+        for (typed, form) in [("Kiwi,gold", "Kiwi,gold"), (#"Fig "big""#, #""Fig \"big\"""#), (#"Lime, "sour""#, #""Lime, \"sour\"""#),
+                              ("Mint, sweet", #""Mint, sweet""#)] {
+            XCTAssertEqual(try answers(payload, ["0": ["0"], "1": []], other: ["1": typed]),
+                           .object(["Which colour?": .string("Red"), "Which sizes?": .string(form)]), typed)
+        }
+    }
+
+    /// An answer that would lose part of what the user gave is refused: a typed text for a question that takes one answer and
+    /// has a pick too, a blank text, a text for a question the Approval does not have, or a text with an option.
+    func testATypedAnswerThatWouldLoseAPartIsRefused() throws {
+        let payload = Self.questionPayload(several: true)
+        XCTAssertNil(decide(payload, answers: ["0": ["1"], "1": ["0"]], other: ["0": "Dark green"]), "a pick and a text for one answer")
+        XCTAssertNil(decide(payload, answers: ["1": ["0"]], other: ["0": " \n "]), "a blank text")
+        XCTAssertNil(decide(payload, answers: ["1": ["0"]]), "a question with neither a pick nor a text")
+        XCTAssertNil(decide(payload, answers: ["0": ["0"], "1": ["0"]], other: ["2": "x"]), "a text for a question the Approval does not have")
+        XCTAssertNil(decide(payload, option: "terminal", other: ["0": "x"]), "an option and a text")
+        XCTAssertNil(decide(payload, answers: ["0": ["0"], "1": ["0"]], other: ["1": "x"], text: "y"), "a text of an option with the picks")
+        XCTAssertNil(decide(Self.payload(), other: ["0": "x"]), "a typed answer for a tool")
+        XCTAssertNil(decide(Self.planPayload(), option: "change", other: ["0": "x"], text: "add tests"), "a typed answer for a plan")
+        XCTAssertNotNil(decide(payload, answers: ["0": ["0"], "1": ["0"]], other: ["1": "x"]))
+    }
+
+    /// The text of an option goes with an option only: picks that come with one are refused, not sent with the text dropped.
     func testPicksWithATextAreRefused() {
         XCTAssertNil(decide(Self.questionPayload(), answers: ["0": ["1"]], text: "Dark green"))
         XCTAssertNil(decide(Self.questionPayload(), answers: ["0": ["1"]], text: ""))

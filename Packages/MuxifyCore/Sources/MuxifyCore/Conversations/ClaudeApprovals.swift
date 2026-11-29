@@ -54,20 +54,21 @@ public enum ClaudeApprovals {
         }
     }
 
-    /// The hook's output for `answer` to the Approval made from `payload`: an option, or the picks of a question. Nil for
-    /// an answer that the Approval does not offer. The hook runs for every tool, so this one check keeps each answer to
-    /// what its card shows: a plan offers no `allow` and changes only with a text, and a question takes one pick for each of
-    /// its questions and no text.
+    /// The hook's output for `answer` to the Approval made from `payload`: an option, or the picks and typed answers of a
+    /// question. Nil for an answer that the Approval does not offer, or that would lose part of what the user gave. The hook
+    /// runs for every tool, so this one check keeps each answer to what its card shows: a plan offers no `allow` and changes
+    /// only with a text, and a question takes one answer for each of its questions, a pick or a typed one, and no option text.
     public static func decision(for answer: ApprovalAnswer, payload: JSONValue) -> ApprovalDecision? {
         guard let approval = approval(id: "", payload: payload, entries: []) else { return nil }
         guard let option = answer.option else {
-            // "Other" text goes through the terminal, so picks that come with a text would drop it.
-            guard approval.kind == .question, answer.text == nil, let picks = answer.answers, let answers = labels(of: picks, in: approval.questions),
+            // A question's typed answers come in `other`: an option's text has no place in `answers`, so it would be dropped.
+            guard approval.kind == .question, answer.text == nil,
+                  let answers = answers(picks: answer.answers ?? [:], other: answer.other ?? [:], in: approval.questions),
                   case .object(var input) = payload["tool_input"] ?? .object([:]) else { return nil }
             input["answers"] = .object(answers.mapValues(JSONValue.string))
             return .decide(output(Decision(behavior: "allow", updatedInput: .object(input))))
         }
-        guard answer.answers == nil, approval.options.contains(where: { $0.id == option }) else { return nil }
+        guard answer.answers == nil, answer.other == nil, approval.options.contains(where: { $0.id == option }) else { return nil }
         let text = answer.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         switch OptionID(rawValue: option) {
         case .allow:
@@ -87,19 +88,31 @@ public enum ClaudeApprovals {
         }
     }
 
-    /// The `answers` of `AskUserQuestion`: each question's text to the label it got. A `multiSelect` question gets its labels
-    /// in the order of its options, joined with ", ", the form that Claude Code 2.1.332 took in issue 08's run. Nil unless
-    /// each question has its picks, from its own options, and one only when it is not `multi`.
-    static func labels(of picks: [String: [String]], in questions: [Approval.Question]) -> [String: String]? {
-        guard !questions.isEmpty, Set(picks.keys) == Set(questions.map(\.id)) else { return nil }
+    /// The `answers` of `AskUserQuestion`: each question's text to its answer, in the form that Claude Code 2.1.332 itself
+    /// writes. A question that takes one answer gets its label, or the typed text as it is. A `multiSelect` question gets its
+    /// labels in the order of its options, then the typed text, joined with ", " (issues 08 and 08c). Nil unless each
+    /// question has its answer: picks from its own options, a typed text that is not blank, and only one of them when it is
+    /// not `multi`.
+    static func answers(picks: [String: [String]], other: [String: String], in questions: [Approval.Question]) -> [String: String]? {
+        let ids = Set(questions.map(\.id))
+        guard !questions.isEmpty, Set(picks.keys).isSubset(of: ids), Set(other.keys).isSubset(of: ids) else { return nil }
         var answers: [String: String] = [:]
         for question in questions {
-            let picked = Set(picks[question.id] ?? [])
-            guard !picked.isEmpty, picked.count == picks[question.id]?.count, picked.isSubset(of: question.options.map(\.id)),
-                  question.multi || picked.count == 1 else { return nil }
-            answers[question.text] = question.options.filter { picked.contains($0.id) }.map(\.label).joined(separator: ", ")
+            let chosen = picks[question.id] ?? [], picked = Set(chosen)
+            let typed = other[question.id].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard picked.count == chosen.count, picked.isSubset(of: question.options.map(\.id)), typed != "",
+                  typed == nil || question.other else { return nil }
+            let parts = question.options.filter { picked.contains($0.id) }.map(\.label) + [typed.map { question.multi ? listed($0) : $0 }].compactMap { $0 }
+            guard !parts.isEmpty, question.multi || parts.count == 1 else { return nil }
+            answers[question.text] = parts.joined(separator: ", ")
         }
         return answers
+    }
+
+    /// A typed answer in a `multiSelect` answer's list: in JSON quotes when it holds ", " or a quote mark, so the model can
+    /// tell it from the labels. Claude Code 2.1.332 writes "Type something" so in its own dialog (desktop 08c's run).
+    private static func listed(_ typed: String) -> String {
+        typed.contains(", ") || typed.contains("\"") ? json(typed) : typed
     }
 
     /// The id of the call that `tool` with `input` asks for: the last call of that tool and input with no result yet, or
@@ -143,15 +156,15 @@ public enum ClaudeApprovals {
     }
 
     /// The questions of an `AskUserQuestion` input. A question's id is its place in the list, and an option's id its place in
-    /// the question, so an answer names no label: two options with one label stay two. "Other" is the terminal's: the
-    /// answer has no field for a text of each question.
+    /// the question, so an answer names no label: two options with one label stay two. Each question takes a typed answer,
+    /// as Claude Code's own "Type something" does.
     private static func questions(_ input: JSONValue) -> [Approval.Question] {
         (input["questions"]?.array ?? []).enumerated().map { at, question in
             let options = (question["options"]?.array ?? []).enumerated().map { place, option in
-                Approval.Option(id: String(place), label: option["label"]?.string ?? "")
+                Approval.Option(id: String(place), label: option["label"]?.string ?? "", description: option["description"]?.string ?? "")
             }
             return Approval.Question(id: String(at), text: question["question"]?.string ?? "", options: options,
-                                     multi: question["multiSelect"] == .bool(true), other: false)
+                                     multi: question["multiSelect"] == .bool(true), other: true)
         }
     }
 
