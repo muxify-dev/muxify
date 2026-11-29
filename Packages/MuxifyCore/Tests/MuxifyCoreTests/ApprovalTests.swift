@@ -101,13 +101,15 @@ final class ApprovalRendezvousTests: XCTestCase {
         var closed: [ApprovalClosed] { lock.lock(); defer { lock.unlock() }; return all.compactMap { if case .closed(let c, _) = $0 { c } else { nil } } }
     }
 
-    private func hook(timeout: TimeInterval? = 600, ledger: RequestLedger? = nil) -> ApprovalHook {
+    private func hook(timeout: TimeInterval? = 600, ledger: MuxifyPaths? = nil) -> ApprovalHook {
         let payload = try! JSONEncoder().encode(ClaudeApprovalsTests.payload())
         return ApprovalHook(agent: .claude, payload: payload, timeout: timeout, folders: folders, ledger: ledger)!
     }
 
+    private func start(_ hook: ApprovalHook) -> ResultBox { Self.start(hook) }
+
     /// Runs the hook on a thread, and gives its decision and how long it took.
-    private func start(_ hook: ApprovalHook) -> ResultBox {
+    static func start(_ hook: ApprovalHook) -> ResultBox {
         let done = ResultBox(description: "hook returned")
         Thread {
             let start = Date()
@@ -170,7 +172,7 @@ final class ApprovalRendezvousTests: XCTestCase {
         defer { watcher.stop() }
         watcher.show(ClaudeApprovalsTests.conversation, .watch)
         eventually("presence") { folders.isWatched(ClaudeApprovalsTests.conversation) }
-        let hook = hook(ledger: RequestLedger(paths: paths))
+        let hook = hook(ledger: paths)
         let result = start(hook)
         eventually("offer") { watcher.offer(hook.id) != nil }
         let request = RequestID("3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c")!
@@ -251,5 +253,130 @@ final class ApprovalRendezvousTests: XCTestCase {
         XCTAssertNil(result.decision)
         XCTAssertEqual(result.seconds, 1, accuracy: 0.5)
         eventually("closed by timeout") { events.closed.map(\.by) == [.timeout] }
+    }
+}
+
+/// The feed as the watcher of its machine: what a subscriber that takes Approvals gets, and `answer`.
+final class ConversationFeedApprovalTests: XCTestCase {
+    private static let conversation = ClaudeApprovalsTests.conversation
+    private var roots: TranscriptRoots!
+    private var folders: ApprovalFolders!
+    private var paths: MuxifyPaths!
+    private var transcript: URL!
+
+    override func setUpWithError() throws {
+        // A short name keeps the socket path under its limit of 104 bytes.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mxf-" + UUID().uuidString.prefix(8), isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        roots = TranscriptRoots(environment: [:], home: root)
+        paths = MuxifyPaths(environment: ["XDG_STATE_HOME": root.appendingPathComponent("s").path], home: root.path)
+        folders = ApprovalFolders(state: paths.state)
+        transcript = roots.claude.appendingPathComponent("-work/\(Self.conversation).jsonl")
+        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try append(#"{"type":"user","message":{"role":"user","content":"Make the file x"}}"#,
+                   #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_1","name":"Bash","input":{"command":"touch x","description":"Make the file x"}}]}}"#)
+    }
+
+    private func append(_ lines: String...) throws {
+        if !FileManager.default.fileExists(atPath: transcript.path) { FileManager.default.createFile(atPath: transcript.path, contents: nil) }
+        let handle = try FileHandle(forWritingTo: transcript)
+        defer { try? handle.close() }
+        handle.seekToEndOfFile()
+        handle.write(Data(lines.map { $0 + "\n" }.joined().utf8))
+    }
+
+    private func feed() -> ConversationFeed {
+        let feed = ConversationFeed(roots: roots, approvals: folders, ledger: paths)
+        feed.update(TmuxSnapshot(windows: [], clients: [], panes: [
+            TmuxPane(id: "%1", windowID: "@1", command: "claude", agent: "claude", agentStatus: "blocked", unread: false,
+                     agentConversation: Self.conversation, agentTranscript: transcript.path),
+        ], serverRunning: true))
+        addTeardownBlock { feed.stop() }
+        return feed
+    }
+
+    private final class Received: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [ConversationItem] = []
+        func add(_ items: [ConversationItem]) { lock.lock(); stored += items; lock.unlock() }
+        var items: [ConversationItem] { lock.lock(); defer { lock.unlock() }; return stored }
+        var approvals: [Approval] { items.compactMap { if case .approval(let approval) = $0 { approval } else { nil } } }
+        var closed: [ApprovalClosed] { items.compactMap { if case .approvalClosed(let closed) = $0 { closed } else { nil } } }
+        var lastHead: ConversationHead? { items.compactMap { if case .head(let head) = $0 { head } else { nil } }.last }
+    }
+
+    private func subscribe(_ feed: ConversationFeed, approvals: Bool = true, watch: Bool) -> Received {
+        let received = Received()
+        let subscription = feed.subscribe(.pane("%1"), after: nil, have: nil, approvals: approvals, watch: watch) { received.add($0) }
+        addTeardownBlock { subscription.cancel() }
+        return received
+    }
+
+    private func hook() -> (ApprovalHook, ApprovalRendezvousTests.ResultBox) {
+        let payload = try! JSONEncoder().encode(ClaudeApprovalsTests.payload())
+        let hook = ApprovalHook(agent: .claude, payload: payload, timeout: 600, folders: folders, ledger: paths)!
+        return (hook, ApprovalRendezvousTests.start(hook))
+    }
+
+    func testAWatcherGetsTheApprovalWithItsCallAndTheTerminalsResultClosesIt() throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true), listing = subscribe(feed, watch: false), without = subscribe(feed, approvals: false, watch: true)
+        eventually("watched") { folders.isWatched(Self.conversation) }
+        let (hook, result) = hook()
+        eventually("the Approval and its head") { watching.lastHead?.approvals == [hook.id] && listing.lastHead?.approvals == [hook.id] }
+        XCTAssertEqual(watching.approvals.last?.call, "toolu_1", "the call from the tail")
+        XCTAssertEqual(watching.approvals.last?.title, "Allow Bash: touch x?")
+        XCTAssertEqual(listing.approvals.last, watching.approvals.last, "a Terminal View learns of it too")
+
+        try append(#"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_1","content":"done"}]}}"#)
+        wait(for: [result], timeout: 5)
+        XCTAssertNil(result.decision, "the terminal answered, so the hook decides nothing")
+        eventually("closed by terminal") { watching.closed == [ApprovalClosed(id: hook.id, by: .terminal)] && listing.closed.count == 1 }
+        XCTAssertEqual(watching.lastHead?.approvals, [])
+        XCTAssertEqual(Set(watching.approvals.map(\.call)), ["toolu_1"], "the call stays when its result comes")
+        XCTAssertTrue(without.approvals.isEmpty && without.closed.isEmpty, "a subscriber that does not take Approvals gets none")
+        XCTAssertEqual(without.lastHead?.approvals, [])
+    }
+
+    func testTheFirstAnswerWinsAResendGetsItsResultAndOtherAnswersAreRefused() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.isWatched(Self.conversation) }
+        let (hook, result) = hook()
+        await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
+        do {
+            _ = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "maybe"))
+            XCTFail("an option that the Approval does not have was taken")
+        } catch ConversationFeedError.invalidAnswer {}
+
+        let request = RequestID(UUID().uuidString.lowercased())!
+        let first = try await feed.answer(ApprovalAnswer(request: request, approval: hook.id, option: "deny", text: "Use mktemp"))
+        XCTAssertEqual(first, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertEqual(result.decision, #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Use mktemp"}}}"#)
+        await eventually("closed by chat") { watching.closed == [ApprovalClosed(id: hook.id, by: .chat)] }
+
+        let resent = try await feed.answer(ApprovalAnswer(request: request, approval: hook.id, option: "deny", text: "Use mktemp"))
+        XCTAssertEqual(resent, .won, "a resend gets the first result")
+        let other = try await feed.answer(ApprovalAnswer(request: RequestID(UUID().uuidString.lowercased())!, approval: hook.id, option: "allow"))
+        XCTAssertEqual(other, ApprovalAnswerResult(refusal: .answered))
+        let unknown = try await feed.answer(ApprovalAnswer(request: nil, approval: "0badc0de", option: "allow"))
+        XCTAssertEqual(unknown, ApprovalAnswerResult(refusal: .unknown))
+    }
+
+    func testAnAnswerToTheTerminalGivesTheApprovalBackAndALaterAnswerIsStale() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.isWatched(Self.conversation) }
+        let (hook, result) = hook()
+        await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
+        let handed = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "terminal"))
+        XCTAssertEqual(handed, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertNil(result.decision)
+        await eventually("closed by terminal") { watching.closed == [ApprovalClosed(id: hook.id, by: .terminal)] }
+        let late = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "allow"))
+        XCTAssertEqual(late, ApprovalAnswerResult(refusal: .stale))
     }
 }

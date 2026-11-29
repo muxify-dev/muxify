@@ -14,7 +14,7 @@ public struct Approval: Equatable, Sendable {
     }
 
     /// One answer that the user can pick.
-    public struct Option: Equatable, Sendable {
+    public struct Option: Equatable, Sendable, Codable {
         public enum Style: String, Codable, Sendable {
             case primary, normal, destructive
         }
@@ -37,10 +37,16 @@ public struct Approval: Equatable, Sendable {
             self.confirm = confirm
             self.toTerminal = toTerminal
         }
+
+        private enum CodingKeys: String, CodingKey {
+            case id, label, style, confirm
+            case takesText = "takes_text"
+            case toTerminal = "to_terminal"
+        }
     }
 
     /// One question of a `question` Approval.
-    public struct Question: Equatable, Sendable {
+    public struct Question: Equatable, Sendable, Codable {
         public var id: String
         public var text: String
         public var options: [Option]

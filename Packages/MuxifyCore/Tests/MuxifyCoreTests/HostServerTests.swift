@@ -174,7 +174,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let client = try await connect()
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
-                                                  "status-line", "board", "go-to", "bench-line", "conversation"])
+                                                  "status-line", "board", "go-to", "bench-line", "conversation", "approvals"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -1117,6 +1117,47 @@ final class HostServerTests: DescriptorCheckedTestCase {
             _ = try await client.call(HostRequest.conversationEntries(ConversationEntriesRequest(conversation: "c", .whole(index: 0))),
                                       as: ConversationEntries.self)
             XCTFail("conversation_entries ran for a client that did not declare conversation")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .unsupported)
+        }
+    }
+
+    /// The Host Server is the watcher of its Host: a hook that runs there reaches a client that declared `approvals` and
+    /// watches, and its `answer` is the hook's decision. A client that did not declare it gets no `approval` item.
+    func testAnApprovalReachesOnlyAClientThatDeclaredApprovalsAndItsAnswerIsTheHooksDecision() async throws {
+        let conversation = ClaudeApprovalsTests.conversation
+        let file = directory.appendingPathComponent("c.jsonl")
+        try appendLines([claudeLine("user", "make x")], to: file)
+        let pane = try agentPane(conversation: conversation, transcript: file)
+        let approving = try await connect(capabilities: ["conversation", "approvals"])
+        let plain = try await connect(capabilities: ["conversation"])
+        let received = ConversationRecorder(), plainReceived = ConversationRecorder()
+        let watched = ConversationSubscription(.pane(pane), watch: true)
+        let events = approving.subscribe(HostRequest.subscribe(.conversation(watched)), as: ConversationItem.self)
+        let plainEvents = plain.subscribe(HostRequest.subscribe(.conversation(watched)), as: ConversationItem.self)
+        consumers.append(Task { do { for try await item in events { received.add(item) } } catch {} })
+        consumers.append(Task { do { for try await item in plainEvents { plainReceived.add(item) } } catch {} })
+        let folders = ApprovalFolders(state: paths.state)
+        await eventually("the watcher holds the conversation") { folders.isWatched(conversation) }
+
+        let payload = try JSONEncoder().encode(ClaudeApprovalsTests.payload())
+        let hook = try XCTUnwrap(ApprovalHook(agent: .claude, payload: payload, timeout: 600, folders: folders, ledger: paths))
+        let result = ApprovalRendezvousTests.start(hook)
+        await eventually("the approval item") { received.heads.last?.approvals == [hook.id] }
+        let answer = ApprovalAnswer(request: RequestID(UUID().uuidString.lowercased())!, approval: hook.id, option: "allow")
+        let won = try await approving.call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
+        XCTAssertEqual(won, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertEqual(result.decision, #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#)
+        let resent = try await approving.call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
+        XCTAssertEqual(resent, .won, "a resend gets the first result")
+        await eventually("closed by chat") { received.items.contains(.approvalClosed(ApprovalClosed(id: hook.id, by: .chat))) }
+
+        XCTAssertFalse(plainReceived.items.contains { if case .approval = $0 { true } else if case .approvalClosed = $0 { true } else { false } })
+        XCTAssertTrue(plainReceived.heads.allSatisfy(\.approvals.isEmpty))
+        do {
+            _ = try await plain.call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
+            XCTFail("answer ran for a client that did not declare approvals")
         } catch let error as ProtocolError {
             XCTAssertEqual(error.code, .unsupported)
         }

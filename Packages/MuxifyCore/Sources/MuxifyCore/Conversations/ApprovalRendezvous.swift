@@ -216,7 +216,7 @@ public final class ApprovalHook: @unchecked Sendable {
     public static let joinLimit: TimeInterval = 1
 
     private let folders: ApprovalFolders
-    private let ledger: RequestLedger?
+    private let ledger: MuxifyPaths?
     private let offer: ApprovalOffer
     private let joinLimit: TimeInterval
     private let lock = NSLock()
@@ -226,8 +226,9 @@ public final class ApprovalHook: @unchecked Sendable {
     private var everWatched = false
     private var outcome: (decision: String?, closed: ApprovalClosed.By)?
 
-    /// Nil when the payload names no conversation.
-    public init?(agent: AgentKind, payload: Data, timeout: TimeInterval?, folders: ApprovalFolders, ledger: RequestLedger?,
+    /// Nil when the payload names no conversation. `ledger` names the state whose Request ledger gets the row of the
+    /// winning answer.
+    public init?(agent: AgentKind, payload: Data, timeout: TimeInterval?, folders: ApprovalFolders, ledger: MuxifyPaths?,
                  joinLimit: TimeInterval = ApprovalHook.joinLimit, now: Date = Date()) {
         guard let value = try? JSONDecoder().decode(JSONValue.self, from: payload),
               let conversation = value["session_id"]?.string, !conversation.isEmpty else { return nil }
@@ -346,7 +347,7 @@ public final class ApprovalHook: @unchecked Sendable {
             guard first else { return }
             // The row goes in before the reply, so a resend that reaches a Host Server after this hook ends finds it.
             if let ledger, let request = op.request.flatMap(RequestID.init) {
-                try? ledger.finish(PendingRequest(answer: request, approval: offer.id), reply: RequestReply(stdout: ""))
+                try? RequestLedger(paths: ledger).finish(PendingRequest(answer: request, approval: offer.id), reply: RequestReply(stdout: ""))
             }
             finish(op.decision, closed: op.decision == nil ? .terminal : .chat, winner: (socket, op.request))
         case "close":

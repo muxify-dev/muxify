@@ -168,7 +168,9 @@ public enum HostServer {
             case .subscribe(.focus):
                 host.subscribeFocus(request, nonce: nonce)
             case .subscribe(.conversation(let conversation)):
-                host.subscribe(conversation, for: request, nonce: nonce)
+                host.subscribe(conversation, approvals: declared(.approvals), for: request, nonce: nonce)
+            case .answer(let answer):
+                host.answer(answer, for: request)
             case .conversationEntries(let entries):
                 host.conversationEntries(entries, for: request)
             case .environment(let environmentRequest):
@@ -361,7 +363,8 @@ final class HostEnvironment: @unchecked Sendable {
         self.log = log
         uploads = HostUploads(directory: context.temporaryDirectory)
         details = HostTopicDetails { [context] topics in await Self.details(of: topics, context: context, log: log) }
-        conversations = ConversationFeed(roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: URL(fileURLWithPath: context.home)))
+        conversations = ConversationFeed(roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: URL(fileURLWithPath: context.home)),
+                                         approvals: ApprovalFolders(state: context.paths.state), ledger: context.paths)
     }
 
     func stop() {
@@ -570,18 +573,33 @@ final class HostEnvironment: @unchecked Sendable {
     /// and Marker as the Agent writes it. Each item is a plain `item`, not an event: events with the same key replace each
     /// other in the writer queue, which would put an Entry of a new conversation before the `head` that resets the client.
     /// The feed calls the sender on a queue of this subscription's own, so a slow client waits for room there.
-    func subscribe(_ conversation: ConversationSubscription, for request: ProtocolIncomingRequest, nonce: String?) {
+    func subscribe(_ conversation: ConversationSubscription, approvals: Bool, for request: ProtocolIncomingRequest, nonce: String?) {
         Task {
             let publisher = await self.publisher(nonce: nonce)
             delivery.async { [self] in
                 guard !request.isCancelled else { return }
                 if hasState, let snapshot = state.snapshot { conversations.update(snapshot) }
-                let subscription = conversations.subscribe(conversation.target, after: conversation.after, have: conversation.have) { items in
+                let subscription = conversations.subscribe(conversation.target, after: conversation.after, have: conversation.have,
+                                                           approvals: approvals, watch: approvals && conversation.watch) { items in
                     for item in items where !request.send(item) { return }
                 }
                 request.onCancel { subscription.cancel() }
             }
             start(publisher)
+        }
+    }
+
+    /// `answer`: the first answer to an Approval wins; a refusal is an answer too, not a failure.
+    func answer(_ answer: ApprovalAnswer, for request: ProtocolIncomingRequest) {
+        let conversations = conversations
+        Task {
+            do {
+                request.finish(try await conversations.answer(answer))
+            } catch let error as ConversationFeedError {
+                request.fail(ProtocolError(.invalid, error.localizedDescription))
+            } catch {
+                request.fail(ProtocolError(.failed, "\(error)"))
+            }
         }
     }
 
@@ -602,7 +620,7 @@ final class HostEnvironment: @unchecked Sendable {
             } catch let error as ConversationFeedError {
                 switch error {
                 case .invalidRange: request.fail(ProtocolError(.invalid, error.localizedDescription))
-                case .unknownConversation, .noEntry: request.fail(ProtocolError(.failed, error.localizedDescription))
+                case .unknownConversation, .noEntry, .invalidAnswer: request.fail(ProtocolError(.failed, error.localizedDescription))
                 }
             } catch {
                 request.fail(ProtocolError(.failed, "\(error)"))

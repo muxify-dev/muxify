@@ -24,7 +24,8 @@ public enum HostProtocol {
     public static let capabilities: [String] = HostCapability.allCases.map(\.rawValue)
     /// What the Mac uses of a Host Server's capabilities.
     public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
-                                                   HostCapability.conversation.rawValue]
+                                                   HostCapability.conversation.rawValue,
+                                                   HostCapability.approvals.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -69,6 +70,10 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// `subscribe { conversation }`: an Agent's conversation as Entries and Markers, with `conversation_entries` for older
     /// or whole Entries (ADR 0106). A client that did not declare it shows the Terminal View only.
     case conversation
+    /// The Approvals of a conversation (ADR 0107, ADR 0109): the `watch` key of `subscribe { conversation }`,
+    /// `head.approvals`, the `approval` and `approval_closed` items, and `answer`. A client that did not declare it gets
+    /// none of them, and its subscription never holds a hook.
+    case approvals
 }
 
 /// The `kind` of a frame.
@@ -251,6 +256,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Older Entries of a conversation that a `conversation` subscription follows, or one Entry whole, answered as
     /// `ConversationEntries`. Needs `conversation`.
     case conversationEntries(ConversationEntriesRequest)
+    /// An answer to an open Approval, answered `ApprovalAnswerResult`: `{}` when it won, else its refusal. Needs
+    /// `approvals`.
+    case answer(ApprovalAnswer)
 
     /// The capability that the client must have declared for the server to serve this request; nil for the
     /// protocol's base. A new case does not compile until it chooses.
@@ -264,6 +272,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .browserTabs: return .browserTabs
         case .statusLine: return .statusLine
         case .conversationEntries: return .conversation
+        case .answer: return .approvals
         case .ping, .shutdown, .markRead, .view, .topicChoices, .worktreeStarts, .adoptWorktrees, .claimOpen, .releaseOpen, .git, .gitWrite,
              .gitNetwork, .upload, .colours:
             return nil
@@ -291,6 +300,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case colours
         case statusLine = "status_line"
         case conversationEntries = "conversation_entries"
+        case answer
     }
 
     public init(from decoder: Decoder) throws {
@@ -324,6 +334,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .colours: self = .colours(try values.decode(ColoursRequest.self, forKey: key))
         case .statusLine: self = .statusLine(try values.decode(StatusLineRequest.self, forKey: key))
         case .conversationEntries: self = .conversationEntries(try values.decode(ConversationEntriesRequest.self, forKey: key))
+        case .answer: self = .answer(try values.decode(ApprovalAnswer.self, forKey: key))
         }
     }
 
@@ -353,6 +364,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .colours(let request): try values.encode(request, forKey: .colours)
         case .statusLine(let request): try values.encode(request, forKey: .statusLine)
         case .conversationEntries(let request): try values.encode(request, forKey: .conversationEntries)
+        case .answer(let answer): try values.encode(answer, forKey: .answer)
         }
     }
 }
@@ -476,7 +488,7 @@ public struct ConversationSubscription: Codable, Equatable, Sendable {
     /// The conversation id that `after` belongs to. When it is not the current id, the server sends the new `head` and
     /// ignores `after`.
     public var have: String?
-    /// Only for `approvals`, which a later release adds: the server reads and ignores it now.
+    /// A Chat View shows the Pane, so the subscription holds the hooks of its Approvals. Only with `approvals`.
     public var watch: Bool
 
     public init(_ target: ConversationTarget, after: Int? = nil, have: String? = nil, watch: Bool = false) {
@@ -570,9 +582,13 @@ public struct ConversationEntries: Codable, Equatable, Sendable {
     public init(entries: [ConversationEntry]) { self.entries = entries }
 }
 
-/// The one JSON key that names an item of the `conversation` subscription: `head`, `entry` or `marker`.
+/// The one JSON key that names an item of the `conversation` subscription: `head`, `entry`, `marker`, and with
+/// `approvals` also `approval` and `approval_closed`.
 extension ConversationItem: Codable {
-    private enum CodingKeys: String, CodingKey { case head, entry, marker }
+    private enum CodingKeys: String, CodingKey {
+        case head, entry, marker, approval
+        case approvalClosed = "approval_closed"
+    }
 
     private struct MarkerBody: Codable {
         var before: Int
@@ -587,6 +603,10 @@ extension ConversationItem: Codable {
             self = .entry(entry)
         } else if let marker = try values.decodeIfPresent(MarkerBody.self, forKey: .marker) {
             self = .marker(Marker(before: marker.before, kind: marker.kind))
+        } else if let approval = try values.decodeIfPresent(Approval.self, forKey: .approval) {
+            self = .approval(approval)
+        } else if let closed = try values.decodeIfPresent(ApprovalClosed.self, forKey: .approvalClosed) {
+            self = .approvalClosed(closed)
         } else {
             throw ProtocolError(.unsupported, "this Muxify does not know the conversation item")
         }
@@ -598,7 +618,81 @@ extension ConversationItem: Codable {
         case .head(let head): try values.encode(head, forKey: .head)
         case .entry(let entry): try values.encode(entry, forKey: .entry)
         case .marker(let marker): try values.encode(MarkerBody(before: marker.before, kind: marker.kind), forKey: .marker)
+        case .approval(let approval): try values.encode(approval, forKey: .approval)
+        case .approvalClosed(let closed): try values.encode(closed, forKey: .approvalClosed)
         }
+    }
+}
+
+// MARK: - Approvals
+
+/// `call` and `thread` are `null` when they are none, as the contract writes them.
+extension Approval: Codable {
+    private enum CodingKeys: String, CodingKey { case id, kind, title, body, call, thread, terminal, options, questions }
+
+    private struct Thread: Codable {
+        var id: String
+        var kind: AgentKind
+        var title: String
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try values.decode(String.self, forKey: .id), kind: try values.decode(Kind.self, forKey: .kind),
+                  title: try values.decode(String.self, forKey: .title), body: try values.decode(String.self, forKey: .body),
+                  call: try values.decodeIfPresent(String.self, forKey: .call),
+                  thread: try values.decodeIfPresent(Thread.self, forKey: .thread).map { ThreadRef(id: $0.id, kind: $0.kind, title: $0.title) },
+                  terminal: try values.decode(Terminal.self, forKey: .terminal), options: try values.decode([Option].self, forKey: .options),
+                  questions: try values.decodeIfPresent([Question].self, forKey: .questions) ?? [])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(kind, forKey: .kind)
+        try values.encode(title, forKey: .title)
+        try values.encode(body, forKey: .body)
+        try values.encode(call, forKey: .call)
+        try values.encode(thread.map { Thread(id: $0.id, kind: $0.kind, title: $0.title) }, forKey: .thread)
+        try values.encode(terminal, forKey: .terminal)
+        try values.encode(options, forKey: .options)
+        try values.encode(questions, forKey: .questions)
+    }
+}
+
+/// `option`, `answers` and `text` are `null` when they are none.
+extension ApprovalAnswer: Codable {
+    private enum CodingKeys: String, CodingKey { case request, approval, option, answers, text }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(request: try values.decodeIfPresent(RequestID.self, forKey: .request), approval: try values.decode(String.self, forKey: .approval),
+                  option: try values.decodeIfPresent(String.self, forKey: .option),
+                  answers: try values.decodeIfPresent([String: [String]].self, forKey: .answers),
+                  text: try values.decodeIfPresent(String.self, forKey: .text))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(request, forKey: .request)
+        try values.encode(approval, forKey: .approval)
+        try values.encode(option, forKey: .option)
+        try values.encode(answers, forKey: .answers)
+        try values.encode(text, forKey: .text)
+    }
+}
+
+/// `{}` for the answer that won, `{"error": "stale"}` for a refusal.
+extension ApprovalAnswerResult: Codable {
+    private enum CodingKeys: String, CodingKey { case error }
+
+    public init(from decoder: Decoder) throws {
+        self.init(refusal: try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Refusal.self, forKey: .error))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(refusal, forKey: .error)
     }
 }
 
