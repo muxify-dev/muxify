@@ -3,9 +3,9 @@ import Foundation
 /// The Claude Code Chat Adapter's part of Approvals: a `PermissionRequest` hook payload to an Approval, and an answer to the
 /// hook's output (ADR 0107). The output forms are the ones that Claude Code 2.1 took in the spike and in this issue's run.
 public enum ClaudeApprovals {
-    /// The option ids of a tool Approval.
-    public enum ToolOption: String, CaseIterable {
-        case allow, always, deny, terminal
+    /// The option ids of the Approvals that this Adapter makes. Each id gives one hook output, in `decision`.
+    public enum OptionID: String, CaseIterable {
+        case allow, always, deny, change, terminal
     }
 
     /// The Approval of a `PermissionRequest` payload, with the id that its hook gave it. `entries` are the Pane's
@@ -20,44 +20,75 @@ public enum ClaudeApprovals {
                 ?? ThreadRef(id: agent, kind: .claude, title: payload["agent_type"]?.string ?? "")
         }
         let call = thread == nil ? self.call(tool: tool, input: input, in: entries, newFrom: newFrom ?? entries.count) : nil
-        let terminal = Approval.Option(id: ToolOption.terminal.rawValue, label: "Answer in Terminal", toTerminal: true)
+        let who = thread.map(name) ?? "Claude Code"
         switch tool {
         case "AskUserQuestion":
-            return Approval(id: id, kind: .question, title: "\(thread.map(name) ?? "Claude Code") asks a question",
-                            body: questionText(input), call: call, thread: thread, terminal: .live, options: [terminal])
+            let questions = questions(input)
+            return Approval(id: id, kind: .question, title: questions.count == 1 ? "\(who) asks" : "\(who) asks \(questions.count) questions",
+                            body: "", call: call, thread: thread, terminal: .live,
+                            options: [option(.terminal, "Answer in Terminal", toTerminal: true)], questions: questions)
         case "ExitPlanMode":
-            return Approval(id: id, kind: .plan, title: "Approve the plan?", body: input["plan"]?.string ?? "", call: call, thread: thread,
-                            terminal: .live, options: [terminal])
+            // A hook cannot approve a plan: Claude Code ignores its `allow`. So the card asks for another plan, or hands the
+            // plan to the terminal's dialog.
+            return Approval(id: id, kind: .plan, title: "\(who) has a plan", body: input["plan"]?.string ?? "", call: call,
+                            thread: thread, terminal: .live,
+                            options: [option(.change, "Change the plan…", takesText: true),
+                                      option(.terminal, "Approve in Terminal", style: .primary, toTerminal: true)])
         default:
             let (summary, rest) = summary(tool: tool, input: input)
-            var options = [Approval.Option(id: ToolOption.allow.rawValue, label: "Allow once", style: .primary)]
+            var options = [option(.allow, "Allow once", style: .primary)]
             if !(payload["permission_suggestions"]?.array ?? []).isEmpty {
-                options.append(Approval.Option(id: ToolOption.always.rawValue, label: "Always allow…", confirm: true))
+                options.append(option(.always, "Always allow…", confirm: true))
             }
-            options.append(Approval.Option(id: ToolOption.deny.rawValue, label: "Deny…", style: .destructive, takesText: true))
-            options.append(terminal)
+            options.append(option(.deny, "Deny…", style: .destructive, takesText: true))
+            options.append(option(.terminal, "Answer in Terminal", toTerminal: true))
             return Approval(id: id, kind: .tool, title: "Allow \(tool): \(summary)?", body: rest, call: call, thread: thread,
                             terminal: .live, options: options)
         }
     }
 
-    /// The hook's output for `option` of the Approval made from `payload`. Nil for an option that the Approval does not
-    /// have: the hook runs for every tool, also for a plan or a question, whose card offers only the terminal.
-    public static func decision(option: String, text: String?, payload: JSONValue) -> ApprovalDecision? {
-        guard approval(id: "", payload: payload, entries: [])?.options.contains(where: { $0.id == option }) == true else { return nil }
-        switch ToolOption(rawValue: option) {
+    /// The hook's output for `answer` to the Approval made from `payload`: an option, or the picks of a question. Nil for
+    /// an answer that the Approval does not offer. The hook runs for every tool, so this one check keeps each answer to
+    /// what its card shows: a plan offers no `allow`, and a question takes one pick for each of its questions.
+    public static func decision(for answer: ApprovalAnswer, payload: JSONValue) -> ApprovalDecision? {
+        guard let approval = approval(id: "", payload: payload, entries: []) else { return nil }
+        guard let option = answer.option else {
+            guard approval.kind == .question, let picks = answer.answers, let answers = labels(of: picks, in: approval.questions),
+                  case .object(var input) = payload["tool_input"] ?? .object([:]) else { return nil }
+            input["answers"] = .object(answers.mapValues(JSONValue.string))
+            return .decide(output(Decision(behavior: "allow", updatedInput: .object(input))))
+        }
+        guard answer.answers == nil, approval.options.contains(where: { $0.id == option }) else { return nil }
+        let text = answer.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch OptionID(rawValue: option) {
         case .allow:
             return .decide(output(Decision(behavior: "allow")))
         case .always:
             return .decide(output(Decision(behavior: "allow", updatedPermissions: payload["permission_suggestions"]?.array ?? [])))
         case .deny:
-            let message = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            return .decide(output(Decision(behavior: "deny", message: message.isEmpty ? "The user denied this in the Chat View." : message)))
+            return .decide(output(Decision(behavior: "deny", message: text.isEmpty ? "The user denied this in the Chat View." : text)))
+        case .change:
+            return .decide(output(Decision(behavior: "deny", message: text.isEmpty ? "The user wants another plan." : text)))
         case .terminal:
             return .toTerminal
         case nil:
             return nil
         }
+    }
+
+    /// The `answers` of `AskUserQuestion`: each question's text to the label it got. A `multiSelect` question gets its labels
+    /// in the order of its options, joined with ", ", the form that Claude Code 2.1.332 took in issue 08's run. Nil unless
+    /// each question has its picks, from its own options, and one only when it is not `multi`.
+    static func labels(of picks: [String: [String]], in questions: [Approval.Question]) -> [String: String]? {
+        guard !questions.isEmpty, Set(picks.keys) == Set(questions.map(\.id)) else { return nil }
+        var answers: [String: String] = [:]
+        for question in questions {
+            let picked = Set(picks[question.id] ?? [])
+            guard !picked.isEmpty, picked.count == picks[question.id]?.count, picked.isSubset(of: question.options.map(\.id)),
+                  question.multi || picked.count == 1 else { return nil }
+            answers[question.text] = question.options.filter { picked.contains($0.id) }.map(\.label).joined(separator: ", ")
+        }
+        return answers
     }
 
     /// The id of the call that `tool` with `input` asks for: the last call of that tool and input with no result yet, or
@@ -95,8 +126,22 @@ public enum ClaudeApprovals {
         return (title, body.joined(separator: "\n\n"))
     }
 
-    private static func questionText(_ input: JSONValue) -> String {
-        (input["questions"]?.array ?? []).compactMap { $0["question"]?.string }.joined(separator: "\n")
+    private static func option(_ id: OptionID, _ label: String, style: Approval.Option.Style = .normal, takesText: Bool = false,
+                               confirm: Bool = false, toTerminal: Bool = false) -> Approval.Option {
+        Approval.Option(id: id.rawValue, label: label, style: style, takesText: takesText, confirm: confirm, toTerminal: toTerminal)
+    }
+
+    /// The questions of an `AskUserQuestion` input. A question's id is its place in the list, and an option's id its place in
+    /// the question, so an answer names no label: two options with one label stay two. "Other" is the terminal's: the
+    /// answer has no field for a text of each question.
+    private static func questions(_ input: JSONValue) -> [Approval.Question] {
+        (input["questions"]?.array ?? []).enumerated().map { at, question in
+            let options = (question["options"]?.array ?? []).enumerated().map { place, option in
+                Approval.Option(id: String(place), label: option["label"]?.string ?? "")
+            }
+            return Approval.Question(id: String(at), text: question["question"]?.string ?? "", options: options,
+                                     multi: question["multiSelect"] == .bool(true), other: false)
+        }
     }
 
     // MARK: - JSON
@@ -104,12 +149,14 @@ public enum ClaudeApprovals {
     /// The fields in the order of Claude Code's documentation. JSONEncoder does not keep an order, so the text is built here.
     private struct Decision {
         var behavior: String
+        var updatedInput: JSONValue?
         var message: String?
         var updatedPermissions: [JSONValue]?
     }
 
     private static func output(_ decision: Decision) -> String {
         var fields = [#""behavior":"# + json(decision.behavior)]
+        if let input = decision.updatedInput { fields.append(#""updatedInput":"# + json(input)) }
         if let message = decision.message { fields.append(#""message":"# + json(message)) }
         if let permissions = decision.updatedPermissions { fields.append(#""updatedPermissions":"# + json(permissions)) }
         return #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"# + fields.joined(separator: ",") + "}}}"

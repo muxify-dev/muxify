@@ -178,7 +178,7 @@ public final class ConversationFeed: @unchecked Sendable {
     // MARK: - Approvals
 
     /// Answers an open Approval. The first answer wins; a resend of a winning `request` gets its first result from the
-    /// ledger. Throws for an option that the Approval does not have.
+    /// ledger. Throws for an option that the Approval does not have, or picks that do not fit its questions.
     public func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
         guard let watcher else { return ApprovalAnswerResult(refusal: .unknown) }
         if let request = answer.request, let ledger {
@@ -191,13 +191,15 @@ public final class ConversationFeed: @unchecked Sendable {
         var decision: String?
         if let offer = watcher.offer(answer.approval) {
             let made: ApprovalDecision? = switch offer.agent {
-            case .claude: answer.option.flatMap { ClaudeApprovals.decision(option: $0, text: answer.text, payload: offer.payload) }
+            case .claude: ClaudeApprovals.decision(for: answer, payload: offer.payload)
             case .codex, .pi, .opencode: nil
             }
             switch made {
             case .decide(let output): decision = output
             case .toTerminal: decision = nil
-            case nil: throw ConversationFeedError.invalidAnswer("the Approval has no option '\(answer.option ?? "")'")
+            case nil:
+                throw ConversationFeedError.invalidAnswer(answer.option.map { "the Approval has no option '\($0)'" }
+                    ?? "the answers do not fit the Approval's questions")
             }
         }
         // With no open offer, the watcher answers why: the refusal.

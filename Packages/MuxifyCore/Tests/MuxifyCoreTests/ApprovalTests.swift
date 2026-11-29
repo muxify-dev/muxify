@@ -22,10 +22,29 @@ final class ClaudeApprovalsTests: XCTestCase {
         return .object(fields)
     }
 
-    /// The shape of a Claude Code 2.1 `PermissionRequest` payload for a plan, which the terminal answers.
-    static func planPayload() -> JSONValue {
+    /// The shape of a Claude Code 2.1.332 `PermissionRequest` payload for a plan: Claude Code puts the plan file's text in.
+    static func planPayload(plan: String = "1. Make the file x") -> JSONValue {
         .object(["session_id": .string(conversation), "hook_event_name": .string("PermissionRequest"), "tool_name": .string("ExitPlanMode"),
-                 "tool_input": .object(["plan": .string("1. Make the file x")]), "permission_mode": .string("plan")])
+                 "tool_input": .object(["plan": .string(plan), "planFilePath": .string("/tmp/plans/x.md")]), "permission_mode": .string("plan")])
+    }
+
+    /// The shape of a Claude Code 2.1.332 `PermissionRequest` payload for `AskUserQuestion`: one question, or with
+    /// `several` a second question that takes more than one label.
+    static func questionPayload(several: Bool = false) -> JSONValue {
+        func option(_ label: String) -> JSONValue { .object(["label": .string(label), "description": .string(label + " paint")]) }
+        var questions: [JSONValue] = [.object(["question": .string("Which colour?"), "header": .string("Colour"),
+                                               "options": .array(["Red", "Green", "Blue"].map(option)), "multiSelect": .bool(false)])]
+        if several {
+            questions.append(.object(["question": .string("Which sizes?"), "header": .string("Sizes"),
+                                      "options": .array(["Small", "Medium", "Large"].map(option)), "multiSelect": .bool(true)]))
+        }
+        return .object(["session_id": .string(conversation), "hook_event_name": .string("PermissionRequest"),
+                        "tool_name": .string("AskUserQuestion"), "tool_input": .object(["questions": .array(questions)]),
+                        "permission_mode": .string("default")])
+    }
+
+    private func decide(_ payload: JSONValue, option: String? = nil, answers: [String: [String]]? = nil, text: String? = nil) -> ApprovalDecision? {
+        ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: option, answers: answers, text: text), payload: payload)
     }
 
     func testToolPayloadBecomesAToolApprovalWithTheOptionsOfTheContract() throws {
@@ -66,19 +85,93 @@ final class ClaudeApprovalsTests: XCTestCase {
     /// The outputs that Claude Code took in the run of this issue.
     func testAnswersBecomeTheHookOutputs() {
         let payload = Self.payload()
-        XCTAssertEqual(ClaudeApprovals.decision(option: "allow", text: nil, payload: payload),
+        XCTAssertEqual(ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: "allow", text: nil), payload: payload),
                        .decide(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#))
-        XCTAssertEqual(ClaudeApprovals.decision(option: "deny", text: " Use mktemp instead ", payload: payload),
+        XCTAssertEqual(ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: "deny", text: " Use mktemp instead "), payload: payload),
                        .decide(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Use mktemp instead"}}}"#))
-        guard case .decide(let always) = ClaudeApprovals.decision(option: "always", text: nil, payload: payload) else {
+        guard case .decide(let always) = ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: "always", text: nil), payload: payload) else {
             return XCTFail("always decides")
         }
         let decoded = try? JSONDecoder().decode(JSONValue.self, from: Data(always.utf8))
         XCTAssertEqual(decoded?["hookSpecificOutput"]?["decision"]?["behavior"], .string("allow"))
         XCTAssertEqual(decoded?["hookSpecificOutput"]?["decision"]?["updatedPermissions"], payload["permission_suggestions"])
-        XCTAssertEqual(ClaudeApprovals.decision(option: "terminal", text: nil, payload: payload), .toTerminal)
-        XCTAssertNil(ClaudeApprovals.decision(option: "always", text: nil, payload: Self.payload(suggestions: false)))
-        XCTAssertNil(ClaudeApprovals.decision(option: "nope", text: nil, payload: payload))
+        XCTAssertEqual(ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: "terminal", text: nil), payload: payload), .toTerminal)
+        XCTAssertNil(ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: "always", text: nil), payload: Self.payload(suggestions: false)))
+        XCTAssertNil(ClaudeApprovals.decision(for: ApprovalAnswer(request: nil, approval: "a", option: "nope", text: nil), payload: payload))
+    }
+
+    func testQuestionPayloadBecomesAQuestionApprovalWithItsQuestions() throws {
+        let approval = try XCTUnwrap(ClaudeApprovals.approval(id: "q", payload: Self.questionPayload(several: true), entries: []))
+        XCTAssertEqual(approval.kind, .question)
+        XCTAssertEqual(approval.title, "Claude Code asks 2 questions")
+        XCTAssertEqual(approval.options.map(\.id), ["terminal"])
+        XCTAssertEqual(approval.options.first?.label, "Answer in Terminal")
+        XCTAssertEqual(approval.questions.map(\.id), ["0", "1"])
+        XCTAssertEqual(approval.questions.map(\.text), ["Which colour?", "Which sizes?"])
+        XCTAssertEqual(approval.questions.map(\.multi), [false, true])
+        XCTAssertEqual(approval.questions[0].options.map(\.label), ["Red", "Green", "Blue"])
+        XCTAssertEqual(approval.questions[0].options.map(\.id), ["0", "1", "2"])
+        XCTAssertEqual(try XCTUnwrap(ClaudeApprovals.approval(id: "q", payload: Self.questionPayload(), entries: [])).title, "Claude Code asks")
+    }
+
+    /// Claude Code 2.1.332 took this output in issue 08's run: the input as it came, with `answers` that map each question's
+    /// text to its label.
+    func testAPickedLabelAnswersTheQuestionWithTheInputAndItsAnswers() {
+        XCTAssertEqual(decide(Self.questionPayload(), answers: ["0": ["1"]]), .decide(
+            #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","updatedInput":{"answers":{"Which colour?":"Green"},"questions":[{"header":"Colour","multiSelect":false,"options":[{"description":"Red paint","label":"Red"},{"description":"Green paint","label":"Green"},{"description":"Blue paint","label":"Blue"}],"question":"Which colour?"}]}}}}"#))
+    }
+
+    /// Each question needs its picks; only a `multiSelect` question takes more than one, and its labels are joined with ", ".
+    func testSeveralQuestionsNeedAPickEachAndOnlyAMultiQuestionTakesMore() throws {
+        let payload = Self.questionPayload(several: true)
+        guard case .decide(let output) = decide(payload, answers: ["0": ["2"], "1": ["2", "0"]]) else { return XCTFail("the picks did not answer") }
+        let decoded = try JSONDecoder().decode(JSONValue.self, from: Data(output.utf8))
+        XCTAssertEqual(decoded["hookSpecificOutput"]?["decision"]?["updatedInput"]?["answers"],
+                       .object(["Which colour?": .string("Blue"), "Which sizes?": .string("Small, Large")]))
+        XCTAssertEqual(decoded["hookSpecificOutput"]?["decision"]?["updatedInput"]?["questions"], payload["tool_input"]?["questions"])
+        XCTAssertNil(decide(payload, answers: ["0": ["2"]]), "a question with no pick")
+        XCTAssertNil(decide(payload, answers: ["0": ["0", "1"], "1": ["0"]]), "two picks for a question that takes one")
+        XCTAssertNil(decide(payload, answers: ["0": ["7"], "1": ["0"]]), "an option the question does not have")
+        XCTAssertNil(decide(payload, answers: ["0": ["0"], "1": []]), "an empty pick")
+        XCTAssertNil(decide(payload, answers: ["0": ["0"], "1": ["0", "0"]]), "one option twice")
+        XCTAssertNil(decide(payload, answers: ["0": ["0"], "1": ["0"], "2": ["0"]]), "a question the Approval does not have")
+        XCTAssertNil(decide(payload, option: "allow"), "a question has no allow")
+        XCTAssertNil(decide(payload, option: "terminal", answers: ["0": ["0"], "1": ["0"]]), "an option and picks at once")
+        XCTAssertEqual(decide(payload, option: "terminal"), .toTerminal)
+        XCTAssertNil(decide(Self.payload(), answers: ["0": ["0"]]), "picks for a tool")
+    }
+
+    func testPlanPayloadBecomesAPlanApprovalWithThePlanText() throws {
+        let plan = "# Plan\n\n1. Make the file x\n2. **Test** it"
+        let approval = try XCTUnwrap(ClaudeApprovals.approval(id: "p", payload: Self.planPayload(plan: plan), entries: []))
+        XCTAssertEqual(approval.kind, .plan)
+        XCTAssertEqual(approval.title, "Claude Code has a plan")
+        XCTAssertEqual(approval.body, plan)
+        XCTAssertEqual(approval.options.map(\.id), ["change", "terminal"])
+        XCTAssertEqual(approval.options.map(\.label), ["Change the plan…", "Approve in Terminal"])
+        XCTAssertEqual(approval.options.map(\.takesText), [true, false])
+        XCTAssertEqual(approval.options.map(\.toTerminal), [false, true])
+        XCTAssertTrue(approval.questions.isEmpty)
+    }
+
+    /// "Change the plan…" is a `deny` with the user's text, which Claude Code shows to the model (spike 4f). A hook cannot
+    /// approve a plan, so no answer gives `allow`.
+    func testAPlanTakesAChangeOrTheTerminalAndNeverAllow() {
+        let payload = Self.planPayload()
+        XCTAssertEqual(decide(payload, option: "change", text: " add tests "),
+                       .decide(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"add tests"}}}"#))
+        XCTAssertEqual(decide(payload, option: "change"),
+                       .decide(#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"The user wants another plan."}}}"#))
+        XCTAssertEqual(decide(payload, option: "terminal"), .toTerminal)
+        for option in ClaudeApprovals.OptionID.allCases.map(\.rawValue) + ["nope"] {
+            if case .decide(let output) = decide(payload, option: option, text: "x") {
+                XCTAssertFalse(output.contains(#""allow""#), "'\(option)' allowed the plan")
+            }
+        }
+        XCTAssertNil(decide(payload, option: "allow"))
+        XCTAssertNil(decide(payload, option: "always"))
+        XCTAssertNil(decide(payload, option: "deny"))
+        XCTAssertNil(decide(payload, answers: ["0": ["0"]]))
     }
 }
 
@@ -643,25 +736,45 @@ final class ConversationFeedApprovalTests: XCTestCase {
         eventually("closed by terminal") { watching.closed == [ApprovalClosed(id: hook.id, by: .terminal)] }
     }
 
-    /// The card of a plan offers only the terminal, so an answer must not approve the plan.
-    func testAPlanApprovalTakesOnlyTheTerminalOption() async throws {
+    /// A plan's card offers "Change the plan…" and the terminal: an answer must not approve the plan.
+    func testAPlanApprovalTakesAChangeAndNoAllow() async throws {
         let feed = feed()
         let watching = subscribe(feed, watch: true)
         await eventually("watched") { folders.holdsPresence(Self.conversation) }
         let (hook, result) = hook(ClaudeApprovalsTests.planPayload())
         await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
-        XCTAssertEqual(watching.approvals.last?.options.map(\.id), ["terminal"])
+        XCTAssertEqual(watching.approvals.last?.options.map(\.id), ["change", "terminal"])
         for option in ["allow", "always", "deny"] {
             do {
                 let answered = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: option, text: "x"))
                 XCTFail("the plan took '\(option)': \(answered)")
             } catch ConversationFeedError.invalidAnswer {}
         }
-        let handed = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "terminal"))
-        XCTAssertEqual(handed, .won)
+        let changed = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "change", text: "add tests"))
+        XCTAssertEqual(changed, .won)
         await fulfillment(of: [result], timeout: 5)
-        XCTAssertNil(result.decision)
+        XCTAssertEqual(result.decision, #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"add tests"}}}"#)
     }
+
+    /// A question's answer comes as picks, with no option; picks that do not fit its questions are refused.
+    func testAQuestionApprovalTakesPicks() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        let (hook, result) = hook(ClaudeApprovalsTests.questionPayload())
+        await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
+        XCTAssertEqual(watching.approvals.last?.questions.first?.options.map(\.label), ["Red", "Green", "Blue"])
+        do {
+            _ = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: nil, answers: ["0": ["9"]]))
+            XCTFail("a pick of no option was taken")
+        } catch ConversationFeedError.invalidAnswer {}
+        let won = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: nil, answers: ["0": ["1"]]))
+        XCTAssertEqual(won, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertEqual(result.decision.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }?["hookSpecificOutput"]?["decision"]?["updatedInput"]?["answers"],
+                       .object(["Which colour?": .string("Green")]))
+    }
+
     /// A state folder whose socket path is longer than a Unix socket path can be turns Approvals off. Each App Window
     /// makes a feed, so the message comes once in the process.
     func testAStateFolderTooLongForTheSocketIsReportedOnceInTheProcess() {

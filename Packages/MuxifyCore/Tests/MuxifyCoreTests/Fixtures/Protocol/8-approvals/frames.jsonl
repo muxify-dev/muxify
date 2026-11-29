@@ -13,3 +13,14 @@
 {"end":{"ok":{"error":"answered"}},"id":3,"kind":"end"}
 {"id":4,"kind":"request","request":{"answer":{"answers":null,"approval":"0a1b2c3d","option":"allow","request":null,"text":null}}}
 {"end":{"error":{"code":"unsupported","message":"this client did not declare the capability approvals"}},"id":4,"kind":"end"}
+{"id":1,"item":{"head":{"agent":"claude","approvals":["1b2c3d4e"],"count":2,"id":"3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90","status":"blocked"}},"kind":"item"}
+{"id":1,"item":{"approval":{"body":"","call":null,"id":"1b2c3d4e","kind":"question","options":[{"confirm":false,"id":"terminal","label":"Answer in Terminal","style":"normal","takes_text":false,"to_terminal":true}],"questions":[{"id":"0","multi":false,"options":[{"confirm":false,"id":"0","label":"Red","style":"normal","takes_text":false,"to_terminal":false},{"confirm":false,"id":"1","label":"Green","style":"normal","takes_text":false,"to_terminal":false},{"confirm":false,"id":"2","label":"Blue","style":"normal","takes_text":false,"to_terminal":false}],"other":false,"text":"Which colour?"}],"terminal":"live","thread":null,"title":"Claude Code asks"}},"kind":"item"}
+{"id":5,"kind":"request","request":{"answer":{"answers":{"0":["1"]},"approval":"1b2c3d4e","option":null,"request":"5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b","text":null}}}
+{"end":{"ok":{}},"id":5,"kind":"end"}
+{"id":1,"item":{"approval_closed":{"by":"chat","id":"1b2c3d4e"}},"kind":"item"}
+{"id":1,"item":{"head":{"agent":"claude","approvals":["2c3d4e5f"],"count":2,"id":"3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90","status":"blocked"}},"kind":"item"}
+{"id":1,"item":{"approval":{"body":"# Plan\n\n1. Make the file x","call":null,"id":"2c3d4e5f","kind":"plan","options":[{"confirm":false,"id":"change","label":"Change the plan…","style":"normal","takes_text":true,"to_terminal":false},{"confirm":false,"id":"terminal","label":"Approve in Terminal","style":"primary","takes_text":false,"to_terminal":true}],"questions":[],"terminal":"live","thread":null,"title":"Claude Code has a plan"}},"kind":"item"}
+{"id":6,"kind":"request","request":{"answer":{"answers":null,"approval":"2c3d4e5f","option":"change","request":"6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c","text":"add tests"}}}
+{"end":{"ok":{}},"id":6,"kind":"end"}
+{"id":1,"item":{"approval_closed":{"by":"chat","id":"2c3d4e5f"}},"kind":"item"}
+{"id":1,"item":{"head":{"agent":"claude","approvals":[],"count":2,"id":"3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90","status":"working"}},"kind":"item"}

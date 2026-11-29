@@ -72,7 +72,8 @@ final class ProtocolWireTests: XCTestCase {
     /// The Approvals (`approvals`), pinned in `8-approvals`. The phone copies these frames. A Chat View subscribes with
     /// `watch`; the head lists the open Approval, and its `approval` item comes with its call. The first `answer` wins and
     /// closes it `by: chat`; a later one is refused `answered`, a refusal that is an answer, not a failure. A client that did
-    /// not declare it is answered `unsupported` for `answer`.
+    /// not declare it is answered `unsupported` for `answer`. Then a question, answered with picks and no option, and a
+    /// plan, answered with "Change the plan…" and its text.
     private func approvalFrames() throws -> [Data] {
         let capabilities = ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line", "board", "go-to",
                             "conversation", "approvals"]
@@ -92,6 +93,9 @@ final class ProtocolWireTests: XCTestCase {
         ])
         let approval = try XCTUnwrap(ClaudeApprovals.approval(id: id, payload: payload, entries: entries.map(\.entry)))
         precondition(approval.call == "toolu_01Ah7Qm2", "the fixture's call is found in the tail")
+        let question = try XCTUnwrap(ClaudeApprovals.approval(id: "1b2c3d4e", payload: ClaudeApprovalsTests.questionPayload(), entries: []))
+        let plan = try XCTUnwrap(ClaudeApprovals.approval(id: "2c3d4e5f", payload: ClaudeApprovalsTests.planPayload(plan: "# Plan\n\n1. Make the file x"),
+                                                          entries: []))
         func item(_ id: Int, _ item: ConversationItem) throws -> Data { try ProtocolLine.item(id: id, item) }
         return [
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
@@ -109,6 +113,19 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 3, ApprovalAnswerResult(refusal: .answered)),
             try ProtocolLine.request(id: 4, HostRequest.answer(ApprovalAnswer(request: nil, approval: id, option: "allow"))),
             try ProtocolLine.error(id: 4, ProtocolError(.unsupported, "this client did not declare the capability approvals")),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .blocked, approvals: [question.id]))),
+            try item(1, .approval(question)),
+            try ProtocolLine.request(id: 5, HostRequest.answer(ApprovalAnswer(request: RequestID("5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b")!,
+                                                                              approval: question.id, option: nil, answers: ["0": ["1"]]))),
+            try ProtocolLine.ok(id: 5, ApprovalAnswerResult.won),
+            try item(1, .approvalClosed(ApprovalClosed(id: question.id, by: .chat))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .blocked, approvals: [plan.id]))),
+            try item(1, .approval(plan)),
+            try ProtocolLine.request(id: 6, HostRequest.answer(ApprovalAnswer(request: RequestID("6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c")!,
+                                                                              approval: plan.id, option: "change", text: "add tests"))),
+            try ProtocolLine.ok(id: 6, ApprovalAnswerResult.won),
+            try item(1, .approvalClosed(ApprovalClosed(id: plan.id, by: .chat))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .working))),
         ]
     }
 
