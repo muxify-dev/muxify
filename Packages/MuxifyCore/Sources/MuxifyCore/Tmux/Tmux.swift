@@ -460,6 +460,12 @@ public enum Tmux {
         return snapshot
     }
 
+    /// `text` as one tmux argument that tmux keeps as it is. tmux reads an argument that ends in `;` as the end of a
+    /// command and drops the `;`, and one that ends in `\;` as a `;`: a backslash before the last `;` keeps it.
+    static func argument(_ text: String) -> String {
+        text.hasSuffix(";") ? String(text.dropLast()) + "\\;" : text
+    }
+
     public static func shellQuote(_ value: String) -> String {
         // Remote SSH commands first pass through the account's login shell.
         // Quote apostrophes/backslashes in separate double-quoted fragments:

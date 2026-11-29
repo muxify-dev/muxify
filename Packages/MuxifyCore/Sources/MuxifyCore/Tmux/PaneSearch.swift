@@ -70,7 +70,7 @@ public enum PaneSearch {
         let send = ["send-keys", "-X", "-t", target]
         let search: [String] = switch step {
         // The '=' prefix searches for plain text. A changed query goes back to where the search began.
-        case .query: send + ["search-backward-incremental", argument("=" + query)]
+        case .query: send + ["search-backward-incremental", Tmux.argument("=" + query)]
         case .next: send + ["search-again"]
         // With emacs keys, which tmux takes when EDITOR names no vi, a search down finds the match under the
         // cursor too and leaves the cursor after it. One cell right skips the current match, and a search up
@@ -122,11 +122,6 @@ public enum PaneSearch {
             rest = rest[range.upperBound...]
         }
         return count
-    }
-
-    /// tmux reads an argument that ends in `;` as the end of a command, unless a backslash comes before it.
-    static func argument(_ text: String) -> String {
-        text.hasSuffix(";") ? String(text.dropLast()) + "\\;" : text
     }
 }
 

@@ -235,7 +235,7 @@ public struct ViewCommandExecutor {
             part.append(contentsOf: scalars[start..<min(start + pastePart, scalars.count)])
             return String(part)
         }
-        return parts.enumerated().map { at, part in ["set-buffer", "-b", buffer] + (at > 0 ? ["-a"] : []) + ["--", part] }
+        return parts.enumerated().map { at, part in ["set-buffer", "-b", buffer] + (at > 0 ? ["-a"] : []) + ["--", Tmux.argument(part)] }
             + [["paste-buffer", "-d", "-p", "-r", "-b", buffer, "-t", pane]]
     }
 
