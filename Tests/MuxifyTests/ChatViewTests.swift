@@ -392,6 +392,27 @@ final class ChatViewTests: XCTestCase {
         XCTAssertFalse(chat.answering.contains("p1"), "the closed Approval stayed in the answers on their way")
     }
 
+    /// A long plan's box takes at most a part of the Pane's height and scrolls inside, and the cards together take at most a
+    /// part of the space between the Status line and the input, so in a short Pane a long plan and a second card leave the
+    /// list its place.
+    func testALongPlanAndASecondCardInAShortPaneLeaveTheListItsPlace() async throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link, height: 300)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        let plan = Approval(id: "plan", kind: .plan, title: "Claude Code has a plan",
+                            body: (1...2000).map { "- Step \($0): change the parser and test it" }.joined(separator: "\n"), terminal: .live,
+                            options: [Approval.Option(id: "change", label: "Change the plan…", takesText: true),
+                                      Approval.Option(id: "terminal", label: "Approve in Terminal", style: .primary, toTerminal: true)])
+        link.sendConversation([.approval(plan), .approval(approval("p1")), head("a", count: 0, approvals: ["plan", "p1"])])
+        await eventually("the two cards did not come") { chat.approvals.count == 2 }
+        let list = try XCTUnwrap(chat.keyView)
+        await eventually("the list has no height under a long plan and a second card in a short Pane") {
+            list.window?.contentView?.layoutSubtreeIfNeeded()
+            return list.frame.height >= 60
+        }
+    }
+
     func testAQuestionsPicksAndTypedAnswersGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView() async {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
@@ -450,11 +471,11 @@ final class ChatViewTests: XCTestCase {
     // MARK: The input
 
     /// The Chat View drawn in a hidden window, as the App Window draws it, with its link's tmux commands sent to `link`.
-    private func drawn(on link: FakeEnvironmentLink) -> (chat: ChatView, window: NSWindow) {
+    private func drawn(on link: FakeEnvironmentLink, height: CGFloat = 500) -> (chat: ChatView, window: NSWindow) {
         _ = NSApplication.shared
         let chat = chatView(on: link)
         chat.makeRunner = { { try await link.view($0) } }
-        let frame = NSRect(x: 0, y: 0, width: 600, height: 500)
+        let frame = NSRect(x: 0, y: 0, width: 600, height: height)
         let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         let host = NSHostingView(rootView: ChatViewPanel(chatView: chat))

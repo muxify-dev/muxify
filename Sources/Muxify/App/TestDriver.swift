@@ -528,6 +528,17 @@ enum TestDriver {
             NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
             return ["rows": [], "pressed": true]
         }
+        // Sets the size of the first App Window, as a drag of its corner does, and keeps its top left corner. The answer
+        // has the size it had, so that a check can put it back.
+        if name == "window_size" {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.windowController is AppWindowController }),
+                  let width = command["width"] as? Double, let height = command["height"] as? Double else {
+                return ["rows": [], "pressed": false]
+            }
+            let before = window.frame
+            window.setFrame(NSRect(x: before.minX, y: before.maxY - height, width: width, height: height), display: true)
+            return ["rows": [], "pressed": true, "size": [Double(before.width), Double(before.height)]]
+        }
         // The main menu bar as data, each menu with the items it updates before it opens, without opening one.
         if name == "menus" {
             guard let mainMenu = updatedMainMenu() else { return ["rows": [], "pressed": false] }

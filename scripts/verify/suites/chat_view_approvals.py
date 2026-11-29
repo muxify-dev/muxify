@@ -15,6 +15,7 @@ Run from the repo root after `make build`:
 import json
 import os
 import pathlib
+import re
 import statistics
 import subprocess
 import sys
@@ -59,6 +60,11 @@ def plan_payload(transcript, cwd, plan):
     return dict(session_id=CONVERSATION, transcript_path=str(transcript), cwd=str(cwd), permission_mode='plan',
                 hook_event_name='PermissionRequest', tool_name='ExitPlanMode',
                 tool_input=dict(plan=plan, planFilePath=str(cwd/'plan.md')))
+
+
+def frame(row):
+    """x, y, width and height of a dump row's accessibilityFrame, in screen points."""
+    return tuple(map(float, re.findall(r'-?[\d.]+', row['accessibilityFrame'])))
 
 
 def start_hook(env, body):
@@ -348,6 +354,31 @@ class ChatViewApprovals(unittest.TestCase):
         self.assertEqual(decision['updatedInput']['answers'],
                          {'Which colour?': 'Purple, dark', 'Which fruits?': 'Apple, Plum, "Kiwi, gold"'})
         self.assertEqual(decision['updatedInput']['questions'], body['tool_input']['questions'])
+
+    def test_a_long_plan_and_a_second_card_in_a_short_pane_leave_the_list_its_place(self):
+        # The Chat View takes the App Window's place for its Pane, so a short App Window makes a short Pane. The plan's box
+        # takes at most 40% of the Pane, and the cards at most 60% of the place above the input, so the list keeps a height.
+        size = self.s.act('window_size', width=900, height=360)['size']
+        self.addCleanup(lambda: self.s.act('window_size', width=size[0], height=size[1]))
+        plan = '# A long plan\n\n' + ''.join('- Step %04d: change the parser and test it.\n' % n for n in range(1, 2000))
+        process, _ = self.hook(body=plan_payload(self.transcript, self.s.root, plan))
+        self.card('the plan did not show as a card', key='approval-option-change')
+        second, _ = self.hook()
+        rs = self.card('the second card did not show', key='approval-option-allow')
+        rs = self.s.wait_rows(lambda rs: frame(self.s.row('chat-view', rs))[3] <= 400 and self.s.has('approval-plan-box', rs),
+                              'the Chat View did not get short with its App Window')
+        pane, status, cards, box = (frame(self.s.row(key, rs)) for key in ('chat-view', 'chat-status', 'approval-cards', 'approval-plan-box'))
+        # Screen points from the bottom: the list is between the Status line's bottom and the cards' top.
+        list_height = status[1] - (cards[1] + cards[3])
+        print('chat_view_approvals: short Pane %.0f pt; list %.0f pt; cards %.0f pt; plan box %.0f pt'
+              % (pane[3], list_height, cards[3], box[3]), file=sys.stderr)
+        self.assertGreater(list_height, 40, 'the list has no height under a long plan and a second card in a %.0f point Pane' % pane[3])
+        self.assertLessEqual(box[3], pane[3] * .4 + 1, 'the plan box is taller than 40% of the Pane')
+        self.snapshot('plan-short-pane.png')
+        for hook in (process, second):
+            hook.kill()
+            hook.wait()
+        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the cards stayed after their hooks ended', seconds=5)
 
     def test_plan_card_change_sends_deny_with_the_text(self):
         plan = '# Plan\n\n1. Make the file **x**\n2. Check it with `ls`'

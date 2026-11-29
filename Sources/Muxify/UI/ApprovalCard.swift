@@ -15,6 +15,8 @@ struct ApprovalCard: View {
     let approval: Approval
     let answering: Bool
     let failure: String?
+    /// The most a plan's box takes: the Chat View gives a part of the Pane's height.
+    let planHeight: CGFloat
     /// The text of the option that takes text. The Chat View keeps it, so it stays while the card redraws.
     @Binding var text: String
     let answer: (Pick) -> Void
@@ -33,10 +35,11 @@ struct ApprovalCard: View {
     /// The question whose "Other…" field has Focus.
     @FocusState private var otherHasFocus: String?
 
-    init(approval: Approval, answering: Bool, failure: String?, text: Binding<String>, answer: @escaping (Pick) -> Void) {
+    init(approval: Approval, answering: Bool, failure: String?, planHeight: CGFloat, text: Binding<String>, answer: @escaping (Pick) -> Void) {
         self.approval = approval
         self.answering = answering
         self.failure = failure
+        self.planHeight = planHeight
         _text = text
         self.answer = answer
         _picks = State(initialValue: QuestionPicks(questions: approval.questions))
@@ -64,7 +67,8 @@ struct ApprovalCard: View {
                     .textSelection(.enabled)
                     .accessibilityIdentifier("approval-body")
                 }
-                .frame(height: fontSize(320))
+                .frame(height: planHeight)
+                .accessibilityIdentifier("approval-plan-box")
             } else if !approval.body.isEmpty {
                 ScrollView {
                     bodyText
@@ -72,7 +76,7 @@ struct ApprovalCard: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("approval-body")
                 }
-                .frame(maxHeight: fontSize(approval.kind == .plan ? 320 : 120))
+                .frame(maxHeight: approval.kind == .plan ? planHeight : fontSize(120))
                 .fixedSize(horizontal: false, vertical: true)
             }
             if !approval.questions.isEmpty {

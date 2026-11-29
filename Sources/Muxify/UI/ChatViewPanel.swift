@@ -7,6 +7,11 @@ import MuxifyCore
 struct ChatViewPanel: View {
     let chatView: ChatView
     @Environment(\.interfaceFontSize) private var fontSize
+    /// The Pane's height.
+    @State private var height: CGFloat = 0
+
+    /// A plan's box takes 40% of the Pane and scrolls inside: a fixed box hid all of a short Pane.
+    private var planHeight: CGFloat { height > 0 ? height * 0.4 : fontSize(320) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -39,33 +44,39 @@ struct ChatViewPanel: View {
                     .accessibilityIdentifier("chat-status")
                 Divider()
             }
-            ZStack {
-                ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, anchorKey: chatView.anchorKey,
-                             fontSize: fontSize(13))
-                if let empty = chatView.emptyState {
-                    Text(empty)
-                        .font(fontSize.font(13))
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("chat-empty")
-                }
-            }
-            if !chatView.approvals.isEmpty {
-                VStack(spacing: 8) {
-                    ForEach(chatView.approvals, id: \.id) { approval in
-                        ApprovalCard(approval: approval, answering: chatView.answering.contains(approval.id),
-                                     failure: chatView.answerFailures[approval.id],
-                                     text: Binding { chatView.approvalTexts[approval.id] ?? "" } set: { chatView.approvalTexts[approval.id] = $0 }) { pick in
-                            chatView.answer(approval, pick)
-                        }
+            ListAndCards {
+                ZStack {
+                    ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, anchorKey: chatView.anchorKey,
+                                 fontSize: fontSize(13))
+                    if let empty = chatView.emptyState {
+                        Text(empty)
+                            .font(fontSize.font(13))
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("chat-empty")
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
+                if !chatView.approvals.isEmpty {
+                    ScrollView {
+                        VStack(spacing: 8) {
+                            ForEach(chatView.approvals, id: \.id) { approval in
+                                ApprovalCard(approval: approval, answering: chatView.answering.contains(approval.id),
+                                             failure: chatView.answerFailures[approval.id], planHeight: planHeight,
+                                             text: Binding { chatView.approvalTexts[approval.id] ?? "" } set: { chatView.approvalTexts[approval.id] = $0 }) { pick in
+                                    chatView.answer(approval, pick)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
+                    .accessibilityIdentifier("approval-cards")
+                }
             }
             Divider()
             input
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
         .background(Color(nsColor: .windowBackgroundColor))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-view")
@@ -111,5 +122,26 @@ struct ChatViewPanel: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+}
+
+/// The list over the cards of the open Approvals. The cards take their own height up to 60% of the place, and scroll inside
+/// when they need more; the list takes the rest, so a long plan and a second card in a short Pane leave it a height.
+private struct ListAndCards: Layout {
+    static let cardsShare: CGFloat = 0.6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let list = subviews.first else { return }
+        var cardsHeight: CGFloat = 0
+        if subviews.count > 1 {
+            let cards = subviews[1]
+            cardsHeight = min(cards.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height, bounds.height * Self.cardsShare)
+            cards.place(at: CGPoint(x: bounds.minX, y: bounds.maxY - cardsHeight), proposal: ProposedViewSize(width: bounds.width, height: cardsHeight))
+        }
+        list.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height - cardsHeight))
     }
 }
