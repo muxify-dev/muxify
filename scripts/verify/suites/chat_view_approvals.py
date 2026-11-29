@@ -308,6 +308,25 @@ class ChatViewApprovals(unittest.TestCase):
         output, _ = finish(process, 5)
         self.assertEqual(output, '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"add tests"}}}')
 
+    def test_plan_card_change_does_not_send_a_blank_text(self):
+        process, _ = self.hook(body=plan_payload(self.transcript, self.s.root, '1. Make the file x'))
+        self.card('the plan did not show as a card', key='approval-option-change')
+        self.s.act('press', 'approval-option-change')
+        self.s.wait_rows(lambda rs: self.s.has('approval-text', rs), '"Change the plan…" did not open the text field in the card')
+        self.s.act('set', 'approval-text', '  ')
+        self.s.wait_rows(lambda rs: self.s.row('approval-text', rs).get('accessibilityValue') == '  ', 'the field does not hold the text')
+        self.s.act('press', 'approval-text-send')
+        # A press that sent would answer the hook within about 50 ms (test_answer_latency_p95_is_under_500_ms).
+        time.sleep(.5)
+        self.assertIsNone(process.poll(), 'a blank text changed the plan: %r' % (process.poll() is not None and process.stdout.read()))
+        rs = self.s.rows()
+        self.assertFalse(self.s.has('approval-failure', rs), 'Send sent the blank text: %r' % self.s.row('approval-failure', rs))
+        self.s.act('set', 'approval-text', 'add tests')
+        self.s.wait_rows(lambda rs: self.s.row('approval-text', rs).get('accessibilityValue') == 'add tests', 'the field does not hold the text')
+        self.s.act('press', 'approval-text-send')
+        output, _ = finish(process, 5)
+        self.assertIn('"message":"add tests"', output)
+
     def test_plan_card_approve_in_terminal_returns_no_decision_and_shows_the_terminal(self):
         process, _ = self.hook(body=plan_payload(self.transcript, self.s.root, '1. Make the file x'))
         self.card('the plan did not show as a card', key='approval-option-change')
@@ -340,17 +359,23 @@ class ChatViewApprovals(unittest.TestCase):
         line = '- Step %04d: change the parser so that it reads one **more** field, and test it with `make test`.\n'
         plan = '# A long plan\n\n' + ''.join(line % n for n in range(1, 10000))
         plan = plan.encode()[:50 * 1024].decode(errors='ignore')
-        tools, plans = [], []
+        # The same plan as one line: a line is laid out whole, so a plan with no line break must not be one long line.
+        one_line = plan.replace('\n', ' ')
+        tools, plans, one_lines = [], [], []
         for _ in range(10):
             command = 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
             tools.append(self.drawn_after_hook_start(payload(command, self.transcript, self.s.root), 'approval-option-allow'))
             plans.append(self.drawn_after_hook_start(plan_payload(self.transcript, self.s.root, plan), 'approval-option-change'))
-        tool, plan_time = statistics.median(tools), statistics.median(plans)
-        print('chat_view_approvals: hook start to drawn card, ms; tool: %s, median %.0f; 50 KB plan: %s, median %.0f'
-              % (' '.join('%.0f' % (t * 1000) for t in tools), tool * 1000, ' '.join('%.0f' % (t * 1000) for t in plans),
-                 plan_time * 1000), file=sys.stderr)
-        self.assertLess(plan_time, .5, 'the plan card took %.0f ms' % (plan_time * 1000))
-        self.assertLess(plan_time, 2 * tool, 'the plan card took %.0f ms, the tool card %.0f ms' % (plan_time * 1000, tool * 1000))
+            one_lines.append(self.drawn_after_hook_start(plan_payload(self.transcript, self.s.root, one_line), 'approval-option-change'))
+        ms = lambda times: ' '.join('%.0f' % (t * 1000) for t in times)
+        tool = statistics.median(tools)
+        print('chat_view_approvals: hook start to drawn card, ms; tool: %s, median %.0f; 50 KB plan: %s, median %.0f; '
+              '50 KB plan in one line: %s, median %.0f' % (ms(tools), tool * 1000, ms(plans), statistics.median(plans) * 1000,
+                                                          ms(one_lines), statistics.median(one_lines) * 1000), file=sys.stderr)
+        for name, times in (('plan', plans), ('plan in one line', one_lines)):
+            plan_time = statistics.median(times)
+            self.assertLess(plan_time, .5, 'the %s card took %.0f ms' % (name, plan_time * 1000))
+            self.assertLess(plan_time, 2 * tool, 'the %s card took %.0f ms, the tool card %.0f ms' % (name, plan_time * 1000, tool * 1000))
 
 
 if __name__ == '__main__':

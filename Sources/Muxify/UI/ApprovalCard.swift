@@ -24,9 +24,21 @@ struct ApprovalCard: View {
     @State private var confirming: String?
     /// The option whose text field is open.
     @State private var writing: String?
-    /// The labels picked so far, by question id, for a question that waits for "Send answers".
-    @State private var picks: [String: [String]] = [:]
+    /// The labels picked so far, for questions that wait for "Send answers".
+    @State private var picks: QuestionPicks
+    /// The plan's text, made once for the Approval: each redraw of the Chat View makes the card again, and each made the
+    /// plan's lines again.
+    @State private var planText = PlanText.Memo()
     @FocusState private var fieldHasFocus: Bool
+
+    init(approval: Approval, answering: Bool, failure: String?, text: Binding<String>, answer: @escaping (Pick) -> Void) {
+        self.approval = approval
+        self.answering = answering
+        self.failure = failure
+        _text = text
+        self.answer = answer
+        _picks = State(initialValue: QuestionPicks(questions: approval.questions))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -39,12 +51,12 @@ struct ApprovalCard: View {
                 .font(fontSize.font(13, weight: .semibold))
                 .textSelection(.enabled)
                 .accessibilityIdentifier("approval-title")
-            if approval.kind == .plan, let lines = longPlanLines {
-                // A long plan lays out only the lines in view: a whole 50 KB Text in the card took about 0.5 s to draw.
+            if approval.kind == .plan, case .rows(let rows) = planText.text(for: approval) {
+                // A long plan lays out only the rows in view: a whole 50 KB Text in the card took about 0.5 s to draw.
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(lines.indices, id: \.self) { at in
-                            body(lines[at]).frame(maxWidth: .infinity, alignment: .leading)
+                        ForEach(rows.indices, id: \.self) { at in
+                            Text(PlanText.styled(rows[at])).font(fontSize.font(12)).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
                     .textSelection(.enabled)
@@ -53,7 +65,7 @@ struct ApprovalCard: View {
                 .frame(height: fontSize(320))
             } else if !approval.body.isEmpty {
                 ScrollView {
-                    body(approval.body)
+                    bodyText
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityIdentifier("approval-body")
@@ -87,28 +99,17 @@ struct ApprovalCard: View {
         .onChange(of: approval.id) {
             confirming = nil
             writing = nil
-            picks = [:]
+            picks = QuestionPicks(questions: approval.questions)
             text = ""
         }
     }
 
-    /// The lines of a plan too long to show whole in the card, nil for a shorter plan, which takes only the room it needs.
-    private var longPlanLines: [String]? {
-        guard approval.body.utf8.count > 4096 else { return nil }
-        return approval.body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-    }
-
-    /// A plan is markdown, so it shows with its inline styles and its own line breaks. A tool's input stays monospaced.
-    private func body(_ text: String) -> Text {
-        guard approval.kind == .plan else { return Text(text).font(.system(size: fontSize(12), design: .monospaced)) }
-        let styled = (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+    /// A plan shows with its inline styles and its own line breaks. A tool's input stays monospaced.
+    private var bodyText: Text {
+        guard approval.kind == .plan else { return Text(approval.body).font(.system(size: fontSize(12), design: .monospaced)) }
+        guard case .whole(let styled) = planText.text(for: approval) else { return Text("") }
         return Text(styled).font(fontSize.font(12))
     }
-
-    /// One question that takes one label answers at its first tap. Several questions, or one that takes more labels, wait
-    /// for "Send answers" until each question has its label.
-    private var answersAtOnce: Bool { approval.questions.count == 1 && approval.questions[0].multi == false }
 
     private var questions: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -125,10 +126,10 @@ struct ApprovalCard: View {
                     }
                 }
             }
-            if !answersAtOnce {
-                Button("Send answers") { answer(.answers(picks)) }
+            if !picks.answersAtOnce {
+                Button("Send answers") { answer(.answers(picks.picked)) }
                     .buttonStyle(.borderedProminent)
-                    .disabled(approval.questions.contains { picks[$0.id]?.isEmpty ?? true })
+                    .disabled(!picks.complete)
                     .accessibilityIdentifier("approval-send-answers")
             }
         }
@@ -136,9 +137,9 @@ struct ApprovalCard: View {
 
     private func pickButtons(_ question: Approval.Question) -> some View {
         ForEach(question.options, id: \.id) { option in
-            let picked = picks[question.id]?.contains(option.id) == true
+            let picked = picks.isPicked(option.id, of: question.id)
             Button {
-                pick(option, of: question)
+                if let answers = picks.tap(option.id, of: question) { answer(.answers(answers)) }
             } label: {
                 Label(option.label, systemImage: "checkmark")
                     .labelStyle(PickLabelStyle(picked: picked))
@@ -148,17 +149,6 @@ struct ApprovalCard: View {
             .accessibilityIdentifier("approval-pick-\(question.id)-\(option.id)")
             .accessibilityValue(picked ? "on" : "off")
         }
-    }
-
-    private func pick(_ option: Approval.Option, of question: Approval.Question) {
-        if answersAtOnce { return answer(.answers([question.id: [option.id]])) }
-        var picked = picks[question.id] ?? []
-        if let at = picked.firstIndex(of: option.id) {
-            picked.remove(at: at)
-        } else {
-            picked = question.multi ? picked + [option.id] : [option.id]
-        }
-        picks[question.id] = picked
     }
 
     private var buttons: some View {
@@ -176,14 +166,16 @@ struct ApprovalCard: View {
     }
 
     private func field(for option: Approval.Option) -> some View {
-        HStack(spacing: 8) {
+        let sends = Self.sends(text, in: approval)
+        return HStack(spacing: 8) {
             TextField(approval.kind == .plan ? "What should change?" : "Tell the Agent why (optional)", text: $text)
                 .textFieldStyle(.roundedBorder)
                 .focused($fieldHasFocus)
-                .onSubmit { answer(.option(option, text: text)) }
+                .onSubmit { if sends { answer(.option(option, text: text)) } }
                 .accessibilityIdentifier("approval-text")
             Button(option.label.trimmingCharacters(in: CharacterSet(charactersIn: "…"))) { answer(.option(option, text: text)) }
                 .tint(option.style == .destructive ? .red : nil)
+                .disabled(!sends)
                 .accessibilityIdentifier("approval-text-send")
             Button("Cancel") {
                 writing = nil
@@ -193,6 +185,12 @@ struct ApprovalCard: View {
         }
         // The field appears in place of the buttons: it takes Focus once it is in the window.
         .task { fieldHasFocus = true }
+    }
+
+    /// Whether the field's text can go: "Change the plan…" asks the model for a change, so it needs words, and the Claude
+    /// Code Adapter refuses it without them. "Deny…" sends its default reason.
+    static func sends(_ text: String, in approval: Approval) -> Bool {
+        approval.kind != .plan || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func pick(_ option: Approval.Option) {
@@ -216,6 +214,92 @@ private struct PickLabelStyle: LabelStyle {
         HStack(spacing: 4) {
             if picked { configuration.icon }
             configuration.title
+        }
+    }
+}
+
+/// The labels picked on a question card, by question id. One question that takes one label answers at its first tap.
+/// Several questions, or one that takes more labels, wait for "Send answers" until each question has its label.
+struct QuestionPicks: Equatable {
+    let questions: [Approval.Question]
+    private(set) var picked: [String: [String]] = [:]
+
+    var answersAtOnce: Bool { questions.count == 1 && !questions[0].multi }
+
+    /// Each question has a label, so "Send answers" is on.
+    var complete: Bool { questions.allSatisfy { !(picked[$0.id] ?? []).isEmpty } }
+
+    func isPicked(_ option: String, of question: String) -> Bool { picked[question]?.contains(option) == true }
+
+    /// A tap on a label: it answers at once, and gives the answers to send, or it picks the label, or unpicks it. A question
+    /// that takes one label swaps its pick.
+    mutating func tap(_ option: String, of question: Approval.Question) -> [String: [String]]? {
+        if answersAtOnce { return [question.id: [option]] }
+        var labels = picked[question.id] ?? []
+        if let at = labels.firstIndex(of: option) {
+            labels.remove(at: at)
+        } else {
+            labels = question.multi ? labels + [option] : [option]
+        }
+        picked[question.id] = labels
+        return nil
+    }
+}
+
+/// A plan's text, made once for its Approval. Each line is styled as inline markdown by itself, in a short plan and in a
+/// long one, so the two show the same: a style that spans a line break shows its marks in both. A long plan comes as rows
+/// that a lazy list lays out and styles only in view, since a whole 50 KB plan as one Text took about 0.5 s to lay out and
+/// styling it all at once added about 25 ms to the card's first frame. A line longer than `rowLength` is cut into rows,
+/// at its last space before the limit when it has one: one 50 KB line as one Text took about 0.3 s. A style that spans
+/// such a cut shows its marks.
+enum PlanText: Equatable {
+    case whole(AttributedString)
+    case rows([Substring])
+
+    /// A plan longer than this, in UTF-8 bytes, shows as rows in a box of fixed height.
+    static let longBytes = 4096
+    /// The most characters in one row of a long plan.
+    static let rowLength = 1000
+
+    init(_ plan: String) {
+        let lines = plan.split(separator: "\n", omittingEmptySubsequences: false)
+        guard plan.utf8.count > Self.longBytes else {
+            var whole = AttributedString()
+            for (at, line) in lines.enumerated() {
+                if at > 0 { whole.append(AttributedString("\n")) }
+                whole.append(Self.styled(line))
+            }
+            self = .whole(whole)
+            return
+        }
+        self = .rows(lines.flatMap(Self.rows))
+    }
+
+    static func styled(_ line: Substring) -> AttributedString {
+        (try? AttributedString(markdown: String(line), options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(line)
+    }
+
+    /// A line in rows of at most `rowLength` characters, each cut after its last space when it has one.
+    private static func rows(_ line: Substring) -> [Substring] {
+        var rows: [Substring] = [], rest = line
+        while let limit = rest.index(rest.startIndex, offsetBy: rowLength, limitedBy: rest.endIndex), limit < rest.endIndex {
+            let end = rest[..<limit].lastIndex(of: " ").map(rest.index(after:)) ?? limit
+            rows.append(rest[..<end])
+            rest = rest[end...]
+        }
+        return rows + [rest]
+    }
+
+    /// The styled text of one Approval's plan, kept while the card shows that Approval.
+    final class Memo {
+        private var made: (id: String, text: PlanText)?
+
+        func text(for approval: Approval) -> PlanText {
+            if let made, made.id == approval.id { return made.text }
+            let text = PlanText(approval.body)
+            made = (approval.id, text)
+            return text
         }
     }
 }
