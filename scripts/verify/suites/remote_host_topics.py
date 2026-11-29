@@ -479,6 +479,50 @@ exec /bin/sh -c "$command"
         self.s.wait_rows(lambda rs: self.s.row('chat-input', rs).get('accessibilityValue', '') == '',
                          'the input kept the text that reached the Host Pane')
 
+    def test_a_tool_approval_on_the_host_shows_as_a_card_and_allow_once_answers_it(self):
+        # The Extension's hook runs on the Host, with the Host's home and PATH: the Host Server is its watcher, and the
+        # Remote App Window shows its card (ADR 0109).
+        self.use('serving')
+        self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
+        pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', '=start:', '-n', 'approval', 'sleep 600')
+        transcript = self.s.root/'approval-transcript'/(CLAUDE_CONVERSATION + '.jsonl')
+        transcript.parent.mkdir()
+        transcript.write_bytes(CLAUDE_FIXTURE.read_bytes())
+        for option, value in [('@muxify_agent', 'claude'), ('@muxify_agent_status', 'working'),
+                              ('@muxify_agent_conversation', CLAUDE_CONVERSATION), ('@muxify_agent_transcript', str(transcript))]:
+            self.s.tmux('set-option', '-p', '-t', pane, option, value)
+        tty = self.own_client_tty()
+        self.s.tmux('switch-client', '-c', tty, '-t', pane)
+        wait(lambda: self.s.tmux('display-message', '-p', '-c', tty, '#{pane_id}') == pane, 'the Client did not move to the Agent Pane')
+        self.s.wait_rows(lambda rs: self.s.has('chat-status', rs), 'the Remote App Window shows no Chat View of the Host\'s Agent', seconds=30)
+        watching = self.home/'.local/state/muxify/watching'
+        wait(lambda: watching.exists() and any(n.startswith(CLAUDE_CONVERSATION + '.') for n in os.listdir(watching)),
+             'the Host Server holds no presence file for the Chat View', seconds=10)
+
+        environment = {k: v for k, v in self.s.env.items() if k not in ('TMUX', 'TMUX_PANE', 'XDG_CONFIG_HOME', 'XDG_STATE_HOME')}
+        environment.update(HOME=str(self.home), TMUX_TMPDIR=str(self.s.root/'tmux'), PATH=str(self.host_bin) + ':' + environment.get('PATH', ''))
+        command = 'touch %s' % (self.s.root/'remote-x1')
+        body = dict(session_id=CLAUDE_CONVERSATION, transcript_path=str(transcript), cwd=str(self.projects), permission_mode='default',
+                    hook_event_name='PermissionRequest', tool_name='Bash', tool_input=dict(command=command, description='Make a file'),
+                    permission_suggestions=[])
+        hook = pathlib.Path(__file__).resolve().parents[3]/'extensions/claude/muxify-approval.sh'
+        process = subprocess.Popen(['/bin/sh', str(hook)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   env=environment)
+        process.stdin.write(json.dumps(body).encode())
+        process.stdin.close()
+        try:
+            rs = self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs), 'the Host\'s Approval did not show as a card', seconds=15)
+            self.assertFalse(self.s.has('approval-option-always', rs), 'a payload with no suggestions offered "Always allow…"')
+            self.s.act('press', 'approval-option-allow')
+            process.wait(timeout=10)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        self.assertEqual(process.stdout.read().decode(),
+                         '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}')
+        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its answer')
+
     def test_a_fetch_from_the_git_view_asks_the_hosts_ssh_passphrase_hidden_and_the_answer_reaches_git(self):
         self.use('serving')
         self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')

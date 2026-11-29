@@ -389,6 +389,8 @@ final class ChatView {
     private(set) var answering: Set<String> = []
     /// Why the last answer to an Approval did not reach it, until the user answers again.
     private(set) var answerFailures: [String: String] = [:]
+    /// The text in each card's field, for an option that takes text.
+    var approvalTexts: [String: String] = [:]
 
     /// Sends the user's pick to the Approval's hook. The card goes when its `approval_closed` comes; a refusal says that the
     /// Approval was closed already, so the card goes at once. An option that gives the Approval back to the terminal also
@@ -411,6 +413,7 @@ final class ChatView {
         answering.remove(id)
         switch outcome {
         case .success(let result):
+            approvalTexts[id] = nil
             if result.refusal != nil, let at = stack.firstIndex(where: { $0.serial == serial }) {
                 stack[at].approvals.removeAll { $0.id == id }
             }

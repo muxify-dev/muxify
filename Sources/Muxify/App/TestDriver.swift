@@ -588,8 +588,9 @@ enum TestDriver {
                         }
                     } else {
                         _ = object.perform(Selectors.setValue, with: text)
-                        // A hidden field's binding hears only its delegate, as when the user types.
-                        if let field = field as? NSSecureTextField {
+                        // A field without keyboard focus, hidden or not: its binding hears only its delegate, as when the
+                        // user types.
+                        if let field {
                             field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
                         }
                     }

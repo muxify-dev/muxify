@@ -8,6 +8,8 @@ struct ApprovalCard: View {
     let approval: Approval
     let answering: Bool
     let failure: String?
+    /// The text of the option that takes text. The Chat View keeps it, so it stays while the card redraws.
+    @Binding var text: String
     let answer: (Approval.Option, String?) -> Void
 
     @Environment(\.interfaceFontSize) private var fontSize
@@ -15,7 +17,6 @@ struct ApprovalCard: View {
     @State private var confirming: String?
     /// The option whose text field is open.
     @State private var writing: String?
-    @State private var text = ""
     @FocusState private var fieldHasFocus: Bool
 
     var body: some View {
@@ -96,7 +97,8 @@ struct ApprovalCard: View {
             }
             .accessibilityIdentifier("approval-text-cancel")
         }
-        .onAppear { fieldHasFocus = true }
+        // The field appears in place of the buttons: it takes Focus once it is in the window.
+        .task { fieldHasFocus = true }
     }
 
     private func pick(_ option: Approval.Option) {
