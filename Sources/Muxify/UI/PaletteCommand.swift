@@ -48,6 +48,8 @@ enum PaletteCommand: String, CaseIterable {
     case chooseUnbenched = "Choose Unbenched…"
     case raiseBenchLine = "Raise the Bench line"
     case lowerBenchLine = "Lower the Bench line"
+    case moveBenchLineAbove = "Move Bench Line Above"
+    case moveBenchLineBelow = "Move Bench Line Below"
     case replaceFromBench = "Replace from Bench…"
     case showTerminal = "Show Terminal"
     case hideTerminal = "Hide Terminal"
@@ -127,6 +129,8 @@ enum PaletteCommand: String, CaseIterable {
         case .chooseUnbenched: .chooseUnbenched
         case .raiseBenchLine: .raiseBenchLine
         case .lowerBenchLine: .lowerBenchLine
+        case .moveBenchLineAbove: .moveBenchLineAbove
+        case .moveBenchLineBelow: .moveBenchLineBelow
         case .replaceFromBench: .replaceFromBench
         case .showTerminal, .hideTerminal: .toggleTerminal
         case .showBrowser, .hideBrowser: .toggleBrowser
@@ -158,7 +162,7 @@ enum PaletteCommand: String, CaseIterable {
         case .editTags: .verb(.topicTag)
         case .moveTopicUp, .moveTopicDown: .verbs([.topicMove, .sessionMove])
         case .chooseUnbenched: .verb(.topicChooseUnbenched)
-        case .raiseBenchLine, .lowerBenchLine: .verb(.boardBenchLine)
+        case .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove, .moveBenchLineBelow: .verb(.boardBenchLine)
         case .replaceFromBench: .verb(.topicReplaceFromBench)
         case .pinTopic: .verb(.topicPin)
         case .unpinTopic: .verb(.topicUnpin)
@@ -265,6 +269,8 @@ extension CommandPalette {
             case .chooseUnbenched: return store.canChooseUnbenched
             case .raiseBenchLine: return store.canMoveBenchLine(.up)
             case .lowerBenchLine: return store.canMoveBenchLine(.down)
+            case .moveBenchLineAbove: return canChangeTopics && store.currentActionCard.map { store.canMoveBenchLine(.above, of: $0) } == true
+            case .moveBenchLineBelow: return canChangeTopics && store.currentActionCard.map { store.canMoveBenchLine(.below, of: $0) } == true
             case .replaceFromBench: return store.canReplaceFromBench
             case .showTerminal: return !store.panelLayout.shows(.terminal) && store.canToggle(.terminal)
             case .hideTerminal: return store.panelLayout.shows(.terminal) && store.canToggle(.terminal)
@@ -336,6 +342,8 @@ extension CommandPalette {
         case .chooseUnbenched: store.presentChooseUnbenched(keepingHistory: true)
         case .raiseBenchLine: store.moveBenchLine(.up)
         case .lowerBenchLine: store.moveBenchLine(.down)
+        case .moveBenchLineAbove: if let card = store.currentActionCard { store.moveBenchLine(.above, of: card) }
+        case .moveBenchLineBelow: if let card = store.currentActionCard { store.moveBenchLine(.below, of: card) }
         case .replaceFromBench: store.presentReplaceFromBench(keepingHistory: true)
         case .nextSession, .previousSession, .nextTopic, .previousTopic:
             if let step = command.keybinding?.step { store.step(step.level, step.direction) }

@@ -49,6 +49,8 @@ struct SessionCardState: Equatable {
     /// card as it was.
     let selectedWindowID: String?
     let boardPresence: Bool?
+    let canMoveBenchLineAbove: Bool
+    let canMoveBenchLineBelow: Bool
     let changingTopic: Bool
     let showsAllRows: Bool
 
@@ -88,6 +90,8 @@ extension WorkspaceStore {
             formatted: sidebarText(.session, context: sidebarFormatContexts.sessions[session.id]),
             items: items, rows: sidebarRowStates(items), selectedWindowID: selected,
             boardPresence: boardPresence(of: .session(session.id)),
+            canMoveBenchLineAbove: canMoveBenchLine(.above, of: .session(session.id)),
+            canMoveBenchLineBelow: canMoveBenchLine(.below, of: .session(session.id)),
             changingTopic: changingTopic, showsAllRows: showsAllRows)
     }
 }
@@ -106,6 +110,9 @@ struct TopicCardState: Equatable {
     /// `boardPresence(of:)` and `canBench(_:)` of a Topic, for its menu.
     let boardPresence: Bool?
     let canBench: Bool
+    /// `canMoveBenchLine(_:of:)` of the card, for Move Bench Line Above and Below.
+    let canMoveBenchLineAbove: Bool
+    let canMoveBenchLineBelow: Bool
     let changingTopic: Bool
 }
 
@@ -124,9 +131,16 @@ extension WorkspaceStore {
             boardPresence = self.boardPresence(of: .topic(id))
             canBench = self.canBench(.topic(id))
         }
+        let card: ActionCard? = switch topic.id {
+        case .topic(let id): .topic(id)
+        case .session(let id): .boardSession(id)
+        case .noTopic: nil
+        }
         return TopicCardState(topic: topic, titles: titles, formatted: cardText(topic), tags: showsTags ? cardTags(topic) : nil,
                               holdsSelection: holdsSelection, showsAllRows: showsAllRows, selectedWindowID: selected,
                               rows: sidebarRowStates(items), boardPresence: boardPresence, canBench: canBench,
+                              canMoveBenchLineAbove: card.map { canMoveBenchLine(.above, of: $0) } ?? false,
+                              canMoveBenchLineBelow: card.map { canMoveBenchLine(.below, of: $0) } ?? false,
                               changingTopic: changingTopic)
     }
 

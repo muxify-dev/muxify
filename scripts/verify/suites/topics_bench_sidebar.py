@@ -287,6 +287,25 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertEqual(self.store.bench_line(), line, 'Lower moved the line at the end of the list')
         self.assertEqual(self.card_sequence('bench-raise'), sequence, 'Raise or Lower changed the order of the cards')
 
+    def test_move_bench_line_above_and_below_put_the_line_next_to_the_card_and_hide_where_it_already_is(self):
+        # The card's menu has these as accessibility actions (`listActions` in UI/SidebarView.swift), as `press` cannot open
+        # a context menu.
+        s = self.s
+        self.bench_topics('bench-side', in_play=1)
+        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
+        self.show_bench()
+        a, b, c = ('topic-bench-side-' + name for name in 'abc')
+        sequence = self.card_sequence('bench-side')
+        self.assertEqual(self.layout('bench-side'), 'a | b c')
+        def offered(key, action):
+            return s.driver('action', key, action)['pressed']
+        self.assertFalse(offered(a, 'Move Bench Line Below'), 'Below is offered where the line is already directly below the card')
+        self.assertFalse(offered(b, 'Move Bench Line Above'), 'Above is offered where the line is already directly above the card')
+        self.act_until(c, 'Move Bench Line Below', 'bench-side', 'a b c |', 'Below on the last card did not show every card')
+        self.act_until(b, 'Move Bench Line Above', 'bench-side', 'a | b c', 'Above on a middle card did not go after the card before it')
+        self.act_until(a, 'Move Bench Line Above', 'bench-side', '| a b c', 'Above on the first card did not go to the top')
+        self.assertEqual(self.card_sequence('bench-side'), sequence, 'a move of the line changed the order of the cards')
+
     def test_the_card_keys_number_only_cards_and_skip_the_bench_line(self):
         s = self.s
         windows = self.bench_topics('bench-keys')

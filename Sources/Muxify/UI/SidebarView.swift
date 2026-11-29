@@ -946,6 +946,14 @@ struct TopicCard: View, Equatable {
                 .accessibilityIdentifier("bench")
                 .disabled(store.changingTopic)
         }
+        if state.canMoveBenchLineAbove {
+            Button("Move Bench Line Above") { store.moveBenchLine(.above, of: .topic(id)) }
+                .accessibilityIdentifier("move-bench-line-above")
+        }
+        if state.canMoveBenchLineBelow {
+            Button("Move Bench Line Below") { store.moveBenchLine(.below, of: .topic(id)) }
+                .accessibilityIdentifier("move-bench-line-below")
+        }
     }
 
     /// A press on the Active Topic's header opens or closes the card; on another Topic's header it goes to that Topic,
@@ -1112,6 +1120,14 @@ private struct BoardSessionCard: View, Equatable {
         if !row.isPinned {
             Button("Bench") { store.bench(.boardSession(boardSession)) }
                 .disabled(store.changingTopic)
+        }
+        if state.canMoveBenchLineAbove {
+            Button("Move Bench Line Above") { store.moveBenchLine(.above, of: .boardSession(boardSession)) }
+                .accessibilityIdentifier("move-bench-line-above")
+        }
+        if state.canMoveBenchLineBelow {
+            Button("Move Bench Line Below") { store.moveBenchLine(.below, of: .boardSession(boardSession)) }
+                .accessibilityIdentifier("move-bench-line-below")
         }
         if let window {
             Button("Rename Session…") { store.palette.begin(.text(.renameSession(window)), text: window.sessionName) }
@@ -1351,6 +1367,14 @@ private struct SessionCard<Row: View>: View, Equatable {
             }
                 .accessibilityIdentifier(onBoard ? "bench" : "unbench")
                 .disabled(state.changingTopic)
+        }
+        if state.canMoveBenchLineAbove {
+            Button("Move Bench Line Above") { store.moveBenchLine(.above, of: .session(session.id)) }
+                .accessibilityIdentifier("move-bench-line-above")
+        }
+        if state.canMoveBenchLineBelow {
+            Button("Move Bench Line Below") { store.moveBenchLine(.below, of: .session(session.id)) }
+                .accessibilityIdentifier("move-bench-line-below")
         }
     }
 

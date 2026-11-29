@@ -24,6 +24,15 @@ extension TopicGroupID {
     }
 }
 
+/// The side of a card that Move Bench Line Above or Below puts the Bench line on.
+enum BenchLineSide { case above, below }
+
+/// A place for the Bench line among the cards that are not Pinned, as the drag of the line names it.
+enum BenchLineSlot: Equatable {
+    case top
+    case after(BoardCardID)
+}
+
 /// What a Sidebar drag moves, or lands next to: a card, or the Bench line, which is no card (ADR 0106). It exists in the
 /// app only, so a card operation never meets the line: ⌃N, Hints and every list of cards hold `BoardCardID`.
 enum BoardDragID: Hashable {
@@ -428,6 +437,21 @@ struct BoardModel {
     /// The cards that are not Pinned, cut at the Bench line, as `Board` cuts them. It does not follow the Sidebar mode,
     /// so the Bench Actions work in Sessions mode too.
     let cut: BenchLineCut<Row>
+
+    /// Where the Bench line goes for Move Bench Line Above or Below of `card`: directly above the card is directly below
+    /// the card before it, or the top of the cards that are not Pinned when it is the first of them. Nil when the line is
+    /// there already, and for a Pinned card or a card that is not on the Board.
+    func benchLineSlot(_ side: BenchLineSide, of card: BoardCardID) -> BenchLineSlot? {
+        let cards = (cut.above + cut.below).compactMap(\.id.listID)
+        guard let index = cards.firstIndex(of: card) else { return nil }
+        let lineIsBelow = index < cut.above.count
+        switch side {
+        case .below: return lineIsBelow && index == cut.above.count - 1 ? nil : .after(card)
+        case .above:
+            if !lineIsBelow && index == cut.above.count { return nil }
+            return index == 0 ? .top : .after(cards[index - 1])
+        }
+    }
 
     /// The slots of `list` that the item `id` can reach in a drag: the cards with its Pin and, among the cards that are
     /// not Pinned, the Bench line, which the user drags too, and the opened No Topic Session, which a card passes. A card

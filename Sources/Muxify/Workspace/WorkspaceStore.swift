@@ -343,6 +343,24 @@ final class WorkspaceStore {
         }
     }
 
+    /// Whether Move Bench Line Above or Below does something for `card`: the Host knows the Bench line, and the line is
+    /// not directly on that side of the card already. Never for a Pinned card.
+    func canMoveBenchLine(_ side: BenchLineSide, of card: ActionCard) -> Bool {
+        guard link.features.contains(.topics), link.features.contains(.benchLine), board.topicsEnabled, !changingTopic,
+              let id = group(of: card).listID else { return false }
+        return board.benchLineSlot(side, of: id) != nil
+    }
+
+    /// Move Bench Line Above puts the line directly above the card, so the card goes to the Bench. Move Bench Line Below
+    /// puts it directly below, so the card and every card above it show. The Host gets the request of a drag.
+    func moveBenchLine(_ side: BenchLineSide, of card: ActionCard) {
+        guard canMoveBenchLine(side, of: card), let id = group(of: card).listID, let slot = board.benchLineSlot(side, of: id) else { return }
+        switch slot {
+        case .top: moveBenchLine(after: nil)
+        case .after(let anchor): moveBenchLine(after: anchor)
+        }
+    }
+
     /// The Sidebar drag across the Bench line: the two cards exchange their places. While the Bench is hidden, the card
     /// that goes to the Bench shows under the line until the Sidebar folds it in.
     func tradeCard(_ id: BoardCardID, with other: BoardCardID) {
@@ -3192,6 +3210,8 @@ final class WorkspaceStore {
         case .chooseUnbenched: presentChooseUnbenched()
         case .raiseBenchLine: moveBenchLine(.up)
         case .lowerBenchLine: moveBenchLine(.down)
+        case .moveBenchLineAbove: if let card = currentActionCard { moveBenchLine(.above, of: card) }
+        case .moveBenchLineBelow: if let card = currentActionCard { moveBenchLine(.below, of: card) }
         case .replaceFromBench: presentReplaceFromBench()
         case .toggleTerminal: toggle(.terminal)
         case .toggleBrowser: toggle(.browser)
