@@ -29,7 +29,7 @@ extension EnvironmentService {
             let snapshot = try serverSnapshot()
             let contents = try store.read()
             let marks = AgentMarks(snapshot.agents, notifications: notifications)
-            let board = Board(records: contents.records, openPlaces: contents.openPlaces, boardSessions: contents.boardSessions,
+            let board = Board(records: contents.records, benchLine: contents.benchLine, boardSessions: contents.boardSessions,
                               windows: snapshot.windows, marks: marks, topics: topics)
             let input = GoToInput(board: offersTopics ? board : nil, records: contents.records, windows: snapshot.windows, sessionPaths: sessionPaths,
                                   sessionMarks: marks.sessions, tags: topics.tags, visits: try VisitStore(paths: paths).times(),

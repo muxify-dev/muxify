@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Topic records, the Open Places and the Board Sessions in the state database: the `topics`, `open_places` and
+/// The Topic records, the Bench line and the Board Sessions in the state database: the `topics`, `open_places` and
 /// `board_sessions` tables, how a record maps to a row, and the one-time import of `topics.json`.
 enum TopicTable {
     /// One row for each Topic, keyed by its id. Each scalar field has a column; `sessions` and `tags` are JSON text,
@@ -106,6 +106,10 @@ enum TopicTable {
         value?.text.flatMap { try? JSONDecoder().decode(type, from: Data($0.utf8)) }
     }
 
+    /// STOPGAP until step 3 adds the `bench_line` table and its import: the Bench line is the one row of `open_places`
+    /// with this id. The Open Places that an older build wrote stay there, and nothing reads them.
+    static let benchLineRow = "bench-line"
+
     // MARK: - Reads and writes
 
     /// Every record in id order, by bytes, the Open Places in the order they were added, and the Board Sessions in id
@@ -114,14 +118,12 @@ enum TopicTable {
         let records = try connection.query("SELECT id, \(quoted.joined(separator: ", ")) FROM topics ORDER BY id") { row in
             record(id: row.text(0) ?? "", Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, row.value(Int32($0 + 1))) }))
         }
-        let openPlaces = try connection.query(#"SELECT id, "order" FROM open_places ORDER BY rowid"#) { row in
-            OpenPlace(id: row.text(0) ?? "", order: row.double(1))
-        }
+        let benchLine = try connection.query(#"SELECT "order" FROM open_places WHERE id = ?"#, benchLineRow) { $0.double(0) }.first
         let boardSessions = try connection.query(#"SELECT id, "order", pinned, guest, session FROM board_sessions ORDER BY id"#) { row in
             BoardSession(id: row.text(0) ?? "", order: row.double(1), isPinned: row.value(2).isTrue, isGuest: row.value(3).isTrue,
                          session: decoded(JSONValue.self, row.value(4)) ?? .object([:]))
         }
-        return TopicContents(records: records, openPlaces: openPlaces, boardSessions: boardSessions)
+        return TopicContents(records: records, benchLine: benchLine, boardSessions: boardSessions)
     }
 
     static func insert(_ record: TopicRecord, _ connection: SQLiteConnection) throws {
@@ -132,7 +134,7 @@ enum TopicTable {
         while try statement.step() {}
     }
 
-    /// Writes what changed from `start` to `end`: new records, Open Places and Board Sessions are inserted, removed ones
+    /// Writes what changed from `start` to `end`: new records and Board Sessions are inserted, removed ones
     /// deleted, and a changed record or Board Session updates only the columns whose values differ. Nothing changed
     /// writes nothing.
     static func save(from start: TopicContents, to end: TopicContents, _ connection: SQLiteConnection) throws {
@@ -154,17 +156,8 @@ enum TopicTable {
             try statement.bind(changed.map { now[$0] } + [record.id])
             while try statement.step() {}
         }
-        let places = Dictionary(start.openPlaces.map { ($0.id, $0.order) }, uniquingKeysWith: { first, _ in first })
-        let kept = Set(end.openPlaces.map(\.id))
-        for id in places.keys.sorted() where !kept.contains(id) {
-            try connection.execute("DELETE FROM open_places WHERE id = ?", id)
-        }
-        for place in end.openPlaces {
-            switch places[place.id] {
-            case nil: try connection.execute(#"INSERT INTO open_places (id, "order") VALUES (?, ?)"#, place.id, place.order)
-            case place.order?: continue
-            default: try connection.execute(#"UPDATE open_places SET "order" = ? WHERE id = ?"#, place.order, place.id)
-            }
+        if let order = end.benchLine, order != start.benchLine {
+            try connection.execute(#"INSERT OR REPLACE INTO open_places (id, "order") VALUES (?, ?)"#, benchLineRow, order)
         }
         let boardSessions = Dictionary(start.boardSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let boardSessionIDs = Set(end.boardSessions.map(\.id))
@@ -195,14 +188,10 @@ enum TopicTable {
 
     // MARK: - The import
 
-    /// `topics.json` as an older Muxify wrote it: an object with a `records` array and an `open_places` array.
+    /// `topics.json` as an older Muxify wrote it: an object with a `records` array. Its `open_places` array is not
+    /// imported, since no card fills an Open Place any more (ADR 0106).
     private struct RecordsFile: Decodable {
         let records: [Entry]
-        let openPlaces: Places?
-
-        private enum CodingKeys: String, CodingKey {
-            case records, openPlaces = "open_places"
-        }
     }
 
     /// One entry of `records`: a record, or why it is not one, with its id when it has a string id.
@@ -215,15 +204,6 @@ enum TopicTable {
         init(from decoder: Decoder) throws {
             record = Result { try TopicRecord(from: decoder) }
             id = try? decoder.container(keyedBy: Key.self).decode(String.self, forKey: .id)
-        }
-    }
-
-    /// The `open_places` value: the Open Places, or why it is not a list of them.
-    private struct Places: Decodable {
-        let places: Result<[OpenPlace], Error>
-
-        init(from decoder: Decoder) throws {
-            places = Result { try [OpenPlace](from: decoder) }
         }
     }
 
@@ -251,16 +231,6 @@ enum TopicTable {
                 }
                 try insert(record, connection)
             }
-        }
-        switch file.openPlaces?.places {
-        case .success(let places)?:
-            for place in places {
-                try connection.execute(#"INSERT OR IGNORE INTO open_places (id, "order") VALUES (?, ?)"#, place.id, place.order)
-            }
-        case .failure(let error)?:
-            report("\(url.path): open_places is not a list of Open Places, so Muxify did not import them: \(error)")
-        case nil:
-            break
         }
         try StateDatabase.renameToMigrated(url)
     }

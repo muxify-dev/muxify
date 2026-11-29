@@ -665,9 +665,6 @@ final class HostEnvironmentLink: EnvironmentLink {
         }
     }
 
-    /// An older Muxify's Board Sessions are a Mac's records only: nothing to gather on a Host.
-    func gatherGuests(local: EnvironmentService?) async -> TopicFailure? { nil }
-
     func markTopicsRead(_ ids: Set<String>) async throws {
         guard serving else { throw EnvironmentLinkError.unsupported("Topics") }
         do {

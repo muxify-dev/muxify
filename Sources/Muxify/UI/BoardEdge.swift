@@ -51,63 +51,6 @@ struct BenchLine: View {
     }
 }
 
-/// The line between the In Play places and the Guests, which are In Play above `topics.in_play`. A drag across it trades.
-struct GuestsLine: View {
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
-            Text("Guests").font(fontSize.font(11, weight: .semibold)).lineLimit(1).fixedSize()
-            Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
-        }
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 8).frame(height: fontSize(20))
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Guests")
-        .accessibilityIdentifier("topics-guests-line")
-    }
-}
-
-/// An In Play place that no card fills. A click or its Hint's key goes to its Open Place page, where the card then
-/// shows as the Location, and a Guest or a Benched card dropped on it takes it.
-struct OpenPlaceCard: View {
-    let place: Int
-    let isLocation: Bool
-    let action: () -> Void
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        Button(action: action) {
-            HStack(spacing: 6) {
-                Image(systemName: "plus.circle").font(fontSize.font(11, weight: .semibold))
-                Text("Open Place").font(fontSize.font(12, weight: .medium))
-                CardHintSlot(target: .openPlace(place))
-                Spacer(minLength: 0)
-            }
-            .foregroundStyle(isLocation ? .primary : .secondary)
-            .padding(.horizontal, 10).frame(height: fontSize(32))
-            .contentShape(shape)
-            .overlay {
-                if isLocation {
-                    BalatroBorder(angle: 0, shape: shape)
-                } else {
-                    shape.strokeBorder(Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .takesFirstClick()
-        .accessibilityLabel("Open Place \(place)")
-        .accessibilityValue(isLocation ? "selected" : "")
-        .accessibilityIdentifier("open-place-\(place)")
-        // Outside the button's element, so the Hint is its own accessibility element, as on a Topic card.
-        .cardHints()
-        .accessibilityElement(children: .contain)
-    }
-}
-
 /// A pill over an edge of the Board that tells the user how many cards are past that edge: over the top of the
 /// Bench area for the cards above it, under the block that sticks, or over the bottom of the list for the cards below.
 /// A click scrolls the nearest hidden card into view. Near its edge it moves with the cards, so it slides in from under

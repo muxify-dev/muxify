@@ -121,8 +121,7 @@ private struct BoardSection: View {
     @Environment(\.interfaceFontSize) private var fontSize
     let store: WorkspaceStore
     let model: BoardModel
-    @State private var drag = ListDrag<BoardCardID>(spacing: 6, tradesAcross: [BoardModel.ListItem.guestsLineID,
-                                                                                BoardModel.ListItem.benchLineID])
+    @State private var drag = ListDrag<BoardCardID>(spacing: 6, tradesAcross: [BoardModel.ListItem.benchLineID])
     /// The cards whose "N more…" the user pressed.
     @State private var showingAllRows: Set<TopicGroupID> = []
     /// The No Topic Session cards whose "N more…" the user pressed, by Session ID.
@@ -197,7 +196,7 @@ private struct BoardSection: View {
                     return
                 }
                 guard !store.benchShown, store.benchPeek != .all, let dragged = drag.dragged,
-                      model.split.inPlay.contains(where: { $0.id.listID == dragged })
+                      model.cut.above.contains(where: { $0.id.listID == dragged })
                 else { return }
                 store.benchPeek = .all
             }
@@ -261,11 +260,6 @@ private struct BoardSection: View {
                 .modifier(KeepsPlaceWhenBenchShows(isBenchedLocation: topic.id == model.benchedLocation,
                                                    isBenchShown: model.isBenchShown == true, hasCardsAbove: hasCardsAbove(topic.id),
                                                    indicatorHeight: geometry.indicatorHeight, driver: driver))
-        case .openPlace(let id, let place):
-            OpenPlaceCard(place: place, isLocation: store.location == .openPlace(id)) { store.goToOpenPlace(id) }
-                .listDragItem(BoardCardID.openPlace(id), drag: drag, shown: model.dragSlots(around: item.id), cornerRadius: 9)
-        case .guestsLine:
-            GuestsLine().listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
         case .benchLine(let isBenchShown):
             BenchLine(isBenchShown: isBenchShown) { store.toggleBench() }
                 .listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
@@ -818,9 +812,9 @@ struct TopicCard: View, Equatable {
     }
 
     private var header: some View {
-        CardHeader(title: formatted.title, isOpen: topic.isExpanded, mark: topic.mark, isPinned: topic.isPinned, isGuest: topic.isGuest,
+        CardHeader(title: formatted.title, isOpen: topic.isExpanded, mark: topic.mark, isPinned: topic.isPinned,
                    hintTarget: list == nil ? nil : namedTopicID.map { .topic($0) },
-                   notes: (topic.isPinned ? ["Pinned"] : []) + (topic.isGuest ? ["Guest"] : []) + (topic.usesRowMarks && topic.isUnread && topic.mark != .unread ? ["unread"] : []) + (topic.idleLabel.map { [$0] } ?? []),
+                   notes: (topic.isPinned ? ["Pinned"] : []) + (topic.usesRowMarks && topic.isUnread && topic.mark != .unread ? ["unread"] : []) + (topic.idleLabel.map { [$0] } ?? []),
                    summary: list == nil ? "" : formatted.summary, cornerWidth: list == nil ? CardCorner.groupWidth(fontSize) : CardCorner.width(fontSize),
                    tags: tags, note: topic.note, cornerLabel: settledAge) {
             if list != nil || topic.isExpanded {
@@ -1073,9 +1067,9 @@ private struct BoardSessionCard: View, Equatable {
     }
 
     private var header: some View {
-        CardHeader(title: formatted.title, isOpen: row.isExpanded, mark: row.mark, isPinned: row.isPinned, isGuest: row.isGuest,
+        CardHeader(title: formatted.title, isOpen: row.isExpanded, mark: row.mark, isPinned: row.isPinned,
                    isBoardSession: true, hintTarget: .boardSession(boardSession),
-                   notes: (row.isPinned ? ["Pinned"] : []) + (row.isGuest ? ["Guest"] : []) + (row.idleLabel.map { [$0] } ?? []),
+                   notes: (row.isPinned ? ["Pinned"] : []) + (row.idleLabel.map { [$0] } ?? []),
                    summary: formatted.summary) {
             if let label = row.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
             if !row.isExpanded, row.sessions.flatMap(\.windows).contains(where: \.hasBell) {
@@ -1309,8 +1303,7 @@ private struct SessionCard<Row: View>: View, Equatable {
         SidebarCard(isOpen: isOpen, holdsSelection: state.holdsSelection, mark: state.mark,
                     viewport: viewport, identifier: identifier) {
             CardHeader(title: state.formatted.title, isOpen: isOpen, mark: state.mark,
-                       isGuest: state.isGuest, hintTarget: .session(session.id),
-                       notes: state.isGuest ? ["Guest"] : [],
+                       hintTarget: .session(session.id),
                        summary: state.formatted.summary) {
                 if !isOpen, session.windows.contains(where: \.hasBell) {
                     BellMark()

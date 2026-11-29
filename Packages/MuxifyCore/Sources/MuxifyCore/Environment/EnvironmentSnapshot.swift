@@ -176,7 +176,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
 
     public init(contents: TopicContents, tmux: TmuxSnapshot, topics: Config.Topics, notifications: Config.Notifications) {
         let marks = AgentMarks(tmux.agents, notifications: notifications)
-        let list = Board(records: contents.records, openPlaces: contents.openPlaces, boardSessions: contents.boardSessions, windows: tmux.windows,
+        let list = Board(records: contents.records, benchLine: contents.benchLine, boardSessions: contents.boardSessions, windows: tmux.windows,
                               marks: marks, topics: topics)
         let firsts = TopicSessionOrder.firstWindows(tmux.windows, record: nil, order: topics.sessionOrder)
         func topic(of window: TmuxWindow) -> String? {
@@ -193,9 +193,11 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
                     })
         }
         pinned = list.pinned.map(Card.init)
-        let cut = list.inPlay.cut
-        unpinned = .inPlay(limit: list.inPlay.limit, places: cut.places.map(Card.init), guests: cut.guests.map(Card.init),
-                           bench: cut.bench.map(Card.init))
+        // STOPGAP until step 4 adds the Bench line to the wire: the phone's `in_play` form, with the cards above the line
+        // as its places, no Guests, and the cards below it as its Bench. Its `limit` keeps the Config's number (ADR 0106).
+        let cut = list.cut
+        unpinned = .inPlay(limit: max(topics.inPlay, cut.above.count), places: cut.above.map(Card.init), guests: [],
+                           bench: cut.below.map(Card.init))
         noTopic = firsts.filter { list.group(of: $0) == .noTopic }.map(\.sessionID)
     }
 }
@@ -223,13 +225,6 @@ extension EnvironmentSnapshot {
 }
 
 extension EnvironmentSnapshot.Card {
-    init(_ entry: Board.Entry) {
-        switch entry {
-        case .openPlace(let id): self = .openPlace(id: id)
-        case .card(let card): self.init(card)
-        }
-    }
-
     init(_ card: Board.Card) {
         switch card.subject {
         case .session(let boardSession):

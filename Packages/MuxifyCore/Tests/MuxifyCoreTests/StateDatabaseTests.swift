@@ -184,7 +184,7 @@ final class StateDatabaseTests: XCTestCase {
         b.tags = [Tag(name: "backend")!, Tag(name: "ops")!]
         b.note = "Bisect"
         XCTAssertEqual(contents.records, [a, b])
-        XCTAssertEqual(contents.openPlaces, [OpenPlace(id: "p2", order: 2.5), OpenPlace(id: "p1", order: 0.5)])
+        XCTAssertNil(contents.benchLine, "an Open Place of an older Muxify is no Bench line")
         XCTAssertEqual(try paths.storedJSON("b", "tags"), .array([.string("backend"), .string("ops")]))
     }
 
@@ -358,9 +358,9 @@ final class StateDatabaseTests: XCTestCase {
     /// A second open finds no old file, so a change after the first import stays.
     func testASecondOpenImportsNothing() throws {
         let cases: [(file: String, seed: () throws -> Void, change: () throws -> Void, state: () throws -> String)] = [
-            ("topics.json", { try self.paths.seedTopicRecordsFile(entries: [#"{"id":"a","title":"A"}"#], openPlaces: #"[{"id":"p","order":1}]"#) },
-             { try TopicStore(paths: self.paths).write { try $0.update("a") { $0.title = "Changed" }; $0.openPlaces = [] } },
-             { let contents = try TopicStore(paths: self.paths).read(); return "\(contents.records.map(\.title)) \(contents.openPlaces)" }),
+            ("topics.json", { try self.paths.seedTopicRecordsFile(entries: [#"{"id":"a","title":"A"}"#]) },
+             { try TopicStore(paths: self.paths).write { try $0.update("a") { $0.title = "Changed" } } },
+             { let contents = try TopicStore(paths: self.paths).read(); return "\(contents.records.map(\.title))" }),
             ("a Worktree record file", { _ = try self.seedWorktreeFile("one", self.worktreeFile(id: "one", path: "/src/trees/one")) },
              { try MuxifyWorktreeStore(paths: self.paths).remove("one") },
              { "\(try MuxifyWorktreeStore(paths: self.paths).all())" }),

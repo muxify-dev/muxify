@@ -1,7 +1,7 @@
 import Foundation
 
 /// The Board from one read of the records and one tmux snapshot, with every card rule applied once: each card's
-/// Sessions, mark, label, state, Tags and Guest flag, and the In Play cut. `muxify environment show` encodes it and the
+/// Sessions, mark, label, state and Tags, and the cut at the Bench line. `muxify environment show` encodes it and the
 /// Sidebar draws it, so the two cannot disagree.
 public struct Board {
     /// A Topic or a Board Session, live or Dormant, as its card shows it.
@@ -22,9 +22,6 @@ public struct Board {
         public let state: TopicState
         /// In Config order, then the Tags the Config no longer defines. None with Tags off, and none on a Board Session.
         public let tags: [ShownTag]
-        /// The card is in the Guests section of the cut: a Topic with the Guest mark, or a Board Session with the mark or
-        /// past the last place.
-        public let isGuest: Bool
 
         public var id: TopicGroupID {
             switch subject {
@@ -48,12 +45,12 @@ public struct Board {
 
     public enum Entry {
         case card(Card)
-        /// Only In Play shows it.
-        case openPlace(id: String)
+        /// The Bench line (ADR 0106).
+        case benchLine
 
         public var id: BoardCardID {
             switch self {
-            case .openPlace(let id): return .openPlace(id)
+            case .benchLine: return .benchLine
             case .card(let card):
                 switch card.subject {
                 case .topic(let record): return .topic(record.id)
@@ -68,12 +65,12 @@ public struct Board {
         }
     }
 
-    /// Every card and Open Place in list order, the Pinned cards first, as `TopicCards.order` gives them.
+    /// Every card and the Bench line in list order, the Pinned cards first, as `TopicCards.order` gives them.
     public let entries: [Entry]
     /// The same cards as `TopicCards` takes them, for Move Up and Move Down.
     public let order: [BoardCard]
-    /// `topics.in_play` and the cards that are not Pinned, cut into the places, the Guests and the Bench.
-    public let inPlay: (limit: Int, cut: InPlayCut<Entry>)
+    /// The cards that are not Pinned, cut at the Bench line: above it they show, below it they are hidden.
+    public let cut: BenchLineCut<Card>
     public let labels: TopicLabels
     /// The id of each live Board Session, by the Session's tmux id.
     public let boardSessionsBySession: [String: String]
@@ -84,39 +81,37 @@ public struct Board {
 
     public var pinned: [Card] { entries.compactMap(\.card).filter(\.isPinned) }
 
-    public init(records: [TopicRecord], openPlaces: [OpenPlace], boardSessions: [BoardSession] = [], windows: [TmuxWindow], marks: AgentMarks,
+    public init(records: [TopicRecord], benchLine: Double? = nil, boardSessions: [BoardSession] = [], windows: [TmuxWindow], marks: AgentMarks,
                 topics: Config.Topics) {
-        let order = TopicCards.order(records: records, boardSessions: boardSessions, openPlaces: openPlaces)
-        let cut = TopicOrder.cut(order, inPlay: topics.inPlay)
-        let guests = Set(cut.guests.map(\.id))
+        let order = TopicCards.order(records: records, boardSessions: boardSessions, benchLine: benchLine,
+                                     defaultLinePosition: topics.inPlay)
         let open = Set(order.records.map(\.id))
         let boardSessionsBySession = order.boardSessions.bySession(in: windows, open: open).mapValues(\.id)
         let labels = TopicLabels(records)
         let members = Dictionary(grouping: windows) { TopicGroupID($0, open: open, boardSessions: boardSessionsBySession) }
         let entries = order.map { entry -> Entry in
             switch entry {
-            case .openPlace(let place):
-                return .openPlace(id: place.id)
+            case .benchLine:
+                return .benchLine
             case .session(let boardSession):
                 let windows = members[.session(boardSession.id)] ?? []
                 let sessions = TopicSessionOrder.firstWindows(windows, record: nil, order: topics.sessionOrder).map(\.sessionID)
                 return .card(Card(subject: .session(boardSession), label: windows.first?.sessionName ?? boardSession.name,
                                   mark: marks.card(sessions: sessions).map(CardMark.agent), sessions: sessions,
-                                  state: sessions.isEmpty ? .dormant : .live, tags: [], isGuest: guests.contains(entry.id)))
+                                  state: sessions.isEmpty ? .dormant : .live, tags: []))
             case .topic(let record):
                 let sessions = TopicSessionOrder.firstWindows(members[.topic(record.id)] ?? [], record: record, order: topics.sessionOrder)
                     .map(\.sessionID)
                 return .card(Card(subject: .topic(record), label: labels.label(of: record),
                                   mark: CardMark(unread: record.isUnread, agent: marks.card(sessions: sessions)), sessions: sessions,
                                   state: TopicState(record: record, hasLiveSession: !sessions.isEmpty),
-                                  tags: topics.tags?.shown(record.tags) ?? [],
-                                  isGuest: guests.contains(entry.id)))
+                                  tags: topics.tags?.shown(record.tags) ?? []))
             }
         }
         self.entries = entries
         self.order = order
-        let entriesByID = Dictionary(zip(order.map(\.id), entries), uniquingKeysWith: { first, _ in first })
-        inPlay = (topics.inPlay, cut.compactMap { entriesByID[$0.id] })
+        let cardsByID = Dictionary(zip(order.map(\.id), entries.map(\.card)), uniquingKeysWith: { first, _ in first })
+        cut = TopicOrder.cut(order).compactMap { cardsByID[$0.id] ?? nil }
         self.labels = labels
         self.boardSessionsBySession = boardSessionsBySession
         openTopicIDs = open

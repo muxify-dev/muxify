@@ -90,7 +90,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         await eventually("no first item") { !recorder.items.isEmpty }
         let first = try XCTUnwrap(recorder.items.first)
         let work = "session " + (try sessionID("work"))
-        XCTAssertEqual(Set(first.map(\.key)), [work, "session \(try sessionID("other"))", "topic first", "open_places", "server"])
+        XCTAssertEqual(Set(first.map(\.key)), [work, "session \(try sessionID("other"))", "topic first", "server"])
         guard case .server(let server)? = first.first(where: { $0.key == "server" }) else { return XCTFail("no server event") }
         XCTAssertTrue(server.isRunning)
         XCTAssertEqual(server.socketPath, socket)
@@ -191,7 +191,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
 
         _ = try await client.call(HostRequest.environment(EnvironmentRequest(.create(title: "Plain"))), as: EnvironmentResponse.self)
         await eventually("the created Topic's event did not come") { recorder.keys.contains { $0.hasPrefix("topic ") } }
-        let base = ["session ", "topic ", "open_places", "server"]
+        let base = ["session ", "topic ", "server"]
         for key in recorder.keys {
             XCTAssertTrue(base.contains { key.hasPrefix($0) }, "a client that declared no capability got the key \(key)")
         }
@@ -426,11 +426,11 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertTrue(boardSessions.keys.contains("board_sessions"))
         XCTAssertFalse(plain.keys.contains("board_sessions"), "an older Mac shows a Board Session as a No Topic Session")
         XCTAssertEqual(shown.items.last?.snapshot.cards, [.dormantSession(id: "gone", name: "notes")])
-        XCTAssertEqual(olderShown.items.last?.snapshot.cards, [], "an older phone gets no card that it does not know")
+        XCTAssertEqual(olderShown.items.last?.snapshot.cards, [.openPlace(id: "gone")], "an older phone gets an open place where a card that it does not know holds a place")
 
         let answer = try await older.call(HostRequest.environment(EnvironmentRequest(.environmentShow)), as: EnvironmentResponse.self)
         guard case .snapshot(let snapshot) = answer else { return XCTFail("\(answer)") }
-        XCTAssertEqual(snapshot.cards, [])
+        XCTAssertEqual(snapshot.cards, [.openPlace(id: "gone")])
     }
 
     func testAnOlderMacGetsTheLockOrderOnTheWindowsOfALiveBoardSessionAndAgainWhenItsCardMoves() async throws {

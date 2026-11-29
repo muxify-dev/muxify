@@ -303,13 +303,10 @@ public struct EnvironmentService: Sendable {
         case let error as TopicOrder.Failure:
             switch error {
             case .sourceUnavailable, .anchorUnavailable: return .topicUnavailable
-            case .notInPlay: return .cardNotInPlay
-            case .notBenched: return .cardNotBenched
-            case .pinned: return .cardPinned
+            case .notAboveLine: return .cardNotInPlay
+            case .notBelowLine: return .cardNotBenched
+            case .pinned, .benchLine: return .cardPinned
             case .chosenTwice: return .unsupported
-            case .notOpenPlace: return .placeNotOpen
-            case .cannotFill: return .cardCannotFill
-            case .notInPlayTopic: return .cardNotInPlay
             }
         case let error as MuxifyWorktreeError:
             switch error {

@@ -126,7 +126,6 @@ final class TopicStoreTests: XCTestCase {
     func testAWriteThatChangesNothingCommitsNothing() throws {
         let store = TopicStore(paths: paths), watcher = TopicStore(paths: paths)
         try store.write { try $0.create(TopicRecord(id: "t")) }
-        try store.write { $0.openPlaces = [OpenPlace(id: "p", order: 1)] }
         let token = watcher.changeToken()
         try store.write { try $0.update("t") { $0.title = nil } }
         try store.write { try $0.setNote(of: "t", " ") }
@@ -207,7 +206,7 @@ final class TopicStoreTests: XCTestCase {
 
     private func shown(_ store: TopicStore) throws -> [String] { TopicOrder.sorted(try records(store).map(BoardCard.topic)).records.map(\.id) }
 
-    func testPinPutsATopicLastAmongPinnedCardsAndUnpinAtTheEndOfTheGuests() throws {
+    func testPinPutsATopicLastAmongPinnedCardsAndUnpinLastAboveTheBenchLine() throws {
         let store = TopicStore(paths: paths, inPlay: 2)
         try seed(record("a", order: 0), record("b", order: 1), record("c", order: 2), record("d", order: 3), record("e", order: 4))
         try store.write { try $0.pin(.topic("c"), true) }
@@ -215,9 +214,12 @@ final class TopicStoreTests: XCTestCase {
         try store.write { try $0.pin(.topic("e"), true) }
         XCTAssertEqual(try shown(store), ["c", "e", "a", "b", "d"], "a new Pin goes below the Topics already Pinned")
         try store.write { try $0.pin(.topic("c"), false) }
-        XCTAssertEqual(try shown(store), ["e", "a", "b", "c", "d"], "Unpin puts the Topic at the end of the Guests")
+        XCTAssertEqual(try shown(store), ["e", "a", "b", "c", "d"], "Unpin puts the Topic last above the line")
         XCTAssertEqual(try records(store).filter(\.isPinned).map(\.id), ["e"])
-        XCTAssertEqual(try records(store).filter(\.isGuest).map(\.id), ["c"])
+        let contents = try store.read()
+        let cut = TopicOrder.cut(BoardCard.all(records: contents.records, benchLine: contents.benchLine, defaultLinePosition: 2))
+        XCTAssertEqual(cut.above.map(\.id), [.topic("a"), .topic("b"), .topic("c")])
+        XCTAssertEqual(cut.below.map(\.id), [.topic("d")])
         XCTAssertThrowsError(try store.write { try $0.pin(.topic("missing"), true) })
     }
 
@@ -226,9 +228,9 @@ final class TopicStoreTests: XCTestCase {
         try seed(record("a", order: 0))
         try store.write { $0.addToBoard(BoardSession(id: "s1", order: 0, isGuest: true)) }
         try store.write { try $0.pin(.session("s1"), true) }
-        XCTAssertEqual(try store.read().boardSessions.map { [$0.isPinned, $0.isGuest] }, [[true, false]])
+        XCTAssertEqual(try store.read().boardSessions.map(\.isPinned), [true])
         try store.write { try $0.pin(.session("s1"), false) }
-        XCTAssertEqual(try store.read().boardSessions.map { [$0.isPinned, $0.isGuest] }, [[false, true]])
+        XCTAssertEqual(try store.read().boardSessions.map(\.isPinned), [false])
     }
 
     func testUnpinNextToAnExhaustedRankRenumbersTheOpenTopics() throws {

@@ -37,9 +37,7 @@ enum CheckAction: Equatable {
     @MainActor func goOn(with ids: [TopicGroupID], in palette: CommandPalette) {
         switch self {
         case .chooseInPlay(let places):
-            let guests = Set(ids.filter { id in palette.store?.board.split.guests.contains { $0.id == id } == true })
-            let boardSessions = Set(ids.filter(\.isBoardSession))
-            palette.order(OrderDraft(cards: ids, places: places, benchless: guests.union(boardSessions)))
+            palette.order(OrderDraft(cards: ids, places: places, benchless: Set(ids.filter(\.isBoardSession))))
         }
     }
 }

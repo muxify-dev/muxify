@@ -192,8 +192,6 @@ struct CardHeader<Details: View>: View {
     let isOpen: Bool
     let mark: CardMark?
     var isPinned = false
-    /// A Guest's card shows the Guest mark where a Pinned Topic's card shows its pin.
-    var isGuest = false
     /// A Board Session's card on the Board shows a small terminal glyph before its title, so it reads as a Session
     /// among the Topic cards. The Sessions view's cards have none.
     var isBoardSession = false
@@ -272,7 +270,6 @@ struct CardHeader<Details: View>: View {
                 HStack(alignment: .titleLine, spacing: 5) {
                     // The Hint badge takes the mark's place while it shows.
                     if isPinned { PinMark().modifier(HintHidesMark(target: hintTarget)) }
-                    else if isGuest { GuestMark().modifier(HintHidesMark(target: hintTarget)) }
                     if let tagsInTitleLine { CardTagsSlot(tags: tagsInTitleLine) }
                     // Keeps the title clear of the label, which `cardCornerLabel` shows as its own accessibility element.
                     if let cornerLabel { CardCornerLabelText(label: cornerLabel).hidden() }
@@ -370,15 +367,6 @@ struct BoardSessionGlyph: View {
 
     var body: some View {
         Image(systemName: "terminal").font(fontSize.font(9)).foregroundStyle(.secondary)
-    }
-}
-
-/// The mark after a Guest's title: a card In Play above `topics.in_play`.
-struct GuestMark: View {
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    var body: some View {
-        Text("Guest").font(fontSize.font(9, weight: .medium)).foregroundStyle(.secondary)
     }
 }
 

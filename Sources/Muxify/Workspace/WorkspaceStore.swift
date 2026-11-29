@@ -312,64 +312,29 @@ final class WorkspaceStore {
         perform(EnvironmentRequest(.moveCard(move), target: target))
     }
 
-    /// The Sidebar drag across the Guests line or the Bench line: the two cards exchange their places. A card dropped
-    /// on an Open Place fills it. While the Bench is hidden, the card that goes to the Bench shows under the line until
-    /// the Sidebar folds it in.
+    /// The Sidebar drag across the Bench line: the two cards exchange their places. While the Bench is hidden, the card
+    /// that goes to the Bench shows under the line until the Sidebar folds it in.
     func tradeCard(_ id: BoardCardID, with other: BoardCardID) {
         let cut = board.cut
-        if case .openPlace(let place) = other { return fillOpenPlace(place, with: id) }
         guard let target = Self.target(of: id), let ref = Self.ref(of: other) else { return }
-        let rows = cut.compactMap(\.row)
-        if !benchShown, benchPeek != .all, rows.bench.contains(where: { $0.id.listID == id || $0.id.listID == other }) {
-            let leaving = rows.inPlay.map(\.id).first { $0.listID == id || $0.listID == other }
+        if !benchShown, benchPeek != .all, cut.below.contains(where: { $0.id.listID == id || $0.id.listID == other }) {
+            let leaving = cut.above.map(\.id).first { $0.listID == id || $0.listID == other }
             benchPeek = leaving.map(BoardModel.BenchPeek.card)
         }
         perform(EnvironmentRequest(.moveCard(.trade(ref)), target: target))
     }
 
-    /// Fill an Open Place goes through the Topic service, as `muxify topic fill-place` does. With `opening`, the
-    /// Location then goes to the card, as a fill from the Open Place page does.
-    func fillOpenPlace(_ placeID: String, with card: BoardCardID, opening: Bool = false) {
-        guard let place = board.place(ofOpenPlace: placeID), let target = Self.target(of: card), let group = TopicGroupID(card) else { return }
-        perform(EnvironmentRequest(.fillOpenPlace(place: place), target: target), presenting: opening ? .goTo(group) : .edit)
-    }
-
-    /// Goes to the Open Place page (ADR 0095): the Open Place becomes the Location, and the page's search field takes
-    /// Focus. Nothing modal opens, so every App Window keybind still acts.
-    func goToOpenPlace(_ placeID: String) {
-        guard link.features.contains(.topics), board.place(ofOpenPlace: placeID) != nil else { return }
-        route(.go(.openPlace(placeID)))
-        sidebarMode = .board
-        focusOpenPlaceField()
-    }
-
-    /// The page's search field takes Focus, unless a palette has it: the palette gives it back when it closes.
-    private func focusOpenPlaceField() {
-        guard !palette.isOpen else { return }
-        openPlacePage.fieldFocusRequested = true
-    }
-
-    /// The Open Place page's rows, with the titles that the Sidebar cards show.
-    var openPlaceChoices: OpenPlaceChoices {
-        OpenPlaceChoices(board.split, query: openPlacePage.query) { cardText($0).title }
-    }
-
-    /// ↩ on the Open Place page: the selected card fills the place and opens.
-    func fillOpenPlaceFromPage(with card: BoardCardID) {
-        guard case .openPlace(let place) = location else { return }
-        fillOpenPlace(place, with: card, opening: true)
-    }
-
     /// Move Up and Move Down: MuxifyCore decides the step (`TopicCards.step`) with the Bench as the Sidebar shows it.
-    /// The service acts as if the Bench shows, so Make a Guest from a hidden Bench goes as its own request.
+    /// The service acts as if the Bench shows, so Unbench from a hidden Bench goes as its own request.
     func moveCard(_ id: BoardCardID, _ step: TopicCards.Step) {
         guard let target = Self.target(of: id) else { return }
         let outcome = board.steps(of: id).outcome(step)
-        if outcome == .makeGuest, case .topic(let topic) = id {
+        if outcome == .unbench, case .topic(let topic) = id {
+            // STOPGAP: the wire verb is still `make_guest`; the Host runs it as Unbench (step 4 renames it).
             perform(EnvironmentRequest(.makeGuest, target: .topic(.id(topic))))
             return
         }
-        if outcome == .bench, !benchShown, benchPeek != .all, board.activeTopic?.listID != id { benchPeek = TopicGroupID(id).map(BoardModel.BenchPeek.card) }
+        if outcome == .reorder(.after(.benchLine)), !benchShown, benchPeek != .all, board.activeTopic?.listID != id { benchPeek = TopicGroupID(id).map(BoardModel.BenchPeek.card) }
         perform(EnvironmentRequest(.moveCard(step == .up ? .up : .down), target: target))
     }
 
@@ -379,7 +344,7 @@ final class WorkspaceStore {
         switch card {
         case .topic(let id): return .topic(.id(id))
         case .session(let id): return .boardSession(id)
-        case .openPlace: return nil
+        case .benchLine: return nil
         }
     }
 
@@ -387,7 +352,7 @@ final class WorkspaceStore {
         switch card {
         case .topic(let id): return .topic(.id(id))
         case .session(let id): return .boardSession(id)
-        case .openPlace(let id): return .openPlace(id)
+        case .benchLine: return nil
         }
     }
 
@@ -428,7 +393,7 @@ final class WorkspaceStore {
             if let topic = window.topicID, records.contains(where: { $0.id == topic && $0.settledAt == nil }) { return nil }
             return board.sessionIDsOnBoard.contains(id)
         case .boardSession(let id): return boardSession(id) == nil ? nil : true
-        case .topic(let id): return board.split.bench.contains { $0.id == .topic(id) } ? false : nil
+        case .topic(let id): return board.cut.below.contains { $0.id == .topic(id) } ? false : nil
         }
     }
 
@@ -437,7 +402,7 @@ final class WorkspaceStore {
     func canBench(_ card: GuestCard) -> Bool {
         guard link.features.contains(.topics), board.topicsEnabled else { return false }
         switch card {
-        case .topic(let id): return board.split.inPlay.contains { $0.id == .topic(id) }
+        case .topic(let id): return board.cut.above.contains { $0.id == .topic(id) }
         case .session, .boardSession: return guestState(of: card) == true && pinState(of: card) == false
         }
     }
@@ -679,25 +644,6 @@ final class WorkspaceStore {
         return nil
     }
 
-    /// A Board Session that an older Muxify kept among the Topics becomes a Guest in the Guests (ADR 0061). The order of
-    /// the list says when there is one to gather, so a list that is already in its three sections is not written again.
-    private func gatherGuests() {
-        guard link.features.contains(.topics), board.topicsEnabled, !changingTopic else { return }
-        let cards = TopicCards.order(records: records, boardSessions: boardSessions, openPlaces: openPlaces)
-        guard !TopicOrder.isInSections(cards, inPlay: topicConfig.inPlay) else { return }
-        let service = environmentService()
-        guard service != nil || link.runsRequests else { return }
-        changingTopic = true
-        let link = self.link
-        Task { [weak self] in
-            let failure = await link.gatherGuests(local: service)
-            guard let self else { return }
-            self.changingTopic = false
-            self.link.reloadTopics()
-            if let failure { NSLog("muxify: topics: gather Guests: \(failure.message)") }
-        }
-    }
-
     func presentSettleTopic(_ id: String? = nil, keepingHistory: Bool = false) {
         link.reloadTopics()
         let selected = id ?? activeTopicID
@@ -808,7 +754,7 @@ final class WorkspaceStore {
     private func reopenDormantTopicsAtLaunch() {
         guard link.features.contains(.topics) else { return }
         let cards = Self.reopenAtLaunch.cards(in: environmentName, enabled: topicConfig.reopenAtLaunch,
-                                              contents: TopicContents(records: records, openPlaces: openPlaces, boardSessions: boardSessions), windows: windows)
+                                              contents: TopicContents(records: records, benchLine: benchLine, boardSessions: boardSessions), windows: windows)
         launchReopens.formUnion(cards)
         for card in cards {
             guard let target = Self.target(of: card) else { continue }
@@ -968,8 +914,7 @@ final class WorkspaceStore {
                             }
                         } catch { showTopicFailure(error) }
                     }
-                // No request shows an Open Place: only the Mac goes to its page.
-                case .emptyTopic?, .openPlace?, nil:
+                case .emptyTopic?, nil:
                     break
                 }
             }
@@ -1043,9 +988,9 @@ final class WorkspaceStore {
         (try? visitStore.times(environment: environment?.name)) ?? [:]
     }
 
-    /// The Topic records, the Open Places and the Board Sessions, as the link's last `topics` event left them.
+    /// The Topic records, the Bench line's order and the Board Sessions, as the link's last `topics` event left them.
     private(set) var records: [TopicRecord] = []
-    private(set) var openPlaces: [OpenPlace] = []
+    private(set) var benchLine: Double?
     private(set) var boardSessions: [BoardSession] = []
     var topicSelection = TopicSelection()
     private(set) var topicBranches = TopicBranches()
@@ -1067,7 +1012,7 @@ final class WorkspaceStore {
         var config = self.config
         // Topic records and SessionPaths are on this Mac; a Remote App Window shows Sessions only.
         if !link.features.contains(.topics) { config.sidebar.board = false }
-        return BoardModel(records: records, openPlaces: openPlaces, boardSessions: boardSessions, windows: windows, config: config,
+        return BoardModel(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, config: config,
                            selection: topicSelection, location: location, mode: sidebarMode, groups: topicGroups, benchShown: benchShown,
                            benchPeek: benchPeek, agents: agents,
                            panes: panesVisible ? panes : nil)
@@ -1115,7 +1060,7 @@ final class WorkspaceStore {
     /// The check step of Choose In Play, with the cards In Play checked: the places and the Guests.
     func presentChooseInPlay(keepingHistory: Bool = false) {
         guard canChooseInPlay else { return }
-        let draft = CheckDraft(action: .chooseInPlay(places: topicConfig.inPlay), checked: Set(board.split.inPlay.map(\.id)))
+        let draft = CheckDraft(action: .chooseInPlay(places: topicConfig.inPlay), checked: Set(board.cut.above.map(\.id)))
         palette.begin(.check(draft), keepingHistory: keepingHistory)
     }
 
@@ -1128,8 +1073,8 @@ final class WorkspaceStore {
     /// In Sessions mode too: In Play is a place on the Board, which both modes share.
     private var replaceableCard: TopicGroupID? {
         guard link.features.contains(.topics), !changingTopic, board.topicsEnabled, let active = board.activeTopic else { return nil }
-        let cards = board.split
-        return !cards.bench.isEmpty && cards.inPlay.contains { $0.id == active } ? active : nil
+        let cards = board.cut
+        return !cards.below.isEmpty && cards.above.contains { $0.id == active } ? active : nil
     }
 
     var canReplaceFromBench: Bool { replaceableCard != nil }
@@ -1172,24 +1117,12 @@ final class WorkspaceStore {
         return location.windowID == nil
     }
 
-    var showsOpenPlacePage: Bool {
-        if case .openPlace = location { return true }
-        return false
-    }
-
-    let openPlacePage = OpenPlacePage()
-
-    /// What the window title names: the Location's Session, or the Open Place of its page.
+    /// What the window title names: the Location's Session.
     var locationTitle: String? {
-        if case .openPlace(let id) = location { return board.place(ofOpenPlace: id).map { "Open Place \($0)" } }
-        return selectedWindow?.sessionName
+        selectedWindow?.sessionName
     }
 
     private func locationChanged(from old: Location?) {
-        if case .openPlace = location {
-            openPlacePage.arrive()
-            focusOpenPlaceField()
-        }
         rememberSelection()
         recordVisit()
         updateTopicSelection()
@@ -1665,7 +1598,7 @@ final class WorkspaceStore {
         linkSubscription = nil
         link = next
         records = []
-        openPlaces = []
+        benchLine = nil
         boardSessions = []
         subscribeToLink()
         startPolling()
@@ -1779,11 +1712,11 @@ final class WorkspaceStore {
     private func receive(_ event: EnvironmentEvent) {
         switch event {
         case .topics(let contents):
-            guard records != contents.records || openPlaces != contents.openPlaces || boardSessions != contents.boardSessions else { return }
+            guard records != contents.records || benchLine != contents.benchLine || boardSessions != contents.boardSessions else { return }
             if records != contents.records { records = contents.records }
-            if openPlaces != contents.openPlaces { openPlaces = contents.openPlaces }
+            if benchLine != contents.benchLine { benchLine = contents.benchLine }
             if boardSessions != contents.boardSessions { boardSessions = contents.boardSessions }
-            // A page whose Topic or Open Place is gone leaves now, not at the next change in tmux.
+            // A page whose Topic is gone leaves now, not at the next change in tmux.
             route(.topicsChanged)
         case .snapshot(let snapshot):
             lastStartedRead += 1
@@ -1974,9 +1907,7 @@ final class WorkspaceStore {
         consumeOpenRequests()
         publishBrowserSocket(snapshot)
         updateOpenConsumer()
-        if !updateUnread(snapshot.panes) {
-            gatherGuests()
-        }
+        _ = updateUnread(snapshot.panes)
 
         // A link that publishes its changes keeps its Listener itself; the store starts the others' while a Session
         // runs. The Listener makes no Session, so it ends with the server.
@@ -2309,7 +2240,7 @@ final class WorkspaceStore {
         let tty = clientTTY ?? (link.isOnThisMac ? surface?.ttyName : nil)
         let client = snapshot?.clients.first { $0.tty == tty && !$0.isControl }
         return Router.Facts(windows: windows, ownClientWindow: client.flatMap { WindowID(rawValue: $0.windowID) },
-                            records: records, entryWindows: entries, openPlaces: board.openPlaceIDs, boardSessions: Set(boardSessions.map(\.id)),
+                            records: records, entryWindows: entries, boardSessions: Set(boardSessions.map(\.id)),
                             hasTerminal: surface != nil && surface?.processExited == false,
                             allowAttach: allowAttach, rememberedWindow: snapshot?.lastWindowID.flatMap(WindowID.init(rawValue:)),
                             initialWindow: Self.initialWindow(in: windows).flatMap { WindowID(rawValue: $0.id) }, now: Date())
@@ -2435,8 +2366,7 @@ final class WorkspaceStore {
     /// The holder that has Focus now, nil while a palette's field or another view has it.
     private var focusHolder: FocusHolder? {
         guard !palette.isOpen else { return nil }
-        // The Open Place page stands in the Terminal's place, so Focus comes back to its field as to the Terminal.
-        if terminalSideHasFocus || openPlacePage.fieldHasFocus { return .terminal }
+        if terminalSideHasFocus { return .terminal }
         if currentGitView?.hasKeyFocus == true { return .gitView }
         return browserHasFocus ? .browser : nil
     }
@@ -2447,7 +2377,7 @@ final class WorkspaceStore {
         guard let window = terminalHost.window else { return }
         let gap = FocusGap(firstResponderIsView: window.firstResponder is NSView, paletteIsOpen: palette.isOpen,
                            sheetIsOpen: window.attachedSheet != nil || NSApp.modalWindow != nil,
-                           showsEmptyPage: showsPage && !showsOpenPlacePage, gitViewIsOpen: currentGitView?.isOpen == true,
+                           showsEmptyPage: showsPage, gitViewIsOpen: currentGitView?.isOpen == true,
                            layout: panelLayout, lastFocus: lastFocus)
         switch gap.focusToRestore {
         case .terminal?: moveFocus(into: .terminal)
@@ -2475,7 +2405,7 @@ final class WorkspaceStore {
 
     /// The current Window's Browser has Focus (its page or omnibox).
     var browserHasFocus: Bool {
-        !terminalSideHasFocus && !openPlacePage.fieldHasFocus && currentGitView?.hasKeyFocus != true && panelLayout.shows(.browser)
+        !terminalSideHasFocus && currentGitView?.hasKeyFocus != true && panelLayout.shows(.browser)
     }
 
     private var focusedSide: PanelLayout.Side { browserHasFocus ? .browser : .terminal }
@@ -2510,12 +2440,10 @@ final class WorkspaceStore {
         }
     }
 
-    /// Makes the Terminal the first responder. A hidden Terminal never takes Focus. The Open Place page's search field
-    /// takes it in the Terminal's place.
+    /// Makes the Terminal the first responder. A hidden Terminal never takes Focus.
     func focusTerminal() {
         DispatchQueue.main.async { [weak self] in
             guard let self, panelLayout.shows(.terminal), !palette.isOpen else { return }
-            if showsOpenPlacePage { return focusOpenPlaceField() }
             guard let surface, !showsPage else { return }
             expectFocus(in: .terminal)
             surface.window?.makeFirstResponder(surface)
@@ -3397,32 +3325,6 @@ final class WorkspaceStore {
     }
     #endif
 
-    /// The Open Place page's keys while its search field has Focus: the palette's select keys move the selection, its
-    /// accept key fills the place with the selected Topic, and ⎋ clears the query. A key that composes text in an input
-    /// method stays with the field.
-    private func handleOpenPlacePageKey(_ trigger: KeyTrigger, in event: NSEvent) -> Bool {
-        guard showsOpenPlacePage, openPlacePage.fieldHasFocus,
-              (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true else { return false }
-        if trigger == KeyTrigger(modifiers: [], key: .special(.escape)) {
-            // With no query ⎋ does nothing: the page is a Location, and only a move leaves it.
-            openPlacePage.query = ""
-            return true
-        }
-        let choices = openPlaceChoices
-        let action = config.paletteKeybinds.action(for: trigger)
-        switch action {
-        case .selectNext?, .selectPrev?:
-            let delta = action == .selectNext ? 1 : -1
-            openPlacePage.selectedID = choices.moving(from: choices.selected(openPlacePage.selectedID)?.id, by: delta)?.id
-            return true
-        case .jumpTo?:
-            if let choice = choices.selected(openPlacePage.selectedID) { fillOpenPlaceFromPage(with: choice.card) }
-            return true
-        default:
-            return false
-        }
-    }
-
     func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
         guard !isShuttingDown, let window = terminalHost.window, event.window === window else { return event }
         if event.type == .flagsChanged {
@@ -3438,7 +3340,6 @@ final class WorkspaceStore {
         if let trigger = KeyTrigger(event) {
             if palette.handle(trigger, in: event) { return nil }
             if currentGitView?.handle(trigger, in: event) == true { return nil }
-            if handleOpenPlacePageKey(trigger, in: event) { return nil }
             let config = self.config
             // A key that composes text in an input method stays with the field.
             if let action = config.findKeybinds.action(for: trigger),

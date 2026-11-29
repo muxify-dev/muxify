@@ -54,10 +54,10 @@ extension MuxifyPaths {
         return try JSONDecoder().decode(JSONValue.self, from: Data(text.utf8))
     }
 
-    /// The rows of `open_places`, in the order they were added.
-    func storedOpenPlaces() throws -> [OpenPlace] {
+    /// The stored order of the Bench line; nil when none is stored.
+    func storedBenchLine() throws -> Double? {
         try withStateDatabase { connection in
-            try connection.query(#"SELECT id, "order" FROM open_places ORDER BY rowid"#) { OpenPlace(id: $0.text(0) ?? "", order: $0.double(1)) }
+            try connection.query(#"SELECT "order" FROM open_places WHERE id = ?"#, TopicTable.benchLineRow) { $0.double(0) }.first
         }
     }
 }

@@ -24,7 +24,7 @@ final class ProtocolWireTests: XCTestCase {
                        .fixture(id: "@2", sessionID: "$2", sessionName: "muxify", sessionPath: "/code/muxify")]
         let marks = AgentMarks([], notifications: Config.Notifications())
         let input = GoToInput(
-            board: Board(records: [ship], openPlaces: [], boardSessions: [logs], windows: windows, marks: marks, topics: topics),
+            board: Board(records: [ship], boardSessions: [logs], windows: windows, marks: marks, topics: topics),
             records: [ship], windows: windows, sessionPaths: ["music", "muxify"].map { SessionPath(path: "/code/" + $0, name: $0) },
             sessionMarks: marks.sessions, tags: topics.tags,
             visits: [.topic(.topic("t1")): Date(timeIntervalSince1970: 1_763_090_000), .session(name: "muxify"): Date(timeIntervalSince1970: 1_763_096_400)],
@@ -186,8 +186,8 @@ final class ProtocolWireTests: XCTestCase {
         var taken = window
         taken.topicID = "t1"
         let later = TmuxSnapshot(windows: [taken], clients: [], panes: [], serverRunning: true)
-        return (EnvironmentShown(contents: TopicContents(records: [], openPlaces: []), tmux: tmux, config: Config()),
-                EnvironmentShown(contents: TopicContents(records: [record], openPlaces: []), tmux: later, config: Config()))
+        return (EnvironmentShown(contents: TopicContents(records: []), tmux: tmux, config: Config()),
+                EnvironmentShown(contents: TopicContents(records: [record]), tmux: later, config: Config()))
     }
 
     /// The first server's messages, pinned in `1-first-server`.
@@ -392,7 +392,7 @@ final class ProtocolWireTests: XCTestCase {
         record.isUnread = true
         let changes: [EnvironmentChange] = [
             .session("$1", EnvironmentSession(windows: [window], panes: [pane])), .session("$9", nil),
-            .topic("t1", record), .topic("t2", nil), .openPlaces([]),
+            .topic("t1", record), .topic("t2", nil), .openPlaces,
             .boardSessions([BoardSession(id: "s1", order: 2, isGuest: true, session: .object(["name": .string("work"), "directory": .string("/w")]))]),
             .server(EnvironmentServer(isRunning: false, home: "/home/u", hostName: "box")),
         ]

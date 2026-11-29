@@ -1,27 +1,28 @@
 import Foundation
 
-/// The Topic records, the Open Places and the Board Sessions at one moment.
+/// The Topic records, the Bench line's order and the Board Sessions at one moment.
 public struct TopicContents: Equatable, Sendable {
     /// The Topic records, in id order.
     public var records: [TopicRecord]
-    /// The Open Places of the Board.
-    public var openPlaces: [OpenPlace] = []
+    /// The stored order of the Bench line (ADR 0106), or nil while none is stored.
+    public var benchLine: Double?
     /// The Board Sessions, live or Dormant, in id order.
     public var boardSessions: [BoardSession] = []
 
-    public init(records: [TopicRecord], openPlaces: [OpenPlace] = [], boardSessions: [BoardSession] = []) {
+    public init(records: [TopicRecord], benchLine: Double? = nil, boardSessions: [BoardSession] = []) {
         self.records = records
-        self.openPlaces = openPlaces
+        self.benchLine = benchLine
         self.boardSessions = boardSessions
     }
 }
 
-/// The Topic records in the state database: the `topics`, `open_places` and `board_sessions` tables (`TopicTable`). It
+/// The Topic records in the state database: the `topics`, `open_places` (the Bench line's row) and `board_sessions` tables (`TopicTable`). It
 /// keeps no records of its own: every read and write goes to the database, so the app and the command line tool can
 /// both write. Each store has its own connection, which its copies share.
 public struct TopicStore: Sendable {
     public let paths: MuxifyPaths
-    /// The Config's `topics.in_play`. A write that takes a card out of an In Play place leaves an Open Place by it.
+    /// The Config's `topics.in_play`. STOPGAP until the Bench line has its own table and import: with no Bench line
+    /// stored, it goes after this many cards.
     public let inPlay: Int
     /// The Request that the command line runs through this store. Each write puts its `started` row in the ledger, in
     /// the transaction of the records, so the row is there exactly when the records changed. Nil in the app.
@@ -47,7 +48,7 @@ public struct TopicStore: Sendable {
         }
     }
 
-    /// The records, the Open Places and the Board Sessions as the database has them now. Without a state folder there is nothing
+    /// The records, the Bench line and the Board Sessions as the database has them now. Without a state folder there is nothing
     /// to read, and the read creates nothing.
     public func read() throws -> TopicContents {
         try database.use(creating: false) { try TopicTable.contents($0) } ?? TopicContents(records: [])
@@ -73,9 +74,9 @@ public struct TopicStore: Sendable {
                 let start = try TopicTable.contents(connection)
                 var transaction = TopicTransaction(records: start.records, inPlay: inPlay)
                 transaction.boardSessions = start.boardSessions
-                transaction.openPlaces = start.openPlaces
+                transaction.benchLine = start.benchLine
                 let result = try body(&transaction)
-                try TopicTable.save(from: start, to: TopicContents(records: transaction.records, openPlaces: transaction.openPlaces,
+                try TopicTable.save(from: start, to: TopicContents(records: transaction.records, benchLine: transaction.benchLine,
                                                                    boardSessions: transaction.boardSessions), connection)
                 if let request { try RequestTable.start(request, now: Date(), connection) }
                 return result
@@ -95,9 +96,9 @@ public struct TopicTransaction {
     public private(set) var records: [TopicRecord]
     /// The Board Sessions, live or Dormant, which share the records' order.
     public internal(set) var boardSessions: [BoardSession] = []
-    /// The Open Places, which share the records' order.
-    public internal(set) var openPlaces: [OpenPlace] = []
-    /// The Config's `topics.in_play`: a card that leaves an In Play place leaves an Open Place.
+    /// The stored order of the Bench line, which shares the records' order; nil while none is stored.
+    public internal(set) var benchLine: Double?
+    /// The Config's `topics.in_play`: where the Bench line goes while none is stored (see `TopicStore.inPlay`).
     public let inPlay: Int
 
     init(records: [TopicRecord], inPlay: Int = Config.Topics.defaultInPlay) {
@@ -115,14 +116,14 @@ public struct TopicTransaction {
         }
     }
 
+    /// The cards and the Bench line, in no order.
     public var entries: [BoardCard] {
-        records.map(BoardCard.topic) + boardSessions.map(BoardCard.session) + openPlaces.map(BoardCard.openPlace)
+        BoardCard.all(records: records, boardSessions: boardSessions, benchLine: benchLine, defaultLinePosition: inPlay)
     }
 
-    /// Adds a new Topic as a Guest at the end of the Guests. In the place of the Board Session `replacedSession`, whose
-    /// card leaves the Board, it takes that card's place and section: its place among the Pinned cards, its In Play
-    /// place, or its place among the Guests. A Pinned record goes last among the Pinned cards. An id that a record has
-    /// is taken.
+    /// Adds a new Topic directly above the Bench line. In the place of the Board Session `replacedSession`, whose card
+    /// leaves the Board, it takes that card's place: among the Pinned cards, above the line, or below it. A Pinned
+    /// record goes last among the Pinned cards. An id that a record has is taken.
     public mutating func create(_ record: TopicRecord, replacingSession replacedSession: String? = nil) throws {
         try TopicStore.check(record)
         guard !records.contains(where: { $0.id == record.id }) else {
@@ -132,11 +133,10 @@ public struct TopicTransaction {
             var placed = record
             placed.order = replaced.order
             placed.isPinned = replaced.isPinned
-            placed.isGuest = TopicOrder.cut(entries, inPlay: inPlay).guests.contains { $0.id == .session(replaced.id) }
             return put(BoardChange([.topic(placed)], endedSessions: [replaced.id]))
         }
-        if record.isPinned { return put(TopicOrder.inserting(record, inPlay: inPlay, in: entries)) }
-        put(TopicOrder.insertingGuest(record, inPlay: inPlay, in: entries))
+        if record.isPinned { return put(TopicOrder.inserting(record, in: entries)) }
+        put(TopicOrder.appendingAboveLine(record, in: entries))
     }
 
     public mutating func update(_ id: String, _ mutate: (inout TopicRecord) throws -> Void) throws {
@@ -177,7 +177,7 @@ public struct TopicTransaction {
         let record = TopicTable.record(id: current.id, merged)
         try TopicStore.check(record)
         if current.settledAt != nil, record.settledAt == nil {
-            return put(TopicOrder.inserting(record, inPlay: inPlay, in: entries))
+            return put(TopicOrder.inserting(record, in: entries))
         }
         put([.topic(record)])
     }
@@ -200,10 +200,8 @@ public struct TopicTransaction {
 
     public mutating func forget(_ ids: [String]) throws {
         if let missing = ids.first(where: { id in !records.contains { $0.id == id } }) { throw Failure.topicUnavailable(missing) }
-        let before = entries
         let forgotten = Set(ids)
         records.removeAll { forgotten.contains($0.id) }
-        put(BoardChange([]), from: before)
     }
 
     public mutating func move(_ id: BoardCardID, to placement: TopicPlacement) throws {
@@ -211,71 +209,68 @@ public struct TopicTransaction {
     }
 
     public mutating func trade(_ id: BoardCardID, with other: BoardCardID) throws {
-        put(try TopicOrder.trading(id, with: other, inPlay: inPlay, in: entries))
+        put(try TopicOrder.trading(id, with: other, in: entries))
     }
 
     /// Writes what one step of a card does (`TopicCards.step`), with the operation that each effect already has.
-    /// `atEnd` and `hidden` change nothing. A new Board Session comes through `addToBoard`, not through Make a Guest.
+    /// `atEnd` and `hidden` change nothing. A new Board Session comes through `addToBoard`.
     public mutating func apply(_ outcome: TopicCards.Outcome, to id: BoardCardID) throws {
         switch outcome {
         case .reorder(let placement): try move(id, to: placement)
-        case .toGuests: put(try TopicOrder.sendingToGuests(id, inPlay: inPlay, in: entries))
-        case .fill(let place): try fillOpenPlace(place, with: id, inPlay: inPlay)
-        case .trade(let other): try trade(id, with: other)
-        case .takePlace: put(try TopicOrder.takingNextPlace(id, inPlay: inPlay, in: entries))
-        case .bench: try bench(id, inPlay: inPlay)
-        case .makeGuest: try makeGuest(id, inPlay: inPlay)
-        case .atEnd, .hidden: break
+        case .unbench: try unbench(id)
+        case .addToBoard, .atEnd, .hidden: break
         }
     }
 
-    /// Pin or Unpin of a Topic or a Board Session. From an In Play place, Pin leaves an Open Place there.
+    /// Pin or Unpin of a Topic or a Board Session. Unpin puts the card last above the Bench line.
     public mutating func pin(_ id: BoardCardID, _ pinned: Bool) throws {
-        put(try TopicOrder.pinning(id, pinned, inPlay: inPlay, in: entries))
+        put(try TopicOrder.pinning(id, pinned, in: entries))
     }
 
-    public mutating func chooseInPlay(_ chosen: [BoardCardID], inPlay: Int) throws {
-        put(try TopicOrder.choosingInPlay(chosen, inPlay: inPlay, in: entries))
+    /// Choose Unbenched: `chosen` go above the Bench line in this order, and every other card goes below it.
+    public mutating func chooseUnbenched(_ chosen: [BoardCardID]) throws {
+        put(try TopicOrder.choosingUnbenched(chosen, in: entries))
     }
 
-    /// Bench: the In Play Topic goes to the top of the Bench, and a Board Session leaves the Board. From a place the card
-    /// leaves an Open Place there.
-    public mutating func bench(_ id: BoardCardID, inPlay: Int) throws {
-        put(try TopicOrder.benching(id, inPlay: inPlay, in: entries))
+    /// Bench: the card above the Bench line goes first below it, and a Board Session leaves the Board.
+    public mutating func bench(_ id: BoardCardID) throws {
+        put(try TopicOrder.benching(id, in: entries))
     }
 
-    /// The Guest or Benched Topic `id` fills the Open Place `place`.
-    public mutating func fillOpenPlace(_ place: String, with id: BoardCardID, inPlay: Int) throws {
-        put(try TopicOrder.fillingOpenPlace(place, with: id, inPlay: inPlay, in: entries))
+    /// Unbench: the card below the Bench line goes last above it.
+    public mutating func unbench(_ id: BoardCardID) throws {
+        put(try TopicOrder.unbenching(id, in: entries))
     }
 
-    public mutating func replaceFromBench(_ card: BoardCardID, with benched: BoardCardID, inPlay: Int) throws {
-        put(try TopicOrder.replacingFromBench(card, with: benched, inPlay: inPlay, in: entries))
+    /// Raise the Bench line past the last card above it. A Board Session that it passes leaves the Board.
+    public mutating func raiseBenchLine() {
+        put(TopicOrder.raisingBenchLine(in: entries))
     }
 
-    public mutating func makeGuest(_ id: BoardCardID, inPlay: Int) throws {
-        put(try TopicOrder.makingGuest(id, inPlay: inPlay, in: entries))
+    /// Lower the Bench line past the first card below it.
+    public mutating func lowerBenchLine() {
+        put(TopicOrder.loweringBenchLine(in: entries))
     }
 
-    /// Writes the order in the three sections, so each Board Session that an older Muxify kept among the Topics is a Guest.
-    public mutating func gatherGuests(inPlay: Int) {
-        put(TopicOrder.gatheringGuests(inPlay: inPlay, in: entries))
+    /// Moves the Bench line to directly after the card `id`.
+    public mutating func moveBenchLine(after id: BoardCardID) throws {
+        put(try TopicOrder.movingBenchLine(after: id, in: entries))
     }
 
-    /// Make a Guest of a No Topic Session: its new Board Session goes to the end of the Guests. A Board Session with
-    /// that id keeps its place, so a second Make a Guest of the same Session changes nothing.
+    public mutating func replaceFromBench(_ card: BoardCardID, with benched: BoardCardID) throws {
+        put(try TopicOrder.replacingFromBench(card, with: benched, in: entries))
+    }
+
+    /// Add a No Topic Session to the Board: its new Board Session goes directly above the Bench line. A Board Session
+    /// with that id keeps its place, so a second add of the same Session changes nothing.
     public mutating func addToBoard(_ session: BoardSession) {
         guard !boardSessions.contains(where: { $0.id == session.id }) else { return }
-        put(TopicOrder.appendingBoardSession(session, inPlay: inPlay, in: entries))
+        put(TopicOrder.appendingBoardSession(session, in: entries))
     }
 
-    /// Takes the Board Session's card off the Board, when its Session went into a Topic or ended. From an In Play
-    /// place it leaves an Open Place there; a Guest leaves none.
+    /// Takes the Board Session's card off the Board, when its Session went into a Topic or ended.
     public mutating func takeOffBoard(_ id: String) {
-        guard boardSessions.contains(where: { $0.id == id }) else { return }
-        let before = entries
         boardSessions.removeAll { $0.id == id }
-        put(BoardChange([]), from: before)
     }
 
     /// The import of a card that an older Muxify kept in the tmux option `BoardSession.legacyOption`: it keeps the
@@ -297,19 +292,16 @@ public struct TopicTransaction {
         put(BoardChange(changed))
     }
 
-    /// Writes the change into the transaction. A Settled or Pinned Topic loses its Guest mark. When a card left an In
-    /// Play place since `before`, and the change did not fill or open that place itself, it leaves an Open Place there
-    /// (`TopicOrder.keepingPlaces`).
-    private mutating func put(_ change: BoardChange, from before: [BoardCard]? = nil) {
-        let before = before ?? entries
-        apply(change)
-        apply(TopicOrder.keepingPlaces(from: before, in: entries, inPlay: inPlay,
-                                       handled: Set(change.endedSessions.map(BoardCardID.session))))
-    }
-
-    private mutating func apply(_ change: BoardChange) {
-        for var record in change.entries.records {
-            if record.settledAt != nil || record.isPinned { record.isGuest = false }
+    /// Writes the change into the transaction. A change is computed from `entries`, which put a Bench line there while none
+    /// is stored, so the line is stored first, with the orders that gave it a place.
+    private mutating func put(_ change: BoardChange) {
+        if benchLine == nil {
+            let cards = entries
+            records = cards.records
+            boardSessions = cards.boardSessions
+            benchLine = cards.benchLineOrder
+        }
+        for record in change.entries.records {
             if let index = records.firstIndex(where: { $0.id == record.id }) { records[index] = record }
             else { records.append(record) }
         }
@@ -317,12 +309,8 @@ public struct TopicTransaction {
             if let index = boardSessions.firstIndex(where: { $0.id == boardSession.id }) { boardSessions[index] = boardSession }
             else { boardSessions.append(boardSession) }
         }
-        for place in change.entries.openPlaces {
-            if let index = openPlaces.firstIndex(where: { $0.id == place.id }) { openPlaces[index] = place }
-            else { openPlaces.append(place) }
-        }
+        if let order = change.entries.benchLineOrder { benchLine = order }
         boardSessions.removeAll { change.endedSessions.contains($0.id) }
-        openPlaces.removeAll { change.closedPlaces.contains($0.id) }
     }
 }
 

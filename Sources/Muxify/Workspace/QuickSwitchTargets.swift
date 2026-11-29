@@ -63,15 +63,13 @@ enum StepDirection {
 }
 
 enum QuickSwitchTarget: Hashable {
-    /// `boardSession` is a Board Session's card on the Board, by its id. `openPlace` is an Open Place, by its In Play
-    /// place counted from 1: going there shows its Open Place page.
-    case topic(String), boardSession(String), openPlace(Int), session(String), window(String), tab(UUID), terminal
+    /// `boardSession` is a Board Session's card on the Board, by its id. The Bench line is never a target.
+    case topic(String), boardSession(String), session(String), window(String), tab(UUID), terminal
 
     var accessibilityID: String {
         switch self {
         case .topic(let id): "hint-topic-" + id
         case .boardSession(let id): "hint-board-session-" + id
-        case .openPlace(let place): "hint-open-place-\(place)"
         case .session(let id): "hint-session-" + id
         case .window(let id): "hint-window-" + id
         case .tab(let id): "hint-tab-" + id.uuidString
@@ -134,15 +132,11 @@ extension QuickSwitchTargets {
         // No Topic Sessions get no number: the Board shows at most one of them, and only while it is open.
         // A Board Session's card is numbered by its place among the Topics. A hidden Benched card gets no number,
         // and a Topic step skips it, so repeated steps do not go through the whole Bench.
-        let numbered: [QuickSwitchTarget] = model.list.compactMap { item in
-            if case .openPlace(_, let place) = item { return .openPlace(place) }
-            return item.cardID?.quickSwitchTarget
-        }
-        let cards = numbered.filter { if case .openPlace = $0 { return false } else { return true } }
+        let cards: [QuickSwitchTarget] = model.list.compactMap { $0.cardID?.quickSwitchTarget }
         let allSessions = sessions.map { QuickSwitchTarget.session($0.id) }
         let sessionWindows = windows.map { QuickSwitchTarget.window($0.id) }
         let shown = model.mode == .board ? Self.sessions(of: model) : nil
-        self.init(cards: model.mode == .board ? numbered : allSessions, windows: sessionWindows,
+        self.init(cards: model.mode == .board ? cards : allSessions, windows: sessionWindows,
                   topicWindows: shown.map { $0.flatMap(\.windows).map { .window($0.id) } } ?? sessionWindows,
                   tabs: tabIDs.map { .tab($0) }, sessions: shown.map { $0.map { .session($0.id.session) } } ?? allSessions,
                   topics: cards)
@@ -209,8 +203,7 @@ extension WorkspaceStore {
         case .window, .topicWindow: selectedWindow.map { .window($0.id) }
         case .session: selectedWindow.map { .session($0.sessionID) }
         case .topic:
-            if case .openPlace(let id) = location { board.place(ofOpenPlace: id).map(QuickSwitchTarget.openPlace) }
-            else { board.activeTopic?.quickSwitchTarget }
+            board.activeTopic?.quickSwitchTarget
         }
         return quickSwitchTargets.step(level, direction, from: current)
     }
@@ -223,8 +216,6 @@ extension WorkspaceStore {
         switch target {
         case .topic(let id): goToTopic(.topic(id))
         case .boardSession(let id): goToTopic(.session(id))
-        case .openPlace(let place):
-            if let id = board.openPlaceID(at: place) { goToOpenPlace(id) }
         case .session(let id): goToSession(id)
         case .window(let id):
             if let window = windows.first(where: { $0.id == id }) { select(window) }

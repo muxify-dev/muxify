@@ -1,10 +1,5 @@
 import MuxifyCore
 
-extension BoardModel {
-    /// The rows that are not Pinned, cut at the Guests line and the Bench line, without the Open Places.
-    var split: InPlayCut<Row> { cut.compactMap(\.row) }
-}
-
 /// Choose In Play after its check step: one choose-a-row step for each checked card, from the first place. The places
 /// after the `places` In Play places are the top of the Bench.
 struct OrderDraft: Equatable {
@@ -82,8 +77,8 @@ extension CommandPalette {
     /// Replace from Bench: one row for each Benched card.
     func benchRows() -> PickList<PaletteItem> {
         guard let store else { return .empty }
-        let cut = store.board.split
-        let candidates = cut.bench.map { cardCandidate($0, choice: .card($0.id)) }
+        let cut = store.board.cut
+        let candidates = cut.below.map { cardCandidate($0, choice: .card($0.id)) }
         return FuzzyRanker.list([PickSectionInput(id: "bench", title: "Bench", rule: .ranked(showsWhenEmpty: true), candidates: candidates)],
                                 query: FuzzyQuery(query), rules: PickRules())
     }
