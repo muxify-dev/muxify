@@ -40,6 +40,25 @@ enum ChatSendBlock: Equatable {
     }
 }
 
+/// Why a send stopped after it began. Once its paste went, the text is in the Agent's prompt, without Enter.
+enum ChatSendStop: Error, Equatable {
+    /// The Window's link changed. A Pane id names a Pane of one tmux server, so the rest would reach a Pane of another.
+    case linkChanged
+    /// During the pause before Enter, the rule turned Send off: a dialog that opened would take the Enter as its answer.
+    case blocked(ChatSendBlock)
+    /// During the pause before Enter, the view left the Pane, so it cannot tell whether a dialog opened there.
+    case paneLeft
+
+    var reason: String {
+        switch self {
+        case .linkChanged: "the connection to the Environment changed"
+        case .blocked(.approval): "an Approval opened"
+        case .blocked(.agentEnded): "the Agent ended"
+        case .blocked(.waiting), .paneLeft: "the Chat View left the Pane"
+        }
+    }
+}
+
 /// One conversation that the Chat View holds: the Pane's, or a sub-agent's that its thread row opened. Its Entries are a run
 /// of indexes with no gap, from the first one loaded to the last one sent.
 struct ChatConversation: Equatable {
@@ -122,14 +141,16 @@ struct ChatConversation: Equatable {
 final class ChatView {
     typealias Watcher = (ConversationTarget, Int?, String?, @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
     typealias Reader = (ConversationEntriesRequest) async throws -> [ConversationEntry]
+    typealias Runner = @MainActor (ViewCommand) async throws -> String
 
     let windowID: String
     /// Subscribes to a conversation through the Window's current link.
     @ObservationIgnored var watcher: Watcher?
     /// Reads older Entries, and one whole Entry, through the Window's current link.
     @ObservationIgnored var reader: Reader?
-    /// Runs a tmux command through the Window's current link: the input's text goes to the Pane with it.
-    @ObservationIgnored var runner: ((ViewCommand) async throws -> String)?
+    /// Makes the runner of one send: it runs tmux commands through the Window's link of this moment, and throws
+    /// `ChatSendStop.linkChanged` once that link has changed.
+    @ObservationIgnored var makeRunner: (() -> Runner)?
     /// The list, which takes Focus.
     @ObservationIgnored weak var keyView: NSView?
     /// The input at the bottom, which takes the keys that type text.
@@ -357,23 +378,33 @@ final class ChatView {
     /// it, then Enter. The chat shows the text when the Agent writes it to its Transcript, not before. The input clears when
     /// the text reached the Pane; a failure keeps the text and says why.
     func send() {
-        guard canSend, let paneID, let runner else { return }
+        guard canSend, let paneID, let runner = makeRunner?() else { return }
         let typed = draft
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         sending.insert(paneID)
         failures[paneID] = nil
         Task { [weak self] in
             var failure: String?
+            var pasted = false
             do {
                 _ = try await runner(.paste(pane: paneID, text: text))
+                pasted = true
                 // An Agent can take an Enter that comes with the paste as part of it.
                 try await Task.sleep(for: Self.enterDelay)
+                if let stop = self?.enterStop(for: paneID) { throw stop }
                 _ = try await runner(.sendKeys(target: paneID, keys: ["Enter"], literal: false, client: nil))
             } catch {
-                failure = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                let why = (error as? ChatSendStop)?.reason ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                failure = pasted ? "Enter not sent: \(why). The text is in the Agent's prompt." : "Not sent: \(why)"
             }
             self?.sent(typed, to: paneID, failure: failure)
         }
+    }
+
+    /// Why the Enter after a paste into `pane` must not go now. The rule is asked again: a dialog can open in the pause.
+    private func enterStop(for pane: String) -> ChatSendStop? {
+        guard pane == paneID else { return .paneLeft }
+        return sendBlock.map(ChatSendStop.blocked)
     }
 
     /// The pause between the paste and its Enter, the phone's too.
@@ -381,7 +412,7 @@ final class ChatView {
 
     private func sent(_ typed: String, to pane: String, failure: String?) {
         sending.remove(pane)
-        if let failure { return failures[pane] = "Not sent: \(failure)" }
+        if let failure { return failures[pane] = failure }
         // Text typed while the send was on its way stays.
         if pane == paneID {
             if draft == typed { draft = "" }

@@ -2765,12 +2765,21 @@ final class WorkspaceStore {
             guard let self else { throw CancellationError() }
             return try await self.link.conversationEntries(request)
         }
-        chatView.runner = { [weak self] command in
-            guard let self else { throw CancellationError() }
-            return try await self.link.view(command)
+        chatView.makeRunner = { [weak self] in
+            self?.chatRunner() ?? { _ in throw CancellationError() }
         }
         chatViews[windowID] = chatView
         return chatView
+    }
+
+    /// Runs tmux commands through the link of now, for one send of a Chat View. A Pane id names a Pane of one tmux server,
+    /// so once the link changes, each command throws `ChatSendStop.linkChanged` and reaches no Pane.
+    func chatRunner() -> ChatView.Runner {
+        let link = self.link, current = generation
+        return { [weak self] command in
+            guard let self, self.generation == current else { throw ChatSendStop.linkChanged }
+            return try await link.view(command)
+        }
     }
 
     /// The Chat View of the Location's Window, once an Agent Pane has shown in it. Views don't make one, so `chatViews` changes

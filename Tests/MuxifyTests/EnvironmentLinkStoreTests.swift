@@ -258,6 +258,24 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         XCTAssertEqual(store.windows.map(\.id), ["@1"])
     }
 
+    /// A Pane id names a Pane of one tmux server: `%5` of the Sessions-only link's server is another Pane.
+    func testAChatSendThatStartedOnALinkNeverReachesTheLinkThatReplacedIt() async {
+        let (store, host, sessionsOnly) = hostStore()
+        let runner = store.chatRunner()
+        _ = try? await runner(.paste(pane: "%5", text: "hi"))
+        host.send(.serverUnavailable(.tooOld("muxify 1a2b3c4 1700000000")))
+        XCTAssertTrue(store.link === sessionsOnly)
+
+        do {
+            _ = try await runner(.sendKeys(target: "%5", keys: ["Enter"], literal: false, client: nil))
+            XCTFail("the Enter of a send from the old link went")
+        } catch {
+            XCTAssertEqual(error as? ChatSendStop, .linkChanged)
+        }
+        XCTAssertEqual(host.commands, [.paste(pane: "%5", text: "hi")])
+        XCTAssertEqual(sessionsOnly.commands, [], "the new link got a command of a send that began on the old one")
+    }
+
     func testStopsMoreThanAMinuteApartStartTheServerAgainEachTime() {
         let (store, host, _) = hostStore()
         var time = Date(timeIntervalSince1970: 1_000)
