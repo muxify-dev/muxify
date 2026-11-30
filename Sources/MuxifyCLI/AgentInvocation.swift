@@ -199,7 +199,7 @@ extension AgentConversationInvocation {
         selection.maxChars = full ? nil : maxChars ?? 2000
         self.init(source: source, selection: selection, info: info, output: parsed.output,
                   roots: TranscriptRoots(environment: parsed.environment,
-                                         home: URL(fileURLWithPath: parsed.environment["HOME"] ?? NSHomeDirectory())))
+                                         home: URL(fileURLWithPath: parsed.paths.home)))
     }
 
     /// A..B, -20..-1, 40.. or ..10.

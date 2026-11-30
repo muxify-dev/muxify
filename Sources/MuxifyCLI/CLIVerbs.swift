@@ -433,9 +433,8 @@ enum CLIVerbs {
                 guard let day = DiagnosticsSummaryInvocation.day(word) else { throw CLIError.usage }
                 return day
             } ?? DiagnosticsSummaryInvocation.dayFormatter().string(from: parsed.now)
-            let home = parsed.environment["HOME"] ?? NSHomeDirectory()
             let folder = try parsed.value("--folder").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-                ?? DiagnosticsSummaryInvocation.defaultFolder(home: home)
+                ?? DiagnosticsSummaryInvocation.defaultFolder(home: parsed.paths.home)
             return .diagnosticsSummary(DiagnosticsSummaryInvocation(date: date, folder: folder))
         },
     ]

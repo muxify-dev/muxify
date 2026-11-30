@@ -117,7 +117,7 @@ struct ParsedArguments {
     func count(of names: [String]) -> Int { given.filter { names.contains($0.name) }.count }
 
     var output: RequestInvocation.Output { flag("--json") ? .json : .text }
-    var paths: MuxifyPaths { MuxifyPaths(environment: environment, home: environment["HOME"] ?? NSHomeDirectory()) }
+    var paths: MuxifyPaths { MuxifyPaths(environment: environment) }
 }
 
 extension CLIError {

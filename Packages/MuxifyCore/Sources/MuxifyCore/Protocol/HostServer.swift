@@ -8,9 +8,9 @@ public struct HostServerContext: @unchecked Sendable {
     /// takes effect at once.
     public var config: @Sendable () async throws -> Config
     public var startControlClient: TmuxControlClientStart
-    /// The Host's home: the `config` subscription shows the Config's path under it as `~/…`, and an Override's `~/`
-    /// starts there.
-    public var home: String
+    /// The Host's home, `paths.home`: the `config` subscription shows the Config's path under it as `~/…`, an
+    /// Override's `~/` starts there, and the Agents' Transcripts are under it.
+    public var home: String { paths.home }
     /// What names this server's own socket, `<tmux socket>.muxify-browser.<id>` (ADR 0091): its pid. A test that runs
     /// several servers in one process gives each its own.
     public var socketID: String
@@ -28,14 +28,12 @@ public struct HostServerContext: @unchecked Sendable {
     public init(paths: MuxifyPaths = MuxifyPaths(), tmux: TmuxServer = .local,
                 config: (@Sendable () async throws -> Config)? = nil,
                 startControlClient: @escaping TmuxControlClientStart = PipeControlClient.start,
-                home: String = NSHomeDirectory(),
                 socketID: String = String(getpid()),
                 git: GitReader = GitReader(), gitWriter: GitWriter = GitWriter(), gitNetwork: GitNetworkRunner? = nil,
                 temporaryDirectory: String? = nil, approvals: ApprovalFolders = ApprovalFolders()) {
         self.paths = paths
         self.approvals = approvals
         self.tmux = tmux
-        self.home = home
         self.config = config ?? { [paths] in try Self.configFile(paths) }
         self.startControlClient = startControlClient
         self.socketID = socketID

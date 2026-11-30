@@ -60,7 +60,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private let delivery: DispatchQueue
     private let report: (String) -> Void
     private let queue = DispatchQueue(label: "dev.muxify.environment-publisher", qos: .userInitiated)
-    private let home = NSHomeDirectory()
+    private var home: String { topics.paths.home }
 
     // Only `queue` touches these.
     /// Gets each item, and whether a notification that `news` was told of made its read.
@@ -548,7 +548,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// notification, so the tick looks for one.
     private func codexReportFiles() -> [String]? {
         guard !codexPrefixes.isEmpty else { return nil }
-        let folder = (ProcessInfo.processInfo.environment["HOME"] ?? home) + "/.local/state/muxify/codex"
+        let folder = home + "/.local/state/muxify/codex"
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
         return names.filter { name in codexPrefixes.contains { name.hasPrefix($0) } }.sorted().map { name in
             let attributes = try? FileManager.default.attributesOfItem(atPath: folder + "/" + name)

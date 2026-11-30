@@ -235,7 +235,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
         try "ui:\n  header_height: 30\n".write(to: file, atomically: true, encoding: .utf8)
         let hostPaths = MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path], home: home.path)
         let inner = FakeEnvironmentLink(isOnThisMac: false, features: [])
-        let link = link(inner: inner) { _ in HostServerContext(paths: hostPaths, tmux: tmux, config: { Config() }, home: home.path) }
+        let link = link(inner: inner) { _ in HostServerContext(paths: hostPaths, tmux: tmux, config: { Config() }) }
         try link.connect()
         var configs: [HostConfig] = []
         let subscription = link.subscribe { event in

@@ -795,7 +795,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
     private func configContext() -> (HostServerContext, home: URL) {
         let home = directory.appendingPathComponent("home", isDirectory: true)
         let hostPaths = MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path], home: home.path)
-        return (HostServerContext(paths: hostPaths, tmux: tmux, home: home.path), home)
+        return (HostServerContext(paths: hostPaths, tmux: tmux), home)
     }
 
     private func subscribeConfig(_ client: ProtocolClient) -> ConfigRecorder {
