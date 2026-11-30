@@ -61,7 +61,7 @@ class ChatViewRows(unittest.TestCase):
     def setUpClass(cls):
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
         cls.addClassCleanup(s.teardown)
-        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\n')
+        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\nchat_view:\n  enabled: true\n')
         cls.snapshots = pathlib.Path(os.environ.get('MUXIFY_VERIFY_SNAPSHOTS') or s.root/'snapshots')
         cls.snapshots.mkdir(parents=True, exist_ok=True)
 

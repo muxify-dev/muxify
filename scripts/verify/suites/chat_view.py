@@ -39,7 +39,7 @@ class ChatView(unittest.TestCase):
     def setUpClass(cls):
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
         cls.addClassCleanup(s.teardown)
-        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\n')
+        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\nchat_view:\n  enabled: true\n')
         cls.logs = s.root/'logs'
         cls.transcript = cls.transcript_copy(FIXTURE, 'small')
         cls.agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat', '-x', '160', '-y', '40', 'sleep 600')
@@ -150,6 +150,21 @@ class ChatView(unittest.TestCase):
         started = time.monotonic()
         self.s.wait_rows(lambda rs: self.rows_with_text(text, rs), 'the appended Entry did not show within 5 s', seconds=5)
         self.assertLess(time.monotonic() - started, 5)
+
+    def test_without_the_opt_in_an_agent_pane_shows_only_its_terminal(self):
+        config = self.s.root/'config/muxify/config.yaml'
+        original = config.read_text()
+        self.addCleanup(lambda: (config.write_text(original),
+                                 self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Chat View did not come back with the opt-in')))
+        config.write_text('diagnostics:\n  enabled: true\n')
+        rs = self.s.wait_rows(lambda rs: not self.s.has(ICON, rs) and not self.s.has('chat-view', rs),
+                              'the Chat View or its Header icon stays without chat_view.enabled')
+        self.assertTrue(self.s.has('terminal-panel', rs), 'the Terminal is not in the dump')
+        self.assertIsNone(self.menu_title(), 'the View menu still offers the Chat View')
+        self.s.keybind('toggle_chat_view')
+        # The app reads tmux once a second: give the keybind time to open a Chat View, which it must not.
+        time.sleep(2)
+        self.assertFalse(self.s.has('chat-view'), 'the keybind opened the Chat View')
 
     def test_shell_pane_has_no_chat_view(self):
         self.s.tmux('select-pane', '-t', self.shell)

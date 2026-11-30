@@ -77,7 +77,7 @@ class RemoteHostTopics(unittest.TestCase):
                                                        '    - path: ~/' + HOST_FOLDERS + '/*\n')
         cls.host_store = TopicRecords(home/'.local/state/muxify')
         (s.root/'config/muxify/config.yaml').write_text(
-            'remote_environments:\n  - name: Fixture\n    host: unused\n    username: unused\n')
+            'remote_environments:\n  - name: Fixture\n    host: unused\n    username: unused\nchat_view:\n  enabled: true\n')
 
         # The Host's muxify: `serving` links the Debug app's CLI, `old` holds a CLI from before `muxify server`.
         cls.bins = {'serving': s.root/'bin-serving', 'old': s.root/'bin-old'}
