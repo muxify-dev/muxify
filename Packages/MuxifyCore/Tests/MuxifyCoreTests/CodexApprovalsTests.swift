@@ -1,3 +1,4 @@
+import MuxifyTestSupport
 import XCTest
 @testable import MuxifyCore
 
@@ -104,5 +105,150 @@ final class CodexApprovalsTests: XCTestCase {
         let question = try XCTUnwrap(CodexApprovals.questions(in: [entry(0, .toolCall, tool: "request_user_input", two, call: "c")]).first)
         XCTAssertEqual(question.title, "Codex asks 2 questions")
         XCTAssertEqual(question.body, "Which colour?\n• Red\n\nWhich size?")
+    }
+}
+
+/// The feed as the watcher of a Codex Pane: the Pane of an Approval comes from its conversation, through the join of the
+/// Codex reports and the Pane titles, never from the Pane that the hook ran in.
+final class CodexFeedApprovalTests: XCTestCase {
+    private static let conversation = CodexApprovalsTests.conversation
+    /// The conversation of the other Codex Pane, whose `TMUX_PANE` the Codex daemon gives its hooks.
+    private static let other = "019acd2f-4b1e-7c3a-9d2e-000000000002"
+    private var roots: TranscriptRoots!
+    private var folders: ApprovalFolders!
+    private var paths: MuxifyPaths!
+    private var transcript: URL!
+
+    override func setUpWithError() throws {
+        // A short name keeps the socket path under its limit of 104 bytes.
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("mxc-" + UUID().uuidString.prefix(8), isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        roots = TranscriptRoots(environment: [:], home: root)
+        paths = MuxifyPaths(environment: ["XDG_STATE_HOME": root.appendingPathComponent("s").path], home: root.path)
+        folders = ApprovalFolders(root: root.appendingPathComponent("r"))
+        transcript = roots.codex.appendingPathComponent("2026/11/30/rollout-2026-11-30T09-00-00-\(Self.conversation).jsonl")
+        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try append(#"{"timestamp":"2026-11-30T09:00:00.000Z","type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}"#,
+                   #"{"timestamp":"2026-11-30T09:00:00.100Z","type":"event_msg","payload":{"type":"user_message","message":"run touch c3"}}"#,
+                   #"{"timestamp":"2026-11-30T09:00:01.000Z","type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"touch c3\",\"sandbox_permissions\":\"require_escalated\"}","call_id":"call_c3"}}"#)
+    }
+
+    private func append(_ lines: String...) throws {
+        if !FileManager.default.fileExists(atPath: transcript.path) { FileManager.default.createFile(atPath: transcript.path, contents: nil) }
+        let handle = try FileHandle(forWritingTo: transcript)
+        defer { try? handle.close() }
+        handle.seekToEndOfFile()
+        handle.write(Data(lines.map { $0 + "\n" }.joined().utf8))
+    }
+
+    /// Two Codex Panes as the snapshot reads them: each TUI's title holds its conversation, and the reports give the rest.
+    private func feed() -> ConversationFeed {
+        func pane(_ id: String, title: String) -> String {
+            ["P", id, "@1", "codex", "", "", "0", "", "0", "1", "/work", title, "/dev/ttys001"].joined(separator: Tmux.separator)
+        }
+        func report(_ conversation: String, transcript: String) -> String {
+            let json: [String: Any] = ["version": 1, "conversation": conversation, "status": "blocked", "transcript": transcript]
+            return "D" + Tmux.separator + String(decoding: try! JSONSerialization.data(withJSONObject: json), as: UTF8.self)
+        }
+        let snapshot = Tmux.parseSnapshot([
+            pane("%1", title: String(Self.other.prefix(29)) + "... | codex"),
+            pane("%2", title: String(Self.conversation.prefix(29)) + "... | codex"),
+            report(Self.other, transcript: ""), report(Self.conversation, transcript: transcript.path),
+        ].joined(separator: "\n"))
+        precondition(snapshot.panes.map(\.agentConversation) == [Self.other, Self.conversation], "the join names each Pane's conversation")
+        let feed = ConversationFeed(roots: roots, approvals: folders, ledger: paths)
+        feed.update(snapshot)
+        addTeardownBlock { feed.stop() }
+        return feed
+    }
+
+    private final class Received: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [ConversationItem] = []
+        func add(_ items: [ConversationItem]) { lock.lock(); stored += items; lock.unlock() }
+        var items: [ConversationItem] { lock.lock(); defer { lock.unlock() }; return stored }
+        var approvals: [Approval] { items.compactMap { if case .approval(let approval) = $0 { approval } else { nil } } }
+        var closed: [ApprovalClosed] { items.compactMap { if case .approvalClosed(let closed) = $0 { closed } else { nil } } }
+        var lastHead: ConversationHead? { items.compactMap { if case .head(let head) = $0 { head } else { nil } }.last }
+    }
+
+    private func subscribe(_ feed: ConversationFeed, pane: String = "%2", watch: Bool) -> Received {
+        let received = Received()
+        let subscription = feed.subscribe(.pane(pane), after: nil, have: nil, approvals: true, watch: watch) { received.add($0) }
+        addTeardownBlock { subscription.cancel() }
+        return received
+    }
+
+    private func hook() -> (ApprovalHook, ApprovalRendezvousTests.ResultBox) {
+        let payload = try! JSONEncoder().encode(CodexApprovalsTests.payload())
+        let hook = ApprovalHook(agent: .codex, payload: payload, timeout: 600, folders: folders, ledger: paths)!
+        return (hook, ApprovalRendezvousTests.start(hook))
+    }
+
+    func testAnApprovalMapsToThePaneOfItsConversationAndNotToThePaneTheHookRanIn() throws {
+        let feed = feed()
+        let mine = subscribe(feed, watch: true), daemons = subscribe(feed, pane: "%1", watch: true)
+        eventually("watched") { folders.holdsPresence(Self.conversation) && folders.holdsPresence(Self.other) }
+        let (hook, result) = hook()
+        eventually("the Approval on its conversation's Pane") { mine.lastHead?.approvals == [hook.id] }
+        let approval = try XCTUnwrap(mine.approvals.last)
+        XCTAssertEqual(approval.title, "Run `touch c3`?")
+        XCTAssertEqual(approval.terminal, .blocked)
+        XCTAssertEqual(approval.call, "call_c3", "the last open call runs the command")
+        XCTAssertTrue(daemons.approvals.isEmpty, "the Pane of another conversation got the Approval")
+        XCTAssertEqual(daemons.lastHead?.approvals, [])
+        // The watchers leave at the end of the test, and the hook gives the Approval back.
+        _ = result
+    }
+
+    func testAllowAnswersTheHookAndAnswerHereFromAListingTerminalViewReleasesIt() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true), listing = subscribe(feed, watch: false)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        var (hook, result) = hook()
+        await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] && listing.lastHead?.approvals == [hook.id] }
+        let won = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "allow"))
+        XCTAssertEqual(won, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertEqual(result.decision, #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#)
+
+        (hook, result) = self.hook()
+        await eventually("the second Approval") { listing.lastHead?.approvals == [hook.id] }
+        do {
+            _ = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "always"))
+            XCTFail("a Codex Approval took Always allow")
+        } catch ConversationFeedError.invalidAnswer {}
+        // "Answer here" on a Terminal View: the option that gives the Approval back to the terminal.
+        let here = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "terminal"))
+        XCTAssertEqual(here, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertNil(result.decision, "the dialog goes back to the terminal")
+        await eventually("closed by terminal") { listing.closed.last == ApprovalClosed(id: hook.id, by: .terminal) }
+    }
+
+    func testAQuestionCallInTheTailIsAReadOnlyApprovalThatNoHookHolds() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true), listing = subscribe(feed, watch: false)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        try append(#"{"timestamp":"2026-11-30T09:00:02.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_c3","output":"done"}}"#,
+                   #"{"timestamp":"2026-11-30T09:00:03.000Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"header\":\"Colour\",\"id\":\"colour\",\"question\":\"Which colour?\",\"options\":[{\"label\":\"Red\",\"description\":\"Choose red.\"},{\"label\":\"Blue\",\"description\":\"Choose blue.\"}]}]}","call_id":"call_q"}}"#)
+        await eventually("the question") { watching.approvals.count == 1 && listing.approvals.count == 1 }
+        let question = try XCTUnwrap(watching.approvals.first)
+        XCTAssertEqual(question.kind, .question)
+        XCTAssertEqual(question.options.map(\.id), ["terminal"])
+        XCTAssertEqual(watching.lastHead?.approvals, [question.id])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folders.approvals.path), [], "no hook waits for it")
+        do {
+            _ = try await feed.answer(ApprovalAnswer(request: nil, approval: question.id, option: nil, answers: ["0": ["0"]]))
+            XCTFail("a hook cannot answer a Codex question")
+        } catch ConversationFeedError.invalidAnswer {}
+        let toTerminal = try await feed.answer(ApprovalAnswer(request: nil, approval: question.id, option: "terminal"))
+        XCTAssertEqual(toTerminal, .won, "Answer in Terminal only shows the terminal")
+
+        try append(#"{"timestamp":"2026-11-30T09:00:09.000Z","type":"event_msg","payload":{"type":"user_message","message":"Red"}}"#)
+        await eventually("closed at the next user input") { watching.closed == [ApprovalClosed(id: question.id, by: .terminal)] }
+        XCTAssertEqual(watching.lastHead?.approvals, [])
+        XCTAssertEqual(listing.closed, [ApprovalClosed(id: question.id, by: .terminal)])
     }
 }

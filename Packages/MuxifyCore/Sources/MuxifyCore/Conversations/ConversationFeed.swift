@@ -181,6 +181,12 @@ public final class ConversationFeed: @unchecked Sendable {
     /// ledger. Throws for an option that the Approval does not have, or picks that do not fit its questions.
     public func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
         guard let watcher else { return ApprovalAnswerResult(refusal: .unknown) }
+        if CodexApprovals.isQuestion(answer.approval) {
+            // No hook holds a Codex question: only its terminal answers it, and the client shows the terminal.
+            guard answer.option == CodexApprovals.OptionID.terminal.rawValue, answer.answers == nil, answer.other == nil,
+                  answer.text == nil else { throw ConversationFeedError.invalidAnswer("a Codex question is answered in its terminal") }
+            return .won
+        }
         if let request = answer.request, let ledger {
             switch try RequestLedger(paths: ledger).lookup(PendingRequest(answer: request, approval: answer.approval)) {
             case .replay: return .won
@@ -192,7 +198,8 @@ public final class ConversationFeed: @unchecked Sendable {
         if let offer = watcher.offer(answer.approval) {
             let made: ApprovalDecision? = switch offer.agent {
             case .claude: ClaudeApprovals.decision(for: answer, payload: offer.payload)
-            case .codex, .pi, .opencode: nil
+            case .codex: CodexApprovals.decision(for: answer, payload: offer.payload)
+            case .pi, .opencode: nil
             }
             switch made {
             case .decide(let output): decision = output
@@ -348,6 +355,9 @@ public final class ConversationFeed: @unchecked Sendable {
         /// The open Approvals of the conversation that this subscriber was sent, with the offers they came from, and the
         /// count of Entries when each came: a call after that is new.
         private var approvals: [(offer: ApprovalOffer, approval: Approval, since: Int)] = []
+        /// The read-only questions that the Agent asks in its terminal now, which the subscriber was sent: no hook holds
+        /// them, so they come from the Entries.
+        private var questions: [Approval] = []
         private var interest: Interest?
         /// The `after` and `have` of the subscribe, used for the first head only.
         private var resume: (after: Int, have: String)?
@@ -474,7 +484,7 @@ public final class ConversationFeed: @unchecked Sendable {
 
         private func head(count: Int) -> ConversationHead {
             ConversationHead(agent: following?.agent, id: following?.id, count: count, status: following?.status,
-                             approvals: approvals.map(\.approval.id))
+                             approvals: approvals.map(\.approval.id) + questions.map(\.id))
         }
 
         private func detach() {
@@ -497,6 +507,7 @@ public final class ConversationFeed: @unchecked Sendable {
             let offers = takesApprovals ? current?.id.map(feed.offers(of:)) ?? [] : []
             guard let current, let kind = current.agent, let file = knownFile ?? file(of: current) else {
                 approvals = []
+                questions = []
                 let opened = approved(offers, entries: [])
                 deliver([.head(head(count: 0))] + opened.map(ConversationItem.approval))
                 return
@@ -518,8 +529,10 @@ public final class ConversationFeed: @unchecked Sendable {
                 sentEntries = start
                 sentMarkers = tail.markers.firstIndex { $0.before >= start } ?? tail.markers.count
                 approvals = []
+                questions = []
                 let opened = approved(offers, entries: entries)
-                return [.head(head(count: entries.count))] + items(of: tail) + opened.map(ConversationItem.approval)
+                let asked = asking(entries: entries).opened
+                return [.head(head(count: entries.count))] + items(of: tail) + (opened + asked).map(ConversationItem.approval)
             })
         }
 
@@ -533,7 +546,10 @@ public final class ConversationFeed: @unchecked Sendable {
             let sent = tail.sync { tail in
                 let entries = tail.entries
                 let again = change.rewritten.filter { $0 >= floor && $0 < sentEntries }.map { ConversationItem.entry(ConversationFeed.clip(entries[$0], to: ConversationFeed.clipBytes)) }
+                let asked = asking(entries: entries)
+                let changed: [ConversationItem] = asked.opened.map(ConversationItem.approval) + asked.closed.map(ConversationItem.approvalClosed)
                 return again + items(of: tail) + approved(approvals.map(\.offer), entries: entries).map(ConversationItem.approval)
+                    + changed + (changed.isEmpty ? [] : [.head(head(count: entries.count))])
             }
             if !sent.isEmpty { deliver(sent) }
         }
@@ -550,7 +566,8 @@ public final class ConversationFeed: @unchecked Sendable {
                 let since = known.map { approvals[$0].since } ?? entries.count
                 var made: Approval? = switch offer.agent {
                 case .claude: ClaudeApprovals.approval(id: offer.id, payload: offer.payload, entries: entries, newFrom: since)
-                case .codex, .pi, .opencode: nil
+                case .codex: CodexApprovals.approval(id: offer.id, payload: offer.payload, entries: entries)
+                case .pi, .opencode: nil
                 }
                 // Once the call has its result, it is no longer an open call to find: keep the one found before.
                 if let known, made?.call == nil { made?.call = approvals[known].approval.call }
@@ -565,6 +582,16 @@ public final class ConversationFeed: @unchecked Sendable {
                 changed.append(approval)
             }
             return changed
+        }
+
+        /// Brings `questions` to the read-only questions of the Entries, for a subscriber of a Codex Pane that takes
+        /// Approvals: the ones that are new, and the ones that closed, when the terminal answered them.
+        private func asking(entries: [Entry]) -> (opened: [Approval], closed: [ApprovalClosed]) {
+            let now = takesApprovals && following?.agent == .codex ? CodexApprovals.questions(in: entries) : []
+            let opened = now.filter { !questions.contains($0) }
+            let closed = questions.filter { old in !now.contains { $0.id == old.id } }.map { ApprovalClosed(id: $0.id, by: .terminal) }
+            questions = now
+            return (opened, closed)
         }
 
         /// The watcher heard a hook open or close an Approval.
