@@ -135,7 +135,7 @@ struct ChatConversation: Equatable {
 }
 
 /// One App Window's Chat View: the Entries of the conversation of the Window's active Pane, in the Terminal's place
-/// (ADR 0108). Made on first use, as a `GitView` is, and kept while the Window lives. The store tells it which Pane to
+/// (ADR 0111). Made on first use, as a `GitView` is, and kept while the Window lives. The store tells it which Pane to
 /// follow; it subscribes and reads through the Window's link, so a Local and a Remote App Window differ only in the link.
 ///
 /// It holds a stack of conversations: the Pane's, then each sub-agent's that the user opened from a thread row. The top one

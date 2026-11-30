@@ -22,7 +22,7 @@ public struct HostServerContext: @unchecked Sendable {
     public var gitNetwork: GitNetworkRunner
     /// Where uploads go: the Host's `TMPDIR`, else `/tmp`.
     public var temporaryDirectory: String
-    /// Where the Approval hooks of this machine listen and the watchers say what they show (ADR 0109).
+    /// Where the Approval hooks of this machine listen and the watchers say what they show (ADR 0112).
     public var approvals: ApprovalFolders
 
     public init(paths: MuxifyPaths = MuxifyPaths(), tmux: TmuxServer = .local,

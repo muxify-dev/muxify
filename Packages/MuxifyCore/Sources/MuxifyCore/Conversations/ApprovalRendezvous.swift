@@ -7,7 +7,7 @@ import Musl
 #endif
 import Foundation
 
-// How a waiting Approval hook and its watchers find each other (ADR 0109). The hook (`muxify agent approval`) listens on a
+// How a waiting Approval hook and its watchers find each other (ADR 0112). The hook (`muxify agent approval`) listens on a
 // socket of its own in `approvals/`; each watcher (the Mac app for its Local Environment, each Host Server) holds a locked
 // presence file in `watching/` for each conversation that a Chat View shows, finds the socket through a folder event and
 // connects. The protocol is newline JSON, local to one machine.

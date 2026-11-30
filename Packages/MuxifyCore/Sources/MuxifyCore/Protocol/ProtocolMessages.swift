@@ -68,9 +68,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// Unbenched…, and refuses its `fill_open_place`. A client with `board` gets no `open_place` card. It implies `board`.
     case benchLine = "bench-line"
     /// `subscribe { conversation }`: an Agent's conversation as Entries and Markers, with `conversation_entries` for older
-    /// or whole Entries (ADR 0106). A client that did not declare it shows the Terminal View only.
+    /// or whole Entries (ADR 0109). A client that did not declare it shows the Terminal View only.
     case conversation
-    /// The Approvals of a conversation (ADR 0107, ADR 0109): the `watch` key of `subscribe { conversation }`,
+    /// The Approvals of a conversation (ADR 0110, ADR 0112): the `watch` key of `subscribe { conversation }`,
     /// `head.approvals`, the `approval` and `approval_closed` items, and `answer`. A client that did not declare it gets
     /// none of them, and its subscription never holds a hook.
     case approvals

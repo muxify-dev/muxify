@@ -1,6 +1,6 @@
 import MuxifyCore
 
-/// The view that each Pane shows, kept in memory for the App Window (ADR 0108). Only a Pane that offers the Chat View has a
+/// The view that each Pane shows, kept in memory for the App Window (ADR 0111). Only a Pane that offers the Chat View has a
 /// choice. Every other Pane has its Terminal View alone.
 struct PaneViews: Equatable {
     private var choices: [String: ChatOrTerminal] = [:]

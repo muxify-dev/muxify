@@ -1,6 +1,6 @@
 """The Chat View: an Agent Pane opens in a list of its conversation in the Terminal's place, a Header icon, a keybind and
 the View menu switch the Pane to the Terminal View and back, the app keeps the switch for each Pane, and a Pane that runs
-a shell has only its Terminal View (ADR 0108). The input under the list sends the user's text to the Agent as a paste
+a shell has only its Terminal View (ADR 0111). The input under the list sends the user's text to the Agent as a paste
 into its Pane, then Enter, and takes the keys typed on the list.
 
 The fixture is one tmux Window with two Panes: `sleep 600`, which carries the options of a Claude Code Agent and a copy of

@@ -12,7 +12,7 @@ The Mac app and the phone show an Agent's Pane as a Chat View. Both apps need th
   1. Status, from an Extension, as [ADR-0004](0004-agents-report-status-through-pane-options.md) says.
   2. A chat to read: an append-only Transcript that MuxifyCore can decode, or Muxify's own `muxify-chat/1` JSONL. The built-in file Adapter reads it, and the Agent's author writes no Adapter.
   3. A chat to answer: an Adapter process that speaks newline JSON on stdio with the Host Server. The Claude Code and Codex Adapters are built in. Any other Agent, such as Membr, names its Adapter command in the Config.
-- **Each Approval item carries what the Agent allows.** It has its own `options`, a `terminal` field that says if the terminal can also answer now (`live` or `blocked`), and the `call` of its Entry. `approval_closed` says what closed it: `chat`, `terminal`, `timeout` or `interrupt`. So an app draws every Agent's Approvals with no code per Agent. [ADR-0107](0107-the-chat-view-answers-an-approval-through-the-permissionrequest-hook-while-it-shows-the-pane.md) gives the values for Claude Code and Codex.
+- **Each Approval item carries what the Agent allows.** It has its own `options`, a `terminal` field that says if the terminal can also answer now (`live` or `blocked`), and the `call` of its Entry. `approval_closed` says what closed it: `chat`, `terminal`, `timeout` or `interrupt`. So an app draws every Agent's Approvals with no code per Agent. [ADR-0110](0110-the-chat-view-answers-an-approval-through-the-permissionrequest-hook-while-it-shows-the-pane.md) gives the values for Claude Code and Codex.
 
 ## Considered Options
 

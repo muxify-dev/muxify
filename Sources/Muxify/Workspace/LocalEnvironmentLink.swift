@@ -13,8 +13,8 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     private let publisher: EnvironmentPublisher
     /// What the publisher's events left.
     private var state = EnvironmentState()
-    /// The Chat View's Entries, read from this Mac's Transcripts in process, as a Host Server reads them (ADR 0108).
-    /// It is this Mac's watcher of Approvals (ADR 0109).
+    /// The Chat View's Entries, read from this Mac's Transcripts in process, as a Host Server reads them (ADR 0111).
+    /// It is this Mac's watcher of Approvals (ADR 0112).
     private let conversations = ConversationFeed(
         roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: FileManager.default.homeDirectoryForCurrentUser),
         approvals: ApprovalFolders(), ledger: MuxifyPaths(), log: { Diagnostics.report($0) })

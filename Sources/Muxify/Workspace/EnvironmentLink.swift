@@ -16,9 +16,9 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     /// without `bench-line` does not know their requests.
     static let benchLine = EnvironmentFeatures(rawValue: 1 << 3)
 
-    /// The Conversation Feed: an Agent's Entries, for the Chat View (ADR 0106).
+    /// The Conversation Feed: an Agent's Entries, for the Chat View (ADR 0109).
     static let conversation = EnvironmentFeatures(rawValue: 1 << 4)
-    /// The Approvals of a Pane's conversation, which a Chat View shows as cards and answers (ADR 0107).
+    /// The Approvals of a Pane's conversation, which a Chat View shows as cards and answers (ADR 0110).
     static let approvals = EnvironmentFeatures(rawValue: 1 << 5)
 
     static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals]

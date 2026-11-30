@@ -69,13 +69,13 @@ public enum ConversationFeedError: Error, Equatable, LocalizedError {
 }
 
 /// An Agent's conversation as a feed of Entries and Markers, for the Host Server's `conversation` capability and for the
-/// Mac's own Chat View (ADR 0106). A subscriber names a Pane or a sub-agent and gets a head and the last Entries, then the
+/// Mac's own Chat View (ADR 0109). A subscriber names a Pane or a sub-agent and gets a head and the last Entries, then the
 /// Entries and Markers that the Agent writes. One `ConversationTail` per Transcript file serves every subscriber of it.
 ///
 /// It knows nothing of the protocol: items go to the `deliver` closure of each subscriber, on that subscriber's own
 /// queue, so a closure may wait for room to send. The Pane-to-conversation map comes from the snapshots given to `update`.
 ///
-/// With approval folders it is also the watcher of ADR 0109 for its machine: a subscriber that takes Approvals makes it
+/// With approval folders it is also the watcher of ADR 0112 for its machine: a subscriber that takes Approvals makes it
 /// show the Pane's conversation, held (`watch`) or listed, and gets the open Approvals of that conversation.
 public final class ConversationFeed: @unchecked Sendable {
     /// The most Entries a subscriber gets when it opens, or when its `after` is further behind.

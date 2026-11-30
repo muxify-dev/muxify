@@ -4,7 +4,7 @@ import XCTest
 import MuxifyTestSupport
 @testable import MuxifyCore
 
-/// The Chat View's rules (ADR 0108): which Panes open in it, that the switch stays with the Pane, what the view shows of
+/// The Chat View's rules (ADR 0111): which Panes open in it, that the switch stays with the Pane, what the view shows of
 /// the feed, and where Focus goes.
 @MainActor
 final class ChatViewTests: XCTestCase {

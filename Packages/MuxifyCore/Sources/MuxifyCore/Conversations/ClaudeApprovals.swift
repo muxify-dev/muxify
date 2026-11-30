@@ -1,7 +1,7 @@
 import Foundation
 
 /// The Claude Code Chat Adapter's part of Approvals: a `PermissionRequest` hook payload to an Approval, and an answer to the
-/// hook's output (ADR 0107). The output forms are the ones that Claude Code 2.1 took in the spike and in this issue's run.
+/// hook's output (ADR 0110). The output forms are the ones that Claude Code 2.1 took in the spike and in this issue's run.
 public enum ClaudeApprovals {
     /// The option ids of the Approvals that this Adapter makes. Each id gives one hook output, in `decision`.
     public enum OptionID: String, CaseIterable {

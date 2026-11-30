@@ -483,7 +483,7 @@ exec /bin/sh -c "$command"
 
     def test_a_tool_approval_on_the_host_shows_as_a_card_and_allow_once_answers_it(self):
         # The Extension's hook runs on the Host, with the Host's home and PATH: the Host Server is its watcher, and the
-        # Remote App Window shows its card (ADR 0109).
+        # Remote App Window shows its card (ADR 0112).
         # The Host's home is too long for a Unix socket path. The hook and the Host Server still meet in the short folder.
         self.assertGreater(len(str(self.home/'.local/state/muxify/approvals/00000000.00000000').encode()), 103)
         self.use('serving')

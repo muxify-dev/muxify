@@ -1,6 +1,6 @@
 import Foundation
 
-/// The Codex Chat Adapter's part of Approvals (ADR 0107). A `PermissionRequest` hook payload becomes a tool Approval that
+/// The Codex Chat Adapter's part of Approvals (ADR 0110). A `PermissionRequest` hook payload becomes a tool Approval that
 /// the hook holds; while it does, the Codex terminal shows "Running hooks" and no dialog, so the Approval's terminal is
 /// `blocked`. A question cannot be answered by a hook, so a `request_user_input` call in the Transcript becomes a read-only
 /// Approval that waits on no hook and sends the user to the terminal. The output forms are those of the Codex hooks

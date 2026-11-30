@@ -1,7 +1,7 @@
 import Foundation
 
 /// A question that an Agent asks before it goes on, which a Chat View can answer: a tool permission, a question or a plan
-/// (ADR 0107). The waiting hook of the Agent's Extension owns it (ADR 0109); a Chat Adapter makes this from the hook's
+/// (ADR 0110). The waiting hook of the Agent's Extension owns it (ADR 0112); a Chat Adapter makes this from the hook's
 /// payload, for the `approval` item of the Conversation Feed.
 public struct Approval: Equatable, Sendable {
     public enum Kind: String, Codable, Sendable {

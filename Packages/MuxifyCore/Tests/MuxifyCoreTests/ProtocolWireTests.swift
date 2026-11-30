@@ -12,7 +12,7 @@ final class ProtocolWireTests: XCTestCase {
 
     private static let requestID = RequestID("3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c")!
 
-    /// The Conversation Feed (`conversation`), pinned in `7-conversation`. The phone copies these frames. A client that
+    /// The Conversation Feed (`conversation`), pinned in `8-conversation`. The phone copies these frames. A client that
     /// declared the capability subscribes to a Pane and gets a `head` and the Entries after `after`, one of them cut at 4 KiB
     /// and one that starts a sub-agent; a Marker comes before the Entry it names. It subscribes to the sub-agent by its
     /// thread, from the Entry that it holds. A `/clear` gives a `head` with a new id, and Entries from 0. Older Entries and
@@ -69,7 +69,7 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
-    /// The Approvals (`approvals`), pinned in `8-approvals`. The phone copies these frames. A Chat View subscribes with
+    /// The Approvals (`approvals`), pinned in `9-approvals`. The phone copies these frames. A Chat View subscribes with
     /// `watch`; the head lists the open Approval, and its `approval` item comes with its call. The first `answer` wins and
     /// closes it `by: chat`; a later one is refused `answered`, a refusal that is an answer, not a failure. A client that did
     /// not declare it is answered `unsupported` for `answer`. Then a question, answered with picks and no option, a
@@ -77,8 +77,7 @@ final class ProtocolWireTests: XCTestCase {
     /// Codex Pane: its command Approval holds a blocked terminal and is allowed, and its question is read-only, answered in
     /// the terminal, and closed `by: terminal` when its result comes.
     private func approvalFrames() throws -> [Data] {
-        let capabilities = ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line", "board", "go-to",
-                            "conversation", "approvals"]
+        let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals"]
         let conversation = "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90", id = "0a1b2c3d"
         func at(_ time: String) -> Date { try! Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) }
         let entries = [
@@ -929,7 +928,7 @@ final class ProtocolWireTests: XCTestCase {
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
         XCTAssertEqual(folders.map(\.lastPathComponent).suffix(9), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
-                                                                     "5-board", "6-go-to", "7-bench-line", "7-conversation", "8-approvals"])
+                                                                     "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -948,7 +947,7 @@ final class ProtocolWireTests: XCTestCase {
             if folder == folders.last {
                 XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
             }
-            if folder.lastPathComponent == "7-conversation" {
+            if folder.lastPathComponent == "8-conversation" {
                 XCTAssertEqual(lines, try conversationFrames().map { $0.dropLast() }, "the Conversation Feed's messages still encode as pinned")
             }
             if folder.lastPathComponent == "7-bench-line" {

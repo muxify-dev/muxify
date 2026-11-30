@@ -4,7 +4,7 @@
 # Codex runs this hook for PermissionRequest only and passes the event as JSON
 # on stdin. The script hands that payload to `muxify agent approval`, which
 # shows the Approval in the Chat View of the conversation's Pane, waits for an
-# answer, and prints the hook's JSON decision (docs/adr/0107, docs/adr/0109).
+# answer, and prints the hook's JSON decision (docs/adr/0110, docs/adr/0112).
 # While it waits, the Codex terminal shows "Running hooks" and no dialog.
 #
 # When there is no decision to give, the script prints nothing and exits 0, and

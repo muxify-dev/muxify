@@ -1,4 +1,4 @@
-"""Claude Code and Codex Approvals in the Chat View (ADR 0107, ADR 0109): while a Chat View shows a Claude Code Pane, the
+"""Claude Code and Codex Approvals in the Chat View (ADR 0110, ADR 0112): while a Chat View shows a Claude Code Pane, the
 Extension's `PermissionRequest` hook holds the Approval (a tool, a question or a plan), the Chat View shows it as a card,
 and the card's answer is the hook's decision. The terminal keeps the Approval when no Chat View shows the Pane, when the Chat View goes, and when
 the terminal answers first.
