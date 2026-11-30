@@ -178,5 +178,126 @@ class CodexExtensionTests(unittest.TestCase):
         self.assertFalse((codex_home / "muxify-status.sh").exists())
 
 
+APPROVAL = ROOT / "extensions/codex/muxify-approval.sh"
+APPROVAL_COMMAND = 'sh "$HOME/.codex/muxify-approval.sh"'
+STATUS_COMMAND = 'sh "$HOME/.codex/muxify-status.sh"'
+TRUST = "  Trust the new or changed hooks: run /hooks in Codex and approve them."
+# A stand-in for `codex app-server --stdio` that answers the installer's config read with a title that needs no change,
+# so these tests run no Codex.
+FAKE_CODEX = """#!/usr/bin/env python3
+import json, os, sys
+config = os.path.join(os.environ["CODEX_HOME"], "config.toml")
+for line in sys.stdin:
+    message = json.loads(line)
+    if "id" not in message:
+        continue
+    result = {}
+    if message["method"] == "config/read":
+        result = {"layers": [{"name": {"type": "user", "file": config}, "version": "1",
+                              "config": {"tui": {"terminal_title": ["thread-id"]}}}]}
+    print(json.dumps({"id": message["id"], "result": result}), flush=True)
+"""
+
+
+def script_timeout():
+    return int(next(line for line in APPROVAL.read_text().splitlines() if line.startswith("timeout="))[len("timeout="):])
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("python3"), "Codex Extension requires jq and Python 3")
+class CodexApprovalHookTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="muxify-codex-approval-")
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        self.codex_home = self.home / ".codex"
+        self.codex_home.mkdir()
+        tools = self.home / "tools"
+        tools.mkdir()
+        (tools / "codex").write_text(FAKE_CODEX)
+        (tools / "codex").chmod(0o755)
+        self.env = dict(os.environ, HOME=str(self.home), PATH=str(tools) + os.pathsep + os.environ["PATH"])
+        for name in ("TMUX", "TMUX_PANE", "CODEX_HOME"):
+            self.env.pop(name, None)
+
+    def install(self):
+        result = subprocess.run(["sh", str(ROOT / "extensions/install.sh")], env=self.env, text=True, capture_output=True, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        return result.stdout
+
+    def hooks(self, event):
+        registered = json.loads((self.codex_home / "hooks.json").read_text())["hooks"][event]
+        return [hook for entry in registered for hook in entry["hooks"]]
+
+    def test_installs_the_approval_hook_once_for_permission_request_with_the_scripts_timeout(self):
+        output = self.install()
+        self.assertIn("codex: installed", output)
+        self.assertIn(TRUST, output, "a new hook is not trusted until the user trusts it in /hooks")
+        self.assertEqual(self.hooks("PermissionRequest"), [
+            dict(type="command", command=STATUS_COMMAND, timeout=5),
+            dict(type="command", command=APPROVAL_COMMAND, timeout=script_timeout())])
+        self.assertEqual(script_timeout(), 600)
+        for event in ("PreToolUse", "Stop"):
+            self.assertNotIn(APPROVAL_COMMAND, [hook["command"] for hook in self.hooks(event)])
+        script = self.codex_home / "muxify-approval.sh"
+        self.assertEqual(script.read_bytes(), APPROVAL.read_bytes())
+        self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+
+    def test_a_second_run_changes_nothing_and_asks_for_no_trust(self):
+        self.install()
+        hooks = self.codex_home / "hooks.json"
+        before = hooks.read_bytes(), hooks.stat().st_mtime_ns
+        output = self.install()
+        self.assertIn("codex: updated", output)
+        self.assertNotIn(TRUST, output, "nothing changed, so the hooks keep their trust")
+        self.assertEqual((hooks.read_bytes(), hooks.stat().st_mtime_ns), before)
+        self.assertEqual(len(self.hooks("PermissionRequest")), 2)
+
+    def test_a_changed_hook_asks_for_trust_again(self):
+        self.install()
+        hooks = self.codex_home / "hooks.json"
+        registered = json.loads(hooks.read_text())
+        for entry in registered["hooks"]["PermissionRequest"]:
+            for hook in entry["hooks"]:
+                if hook["command"] == APPROVAL_COMMAND:
+                    hook["timeout"] = 5
+        hooks.write_text(json.dumps(registered))
+        output = self.install()
+        self.assertIn(TRUST, output, "a changed timeout changes the hook, which Codex then does not trust")
+        self.assertEqual(self.hooks("PermissionRequest")[1]["timeout"], script_timeout())
+
+        (self.codex_home / "muxify-approval.sh").write_text("# an older script\n")
+        self.assertIn(TRUST, self.install(), "a changed script changes what the hook runs")
+
+    def run_hook(self, muxify_output, status=0, **environment):
+        tools = self.home / "bin"
+        tools.mkdir(exist_ok=True)
+        fake = tools / "muxify"
+        fake.write_text('#!/bin/sh\nprintf "%%s\\n" "$*" > "$HOME/args"\ncat > "$HOME/payload"\nprintf %%s %s\nexit %d\n'
+                        % (shlex_quote(muxify_output), status))
+        fake.chmod(0o755)
+        env = dict(self.env, PATH=str(tools) + os.pathsep + "/usr/bin:/bin", **environment)
+        payload = json.dumps(dict(session_id=CONVERSATION, hook_event_name="PermissionRequest", tool_name="Bash",
+                                  tool_input=dict(command="touch c3")))
+        result = subprocess.run(["sh", str(APPROVAL)], input=payload, env=env, text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def test_the_hook_hands_the_payload_to_muxify_and_prints_its_decision(self):
+        decision = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+        # The Codex daemon gives its hooks the TMUX_PANE of another Pane: the hook passes no Pane to muxify.
+        self.assertEqual(self.run_hook(decision, TMUX="/tmp/other,1,0", TMUX_PANE="%99"), decision)
+        self.assertEqual((self.home / "args").read_text(), "agent approval --agent codex --timeout %d\n" % script_timeout())
+        self.assertEqual(json.loads((self.home / "payload").read_text())["tool_input"], dict(command="touch c3"))
+        self.assertNotIn("TMUX", APPROVAL.read_text())
+
+    def test_a_failed_muxify_gives_the_approval_to_the_terminal(self):
+        self.assertEqual(self.run_hook('{"half', status=1), "")
+
+
+def shlex_quote(text):
+    import shlex
+    return shlex.quote(text)
+
+
 if __name__ == "__main__":
     unittest.main()

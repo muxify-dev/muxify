@@ -11,6 +11,7 @@
 # Prints exactly one line per Agent:
 #   <agent>: installed | updated | not found | failed (<reason>)
 # followed, for Codex once installed or updated, by indented reminder lines;
+# the line about trust shows only when a Codex hook was added or changed;
 # exits non-zero when any Agent failed.
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
@@ -121,8 +122,8 @@ install_claude() {
 	echo "claude: $result"
 }
 
-# Codex CLI: one hook script for every event, registered in hooks.json, and the
-# muxify skill.
+# Codex CLI: one status hook script for every event and one approval hook
+# script for PermissionRequest, registered in hooks.json, and the muxify skill.
 install_codex() {
 	codex_dir=${CODEX_HOME:-$HOME/.codex}
 	if [ ! -d "$codex_dir" ]; then
@@ -142,29 +143,40 @@ install_codex() {
 	fi
 
 	codex_script=$codex_dir/muxify-status.sh
-	# Codex runs hook commands through the user's login shell (fish here), so
-	# the command is a plain line every shell reads the same way; that shell
-	# expands $HOME.
-	codex_command='sh "$HOME/.codex/muxify-status.sh"'
-	if [ -n "${CODEX_HOME:-}" ]; then
-		codex_command=$(python3 - "$codex_script" <<'PY'
-import re
-import sys
-print('sh "' + re.sub(r'([\\$`\"])', r'\\\1', sys.argv[1]) + '"')
-PY
-		) || return 1
-	fi
+	codex_command=$(codex_hook_command muxify-status.sh) || return 1
 	# No matcher (every tool), synchronous so events stay in order.
 	codex_entries=$(jq -n --arg cmd "$codex_command" '
 		reduce ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
 			"PostToolUse", "Stop", "Interrupt", "SessionEnd") as $event ({};
 			.[$event] = {hooks: [{type: "command", command: $cmd, timeout: 5}]})')
 
+	approval_script=$codex_dir/muxify-approval.sh
+	approval_command=$(codex_hook_command muxify-approval.sh) || return 1
+	# The approval script's timeout= line is the one source of its hook timeout.
+	approval_timeout=$(sed -n 's/^timeout=\([0-9][0-9]*\)$/\1/p' "$here/codex/muxify-approval.sh")
+	if [ -z "$approval_timeout" ]; then
+		echo "codex: failed (no timeout in the approval hook script)"
+		return 1
+	fi
+	# PermissionRequest already has the status entry, so its value becomes a list.
+	codex_entries=$(printf '%s' "$codex_entries" | jq --arg cmd "$approval_command" --argjson timeout "$approval_timeout" '
+		.PermissionRequest = [.PermissionRequest, {hooks: [{type: "command", command: $cmd, timeout: $timeout}]}]')
+
 	if [ -e "$codex_script" ] || [ -L "$codex_script" ]; then result=updated; else result=installed; fi
+	# Codex runs a new or changed hook only after the user trusts it in /hooks,
+	# so the installer says so when it adds or changes one: a hook entry, or a
+	# script that a hook runs.
+	changed=0
+	for name in muxify-status.sh muxify-approval.sh; do
+		cmp -s "$here/codex/$name" "$codex_dir/$name" || changed=1
+	done
+	hooks_before=$(cat "$codex_dir/hooks.json" 2>/dev/null)
 	# Remove first, so a symlink in its place is replaced, not written through.
-	if ! { rm -f "$codex_script" &&
+	if ! { rm -f "$codex_script" "$approval_script" &&
 		cp "$here/codex/muxify-status.sh" "$codex_script" &&
-		chmod 755 "$codex_script"; }; then
+		chmod 755 "$codex_script" &&
+		cp "$here/codex/muxify-approval.sh" "$approval_script" &&
+		chmod 755 "$approval_script"; }; then
 		echo "codex: failed (could not copy the hook script)"
 		return 1
 	fi
@@ -172,12 +184,15 @@ PY
 		echo "codex: failed (could not update hooks.json)"
 		return 1
 	fi
+	[ "$(cat "$codex_dir/hooks.json" 2>/dev/null)" = "$hooks_before" ] || changed=1
 	if ! install_skill "$codex_dir/skills"; then
 		echo "codex: failed (could not copy the muxify skill)"
 		return 1
 	fi
 	echo "codex: $result"
-	echo "  Trust the new hooks once: run /hooks in Codex and approve them."
+	if [ "$changed" = 1 ]; then
+		echo "  Trust the new or changed hooks: run /hooks in Codex and approve them."
+	fi
 	echo "  Restart running Codex TUIs to load the conversation title. Default daemon mode is supported."
 }
 
@@ -221,6 +236,24 @@ install_pi() {
 		return 1
 	fi
 	echo "pi: $result"
+}
+
+# codex_hook_command <script name>
+#
+# The hook command that runs the script in the Codex folder. Codex runs hook
+# commands through the user's login shell (fish here), so the command is a
+# plain line every shell reads the same way; that shell expands $HOME. With
+# CODEX_HOME set, the command names the script's whole path, quoted.
+codex_hook_command() {
+	if [ -z "${CODEX_HOME:-}" ]; then
+		printf 'sh "$HOME/.codex/%s"\n' "$1"
+		return 0
+	fi
+	python3 - "$codex_dir/$1" <<'PY'
+import re
+import sys
+print('sh "' + re.sub(r'([\\$`\"])', r'\\\1', sys.argv[1]) + '"')
+PY
 }
 
 for agent in claude codex opencode pi; do

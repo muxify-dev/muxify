@@ -7,7 +7,7 @@ doing. There is one folder per Agent:
 | Folder      | Agent       | Extension                                   |
 | ----------- | ----------- | ------------------------------------------- |
 | `claude/`   | Claude Code | `muxify-status.sh` and `muxify-approval.sh`, hook scripts |
-| `codex/`    | Codex CLI   | `muxify-status.sh`, a hook script           |
+| `codex/`    | Codex CLI   | `muxify-status.sh` and `muxify-approval.sh`, hook scripts |
 | `opencode/` | OpenCode 2  | `muxify-status/`, a TUI plugin directory    |
 | `pi/`       | Pi          | `muxify-status.ts`, an extension file       |
 
@@ -53,8 +53,10 @@ directory exists under your home directory, installs the Extension (or updates
 it if it is already there) and prints one line per Agent, such as
 `claude: installed`, `opencode: updated` or `pi: not found` (or
 `claude: failed (<reason>)`). After a `codex: installed` or `codex: updated`
-line it adds two reminders. Trust the hooks once through `/hooks` in Codex.
-Restart existing Codex TUIs to load the conversation title setting.
+line it adds reminders. When the run added or changed a Codex hook entry or a
+hook script, it says to trust the hooks again through `/hooks` in Codex: Codex
+does not run a new or changed hook until you trust it. Restart existing Codex
+TUIs to load the conversation title setting.
 Running it again changes nothing but the Extension files themselves, so it is
 also how you update.
 
@@ -103,14 +105,17 @@ For Codex, the installer uses `$CODEX_HOME` when set, else `~/.codex`:
   while it preserves the other title items and unrelated settings. When the
   setting is absent, it preserves Codex's default title items. An empty list
   becomes `["thread-id"]`. A changed config gets a `config.toml.bak` backup;
-- copies `codex/muxify-status.sh` to the Codex home as `muxify-status.sh`.
-  An existing symlink is replaced;
+- copies `codex/muxify-status.sh` and `codex/muxify-approval.sh` to the Codex
+  home with the same names. An existing symlink is replaced;
 - adds one hook entry per event in the [Codex](#codex) table to
   `~/.codex/hooks.json` (creating it if missing), each
   `{"hooks": [{"type": "command", "command": "sh \"$HOME/.codex/muxify-status.sh\"", "timeout": 5}]}`:
   no matcher, so it runs for every tool, and synchronous. Codex runs hook
   commands through your login shell (fish here), so the command is a plain
   line that fish, zsh and bash all read the same way;
+- adds a second `PermissionRequest` entry after the status entry, which runs
+  `sh "$HOME/.codex/muxify-approval.sh"` with the timeout from the `timeout=`
+  line of that script (see [Codex Approvals](#codex-approvals));
 - follows the same rules as for Claude Code: `hooks.json.bak` before changing
   it, an entry only when that event has no hook with the identical command yet,
   other entries and keys left alone, and nothing written when nothing is missing;
@@ -220,6 +225,23 @@ accepts a prefix only when it matches one report. Two Panes can show the same
 conversation. A shell or another program does not become an Agent from a stale
 title. Old Codex pane options do not override these reports and are ignored after
 Codex exits. Other Agents continue to use their pane options.
+
+### Codex Approvals
+
+`codex/muxify-approval.sh` works as the [Approval hook](#approval-hook) of
+Claude Code does, with `--agent codex`. Codex runs it for `PermissionRequest`
+after the status hook. The hook can run in the Codex daemon, whose Pane is not
+the conversation's Pane, so `muxify` finds the Pane from the conversation ID in
+the payload. While the hook waits, the Codex terminal shows "Running hooks" and
+no dialog: the terminal is blocked. A Terminal View of that Pane then shows
+"Approval open in the Chat View · Answer here". "Answer here" makes the hook
+return with no decision, and Codex shows its own dialog.
+
+The Chat View can allow or deny a command. Codex takes no changed input and no
+"Always allow" from a hook. A `request_user_input` question is shown read-only,
+with one option, "Answer in Terminal": no hook can answer it.
+
+The hook timeout is 600 seconds, from the `timeout=600` line of the script.
 
 The app and CLI read reports on the Environment's machine through the selected
 tmux server. Normal polls read only reports for current title prefixes. Reports
