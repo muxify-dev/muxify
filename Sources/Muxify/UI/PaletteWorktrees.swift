@@ -18,7 +18,7 @@ extension CommandPalette {
     func newWorktreeRows(query: String, rules: PickRules) -> PickList<PaletteItem> {
         guard let store else { return .empty }
         let choices = store.sessionPathRows.map(\.choice).filter { $0.worktree != nil }
-        let current = store.selectedWindow.flatMap { window in SessionChoice.containing(Folder.local(window.path), in: store.sessionPaths) }
+        let current = store.selectedWindow.flatMap { window in SessionChoice.containing(store.folders.folder(window.path), in: store.sessionPaths) }
         func row(_ choice: SessionChoice) -> PickCandidate<PaletteItem> {
             PickCandidate(id: choice.id, kind: choice.isWorktree ? .worktree : .sessionPath, symbol: "□", title: choice.displayName,
                           fields: [.detail(choice.directory.path)] + choice.nameFields,

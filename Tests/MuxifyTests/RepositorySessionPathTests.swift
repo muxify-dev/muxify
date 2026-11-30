@@ -226,7 +226,7 @@ final class RepositorySessionPathTests: XCTestCase {
         topic.sessions = [.object(["id": .string("$1"), "repository_path": .string(gameServer.folder.path), "worktree_path": .string(release.folder.path), "branch": .string("release-line")])]
         func flagged(_ path: String) -> Bool {
             BoardModel.usesMainWorkingCopy(window("@1", session: "$1", topic: "a", directory: release.folder.path, path: path),
-                                            record: topic, sessionPaths: [gameServer])
+                                            record: topic, folders: .local)
         }
         XCTAssertFalse(flagged(release.folder.path))
         XCTAssertFalse(flagged(release.folder.path + "/src"))
@@ -235,6 +235,23 @@ final class RepositorySessionPathTests: XCTestCase {
         var mainCheckout = TopicRecord(id: "a", title: "Fix")
         mainCheckout.sessions = [.object(["repository_path": .string(app.folder.path), "worktree_path": .string(app.folder.path), "branch": .string("main")])]
         XCTAssertFalse(BoardModel.usesMainWorkingCopy(window("@1", session: "$1", topic: "a", directory: app.folder.path, path: app.folder.path + "/src"),
-                                                       record: mainCheckout, sessionPaths: [app]), "a Window in the main checkout its Session remembers")
+                                                       record: mainCheckout, folders: .local), "a Window in the main checkout its Session remembers")
+    }
+
+    func testRemoteWindowIsComparedThroughTheFoldersTheHostGave() {
+        // On the Host, ~/Dev is a symlink to /data: the record keeps the Config's spelling, and tmux gives the real path.
+        func folder(_ name: String) -> Folder { Folder(path: "/home/u/Dev/" + name, real: "/data/" + name) }
+        var hostRepository = SessionPath(folder: folder("game_server"), name: "game_server")
+        hostRepository.layout = .bareRepository([Worktree(folder: folder("game_server/main"), branch: "main"),
+                                                 Worktree(folder: folder("game_server/release"), branch: "release-line")])
+        var topic = TopicRecord(id: "a", title: "Fix")
+        topic.sessions = [.object(["id": .string("$1"), "repository_path": .string("/home/u/Dev/game_server"),
+                                   "worktree_path": .string("/home/u/Dev/game_server/release"), "branch": .string("release-line")])]
+        func flagged(_ path: String) -> Bool {
+            BoardModel.usesMainWorkingCopy(window("@1", session: "$1", topic: "a", directory: "/home/u/Dev/game_server/release", path: path),
+                                            record: topic, folders: .remote([hostRepository]))
+        }
+        XCTAssertFalse(flagged("/data/game_server/release/src"))
+        XCTAssertTrue(flagged("/data/game_server/main/src"), "a Window that moved into another Worktree of the repository")
     }
 }
