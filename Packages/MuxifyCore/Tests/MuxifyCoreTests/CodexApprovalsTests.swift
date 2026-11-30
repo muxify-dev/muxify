@@ -309,10 +309,15 @@ final class CodexFeedApprovalTests: XCTestCase {
         let toTerminal = try await feed.answer(ApprovalAnswer(request: nil, approval: question.id, option: "terminal"))
         XCTAssertEqual(toTerminal, .won, "Answer in Terminal only shows the terminal")
 
+        let unknown = try await feed.answer(ApprovalAnswer(request: nil, approval: "question-call_c3", option: "terminal"))
+        XCTAssertEqual(unknown, ApprovalAnswerResult(refusal: .unknown), "a call that is no question took the answer")
+
         try append(#"{"timestamp":"2026-11-30T09:00:09.000Z","type":"event_msg","payload":{"type":"user_message","message":"Red"}}"#)
         await eventually("closed at the next user input") { watching.closed == [ApprovalClosed(id: question.id, by: .terminal)] }
         XCTAssertEqual(watching.lastHead?.approvals, [])
         XCTAssertEqual(listing.closed, [ApprovalClosed(id: question.id, by: .terminal)])
+        let late = try await feed.answer(ApprovalAnswer(request: nil, approval: question.id, option: "terminal"))
+        XCTAssertEqual(late, ApprovalAnswerResult(refusal: .stale), "a closed question took the answer")
     }
 
     private static let questionCall = #"{"timestamp":"2026-11-30T09:00:03.000Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"question\":\"Which colour?\",\"options\":[{\"label\":\"Red\"}]}]}","call_id":"call_q"}}"#

@@ -80,6 +80,16 @@ public enum CodexApprovals {
         }
     }
 
+    /// Why the question `id` of this conversation cannot take an answer: nil while Codex asks it, `stale` after it
+    /// stopped asking it, `unknown` when it never asked it.
+    static func refusal(question id: String, entries: [Entry], markers: [Marker]) -> ApprovalAnswerResult.Refusal? {
+        if questions(in: entries, markers: markers).contains(where: { $0.id == id }) { return nil }
+        let asked = entries.contains { entry in
+            entry.role == .toolCall && entry.tool.map(questionTools.contains) == true && entry.call.map { questionPrefix + $0 } == id
+        }
+        return asked ? .stale : .unknown
+    }
+
     /// Whether `id` names a read-only question, which no hook holds.
     public static func isQuestion(_ id: String) -> Bool { id.hasPrefix(questionPrefix) }
 

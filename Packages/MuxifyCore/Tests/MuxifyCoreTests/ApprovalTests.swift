@@ -944,6 +944,17 @@ final class ConversationFeedApprovalTests: XCTestCase {
 
     /// A state folder whose socket path is longer than a Unix socket path can be turns Approvals off. Each App Window
     /// makes a feed, so the message comes once in the process.
+    func testTheIdOfACodexQuestionIsUnknownOnAClaudeConversation() async throws {
+        // A Claude call with the name of a Codex question tool: only a Codex conversation asks read-only questions.
+        try append(#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q","name":"request_user_input","input":{"questions":[]}}]}}"#)
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        let result = try await feed.answer(ApprovalAnswer(request: nil, approval: "question-toolu_q", option: "terminal"))
+        XCTAssertEqual(result, ApprovalAnswerResult(refusal: .unknown))
+        XCTAssertEqual(watching.lastHead?.approvals, [])
+    }
+
     func testAStateFolderTooLongForTheSocketIsReportedOnceInTheProcess() {
         let messages = Messages()
         let long = ApprovalFolders(root: folders.root.appendingPathComponent(String(repeating: "l", count: 100)))

@@ -183,6 +183,7 @@ public final class ConversationFeed: @unchecked Sendable {
         guard let watcher else { return ApprovalAnswerResult(refusal: .unknown) }
         if CodexApprovals.isQuestion(answer.approval) {
             // No hook holds a Codex question: only its terminal answers it, and the client shows the terminal.
+            if let refusal = codexQuestionRefusal(answer.approval) { return ApprovalAnswerResult(refusal: refusal) }
             guard answer.option == CodexApprovals.OptionID.terminal.rawValue, answer.answers == nil, answer.other == nil,
                   answer.text == nil else { throw ConversationFeedError.invalidAnswer("a Codex question is answered in its terminal") }
             return .won
@@ -213,6 +214,16 @@ public final class ConversationFeed: @unchecked Sendable {
         return await withCheckedContinuation { done in
             watcher.answer(answer.approval, request: answer.request, decision: decision) { done.resume(returning: $0) }
         }
+    }
+
+    /// Nil while a Codex conversation that a subscriber follows asks the question `id`; `stale` when it asked it and
+    /// stopped; `unknown` when none asked it.
+    private func codexQuestionRefusal(_ id: String) -> ApprovalAnswerResult.Refusal? {
+        lock.lock()
+        let codex = tails.values.map(\.tail).filter { $0.kind == .codex }
+        lock.unlock()
+        let refusals = codex.map { tail in tail.sync { CodexApprovals.refusal(question: id, entries: $0.entries, markers: $0.markers) } }
+        return refusals.contains(nil) ? nil : refusals.contains(.stale) ? .stale : .unknown
     }
 
     /// Records what `subscription` wants the watcher to show; nil when it no longer wants anything.
