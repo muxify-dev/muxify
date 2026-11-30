@@ -284,10 +284,13 @@ if [ "$1" = -dvv ]; then echo "Authority=Muxify Release Signing" >&2; fi''')
         self.package("v1.2.3")
         calls = (self.root / "codesign-args.txt").read_text().splitlines()
         sign = [call for call in calls if call.startswith("--force --sign")]
-        self.assertEqual(len(sign), 1)
-        # The exact name, not the first identity whose name starts with it.
-        self.assertIn(f"--sign {self.IDENTITY_HASH[::-1]} --keychain {self.keychain} ", sign[0])
-        self.assertTrue(sign[0].endswith("build/package/Muxify.app"))
+        # The Session Helper first, so the app's seal covers its signature (ADR 0108).
+        self.assertEqual(len(sign), 2)
+        self.assertTrue(sign[0].endswith("build/package/Muxify.app/Contents/Helpers/Muxify Session Helper.app"))
+        self.assertTrue(sign[1].endswith("build/package/Muxify.app"))
+        for call in sign:
+            # The exact name, not the first identity whose name starts with it.
+            self.assertIn(f"--sign {self.IDENTITY_HASH[::-1]} --keychain {self.keychain} ", call)
         self.assertNotIn("--sign -", "\n".join(calls))
 
     def test_package_without_a_signing_identity_fails_naming_it(self):

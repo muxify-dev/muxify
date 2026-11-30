@@ -73,6 +73,10 @@ _Avoid_: watch Client, observer, control connection
 The tmux program that a running tmux server was started from. Muxify and the `muxify` command run it for every command on that server, because a tmux of another release can fail on the server. With no server, they run the first tmux on `$PATH`, then one in the usual folders.
 _Avoid_: tmux path, tmux version setting
 
+**Session Helper**:
+The small app inside Muxify that owns each local tmux server that Muxify or `muxify` starts. Every local tmux command runs through it, and a command that starts a server starts it under the Session Helper, which runs as long as the server. macOS gives the server's Panes the Session Helper's Local Network grant, so they keep it while Muxify quits, updates or rebuilds (ADR 0108).
+_Avoid_: tmux host, server owner, responsible process
+
 **Colour Report**:
 The background and foreground colours that a screen tells tmux it paints a Pane with. A program in the Pane that asks for its background or foreground gets the last Colour Report that any screen wrote, before any other answer. The Listener of the key App Window writes the colours of its Terminal when the Terminal shows another Session, when its user changes the focus or types first after another screen took the Window, and when another screen leaves the server, on this Mac and on a Remote Environment's host, so the screen in use writes last. Muxify Mobile writes its theme's colours.
 _Avoid_: theme report, colour override, OSC report

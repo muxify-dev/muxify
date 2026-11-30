@@ -89,6 +89,10 @@ targets:
       - target: MuxifyCLITool
         link: false
         embed: false
+      # bundle-session-helper.sh copies it into the app (ADR 0108).
+      - target: MuxifySessionHelper
+        link: false
+        embed: false
     scheme:
       # Test classes run at the same time in separate processes; docs/testing.md says what each test must own.
       testTargets:
@@ -103,6 +107,10 @@ targets:
       # Install Command Line Tool action links it into ~/.local/bin.
       - name: Bundle Muxify CLI
         script: "/bin/sh \"$PROJECT_DIR/scripts/bundle-cli.sh\""
+        basedOnDependencyAnalysis: false
+      # Copy the Session Helper into Contents/Helpers, which each local tmux command runs through (ADR 0108).
+      - name: Bundle Session Helper
+        script: "/bin/sh \"$PROJECT_DIR/scripts/bundle-session-helper.sh\""
         basedOnDependencyAnalysis: false
       - name: Bundle Ghostty resources
         script: "\"$PROJECT_DIR/scripts/bundle-ghostty-resources.sh\""
@@ -133,9 +141,16 @@ targets:
       - target: MuxifyCLITool
         link: false
         embed: false
+      # SessionHelperTests runs the real helper.
+      - target: MuxifySessionHelper
+        link: false
+        embed: false
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        # Unhosted: the dependency on the helper app must not make it the test host.
+        TEST_HOST: ""
+        BUNDLE_LOADER: ""
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         SWIFT_INCLUDE_PATHS: $(PROJECT_DIR)/vendor/ghostty/include
@@ -159,3 +174,32 @@ targets:
         PRODUCT_NAME: muxify-app-cli
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
+  # The app that owns each local tmux server that a command starts, so the server's Panes keep Local Network after
+  # Muxify quits (ADR 0108). Muxify embeds it as Contents/Helpers/Muxify Session Helper.app. The executable's name
+  # fits the 15 characters of the kernel's process name, which the Local Network prompt can show.
+  MuxifySessionHelper:
+    type: application
+    platform: macOS
+    sources:
+      - path: Sources/MuxifySessionHelper
+    info:
+      path: Resources/SessionHelper/Info.plist
+      properties:
+        CFBundleName: Muxify Session Helper
+        CFBundleDisplayName: Muxify Session Helper
+        CFBundleShortVersionString: "1"
+        CFBundleVersion: "1"
+        LSMinimumSystemVersion: "14.0"
+        LSUIElement: true
+        NSLocalNetworkUsageDescription: Programs you run in Muxify Sessions connect to servers and containers on your local network.
+    settings:
+      base:
+        PRODUCT_NAME: Muxify Session Helper
+        EXECUTABLE_NAME: Muxify Session
+        PRODUCT_BUNDLE_IDENTIFIER: dev.muxify.session-helper
+        # One executable in Debug too, as in Release: no stub that loads a .debug.dylib.
+        ENABLE_DEBUG_DYLIB: NO
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGN_STYLE: Manual
+        ENABLE_HARDENED_RUNTIME: NO
+        GENERATE_INFOPLIST_FILE: NO

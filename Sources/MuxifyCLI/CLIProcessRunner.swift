@@ -12,15 +12,15 @@ protocol CLICommandRunning {
 
 struct CLIProcessRunner: CLICommandRunning {
     func run(_ command: String, arguments: [String], quiet: Bool) throws -> CLICommandResult {
-        let process = Process()
         // A tmux of another release than the server's can fail on it, so tmux runs the Server binary.
-        if command == "tmux", let tmux = TmuxServer.ofClient().binary {
-            process.executableURL = URL(fileURLWithPath: tmux)
-            process.arguments = arguments
-        } else {
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            process.arguments = [command] + arguments
-        }
+        // tmux runs as every local tmux command runs: through the Session Helper, so a server it starts has an owner
+        // that outlives Muxify (ADR 0108).
+        let invocation = command == "tmux"
+            ? try TmuxServer.ofClient().invocation(arguments)
+            : CommandInvocation(executable: "/usr/bin/env", arguments: [command] + arguments)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: invocation.executable)
+        process.arguments = invocation.arguments
         let output = Pipe()
         process.standardOutput = output
         if quiet { process.standardError = FileHandle.nullDevice }
