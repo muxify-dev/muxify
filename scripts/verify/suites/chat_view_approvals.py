@@ -443,9 +443,11 @@ class ChatViewApprovals(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its hook ended', seconds=5)
         return appeared - started
 
-    def test_a_50_kb_plan_card_draws_within_twice_the_tool_cards_time(self):
+    def test_a_50_kb_plan_card_costs_less_than_100_ms_more_than_a_tool_card(self):
         # Metric: the time from the hook's start to the first drawn frame of the card. Probe: the driver's `watch` on the
         # card. Baseline: the same probe for a tool card, in the same run. 10 runs each, in turns.
+        # The budget is the plan's added time, not a ratio: the tool card's time moves from run to run with the
+        # Mac's load, and a ratio to it failed at random on commits that drew the plan no slower.
         line = '- Step %04d: change the parser so that it reads one **more** field, and test it with `make test`.\n'
         plan = '# A long plan\n\n' + ''.join(line % n for n in range(1, 10000))
         plan = plan.encode()[:50 * 1024].decode(errors='ignore')
@@ -465,7 +467,7 @@ class ChatViewApprovals(unittest.TestCase):
         for name, times in (('plan', plans), ('plan in one line', one_lines)):
             plan_time = statistics.median(times)
             self.assertLess(plan_time, .5, 'the %s card took %.0f ms' % (name, plan_time * 1000))
-            self.assertLess(plan_time, 2 * tool, 'the %s card took %.0f ms, the tool card %.0f ms' % (name, plan_time * 1000, tool * 1000))
+            self.assertLess(plan_time - tool, .1, 'the %s card took %.0f ms, the tool card %.0f ms' % (name, plan_time * 1000, tool * 1000))
 
 
 if __name__ == '__main__':
