@@ -73,7 +73,9 @@ final class ProtocolWireTests: XCTestCase {
     /// `watch`; the head lists the open Approval, and its `approval` item comes with its call. The first `answer` wins and
     /// closes it `by: chat`; a later one is refused `answered`, a refusal that is an answer, not a failure. A client that did
     /// not declare it is answered `unsupported` for `answer`. Then a question, answered with picks and no option, a
-    /// plan, answered with "Change the plan…" and its text, and two questions, answered with picks and typed answers.
+    /// plan, answered with "Change the plan…" and its text, and two questions, answered with picks and typed answers. Then a
+    /// Codex Pane: its command Approval holds a blocked terminal and is allowed, and its question is read-only, answered in
+    /// the terminal, and closed `by: terminal` when its result comes.
     private func approvalFrames() throws -> [Data] {
         let capabilities = ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line", "board", "go-to",
                             "conversation", "approvals"]
@@ -136,6 +138,50 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 7, ApprovalAnswerResult.won),
             try item(1, .approvalClosed(ApprovalClosed(id: questions.id, by: .chat))),
             try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .working))),
+        ] + (try codexApprovalFrames())
+    }
+
+    /// A Codex Pane's Approvals: the command one, made from a `PermissionRequest` payload, and the read-only question, made
+    /// from a `request_user_input` call in the Transcript.
+    private func codexApprovalFrames() throws -> [Data] {
+        let conversation = CodexApprovalsTests.conversation, id = "4e5f6a7b"
+        func at(_ time: String) -> Date { try! Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) }
+        let entries = [
+            Entry(index: 0, at: at("2026-11-30T08:02:11.401Z"), role: .user, text: "Make the file x", turn: 1),
+            Entry(index: 1, at: at("2026-11-30T08:02:14.877Z"), role: .toolCall, tool: "exec_command", text: #"{"cmd":"touch x"}"#,
+                  call: "call_7Hq2Lm4N", turn: 1),
+            Entry(index: 2, at: at("2026-11-30T08:02:21.090Z"), role: .toolResult, text: "", call: "call_7Hq2Lm4N", turn: 1),
+            Entry(index: 3, at: at("2026-11-30T08:02:23.512Z"), role: .toolCall, tool: "request_user_input",
+                  text: CodexApprovalsTests.questionArguments, call: "call_9Kd4Rp2S", turn: 1),
+            Entry(index: 4, at: at("2026-11-30T08:02:40.006Z"), role: .toolResult, text: "Blue", call: "call_9Kd4Rp2S", turn: 1),
+        ]
+        let payload = CodexApprovalsTests.payload(command: "touch x", description: "Make the file x")
+        let approval = try XCTUnwrap(CodexApprovals.approval(id: id, payload: payload, entries: Array(entries[0...1])))
+        precondition(approval.call == "call_7Hq2Lm4N", "the fixture's call is found in the tail")
+        let question = try XCTUnwrap(CodexApprovals.questions(in: Array(entries[0...3])).first)
+        func item(_ item: ConversationItem) throws -> Data { try ProtocolLine.item(id: 8, item) }
+        func head(_ count: Int, _ status: AgentStatus, _ approvals: [String] = []) throws -> Data {
+            try item(.head(ConversationHead(agent: .codex, id: conversation, count: count, status: status, approvals: approvals)))
+        }
+        func entry(_ index: Int) throws -> Data { try item(.entry(ConversationEntry(entry: entries[index]))) }
+        return [
+            try ProtocolLine.request(id: 8, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%66"), watch: true)))),
+            try head(2, .blocked, [id]), try entry(0), try entry(1),
+            try item(.approval(approval)),
+            try ProtocolLine.request(id: 9, HostRequest.answer(ApprovalAnswer(request: RequestID("8b9c0d1e-2f3a-4b4c-9d5e-6f7a8b9c0d1e")!,
+                                                                              approval: id, option: "allow"))),
+            try ProtocolLine.ok(id: 9, ApprovalAnswerResult.won),
+            try item(.approvalClosed(ApprovalClosed(id: id, by: .chat))),
+            try head(2, .working),
+            try entry(2), try entry(3),
+            try item(.approval(question)),
+            try head(4, .blocked, [question.id]),
+            try ProtocolLine.request(id: 10, HostRequest.answer(ApprovalAnswer(request: RequestID("9c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2f")!,
+                                                                               approval: question.id, option: "terminal"))),
+            try ProtocolLine.ok(id: 10, ApprovalAnswerResult.won),
+            try entry(4),
+            try item(.approvalClosed(ApprovalClosed(id: question.id, by: .terminal))),
+            try head(5, .working),
         ]
     }
 
