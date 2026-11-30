@@ -1,0 +1,123 @@
+import Foundation
+
+/// The Codex Chat Adapter's part of Approvals (ADR 0107). A `PermissionRequest` hook payload becomes a tool Approval that
+/// the hook holds; while it does, the Codex terminal shows "Running hooks" and no dialog, so the Approval's terminal is
+/// `blocked`. A question cannot be answered by a hook, so a `request_user_input` call in the Transcript becomes a read-only
+/// Approval that waits on no hook and sends the user to the terminal. The output forms are those of the Codex hooks
+/// documentation, which Codex 0.170.0 took in the spike.
+public enum CodexApprovals {
+    /// The option ids of the Approvals that this Adapter makes.
+    public enum OptionID: String, CaseIterable {
+        case allow, deny, terminal
+    }
+
+    /// The tools whose call asks the user a question in the Codex terminal.
+    static let questionTools: Set<String> = ["request_user_input", "request_user_input_async"]
+    private static let questionPrefix = "question-"
+
+    /// The Approval of a `PermissionRequest` payload, with the id that its hook gave it. Its `call` is the last call in
+    /// `entries` that has no output yet, when that call runs the payload's command: Codex asks before it runs the call, and
+    /// the payload has no call id. Nil for a payload of another event.
+    public static func approval(id: String, payload: JSONValue, entries: [Entry]) -> Approval? {
+        guard payload["hook_event_name"]?.string == "PermissionRequest", let tool = payload["tool_name"]?.string else { return nil }
+        let input = payload["tool_input"] ?? .object([:])
+        let command = input["command"]?.string ?? input["command"]?.array?.compactMap(\.string).joined(separator: " ")
+        var body: [String] = []
+        if let description = input["description"]?.string, !description.isEmpty { body.append(description) }
+        let title: String
+        switch (tool, command) {
+        case ("apply_patch", let patch?):
+            title = "Apply a patch?"
+            body.append(patch)
+        case (_, let command?):
+            let firstLine = command.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+            let shown = firstLine.count > 80 ? String(firstLine.prefix(80)) + "…" : firstLine
+            title = "Run `\(shown)`?"
+            if shown != command { body.append(command) }
+        default:
+            title = "Allow \(tool)?"
+            body.append(json(input))
+        }
+        return Approval(id: id, kind: .tool, title: title, body: body.joined(separator: "\n\n"),
+                        call: command.flatMap { call(running: $0, in: entries) }, terminal: .blocked,
+                        options: [option(.allow, "Allow", style: .primary), option(.deny, "Deny…", style: .destructive, takesText: true),
+                                  option(.terminal, "Answer in Terminal", toTerminal: true)])
+    }
+
+    /// The hook's output for `answer` to the Approval made from `payload`. Nil for an answer that the Approval does not
+    /// offer: Codex takes no updated input or permissions, so a question's picks and "Always allow" have no output.
+    public static func decision(for answer: ApprovalAnswer, payload: JSONValue) -> ApprovalDecision? {
+        guard approval(id: "", payload: payload, entries: []) != nil, answer.answers == nil, answer.other == nil,
+              let option = answer.option.flatMap(OptionID.init(rawValue:)) else { return nil }
+        let text = answer.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        switch option {
+        case .allow:
+            guard text.isEmpty else { return nil }
+            return .decide(output(#""behavior":"allow""#))
+        case .deny:
+            let message = text.isEmpty ? "The user denied this in the Chat View." : text
+            return .decide(output(#""behavior":"deny","message":"# + json(message)))
+        case .terminal:
+            return .toTerminal
+        }
+    }
+
+    /// The questions that Codex asks in its terminal now: each `request_user_input` call with no output and no user input
+    /// after it. Each is read-only: its one option sends the user to the terminal, and its id names its call.
+    public static func questions(in entries: [Entry]) -> [Approval] {
+        let answered = Set(entries.lazy.filter { $0.role == .toolResult }.compactMap(\.call))
+        let lastUser = entries.lastIndex { $0.role == .user } ?? -1
+        return entries.enumerated().compactMap { at, entry in
+            guard at > lastUser, entry.role == .toolCall, let tool = entry.tool, questionTools.contains(tool), let call = entry.call,
+                  !answered.contains(call) else { return nil }
+            let asked = questions(entry.text)
+            return Approval(id: questionPrefix + call, kind: .question,
+                            title: asked.count == 1 ? "Codex asks" : "Codex asks \(asked.count) questions",
+                            body: asked.joined(separator: "\n\n"), call: call, terminal: .live,
+                            options: [option(.terminal, "Answer in Terminal", style: .primary, toTerminal: true)])
+        }
+    }
+
+    /// Whether `id` names a read-only question, which no hook holds.
+    public static func isQuestion(_ id: String) -> Bool { id.hasPrefix(questionPrefix) }
+
+    // MARK: - Text
+
+    /// Each question of a `request_user_input` input, with its options and their descriptions, one per line.
+    private static func questions(_ arguments: String) -> [String] {
+        let input = (try? JSONDecoder().decode(JSONValue.self, from: Data(arguments.utf8))) ?? .null
+        return (input["questions"]?.array ?? []).map { question in
+            let options = (question["options"]?.array ?? []).map { option in
+                let label = option["label"]?.string ?? ""
+                let description = option["description"]?.string ?? ""
+                return "• " + label + (description.isEmpty ? "" : ": " + description)
+            }
+            return ([question["question"]?.string ?? ""] + options).joined(separator: "\n")
+        }
+    }
+
+    /// The last call with no output, when it runs `command`: its input holds the command as it is, or as a JSON string
+    /// holds it. Codex runs a command from an `exec_command` call, or from the code of an `exec` call.
+    static func call(running command: String, in entries: [Entry]) -> String? {
+        let answered = Set(entries.lazy.filter { $0.role == .toolResult }.compactMap(\.call))
+        guard !command.isEmpty,
+              let open = entries.last(where: { $0.role == .toolCall && $0.call.map { !answered.contains($0) } == true }) else { return nil }
+        let quoted = String(json(command).dropFirst().dropLast())
+        return open.text.contains(command) || open.text.contains(quoted) ? open.call : nil
+    }
+
+    private static func option(_ id: OptionID, _ label: String, style: Approval.Option.Style = .normal, takesText: Bool = false,
+                               toTerminal: Bool = false) -> Approval.Option {
+        Approval.Option(id: id.rawValue, label: label, style: style, takesText: takesText, toTerminal: toTerminal)
+    }
+
+    private static func output(_ decision: String) -> String {
+        #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"# + decision + "}}}"
+    }
+
+    private static func json(_ value: some Encodable) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+    }
+}
