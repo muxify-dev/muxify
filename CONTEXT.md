@@ -179,7 +179,7 @@ The one line in the Board's list of the cards that are not Pinned. The cards abo
 _Avoid_: Fold, cut, In Play, In Play limit, Guests line, WIP limit
 
 **Bench**:
-The open Topics on the Board below the Bench line. The Sidebar hides them until the user shows the Bench with Toggle Bench; then they scroll in an area of their own. While the Bench is hidden, the card of the Location shows alone, directly under the Bench line. A Benched Topic keeps its position on the Board, its Sessions and its Agents. A Topic that Reopen or Start Fresh brings back goes first below the Bench line. The Bench holds only Topics: a Board Session that crosses the Bench line leaves the Board.
+The open Topics on the Board below the Bench line. The Sidebar hides them until the user shows the Bench with Show Bench; then they scroll in an area of their own. While the Bench is hidden, the card of the Location shows alone, directly under the Bench line. A Benched Topic keeps its position on the Board, its Sessions and its Agents. A Topic that Reopen or Start Fresh brings back goes first below the Bench line. The Bench holds only Topics: a Board Session that crosses the Bench line leaves the Board.
 _Avoid_: backlog, queue, hidden Topics, overflow, Snooze (when you mean the Bench)
 
 **Choose Unbenched…**:

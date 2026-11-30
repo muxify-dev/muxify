@@ -282,8 +282,8 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
 - Pinned cards, Topics and Board Sessions, always show. The line never goes
   above them.
 - The line reads "Bench" while the Bench is hidden and "Hide Bench" while it
-  shows. A click on it, `toggle_bench` (⇧⌘S), View > Show Bench and the Toggle
-  Bench Command show or hide the Bench. It shows only while a card is below it, so
+  shows. A click on it, `toggle_bench` (⇧⌘S), View > Show Bench and the Show
+  Bench and Hide Bench Commands show or hide the Bench. It shows only while a card is below it, so
   with every card above the line only the Raise and Lower Commands and keys reach
   it. It has no count and no Agent marks.
 - Move the line in one of three ways. Drag it and let go between two cards. Raise
