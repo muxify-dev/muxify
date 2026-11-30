@@ -714,10 +714,11 @@ struct BoardModel {
     /// A Window that left its Session's Worktree for the main working copy of the SessionPath.
     /// It compares against the Session's own Worktree, so in a bare layout, where every
     /// Worktree sits inside the SessionPath folder, a Window in its own Worktree is not flagged.
-    static func usesMainWorkingCopy(_ window: TmuxWindow, record: TopicRecord?, sessionPaths: [SessionPath]) -> Bool {
-        guard let saved = record?.session(of: window), let worktree = saved["worktree_path"]?.string.map(Folder.local),
-              let repository = saved["repository_path"]?.string.map(Folder.local) else { return false }
-        let folder = Folder.local(window.path)
+    /// `folders` resolves on the machine that has the folders, so a Remote Environment's paths never touch this Mac's disk.
+    static func usesMainWorkingCopy(_ window: TmuxWindow, record: TopicRecord?, folders: FolderResolver) -> Bool {
+        guard let saved = record?.session(of: window), let worktree = saved["worktree_path"]?.string.map(folders.folder),
+              let repository = saved["repository_path"]?.string.map(folders.folder) else { return false }
+        let folder = folders.folder(window.path)
         return repository.contains(folder) && !worktree.contains(folder)
     }
 }
