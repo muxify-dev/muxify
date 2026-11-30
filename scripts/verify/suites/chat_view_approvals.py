@@ -1,4 +1,4 @@
-"""Claude Code Approvals in the Chat View (ADR 0107, ADR 0109): while a Chat View shows a Claude Code Pane, the
+"""Claude Code and Codex Approvals in the Chat View (ADR 0107, ADR 0109): while a Chat View shows a Claude Code Pane, the
 Extension's `PermissionRequest` hook holds the Approval (a tool, a question or a plan), the Chat View shows it as a card,
 and the card's answer is the hook's decision. The terminal keeps the Approval when no Chat View shows the Pane, when the Chat View goes, and when
 the terminal answers first.
@@ -7,6 +7,12 @@ The fixture is one Agent Pane, `sleep 600`, which carries the options of a Claud
 Code fixture as its Transcript. No Agent CLI runs: each check runs the checkout's `extensions/claude/muxify-approval.sh`
 itself, with a `PermissionRequest` payload of the Pane's conversation on stdin, as Claude Code runs the hook. The hook
 finds the Debug app's own `muxify` on its PATH, with the app's state folder, so it never reaches the user's.
+
+The Codex checks use one more Pane: a copy of `sleep` named `codex`, whose title names a conversation, as the Codex TUI's
+does. The branch's `extensions/codex/muxify-status.sh` writes the conversation's report in the sandbox's home, and the
+Transcript is a copy of the Codex 0.170.0 fixture. Each hook runs with the `TMUX` and `TMUX_PANE` of another Pane, as a
+hook of the Codex daemon does. The other client that holds a Codex Approval while the Mac shows the Terminal View is a
+`muxify server` of the Debug app's CLI, as the phone's Host Server is.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.chat_view_approvals
@@ -33,6 +39,15 @@ HOOK = REPO/'extensions/claude/muxify-approval.sh'
 CLI_FOLDER = DEBUG_APP/'Contents/Resources/bin'
 ICON = 'toggle-chat-view'
 ALLOW = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+CODEX_FIXTURE = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures/codex-0.170.0.jsonl'
+CODEX_CONVERSATION = '01a21254-f04b-76e3-9ccf-4dce1499c4e0'
+CODEX_HOOK = REPO/'extensions/codex/muxify-approval.sh'
+CODEX_STATUS = REPO/'extensions/codex/muxify-status.sh'
+CODEX_ALLOW = ALLOW
+# The question of the Codex request_user_input call that issue 10's real run recorded.
+CODEX_QUESTION = dict(questions=[dict(header='Colour', id='colour', question='Which colour?',
+                                      options=[dict(label='Red', description='Choose red.'),
+                                               dict(label='Blue', description='Choose blue.')])])
 # Where the check keeps its picture of the card, in the checkout's build folder.
 SHOTS = REPO/'build/verify/chat_view_approvals'
 
@@ -468,6 +483,217 @@ class ChatViewApprovals(unittest.TestCase):
             plan_time = statistics.median(times)
             self.assertLess(plan_time, .5, 'the %s card took %.0f ms' % (name, plan_time * 1000))
             self.assertLess(plan_time - tool, .1, 'the %s card took %.0f ms, the tool card %.0f ms' % (name, plan_time * 1000, tool * 1000))
+
+
+
+def codex_payload(command, transcript, cwd):
+    """A `PermissionRequest` payload in the shape of the Codex hooks documentation, for a shell command."""
+    return dict(session_id=CODEX_CONVERSATION, turn_id=str(uuid.uuid4()), transcript_path=str(transcript), cwd=str(cwd),
+                hook_event_name='PermissionRequest', model='gpt-5', tool_name='Bash',
+                tool_input=dict(command=command, description='Make a file for the check'))
+
+
+class Phone:
+    """Another client of the Environment: a `muxify server` of the Debug app's CLI that subscribes to a Pane's
+    conversation with `watch`, as the phone does through its Host Server. Its items are kept for the checks."""
+
+    def __init__(self, env, pane):
+        self.items = []
+        self.process = subprocess.Popen([str(CLI_FOLDER/'muxify'), 'server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.DEVNULL, env=dict(env, MUXIFY_SERVER_SILENCE='600'))
+        for line in self.process.stdout:
+            if line.strip() == b'MUXIFY-PROTOCOL':
+                break
+        hello = json.loads(self.process.stdout.readline())
+        assert 'approvals' in hello['hello']['capabilities'], 'the Host Server does not offer approvals: %s' % hello
+        self.send(dict(hello=dict(build='verify', capabilities=['conversation', 'approvals'], protocol=2), id=0, kind='hello'))
+        self.send(dict(id=1, kind='request', request=dict(subscribe=dict(conversation=dict(pane=pane, watch=True)))))
+        self.reader = threading.Thread(target=self.read, daemon=True)
+        self.reader.start()
+
+    def send(self, frame):
+        self.process.stdin.write((json.dumps(frame) + '\n').encode())
+        self.process.stdin.flush()
+
+    def read(self):
+        for line in self.process.stdout:
+            try:
+                self.items.append(json.loads(line).get('item'))
+            except json.JSONDecodeError:
+                pass
+
+    def closed(self):
+        return [item['approval_closed'] for item in self.items if item and 'approval_closed' in item]
+
+    def stop(self):
+        if self.process.poll() is None:
+            self.process.stdin.close()
+            try:
+                self.process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+
+
+class CodexChatViewApprovals(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1] + '_codex')
+        cls.addClassCleanup(s.teardown)
+        # The tmux server and the app read Codex reports from the home's state folder: the sandbox's, never the user's.
+        cls.home = s.root/'home'
+        cls.home.mkdir()
+        s.env['HOME'] = s.app_env['HOME'] = str(cls.home)
+        cls.transcript = cls.home/'.codex/sessions/2026/11/30'/('rollout-2026-11-30T08-00-00-%s.jsonl' % CODEX_CONVERSATION)
+        cls.transcript.parent.mkdir(parents=True)
+        cls.transcript.write_bytes(CODEX_FIXTURE.read_bytes())
+        # tmux names a Pane's command after its process, so the fake TUI is a program built with that name. A copy of
+        # /bin/sleep does not run: macOS kills a copied system binary.
+        (s.root/'bin').mkdir()
+        fake = s.root/'bin/codex'
+        subprocess.run(['cc', '-x', 'c', '-o', str(fake), '-'], input=b'#include <unistd.h>\nint main(void) { sleep(600); return 0; }\n',
+                       check=True, timeout=60)
+        # The Pane whose TMUX_PANE the Codex daemon gives its hooks: another Pane than the conversation's.
+        cls.daemon = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'daemon', 'sleep 600')
+        cls.agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'codex', '-x', '160', '-y', '40',
+                           'exec %s 600' % fake)
+        cls.window = s.tmux('display-message', '-p', '-t', cls.agent, '#{window_id}')
+        s.tmux('select-pane', '-t', cls.agent, '-T', CODEX_CONVERSATION + ' | codex')
+        cls.socket = s.tmux('display-message', '-p', '#{socket_path}')
+        cls.hook_env = dict(s.env, PATH=str(CLI_FOLDER) + os.pathsep + s.env.get('PATH', ''),
+                            TMUX='%s,1,0' % cls.socket, TMUX_PANE=cls.daemon)
+        cls.status('UserPromptSubmit')
+        s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
+        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+
+    @classmethod
+    def status(cls, event, **more):
+        """Runs the branch's Codex status hook as Codex does, so the report names the conversation and its Transcript."""
+        body = dict(session_id=CODEX_CONVERSATION, transcript_path=str(cls.transcript), hook_event_name=event, **more)
+        subprocess.run(['/bin/sh', str(CODEX_STATUS)], input=json.dumps(body).encode(), env=cls.hook_env, check=True, timeout=10)
+
+    def setUp(self):
+        self.s.show(self.window)
+        self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon for the Codex Pane', seconds=30)
+        self.show_chat_view()
+        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'a card of an earlier check stayed')
+
+    def show_chat_view(self):
+        if self.s.row(ICON).get('accessibilityValue') != 'on':
+            self.s.act('press', ICON)
+        self.s.wait_rows(lambda rs: self.s.has('chat-view', rs) and self.s.has('chat-status', rs), 'the Chat View did not show')
+        wait(self.watched, 'the Chat View holds no presence file of the Codex conversation')
+
+    def show_terminal_view(self):
+        if self.s.row(ICON).get('accessibilityValue') == 'on':
+            self.s.act('press', ICON)
+        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
+        wait(lambda: not self.watched(), 'the Terminal View kept the presence file of the conversation')
+
+    def watched(self):
+        folder = self.s.root/'run/watching'
+        return folder.exists() and any(name.startswith(CODEX_CONVERSATION + '.') for name in os.listdir(folder))
+
+    def append(self, *records):
+        with self.transcript.open('a') as file:
+            for record in records:
+                file.write(json.dumps(dict(timestamp=time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()), **record)) + '\n')
+
+    def call(self, command):
+        """The Codex records of a user prompt and the shell call that it asks for, which waits for an Approval."""
+        call = 'call_check' + uuid.uuid4().hex[:12]
+        self.append(dict(type='event_msg', payload=dict(type='user_message', message='run ' + command)),
+                    dict(type='response_item', payload=dict(type='function_call', name='exec_command', call_id=call,
+                                                            arguments=json.dumps(dict(cmd=command)))))
+        return call
+
+    def output(self, call, text=''):
+        self.append(dict(type='response_item', payload=dict(type='function_call_output', call_id=call, output=text)))
+
+    def hook(self):
+        """Runs the status hook and then the approval hook for a new command, as Codex runs its PermissionRequest hooks."""
+        command = 'touch %s' % (self.s.root/('c-' + uuid.uuid4().hex[:8]))
+        call = self.call(command)
+        self.addCleanup(self.output, call)
+        self.status('PermissionRequest')
+        process = subprocess.Popen(['/bin/sh', str(CODEX_HOOK)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, env=self.hook_env)
+        process.stdin.write(json.dumps(codex_payload(command, self.transcript, self.s.root)).encode())
+        process.stdin.close()
+        self.addCleanup(lambda: process.poll() is None and (process.kill(), process.wait()))
+        return process, command
+
+    def snapshot(self, key, name):
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        self.s.act('snapshot', key, str(SHOTS/name))
+
+    def test_codex_approval_maps_to_the_pane_of_its_conversation(self):
+        process, command = self.hook()
+        rs = self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs), 'the Codex Approval did not show as a card',
+                              seconds=10)
+        title = self.s.row('approval-title', rs)
+        title = title.get('accessibilityLabel', '') + title.get('accessibilityValue', '')
+        # The sandbox's path makes the command longer than the 80 characters that a title shows; the body has all of it.
+        self.assertTrue(title.startswith('Run `touch ') and title.endswith('…`?'), 'the Codex card\'s title is %r' % title)
+        body = self.s.row('approval-body', rs)
+        self.assertIn(command, body.get('accessibilityLabel', '') + body.get('accessibilityValue', ''))
+        for option in ('approval-option-deny', 'approval-option-terminal'):
+            self.assertTrue(self.s.has(option, rs), '%s is missing from the Codex card' % option)
+        self.assertFalse(self.s.has('approval-option-always', rs), 'Codex takes no "Always allow"')
+        self.snapshot('chat-view', 'codex-tool-card.png')
+        self.s.act('press', 'approval-option-terminal')
+        output, _ = finish(process, 5)
+        self.assertEqual(output, '', '"Answer in Terminal" made a decision')
+        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), '"Answer in Terminal" did not show the Terminal View')
+
+    def test_codex_allow_answers_the_hook(self):
+        process, _ = self.hook()
+        self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs), 'the Codex Approval did not show as a card', seconds=10)
+        self.s.act('press', 'approval-option-allow')
+        output, _ = finish(process, 5)
+        self.assertEqual(output, CODEX_ALLOW)
+        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its answer', seconds=5)
+
+    def test_terminal_view_shows_answer_here_and_it_releases_the_hook(self):
+        self.show_terminal_view()
+        phone = Phone(self.s.env, self.agent)
+        self.addCleanup(phone.stop)
+        wait(self.watched, 'the other client holds no presence file of the Codex conversation', seconds=10)
+        process, _ = self.hook()
+        rs = self.s.wait_rows(lambda rs: self.s.has('approval-bar-answer-here', rs),
+                              'the Terminal View shows no bar while the other client holds the Approval', seconds=10)
+        text = self.s.row('approval-bar-text', rs)
+        self.assertIn('Approval open in the Chat View', text.get('accessibilityLabel', '') + text.get('accessibilityValue', ''))
+        self.assertIsNone(process.poll(), 'the hook did not wait while the other client held the Approval')
+        self.snapshot('approval-bar', 'answer-here-bar.png')
+        started = time.monotonic()
+        self.s.act('press', 'approval-bar-answer-here')
+        output, _ = finish(process, 5)
+        elapsed = time.monotonic() - started
+        self.assertEqual(output, '', '"Answer here" made a decision')
+        print('chat_view_approvals: the hook exited %.0f ms after "Answer here"' % (elapsed * 1000), file=sys.stderr)
+        self.s.wait_rows(lambda rs: not self.s.has('approval-bar', rs), 'the bar stayed after "Answer here"', seconds=5)
+        wait(lambda: any(closed.get('by') == 'terminal' for closed in phone.closed()),
+             lambda: 'the other client got no approval_closed by terminal: %s' % phone.closed(), seconds=5)
+
+    def test_codex_question_is_read_only(self):
+        call = 'call_check' + uuid.uuid4().hex[:12]
+        self.append(dict(type='event_msg', payload=dict(type='user_message', message='ask me a colour')),
+                    dict(type='response_item', payload=dict(type='function_call', name='request_user_input_async', call_id=call,
+                                                            arguments=json.dumps(CODEX_QUESTION))))
+        self.addCleanup(self.output, call, 'Blue')
+        rs = self.s.wait_rows(lambda rs: self.s.has('approval-option-terminal', rs), 'the Codex question did not show as a card',
+                              seconds=10)
+        options = sorted(key for key in self.s.ids(rs) if key.startswith('approval-option-') or key.startswith('approval-pick-'))
+        self.assertEqual(options, ['approval-option-terminal'], 'the Codex question offered more than "Answer in Terminal"')
+        body = self.s.row('approval-body', rs)
+        self.assertIn('Which colour?', body.get('accessibilityLabel', '') + body.get('accessibilityValue', ''))
+        approvals = self.s.root/'run/approvals'
+        self.assertEqual(os.listdir(approvals) if approvals.exists() else [], [], 'a hook waits for the read-only question')
+        self.snapshot('chat-view', 'codex-question-card.png')
+        self.output(call, 'Blue')
+        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the question card stayed after the terminal answered',
+                         seconds=5)
 
 
 if __name__ == '__main__':
