@@ -80,6 +80,24 @@ final class ConversationTailTests: XCTestCase {
         XCTAssertEqual(whole.markers, [Marker(before: 6, kind: .compacted)])
     }
 
+    /// Codex 0.170.0 keeps its rollout open for the whole session and appends to it. On a Mac, FSEvents tells of those
+    /// appends only when the file closes, so the tail must hear the file itself.
+    func testAppendsToAFileThatTheAgentKeepsOpenAreReadBeforeItCloses() throws {
+        let file = ClaudeFile(url: try temporaryFolder(self).appendingPathComponent("t.jsonl"))
+        try file.append(ClaudeFile.exchange(2))
+        let writer = try FileHandle(forWritingTo: file.url)
+        defer { try? writer.close() }
+        writer.seekToEndOfFile()
+        let tail = ConversationTail(file: file.url, kind: .claude)
+        tail.start()
+        defer { tail.stop() }
+        eventually("2 Entries") { entries(of: tail).count == 2 }
+        for more in 2..<5 {
+            writer.write(Data(ClaudeFile.exchange(1, from: more).utf8))
+            eventually("\(more + 1) Entries while the file is open") { entries(of: tail).count == more + 1 }
+        }
+    }
+
     func testAFileThatGetsShorterIsReadAgainFromTheStartAndTheObserverIsTold() throws {
         let file = ClaudeFile(url: try temporaryFolder(self).appendingPathComponent("t.jsonl"))
         try file.append(ClaudeFile.exchange(6))

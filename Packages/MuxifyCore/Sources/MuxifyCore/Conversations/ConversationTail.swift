@@ -1,7 +1,8 @@
 import Foundation
 
 /// One Transcript file, followed as the Agent writes it. It keeps the byte offset, the decoder and every Entry and Marker
-/// in memory, hears appends through `FolderWatcher` on the file's folder, and decodes only the new bytes. Every
+/// in memory, hears appends through `FolderWatcher` on the file's folder and, on a Mac, through the file itself, and
+/// decodes only the new bytes. Every
 /// subscriber of the file shares it (see `ConversationFeed`), so the file is read once however many clients watch it.
 ///
 /// All state lives on the tail's own queue. `sync` gives a closure the tail's contents there, and `observe` runs a handler
@@ -26,6 +27,12 @@ final class ConversationTail: @unchecked Sendable {
     private var threads: SubagentThreads
     private var offset: UInt64 = 0
     private var watcher: FolderWatcher?
+    #if canImport(Darwin)
+    /// The file's own writes, and the inode they come from. FSEvents tells of appends to a file that its writer keeps
+    /// open only when the writer closes it, and Codex keeps its rollout open for the whole session.
+    private var fileSource: DispatchSourceFileSystemObject?
+    private var heardInode: UInt64?
+    #endif
     private var stopped = false
     private var observers: [Int: (Change) -> Void] = [:]
     private var nextObserver = 0
@@ -53,6 +60,10 @@ final class ConversationTail: @unchecked Sendable {
             stopped = true
             watcher?.stop()
             watcher = nil
+            #if canImport(Darwin)
+            fileSource?.cancel()
+            fileSource = nil
+            #endif
             observers = [:]
         }
     }
@@ -84,6 +95,7 @@ final class ConversationTail: @unchecked Sendable {
         readNewBytes()
         // A watch of new folders reads once more, so a file made before the watch began is not missed.
         if watcher?.watch(watchedFolders()) == true { readNewBytes() }
+        if hearFile() { readNewBytes() }
         var change = Change(restarted: restarted)
         change.grew = decoder.entries.count > announcedEntries || decoder.markers.count > announcedMarkers
         for (index, thread) in threads.find(startedBy: decoder.entries) {
@@ -128,6 +140,31 @@ final class ConversationTail: @unchecked Sendable {
             return
         }
         decoder.append(Data(), endOfInput: true)
+    }
+
+    /// Follows the writes to the file that is at the path now: a new file, or one that replaced it, gets a new source.
+    /// Whether it began to follow one, so that the caller reads once more and misses no write made before.
+    private func hearFile() -> Bool {
+        #if canImport(Darwin)
+        let inode = (try? FileManager.default.attributesOfItem(atPath: file.path)[.systemFileNumber]) as? UInt64
+        guard inode != heardInode else { return false }
+        fileSource?.cancel()
+        fileSource = nil
+        heardInode = nil
+        guard let inode else { return false }
+        let descriptor = open(file.path, O_EVTONLY)
+        guard descriptor >= 0 else { return false }
+        let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .extend, .delete, .rename],
+                                                               queue: queue)
+        source.setEventHandler { [weak self] in self?.update() }
+        source.setCancelHandler { close(descriptor) }
+        source.resume()
+        fileSource = source
+        heardInode = inode
+        return true
+        #else
+        return false
+        #endif
     }
 
     /// The file's folder, and below it the session folder and the folder of its sub-agents' files as each one appears: inotify
