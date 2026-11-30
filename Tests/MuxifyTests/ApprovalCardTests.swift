@@ -1,6 +1,5 @@
 import MuxifyCore
 import XCTest
-@testable import Muxify
 
 final class ApprovalCardTests: XCTestCase {
     private func question(_ id: String, multi: Bool, other: Bool = true) -> Approval.Question {
