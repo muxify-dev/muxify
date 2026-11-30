@@ -169,7 +169,7 @@ shortcut.
 
 Commands also lists the layout and Focus actions: Maximize or Restore, Maximize
 Terminal, Maximize Browser, Focus Terminal, Focus Browser, and Show or Hide for
-the Sidebar, the Terminal and the Browser, and Toggle Bench while the Board has a Bench line. Each row shows its configured shortcut.
+the Sidebar, the Terminal and the Browser, and Show Bench or Hide Bench while the Board has a Bench line. Each row shows its configured shortcut.
 Zoom Pane runs at once on the current Pane, as `toggle_zoom_pane` does. Split
 Pane Right, Split Pane Down, Split Pane Left, Split Pane Up, Split Window Right,
 Split Window Down and Equalize Panes run at once too, as `split_pane_right`,

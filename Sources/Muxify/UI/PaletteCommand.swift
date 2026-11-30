@@ -44,7 +44,8 @@ enum PaletteCommand: String, CaseIterable {
     case hideSidebar = "Hide Sidebar"
     case switchToSessions = "Switch to Sessions"
     case switchToBoard = "Switch to Board"
-    case toggleBench = "Toggle Bench"
+    case showBench = "Show Bench"
+    case hideBench = "Hide Bench"
     case chooseUnbenched = "Choose Unbenched…"
     case raiseBenchLine = "Raise the Bench line"
     case lowerBenchLine = "Lower the Bench line"
@@ -125,7 +126,7 @@ enum PaletteCommand: String, CaseIterable {
         case .reopenClosedTab: .reopenClosedTab
         case .showSidebar, .hideSidebar: .toggleSidebar
         case .switchToSessions, .switchToBoard: .toggleSidebarMode
-        case .toggleBench: .toggleBench
+        case .showBench, .hideBench: .toggleBench
         case .chooseUnbenched: .chooseUnbenched
         case .raiseBenchLine: .raiseBenchLine
         case .lowerBenchLine: .lowerBenchLine
@@ -179,7 +180,7 @@ enum PaletteCommand: String, CaseIterable {
             .noMirror("An Agent spreads a Window's Panes out with tmux's own select-layout.")
         case .maximize, .restore, .maximizeTerminal, .maximizeBrowser, .focusTerminal, .focusBrowser, .showSidebar, .hideSidebar,
              .switchToSessions, .switchToBoard, .showTerminal, .hideTerminal, .showBrowser, .hideBrowser, .nextSession, .previousSession, .nextTopic, .previousTopic,
-             .newAppWindow, .toggleBench:
+             .newAppWindow, .showBench, .hideBench:
             .noMirror("It changes only the view of one App Window.")
         case .newTab, .closeTab, .reopenClosedTab, .openLocation, .nextTab, .previousTab, .back, .forward, .reloadPage, .copyURL, .developerTools:
             .noMirror("It changes only the Browser of one App Window.")
@@ -265,7 +266,8 @@ extension CommandPalette {
             case .hideSidebar: return store.sidebarShown
             case .switchToSessions, .switchToBoard:
                 return store.sidebarModeSwitchRefusal == nil && store.sidebarModeSwitchTitle == command.rawValue
-            case .toggleBench: return store.canToggleBench
+            case .showBench: return store.board.isBenchShown == false && store.canToggleBench
+            case .hideBench: return store.board.isBenchShown == true
             case .chooseUnbenched: return store.canChooseUnbenched
             case .raiseBenchLine: return store.canMoveBenchLine(.up)
             case .lowerBenchLine: return store.canMoveBenchLine(.down)
@@ -338,7 +340,7 @@ extension CommandPalette {
         case .moveTopicDown: store.moveActiveCard(.next)
         case .pinTopic: if let card = store.currentActionCard { store.pin(card, true) }
         case .unpinTopic: if let card = store.currentActionCard { store.pin(card, false) }
-        case .toggleBench: store.toggleBench()
+        case .showBench, .hideBench: store.toggleBench()
         case .chooseUnbenched: store.presentChooseUnbenched(keepingHistory: true)
         case .raiseBenchLine: store.moveBenchLine(.up)
         case .lowerBenchLine: store.moveBenchLine(.down)
