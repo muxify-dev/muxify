@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Debrief: who owns the tmux server, and why Panes lose Local Network</title>
+<script>
+  const q = matchMedia('(prefers-color-scheme: dark)');
+  const set = () => document.documentElement.dataset.theme = q.matches ? 'dark' : 'light';
+  set(); q.addEventListener('change', set);
+</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/daisyui.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/themes.css">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.2.4/dist/index.global.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :where(.grid, .flex) > * { min-width: 0; }
+  :where(p, h1, h2, h3, li, td, th, .badge) { overflow-wrap: anywhere; }
+  body { background: var(--color-base-100); color: var(--color-base-content); }
+  main { max-width: 980px; margin: 0 auto; padding: 1.5rem 1rem 4rem; }
+  h1 { font-size: 1.8rem; font-weight: 700; line-height: 1.2; }
+  h2 { font-size: 1.3rem; font-weight: 700; margin-top: 2.5rem; margin-bottom: .75rem; line-height: 1.3; }
+  h3 { font-size: 1.05rem; font-weight: 600; margin-top: 1.25rem; margin-bottom: .5rem; }
+  p, li { line-height: 1.6; }
+  p + p { margin-top: .6rem; }
+  ul.list { list-style: disc; padding-left: 1.3rem; }
+  ol.list { list-style: decimal; padding-left: 1.3rem; }
+  code { font-size: .88em; background: color-mix(in oklab, var(--color-base-content) 9%, transparent); padding: .05rem .3rem; border-radius: .25rem; }
+  pre { background: var(--color-base-200); padding: .8rem 1rem; border-radius: .5rem; overflow-x: auto; font-size: .85rem; line-height: 1.5; }
+  pre code { background: none; padding: 0; }
+  .frame { overflow-x: auto; border: 1px solid color-mix(in oklab, var(--color-base-content) 12%, transparent); border-radius: .5rem; }
+  .frame table { min-width: 720px; }
+  .frame.narrow table { min-width: 560px; }
+  td, th { vertical-align: top; }
+  .note { border-left: 4px solid var(--color-info); background: color-mix(in oklab, var(--color-info) 8%, transparent); padding: .7rem 1rem; border-radius: .25rem; margin: 1rem 0; }
+  .warn { border-left: 4px solid var(--color-warning); background: color-mix(in oklab, var(--color-warning) 10%, transparent); padding: .7rem 1rem; border-radius: .25rem; margin: 1rem 0; }
+  .bad { border-left: 4px solid var(--color-error); background: color-mix(in oklab, var(--color-error) 8%, transparent); padding: .7rem 1rem; border-radius: .25rem; margin: 1rem 0; }
+  .badge-soft { color: var(--color-base-content); }
+  svg text { fill: currentColor; font-family: ui-sans-serif, system-ui, sans-serif; }
+  svg .box { fill: var(--color-base-200); stroke: currentColor; stroke-opacity: .45; }
+  svg .hot { fill: color-mix(in oklab, var(--color-error) 18%, var(--color-base-100)); stroke: var(--color-error); }
+  svg .good { fill: color-mix(in oklab, var(--color-success) 18%, var(--color-base-100)); stroke: var(--color-success); }
+  svg .line { stroke: currentColor; stroke-opacity: .6; fill: none; }
+  svg .badl { stroke: var(--color-error); fill: none; stroke-dasharray: 5 4; }
+  .fig { width: 100%; height: auto; display: block; }
+  .figframe { overflow-x: auto; }
+  .figframe svg { min-width: 900px; }
+  #check .opt { display: block; width: 100%; text-align: left; margin: .3rem 0; }
+  #check .fb { display: none; margin-top: .4rem; }
+  #check .shown { display: block; }
+</style>
+</head>
+<body>
+<main>
+
+<p class="text-sm opacity-80">Debrief · Muxify · work on <code>master</code>, not committed · 2026-11-29, Pane test 2026-11-30</p>
+<h1>Who owns the tmux server, and why Panes lose Local Network</h1>
+
+<div class="note mt-4">
+  <p><b>Result, 2026-11-30: the fix works.</b> Muxify now has the <b>Muxify Session Helper</b> (section 5). After <code>make install</code> and a restart of Muxify, the Rails spec still reached MySQL and Redis from a Pane of the same server, with no <code>kill-server</code> (section 5, "The test in your Panes"). <code>make build</code>, <code>make test</code>, <code>make test-linux</code> and <code>make test-release</code> pass. Nothing is committed.</p>
+  <p><b>Did the first approach do what was asked?</b> The code did what the task asked: every local tmux start disclaimed responsibility, and the build and tests passed. <b>But the approach failed.</b> A disclaimed server has no owner, and macOS then refuses Local Network to every third-party program in its Panes, such as Ruby, Python and Node. Your Rails tests showed it. The tests I ran before used only Apple's <code>nc</code>. This privacy check skips <code>nc</code>, so those tests passed either way.</p>
+  <p><b>What we now think works:</b> a small <b>Muxify Session Helper</b> app that owns the server and stays alive as long as the server does. A throwaway prototype passed every check (section 4). Then I built it into Muxify (section 5).</p>
+</div>
+
+<h2>The words this page uses</h2>
+<div class="frame narrow">
+<table class="table table-sm">
+<thead><tr><th style="min-width:9rem">Term</th><th>What it is</th></tr></thead>
+<tbody>
+<tr><td><b>Responsible process</b></td><td>The process that macOS charges another process's privacy permissions to, such as Local Network. A child gets its parent's responsible process.</td></tr>
+<tr><td><b>Disclaim</b></td><td>Start a child with the private <code>responsibility_spawnattrs_setdisclaim(&amp;attributes, 1)</code>. The child becomes its own responsible process.</td></tr>
+<tr><td><b>Grant</b></td><td>Your "Allow" in the Local Network prompt. macOS keeps it for an app, in System Settings → Privacy &amp; Security → Local Network.</td></tr>
+<tr><td><b>Server</b></td><td>The tmux server process. It lives until <code>kill-server</code>, longer than any Muxify run.</td></tr>
+<tr><td><b>Muxify Session Helper</b></td><td>The small app inside <code>Muxify.app</code> that owns each local server (<code>CONTEXT.md:76</code>, ADR 0108).</td></tr>
+<tr><td><b>Probe</b></td><td>In each test: a Ruby (mise, 4.0.5) TCP connect to the Rails DB, a MySQL container on OrbStack. Ruby is a third-party program, so it gets the check.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>1. A Pane has Local Network only while the app that owns the server is alive</h2>
+
+<p><b>What you saw.</b> After <code>make install</code> and a new start of Muxify, the Panes of the old server lost LAN. The Rails DB tests failed. Ghostty worked. Only <code>tmux kill-server</code> helped.</p>
+
+<p><b>The cause, as the tests show it.</b> Muxify started the server, so the server and its Panes counted as that Muxify process. A program in a Pane used Muxify's grant. When that Muxify process quit (for <code>make install</code>, an update or any restart), the server and its Panes lost their owner. Each one became its own responsible process. A Ruby with no app has no grant, and macOS refuses it with no prompt. A new server that the new Muxify started had an owner again. That is why <code>kill-server</code> helped.</p>
+
+<div class="warn"><b>This corrects ADR 0108.</b> The ADR says macOS charged the server to the old build's UUID, which no installed app had. The tests below show a simpler cause: the owner's <i>process</i> must be alive. A server whose owner exited fails at once, without a rebuild.</div>
+
+<div class="frame">
+<table class="table table-sm">
+<thead><tr><th>Probe from…</th><th>Responsible process of Ruby</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>A Pane of your server 41674 (started with the disclaim)</td><td>itself</td><td><span class="badge badge-soft badge-error">✗ EHOSTUNREACH</span></td></tr>
+<tr><td>A launchd job (no app owns it)</td><td>itself</td><td><span class="badge badge-soft badge-error">✗ EHOSTUNREACH</span></td></tr>
+<tr><td>A child of the test helper, helper alive</td><td>the helper</td><td><span class="badge badge-soft badge-success">✓ open</span></td></tr>
+<tr><td>A Pane of a server that the helper started, helper <b>exited</b></td><td>itself</td><td><span class="badge badge-soft badge-error">✗ EHOSTUNREACH</span></td></tr>
+<tr><td>A Pane of a server that the helper keeps alive (<code>tmux -D</code>)</td><td>the helper</td><td><span class="badge badge-soft badge-success">✓ open</span></td></tr>
+<tr><td><code>/usr/bin/nc</code> in a Pane of server 41674</td><td>itself</td><td><span class="badge badge-soft badge-success">✓ open</span>. An Apple system binary: the check skips it.</td></tr>
+</tbody>
+</table>
+</div>
+<p class="mt-2 text-sm">You allowed the helper's prompt before the helper rows ran. The grant did not change across rows 3 to 5, so only the owner's life changed the result. All rows are from 2026-11-29.</p>
+
+<h2>2. The disclaim approach failed: it removed the owner, and the missing owner was the problem</h2>
+
+<div class="figframe">
+<svg class="fig" viewBox="0 0 900 220" role="img" aria-labelledby="t1">
+  <title id="t1">Three ways to own the server</title>
+  <text x="20" y="24" font-weight="700" font-size="14">Before this work</text>
+  <text x="320" y="24" font-weight="700" font-size="14">This work (disclaim): failed</text>
+  <text x="620" y="24" font-weight="700" font-size="14">Proposed: Session Helper</text>
+
+  <rect class="box" x="20" y="40" width="260" height="40" rx="8" /><text x="150" y="65" text-anchor="middle" font-size="13">Muxify (owner, until it quits)</text>
+  <path class="line" d="M150 80 V108" marker-end="url(#a)" />
+  <rect class="box" x="20" y="108" width="260" height="40" rx="8" /><text x="150" y="133" text-anchor="middle" font-size="13">server + Panes count as Muxify</text>
+  <text x="150" y="176" text-anchor="middle" font-size="12">✓ LAN while Muxify runs</text>
+  <text x="150" y="196" text-anchor="middle" font-size="12">✗ lost when Muxify quits</text>
+
+  <rect class="box" x="320" y="40" width="260" height="40" rx="8" /><text x="450" y="65" text-anchor="middle" font-size="13">Muxify ── disclaim ──►</text>
+  <path class="badl" d="M450 80 V108" />
+  <rect class="hot" x="320" y="108" width="260" height="40" rx="8" /><text x="450" y="133" text-anchor="middle" font-size="13">server + Panes: no owner</text>
+  <text x="450" y="176" text-anchor="middle" font-size="12">✗ third-party programs never get LAN</text>
+  <text x="450" y="196" text-anchor="middle" font-size="12">(Apple's nc still works)</text>
+
+  <rect class="box" x="620" y="40" width="260" height="40" rx="8" /><text x="750" y="65" text-anchor="middle" font-size="13">Muxify ── disclaim ──► Helper</text>
+  <path class="line" d="M750 80 V108" marker-end="url(#a)" />
+  <rect class="good" x="620" y="108" width="260" height="40" rx="8" /><text x="750" y="128" text-anchor="middle" font-size="13">server (tmux -D) + Panes</text><text x="750" y="143" text-anchor="middle" font-size="11">count as the live Helper</text>
+  <text x="750" y="176" text-anchor="middle" font-size="12">✓ LAN, with the Helper's grant</text>
+  <text x="750" y="196" text-anchor="middle" font-size="12">✓ Muxify can quit; the Helper stays</text>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10z" fill="currentColor" /></marker></defs>
+</svg>
+</div>
+
+<h3>Why we believed it worked</h3>
+<ul class="list">
+  <li>Each LAN check before the Rails test used <code>/usr/bin/nc</code> or <code>dns-sd</code>. Local Network privacy does not apply to Apple system binaries, so those checks passed with any owner, or with none.</li>
+  <li>From those checks, the ADR concluded that "a process that no app owns reaches the LAN". That is true only for Apple binaries.</li>
+  <li><code>op</code> works in the disclaimed server, and it still does. But <code>op</code> talks to the 1Password app, not to the LAN, so it tells us nothing about LAN.</li>
+</ul>
+
+<div class="bad"><b>Your server 41674 started with the disclaim.</b> Third-party programs in all of its Panes have no LAN, and no code change can fix that server. Only a new server, started by a build that gives it a live owner, can. Until then, run LAN tests in Ghostty. Do not <code>make install</code> this working tree: it contains the failed approach.</div>
+
+<h2>3. The disclaim code also caused the wrong Terminal size, and that is fixed</h2>
+
+<p><b>What you saw:</b> empty rows on the right and at the bottom of this session, at the start and after some resizes.</p>
+<pre><code>S='trap "echo winch" WINCH; trap "echo hup" HUP; kill -WINCH $$; kill -HUP $$; echo end'
+/bin/sh -c "$S"                                 →  winch, hup, end
+installed: muxify disclaim -- /bin/sh -c "$S"   →  end          ← both signals blocked</code></pre>
+<p><b>Why:</b> the Terminal ran its command through <code>muxify disclaim -- /bin/bash -c …</code>. The Swift CLI ran that verb on a thread that blocks SIGWINCH, SIGHUP, SIGINT, SIGTERM and SIGCHLD. An exec keeps the signal mask, and so does <code>posix_spawn</code> with <code>POSIX_SPAWN_SETEXEC</code>. So the tmux Client started with SIGWINCH blocked, and it never read the pty's new size.</p>
+<p><b>Fix</b> (<code>ChildProcess.swift:70-91</code>): the replacing spawn sets <code>POSIX_SPAWN_SETSIGMASK</code> with no signals and <code>POSIX_SPAWN_SETSIGDEF</code> with all signals. The <code>execv</code> fallback resets the handlers and the mask first, and so does the Linux branch (<code>CLICommand.swift:157</code>). <code>DisclaimCommandTests</code> runs the built CLI and expects <code>winch, hup, term, end</code>. The helper must follow the same rule: it must start tmux with a clean mask.</p>
+
+<h2>4. The Session Helper passed every check in a throwaway prototype</h2>
+
+<p><b>The prototype</b> (<code>/tmp/mxsh</code>) is an app bundle, <code>Muxify Session Helper.app</code> (<code>dev.muxify.session-helper</code>, with <code>NSLocalNetworkUsageDescription</code> set). Its executable is 15 lines of C: <code>posix_spawn</code> its arguments, wait, and exit with the child's status. A disclaim launcher started it, as Muxify would. The helper ran <code>tmux -D -S /tmp/mxsh/…</code>. This keeps the server in the foreground as the helper's child, so the helper lives exactly as long as the server. The tests never touched your server. Each test server was killed only after a <code>#{socket_path}</code> check.</p>
+
+<div class="frame">
+<table class="table table-sm">
+<thead><tr><th>#</th><th>Check</th><th>Helper binary</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>A</td><td>Server under the live helper</td><td>ad-hoc signed</td><td><span class="badge badge-soft badge-success">✓ open</span></td></tr>
+<tr><td>B</td><td>The same server after the helper's file was rebuilt with changed code (new UUID <code>3AA0F1B6…</code> on disk, old helper still running)</td><td>ad-hoc signed</td><td><span class="badge badge-soft badge-success">✓ open</span></td></tr>
+<tr><td>C</td><td>A new server under the rebuilt helper</td><td>ad-hoc, changed code</td><td><span class="badge badge-soft badge-error">✗ EHOSTUNREACH</span>. An ad-hoc grant fits only one binary.</td></tr>
+<tr><td>D</td><td>A new server under the helper signed as Muxify is (Developer ID, team <code>R9G7S83AGV</code>)</td><td>team-signed, <code>3AA0F1B6…</code></td><td><span class="badge badge-soft badge-success">✓ open</span></td></tr>
+<tr><td>E</td><td>Changed code again, signed the same way</td><td>team-signed, <code>E562A4DC…</code></td><td><span class="badge badge-soft badge-success">✓ open</span></td></tr>
+<tr><td>F</td><td>The helper nested in another app (<code>Outer.app/Contents/Helpers/</code>), with changed code, never registered with LaunchServices</td><td>team-signed, <code>A6FAC95B…</code></td><td><span class="badge badge-soft badge-success">✓ open</span>, after 2 retries (about 6 s)</td></tr>
+</tbody>
+</table>
+</div>
+
+<h3>So what happens when the helper is rebuilt</h3>
+<ul class="list">
+  <li><b>A running server keeps LAN</b> (B). Its helper process runs the old code until the server ends.</li>
+  <li><b>A new server keeps LAN</b> when your team signs the helper, as <code>make install</code> signs Muxify (D, E, F). The grant follows the team and the bundle ID, not the binary.</li>
+  <li><b>An ad-hoc helper loses the grant</b> after each code change (C). A build without the team signature asks again.</li>
+</ul>
+
+<div class="warn"><b>Not yet checked:</b>
+<ul class="list mt-1">
+  <li>The first-connect delay in F (about 6 s). In your Pane, Redis failed twice on the first run after the prompt, then connected (section 5). The second run had no errors. So it looks like a one-time delay after the grant.</li>
+  <li>The name in the prompt. The test prompt showed "muxify-session-": macOS used the kernel's short process name, which holds at most 15–16 characters of the executable's file name. The real build names the executable <code>Muxify Session</code> (14 characters), and sets <code>CFBundleName</code> and <code>CFBundleDisplayName</code> to <code>Muxify Session Helper</code>.</li>
+</ul></div>
+
+<h2>5. Muxify now runs each local tmux command through the Session Helper</h2>
+<p>The app <code>Muxify.app/Contents/Helpers/Muxify Session Helper.app</code> (<code>dev.muxify.session-helper</code>) holds one C program, <code>Muxify Session</code> (<code>Sources/MuxifySessionHelper/main.c</code>). The disclaim code from the first approach is gone: <code>ChildProcess.swift</code>, <code>muxify disclaim</code>, the Listener's <code>SETEXEC</code> replace and their tests. The Terminal starts as on <code>master</code>, so the signal problem of section 3 cannot come back.</p>
+<div class="frame">
+<table class="table table-sm">
+<thead><tr><th style="min-width:9rem">Part</th><th>What it does</th><th>Where</th></tr></thead>
+<tbody>
+<tr><td>Find the helper</td><td>The app and the bundled <code>muxify</code>, also through a symlink, find the helper in their own bundle. Elsewhere, such as in a unit test, tmux runs directly, as before.</td><td><code>SessionHelper.swift</code></td></tr>
+<tr><td>Every tmux line</td><td><code>Muxify Session &lt;socket&gt; &lt;tmux&gt; -u &lt;options&gt; -- &lt;command&gt;</code>. All callers use <code>TmuxServer.invocation</code>. The CLI now uses it too.</td><td><code>TmuxServer.swift:58</code>, <code>CLIProcessRunner.swift</code></td></tr>
+<tr><td>Start a server</td><td>Only for <code>new-session</code>, <code>new</code>, <code>start-server</code>, <code>start</code> or no command, and only when no server answers on the socket. A lock file beside the socket lets only one command start it.</td><td><code>main.c</code> <code>starts_server</code>, <code>start_server</code></td></tr>
+<tr><td>The owner</td><td>A second copy of the helper, disclaimed, in its own session. It runs <code>tmux -D</code> and waits for it. It turns <code>exit-empty</code> on again after the first Session, so the server and its owner end with the last Session.</td><td><code>main.c</code> <code>serve</code></td></tr>
+<tr><td>The command</td><td>After the start, the helper replaces itself with tmux. The caller gets tmux's output, exit status and pid.</td><td><code>main.c</code> <code>main</code></td></tr>
+<tr><td>Copy into the app</td><td>A build phase copies the helper into <code>Contents/Helpers</code> on every build, and signs it with the app's identity. Xcode's own embed step skipped the copy after a change of identity only, so the first <code>make build</code> after <code>make test</code> failed.</td><td><code>scripts/bundle-session-helper.sh</code></td></tr>
+<tr><td>Signing</td><td><code>make install</code> signs the helper with your team (checked: <code>TeamIdentifier=R9G7S83AGV</code>, and <code>codesign --verify --deep --strict</code> passes). <code>sign-local.sh</code> and <code>package-release.sh</code> sign it before the app.</td><td><code>scripts/</code></td></tr>
+</tbody>
+</table>
+</div>
+<h3>Tests</h3>
+<ul class="list">
+  <li><code>SessionHelperTests</code> (4 tests, real helper, throwaway server): the server's parent is the helper, and the helper is its own responsible process; <code>list-sessions</code> starts no server; the server and the helper end with the last Session; two <code>new-session</code> commands at once give one server.</li>
+  <li><code>SessionHelperLookupTests</code> (2 tests): the app, the CLI and a symlinked CLI find the helper. A program outside an app, or in an app with no helper, runs tmux directly.</li>
+  <li>The release test now expects two signatures: the helper first, then the app.</li>
+  <li>Two unrelated tests failed once each under load (<code>HostServerTests</code> window name, <code>SidebarPagerTests</code> body count). The next full <code>make test</code> passed.</li>
+</ul>
+
+<h3>The test in your Panes passed</h3>
+<p>You ran <code>make install</code>, <code>tmux kill-server</code> once, opened Muxify and allowed the Local Network prompt. Then I ran <code>direnv exec . op-cache run -- bundle exec rspec spec/models/admin_user_spec.rb</code> in a work Rails app, from a Pane of the new server. That spec connects to a MySQL container on OrbStack and to Redis.</p>
+<div class="frame">
+<table class="table table-sm">
+<thead><tr><th>Step</th><th>What we saw</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td>Process tree</td><td>tmux server pid 17203, started 01:13:00. Its parent is pid 17202, <code>/Applications/Muxify.app/Contents/Helpers/Muxify Session Helper.app/…/Muxify Session</code>. The helper's parent is launchd (pid 1), not Muxify.</td><td>✅</td></tr>
+<tr><td>Spec, run 1</td><td>2 examples, 0 failures. The Redis circuit breaker logged 2 errors first, then closed: the first-connect delay after the prompt.</td><td>✅</td></tr>
+<tr><td>Second <code>make install</code>, no <code>kill-server</code></td><td>The new <code>MuxifyApp</code> was written at 01:15:43. Muxify restarted at 01:16:08 (pid 21394). The same server 17203 and helper 17202 still ran.</td><td>✅</td></tr>
+<tr><td>Spec, run 2, same Pane</td><td>2 examples, 0 failures, no connection errors. Before this work, this step gave <code>EHOSTUNREACH</code> until <code>kill-server</code>.</td><td>✅</td></tr>
+</tbody>
+</table>
+</div>
+<p>This is the main goal of the task: a Pane keeps Local Network while Muxify is replaced and restarted.</p>
+
+<h2>6. The first approach did each asked item, but did not meet the main goal</h2>
+<div class="frame">
+<table class="table table-sm">
+<thead><tr><th>ID</th><th>Asked (source)</th><th>Status</th><th>Where / why</th></tr></thead>
+<tbody>
+<tr><td>A1</td><td>Task: every local tmux spawn "spawns it with responsibility disclaimed"</td><td><span class="badge badge-soft badge-success">✓ done</span></td><td><code>TmuxServer.swift:57</code>, 4 spawn paths. But see A9.</td></tr>
+<tr><td>A2</td><td>Task: "looked up with <code>dlsym</code> … If the symbol is missing, spawn as today"</td><td><span class="badge badge-soft badge-success">✓ done</span></td><td><code>ChildProcess.swift:53</code>, <code>ControlClientSpawn.c:19</code></td></tr>
+<tr><td>A3</td><td>Task: "put the disclaim in one place they all use"</td><td><span class="badge badge-soft badge-warning">≈ differently</span></td><td>One flag, set in one place. The Listener (pty) and the Terminal (libghostty) each need their own <code>SETEXEC</code> replace.</td></tr>
+<tr><td>A4</td><td>Task: a test that "a spawned child's responsible pid is itself"</td><td><span class="badge badge-soft badge-warning">≈ done, wrong goal</span></td><td><code>ResponsibleProcessTests</code> proves the disclaim. Section 1 shows that a Pane does not need the disclaim.</td></tr>
+<tr><td>A5</td><td>Task: an ADR with the decision, the cause, the rejected options and the private API risk</td><td><span class="badge badge-soft badge-error">✗ wrong now</span></td><td>The tests disprove ADR 0108's cause and decision. It needs a rewrite.</td></tr>
+<tr><td>A6</td><td>Task: does <code>op</code> work in a process that no app owns?</td><td><span class="badge badge-soft badge-success">✓ yes</span></td><td>After one approval.</td></tr>
+<tr><td>A7</td><td>Task: the build and the tests pass</td><td><span class="badge badge-soft badge-success">✓ done</span></td><td><code>make build</code>, <code>make test</code>, <code>make test-linux</code> (172 tests), after the signal fix</td></tr>
+<tr><td>A8</td><td>Task: after <code>kill-server</code>, the new server is its own, and <code>op whoami</code> works</td><td><span class="badge badge-soft badge-success">✓ as written</span></td><td>Server 41674. As written, the item checked the wrong thing.</td></tr>
+<tr><td>A9</td><td>Chat: LAN stops after <code>make install</code></td><td><span class="badge badge-soft badge-error">✗ failed</span></td><td>Worse: third-party programs get no LAN at all (section 2).</td></tr>
+<tr><td>A10</td><td>Chat: the Rails DB tests fail after <code>make install</code></td><td><span class="badge badge-soft badge-error">✗ failed</span></td><td>Same cause. The spec stops at load with <code>Errno::EHOSTUNREACH</code>.</td></tr>
+<tr><td>A11</td><td>Chat: the Terminal shows the wrong dimensions</td><td><span class="badge badge-soft badge-success">✓ fixed</span></td><td>Section 3. This work caused it.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>7. The options we did not take</h2>
+<div class="frame">
+<table class="table table-sm">
+<thead><tr><th>Option</th><th>Why not</th></tr></thead>
+<tbody>
+<tr><td>Disclaim tmux (this work)</td><td>✗ Tested: with no owner, third-party programs get no LAN.</td></tr>
+<tr><td>A LaunchAgent that runs <code>tmux -D</code></td><td>✗ launchd owns the server, so no app does. That is the same failure as the disclaim (launchd row in section 1). It also needs an agent per socket.</td></tr>
+<tr><td>A 1Password service account</td><td>✗ Fixes only <code>op</code>, not LAN. Puts a long-lived secret in the environment.</td></tr>
+<tr><td>A helper that starts the server and exits</td><td>✗ Tested (row 4 in section 1, check C): the owner must stay alive.</td></tr>
+</tbody>
+</table>
+</div>
+
+<h2>8. The change is rather safe to merge</h2>
+<p>Nothing is committed, so I judged every row from the working tree: 7 changed files (+74 −13) and 7 new files.</p>
+<div class="frame">
+<table class="table table-sm">
+<thead><tr><th>Axis</th><th>Value</th></tr></thead>
+<tbody>
+<tr><td>🚪 Door</td><td>two-way in code. A server that the helper owns keeps it until the server ends.</td></tr>
+<tr><td>💥 Blast radius</td><td>connect path: every local tmux command, and LAN in every Pane</td></tr>
+<tr><td>🔒 Security</td><td>permissions (Local Network grant of a new app), private API, signing</td></tr>
+<tr><td>🔬 Verification</td><td>verified: the unit tests prove the process tree, and the Rails spec reached the LAN from a real Pane before and after a <code>make install</code> with a Muxify restart (section 5).</td></tr>
+<tr><td>⚠️ High-risk item</td><td>the connect path: each tmux command now goes through one more exec</td></tr>
+<tr><td>↩️ Reversible</td><td>yes. A server that the helper started keeps working after a revert; it ends with its last Session.</td></tr>
+<tr><td>Error detection</td><td>If the helper cannot start the owner, tmux starts the server itself, as before, and LAN loss after a quit comes back silently. A refused connect shows as <code>EHOSTUNREACH</code>.</td></tr>
+</tbody>
+</table>
+</div>
+<p class="mt-3"><b>Verdict: ✅ rather safe.</b> The approach differs from the task (a Session Helper, not a disclaim), and you approved the change ("build helper"). Before a merge, rebase onto the current <code>master</code> and run <code>make build</code> and <code>make test</code> again (AGENTS.md).</p>
+
+<section id="check">
+<h2>Check yourself</h2>
+<p>Make sure you understand it well enough before you decide.</p>
+
+<div class="card card-border mt-3"><div class="card-body">
+<p><b>Q1.</b> Before this work, why did a Pane lose LAN after <code>make install</code>?</p>
+<button class="btn btn-sm btn-outline opt" data-q="1" data-ok="0">The new build had a new UUID, and macOS looked up the old one</button>
+<button class="btn btn-sm btn-outline opt" data-q="1" data-ok="1">The Muxify process that owned the server quit, so the Pane had no owner and no grant</button>
+<button class="btn btn-sm btn-outline opt" data-q="1" data-ok="0">Homebrew rebuilt tmux</button>
+<div class="fb" data-fb="1">The owner's process must be alive: see section 1, rows 3 and 4. The first ADR 0108 said UUID, and the tests disprove it.</div>
+</div></div>
+
+<div class="card card-border mt-3"><div class="card-body">
+<p><b>Q2.</b> Why did the earlier checks say LAN worked in the disclaimed server?</p>
+<button class="btn btn-sm btn-outline opt" data-q="2" data-ok="0">The shared services were down</button>
+<button class="btn btn-sm btn-outline opt" data-q="2" data-ok="1">They used Apple's <code>nc</code>, which the Local Network check skips</button>
+<button class="btn btn-sm btn-outline opt" data-q="2" data-ok="0">The helper's grant covered them</button>
+<div class="fb" data-fb="2">See section 2, "Why we believed it worked".</div>
+</div></div>
+
+<div class="card card-border mt-3"><div class="card-body">
+<p><b>Q3.</b> You change the helper's code and run <code>make install</code>. Does a new server get LAN?</p>
+<button class="btn btn-sm btn-outline opt" data-q="3" data-ok="1">Yes, if your team signs the helper, as it signs Muxify</button>
+<button class="btn btn-sm btn-outline opt" data-q="3" data-ok="0">No, never: a new UUID always needs a new prompt</button>
+<button class="btn btn-sm btn-outline opt" data-q="3" data-ok="0">Yes, always, even when ad-hoc signed</button>
+<div class="fb" data-fb="3">See section 4, checks C, D, E and F.</div>
+</div></div>
+</section>
+
+<h2>9. What is done, and what is next</h2>
+<ol class="list">
+  <li>✅ <code>make install</code>, then <code>tmux kill-server</code> once.</li>
+  <li>✅ You allowed the "Muxify Session Helper" Local Network prompt.</li>
+  <li>✅ The Rails spec passed in a Pane.</li>
+  <li>✅ After a second <code>make install</code> and a Muxify restart, with no <code>kill-server</code>, the spec passed again in the same Pane.</li>
+</ol>
+<h3>Not done</h3>
+<ul class="list">
+  <li><b>Commit.</b> Nothing is committed. Tell me when to commit, and I follow <code>pop conventions get commits</code>.</li>
+  <li><b>A change to the helper's own code.</b> We tested a reinstall of the same helper. A new helper binary with your team signature kept the grant in the prototype (section 4, D–F), but not yet in Muxify.</li>
+  <li><b>The name in the prompt.</b> You allowed it before I asked, so the page does not record the name it showed.</li>
+  <li><b>Clean up.</b> The prototype's "muxify-session-" row stays in System Settings → Local Network. You can remove it.</li>
+</ul>
+
+</main>
+<script>
+document.querySelectorAll('#check .opt').forEach(b => b.addEventListener('click', () => {
+  const q = b.dataset.q, ok = b.dataset.ok === '1';
+  document.querySelectorAll(`#check .opt[data-q="${q}"]`).forEach(o => o.classList.remove('btn-success','btn-error'));
+  b.classList.add(ok ? 'btn-success' : 'btn-error');
+  const fb = document.querySelector(`#check [data-fb="${q}"]`);
+  fb.classList.add('shown');
+  fb.innerHTML = (ok ? '<b>✓ Right.</b> ' : '<b>✗ Not quite.</b> ') + fb.innerHTML.replace(/^<b>[✓✗][^<]*<\/b> /, '');
+  if (!ok && window.lavish?.queue) window.lavish.queue({ queueKey: `check-Q${q}`, text: `section for Q${q} did not teach this` });
+}));
+</script>
+</body>
+</html>
