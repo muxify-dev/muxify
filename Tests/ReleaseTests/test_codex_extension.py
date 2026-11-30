@@ -293,6 +293,46 @@ class CodexApprovalHookTests(unittest.TestCase):
     def test_a_failed_muxify_gives_the_approval_to_the_terminal(self):
         self.assertEqual(self.run_hook('{"half', status=1), "")
 
+    def fake_muxify(self, path, output, status, reads_payload=True):
+        """A muxify that records that it ran and what it got. An old one refuses `--agent codex` as a usage error, exit 2,
+        before it reads stdin, as an older `agent approval` did."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        ran = self.home / ("ran-" + path.parent.name)
+        path.write_text('#!/bin/sh\nprintf "%%s\\n" "$*" > %s\n%sprintf %%s %s\nexit %d\n'
+                        % (shlex_quote(str(ran)), 'cat > "$HOME/payload"\n' if reads_payload else "", shlex_quote(output), status))
+        path.chmod(0o755)
+        return ran
+
+    def run_with(self, path_dir):
+        env = dict(self.env, PATH=str(path_dir) + os.pathsep + "/usr/bin:/bin")
+        result = subprocess.run(["sh", str(APPROVAL)], input=PAYLOAD, env=env, text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        return result.stdout
+
+    def test_an_old_muxify_first_on_path_hands_the_approval_to_the_next_muxify(self):
+        decision = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
+        old = self.fake_muxify(self.home / "old" / "muxify", "", 2, reads_payload=False)
+        new = self.fake_muxify(self.home / ".local" / "bin" / "muxify", decision, 0)
+        self.assertEqual(self.run_with(self.home / "old"), decision)
+        self.assertTrue(old.exists(), "the muxify on PATH did not run first")
+        self.assertEqual(new.read_text(), "agent approval --agent codex --timeout %d\n" % script_timeout())
+        self.assertEqual(json.loads((self.home / "payload").read_text()), json.loads(PAYLOAD), "the next muxify lost the payload")
+
+    def test_only_a_usage_error_tries_the_next_muxify(self):
+        self.fake_muxify(self.home / "failing" / "muxify", '{"half', 1)
+        new = self.fake_muxify(self.home / ".local" / "bin" / "muxify", "{}", 0)
+        self.assertEqual(self.run_with(self.home / "failing"), "")
+        self.assertFalse(new.exists(), "a muxify that ran and failed gave the Approval to a second one")
+
+    def test_an_old_muxify_with_no_newer_one_gives_the_approval_to_the_terminal(self):
+        self.fake_muxify(self.home / "old" / "muxify", "", 2, reads_payload=False)
+        self.assertEqual(self.run_with(self.home / "old"), "")
+
+
+PAYLOAD = json.dumps(dict(session_id=CONVERSATION, hook_event_name="PermissionRequest", tool_name="Bash",
+                          tool_input=dict(command="touch c3")))
+
 
 def shlex_quote(text):
     import shlex

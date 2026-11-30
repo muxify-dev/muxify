@@ -243,6 +243,11 @@ with one option, "Answer in Terminal": no hook can answer it.
 
 The hook timeout is 600 seconds, from the `timeout=600` line of the script.
 
+An older `muxify` takes only `--agent claude` and refuses `codex` with exit
+status 2. When the first `muxify` the script finds does that, the script tries
+the next one: `~/.local/bin/muxify`, then the app's own. Any other failure gives
+the Approval to the Codex terminal.
+
 The app and CLI read reports on the Environment's machine through the selected
 tmux server. Normal polls read only reports for current title prefixes. Reports
 remain after `SessionEnd` with no Status, because another TUI can still show the
