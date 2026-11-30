@@ -158,7 +158,7 @@ final class ProtocolWireTests: XCTestCase {
         let payload = CodexApprovalsTests.payload(command: "touch x", description: "Make the file x")
         let approval = try XCTUnwrap(CodexApprovals.approval(id: id, payload: payload, entries: Array(entries[0...1])))
         precondition(approval.call == "call_7Hq2Lm4N", "the fixture's call is found in the tail")
-        let question = try XCTUnwrap(CodexApprovals.questions(in: Array(entries[0...3])).first)
+        let question = try XCTUnwrap(CodexApprovals.questions(in: Array(entries[0...3]), markers: []).first)
         func item(_ item: ConversationItem) throws -> Data { try ProtocolLine.item(id: 8, item) }
         func head(_ count: Int, _ status: AgentStatus, _ approvals: [String] = []) throws -> Data {
             try item(.head(ConversationHead(agent: .codex, id: conversation, count: count, status: status, approvals: approvals)))

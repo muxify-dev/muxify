@@ -531,7 +531,7 @@ public final class ConversationFeed: @unchecked Sendable {
                 approvals = []
                 questions = []
                 let opened = approved(offers, entries: entries)
-                let asked = asking(entries: entries).opened
+                let asked = asking(entries: entries, markers: tail.markers).opened
                 return [.head(head(count: entries.count))] + items(of: tail) + (opened + asked).map(ConversationItem.approval)
             })
         }
@@ -546,7 +546,7 @@ public final class ConversationFeed: @unchecked Sendable {
             let sent = tail.sync { tail in
                 let entries = tail.entries
                 let again = change.rewritten.filter { $0 >= floor && $0 < sentEntries }.map { ConversationItem.entry(ConversationFeed.clip(entries[$0], to: ConversationFeed.clipBytes)) }
-                let asked = asking(entries: entries)
+                let asked = asking(entries: entries, markers: tail.markers)
                 let changed: [ConversationItem] = asked.opened.map(ConversationItem.approval) + asked.closed.map(ConversationItem.approvalClosed)
                 return again + items(of: tail) + approved(approvals.map(\.offer), entries: entries).map(ConversationItem.approval)
                     + changed + (changed.isEmpty ? [] : [.head(head(count: entries.count))])
@@ -586,9 +586,9 @@ public final class ConversationFeed: @unchecked Sendable {
         }
 
         /// Brings `questions` to the read-only questions of the Entries, for a subscriber of a Codex Pane that takes
-        /// Approvals: the ones that are new, and the ones that closed, when the terminal answered them.
-        private func asking(entries: [Entry]) -> (opened: [Approval], closed: [ApprovalClosed]) {
-            let now = takesApprovals && following?.agent == .codex ? CodexApprovals.questions(in: entries) : []
+        /// Approvals: the ones that are new, and the ones that closed, when the terminal answered them or the turn ended.
+        private func asking(entries: [Entry], markers: [Marker]) -> (opened: [Approval], closed: [ApprovalClosed]) {
+            let now = takesApprovals && following?.agent == .codex ? CodexApprovals.questions(in: entries, markers: markers) : []
             let opened = now.filter { !questions.contains($0) }
             let closed = questions.filter { old in !now.contains { $0.id == old.id } }.map { ApprovalClosed(id: $0.id, by: .terminal) }
             questions = now

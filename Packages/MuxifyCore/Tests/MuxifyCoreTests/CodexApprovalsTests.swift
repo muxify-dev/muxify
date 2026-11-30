@@ -100,7 +100,7 @@ final class CodexApprovalsTests: XCTestCase {
     func testAQuestionInTheTailIsAReadOnlyApprovalUntilTheNextUserInput() throws {
         let call = entry(1, .toolCall, tool: "request_user_input", Self.questionArguments, call: "call_q")
         let asked = [entry(0, .user, "Ask me"), call]
-        let question = try XCTUnwrap(CodexApprovals.questions(in: asked).first)
+        let question = try XCTUnwrap(CodexApprovals.questions(in: asked, markers: []).first)
         XCTAssertEqual(question.kind, .question)
         XCTAssertEqual(question.title, "Codex asks")
         XCTAssertEqual(question.body, "Which colour?\n• Red: Choose red.\n• Blue: Choose blue.")
@@ -113,15 +113,24 @@ final class CodexApprovalsTests: XCTestCase {
         XCTAssertFalse(CodexApprovals.isQuestion("0a1b2c3d"))
 
         let async = entry(1, .toolCall, tool: "request_user_input_async", Self.questionArguments, call: "call_q")
-        XCTAssertEqual(CodexApprovals.questions(in: [asked[0], async]).map(\.id), [question.id])
-        XCTAssertEqual(CodexApprovals.questions(in: asked + [entry(2, .toolResult, tool: "request_user_input", "Red", call: "call_q")]), [])
-        XCTAssertEqual(CodexApprovals.questions(in: asked + [entry(2, .user, "Red")]), [], "the next user input closes it")
-        XCTAssertEqual(CodexApprovals.questions(in: [entry(0, .toolCall, tool: "exec_command", "{}", call: "c")]), [])
+        XCTAssertEqual(CodexApprovals.questions(in: [asked[0], async], markers: []).map(\.id), [question.id])
+        XCTAssertEqual(CodexApprovals.questions(in: asked + [entry(2, .toolResult, tool: "request_user_input", "Red", call: "call_q")], markers: []), [])
+        XCTAssertEqual(CodexApprovals.questions(in: asked + [entry(2, .user, "Red")], markers: []), [], "the next user input closes it")
+        XCTAssertEqual(CodexApprovals.questions(in: [entry(0, .toolCall, tool: "exec_command", "{}", call: "c")], markers: []), [])
+    }
+
+    func testAnAbortedTurnAfterTheQuestionClosesIt() {
+        let asked = [entry(0, .user, "Ask me"), entry(1, .toolCall, tool: "request_user_input", Self.questionArguments, call: "call_q")]
+        XCTAssertEqual(CodexApprovals.questions(in: asked, markers: [Marker(before: 2, kind: .aborted)]), [],
+                       "Esc in the terminal ended the turn, and Codex asks no more")
+        XCTAssertEqual(CodexApprovals.questions(in: asked, markers: [Marker(before: 1, kind: .aborted)]).map(\.call), ["call_q"],
+                       "a turn that ended before the question does not close it")
+        XCTAssertEqual(CodexApprovals.questions(in: asked, markers: [Marker(before: 2, kind: .compacted)]).map(\.call), ["call_q"])
     }
 
     func testSeveralQuestionsAreCountedInTheTitle() throws {
         let two = #"{"questions":[{"question":"Which colour?","options":[{"label":"Red"}]},{"question":"Which size?","options":[]}]}"#
-        let question = try XCTUnwrap(CodexApprovals.questions(in: [entry(0, .toolCall, tool: "request_user_input", two, call: "c")]).first)
+        let question = try XCTUnwrap(CodexApprovals.questions(in: [entry(0, .toolCall, tool: "request_user_input", two, call: "c")], markers: []).first)
         XCTAssertEqual(question.title, "Codex asks 2 questions")
         XCTAssertEqual(question.body, "Which colour?\n• Red\n\nWhich size?")
     }
@@ -162,12 +171,13 @@ final class CodexFeedApprovalTests: XCTestCase {
     }
 
     /// Two Codex Panes as the snapshot reads them: each TUI's title holds its conversation, and the reports give the rest.
-    private func feed() -> ConversationFeed {
+    /// `status` is the Status of the conversation's report; nil as after a resume, where `SessionStart` gives none.
+    private func feed(status: String? = "blocked") -> ConversationFeed {
         func pane(_ id: String, title: String) -> String {
             ["P", id, "@1", "codex", "", "", "0", "", "0", "1", "/work", title, "/dev/ttys001"].joined(separator: Tmux.separator)
         }
         func report(_ conversation: String, transcript: String) -> String {
-            let json: [String: Any] = ["version": 1, "conversation": conversation, "status": "blocked", "transcript": transcript]
+            let json: [String: Any] = ["version": 1, "conversation": conversation, "status": status ?? NSNull(), "transcript": transcript]
             return "D" + Tmux.separator + String(decoding: try! JSONSerialization.data(withJSONObject: json), as: UTF8.self)
         }
         let snapshot = Tmux.parseSnapshot([
@@ -303,5 +313,34 @@ final class CodexFeedApprovalTests: XCTestCase {
         await eventually("closed at the next user input") { watching.closed == [ApprovalClosed(id: question.id, by: .terminal)] }
         XCTAssertEqual(watching.lastHead?.approvals, [])
         XCTAssertEqual(listing.closed, [ApprovalClosed(id: question.id, by: .terminal)])
+    }
+
+    private static let questionCall = #"{"timestamp":"2026-11-30T09:00:03.000Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"question\":\"Which colour?\",\"options\":[{\"label\":\"Red\"}]}]}","call_id":"call_q"}}"#
+    private static let c3Output = #"{"timestamp":"2026-11-30T09:00:02.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_c3","output":"done"}}"#
+    private static let aborted = #"{"timestamp":"2026-11-30T09:00:05.000Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}"#
+
+    func testEscInTheTerminalClosesTheQuestion() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        try append(Self.c3Output, Self.questionCall)
+        await eventually("the question") { watching.approvals.count == 1 }
+        let question = try XCTUnwrap(watching.approvals.first)
+        // Esc ends the turn: Codex writes that the turn was aborted, and no output for the call.
+        try append(Self.aborted)
+        await eventually("closed at the aborted turn") { watching.closed == [ApprovalClosed(id: question.id, by: .terminal)] }
+        XCTAssertEqual(watching.lastHead?.approvals, [])
+    }
+
+    func testAResumedConversationThatEndedOnAnAbortedQuestionShowsNoCardAndCanSend() async throws {
+        try append(Self.c3Output, Self.questionCall, Self.aborted)
+        let feed = feed(status: nil)
+        let watching = subscribe(feed, watch: true)
+        await eventually("the conversation") { (watching.lastHead?.count ?? 0) > 0 }
+        XCTAssertEqual(watching.approvals, [], "a question that Codex no longer asks shows a card")
+        let head = try XCTUnwrap(watching.lastHead)
+        // The Chat View sends when the head has no Approval and no blocked Status (ChatSendBlock).
+        XCTAssertEqual(head.approvals, [], "the question still holds Send")
+        XCTAssertNotEqual(head.status, .blocked)
     }
 }

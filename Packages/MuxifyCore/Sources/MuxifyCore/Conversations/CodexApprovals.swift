@@ -62,14 +62,16 @@ public enum CodexApprovals {
         }
     }
 
-    /// The questions that Codex asks in its terminal now: each `request_user_input` call with no output and no user input
-    /// after it. Each is read-only: its one option sends the user to the terminal, and its id names its call.
-    public static func questions(in entries: [Entry]) -> [Approval] {
+    /// The questions that Codex asks in its terminal now: each `request_user_input` call with no output, no user input
+    /// after it, and no aborted turn after it, as when Esc in the terminal ends the turn and Codex writes no output.
+    /// Each is read-only: its one option sends the user to the terminal, and its id names its call.
+    public static func questions(in entries: [Entry], markers: [Marker]) -> [Approval] {
         let answered = Set(entries.lazy.filter { $0.role == .toolResult }.compactMap(\.call))
         let lastUser = entries.lastIndex { $0.role == .user } ?? -1
+        let lastAborted = markers.last { $0.kind == .aborted }?.before ?? 0
         return entries.enumerated().compactMap { at, entry in
-            guard at > lastUser, entry.role == .toolCall, let tool = entry.tool, questionTools.contains(tool), let call = entry.call,
-                  !answered.contains(call) else { return nil }
+            guard at > lastUser, entry.index >= lastAborted, entry.role == .toolCall, let tool = entry.tool,
+                  questionTools.contains(tool), let call = entry.call, !answered.contains(call) else { return nil }
             let asked = questions(entry.text)
             return Approval(id: questionPrefix + call, kind: .question,
                             title: asked.count == 1 ? "Codex asks" : "Codex asks \(asked.count) questions",
