@@ -111,8 +111,10 @@ struct ApprovalCard: View {
         }
     }
 
-    /// A plan shows with its inline styles and its own line breaks. A tool's input stays monospaced.
+    /// A plan shows with its inline styles and its own line breaks. A tool's input stays monospaced. A read-only question's
+    /// texts are prose.
     private var bodyText: Text {
+        if approval.kind == .question { return Text(approval.body).font(fontSize.font(12)) }
         guard approval.kind == .plan else { return Text(approval.body).font(.system(size: fontSize(12), design: .monospaced)) }
         guard case .whole(let styled) = planText.text(for: approval) else { return Text("") }
         return Text(styled).font(fontSize.font(12))

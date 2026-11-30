@@ -372,6 +372,35 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(terminal, 1, "\"Answer in Terminal\" did not switch the Pane to its Terminal View")
     }
 
+    /// A Codex Approval that a Chat View holds blocks the Pane's terminal. A Terminal View of the Pane learns of it from its
+    /// listing subscription, and "Answer here" gives the Approval back to the terminal.
+    func testAHeldCodexApprovalOffersAnswerHereOnlyOnATerminalView() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        var blocked = approval("c1")
+        blocked.terminal = .blocked
+        let codexHead = ConversationItem.head(ConversationHead(agent: .codex, id: "a", count: 0, status: .blocked, approvals: ["c1"]))
+        chat.follow("%1")
+        link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
+        XCTAssertNil(chat.heldApproval, "an Approval that leaves the terminal live offered Answer here")
+
+        link.sendConversation([.approvalClosed(ApprovalClosed(id: "p1", by: .terminal)), .approval(blocked), codexHead])
+        XCTAssertEqual(chat.heldApproval?.id, "c1", "the Terminal View did not learn of the held Approval")
+        chat.answerHere()
+        await eventually("Answer here sent nothing") { !link.approvalAnswers.isEmpty }
+        XCTAssertEqual(link.approvalAnswers.map(\.option), ["terminal"])
+        XCTAssertNil(link.approvalAnswers.first?.text)
+        chat.answerHere()
+        XCTAssertEqual(link.approvalAnswers.count, 1, "a second press answered again while the first answer waited for its close")
+
+        chat.follow("%1", watching: true)
+        link.sendConversation([.approval(blocked), codexHead])
+        XCTAssertNil(chat.heldApproval, "the Chat View that holds the Approval offered Answer here: it shows the card")
+        chat.follow("%1")
+        link.sendConversation([.approvalClosed(ApprovalClosed(id: "c1", by: .terminal)), head("a", count: 0, approvals: [])])
+        XCTAssertNil(chat.heldApproval, "the bar stayed after the Approval closed")
+    }
+
     /// The answer wins before its `approval_closed` comes. Until then the card stays off, so a fast second tap sends nothing.
     func testAWonAnswerKeepsTheCardOffUntilItsApprovalCloses() async {
         let link = FakeEnvironmentLink()

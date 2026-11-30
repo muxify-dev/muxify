@@ -2810,6 +2810,23 @@ final class WorkspaceStore {
         chatOfferedPane.flatMap { paneViews.view(of: $0, features: link.features) == .chat ? $0 : nil }
     }
 
+    /// The Approval that blocks the Terminal of the active Pane while it shows its Terminal View: a Chat View elsewhere holds
+    /// it. The bar over the Terminal offers "Answer here" for it.
+    var heldApproval: Approval? {
+        chatOfferedPane != nil && chatPane == nil ? currentChatView?.heldApproval : nil
+    }
+
+    /// Whether the "Answer here" of the held Approval is on its way.
+    var answeringHere: Bool {
+        heldApproval.map { currentChatView?.answering.contains($0.id) == true } ?? false
+    }
+
+    /// Gives the held Approval back to the active Pane's terminal.
+    func answerHere() {
+        guard heldApproval != nil else { return }
+        currentChatView?.answerHere()
+    }
+
     /// Switches the active Pane between its Chat View and its Terminal View. A Pane with only its Terminal View does nothing.
     func toggleChatView() {
         guard let pane = chatOfferedPane else { return }

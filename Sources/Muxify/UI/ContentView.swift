@@ -403,7 +403,12 @@ private struct TerminalArea: View {
                 .background(Color(nsColor: .windowBackgroundColor))
                 .accessibilityIdentifier("empty-no-topic")
             }
-            if store.paneFinder.isShown, store.surface != nil, !store.showsPage { findBar }
+            if store.paneFinder.isShown, store.surface != nil, !store.showsPage {
+                findBar
+            } else if let held = store.heldApproval, store.surface != nil {
+                ApprovalBar(approval: held, answering: store.answeringHere, failure: store.currentChatView?.answerFailures[held.id],
+                            answerHere: store.answerHere)
+            }
             if store.chatPane != nil, let chatView = store.currentChatView { ChatViewPanel(chatView: chatView) }
             if let gitView = store.currentGitView {
                 GitViewOverlay(gitView: gitView, config: store.config.gitView, placement: .terminal)

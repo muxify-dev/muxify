@@ -416,6 +416,19 @@ final class ChatView {
         }
     }
 
+    /// The Approval that a Chat View on another client, or in another App Window, holds while this one follows the Pane
+    /// for its Terminal View: its hook blocks the Pane's terminal, which shows no dialog until an answer comes. Nil while
+    /// this Chat View holds the hooks itself, since it shows the card.
+    var heldApproval: Approval? {
+        watching ? nil : approvals.first { $0.terminal == .blocked }
+    }
+
+    /// "Answer here": gives the held Approval back to the Pane's terminal, which then shows its own dialog.
+    func answerHere() {
+        guard let approval = heldApproval, let option = approval.options.first(where: \.toTerminal) else { return }
+        answer(approval, .option(option, text: nil))
+    }
+
     private func answered(_ id: String, in serial: Int, outcome: Result<ApprovalAnswerResult, Error>, toTerminal: Bool) {
         switch outcome {
         case .success(let result):
