@@ -523,9 +523,11 @@ final class CLICommandTests: XCTestCase {
                        .agentApproval(ApprovalInvocation(agent: .claude, timeout: 600, paths: paths, environment: environment)))
         XCTAssertEqual(try CLICommand(arguments: ["agent", "approval", "--agent", "claude"], environment: environment),
                        .agentApproval(ApprovalInvocation(agent: .claude, timeout: nil, paths: paths, environment: environment)))
+        XCTAssertEqual(try CLICommand(arguments: ["agent", "approval", "--agent", "codex", "--timeout", "600"], environment: environment),
+                       .agentApproval(ApprovalInvocation(agent: .codex, timeout: 600, paths: paths, environment: environment)))
         let errors: [([String], String)] = [
-            ([], "--agent takes claude"),
-            (["--agent", "codex"], "--agent takes claude"),
+            ([], "--agent takes claude or codex"),
+            (["--agent", "pi"], "--agent takes claude or codex"),
             (["--agent", "claude", "--timeout", "0"], "--timeout takes a number of seconds above 0"),
             (["--agent", "claude", "x"], CLIVerbs.usage(for: ["agent", "approval"])),
         ]
