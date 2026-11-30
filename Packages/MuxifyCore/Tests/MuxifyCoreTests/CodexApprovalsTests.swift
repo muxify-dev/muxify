@@ -61,7 +61,7 @@ final class CodexApprovalsTests: XCTestCase {
         XCTAssertNil(decide(option: "allow", text: "x"), "allow takes no text")
     }
 
-    func testTheCallIsTheLastCallWithNoOutputWhenItRunsTheCommand() {
+    func testTheCallIsAnOpenCallThatRunsTheCommand() {
         let entries = [
             entry(0, .user, "Make c3"),
             entry(1, .toolCall, tool: "exec_command", #"{"cmd":"touch c3"}"#, call: "call_1"),
@@ -70,12 +70,31 @@ final class CodexApprovalsTests: XCTestCase {
         ]
         XCTAssertEqual(CodexApprovals.approval(id: "a", payload: Self.payload(), entries: entries)?.call, "call_2")
         XCTAssertNil(CodexApprovals.approval(id: "a", payload: Self.payload(command: "rm c3"), entries: entries)?.call,
-                     "the last open call runs another command")
+                     "no open call runs the command")
         XCTAssertNil(CodexApprovals.approval(id: "a", payload: Self.payload(), entries: Array(entries.prefix(3)))?.call,
                      "the only call that runs it has its output")
         // Codex's code mode runs the command from the text of an `exec` call.
         let code = entry(4, .toolCall, tool: "exec", #"const r = await tools.exec_command({cmd: "touch \"c 3\""});"#, call: "call_3")
         XCTAssertEqual(CodexApprovals.approval(id: "a", payload: Self.payload(command: #"touch "c 3""#), entries: entries + [code])?.call, "call_3")
+    }
+
+    func testTheCallRunsExactlyTheCommandAndIsTheNewestOpenCallThatDoes() {
+        func call(_ command: String, _ entries: [Entry]) -> String? {
+            CodexApprovals.approval(id: "a", payload: Self.payload(command: command), entries: entries)?.call
+        }
+        let make = entry(1, .toolCall, tool: "exec_command", #"{"cmd":"make"}"#, call: "call_a")
+        let makeTest = entry(2, .toolCall, tool: "exec_command", #"{"cmd":"make test"}"#, call: "call_b")
+        XCTAssertEqual(call("make", [make, makeTest]), "call_a",
+                       "the asking call is not the last open call, and the last one runs a longer command")
+        XCTAssertEqual(call("make test", [make, makeTest]), "call_b")
+        let other = entry(3, .toolCall, tool: "exec_command", #"{"cmd":"cat /Users/x/tools","tty":false}"#, call: "call_c")
+        XCTAssertNil(call("ls", [other]), "ls is only a part of other text in the call's input")
+        XCTAssertNil(call("make", [entry(1, .toolCall, tool: "exec_command", #"{"cmd":"echo make"}"#, call: "call_d")]))
+        let again = entry(4, .toolCall, tool: "exec_command", #"{"cmd":"make"}"#, call: "call_e")
+        XCTAssertEqual(call("make", [make, makeTest, again]), "call_e", "the newest open call that runs the command")
+        // The shell tool gives the command as an argv array.
+        let argv = entry(5, .toolCall, tool: "shell", #"{"command":["touch","c3"],"workdir":"/work"}"#, call: "call_f")
+        XCTAssertEqual(call("touch c3", [argv]), "call_f")
     }
 
     func testAQuestionInTheTailIsAReadOnlyApprovalUntilTheNextUserInput() throws {
@@ -225,6 +244,40 @@ final class CodexFeedApprovalTests: XCTestCase {
         await fulfillment(of: [result], timeout: 5)
         XCTAssertNil(result.decision, "the dialog goes back to the terminal")
         await eventually("closed by terminal") { listing.closed.last == ApprovalClosed(id: hook.id, by: .terminal) }
+    }
+
+    func testOnlyTheOutputOfTheAskingCallReleasesTheHook() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        let (hook, result) = hook()
+        await eventually("the Approval") { watching.approvals.last?.call == "call_c3" }
+        func call(_ id: String, _ command: String) -> String {
+            #"{"type":"response_item","payload":{"type":"function_call","name":"exec_command","arguments":"{\"cmd\":\"\#(command)\"}","call_id":"\#(id)"}}"#
+        }
+        func output(_ id: String) -> String { #"{"type":"response_item","payload":{"type":"function_call_output","call_id":"\#(id)","output":"done"}}"# }
+        func sent(_ id: String, _ role: Entry.Role) async {
+            await eventually("the Entry of \(id)") {
+                watching.items.contains { if case .entry(let sent) = $0 { sent.entry.call == id && sent.entry.role == role } else { false } }
+            }
+        }
+        // Codex runs the same command again in a later call while the first one asks.
+        try append(call("call_again", "touch c3"))
+        await sent("call_again", .toolCall)
+        XCTAssertEqual(watching.approvals.last?.call, "call_c3", "a later call took the Approval")
+        // A longer command that starts with the asked one, and an open call after it, run and end.
+        try append(call("call_longer", "touch c3 c4"), call("call_pwd", "pwd"))
+        await sent("call_pwd", .toolCall)
+        try append(output("call_again"), output("call_longer"))
+        await sent("call_longer", .toolResult)
+        XCTAssertEqual(watching.approvals.last?.call, "call_c3", "another call took the Approval")
+        XCTAssertEqual(watching.lastHead?.approvals, [hook.id], "the output of another call closed the Approval")
+        XCTAssertEqual(result.seconds, .infinity, "the output of another call released the hook")
+
+        try append(output("call_c3"))
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertNil(result.decision, "the terminal answered the asking call")
+        await eventually("closed by terminal") { watching.closed == [ApprovalClosed(id: hook.id, by: .terminal)] }
     }
 
     func testAQuestionCallInTheTailIsAReadOnlyApprovalThatNoHookHolds() async throws {

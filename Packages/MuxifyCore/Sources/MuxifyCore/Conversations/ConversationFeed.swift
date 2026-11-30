@@ -569,8 +569,9 @@ public final class ConversationFeed: @unchecked Sendable {
                 case .codex: CodexApprovals.approval(id: offer.id, payload: offer.payload, entries: entries)
                 case .pi, .opencode: nil
                 }
-                // Once the call has its result, it is no longer an open call to find: keep the one found before.
-                if let known, made?.call == nil { made?.call = approvals[known].approval.call }
+                // The call found first stays: a later call that runs the same command, or the result of this one, must
+                // not move the Approval to another call, whose result would then release the hook.
+                if let known, let found = approvals[known].approval.call { made?.call = found }
                 guard let approval = made else { continue }
                 if let call = approval.call, ClaudeApprovals.isAnswered(call: call, in: entries) { feed.closeByTerminal(approval.id) }
                 if let at = known {

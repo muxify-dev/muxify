@@ -15,13 +15,13 @@ public enum CodexApprovals {
     static let questionTools: Set<String> = ["request_user_input", "request_user_input_async"]
     private static let questionPrefix = "question-"
 
-    /// The Approval of a `PermissionRequest` payload, with the id that its hook gave it. Its `call` is the last call in
-    /// `entries` that has no output yet, when that call runs the payload's command: Codex asks before it runs the call, and
-    /// the payload has no call id. Nil for a payload of another event.
+    /// The Approval of a `PermissionRequest` payload, with the id that its hook gave it. Its `call` is the newest call in
+    /// `entries` that has no output yet and runs the payload's command: Codex asks before it runs the call, and the payload
+    /// has no call id. Nil for a payload of another event.
     public static func approval(id: String, payload: JSONValue, entries: [Entry]) -> Approval? {
         guard payload["hook_event_name"]?.string == "PermissionRequest", let tool = payload["tool_name"]?.string else { return nil }
         let input = payload["tool_input"] ?? .object([:])
-        let command = input["command"]?.string ?? input["command"]?.array?.compactMap(\.string).joined(separator: " ")
+        let command = command(in: input)
         var body: [String] = []
         if let description = input["description"]?.string, !description.isEmpty { body.append(description) }
         let title: String
@@ -96,14 +96,25 @@ public enum CodexApprovals {
         }
     }
 
-    /// The last call with no output, when it runs `command`: its input holds the command as it is, or as a JSON string
-    /// holds it. Codex runs a command from an `exec_command` call, or from the code of an `exec` call.
+    /// The newest call with no output that runs exactly `command`. Codex runs a command from the arguments of an
+    /// `exec_command` or `shell` call, or from the code of an `exec` call, where the command is a whole string literal.
     static func call(running command: String, in entries: [Entry]) -> String? {
+        guard !command.isEmpty else { return nil }
         let answered = Set(entries.lazy.filter { $0.role == .toolResult }.compactMap(\.call))
-        guard !command.isEmpty,
-              let open = entries.last(where: { $0.role == .toolCall && $0.call.map { !answered.contains($0) } == true }) else { return nil }
-        let quoted = String(json(command).dropFirst().dropLast())
-        return open.text.contains(command) || open.text.contains(quoted) ? open.call : nil
+        let literal = json(command)
+        return entries.last { entry in
+            guard entry.role == .toolCall, let call = entry.call, !answered.contains(call) else { return false }
+            guard let input = try? JSONDecoder().decode(JSONValue.self, from: Data(entry.text.utf8)), case .object = input else {
+                return entry.text.contains(literal)
+            }
+            return self.command(in: input) == command
+        }?.call
+    }
+
+    /// The command of a tool input: `cmd` or `command`, as a string or as an argv array that spaces join.
+    private static func command(in input: JSONValue) -> String? {
+        let value = input["cmd"] ?? input["command"]
+        return value?.string ?? value?.array?.compactMap(\.string).joined(separator: " ")
     }
 
     private static func option(_ id: OptionID, _ label: String, style: Approval.Option.Style = .normal, takesText: Bool = false,
