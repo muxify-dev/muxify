@@ -67,4 +67,7 @@ security unlock-keychain -p "$password" "$KEYCHAIN" 2>/dev/null ||
 identity="$(security find-identity -p codesigning "$KEYCHAIN" |
   awk -v name="\"$NAME\"" 'index($0, name) { print $2; exit }')"
 [ -n "$identity" ] || broken "$KEYCHAIN holds no \"$NAME\" signing identity"
+# The Session Helper first, as the app's seal covers it. Its Local Network grant, which every Pane uses, survives
+# a rebuild only under the same certificate (ADR 0108).
+codesign --force --sign "$identity" --keychain "$KEYCHAIN" "$APP/Contents/Helpers/Muxify Session Helper.app"
 codesign --force --sign "$identity" --keychain "$KEYCHAIN" --preserve-metadata=entitlements "$APP"

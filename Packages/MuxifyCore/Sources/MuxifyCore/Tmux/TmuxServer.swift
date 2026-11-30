@@ -52,7 +52,11 @@ public struct TmuxServer: Sendable {
         guard let binary else { throw TmuxError.notInstalled }
         // `-u`: without a UTF-8 locale, as under launchd or an xcodebuild test, the tmux client prints
         // `Tmux.separator` as `_`, and every parsed field is wrong.
-        return CommandInvocation(executable: binary, arguments: ["-u"] + options + arguments)
+        let serverOptions = ["-u"] + options
+        // Through the Session Helper in an app bundle: a server that a command starts then has an owner that runs as
+        // long as the server, and its Panes keep Local Network after Muxify quits (ADR 0108).
+        guard let helper = SessionHelper.current else { return CommandInvocation(executable: binary, arguments: serverOptions + arguments) }
+        return CommandInvocation(executable: helper, arguments: [socketPath, binary] + serverOptions + ["--"] + arguments)
     }
 
     /// Runs one tmux command, or several joined by `;`, and returns its output.

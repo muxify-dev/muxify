@@ -109,6 +109,9 @@ plutil -replace MuxifyUpdateChannel -string "$CHANNEL" "$APP/Contents/Info.plist
 plutil -replace SUPublicEDKey -string "$SPARKLE_PUBLIC_ED_KEY" "$APP/Contents/Info.plist"
 # Signing after the stamps seals them. Every build signed with the same certificate keeps one
 # designated requirement, so macOS grants and Sparkle's signature check survive updates.
+# The Session Helper first, as the app's seal covers it. Its Local Network grant, which every Pane uses, survives
+# an update only under the same certificate (ADR 0108).
+codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" "$APP/Contents/Helpers/Muxify Session Helper.app"
 codesign --force --sign "$IDENTITY" --keychain "$KEYCHAIN" --preserve-metadata=entitlements "$APP"
 
 # Verify the complete app after resources have been bundled, before archiving.
