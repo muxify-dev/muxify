@@ -487,10 +487,11 @@ class ChatViewApprovals(unittest.TestCase):
 
 
 def codex_payload(command, transcript, cwd):
-    """A `PermissionRequest` payload in the shape of the Codex hooks documentation, for a shell command."""
+    """A `PermissionRequest` payload in the shape that Codex 0.170.0 sent in the probe of desktop issue 09, for a shell
+    command."""
     return dict(session_id=CODEX_CONVERSATION, turn_id=str(uuid.uuid4()), transcript_path=str(transcript), cwd=str(cwd),
-                hook_event_name='PermissionRequest', model='gpt-5', tool_name='Bash',
-                tool_input=dict(command=command, description='Make a file for the check'))
+                hook_event_name='PermissionRequest', model='gpt-6-luna', permission_mode='default', tool_name='Bash',
+                tool_input=dict(command=command, description='May I make a file for the check?'))
 
 
 class Phone:

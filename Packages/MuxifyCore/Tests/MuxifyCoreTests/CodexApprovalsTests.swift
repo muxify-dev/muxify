@@ -5,18 +5,20 @@ import XCTest
 final class CodexApprovalsTests: XCTestCase {
     static let conversation = "019acd2f-4b1e-7c3a-9d2e-5f6a7b8c9d0e"
 
-    /// The shape of a Codex `PermissionRequest` payload for a shell command, from the Codex hooks documentation: the common
-    /// fields, `turn_id`, `tool_name` and `tool_input.command`, and `tool_input.description` when Codex has a reason.
-    static func payload(command: String = "touch c3", description: String? = "Make the file c3") -> JSONValue {
+    /// The `PermissionRequest` payload that Codex 0.170.0 gave the hook for an escalated `touch c3` in the probe of desktop
+    /// issue 09, with the ids and paths changed. `tool_input.description` is the justification that the model gave.
+    static func payload(command: String = "touch c3", description: String? = "May I create the requested c3 file in the current folder?") -> JSONValue {
         var input: [String: JSONValue] = ["command": .string(command)]
         if let description { input["description"] = .string(description) }
         return .object(["session_id": .string(conversation), "turn_id": .string("019acd30-0000-7000-8000-000000000001"),
                         "transcript_path": .string("/codex/sessions/rollout-\(conversation).jsonl"), "cwd": .string("/work"),
-                        "hook_event_name": .string("PermissionRequest"), "model": .string("gpt-5"), "tool_name": .string("Bash"),
+                        "hook_event_name": .string("PermissionRequest"), "model": .string("gpt-6-luna"),
+                        "permission_mode": .string("default"), "tool_name": .string("Bash"),
                         "tool_input": .object(input)])
     }
 
     /// The `request_user_input` call that Codex wrote in the run of issue 10 (`runs/codex10-124520`), as the decoder makes it.
+    /// The probe of desktop issue 09 got the same tool and the same arguments.
     static let questionArguments = #"{"questions":[{"header":"Colour","id":"colour","options":[{"description":"Choose red.","label":"Red"},{"description":"Choose blue.","label":"Blue"}],"question":"Which colour?"}]}"#
 
     private func entry(_ index: Int, _ role: Entry.Role, tool: String? = nil, _ text: String = "", call: String? = nil) -> Entry {
@@ -32,7 +34,7 @@ final class CodexApprovalsTests: XCTestCase {
         let approval = try XCTUnwrap(CodexApprovals.approval(id: "0a1b2c3d", payload: Self.payload(), entries: []))
         XCTAssertEqual(approval.kind, .tool)
         XCTAssertEqual(approval.title, "Run `touch c3`?")
-        XCTAssertEqual(approval.body, "Make the file c3")
+        XCTAssertEqual(approval.body, "May I create the requested c3 file in the current folder?")
         XCTAssertEqual(approval.terminal, .blocked, "the Codex terminal shows no dialog while the hook waits")
         XCTAssertEqual(approval.options.map(\.id), ["allow", "deny", "terminal"])
         XCTAssertEqual(approval.options.map(\.label), ["Allow", "Deny…", "Answer in Terminal"])
