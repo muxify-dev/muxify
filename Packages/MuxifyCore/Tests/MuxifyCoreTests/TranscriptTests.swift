@@ -182,6 +182,28 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(read.markers, [Marker(before: 5, kind: .aborted)])
     }
 
+    func testAClaudePromptQueuedWhileTheAgentWorksOpensATurnAndQueuedNotificationsGiveNoEntry() {
+        let read = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"user","message":{"role":"user","content":"first"}}"#,
+            #"{"type":"queue-operation","operation":"enqueue","content":"also this"}"#,
+            #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{}}]}}"#,
+            #"{"type":"attachment","timestamp":"2026-12-01T10:00:00.000Z","attachment":{"type":"queued_command","prompt":"also this","commandMode":"prompt","origin":{"kind":"human"}}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"older Claude Code","commandMode":"prompt"}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"<task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification"}}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"hand-back","commandMode":"prompt","origin":{"kind":"peer"}}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"/compact","commandMode":"bash"}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"   ","commandMode":"prompt"}}"#,
+        ]), kind: .claude)
+        XCTAssertEqual(read.entries.map(Row.init), [
+            Row(0, .user, "first"),
+            Row(1, .toolCall, "Bash", "{}"),
+            Row(2, .user, "also this"),
+            Row(3, .user, "older Claude Code"),
+        ])
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 2, 3])
+        XCTAssertEqual(read.entries[2].at, try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse("2026-12-01T10:00:00.000Z"))
+    }
+
     func testAMarkerThatRepeatsTheOneBeforeItWithNoEntryBetweenIsKeptOnce() {
         let read = TranscriptReader.conversation(in: jsonLines([
             #"{"type":"user","message":{"role":"user","content":"go"}}"#,
