@@ -71,12 +71,13 @@ public struct Config: Equatable {
 
     public var diagnostics = Diagnostics()
 
-    /// The `chat_view` section: the Chat View is in development, so an App Window offers it only when `chat_view.enabled`
-    /// opts in. It is about the app on this Mac, so only the Local Config sets it.
+    /// The `chat_view` section: which view an Agent's Pane opens in (ADR 0115). Every Pane where an Agent runs offers both
+    /// views whatever it says. It is about the app on this Mac, so only the Local Config sets it.
     public struct ChatView: Equatable {
-        public var enabled = false
+        /// Whether an Agent's Pane opens in the Chat View. Off, it opens in the Terminal View.
+        public var opensAgents = false
 
-        public init(enabled: Bool = false) { self.enabled = enabled }
+        public init(opensAgents: Bool = false) { self.opensAgents = opensAgents }
     }
 
     public var chatView = ChatView()
@@ -564,10 +565,12 @@ public struct Config: Equatable {
         #   display_links: false
         #
         # chat_view:
-        #   # Offers the Chat View for a Pane where an Agent runs: its
-        #   # conversation, its Approvals as cards, and a Composer. It is in
-        #   # development, so it is off by default.
-        #   enabled: false
+        #   # Every Pane where an Agent runs can switch between the Terminal
+        #   # View and the Chat View: its conversation, its Approvals as
+        #   # cards, and a Composer. On, an Agent's Pane opens in the Chat
+        #   # View. Off, it opens in the Terminal View. Off by default.
+        #   # (The older name of this key, `enabled`, still works.)
+        #   open_agents: false
         #
         # update:
         #   # Checks for a newer Muxify at launch and every 24 hours, and
@@ -1098,15 +1101,15 @@ private struct ConfigReader {
 
     mutating func readChatView(_ node: Node) {
         for (name, key, value) in entries(of: node, "chat_view") {
-            guard name == "enabled" else {
+            guard name == "open_agents" || name == "enabled" else {
                 problem(at: key, "unknown key \"chat_view.\(name)\"")
                 continue
             }
             guard value.tag == Yams.Tag(.bool), let enabled = value.bool else {
-                problem(at: value, "chat_view.enabled: expected a boolean")
+                problem(at: value, "chat_view.\(name): expected a boolean")
                 continue
             }
-            config.chatView.enabled = enabled
+            config.chatView.opensAgents = enabled
         }
     }
 

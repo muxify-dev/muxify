@@ -24,20 +24,31 @@ final class ChatViewTests: XCTestCase {
 
     // MARK: The default and the switch
 
-    func testOnlyAClaudeOrCodexPaneThatTheLinkCanReadOpensInTheChatView() {
+    func testOnlyAPaneWhereAnAgentRunsAndTheLinkCanReadOffersTheChatView() {
         let views = PaneViews()
         let features = EnvironmentFeatures.all
-        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: features), .chat)
-        XCTAssertEqual(views.view(of: pane("%2", agent: "codex"), features: features), .chat)
-        XCTAssertEqual(views.view(of: pane("%3"), features: features), .terminal, "a shell Pane has only its Terminal View")
-        XCTAssertEqual(views.view(of: pane("%4", agent: "pi"), features: features), .terminal, "Pi has no Chat Adapter")
-        XCTAssertEqual(views.view(of: pane("%5", agent: "opencode"), features: features), .terminal, "OpenCode has no Chat Adapter")
-        XCTAssertEqual(views.view(of: pane("%6", agent: "not-an-agent"), features: features), .terminal, "an Agent of an unknown kind")
-        XCTAssertEqual(views.view(of: pane("%7", agent: "claude", command: "zsh"), features: features), .terminal,
+        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: features, opening: .chat), .chat)
+        XCTAssertEqual(views.view(of: pane("%2", agent: "codex"), features: features, opening: .chat), .chat)
+        XCTAssertEqual(views.view(of: pane("%3"), features: features, opening: .chat), .terminal, "a shell Pane has only its Terminal View")
+        XCTAssertEqual(views.view(of: pane("%4", agent: "pi"), features: features, opening: .chat), .chat, "Pi offers the Chat View too")
+        XCTAssertEqual(views.view(of: pane("%5", agent: "opencode"), features: features, opening: .chat), .chat, "OpenCode offers the Chat View too")
+        XCTAssertEqual(views.view(of: pane("%6", agent: "not-an-agent"), features: features, opening: .chat), .terminal, "an Agent of an unknown kind")
+        XCTAssertEqual(views.view(of: pane("%7", agent: "claude", command: "zsh"), features: features, opening: .chat), .terminal,
                        "an Agent that ended and left its options in a shell")
-        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: [.topics, .git, .worktrees]), .terminal,
+        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: [.topics, .git, .worktrees], opening: .chat), .terminal,
                        "a Host Server without the conversation capability")
-        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: []), .terminal, "a Sessions-only link")
+        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: [], opening: .chat), .terminal, "a Sessions-only link")
+    }
+
+    func testTheOpeningViewIsTheDefaultOfAnOfferingPaneAndTheSwitchWinsOverIt() {
+        var views = PaneViews()
+        let agent = pane("%1", agent: "claude"), shell = pane("%2")
+        XCTAssertEqual(views.view(of: agent, features: .all, opening: .terminal), .terminal)
+        XCTAssertEqual(views.view(of: shell, features: .all, opening: .chat), .terminal, "a shell Pane has only its Terminal View")
+        views.switchView(of: agent, to: .chat)
+        XCTAssertEqual(views.view(of: agent, features: .all, opening: .terminal), .chat)
+        views.switchView(of: agent, to: .terminal)
+        XCTAssertEqual(views.view(of: agent, features: .all, opening: .chat), .terminal)
     }
 
     func testTheSwitchStaysWithItsPaneAcrossAChangeOfTheActivePane() {
@@ -45,11 +56,11 @@ final class ChatViewTests: XCTestCase {
         let features = EnvironmentFeatures.all
         let first = pane("%1", agent: "claude"), second = pane("%2", agent: "codex")
         views.switchView(of: first, to: .terminal)
-        XCTAssertEqual(views.view(of: second, features: features), .chat, "another Pane did not keep its default")
+        XCTAssertEqual(views.view(of: second, features: features, opening: .chat), .chat, "another Pane did not keep its default")
         views.switchView(of: second, to: .terminal)
         views.switchView(of: second, to: .chat)
-        XCTAssertEqual(views.view(of: first, features: features), .terminal, "the first Pane lost its switch while the second was active")
-        XCTAssertEqual(views.view(of: second, features: features), .chat)
+        XCTAssertEqual(views.view(of: first, features: features, opening: .chat), .terminal, "the first Pane lost its switch while the second was active")
+        XCTAssertEqual(views.view(of: second, features: features, opening: .chat), .chat)
     }
 
     func testAPaneThatLostItsChoiceStartsInTheDefaultAgain() {
@@ -57,7 +68,7 @@ final class ChatViewTests: XCTestCase {
         let first = pane("%1", agent: "claude")
         views.switchView(of: first, to: .terminal)
         views.keep(only: ["%2"])
-        XCTAssertEqual(views.view(of: first, features: .all), .chat, "a new Pane with a used id kept the old Pane's switch")
+        XCTAssertEqual(views.view(of: first, features: .all, opening: .chat), .chat, "a new Pane with a used id kept the old Pane's switch")
     }
 
     // MARK: What the view shows

@@ -40,7 +40,7 @@ class ChatView(unittest.TestCase):
     def setUpClass(cls):
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
         cls.addClassCleanup(s.teardown)
-        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\nchat_view:\n  enabled: true\n')
+        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\nchat_view:\n  open_agents: true\n')
         cls.logs = s.root/'logs'
         cls.transcript = cls.transcript_copy(FIXTURE, 'small')
         cls.agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat', '-x', '160', '-y', '40', 'sleep 600')
@@ -153,20 +153,30 @@ class ChatView(unittest.TestCase):
         self.s.wait_rows(lambda rs: self.rows_with_text(text, rs), 'the appended Entry did not show within 5 s', seconds=5)
         self.assertLess(time.monotonic() - started, 5)
 
-    def test_without_the_opt_in_an_agent_pane_shows_only_its_terminal(self):
+    def test_with_the_setting_off_an_agent_pane_opens_in_the_terminal_view_and_the_switch_still_works(self):
         config = self.s.root/'config/muxify/config.yaml'
         original = config.read_text()
-        self.addCleanup(lambda: (config.write_text(original),
-                                 self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Chat View did not come back with the opt-in')))
-        config.write_text('diagnostics:\n  enabled: true\n')
-        rs = self.s.wait_rows(lambda rs: not self.s.has(ICON, rs) and not self.s.has('chat-view', rs),
-                              'the Chat View or its Header icon stays without chat_view.enabled')
-        self.assertTrue(self.s.has('terminal-panel', rs), 'the Terminal is not in the dump')
-        self.assertIsNone(self.menu_title(), 'the View menu still offers the Chat View')
-        self.s.keybind('toggle_chat_view')
-        # The app reads tmux once a second: give the keybind time to open a Chat View, which it must not.
+        config.write_text('diagnostics:\n  enabled: true\nchat_view:\n  open_agents: false\n')
+        # A Pane that the app has no choice for, so it opens in the view that the setting names.
+        pane = self.s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat-off', '-x', '160', '-y', '40', 'sleep 600')
+        window = self.s.tmux('display-message', '-p', '-t', pane, '#{window_id}')
+        self.addCleanup(lambda: (self.s.tmux('kill-session', '-t', 'chat-off'), config.write_text(original)))
+        self.mark_agent(pane, self.transcript_copy(FIXTURE, 'off'))
+        self.s.tmux('select-pane', '-t', pane)
+        self.s.show(window)
+        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon with the setting off')
+        # The app reads tmux once a second: give it time to open a Chat View, which it must not.
         time.sleep(2)
-        self.assertFalse(self.s.has('chat-view'), 'the keybind opened the Chat View')
+        rs = self.s.rows()
+        self.assertFalse(self.s.has('chat-view', rs), 'the Agent Pane opened in the Chat View with the setting off')
+        self.assertTrue(self.s.has('terminal-panel', rs), 'the Terminal is not in the dump')
+        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'off')
+        self.assertEqual(self.menu_title(), 'Show Chat View', 'the View menu does not offer the Chat View')
+        self.assertTrue(self.s.keybind('toggle_chat_view'), 'the keybind did not act')
+        rs = self.s.wait_rows(lambda rs: self.s.has('chat-view', rs), 'the keybind did not switch to the Chat View')
+        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'on')
+        self.s.act('press', ICON)
+        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch back to the Terminal View')
 
     def test_shell_pane_has_no_chat_view(self):
         self.s.tmux('select-pane', '-t', self.shell)

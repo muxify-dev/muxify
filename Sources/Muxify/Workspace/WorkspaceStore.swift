@@ -2800,20 +2800,20 @@ final class WorkspaceStore {
     var chatOfferedPane: TmuxPane? {
         guard !showsPage, let window = selectedWindow,
               let pane = panes.first(where: { $0.id == window.activePaneID && $0.windowID == window.id }),
-              PaneViews.offersChat(pane, features: chatFeatures) else { return nil }
+              PaneViews.offersChat(pane, features: link.features) else { return nil }
         return pane
     }
 
     /// The Pane that the Chat View shows in the Terminal's place now: the Location's active Pane, while it offers the Chat View and
     /// is switched to it.
     var chatPane: TmuxPane? {
-        chatOfferedPane.flatMap { paneViews.view(of: $0, features: chatFeatures) == .chat ? $0 : nil }
+        chatOfferedPane.flatMap { paneViews.view(of: $0, features: link.features, opening: openingView) == .chat ? $0 : nil }
     }
 
-    /// What the link offers the Chat View: nothing until `chat_view.enabled` opts in, since the Chat View is in development. The
-    /// setting is this Mac's, so a Remote App Window reads it from the Local Config too.
-    private var chatFeatures: EnvironmentFeatures {
-        configStore.config.chatView.enabled ? link.features : link.features.subtracting([.conversation, .approvals])
+    /// The view that an Agent's Pane opens in, until the user switches it. The setting is this Mac's, so a Remote App Window
+    /// reads it from the Local Config too.
+    private var openingView: ChatOrTerminal {
+        configStore.config.chatView.opensAgents ? .chat : .terminal
     }
 
     /// The Approval that blocks the Terminal of the active Pane while it shows its Terminal View: a Chat View elsewhere holds
