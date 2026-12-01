@@ -121,7 +121,7 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
         if request.command.isWorktreeCommand { return .failed(EnvironmentLinkError.worktreesRefused) }
         if request.needsRecords { return .failed(EnvironmentLinkError.topicsRefused) }
-        guard let local, case .newSession(let path, _) = request.command else {
+        guard let local, case .newSession(let path, _, _) = request.command else {
             return await EnvironmentLinks.run(request, client: client, local: local)
         }
         let folder = SessionPath(path: path, name: SessionPath.sessionName((path as NSString).lastPathComponent))

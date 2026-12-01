@@ -380,8 +380,8 @@ extension EnvironmentCommand {
             return .rerun
         // With its exact name and no new Worktree, a second run finds the Session. A new Worktree has setup that only
         // the first run can type into the Session.
-        case .addSession(_, .newWorktree, _, _): return .inDoubt
-        case .addSession(_, _, _, let chosenName): return chosenName != nil ? .rerun : .inDoubt
+        case .addSession(_, .newWorktree, _, _, _): return .inDoubt
+        case .addSession(_, _, _, let chosenName, _): return chosenName != nil ? .rerun : .inDoubt
         // A second run could apply these twice: a move from the place where the first run left the card, a Session or
         // a Window that tmux makes again, a Topic that is no longer where the first run found it.
         case .settle, .forget, .forgetSettled, .move, .removeFromTopic, .removeAndKill, .reopen, .startFresh, .moveSession, .newWindow,
@@ -396,6 +396,14 @@ extension EnvironmentCommand {
         switch self {
         case .createWorktree, .removeWorktree, .listWorktrees: true
         default: false
+        }
+    }
+
+    /// The argument vector that a request which makes a Session types into the Session's first Pane.
+    var launchCommand: [String]? {
+        switch self {
+        case .addSession(_, _, _, _, let command), .newSession(_, _, let command): command
+        default: nil
         }
     }
 

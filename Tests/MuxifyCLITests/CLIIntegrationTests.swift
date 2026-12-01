@@ -1365,6 +1365,45 @@ final class CLIWorktreeIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(try sandbox.worktrees(), [], "Remove kept the record")
     }
 
+    func testAddSessionTypesTheCommandIntoItsOnlyWindowAfterPostCreateAndARerunTypesNothing() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let repository = try makeRepository("app", setup: Self.setup, sandbox: sandbox)
+        let environment = sandbox.cliEnvironment(pane: nil)
+        let id = try await run(cli, arguments: ["topic", "new", "Launch here"], environment: environment).stdout.trimmingCharacters(in: .newlines)
+        let arguments = ["topic", "add-session", repository.path, "--worktree", "--name", "agent", "--topic", id, "--json", "--",
+                         "sh", "-c", "cat post-created.log >> launched.log; echo launched >> launched.log"]
+        let added = try await run(cli, arguments: arguments, environment: environment)
+        XCTAssertEqual(added.status, 0, added.output)
+        let session = try XCTUnwrap((try jsonLine(added.stdout)["changed"] as? [String: Any])?["session_name"] as? String, added.stdout)
+        let launched = worktree("app", "launch-here", sandbox: sandbox).appendingPathComponent("launched.log")
+        await eventually("the command did not run in the new Session") { text(launched).hasSuffix("launched\n") }
+        XCTAssertEqual(text(launched), "launch-here\nlaunched\n", "the command did not run after postCreate")
+        XCTAssertEqual(try sandbox.tmux(["list-windows", "-t", "=" + session + ":", "-F", "#{pane_start_command}"]), "",
+                       "the Session has more than one Window, or its Window runs the command in place of the shell")
+
+        let again = try await run(cli, arguments: arguments, environment: environment)
+        XCTAssertEqual(again.status, 0, again.output)
+        // The shell runs what it is given in order, so a command that the rerun typed would write before the marker.
+        _ = try sandbox.tmux(["send-keys", "-t", "=" + session + ":", "echo marker >> launched.log", "Enter"])
+        await eventually("the shell did not stay after the command") { text(launched).hasSuffix("marker\n") }
+        XCTAssertEqual(text(launched), "launch-here\nlaunched\nmarker\n", "the rerun typed the command again")
+    }
+
+    func testSessionNewTypesTheCommandIntoItsOnlyWindow() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let marker = sandbox.root.appendingPathComponent("session-new-ran")
+        let made = try await run(cli, arguments: ["session", "new", sandbox.tools.path, "--json", "--", "sh", "-c", "pwd > \(Tmux.shellQuote(marker.path))"],
+                                 environment: sandbox.cliEnvironment(pane: nil))
+        XCTAssertEqual(made.status, 0, made.output)
+        let session = try XCTUnwrap((try jsonLine(made.stdout)["changed"] as? [String: Any])?["session"] as? String, made.stdout)
+        await eventually("the command did not run in the new Session") { !text(marker).isEmpty }
+        XCTAssertEqual(sandbox.real(text(marker).trimmingCharacters(in: .newlines)), sandbox.tools.path)
+        XCTAssertEqual(try sandbox.tmux(["list-windows", "-t", session + ":", "-F", "#{pane_start_command}"]), "",
+                       "the Session has more than one Window, or its Window runs the command in place of the shell")
+    }
+
     func testATopicsWorktreeGetsARecordAndRemoveMakesTheTopicForgetIt() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }

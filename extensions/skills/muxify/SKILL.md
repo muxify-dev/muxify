@@ -31,6 +31,6 @@ Read the reference for the task before you run its commands:
 
 - A web page: open, read, click, fill, press, wait, run JavaScript, screenshot, close. Read [references/browser.md](references/browser.md).
 - Every Topic and Session in the order the user sees them, or the other Sessions of this Topic: their git status, one diff, a command in each folder, a new Session or Worktree, moving a Window. Read [references/topics-and-sessions.md](references/topics-and-sessions.md).
-- Other Agents: start a helper in a new Window, list Agents and their Status, read a conversation. Read [references/agents.md](references/agents.md).
+- Other Agents: start a helper in a new Window, start an agent in a new Session, list Agents and their Status, read a conversation. Read [references/agents.md](references/agents.md).
 
 `muxify --help` gives every verb, its flags and what it prints. `--json` prints one line of JSON, for a result you parse. A failure prints the reason on stderr and exits non-zero; the message names the command to run next.

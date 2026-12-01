@@ -108,7 +108,11 @@ final class CLIVerbsTests: XCTestCase {
         XCTAssertEqual(try CLICommand(arguments: ["session", "new", "/work", "--name", "debug", "--json"], environment: environment),
                        .request(RequestInvocation(command: .newSession(directory: "/work", name: "debug"), target: nil, caller: nil,
                                                   output: .json, paths: paths)))
-        for arguments in [["session", "new"], ["session", "new", "a", "b"], ["session", "new", "a", "--name", ""], ["session", "new", "a", "--pane", "%1"]] {
+        XCTAssertEqual(try CLICommand(arguments: ["session", "new", "/work", "--", "claude", "Read x.md", "--name", "y"], environment: environment),
+                       .request(RequestInvocation(command: .newSession(directory: "/work", name: nil, command: ["claude", "Read x.md", "--name", "y"]),
+                                                  target: nil, caller: nil, output: .text, paths: paths)))
+        for arguments in [["session", "new"], ["session", "new", "a", "b"], ["session", "new", "a", "--name", ""], ["session", "new", "a", "--pane", "%1"],
+                          ["session", "new", "a", "--"]] {
             XCTAssertThrowsError(try CLICommand(arguments: arguments, environment: environment), "\(arguments)") { error in
                 XCTAssertEqual((error as? CLIError)?.exitCode, 2, "\(arguments)")
             }
