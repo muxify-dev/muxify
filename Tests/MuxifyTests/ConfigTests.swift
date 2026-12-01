@@ -189,7 +189,7 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(both.keybinds.action(for: trigger("alt+t"), focus: .terminal), .movePane)
         XCTAssertEqual(both.problems, [ConfigProblem(path: root, line: 4, message: "alt+t is already bound to reopen_closed_tab")])
         let claimed = try load("keybindings:\n  new_topic: cmd+shift+t")
-        for focus in [PanelLayout.Side.terminal, .browser, nil] {
+        for focus in [KeyFocus.terminal, .browser, .chatView, nil] {
             XCTAssertEqual(claimed.keybinds.action(for: key, focus: focus), .newTopic, "\(String(describing: focus))")
         }
         XCTAssertNil(claimed.keybinds.firstTrigger(for: .movePane))
@@ -611,14 +611,23 @@ final class ConfigTests: XCTestCase {
         for (action, spellings, side) in expected {
             XCTAssertEqual(config.keybinds.triggers[action] ?? [], spellings.map(trigger), action.rawValue)
             XCTAssertEqual(action.requiredFocus, side, action.rawValue)
-            XCTAssertTrue(action.acts(whileFocus: side), action.rawValue)
-            XCTAssertFalse(action.acts(whileFocus: side == .terminal ? .browser : .terminal), action.rawValue)
+            XCTAssertTrue(action.acts(whileFocus: KeyFocus(side)), action.rawValue)
+            XCTAssertFalse(action.acts(whileFocus: side == .terminal ? KeyFocus.browser : .terminal), action.rawValue)
             XCTAssertFalse(action.acts(whileFocus: nil), action.rawValue)
         }
+        XCTAssertFalse(ConfigAction.findInPane.acts(whileFocus: .chatView), "a Terminal key acts in the Chat View")
+        XCTAssertFalse(ConfigAction.toggleZoomPane.acts(whileFocus: .chatView))
+        for action: ConfigAction in [.splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight, .splitWindowDown] {
+            XCTAssertTrue(action.acts(whileFocus: .chatView), action.rawValue)
+            XCTAssertTrue(action.acts(whileFocus: .terminal), action.rawValue)
+            XCTAssertFalse(action.acts(whileFocus: .browser), action.rawValue)
+        }
+        XCTAssertEqual(Keybinds.defaults.action(for: trigger("cmd+d"), focus: .chatView), .splitPaneRight)
+        XCTAssertNil(Keybinds.defaults.action(for: trigger("cmd+f"), focus: .chatView))
         XCTAssertNil(ConfigAction.selectNextTopicWindow.requiredFocus)
         XCTAssertNil(ConfigAction.toggleLastWindow.requiredFocus)
         XCTAssertEqual(config.keybinds.triggers[.toggleLastWindow] ?? [], [])
-        for focus: PanelLayout.Side? in [.terminal, .browser, nil] {
+        for focus: KeyFocus? in [.terminal, .browser, .chatView, nil] {
             XCTAssertTrue(ConfigAction.selectNextTopicWindow.acts(whileFocus: focus))
             XCTAssertTrue(ConfigAction.toggleLastWindow.acts(whileFocus: focus))
         }

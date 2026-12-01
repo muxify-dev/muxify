@@ -8,11 +8,19 @@ enum ChatRow: Equatable {
     /// A tool call and the result that answers it, joined by `call`. Either can be missing: the result has not come, or the
     /// call is before the first Entry loaded.
     case tool(call: ConversationEntry?, result: ConversationEntry?)
+    /// A run of two or more tool rows, folded into one row (`ChatToolGroups`). `key` names the group while it grows.
+    case toolGroup(key: String, members: [ChatRowItem])
     /// A call that started a sub-agent, and its result.
     case thread(ThreadRef, call: ConversationEntry, result: ConversationEntry?)
     /// A Marker, or a user Entry that the app draws as one (`meta`), or both: a Marker and the Entry right after it that
     /// says what it means, as a compaction's summary.
     case marker(Marker.Kind, entry: ConversationEntry?)
+    /// A slash command or a `!` shell command that the person ran, as a bubble of its own.
+    case command(ConversationEntry)
+    /// What a command printed, dim under it. Closed after a few lines. An empty output has no row.
+    case commandOutput(ConversationEntry)
+    /// A background task that finished: one line, and its result when it is opened.
+    case notice(ConversationEntry)
     /// A message that the user sent, which the Transcript does not have yet, with what became of it.
     case pending(text: String, status: String)
 }
@@ -25,6 +33,8 @@ struct ChatRowItem: Equatable {
     /// The index of its first Entry, or of the Entry the Marker sits before: rows after the one the user left are new.
     let index: Int
     let row: ChatRow
+    /// A member of an open Tool group, drawn a step in from the margin.
+    var isIndented = false
 
     /// The rows of the Entries and Markers that a conversation holds. A Marker sits before the Entry its `before` names; one
     /// outside the Entries held is not drawn, as the Entry it explains is not there.
@@ -59,6 +69,12 @@ struct ChatRowItem: Equatable {
                 rows.append(ChatRowItem(id: id, index: body.index, row: .user(entry)))
             case .assistant:
                 rows.append(ChatRowItem(id: id, index: body.index, row: .assistant(entry)))
+            case .command:
+                rows.append(ChatRowItem(id: id, index: body.index, row: .command(entry)))
+            case .commandOutput:
+                if !body.text.isEmpty { rows.append(ChatRowItem(id: id, index: body.index, row: .commandOutput(entry))) }
+            case .notice:
+                rows.append(ChatRowItem(id: id, index: body.index, row: .notice(entry)))
             case .toolCall:
                 if let call = body.call { callRows[call] = rows.count }
                 let row: ChatRow = body.thread.map { .thread($0, call: entry, result: nil) } ?? .tool(call: entry, result: nil)
@@ -91,6 +107,38 @@ extension Entry.Meta {
     }
 }
 
+/// The words of a Notice row, from what the Host sent.
+enum NoticeWords {
+    /// ✓ when the task completed, ✗ when it failed, else •.
+    static func icon(_ notice: Entry.Notice?) -> String {
+        switch notice?.status {
+        case "completed": "✓"
+        case "failed": "✗"
+        default: "•"
+        }
+    }
+
+    /// "33 tools · 9 min", or what of it the usage gives. Nil with no usage.
+    static func usage(_ notice: Entry.Notice?) -> String? {
+        var parts: [String] = []
+        if let tools = notice?.toolUses { parts.append(tools == 1 ? "1 tool" : "\(tools) tools") }
+        if let ms = notice?.durationMs { parts.append(ms < 60_000 ? "\(max(1, (ms + 500) / 1000)) s" : "\((ms + 30_000) / 60_000) min") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+/// How a command's output closes: its first lines, and a mark when more follow.
+enum OutputLines {
+    static let closed = 3
+
+    /// The text to show, and whether it was cut.
+    static func shown(_ text: String, isOpen: Bool) -> (text: String, isCut: Bool) {
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        guard !isOpen, lines.count > closed else { return (text, false) }
+        return (lines.prefix(closed).joined(separator: "\n") + "\n…", true)
+    }
+}
+
 extension Marker.Kind {
     /// The words on the Marker's line.
     var title: String {
@@ -114,22 +162,33 @@ final class ChatRowView: NSView {
     private let press: ((ChatRowItem) -> Void)?
     /// The last width that `height(for:)` laid the blocks out for, and where they went.
     private var laidOut: (width: CGFloat, frames: [NSRect], height: CGFloat)?
+    /// The text views over the blocks that the user pressed. A row draws all its text itself; a block gets a selectable
+    /// text view over it only when a press lands on it, so a list of many rows holds few text views.
+    private var textViews: [Int: ChatTextView] = [:]
 
     private struct Block {
         enum Style {
             case plain, bubble, code, card, marker
+            /// Dim text under a command's bubble, on the bubble's side.
+            case output
             /// A bubble, dimmed: the user's message that the Transcript does not have yet.
             case pendingBubble
 
             var isBubble: Bool { self == .bubble || self == .pendingBubble }
+            /// Whether the block's frame is as wide as its text and on the right.
+            var hugsRight: Bool { isBubble || self == .output }
         }
         let text: NSAttributedString
         let style: Style
         let singleLine: Bool
 
+        /// Whether the user can select its text: a block of lines, not a header, a Marker or the user's unsent message.
+        var isSelectable: Bool { !singleLine && style != .marker && style != .pendingBubble }
+
         var inset: NSSize {
             switch style {
             case .plain, .marker: .zero
+            case .output: NSSize(width: 4, height: 0)
             case .bubble, .pendingBubble, .card: NSSize(width: 10, height: 7)
             case .code: NSSize(width: 8, height: 6)
             }
@@ -168,9 +227,11 @@ final class ChatRowView: NSView {
 
     private static func isPressable(_ row: ChatRow) -> Bool {
         switch row {
-        case .tool, .thread: true
+        case .tool, .thread, .toolGroup: true
         case .marker(_, let entry): entry != nil
-        case .user(let entry), .assistant(let entry): entry.clipped != nil
+        case .notice(let entry): !entry.entry.text.isEmpty
+        case .commandOutput(let entry): entry.clipped != nil || OutputLines.shown(entry.entry.text, isOpen: false).isCut
+        case .user(let entry), .assistant(let entry), .command(let entry): entry.clipped != nil
         case .pending: false
         }
     }
@@ -186,6 +247,22 @@ final class ChatRowView: NSView {
                                                                         .paragraphStyle: right])
             return [Block(text: style.text(text, style.body, .secondaryLabelColor), style: .pendingBubble, singleLine: false),
                     Block(text: line, style: .plain, singleLine: true)]
+        case .command(let entry):
+            return [Block(text: clippedText(style.text(entry.entry.text, style.mono), entry, style), style: .bubble, singleLine: false)]
+        case .commandOutput(let entry):
+            let shown = OutputLines.shown(entry.entry.text, isOpen: isOpen)
+            return [Block(text: clippedText(style.text(shown.text, style.mono, .secondaryLabelColor), entry, style), style: .output, singleLine: false)]
+        case .notice(let entry):
+            let line = NSMutableAttributedString(attributedString: style.text(NoticeWords.icon(entry.entry.notice) + " ", style.small, .secondaryLabelColor))
+            line.append(style.text(entry.entry.notice?.summary ?? entry.entry.text, style.small, .secondaryLabelColor))
+            if let usage = NoticeWords.usage(entry.entry.notice) { line.append(style.text("  ·  " + usage, style.small, .tertiaryLabelColor)) }
+            if !entry.entry.text.isEmpty { line.append(style.text(isOpen ? "  ▾" : "  ▸", style.small, .secondaryLabelColor)) }
+            var blocks = [Block(text: line, style: .plain, singleLine: true)]
+            if isOpen, !entry.entry.text.isEmpty {
+                blocks.append(Block(text: clippedText(style.text(entry.entry.text, style.small, .secondaryLabelColor), entry, style),
+                                    style: .code, singleLine: false))
+            }
+            return blocks
         case .assistant(let entry):
             return [Block(text: clippedText(markdown(entry.entry.text, style: style), entry, style), style: .plain, singleLine: false)]
         case .tool(let call, let result):
@@ -209,6 +286,12 @@ final class ChatRowView: NSView {
                 blocks.append(Block(text: style.text("No result yet", style.small, .tertiaryLabelColor), style: .plain, singleLine: true))
             }
             return blocks
+        case .toolGroup(_, let members):
+            let words = ChatToolGroups.words(members)
+            let header = NSMutableAttributedString(attributedString: style.text(isOpen ? "▾ " : "▸ ", style.mono, .secondaryLabelColor))
+            header.append(style.text(words.title, style.monoBold, .secondaryLabelColor))
+            if !words.detail.isEmpty { header.append(style.text("  " + words.detail, style.mono, .tertiaryLabelColor)) }
+            return [Block(text: header, style: .plain, singleLine: true)]
         case .thread(let ref, _, let result):
             let line = NSMutableAttributedString(attributedString: style.text("Sub-agent  ", style.small, .secondaryLabelColor))
             line.append(style.text(ref.title.isEmpty ? ref.kind.displayName : ref.title, .systemFont(ofSize: style.size, weight: .medium)))
@@ -292,30 +375,40 @@ final class ChatRowView: NSView {
         var y: CGFloat = 0
         for block in blocks {
             let inset = block.inset
-            let maxText = max(1, (block.style.isBubble ? width * 0.8 : width) - 2 * inset.width)
+            let maxText = max(1, (block.style.hugsRight ? width * 0.8 : width) - 2 * inset.width)
             let font = block.text.length > 0 ? block.text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
             let measured = block.text.boundingRect(with: NSSize(width: maxText, height: .greatestFiniteMagnitude),
                                                    options: [.usesLineFragmentOrigin, .usesFontLeading])
             let textHeight = block.singleLine || block.text.length == 0
                 ? ceil(font.map { $0.ascender - $0.descender + $0.leading } ?? 16) : ceil(measured.height)
-            let blockWidth = block.style.isBubble ? min(width, ceil(measured.width) + 2 * inset.width) : width
-            let x = block.style.isBubble ? width - blockWidth : 0
+            let blockWidth = block.style.hugsRight ? min(width, ceil(measured.width) + 2 * inset.width) : width
+            let x = block.style.hugsRight ? width - blockWidth : 0
             frames.append(NSRect(x: x, y: y, width: blockWidth, height: textHeight + 2 * inset.height))
             y += textHeight + 2 * inset.height + Self.blockGap
         }
         let height = max(0, y - Self.blockGap)
         laidOut = (width, frames, height)
+        placeTextViews()
         return height
+    }
+
+    /// Puts each text view where its block's text is drawn.
+    private func placeTextViews() {
+        guard let frames = laidOut?.frames else { return }
+        for (index, view) in textViews {
+            let inset = blocks[index].inset
+            view.frame = frames[index].insetBy(dx: inset.width, dy: inset.height)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
         _ = height(for: bounds.width)
         guard let frames = laidOut?.frames else { return }
-        for (block, frame) in zip(blocks, frames) {
+        for (index, (block, frame)) in zip(blocks, frames).enumerated() {
             let inset = block.inset
             let textRect = frame.insetBy(dx: inset.width, dy: inset.height)
             switch block.style {
-            case .plain: break
+            case .plain, .output: break
             case .bubble:
                 NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 10, yRadius: 10).fill()
@@ -342,6 +435,8 @@ final class ChatRowView: NSView {
                                 options: [.usesLineFragmentOrigin])
                 continue
             }
+            // A text view over the block draws its text.
+            if textViews[index] != nil { continue }
             let options: NSString.DrawingOptions = block.singleLine ? [.usesLineFragmentOrigin, .truncatesLastVisibleLine] : [.usesLineFragmentOrigin]
             block.text.draw(with: textRect, options: options)
         }
@@ -349,10 +444,43 @@ final class ChatRowView: NSView {
 
     // MARK: Pressing
 
+    /// A press on a block of lines selects its text; the row's own press acts only on the rest: a header, a card, a Marker.
+    /// A click on the text that selects nothing still presses a row whose text is its handle (see `pressesFromText`).
     override func mouseDown(with event: NSEvent) {
+        _ = height(for: bounds.width)
+        let point = convert(event.locationInWindow, from: nil)
+        if let index = blocks.indices.first(where: { blocks[$0].isSelectable && laidOut?.frames[$0].contains(point) == true }) {
+            textView(over: index).mouseDown(with: event)
+            return
+        }
         // The list takes Focus first, as a click anywhere in it does.
         super.mouseDown(with: event)
         press?(item)
+    }
+
+    /// Whether a click on the row's text, with no selection made, presses the row: a message or an output opens its whole text.
+    private var pressesFromText: Bool {
+        switch item.row {
+        case .user, .assistant, .command, .commandOutput: true
+        default: false
+        }
+    }
+
+    private func pressFromText(_ event: NSEvent) {
+        guard pressesFromText else { return }
+        super.mouseDown(with: event)
+        press?(item)
+    }
+
+    private func textView(over index: Int) -> ChatTextView {
+        if let view = textViews[index] { return view }
+        let view = ChatTextView(text: blocks[index].text)
+        view.clicked = { [weak self] event in self?.pressFromText(event) }
+        textViews[index] = view
+        addSubview(view)
+        placeTextViews()
+        needsDisplay = true
+        return view
     }
 
     // MARK: Accessibility
@@ -363,7 +491,8 @@ final class ChatRowView: NSView {
     override func accessibilityLabel() -> String? { blocks.map(\.text.string).joined(separator: "\n") }
     override func accessibilityValue() -> Any? {
         switch item.row {
-        case .tool, .marker(_, .some): isOpen ? "open" : "closed"
+        case .tool, .toolGroup, .marker(_, .some): isOpen ? "open" : "closed"
+        case .notice, .commandOutput: press == nil ? nil : isOpen ? "open" : "closed"
         default: nil
         }
     }
@@ -372,5 +501,46 @@ final class ChatRowView: NSView {
         guard let press else { return false }
         press(item)
         return true
+    }
+}
+
+/// A read-only text view over one block of a row: a drag selects text, ⌘C copies it, a link opens. A key that types goes on to
+/// the list, as with no text view, and a click that selects nothing goes back to the row.
+final class ChatTextView: NSTextView {
+    /// Called with the event of a press that ended with no text selected.
+    var clicked: ((NSEvent) -> Void)?
+
+    init(text: NSAttributedString) {
+        let storage = NSTextStorage(attributedString: text)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        container.widthTracksTextView = true
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+        super.init(frame: .zero, textContainer: container)
+        isEditable = false
+        isSelectable = true
+        drawsBackground = false
+        textContainerInset = .zero
+        isVerticallyResizable = false
+        isHorizontallyResizable = false
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func mouseDown(with event: NSEvent) {
+        super.mouseDown(with: event)
+        if selectedRange().length == 0 { clicked?(event) }
+    }
+
+    override func keyDown(with event: NSEvent) { nextResponder?.keyDown(with: event) }
+
+    /// A selection ends when the user goes on to another row or to the input.
+    override func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned { setSelectedRange(NSRange(location: 0, length: 0)) }
+        return resigned
     }
 }

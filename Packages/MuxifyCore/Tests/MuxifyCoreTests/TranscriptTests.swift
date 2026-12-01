@@ -175,11 +175,66 @@ final class TranscriptTests: XCTestCase {
             #"{"type":"user","origin":{"kind":"auto-continuation"},"message":{"role":"user","content":"continue"}}"#,
             #"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"third"}}"#,
         ]), kind: .claude)
-        XCTAssertEqual(read.entries.map(\.role), [.assistant, .user, .toolCall, .toolResult, .user, .user, .user, .assistant, .user, .user, .user])
+        XCTAssertEqual(read.entries.map(\.role), [.assistant, .user, .toolCall, .toolResult, .user, .user, .user, .assistant, .notice, .user, .user])
         XCTAssertEqual(read.entries.map(\.turn), [0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3])
         XCTAssertEqual(read.entries.map(\.meta), [nil, nil, nil, nil, .compactSummary, .interrupt, nil, nil, nil, nil, nil])
         XCTAssertEqual(read.entries[3].call, "t")
         XCTAssertEqual(read.markers, [Marker(before: 5, kind: .aborted)])
+    }
+
+    /// Real-shaped records, scrubbed: a task notification, a built-in command with its output, a skill command, and `!`.
+    private let harnessRecords = [
+        #"{"type":"user","message":{"role":"user","content":"Run it"}}"#,
+        #"{"type":"user","origin":{"kind":"task-notification"},"timestamp":"2026-12-01T10:00:00.000Z","message":{"role":"user","content":"<task-notification>\n<task-id>af742d5c</task-id>\n<tool-use-id>toolu_01Y3X</tool-use-id>\n<output-file>/private/tmp/x.output</output-file>\n<status>completed</status>\n<summary>Background command \"make verify &gt; /tmp/v.log 2&gt;&amp;1\" completed (exit code 0)</summary>\n<result>All 12 suites passed</result>\n<usage><subagent_tokens>100674</subagent_tokens><tool_uses>33</tool_uses><duration_ms>555586</duration_ms></usage>\n</task-notification>"}}"#,
+        #"{"type":"user","isMeta":true,"message":{"role":"user","content":"<local-command-caveat>Caveat</local-command-caveat>"}}"#,
+        #"{"type":"user","message":{"role":"user","content":"<command-name>/usage-credits</command-name>\n            <command-message>usage-credits</command-message>\n            <command-args></command-args>"}}"#,
+        #"{"type":"user","message":{"role":"user","content":"<local-command-stdout>\u001b[1mOpened\u001b[22m https://claude.ai/admin-settings/usage</local-command-stdout>"}}"#,
+        #"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"<command-message>deploy-to-harmony</command-message>\n<command-name>/deploy-to-harmony</command-name>\n<command-args> dist/ </command-args>"}}"#,
+        #"{"type":"user","message":{"role":"user","content":"<bash-input>git status -sb</bash-input>"}}"#,
+        #"{"type":"user","message":{"role":"user","content":"<bash-stdout>## master...origin/master</bash-stdout><bash-stderr>warning: x\n</bash-stderr>"}}"#,
+        #"{"type":"user","message":{"role":"user","content":"<bash-stdout></bash-stdout><bash-stderr></bash-stderr>"}}"#,
+        #"{"type":"user","message":{"role":"user","content":"Why does <command-name> show up here?"}}"#,
+    ]
+
+    func testClaudeHarnessRecordsGiveCommandOutputAndNoticeEntries() {
+        let read = TranscriptReader.conversation(in: jsonLines(harnessRecords), kind: .claude)
+        XCTAssertEqual(read.entries.map(Row.init), [
+            Row(0, .user, "Run it"),
+            Row(1, .notice, "All 12 suites passed"),
+            Row(2, .command, "/usage-credits"),
+            Row(3, .commandOutput, "Opened https://claude.ai/admin-settings/usage"),
+            Row(4, .command, "/deploy-to-harmony dist/"),
+            Row(5, .command, "! git status -sb"),
+            Row(6, .commandOutput, "## master...origin/master\nwarning: x"),
+            Row(7, .commandOutput, ""),
+            Row(8, .user, "Why does <command-name> show up here?"),
+        ])
+        XCTAssertEqual(read.entries[1].notice, Entry.Notice(status: "completed", summary: #"Background command "make verify > /tmp/v.log 2>&1" completed (exit code 0)"#,
+                                                            toolUses: 33, durationMs: 555586))
+        XCTAssertTrue(read.entries.enumerated().allSatisfy { $0.offset == 1 || $0.element.notice == nil })
+    }
+
+    func testOnlyACommandAndAPromptOpenATurnSoACommandsOutputCannotTakeAPendingMessage() {
+        let read = TranscriptReader.conversation(in: jsonLines(harnessRecords), kind: .claude)
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 2, 2, 3, 4, 4, 4, 5])
+        let cost = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"user","message":{"role":"user","content":"<command-name>/cost</command-name><command-message>cost</command-message><command-args></command-args>"}}"#,
+            #"{"type":"user","message":{"role":"user","content":"<local-command-stdout>Total cost: $1.20</local-command-stdout>"}}"#,
+            #"{"type":"user","message":{"role":"user","content":"and then this"}}"#,
+        ]), kind: .claude)
+        XCTAssertEqual(cost.entries.filter { $0.role == .user || $0.role == .command }.map(\.turn), [1, 2], "only the command and the prompt open a turn")
+        XCTAssertEqual(cost.entries.map(\.turn), [1, 1, 2])
+    }
+
+    func testATaskNotificationWithNoOriginIsANoticeAndOneWithAnotherOriginStaysAPrompt() {
+        let read = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"user","message":{"role":"user","content":"<task-notification><status>failed</status><summary>Agent &quot;x&quot; &amp;lt; died</summary></task-notification>"}}"#,
+            #"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"<task-notification>typed"}}"#,
+        ]), kind: .claude)
+        XCTAssertEqual(read.entries.map(\.role), [.notice, .user])
+        XCTAssertEqual(read.entries[0].notice, Entry.Notice(status: "failed", summary: #"Agent "x" &lt; died"#))
+        XCTAssertEqual(read.entries[0].text, "")
+        XCTAssertEqual(read.entries.map(\.turn), [0, 1])
     }
 
     func testAClaudePromptQueuedWhileTheAgentWorksOpensATurnAndQueuedNotificationsGiveNoEntry() {

@@ -3,7 +3,8 @@
 ## Configurable actions
 
 These keybindings work throughout Muxify, including while a Browser page or its
-address bar has Focus. The Pane actions act only while the Terminal has Focus,
+address bar has Focus. The Pane actions act only while the Terminal has Focus, but
+`split_pane_*` and `split_window_*` also act while the Chat View has Focus,
 and the Tab, history, `close_tab` and `reopen_closed_tab` actions only while the Browser has
 Focus. With Focus elsewhere, their keys go on to Ghostty, the page or the menu:
 ⌘M still minimizes the App Window from the Browser, and ⌘⇧] still goes to the
@@ -45,7 +46,7 @@ listed below.
 | `toggle_terminal` | ⌘J | Show or hide the current Window's Terminal. It does nothing while the Terminal is the only side shown |
 | `toggle_browser` | ⌘B | Show or hide the current Window's Browser. It does nothing while the Browser is the only side shown |
 | `toggle_git_view` | ⌘G | Show or hide the [Git View](configuration.md#git-view) of the current Window's repository |
-| `toggle_chat_view` | ⌥⌘C | Switch the current Window's active Pane between its Chat View and its Terminal View, while an Agent runs in the Pane and its Environment can read the conversation. The app keeps the choice for each Pane, and a Pane starts in the view that `chat_view.open_agents` sets, the Terminal View by default. While the Chat View has Focus, a printable key switches the Pane to the Terminal View and goes to the terminal. ⌥⌘C is no default of Muxify or of Ghostty |
+| `toggle_chat_view` | ⌥⌘C | Switch the current Window's active Pane between its Chat View and its Terminal View, while an Agent runs in the Pane and its Environment can read the conversation. The app keeps the choice for each Pane, and a Pane starts in the view that `chat_view.open_agents` sets, the Terminal View by default. While the Chat View has Focus, a key that types text goes to its input ([ADR 0113](adr/0113-the-chat-view-sends-typed-text-to-the-agent-as-a-paste-into-its-pane.md)), and ⌥⌘C is no default of Muxify or of Ghostty |
 | `toggle_maximize` | ⇧⌘↩ | Maximize the side that has Focus: show it alone and hide the Sidebar. While the Window is Maximized, Restore it |
 | `toggle_maximize_terminal` | ⌥⌘J | Maximize the Terminal and move Focus to it. While the Terminal is Maximized, Restore the Window |
 | `toggle_maximize_browser` | ⌥⌘B | Maximize the Browser and move Focus to it, also when the Browser is hidden. While the Browser is Maximized, Restore the Window |
@@ -53,12 +54,12 @@ listed below.
 | `focus_browser` | ⌘⇧B | Move Focus to the Browser: to its page, or to the address field of a blank Tab. If the Browser is hidden, show it. If the Terminal is Maximized, Restore first |
 | `toggle_focus` | ⌘0 | Move Focus to the Terminal while the Browser has Focus, and to the Browser otherwise, as `focus_terminal` and `focus_browser` do. ⌘0 is also Ghostty's default for `reset_font_size` |
 | `toggle_zoom_pane` | ⌘M | Zoom the current Pane: show it alone in its Window, or show all the Panes again. While a Pane is Zoomed, its Window's Pane badge in the Sidebar is on an accent capsule. Terminal Focus only |
-| `split_pane_right` | ⌘D | Split the current Pane and put the new Pane on its right, in the same folder. Muxify runs tmux's `split-window` itself, so it works with no tmux config and on a Remote Environment. Terminal Focus only |
-| `split_pane_down` | ⌘⇧D | Split the current Pane and put the new Pane below it, in the same folder, as `split_pane_right` does. Terminal Focus only |
-| `split_pane_left` | Unbound | Split the current Pane and put the new Pane on its left, in the same folder, as `split_pane_right` does. Terminal Focus only |
-| `split_pane_up` | Unbound | Split the current Pane and put the new Pane above it, in the same folder, as `split_pane_right` does. Terminal Focus only |
-| `split_window_right` | Unbound | Add a Pane along the Window's whole right edge, as tmux's `split-window -f` does, in the current Pane's folder. Muxify runs `split-window` itself, as `split_pane_right` does. An older Host Server on a Remote Environment makes a normal split instead. Terminal Focus only |
-| `split_window_down` | Unbound | Add a Pane along the Window's whole bottom edge, in the current Pane's folder, as `split_window_right` does. An older Host Server makes a normal split instead. Terminal Focus only |
+| `split_pane_right` | ⌘D | Split the current Pane and put the new Pane on its right, in the same folder. Muxify runs tmux's `split-window` itself, so it works with no tmux config and on a Remote Environment. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
+| `split_pane_down` | ⌘⇧D | Split the current Pane and put the new Pane below it, in the same folder, as `split_pane_right` does. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
+| `split_pane_left` | Unbound | Split the current Pane and put the new Pane on its left, in the same folder, as `split_pane_right` does. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
+| `split_pane_up` | Unbound | Split the current Pane and put the new Pane above it, in the same folder, as `split_pane_right` does. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
+| `split_window_right` | Unbound | Add a Pane along the Window's whole right edge, as tmux's `split-window -f` does, in the current Pane's folder. Muxify runs `split-window` itself, as `split_pane_right` does. An older Host Server on a Remote Environment makes a normal split instead. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
+| `split_window_down` | Unbound | Add a Pane along the Window's whole bottom edge, in the current Pane's folder, as `split_window_right` does. An older Host Server makes a normal split instead. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
 | `equalize_panes` | Unbound | Spread the current Window's Panes out evenly, as tmux's `select-layout -E` does. Muxify runs `select-layout` itself, so it works with no tmux config and on a Remote Environment. Terminal Focus only |
 | `resize_pane_left` | Unbound | Move the current Pane's border 10 cells left. Terminal Focus only |
 | `resize_pane_right` | Unbound | Move the current Pane's border 10 cells right. Terminal Focus only |

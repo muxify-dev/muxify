@@ -724,7 +724,7 @@ extension ConversationHead: Codable {
 }
 
 extension ConversationEntry: Codable {
-    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, call, thread, clipped, meta, turn }
+    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, call, thread, clipped, meta, notice, turn }
 
     private struct Thread: Codable {
         var id: String
@@ -732,10 +732,24 @@ extension ConversationEntry: Codable {
         var title: String
     }
 
+    private struct Notice: Codable {
+        var status: String?
+        var summary: String
+        var toolUses: Int?
+        var durationMs: Int?
+
+        private enum CodingKeys: String, CodingKey {
+            case status, summary
+            case toolUses = "tool_uses"
+            case durationMs = "duration_ms"
+        }
+    }
+
     private static let time = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        let notice = try values.decodeIfPresent(Notice.self, forKey: .notice)
         let thread = try values.decodeIfPresent(Thread.self, forKey: .thread)
         entry = Entry(
             index: try values.decode(Int.self, forKey: .index),
@@ -744,6 +758,7 @@ extension ConversationEntry: Codable {
             text: try values.decode(String.self, forKey: .text), call: try values.decodeIfPresent(String.self, forKey: .call),
             thread: thread.map { ThreadRef(id: $0.id, kind: $0.kind, title: $0.title) },
             meta: try values.decodeIfPresent(String.self, forKey: .meta).flatMap(Entry.Meta.init(rawValue:)),
+            notice: notice.map { Entry.Notice(status: $0.status, summary: $0.summary, toolUses: $0.toolUses, durationMs: $0.durationMs) },
             turn: try values.decodeIfPresent(Int.self, forKey: .turn) ?? 0)
         clipped = try values.decodeIfPresent(Int.self, forKey: .clipped)
     }
@@ -761,6 +776,8 @@ extension ConversationEntry: Codable {
         try values.encodeIfPresent(entry.thread.map { Thread(id: $0.id, kind: $0.kind, title: $0.title) }, forKey: .thread)
         try values.encodeIfPresent(clipped, forKey: .clipped)
         try values.encodeIfPresent(entry.meta?.rawValue, forKey: .meta)
+        try values.encodeIfPresent(entry.notice.map { Notice(status: $0.status, summary: $0.summary, toolUses: $0.toolUses, durationMs: $0.durationMs) },
+                                   forKey: .notice)
         try values.encode(entry.turn, forKey: .turn)
     }
 }

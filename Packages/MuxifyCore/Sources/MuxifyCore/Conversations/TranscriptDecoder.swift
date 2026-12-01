@@ -41,7 +41,7 @@ struct TranscriptDecoder {
                 if !markers.reversed().prefix(while: { $0.before == marker.before }).contains(marker) { markers.append(marker) }
             case .entry(let part):
                 entries.append(Entry(index: entries.count, at: part.at, role: part.role, tool: part.tool, text: part.text, call: part.call,
-                                     meta: part.meta, turn: turn))
+                                     meta: part.meta, notice: part.notice, turn: turn))
             }
         }
     }

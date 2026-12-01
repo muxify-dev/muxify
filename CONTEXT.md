@@ -335,6 +335,18 @@ _Avoid_: line, record, event, turn, message (when you mean the Entry)
 A message that the user sent from a Chat View, which the Agent's Transcript does not have yet. It shows at the end of the chat until the user Entry of its turn takes its place.
 _Avoid_: draft (that is the unsent text), queued message, optimistic row
 
+**Harness Entry**:
+An Entry that the Agent's program wrote on its own, not the user or the model: a slash command (role `command`), the output of a command (`command_output`), or a finished background task (`notice`). A command opens a turn. Its output and a Notice open none.
+_Avoid_: system message, meta message
+
+**Notice**:
+The Harness Entry for a finished background task, such as a sub-agent. It carries the task's status, summary, tool count and run time, and its text is the task's result. The Chat View shows it as one line that opens to the result.
+_Avoid_: notification, task message
+
+**Tool group**:
+One row of the Chat View that stands for a run of two or more tool calls with no other row between them. It shows how many tools ran and, while the last call has no result, the tool in use. The user opens it to see the tool rows. The Chat View keeps each group open or closed for the conversation.
+_Avoid_: tool run, tool batch, fold
+
 ### Layout
 
 **App Window**:

@@ -1,3 +1,13 @@
+/// What has Focus when a key comes: a side, or the Chat View, which shows a Pane in place of the Terminal. The Git View and no
+/// view at all are nil where a `KeyFocus?` is taken.
+public enum KeyFocus: Hashable, Sendable {
+    case terminal, browser, chatView
+
+    public init(_ side: PanelLayout.Side) {
+        self = side == .terminal ? .terminal : .browser
+    }
+}
+
 /// What a keybinding can do, with its default triggers.
 public protocol KeybindAction: CaseIterable, Hashable, RawRepresentable where RawValue == String {
     /// The defaults as the user spells them, so the template can show them.
@@ -6,6 +16,8 @@ public protocol KeybindAction: CaseIterable, Hashable, RawRepresentable where Ra
     /// The side that must have Focus for the keybind to act, or nil when it
     /// acts whatever has Focus.
     var requiredFocus: PanelLayout.Side? { get }
+    /// Whether the keybind also acts while the Chat View has Focus: it works on the Pane that the Chat View shows.
+    var actsInChatView: Bool { get }
 }
 
 extension KeybindAction {
@@ -15,10 +27,19 @@ extension KeybindAction {
 
     public var requiredFocus: PanelLayout.Side? { nil }
 
-    /// Whether the action acts while `focus`, the side with Focus or nil for
-    /// neither, has it: everywhere, or only on its required side.
-    public func acts(whileFocus focus: PanelLayout.Side?) -> Bool {
-        requiredFocus == nil || requiredFocus == focus
+    public var actsInChatView: Bool { false }
+
+    /// Whether the action acts while `focus`, the side or the Chat View with
+    /// Focus or nil for neither, has it: everywhere, on its required side, or
+    /// in the Chat View when it works there too.
+    public func acts(whileFocus focus: KeyFocus?) -> Bool {
+        guard let required = requiredFocus else { return true }
+        switch focus {
+        case .terminal: return required == .terminal
+        case .browser: return required == .browser
+        case .chatView: return actsInChatView
+        case nil: return false
+        }
     }
 
     /// Two actions can share a trigger when no Focus has both acting on it:
@@ -255,6 +276,14 @@ public enum ConfigAction: String, KeybindAction {
         default: nil
         }
     }
+
+    /// The Pane keys also act in the Chat View, on the Pane that it shows.
+    public var actsInChatView: Bool {
+        switch self {
+        case .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight, .splitWindowDown: true
+        default: false
+        }
+    }
 }
 
 /// What a keybind does while a Command Palette is open, from
@@ -374,7 +403,7 @@ public struct KeybindSet<Action: KeybindAction>: Equatable {
     /// The action that acts on `trigger` while `focus`, the side with Focus
     /// or nil for neither, has it. The action for that side wins over one
     /// that acts everywhere.
-    public func action(for trigger: KeyTrigger, focus: PanelLayout.Side?) -> Action? {
+    public func action(for trigger: KeyTrigger, focus: KeyFocus?) -> Action? {
         let owners = triggers.filter { $0.value.contains(trigger) }.map(\.key)
         return owners.first { $0.requiredFocus != nil && $0.acts(whileFocus: focus) }
             ?? owners.first { $0.requiredFocus == nil }
@@ -411,7 +440,7 @@ extension KeybindSet where Action == ConfigAction {
     /// Ghostty's own Cmd+N opens an App Window. New App Window has only the
     /// keys the Config gives it, so Cmd+N does nothing while no action acts
     /// on it under `focus`.
-    public func suppressesDefaultAppWindowShortcut(_ trigger: KeyTrigger, focus: PanelLayout.Side?) -> Bool {
+    public func suppressesDefaultAppWindowShortcut(_ trigger: KeyTrigger, focus: KeyFocus?) -> Bool {
         trigger == Self.ghosttyNewWindow && action(for: trigger, focus: focus) == nil
     }
 

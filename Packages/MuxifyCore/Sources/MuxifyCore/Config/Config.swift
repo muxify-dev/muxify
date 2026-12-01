@@ -634,8 +634,9 @@ public struct Config: Equatable {
         #   # make the Pane in that direction active; select_pane_previous and
         #   # select_pane_next the Pane before or after it in tmux's order. They run
         #   # tmux's select-pane themselves and are unbound.
-        #   # toggle_zoom_pane, split_pane_*, split_window_*, equalize_panes, resize_pane_*, select_pane_* and find_in_pane
-        #   # act only while the Terminal has Focus. find_in_page, select_next_tab, select_prev_tab,
+        #   # toggle_zoom_pane, equalize_panes, resize_pane_*, select_pane_* and find_in_pane act only while the
+        #   # Terminal has Focus. split_pane_* and split_window_* act while the Terminal or the Chat View has Focus.
+        #   # find_in_page, select_next_tab, select_prev_tab,
         #   # browser_back and browser_forward act only while the Browser has Focus. With Focus
         #   # elsewhere, their keys go on to Ghostty, the page or the menu.
         #   # resize_pane_* move the Pane's border 10 cells and are unbound.

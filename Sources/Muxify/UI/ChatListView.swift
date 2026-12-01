@@ -43,6 +43,10 @@ final class ChatListContainer: NSView {
     private var fontSize: CGFloat = 13
     /// The rows that the user opened, by identifier.
     private var openRows: Set<String> = []
+    /// The Tool groups that the user opened, by key. The Chat View keeps them for each conversation.
+    private var openGroups: Set<String> = []
+    /// The rows of the last `show`, before the open groups give their members: what a press on a group draws again.
+    private var folded: [ChatRowItem] = []
     /// Where the conversation's list goes once it has rows, as the Chat View kept it.
     private var pendingAnchor: ChatScrollAnchor? = .end
     /// The index of the last Entry held.
@@ -54,6 +58,8 @@ final class ChatListContainer: NSView {
 
     private static let margin: CGFloat = 16
     private static let gap: CGFloat = 8
+    /// How far a member of an open Tool group stands in from the margin.
+    private static let memberIndent: CGFloat = 16
     /// A scroll closer than this to the top asks for older Entries.
     private static let nearTop: CGFloat = 300
 
@@ -123,6 +129,7 @@ final class ChatListContainer: NSView {
             if key != shownKey {
                 pendingAnchor = chatView.anchor(for: key)
                 openRows = []
+                openGroups = chatView.openGroups(for: key)
                 left = nil
             }
             shownKey = key
@@ -130,21 +137,32 @@ final class ChatListContainer: NSView {
             rows.forEach { $0.removeFromSuperview() }
             rows = []
         }
-        let items = ChatRowItem.rows(entries: entries, markers: markers) + pending
-        let keep = currentKeep()
+        folded = ChatToolGroups.grouped(ChatRowItem.rows(entries: entries, markers: markers)) + pending
+        render(keeping: currentKeep(), entries: entries)
+    }
+
+    /// Whether the row of `item` shows what is inside: a Tool group by its key, any other row by its identifier.
+    private func isOpen(_ item: ChatRowItem) -> Bool {
+        if case .toolGroup(let key, _) = item.row { return openGroups.contains(key) }
+        return openRows.contains(item.id)
+    }
+
+    /// Makes the rows of `folded` with the members of the open groups, and keeps the ones that did not change.
+    private func render(keeping keep: Keep?, entries: [ConversationEntry]? = nil) {
+        let items = ChatToolGroups.flatten(folded, open: openGroups)
         if case .row = keep, left == nil { leaveEnd() }
-        lastEntry = entries.last?.entry.index
+        if let entries { lastEntry = entries.last?.entry.index }
         var held = Dictionary(rows.map { ($0.item.id, $0) }, uniquingKeysWith: { first, _ in first })
         var next: [ChatRowView] = []
         next.reserveCapacity(items.count)
         for item in items {
             let old = held.removeValue(forKey: item.id)
-            if let old, old.item == item, old.isOpen == openRows.contains(item.id) {
+            if let old, old.item == item, old.isOpen == isOpen(item) {
                 next.append(old)
             } else {
                 // A row whose item changed, as a tool call that got its result, is made again: the old one goes.
                 old?.removeFromSuperview()
-                let row = ChatRowView(item: item, isOpen: openRows.contains(item.id), fontSize: fontSize) { [weak self] in self?.pressed($0) }
+                let row = ChatRowView(item: item, isOpen: isOpen(item), fontSize: fontSize) { [weak self] in self?.pressed($0) }
                 document.addSubview(row)
                 next.append(row)
             }
@@ -158,15 +176,26 @@ final class ChatListContainer: NSView {
         switch item.row {
         case .thread(let ref, _, _):
             chatView.open(ref)
-        case .user(let entry), .assistant(let entry):
+        case .user(let entry), .assistant(let entry), .command(let entry):
             chatView.loadWhole(entry.entry.index)
+        case .commandOutput(let entry), .notice(let entry):
+            if toggle(item), entry.clipped != nil { chatView.loadWhole(entry.entry.index) }
         case .pending:
             break
         case .tool(let call, let result):
             if toggle(item) { [call, result].compactMap { $0 }.filter { $0.clipped != nil }.forEach { chatView.loadWhole($0.entry.index) } }
         case .marker(_, let entry):
             if toggle(item), let entry, entry.clipped != nil { chatView.loadWhole(entry.entry.index) }
+        case .toolGroup(let key, _):
+            toggleGroup(key)
         }
+    }
+
+    /// Opens or closes the Tool group, keeping the rows above it where they are. The Chat View keeps it for the conversation.
+    private func toggleGroup(_ key: String) {
+        if !openGroups.insert(key).inserted { openGroups.remove(key) }
+        chatView.setOpenGroups(openGroups, for: shownKey)
+        render(keeping: currentKeep())
     }
 
     /// Opens or closes the row, keeping the rows above it where they are. Whether it is open now.
@@ -211,8 +240,9 @@ final class ChatListContainer: NSView {
         let rowWidth = max(0, width - 2 * Self.margin)
         var y = Self.gap
         for row in rows {
-            let height = row.height(for: rowWidth)
-            let frame = NSRect(x: Self.margin, y: y, width: rowWidth, height: height)
+            let indent = row.item.isIndented ? min(Self.memberIndent, rowWidth) : 0
+            let height = row.height(for: rowWidth - indent)
+            let frame = NSRect(x: Self.margin + indent, y: y, width: rowWidth - indent, height: height)
             if row.frame != frame { row.frame = frame }
             y += height + Self.gap
         }

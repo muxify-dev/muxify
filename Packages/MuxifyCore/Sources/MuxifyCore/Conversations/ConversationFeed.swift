@@ -350,7 +350,8 @@ public final class ConversationFeed: @unchecked Sendable {
         var end = text.utf8.index(text.utf8.startIndex, offsetBy: limit)
         while end > text.startIndex, String.Index(end, within: text) == nil { end = text.utf8.index(before: end) }
         return ConversationEntry(entry: Entry(index: entry.index, at: entry.at, role: entry.role, tool: entry.tool, text: String(text[..<end]),
-                                              call: entry.call, thread: entry.thread, meta: entry.meta, turn: entry.turn), clipped: size)
+                                              call: entry.call, thread: entry.thread, meta: entry.meta, notice: entry.notice,
+                                              turn: entry.turn), clipped: size)
     }
 
     // MARK: - One subscriber
