@@ -28,6 +28,18 @@ extension GhosttyRuntimeDelegate {
     func ghosttyTerminalInput() {}
 }
 
+/// The URL to open for a link clicked in the terminal.
+enum TerminalLink {
+    /// Ghostty sends a clicked path as the bare text it matched, such as `/tmp/a.png` or `~/notes.md`. As
+    /// `URL(string:)` it has no scheme, and `NSWorkspace.open` fails on it with -50, so a path becomes a file URL.
+    static func url(_ text: String) -> URL? {
+        if text.hasPrefix("/") || text.hasPrefix("~/") || text == "~" {
+            return URL(fileURLWithPath: (text as NSString).expandingTildeInPath)
+        }
+        return URL(string: text) ?? URL(string: text.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? "")
+    }
+}
+
 /// The colors of the active Ghostty theme, for tinting Muxify's own chrome.
 struct TerminalTheme: Equatable {
     let background: NSColor
@@ -262,10 +274,7 @@ final class GhosttyRuntime {
             let raw = action.action.open_url
             guard let ptr = raw.url else { return false }
             let data = Data(bytes: ptr, count: Int(raw.len))
-            let string = String(decoding: data, as: UTF8.self)
-            guard let url = URL(string: string) ?? URL(string: string.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? "") else {
-                return false
-            }
+            guard let url = TerminalLink.url(String(decoding: data, as: UTF8.self)) else { return false }
             later { actionDelegate?.ghosttyOpenURL(url) }
         case GHOSTTY_ACTION_MOUSE_SHAPE:
             surfaceView?.setCursorShape(action.action.mouse_shape)
