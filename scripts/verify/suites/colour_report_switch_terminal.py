@@ -47,6 +47,10 @@ class ColourReportSwitchTerminal(unittest.TestCase):
     def test_twelve_switches_between_big_sessions_and_inside_one_never_wait_for_a_colour_report(self):
         big, small = self.windows('big'), self.windows('small')
         self.sandbox.show(small[-1])
+        # For about a second after launch the app's main thread is busy, and a link waits for it. One untimed switch
+        # there and back spends that time, so the timed switches measure a switch, not the launch.
+        self.switch(big[-1])
+        self.switch(small[-1])
         targets = [window for pair in zip(big, small) for window in pair][:12]
         targets += small[:3]
 
