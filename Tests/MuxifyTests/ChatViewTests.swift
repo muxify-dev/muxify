@@ -137,6 +137,30 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.statusLine, "Codex · blocked")
     }
 
+    func testTheStatusLineCountsTheSubagentsThatRunAndTheLatestActivityOfEachWins() {
+        let chat = ChatView(windowID: "@1")
+        let first = ThreadRef(id: "a1", kind: .claude, title: "one"), second = ThreadRef(id: "b2", kind: .claude, title: "two")
+        chat.receive([head("p", count: 5), entry(0, .user, "go"),
+                      .entry(made(1, .toolCall, "{}", tool: "Agent", call: "c1", thread: first)),
+                      .entry(made(2, .toolResult, "Async agent launched successfully.", tool: "Agent", call: "c1")),
+                      .entry(made(3, .toolCall, "{}", tool: "Agent", call: "c2", thread: second)),
+                      .entry(made(4, .toolResult, "Async agent launched successfully.", tool: "Agent", call: "c2"))])
+        XCTAssertEqual(chat.statusLine, "Claude Code · working · 2 sub-agents active")
+
+        chat.receive([.threadActivity(ThreadActivity(thread: "a1", tools: 1, now: .init(tool: "Bash", summary: "ls"))),
+                      .threadActivity(ThreadActivity(thread: "a1", tools: 2))])
+        XCTAssertEqual(chat.activity["a1"], ThreadActivity(thread: "a1", tools: 2), "an older activity replaced the latest")
+        XCTAssertEqual(chat.activeSubagents.map(\.ref.id), ["a1", "b2"])
+
+        let notice = Entry.Notice(status: "completed", summary: "done", taskID: "a1")
+        chat.receive([head("p", count: 6), .entry(ConversationEntry(entry: Entry(index: 5, at: nil, role: .notice, text: "", notice: notice, turn: 1)))])
+        XCTAssertEqual(chat.statusLine, "Claude Code · working · 1 sub-agent active")
+
+        chat.receive([head("q", count: 0)])
+        XCTAssertEqual(chat.statusLine, "Claude Code · working", "a new conversation kept the sub-agents of the old one")
+        XCTAssertEqual(chat.activity, [:])
+    }
+
     func testANewLinkAsksOnlyForTheEntriesAfterTheLastOneHeld() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
@@ -210,7 +234,7 @@ final class ChatViewTests: XCTestCase {
         link.sendConversation([head("a", count: 400)] + entries(200...399).map(ConversationItem.entry))
         let list = ChatListContainer(chatView: chat)
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
-        list.show(chat.entries, chat.markers, pending: [], of: chat.anchorKey, fontSize: 13)
+        list.show(chat.entries, chat.markers, activity: chat.activity, pending: [], of: chat.anchorKey, fontSize: 13)
         let scrollView = try XCTUnwrap(list.subviews.compactMap { $0 as? NSScrollView }.first)
         let clip = scrollView.contentView
         XCTAssertGreaterThan(clip.bounds.origin.y, 1000, "the list did not open at its end")
@@ -226,7 +250,7 @@ final class ChatViewTests: XCTestCase {
         link.answerConversationRequest(.success(entries(0...199)))
         await settle { chat.entries.count == 400 }
         XCTAssertEqual(chat.entries.first?.entry.index, 0)
-        list.show(chat.entries, chat.markers, pending: [], of: chat.anchorKey, fontSize: 13)
+        list.show(chat.entries, chat.markers, activity: chat.activity, pending: [], of: chat.anchorKey, fontSize: 13)
         let moved = try XCTUnwrap(scrollView.documentView?.subviews.compactMap { $0 as? ChatRowView }
             .first { $0.item.id == firstInView.item.id })
         XCTAssertEqual(moved.frame.minY - clip.bounds.origin.y, distance, accuracy: 0.5, "the row in view moved when older rows came in")
@@ -253,7 +277,7 @@ final class ChatViewTests: XCTestCase {
 
         link.sendConversation([head("p", count: 3, status: .blocked), entry(2, .assistant, "while it looks")], subscription: 0)
         XCTAssertEqual(chat.thread, thread, "a head of the same conversation closed the thread")
-        XCTAssertEqual(chat.statusLine, "Claude Code · blocked", "the Status line does not follow the Pane while a thread shows")
+        XCTAssertEqual(chat.statusLine, "Claude Code · blocked · 1 sub-agent active", "the Status line does not follow the Pane while a thread shows")
 
         chat.back()
         XCTAssertNil(chat.thread)

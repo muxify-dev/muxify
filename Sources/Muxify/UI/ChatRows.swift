@@ -11,7 +11,7 @@ enum ChatRow: Equatable {
     /// A run of two or more tool rows, folded into one row (`ChatToolGroups`). `key` names the group while it grows.
     case toolGroup(key: String, members: [ChatRowItem])
     /// A call that started a sub-agent, and its result.
-    case thread(ThreadRef, call: ConversationEntry, result: ConversationEntry?)
+    case thread(ThreadRef, call: ConversationEntry, result: ConversationEntry?, state: SubagentState = SubagentState())
     /// A Marker, or a user Entry that the app draws as one (`meta`), or both: a Marker and the Entry right after it that
     /// says what it means, as a compaction's summary.
     case marker(Marker.Kind, entry: ConversationEntry?)
@@ -87,7 +87,7 @@ struct ChatRowItem: Equatable {
                 let joined = rows[at]
                 switch joined.row {
                 case .tool(let callEntry, _): rows[at] = ChatRowItem(id: joined.id, index: joined.index, row: .tool(call: callEntry, result: entry))
-                case .thread(let ref, let callEntry, _): rows[at] = ChatRowItem(id: joined.id, index: joined.index, row: .thread(ref, call: callEntry, result: entry))
+                case .thread(let ref, let callEntry, _, _): rows[at] = ChatRowItem(id: joined.id, index: joined.index, row: .thread(ref, call: callEntry, result: entry))
                 default: break
                 }
             }
@@ -270,7 +270,7 @@ final class ChatRowView: NSView {
             let header = NSMutableAttributedString(attributedString: style.text(isOpen ? "▾ " : "▸ ", style.mono, .secondaryLabelColor))
             header.append(style.text(name, style.monoBold, .secondaryLabelColor))
             if !isOpen {
-                let summary = call.map { toolSummary($0.entry.text) } ?? firstLine(result?.entry.text ?? "")
+                let summary = call.map { ToolSummary.of($0.entry.text) } ?? ToolSummary.firstLine(result?.entry.text ?? "")
                 header.append(style.text("  " + summary, style.mono, .tertiaryLabelColor))
                 return [Block(text: header, style: .plain, singleLine: true)]
             }
@@ -292,10 +292,11 @@ final class ChatRowView: NSView {
             header.append(style.text(words.title, style.monoBold, .secondaryLabelColor))
             if !words.detail.isEmpty { header.append(style.text("  " + words.detail, style.mono, .tertiaryLabelColor)) }
             return [Block(text: header, style: .plain, singleLine: true)]
-        case .thread(let ref, _, let result):
+        case .thread(let ref, _, _, let state):
             let line = NSMutableAttributedString(attributedString: style.text("Sub-agent  ", style.small, .secondaryLabelColor))
             line.append(style.text(ref.title.isEmpty ? ref.kind.displayName : ref.title, .systemFont(ofSize: style.size, weight: .medium)))
-            line.append(style.text(result == nil ? "  ·  working  ›" : "  ›", style.small, .secondaryLabelColor))
+            let words = ChatSubagents.words(state)
+            line.append(style.text((words.map { "  ·  " + $0 } ?? "") + "  ›", style.small, .secondaryLabelColor))
             return [Block(text: line, style: .card, singleLine: true)]
         case .marker(let kind, let entry):
             let caption = kind.title + (entry == nil ? "" : isOpen ? "  ▾" : "  ▸")
@@ -339,20 +340,6 @@ final class ChatRowView: NSView {
             out.append(NSAttributedString(string: String(parsed[run.range].characters), attributes: attributes))
         }
         return out
-    }
-
-    private static func firstLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
-    }
-
-    /// The input of a tool call in a few words: the value that names what it acts on, else its first string.
-    static func toolSummary(_ input: String) -> String {
-        guard let object = try? JSONSerialization.jsonObject(with: Data(input.utf8)) as? [String: Any] else { return firstLine(input) }
-        for key in ["command", "file_path", "path", "pattern", "url", "query", "description", "prompt", "cmd"] {
-            if let value = object[key] as? String { return firstLine(value) }
-            if let value = object[key] as? [String] { return firstLine(value.joined(separator: " ")) }
-        }
-        return object.keys.sorted().lazy.compactMap { object[$0] as? String }.first.map(firstLine) ?? firstLine(input)
     }
 
     /// A tool call's JSON input, indented; a clipped one, which does not parse, as it is.
@@ -444,6 +431,9 @@ final class ChatRowView: NSView {
 
     // MARK: Pressing
 
+    /// A press on a row of a window that is not key acts at once, as a click in a list of the Sidebar does.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
     /// A press on a block of lines selects its text; the row's own press acts only on the rest: a header, a card, a Marker.
     /// A click on the text that selects nothing still presses a row whose text is its handle (see `pressesFromText`).
     override func mouseDown(with event: NSEvent) {
@@ -531,9 +521,13 @@ final class ChatTextView: NSTextView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func mouseDown(with event: NSEvent) {
+        // Also in a window that is not key: the selection is Copy's, so this view must be the one that has Focus.
+        window?.makeFirstResponder(self)
         super.mouseDown(with: event)
         if selectedRange().length == 0 { clicked?(event) }
     }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     override func keyDown(with event: NSEvent) { nextResponder?.keyDown(with: event) }
 

@@ -49,8 +49,7 @@ enum ChatToolGroups {
             return call?.entry.tool ?? result?.entry.tool ?? "tool"
         }
         if let last = members.last, case .tool(let call?, nil) = last.row {
-            let done = members.count - 1
-            return ("Used \(done) tool\(done == 1 ? "" : "s"), now using \(name(last))", ChatRowView.toolSummary(call.entry.text))
+            return label(done: members.count - 1, running: (name(last), ToolSummary.of(call.entry.text)))
         }
         var counts: [String: Int] = [:]
         var order: [String] = []
@@ -60,5 +59,12 @@ enum ChatToolGroups {
             counts[tool, default: 0] += 1
         }
         return ("Used \(members.count) tools", order.map { counts[$0]! > 1 ? "\($0) ×\(counts[$0]!)" : $0 }.joined(separator: " · "))
+    }
+
+    /// "Used 2 tools, now using Bash" with the summary of the call that runs, or "Used 2 tools" when none runs.
+    static func label(done: Int, running: (tool: String, summary: String)?) -> (title: String, detail: String) {
+        let used = "Used \(done) tool\(done == 1 ? "" : "s")"
+        guard let running else { return (used, "") }
+        return (used + ", now using " + running.tool, running.summary)
     }
 }

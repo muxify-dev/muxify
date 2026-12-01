@@ -210,7 +210,7 @@ final class TranscriptTests: XCTestCase {
             Row(8, .user, "Why does <command-name> show up here?"),
         ])
         XCTAssertEqual(read.entries[1].notice, Entry.Notice(status: "completed", summary: #"Background command "make verify > /tmp/v.log 2>&1" completed (exit code 0)"#,
-                                                            toolUses: 33, durationMs: 555586))
+                                                            toolUses: 33, durationMs: 555586, taskID: "af742d5c"))
         XCTAssertTrue(read.entries.enumerated().allSatisfy { $0.offset == 1 || $0.element.notice == nil })
     }
 

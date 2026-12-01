@@ -9,6 +9,8 @@ struct SubagentThreads {
     /// Claude Code: the `.meta.json` files read, and the thread that each gave, by the call that started it.
     private var readMetas: Set<String> = []
     private var byCall: [String: ThreadRef] = [:]
+    /// The Transcript file of each thread found, by thread id.
+    private(set) var files: [String: URL] = [:]
     /// Codex: the parent's id, and the `session_meta` of each rollout that was read, which never changes.
     private var parentID: String?
     private var rolloutMetas: [URL: [String: Any]] = [:]
@@ -41,6 +43,7 @@ struct SubagentThreads {
             readMetas.insert(name)
             let id = String(name.dropFirst("agent-".count).dropLast(".meta.json".count))
             byCall[call] = ThreadRef(id: id, kind: .claude, title: meta["description"] as? String ?? "")
+            files[id] = folder.appendingPathComponent("agent-\(id).jsonl")
         }
         guard !byCall.isEmpty else { return [:] }
         return Dictionary(uniqueKeysWithValues: calls.compactMap { entry in
@@ -69,6 +72,7 @@ struct SubagentThreads {
                   let name = path.split(separator: "/").last.map(String.init),
                   let spawn = unclaimed.firstIndex(where: { $0.name == name }) else { continue }
             found[unclaimed[spawn].index] = ThreadRef(id: id, kind: .codex, title: name)
+            files[id] = rollout
             unclaimed.remove(at: spawn)
             if unclaimed.isEmpty { break }
         }

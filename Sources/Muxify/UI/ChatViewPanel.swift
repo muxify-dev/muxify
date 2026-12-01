@@ -9,6 +9,8 @@ struct ChatViewPanel: View {
     @Environment(\.interfaceFontSize) private var fontSize
     /// The Pane's height.
     @State private var height: CGFloat = 0
+    /// The popover of the running sub-agents is open.
+    @State private var listsSubagents = false
 
     /// A plan's box takes 40% of the Pane and scrolls inside: a fixed box hid all of a short Pane.
     private var planHeight: CGFloat { height > 0 ? height * 0.4 : fontSize(320) }
@@ -34,19 +36,12 @@ struct ChatViewPanel: View {
                 .frame(height: fontSize(28))
                 Divider()
             } else if let status = chatView.statusLine {
-                Text(status)
-                    .font(fontSize.font(12))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 16)
-                    .frame(height: fontSize(26))
-                    .accessibilityIdentifier("chat-status")
+                statusLine(status, active: chatView.activeSubagents)
                 Divider()
             }
             ListAndCards {
                 ZStack {
-                    ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, pending: chatView.pendingRows,
+                    ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, activity: chatView.activity, pending: chatView.pendingRows,
                                  anchorKey: chatView.anchorKey,
                                  fontSize: fontSize(13))
                     if let empty = chatView.emptyState {
@@ -78,9 +73,61 @@ struct ChatViewPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        .onChange(of: chatView.activeSubagents.isEmpty) { _, none in if none { listsSubagents = false } }
         .background(Color(nsColor: .windowBackgroundColor))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-view")
+    }
+
+    /// The Status line. With sub-agents running it is a button, and its popover lists them: a pick opens that sub-agent's
+    /// chat, as a click on its row does.
+    @ViewBuilder
+    private func statusLine(_ status: String, active: [ChatSubagents.Running]) -> some View {
+        let text = Text(status)
+            .font(fontSize.font(12))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .frame(height: fontSize(26))
+        if active.isEmpty {
+            text.accessibilityIdentifier("chat-status")
+        } else {
+            Button { listsSubagents.toggle() } label: { text.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel(status)
+                .accessibilityIdentifier("chat-status")
+                .popover(isPresented: $listsSubagents, arrowEdge: .bottom) { subagentList(active) }
+        }
+    }
+
+    private func subagentList(_ active: [ChatSubagents.Running]) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(active, id: \.ref.id) { running in
+                Button {
+                    listsSubagents = false
+                    chatView.open(running.ref)
+                } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(running.ref.title.isEmpty ? running.name : "\(running.name) · \(running.ref.title)")
+                            .font(fontSize.font(12, weight: .medium))
+                        if let now = running.nowUsing {
+                            Text(now).font(fontSize.font(11)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("chat-subagent-\(running.ref.id)")
+            }
+        }
+        .padding(6)
+        .frame(width: fontSize(320))
     }
 
     private var input: some View {

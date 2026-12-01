@@ -347,6 +347,14 @@ _Avoid_: notification, task message
 One row of the Chat View that stands for a run of two or more tool calls with no other row between them. It shows how many tools ran and, while the last call has no result, the tool in use. The user opens it to see the tool rows. The Chat View keeps each group open or closed for the conversation.
 _Avoid_: tool run, tool batch, fold
 
+**Thread activity**:
+What a running sub-agent does now, read from the sub-agent's own Transcript: how many tool calls finished and the call that has no result yet. The Host sends it as a `thread_activity` item of the Conversation Feed each time that Transcript grows, and the latest one for a thread replaces the ones before. A thread row shows it in the words of a Tool group.
+_Avoid_: sub-agent progress, thread status
+
+**Active sub-agent**:
+A sub-agent of the conversation that still runs. Its call has no result, or its result is only the launch of a background task and no Notice has named its thread (a Notice's `task_id` is the thread's id). The Status line of the Chat View counts the active sub-agents and lists them.
+_Avoid_: running agent, live thread
+
 ### Layout
 
 **App Window**:
