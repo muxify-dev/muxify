@@ -83,6 +83,20 @@ final class EventuallyTests: XCTestCase {
         XCTAssertEqual(failures.messages, ["the condition never held"])
     }
 
+    @MainActor
+    func testTheAsyncFormLooksAtASyncConditionOnTheCallersActor() async {
+        var offMain = 0
+        var looks = 0
+        let failures = Failures()
+        await eventually("the third look never came", scale: 1, fail: failures.add) {
+            if !Thread.isMainThread { offMain += 1 }
+            looks += 1
+            return looks == 3
+        }
+        XCTAssertEqual(offMain, 0, "a main-actor test's condition ran off the main thread")
+        XCTAssertEqual(failures.messages, [])
+    }
+
     func testTheScaleIsOneUnlessTheEnvironmentSetsOneOrMore() {
         XCTAssertEqual(TestTime.scale(from: [:]), 1)
         for value in ["", " ", "fast", "0", "0.5", "-3", "nan", "inf"] {
