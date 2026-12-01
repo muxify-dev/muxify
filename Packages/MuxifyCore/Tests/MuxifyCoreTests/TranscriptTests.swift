@@ -288,6 +288,32 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(SubagentRun.running(in: decoder.entries), [])
     }
 
+    func testASubagentsNoticeOpensToTheReportItHandedBackInEitherShape() {
+        let pointer = #"This agent's report was delivered to you as a message from \"%@\" (its SubagentHandback call). Read it there; it is not repeated here.\n"#
+        func notice(_ id: String) -> String {
+            #"<task-notification>\n<task-id>\#(id)</task-id>\n<status>completed</status>\n<summary>Agent \"\#(id)\" finished</summary>\n<result>\#(pointer.replacingOccurrences(of: "%@", with: id))</result>\n<usage><tool_uses>2</tool_uses><duration_ms>60000</duration_ms></usage>\n</task-notification>"#
+        }
+        let read = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"user","message":{"role":"user","content":"go"}}"#,
+            // The Agent was in a turn: the hand-back and the notice are both queued attachments.
+            #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"<agent-message from=\"a1\">framed</agent-message>","commandMode":"prompt","isMeta":true,"origin":{"kind":"peer","from":"a1","senderTaskId":"a1","handback":true,"handbackReportText":"Q1: a\n\nQ2: b"}}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"\#(notice("a1"))","commandMode":"task-notification","origin":{"kind":"task-notification"}}}"#,
+            // The Agent was idle: the hand-back is a meta user record, the notice a user record.
+            #"{"type":"user","isMeta":true,"origin":{"kind":"peer","from":"a2","senderTaskId":"a2","handback":true,"handbackReportText":"Every claim holds."},"message":{"role":"user","content":"Another Claude session sent a message: framed"}}"#,
+            #"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"\#(notice("a2"))"}}"#,
+            // The same task notifies again with no new hand-back: the report went with the first notice.
+            #"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"\#(notice("a2"))"}}"#,
+        ]), kind: .claude)
+        XCTAssertEqual(read.entries.map(Row.init), [
+            Row(0, .user, "go"),
+            Row(1, .notice, "Q1: a\n\nQ2: b"),
+            Row(2, .notice, "Every claim holds."),
+            Row(3, .notice, #"This agent's report was delivered to you as a message from "a2" (its SubagentHandback call). Read it there; it is not repeated here."#),
+        ])
+        XCTAssertEqual(read.entries.map { $0.notice?.taskID }, [nil, "a1", "a2", "a2"])
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 1, 1])
+    }
+
     func testAMarkerThatRepeatsTheOneBeforeItWithNoEntryBetweenIsKeptOnce() {
         let read = TranscriptReader.conversation(in: jsonLines([
             #"{"type":"user","message":{"role":"user","content":"go"}}"#,
