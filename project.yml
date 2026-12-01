@@ -119,10 +119,16 @@ targets:
       - name: Stamp the Debug update key
         script: "\"$PROJECT_DIR/scripts/stamp-debug-update-key.sh\""
         basedOnDependencyAnalysis: false
+        # The processed Info.plist as an input: without it Xcode may process the plist after this edit and undo it.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
       # Every app carries its build line, which its hello to a Host Server sends.
       - name: Stamp the build line
         script: "\"$PROJECT_DIR/scripts/stamp-build-line.sh\""
         basedOnDependencyAnalysis: false
+        # The processed Info.plist as an input: without it Xcode may process the plist after this edit and undo it.
+        inputFiles:
+          - $(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)
   # Compile app code directly into an unhosted test bundle. Native-window tests
   # do not start Ghostty or attach to the user's tmux.
   MuxifyTests:
