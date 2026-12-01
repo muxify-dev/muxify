@@ -22,6 +22,8 @@ final class TopicWireTests: XCTestCase {
             .moveSession(to: .before(session)), .moveSession(to: .up), .moveSession(to: .down), .sortSessions,
             .tags(.set([Tag(name: "backend")!])), .note("Bisect"), .note(nil),
             .newWindow(command: ["make", "test"]), .newSession(sessionPath: "/work", name: "notes"), .renameSession(name: "n"),
+            .newSession(sessionPath: "/work", name: nil, command: ["claude", "Read x.md"]),
+            .addSession(sessionPath: "/work", workingCopy: .directory, chosenName: "agent", command: ["claude", "Read x.md"]),
             .renameWindow(name: "w"), .zoomPane, .killWindow, .killSession, .pin, .unpin, .moveCard(.up), .moveCard(.down),
             .moveCard(.before(.topic(.id("fix")))), .moveCard(.after(.liveSession(session))), .moveCard(.trade(.topic(.id("fix")))), .replaceFromBench(with: .liveSession(session)),
             .chooseInPlay([.liveSession(session), .topic(.named("Fix"))]),
@@ -35,6 +37,14 @@ final class TopicWireTests: XCTestCase {
             XCTAssertTrue(text.contains(#""version":2"#), text)
         }
         XCTAssertEqual(try json(EnvironmentCommand.create(title: "Fix")), #"{"create":{"title":"Fix"}}"#)
+        XCTAssertEqual(try json(EnvironmentCommand.newSession(sessionPath: "/work", name: nil, command: ["claude", "Read x.md"])),
+                       #"{"new_session":{"command":["claude","Read x.md"],"directory":"/work"}}"#)
+        // Muxify Mobile sends Add a Session and New Session with no command.
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentCommand.self, from: Data(#"{"new_session":{"directory":"/work","name":"web"}}"#.utf8)),
+                       .newSession(sessionPath: "/work", name: "web"))
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentCommand.self,
+                                                from: Data(#"{"add_session":{"directory":"/work","working_copy":{"directory":{}},"chosen_name":"api"}}"#.utf8)),
+                       .addSession(sessionPath: "/work", workingCopy: .directory, chosenName: "api"))
         XCTAssertEqual(try json(EnvironmentCommand.moveSession(to: .up)), #"{"move_session":{"to":{"up":{}}}}"#)
         XCTAssertEqual(try json(TopicWorkingCopyChoice.newWorktree(from: "/work", start: .branch("fix"))), #"{"new_worktree":{"branch":"fix","from":"/work"}}"#)
         XCTAssertEqual(try json(TopicWorkingCopyChoice.newWorktree(from: "/work", start: .ref("main"))), #"{"new_worktree":{"base":"main","from":"/work"}}"#)

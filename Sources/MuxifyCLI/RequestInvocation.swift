@@ -9,8 +9,9 @@ struct RequestInvocation: Equatable {
         case new(title: String, tags: [Tag])
         /// `directory` resolves to its row of the New Topic list. `newWorktree` asks for a new Worktree from that
         /// row's Worktree, which starts as it says. `name` is the Session's exact name in the Topic, which the caller chose:
-        /// a Session of the Topic that has it is found, not made again.
-        case addSession(directory: String, newWorktree: WorktreeStart?, name: String? = nil)
+        /// a Session of the Topic that has it is found, not made again. `command` is the argument vector after `--`,
+        /// which the new Session's shell runs.
+        case addSession(directory: String, newWorktree: WorktreeStart?, name: String? = nil, command: [String]? = nil)
         /// `removeWorktrees` removes each Worktree that the Settle sheet offers to remove, as if each box were selected.
         case settle(removeWorktrees: Bool, killSessions: Bool = false)
         case forget(removeWorktrees: Bool, killSessions: Bool = false)
@@ -48,8 +49,9 @@ struct RequestInvocation: Equatable {
         case removeWindowFromTopic(session: String?)
         /// `command` is the argument vector after `--`; nil starts the default shell.
         case newWindow(command: [String]?)
-        /// `directory` is as typed; it resolves to a real directory when the command runs.
-        case newSession(directory: String, name: String?)
+        /// `directory` is as typed; it resolves to a real directory when the command runs. `command` is the argument
+        /// vector after `--`, which the new Session's shell runs.
+        case newSession(directory: String, name: String?, command: [String]? = nil)
         case renameSession(name: String)
         case renameWindow(name: String)
         case zoomPane
@@ -137,7 +139,7 @@ struct RequestInvocation: Equatable {
                 return .rerun
             // Without a new Worktree, a second run finds the Session by its name. A new Worktree has setup that only
             // the first run can type into the Session.
-            case .addSession(_, let newWorktree, let name):
+            case .addSession(_, let newWorktree, let name, _):
                 return name != nil && newWorktree == nil ? .rerun : .inDoubt
             // A second run could apply these twice: a move from the place where the first run left the card, a
             // Session or a Window that tmux makes again, a Topic that is no longer where the first run found it.
@@ -585,18 +587,18 @@ extension RequestInvocation {
     private func request(sessionPaths: [SessionPath], service: EnvironmentService) throws -> EnvironmentCommand {
         switch command {
         case .new(let title, let tags): return .create(title: title, tags: tags.isEmpty ? nil : tags)
-        case .addSession(let path, let newWorktree, let name):
+        case .addSession(let path, let newWorktree, let name, let command):
             let directory = try Self.directory(path)
             // A folder in no SessionPath goes to the service as typed, which fails with the Config's own words.
             guard let choice = SessionChoice.containing(directory, in: sessionPaths) else {
-                return .addSession(sessionPath: directory.real, workingCopy: .directory, chosenName: name)
+                return .addSession(sessionPath: directory.real, workingCopy: .directory, chosenName: name, command: command)
             }
             if newWorktree != nil, choice.worktree == nil {
                 throw CLIError("--worktree needs a git repository, and \(choice.directory.path) is not one", exitCode: 2)
             }
             // The same choice as the Add Session sheet makes for this row.
             return .addSession(sessionPath: choice.sessionPath.folder.path, workingCopy: choice.workingCopy(newWorktree: newWorktree != nil, start: newWorktree ?? .head), name: choice.name,
-                               chosenName: name)
+                               chosenName: name, command: command)
         case .forget(let remove, let kill):
             guard let target = target ?? caller.map(EnvironmentTarget.pane),
                   var choices = try? service.forgetChoices(for: target).get() else { return .forget(choices: [], worktrees: []) }
@@ -655,7 +657,8 @@ extension RequestInvocation {
             }
             return .removeAndKill(worktrees: [worktree.id])
         case .newWindow(let command): return .newWindow(command: command)
-        case .newSession(let path, let name): return .newSession(sessionPath: try Self.directory(path).real, name: name)
+        case .newSession(let path, let name, let command):
+            return .newSession(sessionPath: try Self.directory(path).real, name: name, command: command)
         case .renameSession(let name): return .renameSession(name: name)
         case .renameWindow(let name): return .renameWindow(name: name)
         case .zoomPane: return .zoomPane

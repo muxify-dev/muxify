@@ -227,16 +227,20 @@ enum CLIVerbs {
             guard parsed.operands.isEmpty, kill || !removeWorktree else { throw CLIError.usage }
             return .request(try RequestInvocation(.removeSessionFromTopic(kill: kill, removeWorktree: removeWorktree), parsed: parsed))
         },
-        CLIVerb(path: .sessionNew, synopsis: "<dir> [--name <name>] [--json]", options: [.value("--name"), .flag("--json")],
+        CLIVerb(path: .sessionNew, synopsis: "<dir> [--name <name>] [--json] [-- <command> [<argument>...]]",
+                options: [.value("--name"), .flag("--json")], afterDashes: .command,
                 help: """
                 Makes a No Topic Session in <dir>, as New tmux Session does. Its name is the
                 Session Path's name, or <name>; a name that a Session has gets +2, +3.
                 Prints the id of its Window.
                   --name <name>   name the Session
+                  -- <command>    type this command into the Session's shell, so the Session
+                                  starts with it in one Window, e.g. -- claude "Read /tmp/task.md".
+                                  The shell stays when the command ends.
                 """) { parsed in
             let name = try parsed.value("--name")
-            guard parsed.operands.count == 1, name?.isEmpty != true else { throw CLIError.usage }
-            return .request(try RequestInvocation(.newSession(directory: parsed.operands[0], name: name), parsed: parsed))
+            guard parsed.operands.count == 1, name?.isEmpty != true, parsed.command?.isEmpty != true else { throw CLIError.usage }
+            return .request(try RequestInvocation(.newSession(directory: parsed.operands[0], name: name, command: parsed.command), parsed: parsed))
         },
         CLIVerb(path: .sessionRename, synopsis: "\"name\" [--session <name|id> | --window <id> | --pane <id>] [--json]",
                 options: [.flag("--json")], targets: [.session, .window, .pane],
@@ -615,8 +619,9 @@ enum CLIVerbs {
             guard parsed.operands.isEmpty else { throw CLIError.usage }
             return .sessionPaths(SessionPathsInvocation(.refresh, parsed: parsed))
         },
-        topicVerb(.topicAddSession, synopsis: "<dir> [--name <name>] [--worktree [--base <ref> | --branch <name>]]\n\(topicTarget) [--json]",
-                  options: [.value("--name"), .flag("--worktree"), .value("--base"), .value("--branch")],
+        topicVerb(.topicAddSession,
+                  synopsis: "<dir> [--name <name>] [--worktree [--base <ref> | --branch <name>]]\n\(topicTarget) [--json] [-- <command> [<argument>...]]",
+                  options: [.value("--name"), .flag("--worktree"), .value("--base"), .value("--branch")], afterDashes: .command,
                   help: """
                   Creates another Session at <dir> in this Pane's Topic, even if that folder is already used.
                     --name <name>    name the Session <name> in the Topic. When the Topic has a Session
@@ -626,16 +631,20 @@ enum CLIVerbs {
                     --branch <name>  check out the local branch <name> in the new Worktree. No other
                                      Worktree can have it checked out. Settle removes the Worktree
                                      and keeps the branch.
+                    -- <command>     type this command into the new Session's shell, after the
+                                     Worktree's postCreate, so the Session starts with it in one
+                                     Window, e.g. -- claude "Read /tmp/task.md". The shell stays when
+                                     the command ends. A Session that --name finds runs nothing.
                   """) { parsed in
             let base = try plainValue("--base", in: parsed), branch = try plainValue("--branch", in: parsed)
             let name = try plainValue("--name", in: parsed)
-            guard parsed.operands.count == 1, base == nil || branch == nil else { throw CLIError.usage }
+            guard parsed.operands.count == 1, base == nil || branch == nil, parsed.command?.isEmpty != true else { throw CLIError.usage }
             guard parsed.flag("--worktree") else {
                 guard base == nil, branch == nil else { throw CLIError.usage }
-                return .addSession(directory: parsed.operands[0], newWorktree: nil, name: name)
+                return .addSession(directory: parsed.operands[0], newWorktree: nil, name: name, command: parsed.command)
             }
             let start: WorktreeStart = branch.map(WorktreeStart.branch) ?? base.map(WorktreeStart.ref) ?? .head
-            return .addSession(directory: parsed.operands[0], newWorktree: start, name: name)
+            return .addSession(directory: parsed.operands[0], newWorktree: start, name: name, command: parsed.command)
         },
         topicVerb(.topicForget, synopsis: "[--kill-sessions] [--remove-worktrees] \(topicTarget) [--json]",
                   options: [.flag("--kill-sessions"), .flag("--remove-worktrees")],

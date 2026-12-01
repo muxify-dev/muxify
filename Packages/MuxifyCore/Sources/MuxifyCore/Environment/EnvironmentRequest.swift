@@ -342,8 +342,10 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     case create(title: String, tags: [Tag]? = nil)
     /// Adds a Session for `sessionPath` to the target's Topic. `name` starts the Session's name, and a name that a
     /// Session has gets `+2`. `chosenName` is the Session's exact name in the Topic: when the Topic has a Session with
-    /// that name, the command finds it and adds nothing, so the command can run again.
-    case addSession(sessionPath: String, workingCopy: TopicWorkingCopyChoice, name: String? = nil, chosenName: String? = nil)
+    /// that name, the command finds it and adds nothing, so the command can run again. `command` is typed into the
+    /// first Pane of a Session that the request makes, after its Worktree's postCreate, so the shell stays when it ends.
+    case addSession(sessionPath: String, workingCopy: TopicWorkingCopyChoice, name: String? = nil, chosenName: String? = nil,
+                    command: [String]? = nil)
     /// Empty `choices` take the default choice for each Session.
     case settle(choices: [TopicSettleSession])
     case forget(choices: [TopicSettleSession], worktrees: [String])
@@ -383,8 +385,8 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// `command` runs in place of the default shell.
     case newWindow(command: [String]?)
     /// A No Topic Session in the folder `sessionPath`. `name` nil takes the Session Path's name. A name that a
-    /// Session has gets +2, +3, and so on.
-    case newSession(sessionPath: String, name: String?)
+    /// Session has gets +2, +3, and so on. `command` is typed into the Session's first Pane, as for `addSession`.
+    case newSession(sessionPath: String, name: String?, command: [String]? = nil)
     /// Renames the target's Session. A Session in an open Topic keeps the Topic's slug after the name, and a name
     /// that another Session has gets +2.
     case renameSession(name: String)
@@ -490,6 +492,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     private enum NewSessionCodingKeys: String, CodingKey {
         case sessionPath = "directory"
         case name
+        case command
     }
 
     private enum AddSessionCodingKeys: String, CodingKey {
@@ -497,6 +500,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
         case name
         case workingCopy = "working_copy"
         case chosenName = "chosen_name"
+        case command
     }
 
     private enum ForgetSettledCodingKeys: String, CodingKey {

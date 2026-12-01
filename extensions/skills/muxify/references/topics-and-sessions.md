@@ -16,7 +16,7 @@ A Topic is one thing the user wants to get done. It groups Sessions, and its Ses
 ## Add to the Topic
 
 - `muxify window new -- <command>` makes a Window in your Session and runs the command there. Use it for a process that must keep running, such as a dev server or a watcher, so the user can see it and stop it. It prints the new Window's id.
-- `muxify topic add-session <dir>` makes a Session in another folder for this Topic. `--worktree` makes a new Worktree on a new branch named from the Topic, so your work does not change the user's checkout.
+- `muxify topic add-session <dir>` makes a Session in another folder for this Topic. `--worktree` makes a new Worktree on a new branch named from the Topic, so your work does not change the user's checkout. `-- <command>` types the command into the new Session's shell, so an Agent starts there in one Window: see "Start an agent in a new Session" in [agents.md](agents.md).
 - `muxify window move` moves a Window to another Session or Topic.
 - `muxify session move --topic <id|label>` moves a whole Session into an open Topic. `muxify session move --new-topic ["title"]` moves it into a new Topic, which is a Guest. A new Topic from a Board Session, a Session in no Topic that has a card on the Board, takes that card's place. `--session <name|id>` names the Session, else your own Session moves.
 

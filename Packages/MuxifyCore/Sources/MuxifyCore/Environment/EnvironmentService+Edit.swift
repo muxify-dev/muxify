@@ -84,10 +84,13 @@ extension EnvironmentService {
                 phase = .changesStarted
             }
             let made = try executor.run(edit.commands, client: client)
-            if let postCreate, let pane = made?.pane {
+            let typed = [postCreate, request.command.launchCommand.map(TmuxObjectPlan.shellCommand)].compactMap { $0 }
+            if !typed.isEmpty, let pane = made?.pane {
                 server.reportColours(beforeTypingInto: pane.rawValue)
-                try server.run(["send-keys", "-t", pane.rawValue, "-l", postCreate])
-                try server.run(["send-keys", "-t", pane.rawValue, "Enter"])
+                for line in typed {
+                    try server.run(["send-keys", "-t", pane.rawValue, "-l", line])
+                    try server.run(["send-keys", "-t", pane.rawValue, "Enter"])
+                }
             }
             switch edit.completion {
             case .save(let record):
@@ -133,7 +136,7 @@ extension EnvironmentService {
             var record = TopicRecord(newTopic: id, title: title, slug: TopicNaming.slug(title: title, records: records), now: Date())
             record.tags = tags
             return Planned(edit: TopicEdit(record: record, commands: [], selection: .emptyTopic(record.id)))
-        case .addSession(let repositoryPath, let choice, let name, let chosenName):
+        case .addSession(let repositoryPath, let choice, let name, let chosenName, _):
             let topic = try openTopic(request.target, caller: request.caller, records: records, snapshot: snapshot, client: client)
             let sessionPath = try sessionPath(at: repositoryPath)
             let plan = try TopicSessionPlan(topic: topic, sessionPath: sessionPath, workingCopy: workingCopy(choice, of: sessionPath),
@@ -313,7 +316,7 @@ extension EnvironmentService {
             let ends = session || !snapshot.windows.contains { $0.sessionID == window.sessionID && $0.id != window.id }
             return Planned(edit: try kill.get(), endedSession: ends && topic == nil && !window.savedSessionID.isEmpty ? window.savedSessionID : nil,
                            stopped: TmuxObjectPlan.agents(killedBy: window, session: session, in: snapshot))
-        case .newSession(let path, let name):
+        case .newSession(let path, let name, _):
             let launch = try sessionPath(at: path)
             let base = name ?? launch.name
             guard (try? SessionNaming.validate(base)) != nil else { throw TopicRequestError.sessionNameInvalid(base) }
