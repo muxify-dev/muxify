@@ -1,11 +1,11 @@
 import Foundation
 
 /// Turns a Transcript into Entries and Markers as its bytes arrive, in pieces of any size. It keeps all that crosses a
-/// line: the tool names that later results need, the turn, the next index, the last Marker and the partial last line.
+/// line: what the vendor decoder remembers for later records, the turn, the next index, the last Marker and the partial last line.
 /// `TranscriptReader` feeds it a whole file and `ConversationTail` feeds it the appends, so one pass numbers both.
 struct TranscriptDecoder {
-    private let decode: (([String: Any], inout [String: String]) -> [TranscriptItem])?
-    private var toolNames: [String: String] = [:]
+    private let decode: (([String: Any], inout TranscriptMemory) -> [TranscriptItem])?
+    private var memory = TranscriptMemory()
     private var pending = Data()
     private var turn = 0
     private(set) var entries: [Entry] = []
@@ -58,7 +58,7 @@ struct TranscriptDecoder {
         // a read of a big file from holding all of them at once.
         return pooled {
             guard let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return false }
-            add(decode(record, &toolNames))
+            add(decode(record, &memory))
             return true
         }
     }

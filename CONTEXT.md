@@ -340,7 +340,7 @@ An Entry that the Agent's program wrote on its own, not the user or the model: a
 _Avoid_: system message, meta message
 
 **Notice**:
-The Harness Entry for a finished background task, such as a sub-agent. It carries the task's status, summary, tool count and run time, and its text is the task's result. The Chat View shows it as one line that opens to the result.
+The Harness Entry for a finished background task, such as a sub-agent. It carries the task's status, summary, tool count and run time, and its text is the task's result. For a sub-agent that handed back a report, the text is that report. The Chat View shows it as one line that opens to the result.
 _Avoid_: notification, task message
 
 **Tool group**:

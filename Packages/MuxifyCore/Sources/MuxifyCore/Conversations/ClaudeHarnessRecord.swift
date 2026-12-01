@@ -40,6 +40,14 @@ enum ClaudeHarnessRecord {
         }
     }
 
+    /// A sub-agent's notice only points to the report that it handed back before it, so the notice takes that report as
+    /// its result. A report goes to one notice: a later notice for the same task keeps its own result.
+    func withHandback(from memory: inout TranscriptMemory) -> ClaudeHarnessRecord {
+        guard case .notice(_, let notice) = self, let task = notice.taskID,
+              let report = memory.handbacks.removeValue(forKey: task) else { return self }
+        return .notice(result: report.trimmingCharacters(in: .whitespacesAndNewlines), notice)
+    }
+
     private static func notice(_ text: String) -> Entry.Notice {
         let usage = text.range(of: "</result>", options: .backwards).map { String(text[$0.upperBound...]) } ?? text
         func count(_ tag: String) -> Int? { body(tag, in: usage).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }

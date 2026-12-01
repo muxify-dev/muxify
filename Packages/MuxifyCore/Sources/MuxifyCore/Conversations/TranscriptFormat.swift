@@ -21,12 +21,20 @@ enum TranscriptItem {
     case turnStart
 }
 
+/// What a line decoder keeps from one record for a record that comes later.
+struct TranscriptMemory {
+    /// The tool of each tool call, by the call's id, for the result.
+    var toolNames: [String: String] = [:]
+    /// The report that each Claude sub-agent handed back, by its task id, for the task notification after it.
+    var handbacks: [String: String] = [:]
+}
+
 /// How each Agent CLI writes a conversation. These formats are not a public contract, so a record that a decoder does
 /// not know gives no Entries and no Markers. Thinking is never an Entry, and each part of a vendor message is an Entry of
 /// its own.
 enum TranscriptFormat {
-    /// One JSON record on each line. `toolNames` maps the id of a tool call to its tool, for the result that comes later.
-    case jsonLines((_ record: [String: Any], _ toolNames: inout [String: String]) -> [TranscriptItem])
+    /// One JSON record on each line.
+    case jsonLines((_ record: [String: Any], _ memory: inout TranscriptMemory) -> [TranscriptItem])
     /// One JSON document, as `opencode export` prints it.
     case document((_ root: Any) -> [TranscriptItem])
 
@@ -46,7 +54,7 @@ enum TranscriptFormat {
 
     private static let claudeInterruptPrefix = "[Request interrupted by user"
 
-    private static func claude(_ record: [String: Any], _ toolNames: inout [String: String]) -> [TranscriptItem] {
+    private static func claude(_ record: [String: Any], _ memory: inout TranscriptMemory) -> [TranscriptItem] {
         let type = record["type"] as? String
         if type == "system" {
             switch record["subtype"] as? String {
@@ -55,7 +63,8 @@ enum TranscriptFormat {
             default: return []
             }
         }
-        if type == "attachment" { return claudeQueuedPrompt(record) }
+        if type == "attachment" { return claudeQueuedPrompt(record, &memory) }
+        if keepHandback(record["origin"], in: &memory) { return [] }
         guard let type, type == "user" || type == "assistant", record["isMeta"] as? Bool != true,
               let message = record["message"] as? [String: Any], message["role"] as? String == type else { return [] }
         let at = date(record["timestamp"])
@@ -71,7 +80,7 @@ enum TranscriptFormat {
             if text.hasPrefix(claudeInterruptPrefix) {
                 return [.marker(.aborted), .entry(EntryPart(at: at, role: role, text: text, meta: .interrupt))]
             }
-            if let harness = ClaudeHarnessRecord(text, origin: origin) { return harness.items(at: at) }
+            if let harness = ClaudeHarnessRecord(text, origin: origin) { return harness.withHandback(from: &memory).items(at: at) }
             return isMachineMade ? [.entry(EntryPart(at: at, role: role, text: text))] : prompt(at: at, text: text)
         }
         let errorMarker: [TranscriptItem] = record["isApiErrorMessage"] as? Bool == true ? [.marker(.apiError)] : []
@@ -83,11 +92,11 @@ enum TranscriptFormat {
             case "tool_use":
                 let name = part["name"] as? String ?? ""
                 let id = part["id"] as? String
-                if let id { toolNames[id] = name }
+                if let id { memory.toolNames[id] = name }
                 return [.entry(EntryPart(at: at, role: .toolCall, tool: name, text: compactJSON(part["input"]), call: id))]
             case "tool_result":
                 let id = part["tool_use_id"] as? String
-                return [.entry(EntryPart(at: at, role: .toolResult, tool: id.flatMap { toolNames[$0] }, text: text(of: part["content"]),
+                return [.entry(EntryPart(at: at, role: .toolResult, tool: id.flatMap { memory.toolNames[$0] }, text: text(of: part["content"]),
                                          call: id))]
             default:
                 return []
@@ -100,15 +109,16 @@ enum TranscriptFormat {
     /// A prompt that a person sent opens a turn; an older Claude Code wrote no origin for it. A finished background task
     /// is a Notice, as its user record is when the Agent was idle, and only that Notice ends the task's thread. Other
     /// queued text that no person sent, such as a sub-agent's hand-back, gives no Entry.
-    private static func claudeQueuedPrompt(_ record: [String: Any]) -> [TranscriptItem] {
+    private static func claudeQueuedPrompt(_ record: [String: Any], _ memory: inout TranscriptMemory) -> [TranscriptItem] {
         guard let attachment = record["attachment"] as? [String: Any], attachment["type"] as? String == "queued_command" else { return [] }
+        if keepHandback(attachment["origin"], in: &memory) { return [] }
         let origin = (attachment["origin"] as? [String: Any])?["kind"] as? String
         let text = attachment["prompt"] as? String ?? self.text(of: attachment["prompt"])
         let at = date(record["timestamp"])
         switch attachment["commandMode"] as? String {
         case "task-notification":
             guard let notice = ClaudeHarnessRecord(text, origin: origin), case .notice = notice else { return [] }
-            return notice.items(at: at)
+            return notice.withHandback(from: &memory).items(at: at)
         case "prompt":
             guard origin == nil || origin == "human", !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
             return prompt(at: at, text: text)
@@ -117,9 +127,21 @@ enum TranscriptFormat {
         }
     }
 
+    /// A sub-agent's hand-back is its final report, which Claude Code gives to the Agent as a message from the sub-agent:
+    /// a meta user record when the Agent is idle, a queued attachment in a turn. Its task notification comes after it and
+    /// only points to it, so the report is kept for that notice to show. Whether `origin` was a hand-back.
+    private static func keepHandback(_ origin: Any?, in memory: inout TranscriptMemory) -> Bool {
+        guard let origin = origin as? [String: Any], origin["kind"] as? String == "peer", origin["handback"] as? Bool == true else { return false }
+        if let task = origin["senderTaskId"] as? String, let report = origin["handbackReportText"] as? String,
+           !report.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            memory.handbacks[task] = report
+        }
+        return true
+    }
+
     /// Codex writes each message twice: as an event and as a model response item. Messages come from the events, which
     /// leave out the instructions that Codex adds to the conversation, and tool calls come from the response items.
-    private static func codex(_ record: [String: Any], _ toolNames: inout [String: String]) -> [TranscriptItem] {
+    private static func codex(_ record: [String: Any], _ memory: inout TranscriptMemory) -> [TranscriptItem] {
         guard let payload = record["payload"] as? [String: Any] else { return [] }
         let at = date(record["timestamp"])
         func entry(_ role: Entry.Role, _ text: String) -> [TranscriptItem] { [.entry(EntryPart(at: at, role: role, text: text))] }
@@ -150,20 +172,20 @@ enum TranscriptFormat {
         case ("response_item", "function_call"), ("response_item", "custom_tool_call"):
             let name = payload["name"] as? String ?? ""
             let id = payload["call_id"] as? String
-            if let id { toolNames[id] = name }
+            if let id { memory.toolNames[id] = name }
             let input = payload["arguments"] as? String ?? payload["input"] as? String ?? ""
             let parsed = (try? JSONSerialization.jsonObject(with: Data(input.utf8), options: .fragmentsAllowed))
             return [.entry(EntryPart(at: at, role: .toolCall, tool: name, text: parsed.map(compactJSON) ?? input, call: id))]
         case ("response_item", "function_call_output"), ("response_item", "custom_tool_call_output"):
             let id = payload["call_id"] as? String
-            return [.entry(EntryPart(at: at, role: .toolResult, tool: id.flatMap { toolNames[$0] }, text: text(of: payload["output"]),
+            return [.entry(EntryPart(at: at, role: .toolResult, tool: id.flatMap { memory.toolNames[$0] }, text: text(of: payload["output"]),
                                      call: id))]
         default:
             return []
         }
     }
 
-    private static func pi(_ record: [String: Any], _ toolNames: inout [String: String]) -> [TranscriptItem] {
+    private static func pi(_ record: [String: Any], _ memory: inout TranscriptMemory) -> [TranscriptItem] {
         guard record["type"] as? String == "message", let message = record["message"] as? [String: Any] else { return [] }
         let at = date(record["timestamp"])
         let role: Entry.Role
