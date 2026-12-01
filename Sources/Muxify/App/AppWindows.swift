@@ -19,7 +19,10 @@ final class AppWindows {
     @ObservationIgnored lazy var openWindow: (AppWindowRequest) -> Void = { [weak self] in self?.makeWindow(for: $0) }
     /// The Settings window's draft, kept while the window is closed (ADR 0074).
     @ObservationIgnored let settings: SettingsModel
-    @ObservationIgnored private lazy var settingsWindow = SettingsWindowController(model: settings)
+    @ObservationIgnored private lazy var settingsWindow = SettingsWindowController(model: settings) { [weak self] in self?.showPermissions() }
+    /// The grants macOS checks for the Session Helper (ADR 0115). The model opens the window by itself when one needs attention.
+    @ObservationIgnored let permissions: PermissionsModel
+    @ObservationIgnored private lazy var permissionsWindow = PermissionsWindowController(model: permissions)
     @ObservationIgnored private var catalog = AppWindowCatalog()
     @ObservationIgnored private var stores: [UUID: WorkspaceStore] = [:]
     @ObservationIgnored private var controllers: [UUID: AppWindowController] = [:]
@@ -41,9 +44,11 @@ final class AppWindows {
         self.defaults = defaults
         self.visitStore = visitStore
         settings = SettingsModel(configStore: configStore)
+        permissions = PermissionsModel(defaults: defaults)
         let remembered = defaults.string(forKey: "selectedEnvironment")
         let name = configStore.config.remoteEnvironments.first { $0.name == remembered }?.name
         initialEnvironmentName = name
+        permissions.showWindow = { [weak self] in self?.permissionsWindow.showWindow(nil) }
         Diagnostics.moving = { [weak self] in self?.movingState() ?? MovingState() }
     }
 
@@ -71,6 +76,15 @@ final class AppWindows {
         openWindow(catalog.openEnvironment(named: initialEnvironmentName))
     }
 
+    /// Starts the checks of the Session Helper's grants, after the first App Window. A verify run checks nothing by
+    /// itself: its checks would prompt for the helper's grants, and its window would open over the user's work.
+    func startPermissionChecks() {
+        #if DEBUG
+        if TestDriver.isRunning { return }
+        #endif
+        permissions.start()
+    }
+
     private func makeWindow(for request: AppWindowRequest) {
         controller(for: request).showWindow(nil)
     }
@@ -92,6 +106,14 @@ final class AppWindows {
         settingsWindow.showWindow(nil)
     }
 
+    func showPermissions() {
+        permissionsWindow.showWindow(nil)
+        #if DEBUG
+        if TestDriver.isRunning { return }
+        #endif
+        permissions.checkAgain()
+    }
+
     func store(for request: AppWindowRequest) -> WorkspaceStore {
         if let store = stores[request.id] { return store }
         let environment = configStore.config.remoteEnvironments.first { $0.name == request.environmentName }
@@ -102,6 +124,7 @@ final class AppWindows {
         store.onSelectEnvironment = { [weak self] name in self?.selectEnvironment(named: name) }
         store.onNewAppWindow = { [weak self] in self?.newWindow() }
         store.onOpenSettings = { [weak self] in self?.showSettings() }
+        store.onOpenPermissions = { [weak self] in self?.showPermissions() }
         // The last App Window to close quits the app.
         store.onCloseAppWindow = { [weak self] in self?.nativeWindows[request.id]?.close() }
         store.shouldConsumeOpenRequests = { [weak self, weak store] in

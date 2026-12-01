@@ -74,8 +74,16 @@ The tmux program that a running tmux server was started from. Muxify and the `mu
 _Avoid_: tmux path, tmux version setting
 
 **Session Helper**:
-The small app inside Muxify that owns each local tmux server that Muxify or `muxify` starts. Every local tmux command runs through it, and a command that starts a server starts it under the Session Helper, which runs as long as the server. macOS gives the server's Panes the Session Helper's Local Network grant, so they keep it while Muxify quits, updates or rebuilds (ADR 0108).
+The small app inside Muxify that owns each local tmux server that Muxify or `muxify` starts. Every local tmux command runs through it, and a command that starts a server starts it under the Session Helper, which runs as long as the server. macOS gives the server's Panes the Session Helper's Local Network grant, so they keep it while Muxify quits, updates or rebuilds (ADR 0108). macOS checks every Grant of the Panes' programs against the Session Helper, not Muxify (ADR 0115).
 _Avoid_: tmux host, server owner, responsible process
+
+**Grant**:
+A macOS privacy permission that the Session Helper holds for the programs in its Panes: Local Network, Accessibility or Full Disk Access. Local Network is needed. Accessibility and Full Disk Access are optional, and a missing one needs attention only when Muxify itself has it (ADR 0115).
+_Avoid_: permission (alone), entitlement, TCC entry, access
+
+**Permissions window**:
+The window that shows each Grant of the Session Helper, what fails without it, and how to give it. It opens by itself at the first start after an install that changes the list of Grants, and when a Grant newly needs attention. Muxify ▸ Permissions…, the Permissions Command and the Settings window open it again (ADR 0115).
+_Avoid_: permissions alert, permissions popup, onboarding
 
 **Colour Report**:
 The background and foreground colours that a screen tells tmux it paints a Pane with. A program in the Pane that asks for its background or foreground gets the last Colour Report that any screen wrote, before any other answer. The Listener of the key App Window writes the colours of its Terminal when the Terminal shows another Session, when its user changes the focus or types first after another screen took the Window, and when another screen leaves the server, on this Mac and on a Remote Environment's host, so the screen in use writes last. Muxify Mobile writes its theme's colours.

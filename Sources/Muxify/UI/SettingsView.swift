@@ -5,6 +5,8 @@ import MuxifyCore
 /// Settings (⌘,): every setting of `Config.template`, with the local Config's values, saved into its file (ADR 0074).
 struct SettingsView: View {
     @Bindable var model: SettingsModel
+    /// Opens the Permissions window, which the Settings window only links to: it edits the Config file alone.
+    let showPermissions: () -> Void
     /// The section shown last, as other Settings windows keep their tab.
     @AppStorage("settingsSection") private var storedSection = ""
     private var section: String { Self.sections.contains(storedSection) ? storedSection : Self.sections[0] }
@@ -53,7 +55,7 @@ struct SettingsView: View {
                 }
                 .formStyle(.grouped)
                 Divider()
-                SettingsActions(model: model)
+                SettingsActions(model: model, showPermissions: showPermissions)
             }
         }
         .navigationTitle(query.isEmpty ? "Settings: \(section)" : "Settings")
@@ -65,6 +67,7 @@ struct SettingsView: View {
 /// The Config's path and the window's buttons, under the settings.
 private struct SettingsActions: View {
     @Bindable var model: SettingsModel
+    let showPermissions: () -> Void
 
     var body: some View {
         HStack(spacing: 8) {
@@ -74,6 +77,9 @@ private struct SettingsActions: View {
             Spacer(minLength: 12)
             Button { model.configStore.openInEditor() } label: { Label("Open in Editor", systemImage: "square.and.pencil") }
                 .help("Open the Config file in its editor")
+            Button("Permissions…") { showPermissions() }
+                .help("What macOS lets the programs in your Sessions do")
+                .accessibilityIdentifier("settings-permissions")
             Button("Load Defaults") { model.loadDefaults() }
                 .help("Remove every setting from the form. The file changes on Save.")
             Button("Revert") { model.revert() }

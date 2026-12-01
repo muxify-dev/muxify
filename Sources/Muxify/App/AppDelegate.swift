@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         shutdown = windows.shutdown
         // AppKit restores the App Windows it kept before this call, so the first App Window opens only without them.
         windows.openFirstWindow()
+        windows.startPermissionChecks()
         openURLs = { $0.forEach(windows.handle) }
     }
 

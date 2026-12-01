@@ -85,6 +85,14 @@ final class SessionHelperTests: XCTestCase {
         XCTAssertEqual(responsibleFor(server), owner, "the server does not count as the helper")
     }
 
+    func testCheckPrintsOneLineForEachGrant() throws {
+        let output = try CommandRunner().run(CommandInvocation(executable: helper, arguments: ["--check"]), timeout: 10)
+        let lines = output.split(separator: "\n").map(String.init)
+        XCTAssertEqual(lines.map { $0.split(separator: " ").first.map(String.init) }, Grant.allCases.map(\.rawValue), "the lines: \(lines)")
+        let report = GrantReport.parse(output)
+        XCTAssertEqual(Set(report.states.keys), Set(Grant.allCases), "a line is not '<grant> allowed|missing': \(lines)")
+    }
+
     func testACommandThatStartsNoServerStartsNone() throws {
         XCTAssertNotEqual(try throughHelper(["list-sessions"]), 0)
         XCTAssertThrowsError(try tmuxCommand(["list-sessions"]), "a server runs")

@@ -6,6 +6,7 @@ Muxify › Reload Config | ⇧⌘,
 Muxify › Install Extensions
 Muxify › Install Command Line Tool
 Muxify › Settings… | ⌘,
+Muxify › Permissions…
 Muxify › ---
 Muxify › Services
 Muxify › ---

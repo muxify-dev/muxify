@@ -182,6 +182,9 @@ targets:
     platform: macOS
     sources:
       - path: Sources/MuxifySessionHelper
+      # Muxify's icon, so a prompt and System Settings show it for the helper.
+      - path: Resources/AppIcon.icon
+        buildPhase: resources
     info:
       path: Resources/SessionHelper/Info.plist
       properties:
@@ -191,15 +194,33 @@ targets:
         CFBundleVersion: "1"
         LSMinimumSystemVersion: "14.0"
         LSUIElement: true
+        NSAppleEventsUsageDescription: A program running in a Muxify Session would like to use AppleScript.
+        NSBluetoothAlwaysUsageDescription: A program running in a Muxify Session would like to use Bluetooth.
+        NSCalendarsUsageDescription: A program running in a Muxify Session would like to access your Calendar.
+        NSCameraUsageDescription: A program running in a Muxify Session would like to use the camera.
+        NSContactsUsageDescription: A program running in a Muxify Session would like to access your Contacts.
         NSLocalNetworkUsageDescription: Programs you run in Muxify Sessions connect to servers and containers on your local network.
+        NSLocationUsageDescription: A program running in a Muxify Session would like to access your location information.
+        NSMicrophoneUsageDescription: A program running in a Muxify Session would like to use your microphone.
+        NSMotionUsageDescription: A program running in a Muxify Session would like to access motion data.
+        NSPhotoLibraryUsageDescription: A program running in a Muxify Session would like to access your Photo Library.
+        NSRemindersUsageDescription: A program running in a Muxify Session would like to access your reminders.
+        NSSpeechRecognitionUsageDescription: A program running in a Muxify Session would like to use speech recognition.
+        NSSystemAdministrationUsageDescription: A program running in a Muxify Session requires elevated privileges.
+        # The Bonjour browse of the Local Network probe (main.c).
+        NSBonjourServices:
+          - _ssh._tcp
     settings:
       base:
         PRODUCT_NAME: Muxify Session Helper
         EXECUTABLE_NAME: Muxify Session
         PRODUCT_BUNDLE_IDENTIFIER: dev.muxify.session-helper
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # One executable in Debug too, as in Release: no stub that loads a .debug.dylib.
         ENABLE_DEBUG_DYLIB: NO
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: NO
+        # AXIsProcessTrusted, for the Accessibility probe.
+        OTHER_LDFLAGS: "-framework ApplicationServices"
         GENERATE_INFOPLIST_FILE: NO
