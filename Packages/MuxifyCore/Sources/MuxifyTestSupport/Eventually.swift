@@ -59,15 +59,23 @@ public func eventually(_ message: @autoclosure () -> String, timeout: TimeInterv
 }
 
 /// Waits until `condition` holds, as the sync form does, sleeping the task between looks. Without this overload an
-/// async test that passes a sync condition would get the sync form, which blocks its thread.
+/// async test that passes a sync condition would get the sync form, which blocks its thread. It looks at `condition`
+/// on the caller's actor: an async closure that wrapped it would run on the shared pool, and a main-actor test would
+/// then read its objects off the main thread while their own tasks write them there.
 @discardableResult
 public func eventually(_ message: @autoclosure () -> String, timeout: TimeInterval = 10, scale: Double = TestTime.scale,
                        isolation: isolated (any Actor)? = #isolation,
                        file: StaticString = #filePath, line: UInt = #line, fail: WaitFailure = failTheTest,
                        until condition: () throws -> Bool) async rethrows -> Bool {
-    try await eventually(message(), timeout: timeout, scale: scale, file: file, line: line, fail: fail) {
-        () async throws -> Bool in try condition()
+    let deadline = Date().addingTimeInterval(timeout * scale)
+    while try !condition() {
+        guard Date() < deadline else {
+            fail(message(), file, line)
+            return false
+        }
+        try? await Task.sleep(nanoseconds: UInt64(TestTime.poll * 1_000_000_000))
     }
+    return true
 }
 
 /// Waits until `condition` holds, as the sync form does, sleeping the task between looks.
