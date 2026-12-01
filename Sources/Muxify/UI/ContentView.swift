@@ -166,6 +166,9 @@ private struct HeaderBar: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .help(window.sessionName)
                     .accessibilityIdentifier("header-session-name")
+                    // The name stands for the window's title, so a drag on it moves the window and a double-click
+                    // does what the macOS setting says, as on the header's empty space.
+                    .overlay(WindowDragArea(toolTip: window.sessionName))
                     .padding(.trailing, 8)
                     // The Window list starts at the Terminal's edge, never over the sidebar.
                     // A Session name too long for the sidebar is cut in the middle to stay over it,

@@ -4,11 +4,16 @@ import SwiftUI
 /// Empty space that acts as the window's title bar, since the App Window hides its own: a drag moves the window, and a
 /// double-click does what the macOS setting "Double-click a window's title bar to" says. It takes the first click, as a
 /// title bar does, so both work in a window in the background. The views in front of it, such as the header's
-/// controls, keep their clicks.
+/// controls, keep their clicks. In front of a label that stands for the window's title, such as the header's Session
+/// name, it takes the label's clicks too, and shows `toolTip` in place of the label's own, which it covers.
 struct WindowDragArea: NSViewRepresentable {
+    var toolTip: String?
+
     func makeNSView(context: Context) -> WindowDragView { WindowDragView() }
 
-    func updateNSView(_ view: WindowDragView, context: Context) {}
+    func updateNSView(_ view: WindowDragView, context: Context) {
+        view.toolTip = toolTip
+    }
 }
 
 final class WindowDragView: NSView {

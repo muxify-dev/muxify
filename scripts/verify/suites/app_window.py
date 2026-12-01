@@ -340,6 +340,21 @@ exec /bin/sh -c "$command"
         self.double_click_header()
         self.wait_frame(before, 'a second double-click on the header did not restore the App Window')
 
+    def test_a_double_click_on_the_session_name_zooms_the_app_window_and_a_second_restores_it(self):
+        window = self.relaunch_with_double_click('Maximize')
+        self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs), 'the header shows no Session name')
+        name = self.s.row('header-session-name')
+        # The drag area in front of the name leaves its tooltip and its row.
+        self.assertEqual(name.get('accessibilityHelp'), name.get('accessibilityValue'),
+                         'the Session name lost its tooltip: %s' % name)
+        before = self.frame(window)
+        visible = self.visible_frame(before)
+        self.assertFalse(same_frame(before, visible), 'the App Window already fills the screen, so a zoom shows nothing')
+        self.s.act('click', 'header-session-name', count=2)
+        self.wait_frame(visible, 'a double-click on the Session name did not zoom the App Window to the screen')
+        self.s.act('click', 'header-session-name', count=2)
+        self.wait_frame(before, 'a second double-click on the Session name did not restore the App Window')
+
     def test_a_double_click_on_the_header_minimizes_the_app_window_with_the_minimize_setting(self):
         self.relaunch_with_double_click('Minimize')
         self.double_click_header()
