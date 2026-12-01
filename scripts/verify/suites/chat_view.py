@@ -1,7 +1,8 @@
 """The Chat View: an Agent Pane opens in a list of its conversation in the Terminal's place, a Header icon, a keybind and
 the View menu switch the Pane to the Terminal View and back, the app keeps the switch for each Pane, and a Pane that runs
 a shell has only its Terminal View (ADR 0111). The input under the list sends the user's text to the Agent as a paste
-into its Pane, then Enter, and takes the keys typed on the list.
+into its Pane, then Enter, and takes the keys typed on the list. The sent text shows at once as a pending row at the end
+of the chat, until the user Entry of its turn comes.
 
 The fixture is one tmux Window with two Panes: `sleep 600`, which carries the options of a Claude Code Agent and a copy of
 the Claude Code fixture as its Transcript, and a shell. A second Session holds a Pane with an 11 MB Transcript, for the
@@ -63,7 +64,8 @@ class ChatView(unittest.TestCase):
                                 pane_recorder.start(s.root, cls.sent, ready))
         wait(ready.exists, 'the Pane recorder did not start')
         cls.send_window = s.tmux('display-message', '-p', '-t', cls.send_agent, '#{window_id}')
-        cls.mark_agent(cls.send_agent, cls.transcript_copy(FIXTURE, 'send'))
+        cls.send_transcript = cls.transcript_copy(FIXTURE, 'send')
+        cls.mark_agent(cls.send_agent, cls.send_transcript)
 
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
         wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
@@ -201,6 +203,31 @@ class ChatView(unittest.TestCase):
         # Give a second Enter time to come, which must not.
         time.sleep(1)
         self.assertEqual(self.sent.read_bytes(), expected, 'more than one paste and one Enter reached the Pane')
+
+    def pending_rows(self, rs=None):
+        return [r for r in (rs if rs is not None else self.s.rows())
+                if r.get('accessibilityIdentifier', '').startswith('chat-pending-')]
+
+    def test_a_sent_message_shows_at_once_and_its_queued_entry_replaces_it(self):
+        self.show_send_pane()
+        before = len(self.pending_rows())
+        text = 'pending %s' % uuid.uuid4().hex[:8]
+        self.s.act('set', 'chat-input', text)
+        self.s.act('press', 'chat-send')
+        rs = self.s.wait_rows(lambda rs: any(text in r.get('accessibilityLabel', '') and 'Sent · waiting for Claude Code'
+                                             in r.get('accessibilityLabel', '') for r in self.pending_rows(rs)),
+                              lambda: 'no pending row says that the message was sent: %s' % self.pending_rows())
+        self.assertFalse(self.rows_with_text(text, rs), 'the message showed as an Entry before the Transcript had it')
+        SHOTS.mkdir(parents=True, exist_ok=True)
+        self.s.act('snapshot', 'chat-view', str(SHOTS/'chat-view-pending.png'))
+        # Claude Code writes a prompt that it took from its queue during a turn as this attachment, not as a user record.
+        record = dict(type='attachment', isSidechain=False, uuid=str(uuid.uuid4()), sessionId=CONVERSATION,
+                      timestamp=time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()),
+                      attachment=dict(type='queued_command', prompt=text, commandMode='prompt', origin=dict(kind='human')))
+        with self.send_transcript.open('a') as file:
+            file.write(json.dumps(record) + '\n')
+        self.s.wait_rows(lambda rs: self.rows_with_text(text, rs) and len(self.pending_rows(rs)) == before,
+                         lambda: 'the queued Entry did not take a pending row: %s' % self.pending_rows(), seconds=5)
 
     def test_a_key_typed_on_the_list_goes_into_the_input_not_the_terminal(self):
         self.show_send_pane()

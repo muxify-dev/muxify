@@ -315,6 +315,10 @@ _Avoid_: log, history, session file
 One message, tool call or tool result in an Agent's conversation, with an index that never changes. A turn holds many Entries.
 _Avoid_: line, record, event, turn, message (when you mean the Entry)
 
+**Pending Message**:
+A message that the user sent from a Chat View, which the Agent's Transcript does not have yet. It shows at the end of the chat until the user Entry of its turn takes its place.
+_Avoid_: draft (that is the unsent text), queued message, optimistic row
+
 ### Layout
 
 **App Window**:
