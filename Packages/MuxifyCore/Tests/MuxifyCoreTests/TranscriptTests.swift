@@ -237,7 +237,7 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(read.entries.map(\.turn), [0, 1])
     }
 
-    func testAClaudePromptQueuedWhileTheAgentWorksOpensATurnAndQueuedNotificationsGiveNoEntry() {
+    func testAClaudePromptQueuedWhileTheAgentWorksOpensATurnAndAQueuedNotificationIsANotice() {
         let read = TranscriptReader.conversation(in: jsonLines([
             #"{"type":"user","message":{"role":"user","content":"first"}}"#,
             #"{"type":"queue-operation","operation":"enqueue","content":"also this"}"#,
@@ -254,9 +254,38 @@ final class TranscriptTests: XCTestCase {
             Row(1, .toolCall, "Bash", "{}"),
             Row(2, .user, "also this"),
             Row(3, .user, "older Claude Code"),
+            Row(4, .notice, ""),
         ])
-        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 2, 3])
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 2, 3, 3])
         XCTAssertEqual(read.entries[2].at, try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse("2026-12-01T10:00:00.000Z"))
+    }
+
+    /// Real-shaped records, scrubbed: a background sub-agent that finished while the Agent was in a turn. Claude Code wrote
+    /// its task notification only as a queued attachment, and no user record.
+    private let queuedNoticeRecords = [
+        #"{"type":"user","message":{"role":"user","content":"Check the page"}}"#,
+        #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_012h","name":"Agent","input":{"description":"Fact-check proposal page","run_in_background":true}}]}}"#,
+        #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu_012h","content":[{"type":"text","text":"Async agent launched successfully.\nagentId: a3880450736da05d0"}]}]}}"#,
+        #"{"type":"attachment","timestamp":"2026-12-01T19:44:05.128Z","attachment":{"type":"queued_command","prompt":"<task-notification>\n<task-id>a3880450736da05d0</task-id>\n<tool-use-id>toolu_012h</tool-use-id>\n<output-file>/private/tmp/x.output</output-file>\n<status>completed</status>\n<summary>Agent \"Fact-check proposal page\" finished</summary>\n<note>The same task-id may notify more than once.</note>\n<result>Every claim holds.\n</result>\n<usage><subagent_tokens>70490</subagent_tokens><tool_uses>18</tool_uses><duration_ms>97938</duration_ms></usage>\n</task-notification>","commandMode":"task-notification","origin":{"kind":"task-notification","producer":"session-task"},"usage":{"totalTokens":70490,"toolUses":18,"durationMs":97938}}}"#,
+    ]
+
+    func testAClaudeTaskNotificationQueuedDuringATurnIsANoticeInThatTurn() {
+        let read = TranscriptReader.conversation(in: jsonLines(queuedNoticeRecords), kind: .claude)
+        XCTAssertEqual(read.entries.map(\.role), [.user, .toolCall, .toolResult, .notice])
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 1, 1])
+        XCTAssertEqual(read.entries[3].text, "Every claim holds.")
+        XCTAssertEqual(read.entries[3].notice, Entry.Notice(status: "completed", summary: #"Agent "Fact-check proposal page" finished"#,
+                                                            toolUses: 18, durationMs: 97938, taskID: "a3880450736da05d0"))
+    }
+
+    func testAQueuedTaskNotificationEndsTheBackgroundSubagentItNames() {
+        let thread = ThreadRef(id: "a3880450736da05d0", kind: .claude, title: "Fact-check proposal page")
+        var decoder = TranscriptDecoder(kind: .claude)
+        decoder.append(jsonLines(Array(queuedNoticeRecords.prefix(3))) + Data("\n".utf8))
+        decoder.attach(thread, toEntryAt: 1)
+        XCTAssertEqual(SubagentRun.running(in: decoder.entries), [thread], "a background launch runs until its notice")
+        decoder.append(Data((queuedNoticeRecords[3] + "\n").utf8))
+        XCTAssertEqual(SubagentRun.running(in: decoder.entries), [])
     }
 
     func testAMarkerThatRepeatsTheOneBeforeItWithNoEntryBetweenIsKeptOnce() {

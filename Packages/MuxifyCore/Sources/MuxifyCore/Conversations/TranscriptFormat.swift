@@ -95,18 +95,26 @@ enum TranscriptFormat {
         }
     }
 
-    /// Claude Code queues a prompt that the user sends while it works. When it gives the prompt to the model during the
-    /// turn, it writes the prompt only as a `queued_command` attachment, never as a user record, so the attachment is the
-    /// one place the user's text is. Queued text that no person sent, such as a task notification or a sub-agent's
-    /// hand-back, has an origin of its own and gives no Entry; an older Claude Code wrote no origin.
+    /// Claude Code queues what arrives while it works. When it gives a queued text to the model during the turn, it writes
+    /// the text only as a `queued_command` attachment, never as a user record, so the attachment is the one place it is.
+    /// A prompt that a person sent opens a turn; an older Claude Code wrote no origin for it. A finished background task
+    /// is a Notice, as its user record is when the Agent was idle, and only that Notice ends the task's thread. Other
+    /// queued text that no person sent, such as a sub-agent's hand-back, gives no Entry.
     private static func claudeQueuedPrompt(_ record: [String: Any]) -> [TranscriptItem] {
-        guard let attachment = record["attachment"] as? [String: Any], attachment["type"] as? String == "queued_command",
-              attachment["commandMode"] as? String == "prompt" else { return [] }
+        guard let attachment = record["attachment"] as? [String: Any], attachment["type"] as? String == "queued_command" else { return [] }
         let origin = (attachment["origin"] as? [String: Any])?["kind"] as? String
-        guard origin == nil || origin == "human" else { return [] }
         let text = attachment["prompt"] as? String ?? self.text(of: attachment["prompt"])
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-        return prompt(at: date(record["timestamp"]), text: text)
+        let at = date(record["timestamp"])
+        switch attachment["commandMode"] as? String {
+        case "task-notification":
+            guard let notice = ClaudeHarnessRecord(text, origin: origin), case .notice = notice else { return [] }
+            return notice.items(at: at)
+        case "prompt":
+            guard origin == nil || origin == "human", !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+            return prompt(at: at, text: text)
+        default:
+            return []
+        }
     }
 
     /// Codex writes each message twice: as an event and as a model response item. Messages come from the events, which
