@@ -66,6 +66,7 @@ enum PaletteCommand: String, CaseIterable {
     case newWorktree = "New Worktree"
     case removeWorktree = "Remove Worktree"
     case settings = "Settings"
+    case permissions = "Permissions"
     case openConfig = "Open Config"
     case reloadConfig = "Reload Config"
     case installExtensions = "Install Extensions"
@@ -188,6 +189,8 @@ enum PaletteCommand: String, CaseIterable {
             .noMirror("It removes a file of this Mac's app, which no Agent reads.")
         case .settings, .openConfig, .reloadConfig, .installExtensions, .installCLI:
             .noMirror("It sets up the app. An Agent edits the Config file directly.")
+        case .permissions:
+            .noMirror("It shows what macOS lets this Mac's Session Helper do, which no Agent changes.")
         case .checkForUpdates:
             .noMirror("It updates the app on this Mac, whose Update Button shows the result.")
         }
@@ -363,6 +366,7 @@ extension CommandPalette {
         case .newWorktree: store.presentNewWorktree(keepingHistory: true)
         case .removeWorktree: store.presentRemoveWorktree(keepingHistory: true)
         case .settings: store.onOpenSettings?()
+        case .permissions: store.onOpenPermissions?()
         case .openConfig: store.openConfig()
         case .reloadConfig: store.reloadConfig()
         case .installExtensions: ExtensionInstaller.run()

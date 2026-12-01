@@ -7,7 +7,14 @@
 // server (new-session, start-server, or no command) first starts it, when none runs on <socket>, as
 // `tmux <server options> -D` under a second copy of this program: an app of its own that runs exactly as long as the
 // server. Then, and for every other command, this program replaces itself with `tmux <server options> <command...>`.
+//
+// macOS checks the permissions ("grants") of a program in a Pane against this app, not against Muxify. So the app also
+// reports and asks for them: `--check` prints one line `<grant> allowed|missing` per grant, and `--request accessibility`
+// shows the system prompt. Each runs in a disclaimed copy of this program, as the server does; without that, macOS would
+// answer for the app that ran this command.
+#include <ApplicationServices/ApplicationServices.h>
 #include <dlfcn.h>
+#include <dns_sd.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -78,6 +85,8 @@ static int run(const char *tmux, char **line) {
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
+static int local_network_denied(long milliseconds);
+
 // The owner: runs the server in the foreground and waits for it. `-D` turns exit-empty off, so once the first
 // Session exists this turns it on again, and the server still ends with its last Session.
 static int serve(char **argv, int argc) {
@@ -96,12 +105,139 @@ static int serve(char **argv, int argc) {
         if (waitpid(server, &status, WNOHANG) == server) return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
         if (run(tmux, has_session) == 0) {
             run(tmux, exit_empty);
+            // With the first Session the server is in use, so macOS asks for Local Network now and not when a program
+            // first fails to reach the network. The server is its own process and runs on meanwhile.
+            local_network_denied(3000);
             break;
         }
         pause_ms(50);
     }
     while (waitpid(server, &status, 0) < 0 && errno == EINTR) {}
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+// Attributes for a copy of this program that macOS treats as an app of its own: its own session, default signals, and
+// its own responsible process. The disclaim call is private, as iTerm2, Chromium and LLDB use it. Without it the copy
+// counts as whoever ran this command.
+static void disclaimed_attributes(posix_spawnattr_t *attributes) {
+    posix_spawnattr_init(attributes);
+    sigset_t none, all;
+    sigemptyset(&none);
+    sigfillset(&all);
+    posix_spawnattr_setsigmask(attributes, &none);
+    posix_spawnattr_setsigdefault(attributes, &all);
+    posix_spawnattr_setflags(attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID |
+                                         POSIX_SPAWN_CLOEXEC_DEFAULT);
+    int (*disclaim)(posix_spawnattr_t *, int) = dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
+    if (disclaim) disclaim(attributes, 1);
+}
+
+// The grants. Each probe answers what macOS says for this process.
+
+static void on_browse(DNSServiceRef ref, DNSServiceFlags flags, uint32_t interface, DNSServiceErrorType error,
+                      const char *name, const char *type, const char *domain, void *context) {
+    if (error == kDNSServiceErr_PolicyDenied) *(int *)context = 1;
+}
+
+// Browses for `_ssh._tcp` for `milliseconds` and answers whether Local Network is denied. The first browse of an app
+// that macOS has not asked yet shows its prompt.
+static int local_network_denied(long milliseconds) {
+    DNSServiceRef browse;
+    int denied = 0;
+    if (DNSServiceBrowse(&browse, 0, 0, "_ssh._tcp", "local", on_browse, &denied) != kDNSServiceErr_NoError) return 0;
+    int fd = DNSServiceRefSockFD(browse);
+    struct timespec started, now;
+    clock_gettime(CLOCK_MONOTONIC, &started);
+    for (;;) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long left = milliseconds - ((now.tv_sec - started.tv_sec) * 1000 + (now.tv_nsec - started.tv_nsec) / 1000000);
+        if (left <= 0) break;
+        fd_set readable;
+        FD_ZERO(&readable);
+        FD_SET(fd, &readable);
+        struct timeval wait = { left / 1000, (left % 1000) * 1000 };
+        int ready = select(fd + 1, &readable, NULL, NULL, &wait);
+        if (ready > 0 && DNSServiceProcessResult(browse) != kDNSServiceErr_NoError) break;
+        if (ready < 0 && errno != EINTR) break;
+    }
+    DNSServiceRefDeallocate(browse);
+    return denied;
+}
+
+// Full Disk Access is the right to open the TCC database.
+static int full_disk_denied(void) {
+    const char *home = getenv("HOME");
+    char path[PATH_MAX];
+    if (!home) return 0;
+    snprintf(path, sizeof path, "%s/Library/Application Support/com.apple.TCC/TCC.db", home);
+    int fd = open(path, O_RDONLY);
+    if (fd >= 0) {
+        close(fd);
+        return 0;
+    }
+    return errno == EPERM || errno == EACCES;
+}
+
+static int probe(void) {
+    printf("local-network %s\n", local_network_denied(1500) ? "missing" : "allowed");
+    printf("accessibility %s\n", AXIsProcessTrusted() ? "allowed" : "missing");
+    printf("full-disk %s\n", full_disk_denied() ? "missing" : "allowed");
+    return 0;
+}
+
+// Asks macOS to show its prompt for Accessibility, and stays so the prompt is not lost with a short-lived process.
+static int prompt_accessibility(void) {
+    const void *keys[] = { kAXTrustedCheckOptionPrompt }, *values[] = { kCFBooleanTrue };
+    CFDictionaryRef options = CFDictionaryCreate(NULL, keys, values, 1, &kCFTypeDictionaryKeyCallBacks,
+                                                 &kCFTypeDictionaryValueCallBacks);
+    AXIsProcessTrustedWithOptions(options);
+    CFRelease(options);
+    sleep(3);
+    return 0;
+}
+
+// Starts `<this program> <word> <argument>` as a disclaimed copy, with its standard output on `output` when that is
+// not -1, and answers its pid, or -1.
+static pid_t spawn_disclaimed(const char *word, const char *argument, int output) {
+    char self[PATH_MAX];
+    uint32_t self_size = sizeof self;
+    if (_NSGetExecutablePath(self, &self_size) != 0) return -1;
+    char *line[] = { self, (char *)word, (char *)argument, NULL };
+    posix_spawnattr_t attributes;
+    disclaimed_attributes(&attributes);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    if (output >= 0) posix_spawn_file_actions_adddup2(&actions, output, 1);
+    else posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    pid_t pid;
+    if (posix_spawn(&pid, self, &actions, &attributes, line, environ) != 0) pid = -1;
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    return pid;
+}
+
+static int wait_for(pid_t pid) {
+    int status;
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+// `--check`: the probe's lines, relayed from a disclaimed copy.
+static int check(void) {
+    int pipes[2];
+    if (pipe(pipes) != 0) return 1;
+    pid_t probe_pid = spawn_disclaimed("--probe", NULL, pipes[1]);
+    close(pipes[1]);
+    if (probe_pid < 0) return 1;
+    char buffer[512];
+    ssize_t count;
+    while ((count = read(pipes[0], buffer, sizeof buffer)) > 0 || (count < 0 && errno == EINTR))
+        if (count > 0) fwrite(buffer, 1, count, stdout);
+    close(pipes[0]);
+    fflush(stdout);
+    return wait_for(probe_pid);
 }
 
 // Starts the owner, its own responsible process in its own session, and waits until its server accepts connections.
@@ -128,17 +264,7 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
         memcpy(line + 4, options, option_count * sizeof *line);
 
         posix_spawnattr_t attributes;
-        posix_spawnattr_init(&attributes);
-        sigset_t none, all;
-        sigemptyset(&none);
-        sigfillset(&all);
-        posix_spawnattr_setsigmask(&attributes, &none);
-        posix_spawnattr_setsigdefault(&attributes, &all);
-        posix_spawnattr_setflags(&attributes, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSID |
-                                              POSIX_SPAWN_CLOEXEC_DEFAULT);
-        // Private, as iTerm2, Chromium and LLDB use it. Without it the owner counts as whoever ran this command.
-        int (*disclaim)(posix_spawnattr_t *, int) = dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
-        if (disclaim) disclaim(&attributes, 1);
+        disclaimed_attributes(&attributes);
         posix_spawn_file_actions_t actions;
         posix_spawn_file_actions_init(&actions);
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
@@ -161,6 +287,13 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--check")) return check();
+    if (argc == 2 && !strcmp(argv[1], "--probe")) return probe();
+    if (argc == 3 && !strcmp(argv[1], "--request") && !strcmp(argv[2], "accessibility")) {
+        pid_t prompt = spawn_disclaimed("--prompt", "accessibility", -1);
+        return prompt < 0 ? 1 : wait_for(prompt);
+    }
+    if (argc == 3 && !strcmp(argv[1], "--prompt") && !strcmp(argv[2], "accessibility")) return prompt_accessibility();
     if (argc >= 3 && !strcmp(argv[1], "--serve")) return serve(argv + 2, argc - 2);
     int separator = 0;
     for (int i = 3; i < argc && !separator; i++) if (!strcmp(argv[i], "--")) separator = i;

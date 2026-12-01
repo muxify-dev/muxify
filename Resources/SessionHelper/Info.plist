@@ -24,7 +24,35 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>A program running in a Muxify Session would like to use AppleScript.</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>A program running in a Muxify Session would like to use Bluetooth.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ssh._tcp</string>
+	</array>
+	<key>NSCalendarsUsageDescription</key>
+	<string>A program running in a Muxify Session would like to access your Calendar.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A program running in a Muxify Session would like to use the camera.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>A program running in a Muxify Session would like to access your Contacts.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Programs you run in Muxify Sessions connect to servers and containers on your local network.</string>
+	<key>NSLocationUsageDescription</key>
+	<string>A program running in a Muxify Session would like to access your location information.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A program running in a Muxify Session would like to use your microphone.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>A program running in a Muxify Session would like to access motion data.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>A program running in a Muxify Session would like to access your Photo Library.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>A program running in a Muxify Session would like to access your reminders.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>A program running in a Muxify Session would like to use speech recognition.</string>
+	<key>NSSystemAdministrationUsageDescription</key>
+	<string>A program running in a Muxify Session requires elevated privileges.</string>
 </dict>
 </plist>

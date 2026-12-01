@@ -1395,6 +1395,7 @@ final class WorkspaceStore {
     @ObservationIgnored var onSelectEnvironment: ((String?) -> Void)?
     @ObservationIgnored var onNewAppWindow: (() -> Void)?
     @ObservationIgnored var onOpenSettings: (() -> Void)?
+    @ObservationIgnored var onOpenPermissions: (() -> Void)?
     @ObservationIgnored var onCloseAppWindow: (() -> Void)?
     @ObservationIgnored var shouldConsumeOpenRequests: (() -> Bool)?
     /// Starts serving Browser commands for the server whose socket it gets, and returns the path to publish.

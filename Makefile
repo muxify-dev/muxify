@@ -52,6 +52,7 @@ project: setup
 build: project
 	xcodebuild -project Muxify.xcodeproj -scheme Muxify -configuration Debug -destination "platform=macOS,arch=arm64" \
 		-derivedDataPath build -clonedSourcePackagesDirPath build/SourcePackages $(XCODEBUILD_SETTINGS) $(XCODEBUILD_EXTRA_SETTINGS) -quiet CODE_SIGN_IDENTITY="$(MUXIFY_SIGN_IDENTITY)" DEVELOPMENT_TEAM="$(MUXIFY_DEVELOPMENT_TEAM)" build
+	./scripts/unregister-build-copies.sh "$(INSTALL_DIR)" >/dev/null
 
 test: project
 	./scripts/check-folder-paths.sh
@@ -115,7 +116,7 @@ SUITE ?= $(basename $(notdir $(wildcard scripts/verify/suites/*.py)))
 # Runs the suites, then the gate. With SUITE= it is a subset run, which never satisfies the gate.
 # ARGS="--repeat N --shuffle" runs the selection N times, each time in a random check order.
 verify: build
-	python3 -m scripts.verify.run $(ARGS) $(SUITE)
+	python3 -m scripts.verify.run $(ARGS) $(SUITE); status=$$?; ./scripts/unregister-build-copies.sh "$(INSTALL_DIR)" >/dev/null; exit $$status
 
 # Passes only when the last full make verify passed on this exact tree.
 verify-gate:
@@ -148,6 +149,7 @@ install: project
 	$(if $(filter -,$(MUXIFY_SIGN_IDENTITY)),./scripts/sign-local.sh "$(RELEASE_APP)")
 	rm -rf "$(INSTALL_DIR)/Muxify.app"
 	cp -R "$(RELEASE_APP)" "$(INSTALL_DIR)/"
+	./scripts/unregister-build-copies.sh "$(INSTALL_DIR)"
 
 clean:
 	rm -rf build Muxify.xcodeproj

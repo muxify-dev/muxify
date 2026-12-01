@@ -87,6 +87,7 @@ import MuxifyCore
             item("Install Extensions", enabled: store?.link.isOnThisMac != false) { ExtensionInstaller.run() },
             item("Install Command Line Tool") { CommandLineToolInstaller.run() },
             item("Settings…", KeyTrigger(modifiers: .command, key: .character(","))) { [windows] in windows.showSettings() },
+            item("Permissions…") { [windows] in windows.showPermissions() },
             .separator(),
             services,
             .separator(),
