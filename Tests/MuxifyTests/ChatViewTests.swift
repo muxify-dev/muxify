@@ -8,10 +8,10 @@ import MuxifyTestSupport
 /// the feed, and where Focus goes.
 @MainActor
 final class ChatViewTests: XCTestCase {
-    private func pane(_ id: String, agent: String = "", command: String? = nil, active: Bool = false) -> TmuxPane {
+    private func pane(_ id: String, agent: String = "", command: String? = nil, conversation: String? = nil, active: Bool = false) -> TmuxPane {
         TmuxPane(id: id, windowID: "@1", index: 0, isActive: active, title: "", path: "/work/app",
                  command: command ?? (agent.isEmpty ? "zsh" : "2.1.289"), agent: agent, agentStatus: agent.isEmpty ? "" : "working",
-                 unread: false)
+                 unread: false, agentConversation: conversation ?? (agent.isEmpty ? "" : "conversation-" + id))
     }
 
     private func entry(_ index: Int, _ role: Entry.Role = .assistant, _ text: String = "text", turn: Int = 1) -> ConversationItem {
@@ -35,6 +35,8 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(views.view(of: pane("%6", agent: "not-an-agent"), features: features, opening: .chat), .terminal, "an Agent of an unknown kind")
         XCTAssertEqual(views.view(of: pane("%7", agent: "claude", command: "zsh"), features: features, opening: .chat), .terminal,
                        "an Agent that ended and left its options in a shell")
+        XCTAssertEqual(views.view(of: pane("%8", agent: "claude", command: "bun", conversation: ""), features: features, opening: .chat), .terminal,
+                       "a chat client that marks itself as Claude names no conversation, so it has nothing to show")
         XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: [.topics, .git, .worktrees], opening: .chat), .terminal,
                        "a Host Server without the conversation capability")
         XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: [], opening: .chat), .terminal, "a Sessions-only link")

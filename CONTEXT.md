@@ -315,6 +315,14 @@ _Avoid_: indicator, status dot, status color, marker
 The file or plugin folder installed into an Agent's own plugin or hook system that reports the Agent and its Status to Muxify.
 _Avoid_: integration, hook (when you mean the whole file), plugin (when you mean ours)
 
+**Launcher**:
+The command that started an Agent in place of the Agent's own name, such as a wrapper `claude-personal`. A wrapper names it in `MUXIFY_AGENT_LAUNCHER`, its Extension reports it, and Reopen resumes the conversation through it.
+_Avoid_: alias (a shell alias is not seen by the Extension), wrapper (when you mean the name that Reopen types)
+
+**Resume Command**:
+The command that a program in a Pane writes on the Pane so that Reopen runs it to start the program again, such as `membr default`. It holds only while the process that wrote it leads the Pane. It is not an Agent's resume, which Muxify builds from the conversation.
+_Avoid_: restore command, start command (tmux's `pane_start_command` is the command the Pane was created with)
+
 **Transcript**:
 The file in which an Agent's own CLI stores one conversation. Muxify reads it and never writes it.
 _Avoid_: log, history, session file

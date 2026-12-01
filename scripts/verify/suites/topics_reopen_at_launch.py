@@ -1,13 +1,16 @@
 """Reopen at launch (`topics.reopen_at_launch`): a launch on a tmux server with none of the user's Sessions Reopens
 every Dormant open Topic and every Dormant Board Session, and never a Settled or Empty Topic.
 
-ReopenAtLaunchTests proves the rule without the key and after a tmux restart while Muxify runs.
+ReopenAtLaunchTests proves the rule without the key and after a tmux restart while Muxify runs. TopicLifecycleTests
+proves which keys Reopen sends for each Pane; this suite proves that a real shell runs a Resume Command and an Agent's
+Launcher.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.topics_reopen_at_launch
 """
 
 import json
+import os
 import time
 import unittest
 import uuid
@@ -18,10 +21,25 @@ from scripts.verify.topic_records import TopicRecords
 LAUNCH_ARGS = ['-sidebarVisible', 'YES']
 
 
-def remembered(topic_id, folder):
-    """A Session that the Topic remembers, with two Windows."""
+def remembered(topic_id, folder, editor_panes=None):
+    """A Session that the Topic remembers, with two Windows. `editor_panes` are the remembered Panes of the first."""
+    editor = {'name': 'editor', 'directory': folder}
+    if editor_panes:
+        editor['panes'] = editor_panes
     return {'id': str(uuid.uuid4()), 'name': 'work/' + topic_id, 'directory': folder,
-            'windows': [{'name': 'editor', 'directory': folder}, {'name': 'logs', 'directory': folder}]}
+            'windows': [editor, {'name': 'logs', 'directory': folder}]}
+
+
+def started_panes(s, folder):
+    """Two Panes that say how Reopen starts them: one with a Resume Command, and a Claude Code Agent with a Launcher,
+    a fake wrapper that writes the arguments it got. Each leaves a file when the shell runs it."""
+    launcher = s.root/'bin/claude-wrapper'
+    launcher.parent.mkdir(exist_ok=True)
+    launcher.write_text('#!/bin/sh\nprintf "%%s\\n" "$*" > %s\n' % (s.root/'launcher-args'))
+    os.chmod(launcher, 0o755)
+    return [{'index': 0, 'directory': folder, 'active': True, 'resume_command': 'echo resumed > %s' % (s.root/'resumed')},
+            {'index': 1, 'directory': folder, 'active': False, 'agent': 'claude', 'agent_conversation': 'abc',
+             'agent_launcher': str(launcher)}]
 
 
 GUEST = 'guest-notes'
@@ -38,7 +56,8 @@ def launch(test_case):
     records = [
         {'id': 'pinned', 'title': 'Pinned', 'slug': 'pinned', 'order': 0, 'pinned': True,
          'sessions': [remembered('pinned', str(folder))]},
-        {'id': 'alpha', 'title': 'Alpha', 'slug': 'alpha', 'order': 1, 'sessions': [remembered('alpha', str(folder))]},
+        {'id': 'alpha', 'title': 'Alpha', 'slug': 'alpha', 'order': 1,
+         'sessions': [remembered('alpha', str(folder), started_panes(s, str(folder)))]},
         {'id': 'settled', 'title': 'Settled', 'slug': 'settled', 'order': 2, 'settled_at': '2026-11-02T10:00:00Z',
          'sessions': [remembered('settled', str(folder))]},
         {'id': 'empty', 'title': 'Empty', 'slug': 'empty', 'order': 3},
@@ -83,6 +102,15 @@ class ReopenAtLaunchOn(unittest.TestCase):
         self.s.wait_rows(lambda rs: self.s.has(card, rs) and 'Dormant' not in self.s.row(card, rs).get('accessibilityValue', ''),
                          lambda: 'the Board Session has no live card: %s' % next(
                              (r for r in self.s.rows() if r.get('accessibilityIdentifier') == card), 'no card'))
+
+    def test_reopen_runs_a_panes_resume_command_and_resumes_an_agent_through_its_launcher(self):
+        resumed, args = self.s.root/'resumed', self.s.root/'launcher-args'
+        wait(lambda: resumed.exists() and args.exists(),
+             lambda: 'Reopen did not run them: resume command %s, launcher %s, panes %s' % (
+                 resumed.exists(), args.exists(), self.s.tmux('list-panes', '-t', '=work/alpha:editor', '-F', '#{pane_current_command}')),
+             seconds=15)
+        self.assertEqual(resumed.read_text().strip(), 'resumed')
+        self.assertEqual(args.read_text().strip(), '--resume abc', 'the Launcher did not get the resume arguments of Claude Code')
 
     def test_a_launch_reopens_no_settled_or_empty_topic_and_opens_no_start_a_session_palette(self):
         time.sleep(2)

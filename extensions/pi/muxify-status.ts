@@ -41,7 +41,8 @@ export default function (pi: ExtensionAPI) {
 		} catch {}
 	}
 
-	const nameAgent = ["set", "-p", "-t", pane, "@muxify_agent", AGENT];
+	// @muxify_agent_launcher: the wrapper that started the Agent, so Reopen resumes through it.
+	const nameAgent = ["set", "-p", "-t", pane, "@muxify_agent", AGENT, ";", "set", "-p", "-t", pane, "@muxify_agent_launcher", process.env.MUXIFY_AGENT_LAUNCHER ?? ""];
 
 	let lifecycle: Status | undefined; // working | done | failed: the last run's
 	let dialog = false; // a dialog is open
@@ -122,7 +123,8 @@ export default function (pi: ExtensionAPI) {
 		tmux([
 			"set", "-p", "-u", "-t", pane, "@muxify_agent", ";",
 			"set", "-p", "-u", "-t", pane, "@muxify_agent_status", ";",
-			"set", "-p", "-u", "-t", pane, "@muxify_agent_conversation",
+			"set", "-p", "-u", "-t", pane, "@muxify_agent_conversation", ";",
+			"set", "-p", "-u", "-t", pane, "@muxify_agent_launcher",
 		]);
 	}));
 }

@@ -5,9 +5,10 @@ import MuxifyCore
 struct PaneViews: Equatable {
     private var choices: [String: ChatOrTerminal] = [:]
 
-    /// The Chat View is on offer for a Pane where an Agent runs, in an Environment that can read its conversation.
+    /// The Chat View is on offer for a Pane where an Agent runs and names its conversation, in an Environment that can read it.
     static func offersChat(_ pane: TmuxPane, features: EnvironmentFeatures) -> Bool {
-        features.contains(.conversation) && Agent.runs(in: pane) && AgentKind(rawValue: pane.agent) != nil
+        features.contains(.conversation) && Agent.runs(in: pane) && !pane.agentConversation.isEmpty
+            && AgentKind(rawValue: pane.agent) != nil
     }
 
     /// A Pane that offers the Chat View shows the view that the user last switched it to, and `opening` until the user does.

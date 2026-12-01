@@ -132,6 +132,41 @@ final class TopicLifecycleTests: XCTestCase {
         let fresh = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], existingDirectories: ["/work/game"], choice: .startFresh).edit
         XCTAssertFalse(fresh.commands.contains { if case .sendKeys = $0 { return true }; return false })
     }
+
+    func testReopenStartsEachProgramTheWayItsPaneSaid() throws {
+        var source = window()
+        source.activePaneID = "%1"
+        source.layout = "5e2c,160x40,0,0{80x40,0,0,1,79x40,81,0[79x20,81,0,2,79x19,81,21,3]}"
+        var live = snapshot([source])
+        live.panes = [
+            TmuxPane(id: "%1", windowID: "@1", index: 0, isActive: true, path: "/work/game", command: "2.1.289", agent: "claude",
+                     agentStatus: "done", unread: false, agentConversation: "abc", tty: "/dev/ttys010", agentLauncher: "claude-personal"),
+            TmuxPane(id: "%2", windowID: "@1", index: 1, path: "/work/game", command: "bun", agent: "claude", agentStatus: "done",
+                     unread: false, tty: "/dev/ttys011", resumeCommand: "membr default", resumePID: "711"),
+            TmuxPane(id: "%3", windowID: "@1", index: 2, path: "/work/game", command: "bun", agent: "claude", agentStatus: "done",
+                     unread: false, tty: "/dev/ttys012"),
+        ]
+        live.commandLines = PaneCommandLines().updating(for: live) {
+            "710 710 ttys010 vakhter run -- claude\n711 711 ttys011 bun /home/me/.local/bin/membr\n712 712 ttys012 bun /home/me/.local/bin/membr\n"
+        }
+        let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
+        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], existingDirectories: ["/work/game"]).edit
+        let typed = edit.commands.compactMap { command -> String? in
+            if case .sendKeys(let target, let keys, _) = command { return target + " " + keys.joined(separator: " ") }
+            return nil
+        }
+        XCTAssertEqual(typed, [
+            "=debug/fix:$.+1 claude-personal --resume 'abc'", "=debug/fix:$.+1 Enter",
+            "=debug/fix:$.+2 membr default", "=debug/fix:$.+2 Enter",
+            "=debug/fix:$ bun /home/me/.local/bin/membr",
+        ], "the Launcher resumes the Agent, the Resume Command runs, and a Claude mark with no conversation is typed by its command line")
+    }
+
+    func testALauncherThatIsNotAPlainNameIsQuoted() {
+        XCTAssertEqual(AgentKind.claude.resumeCommand(conversation: "abc", launcher: "~/bin/claude-personal"), "~/bin/claude-personal --resume 'abc'")
+        XCTAssertEqual(AgentKind.codex.resumeCommand(conversation: "abc", launcher: "my codex; rm x"), "'my codex; rm x' resume 'abc'")
+        XCTAssertEqual(AgentKind.pi.resumeCommand(conversation: "abc"), "pi --session 'abc'")
+    }
 }
 
 extension TopicEdit {
