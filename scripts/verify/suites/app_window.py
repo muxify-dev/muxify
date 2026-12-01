@@ -9,7 +9,7 @@ The focused App Window changes only through a choice of Environment while the ap
 Panes check opens a Remote App Window. Its SSH fixture runs remote commands locally, so the Remote Environment's tmux
 server is the Sandbox server.
 
-A double-click on the header's empty space does what the macOS setting of a title bar's double-click says. Each of
+A double-click on the header's empty space, or on the Browser tab strip's, does what the macOS setting of a title bar's double-click says. Each of
 those checks launches with the setting as an argument, so none depends on the user's own setting, and relaunches with
 the suite's arguments after it.
 """
@@ -354,6 +354,72 @@ exec /bin/sh -c "$command"
         self.wait_frame(visible, 'a double-click on the Session name did not zoom the App Window to the screen')
         self.s.act('click', 'header-session-name', count=2)
         self.wait_frame(before, 'a second double-click on the Session name did not restore the App Window')
+
+    # The Browser's tab strip has the same empty space, beyond its Tabs and the New Tab button.
+
+    def show_browser_tabs(self, count):
+        """Shows the Browser of a new tmux Window with `count` Tabs, the first active, and returns the Window's id."""
+        page = self.s.root/'tab.html'
+        page.write_text('<!doctype html><title>Tab</title>')
+        name = 'tabs-%d-%s' % (count, self.id().rsplit('.', 1)[-1][-12:])
+        tabs = ' '.join('%s?%d' % (page.as_uri(), index) for index in range(count))
+        # One tmux call, so the app never reads the Window without its Browser options.
+        options = [arg for option, value in [('@muxify_tabs', tabs), ('@muxify_active_tab', '0'), ('@muxify_browser', 'on')]
+                   for arg in (';', 'set-option', '-w', '-t', 'app-window:' + name, option, value)]
+        self.s.tmux('new-window', '-d', '-t', 'app-window:', '-n', name, '/bin/sh', *options)
+        window = self.s.tmux('display-message', '-p', '-t', 'app-window:' + name, '#{window_id}')
+        self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
+        self.addCleanup(self.s.show, self.window)
+        self.s.show(window)
+        self.s.wait_rows(lambda rs: len(self.tab_rows(rs)) == count and self.s.has('browser-new-tab', rs),
+                         lambda: 'the Browser does not show %d Tabs and the New Tab button: %d Tabs' % (count, len(self.tab_rows())))
+        return window
+
+    def tab_rows(self, rows=None):
+        return [row for row in (self.s.rows() if rows is None else rows)
+                if re.fullmatch(r'browser-tab-[0-9A-Fa-f-]{36}', row.get('accessibilityIdentifier', ''))]
+
+    def tab_strip_gap(self):
+        """The middle of the tab strip's empty space, from the dumped frames: between the right edge of the New Tab
+        button and the right edge of the strip, at the button's vertical middle."""
+        strip = rect(self.s.row('browser-tab-strip'))
+        button = rect(self.s.row('browser-new-tab'))
+        left, right = button[0] + button[2], strip[0] + strip[2]
+        self.assertGreater(right - left, 20, 'the tab strip has no room beyond the New Tab button: %s, %s' % (button, strip))
+        return [(left + right) / 2, button[1] + button[3] / 2]
+
+    def test_a_double_click_on_the_tab_strips_empty_space_zooms_the_app_window_and_a_second_restores_it(self):
+        window = self.relaunch_with_double_click('Maximize')
+        self.show_browser_tabs(2)
+        before = self.frame(window)
+        visible = self.visible_frame(before)
+        self.assertFalse(same_frame(before, visible), 'the App Window already fills the screen, so a zoom shows nothing')
+        self.s.act('click', count=2, at=self.tab_strip_gap())
+        self.wait_frame(visible, 'a double-click on the tab strip\'s empty space did not zoom the App Window to the screen')
+        self.s.act('click', count=2, at=self.tab_strip_gap())
+        self.wait_frame(before, 'a second double-click on the tab strip\'s empty space did not restore the App Window')
+
+    def test_a_double_click_on_a_tab_selects_it_and_leaves_the_app_window_where_it_is(self):
+        window = self.relaunch_with_double_click('Maximize')
+        tmux_window = self.show_browser_tabs(2)
+        active = lambda: self.s.tmux('show-options', '-wqv', '-t', tmux_window, '@muxify_active_tab')
+        self.assertEqual(active(), '0', 'the first Tab is not the active one')
+        before = self.frame(window)
+        self.s.act('click', self.tab_rows()[1]['accessibilityIdentifier'], count=2)
+        wait(lambda: active() == '1', lambda: 'a double-click on the second Tab left Tab %s active' % active(), 10)
+        time.sleep(1)
+        self.assertTrue(same_frame(self.frame(), before), 'a double-click on a Tab moved the App Window from %s to %s'
+                        % (before, self.frame()))
+
+    def test_a_double_click_on_the_new_tab_button_opens_tabs_and_leaves_the_app_window_where_it_is(self):
+        window = self.relaunch_with_double_click('Maximize')
+        self.show_browser_tabs(2)
+        before = self.frame(window)
+        self.s.act('click', 'browser-new-tab', count=2)
+        wait(lambda: len(self.tab_rows()) > 2, lambda: 'a double-click on the New Tab button left %d Tabs' % len(self.tab_rows()), 10)
+        time.sleep(1)
+        self.assertTrue(same_frame(self.frame(), before), 'a double-click on the New Tab button moved the App Window '
+                        'from %s to %s' % (before, self.frame()))
 
     def test_a_double_click_on_the_header_minimizes_the_app_window_with_the_minimize_setting(self):
         self.relaunch_with_double_click('Minimize')
