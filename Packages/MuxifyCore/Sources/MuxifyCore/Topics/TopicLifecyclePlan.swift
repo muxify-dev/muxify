@@ -142,6 +142,8 @@ public struct TopicReopening: Hashable {
             case shell
             /// The Agent's resume command runs.
             case agent(AgentResume)
+            /// The Resume Command that the program wrote on its Pane runs.
+            case resume(String)
             /// The program's command line is typed at the shell's prompt, and the user presses ↩ to run it.
             case typed(String)
         }
@@ -154,6 +156,8 @@ public struct TopicReopening: Hashable {
     public struct AgentResume: Hashable {
         public let kind: AgentKind
         public let conversation: String
+        /// The command that started the Agent, such as `claude-personal`. Nil when the Agent ran as itself.
+        public var launcher: String? = nil
     }
 
     /// Nil when the Topic remembers no Session, so nothing is created.
@@ -230,10 +234,11 @@ public struct TopicReopening: Hashable {
 
     private static func pane(_ pane: JSONValue, directory: String) -> Pane {
         let start: Pane.Start
-        if let agent = agent(pane) {
+        if let resume = line(pane, "resume_command") {
+            start = .resume(resume)
+        } else if let agent = agent(pane) {
             start = .agent(agent)
-        } else if let command = pane["command"]?.string, !command.isEmpty,
-                  command.rangeOfCharacter(from: .controlCharacters) == nil {
+        } else if let command = line(pane, "command") {
             start = .typed(command)
         } else {
             start = .shell
@@ -246,7 +251,12 @@ public struct TopicReopening: Hashable {
     private static func agent(_ fields: JSONValue) -> AgentResume? {
         guard let kind = fields["agent"]?.string.flatMap(AgentKind.init(rawValue:)),
               let conversation = fields["agent_conversation"]?.string, !conversation.isEmpty else { return nil }
-        return AgentResume(kind: kind, conversation: conversation)
+        return AgentResume(kind: kind, conversation: conversation, launcher: line(fields, "agent_launcher"))
+    }
+
+    /// A saved value that Reopen types into a shell: one line, so it cannot press ↩ or send other keys by itself.
+    private static func line(_ fields: JSONValue, _ key: String) -> String? {
+        fields[key]?.string.flatMap { !$0.isEmpty && $0.rangeOfCharacter(from: .controlCharacters) == nil ? $0 : nil }
     }
 }
 
@@ -334,7 +344,11 @@ extension TopicReopenPlan {
                 break
             case .agent(let agent):
                 commands.append(.sendKeys(target: paneTarget(position),
-                                          keys: [agent.kind.resumeCommand(conversation: agent.conversation)], literal: true))
+                                          keys: [agent.kind.resumeCommand(conversation: agent.conversation, launcher: agent.launcher)],
+                                          literal: true))
+                commands.append(.sendKeys(target: paneTarget(position), keys: ["Enter"], literal: false))
+            case .resume(let command):
+                commands.append(.sendKeys(target: paneTarget(position), keys: [command], literal: true))
                 commands.append(.sendKeys(target: paneTarget(position), keys: ["Enter"], literal: false))
             case .typed(let command):
                 commands.append(.sendKeys(target: paneTarget(position), keys: [command], literal: true))
@@ -381,13 +395,27 @@ struct BoardSessionReopenPlan {
 }
 
 extension AgentKind {
-    public func resumeCommand(conversation: String) -> String {
-        let argument = "'" + conversation.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    /// The shell line that resumes `conversation`, run by `launcher`, such as a wrapper `claude-personal`, in place of
+    /// the Agent's own command. The launcher keeps its arguments, so a wrapper must pass its own on to the Agent.
+    public func resumeCommand(conversation: String, launcher: String? = nil) -> String {
+        let program = launcher.map(Self.shellWord) ?? rawValue
+        let argument = Self.quoted(conversation)
         switch self {
-        case .claude: return "claude --resume " + argument
-        case .codex: return "codex resume " + argument
-        case .opencode: return "opencode --session " + argument
-        case .pi: return "pi --session " + argument
+        case .claude: return program + " --resume " + argument
+        case .codex: return program + " resume " + argument
+        case .opencode: return program + " --session " + argument
+        case .pi: return program + " --session " + argument
         }
+    }
+
+    private static func quoted(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// A plain name such as `claude-personal` or `~/bin/claude` stays as it is, so the shell still finds it on `PATH`
+    /// and expands `~`. Anything else is quoted, so a Launcher cannot add shell syntax to the line.
+    private static func shellWord(_ text: String) -> String {
+        let plain = text.range(of: #"^~?[A-Za-z0-9_./+-]+$"#, options: .regularExpression) != nil
+        return plain ? text : quoted(text)
     }
 }

@@ -74,14 +74,17 @@ extension TopicRecord {
         return updated.sessions == sessions ? nil : updated
     }
 
-    /// An Agent Pane keeps its conversation, a Pane that runs another program keeps its command line, and a shell
-    /// keeps only its folder.
+    /// What Reopen needs to start the Pane's program again, first match wins: the Resume Command, an Agent's
+    /// conversation and Launcher, the command line. A shell keeps only its folder.
     private static func remembered(_ pane: TmuxPane, in window: TmuxWindow, commandLines: PaneCommandLines) -> JSONValue {
         var fields: [String: JSONValue] = ["index": .integer(Int64(pane.index)), "directory": .string(pane.path.isEmpty ? window.path : pane.path),
                                            "active": .bool(pane.isActive)]
-        if Agent.runs(in: pane) {
+        if let resume = commandLines.resumeCommand(of: pane) {
+            fields["resume_command"] = .string(resume)
+        } else if Agent.runs(in: pane), !pane.agentConversation.isEmpty {
             fields["agent"] = .string(pane.agent)
-            if !pane.agentConversation.isEmpty { fields["agent_conversation"] = .string(pane.agentConversation) }
+            fields["agent_conversation"] = .string(pane.agentConversation)
+            if !pane.agentLauncher.isEmpty { fields["agent_launcher"] = .string(pane.agentLauncher) }
         } else if let line = commandLines[pane] {
             fields["command"] = .string(line)
         }

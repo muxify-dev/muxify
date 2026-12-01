@@ -32,7 +32,8 @@ function setup(api) {
 		} catch {}
 	}
 
-	const nameAgent = ["set", "-p", "-t", pane, "@muxify_agent", AGENT];
+	// @muxify_agent_launcher: the wrapper that started the Agent, so Reopen resumes through it.
+	const nameAgent = ["set", "-p", "-t", pane, "@muxify_agent", AGENT, ";", "set", "-p", "-t", pane, "@muxify_agent_launcher", process.env.MUXIFY_AGENT_LAUNCHER ?? ""];
 
 	let disposed = false;
 	let owner; // root of the open session when the last counted event arrived
@@ -156,7 +157,8 @@ function setup(api) {
 		tmux([
 			"set", "-p", "-u", "-t", pane, "@muxify_agent", ";",
 			"set", "-p", "-u", "-t", pane, "@muxify_agent_status", ";",
-			"set", "-p", "-u", "-t", pane, "@muxify_agent_conversation",
+			"set", "-p", "-u", "-t", pane, "@muxify_agent_conversation", ";",
+			"set", "-p", "-u", "-t", pane, "@muxify_agent_launcher",
 		]);
 	}
 

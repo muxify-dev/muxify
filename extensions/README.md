@@ -28,6 +28,7 @@ Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pa
 | `@muxify_agent_conversation` | The Agent's conversation id |
 | `@muxify_agent_transcript` | Claude Code only: the path of the conversation's Transcript file, from `transcript_path` in the hook payload |
 | `@muxify_agent_status`| `working`, `blocked`, `done` or `failed`; unset = no Status yet |
+| `@muxify_agent_launcher` | The command that started the Agent, from `MUXIFY_AGENT_LAUNCHER`; empty when the Agent ran as itself |
 
 - Every write targets the Agent's own Pane: `tmux set -p -t "$TMUX_PANE" …`.
 - Status reporting also names the Agent and its conversation, so an Extension
@@ -37,6 +38,37 @@ Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pa
   fails the Agent's hook: tmux errors are ignored.
 
 Codex writes conversation reports instead. See [Codex](#codex).
+
+### A wrapper: the Launcher
+
+A wrapper that starts an Agent in its own way, such as on another account,
+exports its own name before it runs the Agent, so that Reopen resumes the
+conversation through the wrapper and not through the Agent itself:
+
+```sh
+export MUXIFY_AGENT_LAUNCHER=claude-personal
+exec claude "$@"
+```
+
+Reopen then types `claude-personal --resume '<id>'`, so the wrapper must pass
+its arguments on. Codex cannot report a Launcher: its hooks run in its daemon,
+which does not have the Pane's environment.
+
+### Any program: the Resume Command
+
+A program that is not an Agent, or that marks its Pane as an Agent with no
+conversation, can tell Reopen how to start it again. It writes both options on
+its own Pane when it starts, and unsets both when it ends:
+
+| Option                   | Value                                                   |
+| ------------------------ | ------------------------------------------------------- |
+| `@muxify_resume_command` | The shell line that starts it again, such as `membr default` |
+| `@muxify_resume_pid`     | The pid of the program, the leader of the Pane's foreground |
+
+Muxify keeps the command only while that pid leads the Pane, so a program that
+crashed does not give its command to the next one. A hook that the program runs
+can take the pid with `ps -o tpgid= -p $$`. Reopen types the command and
+presses Enter.
 
 Muxify reads these options in its once-a-second tmux poll and lists the Agent in
 the sidebar's Agents section. An Agent whose Pane is back at a plain shell is

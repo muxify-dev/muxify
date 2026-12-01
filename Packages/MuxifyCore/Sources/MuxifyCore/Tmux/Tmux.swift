@@ -181,6 +181,12 @@ public struct TmuxPane: Hashable {
     public var agentTranscript: String = ""
     /// `#{pane_tty}`, such as `/dev/ttys003`.
     public var tty = ""
+    /// The command that started the Agent, such as a wrapper `claude-personal`. Empty when the Extension reports none.
+    public var agentLauncher = ""
+    /// What the program in the Pane says Reopen types to start it again, and the pid of the process that said it.
+    /// `PaneCommandLines.resumeCommand(of:)` uses it only while that pid leads the Pane's foreground.
+    public var resumeCommand = ""
+    public var resumePID = ""
 
     /// What the Sidebar calls this Pane.
     public var label: String {
@@ -300,6 +306,10 @@ public enum Tmux {
     public static let agentStatusOption = "@muxify_agent_status"
     public static let agentConversationOption = "@muxify_agent_conversation"
     public static let agentTranscriptOption = "@muxify_agent_transcript"
+    public static let agentLauncherOption = "@muxify_agent_launcher"
+    // Pane options any program writes, so Reopen starts it again (ADR 0116).
+    public static let resumeCommandOption = "@muxify_resume_command"
+    public static let resumePIDOption = "@muxify_resume_pid"
     /// Set by Muxify, not the Extension: the Agent finished or got blocked
     /// while you weren't looking at its Window.
     public static let agentUnreadOption = "@muxify_agent_unread"
@@ -387,6 +397,7 @@ public enum Tmux {
             "P", "#{pane_id}", "#{window_id}", "#{pane_current_command}",
             "#{\(agentOption)}", "#{\(agentStatusOption)}", "#{\(agentUnreadOption)}", "#{\(agentConversationOption)}",
             "#{pane_index}", "#{pane_active}", "#{pane_current_path}", "#{pane_title}", "#{pane_tty}", "#{\(agentTranscriptOption)}",
+            "#{\(agentLauncherOption)}", "#{\(resumeCommandOption)}", "#{\(resumePIDOption)}",
         ].joined(separator: s)
 
         return [
@@ -437,7 +448,8 @@ public enum Tmux {
                 panes.append(TmuxPane(
                     id: f[1], windowID: f[2], index: Int(field(8)) ?? 0, isActive: field(9) == "1",
                     title: field(11), path: field(10), command: f[3],
-                    agent: f[4], agentStatus: f[5], unread: f[6] == "1", agentConversation: field(7), agentTranscript: field(13), tty: field(12)
+                    agent: f[4], agentStatus: f[5], unread: f[6] == "1", agentConversation: field(7), agentTranscript: field(13), tty: field(12),
+                    agentLauncher: field(14), resumeCommand: field(15), resumePID: field(16).trimmingCharacters(in: .whitespaces)
                 ))
             } else if f.first == "S", f.count >= 2 {
                 serverID = f[1]

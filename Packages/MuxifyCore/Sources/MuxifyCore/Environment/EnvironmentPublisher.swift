@@ -807,7 +807,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
                              Tmux.lastWindowOption, Tmux.agentOption])
         let pane = fields(["pane_id", "pane_index", "pane_active", "pane_title", "pane_current_path",
                            "pane_current_command", "pane_tty", Tmux.agentOption, Tmux.agentStatusOption,
-                           Tmux.agentUnreadOption, Tmux.agentConversationOption])
+                           Tmux.agentUnreadOption, Tmux.agentConversationOption, Tmux.agentLauncherOption,
+                           Tmux.resumeCommandOption, Tmux.resumePIDOption])
         return "#{S:\(session)#{W:\(window)#{P:\(pane)/}|}^}"
     }()
 }

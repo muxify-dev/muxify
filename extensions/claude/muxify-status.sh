@@ -3,7 +3,9 @@
 #
 # Reports this Agent and its Status on its own tmux Pane through the pane
 # options @muxify_agent, @muxify_agent_status, @muxify_agent_conversation and
-# @muxify_agent_transcript (docs/adr/0004). Claude Code runs this one script for every hook event it is registered for and passes the
+# @muxify_agent_transcript (docs/adr/0004), and @muxify_agent_launcher: the
+# wrapper named in MUXIFY_AGENT_LAUNCHER, which Reopen resumes through.
+# Claude Code runs this one script for every hook event it is registered for and passes the
 # event as JSON on stdin. The script never prints anything (stdout of some hooks
 # becomes model context) and always exits 0 (a failing Stop hook would keep the
 # turn going), whatever tmux or jq do.
@@ -30,15 +32,16 @@ fields=$(printf '%s' "$payload" | jq -r '
 $fields
 EOF
 pane=$TMUX_PANE
+launcher=${MUXIFY_AGENT_LAUNCHER:-}
 
 case $event in
 SessionStart)
 	# Name the Agent, but leave the Status alone: no turn has run yet.
-	tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" >/dev/null 2>&1
+	tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" \; set -p -t "$pane" @muxify_agent_launcher "$launcher" >/dev/null 2>&1
 	exit 0
 	;;
 SessionEnd)
-	tmux set -p -u -t "$pane" @muxify_agent \; set -p -u -t "$pane" @muxify_agent_status \; set -p -u -t "$pane" @muxify_agent_conversation \; set -p -u -t "$pane" @muxify_agent_transcript >/dev/null 2>&1
+	tmux set -p -u -t "$pane" @muxify_agent \; set -p -u -t "$pane" @muxify_agent_status \; set -p -u -t "$pane" @muxify_agent_conversation \; set -p -u -t "$pane" @muxify_agent_transcript \; set -p -u -t "$pane" @muxify_agent_launcher >/dev/null 2>&1
 	exit 0
 	;;
 UserPromptSubmit | PostToolUse | ElicitationResult)
@@ -61,5 +64,5 @@ esac
 
 # Name the Agent with every Status, so an Extension installed in the middle of
 # a conversation (after its SessionStart) still shows up.
-tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_status "$status" \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" >/dev/null 2>&1
+tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_status "$status" \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" \; set -p -t "$pane" @muxify_agent_launcher "$launcher" >/dev/null 2>&1
 exit 0
