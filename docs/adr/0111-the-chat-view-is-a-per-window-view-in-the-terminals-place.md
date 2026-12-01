@@ -1,3 +1,5 @@
+> **Changed by [ADR-0115](0115-a-setting-says-which-view-an-agents-pane-opens-in-and-the-switch-is-always-there.md):** an Agent's Pane opens in the Chat View only when `chat_view.open_agents` is on, and the switch is there for every Agent's Pane, with the setting on or off.
+
 # The Chat View is a per-Window view in the Terminal's place
 
 Decided on 2026-11-28, before the build, in the Chat View proposal.

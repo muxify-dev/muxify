@@ -17,6 +17,14 @@ final class ConfigTests: XCTestCase {
         try! KeyTrigger(string)
     }
 
+    /// `chat_view.enabled` is the older name of `chat_view.open_agents`.
+    func testTheOlderChatViewEnabledKeyReadsAsOpenAgentsWithNoProblem() throws {
+        let config = try load("chat_view:\n  enabled: true")
+        XCTAssertTrue(config.chatView.opensAgents)
+        XCTAssertEqual(config.problems, [])
+        XCTAssertEqual(try load("chat_view:\n  enabled: 1").problems.map(\.message), ["chat_view.enabled: expected a boolean"])
+    }
+
     /// One row for each boolean key: its default, the other value, a value that is not a boolean, an unknown key beside
     /// it, its section that is not a mapping, and whether a remote Config cannot set it.
     func testEachBooleanKeyTakesOnlyABooleanAndKeepsItsDefault() throws {
@@ -26,7 +34,7 @@ final class ConfigTests: XCTestCase {
             (["browser", "history"], \.browser.history, true, true),
             (["diagnostics", "enabled"], \.diagnostics.enabled, false, true),
             (["diagnostics", "display_links"], \.diagnostics.displayLinks, false, true),
-            (["chat_view", "enabled"], \.chatView.enabled, false, true),
+            (["chat_view", "open_agents"], \.chatView.opensAgents, false, true),
             (["ui", "focus_marker"], \.focusMarker, false, false),
             (["ui", "pulse"], \.pulse, true, false),
             (["topics", "reopen_at_launch"], \.topics.reopenAtLaunch, false, false),

@@ -121,7 +121,7 @@ class ChatViewApprovals(unittest.TestCase):
         cls.hook_env = dict(s.env, PATH=str(CLI_FOLDER) + os.pathsep + s.env.get('PATH', ''))
         cls.hook_env.pop('TMUX', None)
         cls.hook_env.pop('TMUX_PANE', None)
-        (s.root/'config/muxify/config.yaml').write_text('chat_view:\n  enabled: true\n')
+        (s.root/'config/muxify/config.yaml').write_text('chat_view:\n  open_agents: true\n')
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
         wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
 
@@ -565,7 +565,7 @@ class CodexChatViewApprovals(unittest.TestCase):
         cls.hook_env = dict(s.env, PATH=str(CLI_FOLDER) + os.pathsep + s.env.get('PATH', ''),
                             TMUX='%s,1,0' % cls.socket, TMUX_PANE=cls.daemon)
         cls.status('UserPromptSubmit')
-        (s.root/'config/muxify/config.yaml').write_text('chat_view:\n  enabled: true\n')
+        (s.root/'config/muxify/config.yaml').write_text('chat_view:\n  open_agents: true\n')
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
         wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
 
