@@ -3,9 +3,9 @@ import XCTest
 
 final class FocusRuleTests: XCTestCase {
     private func gap(view: Bool = false, palette: Bool = false, sheet: Bool = false, emptyPage: Bool = false,
-                     gitView: Bool = false, shown: PanelLayout.Shown = .both, last: FocusHolder? = .terminal) -> FocusGap {
+                     gitView: Bool = false, chatView: Bool = false, shown: PanelLayout.Shown = .both, last: FocusHolder? = .terminal) -> FocusGap {
         FocusGap(firstResponderIsView: view, paletteIsOpen: palette, sheetIsOpen: sheet, showsEmptyPage: emptyPage,
-                 gitViewIsOpen: gitView, layout: PanelLayout(shown: shown), lastFocus: last)
+                 gitViewIsOpen: gitView, chatViewIsShown: chatView, layout: PanelLayout(shown: shown), lastFocus: last)
     }
 
     func testFocusGoesBackToTheHolderThatHadItLast() {

@@ -122,6 +122,51 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return EnvironmentSubscription {}
     }
 
+    /// The targets of every `conversation` subscription the store made, with the `after` and `have` it sent.
+    private(set) var watchedConversations: [(target: ConversationTarget, after: Int?, have: String?, watch: Bool)] = []
+    private var conversationHandlers: [([ConversationItem]) -> Void] = []
+    /// How many `conversation` subscriptions were cancelled.
+    private(set) var cancelledConversations = 0
+
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
+                           _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
+        watchedConversations.append((target, after, have, watch))
+        conversationHandlers.append(onItems)
+        return EnvironmentSubscription { [weak self] in MainActor.assumeIsolated { self?.cancelledConversations += 1 } }
+    }
+
+    /// Sends `items` to the `conversation` subscription made `subscription`th, or to the latest, also after it was cancelled, as a
+    /// late item of a transport would.
+    func sendConversation(_ items: [ConversationItem], subscription: Int? = nil) {
+        (subscription.map { conversationHandlers[$0] } ?? conversationHandlers.last)?(items)
+    }
+
+    /// Every `conversation_entries` the store asked for.
+    private(set) var conversationRequests: [ConversationEntriesRequest] = []
+    private var conversationAnswers: [CheckedContinuation<[ConversationEntry], Error>] = []
+
+    /// Waits for `answerConversationRequest`, as a request on a channel waits for the server's answer.
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
+        conversationRequests.append(request)
+        return try await withCheckedThrowingContinuation { conversationAnswers.append($0) }
+    }
+
+    /// Answers the oldest `conversation_entries` that waits.
+    func answerConversationRequest(_ result: Result<[ConversationEntry], Error>) {
+        guard !conversationAnswers.isEmpty else { return }
+        conversationAnswers.removeFirst().resume(with: result)
+    }
+
+    /// Every `answer` the store sent.
+    private(set) var approvalAnswers: [ApprovalAnswer] = []
+    /// What each `answer` gets: the hook's result, or a failure of the channel.
+    var approvalAnswerResult: Result<ApprovalAnswerResult, Error> = .success(.won)
+
+    func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
+        approvalAnswers.append(answer)
+        return try approvalAnswerResult.get()
+    }
+
     /// The link a Host link hands over when its Host Server cannot run.
     var fallback: FakeEnvironmentLink?
     /// How many times the store started the Host Server again.

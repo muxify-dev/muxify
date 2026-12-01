@@ -14,14 +14,12 @@ struct GoToInvocation: Equatable {
         now = parsed.now
     }
 
-    private var home: String { environment["HOME"] ?? NSHomeDirectory() }
-
     func run(executable: URL) async throws {
-        let paths = MuxifyPaths(environment: environment, home: home)
+        let paths = MuxifyPaths(environment: environment)
         let (config, fromCache) = try ConfigSessions.loadCached(paths.configFile, cache: SessionPathCache(file: paths.sessionPathCache(remote: nil)))
         let answer: GoToAnswer
         switch EnvironmentService(paths: paths, sessionPaths: config.sessionPaths, topics: config.topics, notifications: config.notifications)
-            .goTo(ask, palette: config.goToPalette, offersTopics: config.sidebar.board, home: home, now: now) {
+            .goTo(ask, palette: config.goToPalette, offersTopics: config.sidebar.board, home: paths.home, now: now) {
         case .success(let list): answer = list
         case .failure(let failure): throw CLIError(failure)
         }

@@ -21,6 +21,7 @@ enum CLICommand: Equatable {
     case goTo(GoToInvocation)
     case agent(AgentInvocation)
     case agentConversation(AgentConversationInvocation)
+    case agentApproval(ApprovalInvocation)
     case diagnosticsSummary(DiagnosticsSummaryInvocation)
     /// The Host Server on stdin and stdout, which exits after `silence` seconds with no frame.
     case server(silence: TimeInterval, paths: MuxifyPaths)
@@ -153,6 +154,7 @@ enum CLICommand: Equatable {
         case .goTo(let invocation): try await invocation.run(executable: executableURL)
         case .agent(let invocation): try await invocation.run()
         case .agentConversation(let invocation): try invocation.run(using: runner)
+        case .agentApproval(let invocation): invocation.run()
         case .diagnosticsSummary(let invocation): try invocation.run()
         case .server(let silence, let paths):
             // The Host's Config, with its SessionPaths from the discovery cache as `session-paths` reads them, read for each

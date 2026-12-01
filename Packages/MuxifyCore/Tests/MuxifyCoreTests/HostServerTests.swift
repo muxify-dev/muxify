@@ -26,6 +26,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
     private var socket: String { directory.appendingPathComponent("s").path }
     /// The Host's `TMPDIR`, where uploads go.
     private var uploads: URL { directory.appendingPathComponent("tmp", isDirectory: true) }
+    /// The folders of the Approval rendezvous, in place of the user's own.
+    private var runtime: URL { directory.appendingPathComponent("r", isDirectory: true) }
 
     override class func setUp() {
         super.setUp()
@@ -39,10 +41,12 @@ final class HostServerTests: DescriptorCheckedTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tmux = TmuxServer(socketPath: socket, configPath: "/dev/null")
         paths = MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path], home: "/nonexistent")
-        for name in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR"] { saved[name] = ProcessInfo.processInfo.environment[name] }
+        for name in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR", "MUXIFY_RUNTIME_DIR"] { saved[name] = ProcessInfo.processInfo.environment[name] }
         unsetenv("TMUX")
         unsetenv("TMUX_PANE")
         setenv("TMUX_TMPDIR", directory.path, 1)
+        // Each Host Server's context takes its Approval folders from here.
+        setenv("MUXIFY_RUNTIME_DIR", runtime.path, 1)
         try tmux.run(["new-session", "-d", "-s", "work", "-x", "120", "-y", "40", "-c", directory.path])
         try FileManager.default.createDirectory(at: uploads, withIntermediateDirectories: true)
     }
@@ -174,7 +178,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let client = try await connect()
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
-                                                  "status-line", "board", "go-to", "bench-line"])
+                                                  "status-line", "board", "go-to", "bench-line", "conversation", "approvals"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -791,7 +795,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
     private func configContext() -> (HostServerContext, home: URL) {
         let home = directory.appendingPathComponent("home", isDirectory: true)
         let hostPaths = MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path], home: home.path)
-        return (HostServerContext(paths: hostPaths, tmux: tmux, home: home.path), home)
+        return (HostServerContext(paths: hostPaths, tmux: tmux), home)
     }
 
     private func subscribeConfig(_ client: ProtocolClient) -> ConfigRecorder {
@@ -1021,6 +1025,164 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(topic.rows.map(\.name), ["alpha", "beta"])
         XCTAssertEqual(topic.rows.map(\.inThisTopic), [false, false])
         XCTAssertEqual(topic.rows.map { $0.lastVisit != nil }, [false, true])
+    }
+
+    // MARK: - The Conversation Feed
+
+    /// A Pane that runs `sleep` with the options that a Claude Code Extension sets on it, in a Session of its own. `exec`, since
+    /// dash keeps a `sh` that tmux reports as the Pane's command, and a shell is no Agent.
+    private func agentPane(conversation: String, transcript: URL) throws -> String {
+        try tmux.run(["new-session", "-d", "-s", "agent", "-x", "120", "-y", "40", "-c", directory.path, "exec sleep 600"])
+        let pane = try tmuxOutput(["display-message", "-p", "-t", "=agent:", "#{pane_id}"])
+        try setAgent(pane, conversation: conversation, transcript: transcript)
+        try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentOption, "claude"])
+        try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentStatusOption, "working"])
+        return pane
+    }
+
+    /// One tmux command, as the Claude Code Extension sets both options: a snapshot never sees the new id with the old path.
+    private func setAgent(_ pane: String, conversation: String, transcript: URL) throws {
+        try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentConversationOption, conversation, ";",
+                      "set-option", "-pq", "-t", pane, Tmux.agentTranscriptOption, transcript.path])
+    }
+
+    private func appendLines(_ lines: [String], to file: URL) throws {
+        if !FileManager.default.fileExists(atPath: file.path) { _ = FileManager.default.createFile(atPath: file.path, contents: nil) }
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        handle.seekToEndOfFile()
+        handle.write(Data(lines.map { $0 + "\n" }.joined().utf8))
+    }
+
+    private func claudeLine(_ role: String, _ text: String) -> String {
+        #"{"type":"\#(role)","message":{"role":"\#(role)","content":"\#(text)"}}"#
+    }
+
+    func testAClientThatDeclaredConversationGetsAPanesEntriesLiveAndANewHeadWhenTheConversationChanges() async throws {
+        let first = directory.appendingPathComponent("c-1.jsonl"), second = directory.appendingPathComponent("c-2.jsonl")
+        try appendLines((0..<4).map { claudeLine($0 % 2 == 0 ? "user" : "assistant", "entry \($0)") }, to: first)
+        try appendLines([claudeLine("user", "after clear")], to: second)
+        let pane = try agentPane(conversation: "c-1", transcript: first)
+        let client = try await connect(capabilities: ["conversation"])
+        let received = ConversationRecorder()
+        let events = client.subscribe(HostRequest.subscribe(.conversation(ConversationSubscription(.pane(pane)))), as: ConversationItem.self)
+        consumers.append(Task { do { for try await item in events { received.add(item) } } catch {} })
+
+        await eventually("the head and 4 Entries") { received.items.count == 5 }
+        XCTAssertEqual(received.items.first, .head(ConversationHead(agent: .claude, id: "c-1", count: 4, status: .working)))
+        XCTAssertEqual(received.entries.map(\.entry.index), [0, 1, 2, 3])
+
+        try appendLines([claudeLine("assistant", "entry 4")], to: first)
+        await eventually("the appended Entry") { received.entries.count == 5 }
+        XCTAssertEqual(received.entries.last?.entry.index, 4)
+
+        try setAgent(pane, conversation: "c-2", transcript: second)
+        await eventually("a head with the new id and its Entry") {
+            received.heads.last?.id == "c-2" && received.entries.last?.entry.text == "after clear"
+        }
+        XCTAssertEqual(received.heads.last, ConversationHead(agent: .claude, id: "c-2", count: 1, status: .working))
+        XCTAssertEqual(received.entries.last?.entry.index, 0)
+        XCTAssertEqual(received.entries.last?.entry.text, "after clear")
+
+        let range = try await client.call(HostRequest.conversationEntries(ConversationEntriesRequest(conversation: "c-2", .range(from: 0, to: 9))),
+                                          as: ConversationEntries.self)
+        XCTAssertEqual(range.entries.map(\.entry.text), ["after clear"])
+        let whole = try await client.call(HostRequest.conversationEntries(ConversationEntriesRequest(conversation: "c-2", .whole(index: 0))),
+                                          as: ConversationEntries.self)
+        XCTAssertEqual(whole.entries.map(\.entry.text), ["after clear"])
+        do {
+            _ = try await client.call(HostRequest.conversationEntries(ConversationEntriesRequest(conversation: "c-2", .range(from: 0, to: 200))),
+                                      as: ConversationEntries.self)
+            XCTFail("a range of 201 Entries was served")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .invalid)
+        }
+        do {
+            _ = try await client.call(HostRequest.conversationEntries(ConversationEntriesRequest(conversation: "nope", .whole(index: 0))),
+                                      as: ConversationEntries.self)
+            XCTFail("an unknown conversation was served")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .failed)
+        }
+    }
+
+    func testTheConversationFeedNeedsTheCapability() async throws {
+        let client = try await connect()
+        do {
+            for try await _ in client.subscribe(HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%1")))), as: ConversationItem.self) {
+                XCTFail("a client that did not declare conversation got an item")
+            }
+            XCTFail("the subscription did not end")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .unsupported)
+            XCTAssertTrue(error.message.contains("conversation"), error.message)
+        }
+        do {
+            _ = try await client.call(HostRequest.conversationEntries(ConversationEntriesRequest(conversation: "c", .whole(index: 0))),
+                                      as: ConversationEntries.self)
+            XCTFail("conversation_entries ran for a client that did not declare conversation")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .unsupported)
+        }
+    }
+
+    /// The Host Server is the watcher of its Host: a hook that runs there reaches a client that declared `approvals` and
+    /// watches, and its `answer` is the hook's decision. A client that did not declare it gets no `approval` item.
+    func testAnApprovalReachesOnlyAClientThatDeclaredApprovalsAndItsAnswerIsTheHooksDecision() async throws {
+        let conversation = ClaudeApprovalsTests.conversation
+        let file = directory.appendingPathComponent("c.jsonl")
+        try appendLines([claudeLine("user", "make x")], to: file)
+        let pane = try agentPane(conversation: conversation, transcript: file)
+        let approving = try await connect(capabilities: ["conversation", "approvals"])
+        let plain = try await connect(capabilities: ["conversation"])
+        let received = ConversationRecorder(), plainReceived = ConversationRecorder()
+        let watched = ConversationSubscription(.pane(pane), watch: true)
+        let events = approving.subscribe(HostRequest.subscribe(.conversation(watched)), as: ConversationItem.self)
+        let plainEvents = plain.subscribe(HostRequest.subscribe(.conversation(watched)), as: ConversationItem.self)
+        consumers.append(Task { do { for try await item in events { received.add(item) } } catch {} })
+        consumers.append(Task { do { for try await item in plainEvents { plainReceived.add(item) } } catch {} })
+        let folders = ApprovalFolders(root: runtime)
+        await eventually("the watcher holds the conversation") { folders.isWatched(conversation) }
+
+        let payload = try JSONEncoder().encode(ClaudeApprovalsTests.payload())
+        let hook = try XCTUnwrap(ApprovalHook(agent: .claude, payload: payload, timeout: 600, folders: folders, ledger: paths))
+        let result = ApprovalRendezvousTests.start(hook)
+        await eventually("the approval item") { received.heads.last?.approvals == [hook.id] }
+        let answer = ApprovalAnswer(request: RequestID(UUID().uuidString.lowercased())!, approval: hook.id, option: "allow")
+        let won = try await approving.call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
+        XCTAssertEqual(won, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertEqual(result.decision, #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#)
+        let resent = try await approving.call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
+        XCTAssertEqual(resent, .won, "a resend gets the first result")
+        await eventually("closed by chat") { received.items.contains(.approvalClosed(ApprovalClosed(id: hook.id, by: .chat))) }
+
+        XCTAssertFalse(plainReceived.items.contains { if case .approval = $0 { true } else if case .approvalClosed = $0 { true } else { false } })
+        XCTAssertTrue(plainReceived.heads.allSatisfy(\.approvals.isEmpty))
+        do {
+            _ = try await plain.call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
+            XCTFail("answer ran for a client that did not declare approvals")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .unsupported)
+        }
+    }
+
+    func testAPaneWithoutAnAgentGetsAHeadWithNone() async throws {
+        let client = try await connect(capabilities: ["conversation"])
+        let received = ConversationRecorder()
+        let events = client.subscribe(HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%999")))), as: ConversationItem.self)
+        consumers.append(Task { do { for try await item in events { received.add(item) } } catch {} })
+        await eventually("a head") { !received.items.isEmpty }
+        XCTAssertEqual(received.items, [.head(ConversationHead(agent: nil, id: nil, count: 0, status: nil))])
+    }
+
+    private final class ConversationRecorder: @unchecked Sendable {
+        private let lock = NSLock()
+        private var log: [ConversationItem] = []
+        func add(_ item: ConversationItem) { lock.lock(); log.append(item); lock.unlock() }
+        var items: [ConversationItem] { lock.lock(); defer { lock.unlock() }; return log }
+        var entries: [ConversationEntry] { items.compactMap { if case .entry(let entry) = $0 { entry } else { nil } } }
+        var heads: [ConversationHead] { items.compactMap { if case .head(let head) = $0 { head } else { nil } } }
     }
 
     func testGoToAndAVisitToASessionNeedTheCapability() async throws {

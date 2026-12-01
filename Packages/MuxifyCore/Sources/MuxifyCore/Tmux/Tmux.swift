@@ -177,6 +177,8 @@ public struct TmuxPane: Hashable {
     /// `@muxify_agent_unread`, which Muxify itself sets.
     public let unread: Bool
     public var agentConversation: String = ""
+    /// The Transcript file the Extension recorded, empty when it records none. Only this machine can read it.
+    public var agentTranscript: String = ""
     /// `#{pane_tty}`, such as `/dev/ttys003`.
     public var tty = ""
 
@@ -297,6 +299,7 @@ public enum Tmux {
     public static let agentOption = "@muxify_agent"
     public static let agentStatusOption = "@muxify_agent_status"
     public static let agentConversationOption = "@muxify_agent_conversation"
+    public static let agentTranscriptOption = "@muxify_agent_transcript"
     /// Set by Muxify, not the Extension: the Agent finished or got blocked
     /// while you weren't looking at its Window.
     public static let agentUnreadOption = "@muxify_agent_unread"
@@ -358,7 +361,7 @@ public enum Tmux {
             for file in "$directory/$prefix"*.json; do
                 [ -f "$file" ] || continue
                 printf 'D\(separator)'
-                head -c 512 "$file" 2>/dev/null | tr -d '\\n\\r'
+                head -c 4096 "$file" 2>/dev/null | tr -d '\\n\\r'
                 printf '\\n'
             done
         done
@@ -383,7 +386,7 @@ public enum Tmux {
         let paneFormat = [
             "P", "#{pane_id}", "#{window_id}", "#{pane_current_command}",
             "#{\(agentOption)}", "#{\(agentStatusOption)}", "#{\(agentUnreadOption)}", "#{\(agentConversationOption)}",
-            "#{pane_index}", "#{pane_active}", "#{pane_current_path}", "#{pane_title}", "#{pane_tty}",
+            "#{pane_index}", "#{pane_active}", "#{pane_current_path}", "#{pane_title}", "#{pane_tty}", "#{\(agentTranscriptOption)}",
         ].joined(separator: s)
 
         return [
@@ -434,7 +437,7 @@ public enum Tmux {
                 panes.append(TmuxPane(
                     id: f[1], windowID: f[2], index: Int(field(8)) ?? 0, isActive: field(9) == "1",
                     title: field(11), path: field(10), command: f[3],
-                    agent: f[4], agentStatus: f[5], unread: f[6] == "1", agentConversation: field(7), tty: field(12)
+                    agent: f[4], agentStatus: f[5], unread: f[6] == "1", agentConversation: field(7), agentTranscript: field(13), tty: field(12)
                 ))
             } else if f.first == "S", f.count >= 2 {
                 serverID = f[1]
@@ -455,6 +458,12 @@ public enum Tmux {
         snapshot.browserSocket = browserSocket
         CodexReports.apply(codexReports, to: &snapshot)
         return snapshot
+    }
+
+    /// `text` as one tmux argument that tmux keeps as it is. tmux reads an argument that ends in `;` as the end of a
+    /// command and drops the `;`, and one that ends in `\;` as a `;`: a backslash before the last `;` keeps it.
+    static func argument(_ text: String) -> String {
+        text.hasSuffix(";") ? String(text.dropLast()) + "\\;" : text
     }
 
     public static func shellQuote(_ value: String) -> String {

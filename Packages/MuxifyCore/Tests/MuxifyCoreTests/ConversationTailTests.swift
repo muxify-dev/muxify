@@ -1,0 +1,403 @@
+import Foundation
+import XCTest
+@testable import MuxifyCore
+import MuxifyTestSupport
+
+/// A Claude Code Transcript that a test writes a piece at a time, as the Agent does.
+private struct ClaudeFile {
+    let url: URL
+
+    static func line(_ role: String, _ text: String) -> String {
+        let content = try! String(decoding: JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed), as: UTF8.self)
+        return #"{"type":"\#(role)","timestamp":"2026-11-28T10:00:00.250Z","message":{"role":"\#(role)","content":\#(content)}}"# + "\n"
+    }
+
+    static func agentCall(_ id: String) -> String {
+        #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"\#(id)","name":"Agent","input":{"prompt":"look"}}]}}"# + "\n"
+    }
+
+    static let compact = #"{"type":"system","subtype":"compact_boundary"}"# + "\n"
+
+    /// `count` Entries: a prompt and an answer, again and again.
+    static func exchange(_ count: Int, from first: Int = 0) -> String {
+        (first..<first + count).map { line($0 % 2 == 0 ? "user" : "assistant", "entry \($0)") }.joined()
+    }
+
+    func append(_ text: String) throws {
+        if !FileManager.default.fileExists(atPath: url.path) {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = FileManager.default.createFile(atPath: url.path, contents: nil)
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        defer { try? handle.close() }
+        handle.seekToEndOfFile()
+        handle.write(Data(text.utf8))
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = 0
+    func add() { lock.lock(); value += 1; lock.unlock() }
+    var current: Int { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+private func temporaryFolder(_ test: XCTestCase) throws -> URL {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("mxt-" + UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    test.addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+    return folder
+}
+
+final class ConversationTailTests: XCTestCase {
+    private func entries(of tail: ConversationTail) -> [Entry] { tail.sync { $0.entries } }
+
+    func testAppendsInPiecesGiveTheSameEntriesAsAFullReadOfTheFinalFile() throws {
+        let file = ClaudeFile(url: try temporaryFolder(self).appendingPathComponent("t.jsonl"))
+        let full = ClaudeFile.exchange(6) + ClaudeFile.compact + ClaudeFile.line("user", "naïve — café 🙂") + ClaudeFile.exchange(3, from: 7)
+        let bytes = Data(full.utf8)
+        let tail = ConversationTail(file: file.url, kind: .claude)
+        tail.start()
+        defer { tail.stop() }
+        // Cuts inside a line, and inside a character.
+        var offset = 0
+        for size in [1, 40, 7, 300, 11, 1000, 5, 2000] where offset < bytes.count {
+            let end = min(offset + size, bytes.count)
+            let handle = try { () -> FileHandle in
+                if !FileManager.default.fileExists(atPath: file.url.path) { _ = FileManager.default.createFile(atPath: file.url.path, contents: nil) }
+                return try FileHandle(forWritingTo: file.url)
+            }()
+            handle.seekToEndOfFile()
+            handle.write(bytes[offset..<end])
+            try handle.close()
+            offset = end
+        }
+        if offset < bytes.count { try file.append(String(decoding: bytes[offset...], as: UTF8.self)) }
+        let whole = TranscriptReader.conversation(in: bytes, kind: .claude)
+        eventually("the tail has \(whole.entries.count) Entries") { entries(of: tail).count == whole.entries.count }
+        XCTAssertEqual(entries(of: tail), whole.entries)
+        XCTAssertEqual(tail.sync { $0.markers }, whole.markers)
+        XCTAssertEqual(whole.markers, [Marker(before: 6, kind: .compacted)])
+    }
+
+    /// Codex 0.170.0 keeps its rollout open for the whole session and appends to it. On a Mac, FSEvents tells of those
+    /// appends only when the file closes, so the tail must hear the file itself.
+    func testAppendsToAFileThatTheAgentKeepsOpenAreReadBeforeItCloses() throws {
+        let file = ClaudeFile(url: try temporaryFolder(self).appendingPathComponent("t.jsonl"))
+        try file.append(ClaudeFile.exchange(2))
+        let writer = try FileHandle(forWritingTo: file.url)
+        defer { try? writer.close() }
+        writer.seekToEndOfFile()
+        let tail = ConversationTail(file: file.url, kind: .claude)
+        tail.start()
+        defer { tail.stop() }
+        eventually("2 Entries") { entries(of: tail).count == 2 }
+        for more in 2..<5 {
+            writer.write(Data(ClaudeFile.exchange(1, from: more).utf8))
+            eventually("\(more + 1) Entries while the file is open") { entries(of: tail).count == more + 1 }
+        }
+    }
+
+    func testAFileThatGetsShorterIsReadAgainFromTheStartAndTheObserverIsTold() throws {
+        let file = ClaudeFile(url: try temporaryFolder(self).appendingPathComponent("t.jsonl"))
+        try file.append(ClaudeFile.exchange(6))
+        let tail = ConversationTail(file: file.url, kind: .claude)
+        let restarted = Counter()
+        _ = tail.observe { if $0.restarted { restarted.add() } }
+        tail.start()
+        defer { tail.stop() }
+        eventually("6 Entries") { entries(of: tail).count == 6 }
+        try Data(ClaudeFile.exchange(2, from: 100).utf8).write(to: file.url)
+        eventually("the tail starts again") { entries(of: tail).map(\.text) == ["entry 100", "entry 101"] }
+        XCTAssertEqual(entries(of: tail).map(\.index), [0, 1])
+        XCTAssertEqual(restarted.current, 1)
+    }
+
+    func testASubagentThatAppearsAfterItsCallGivesTheCallEntryAThreadAndTheObserverIsToldTheIndex() throws {
+        let folder = try temporaryFolder(self)
+        let file = ClaudeFile(url: folder.appendingPathComponent("s1.jsonl"))
+        try file.append(ClaudeFile.line("user", "go") + ClaudeFile.agentCall("toolu_A") + ClaudeFile.line("assistant", "waiting"))
+        let tail = ConversationTail(file: file.url, kind: .claude)
+        let rewritten = Rewrites()
+        _ = tail.observe { rewritten.add($0.rewritten) }
+        tail.start()
+        defer { tail.stop() }
+        eventually("3 Entries") { entries(of: tail).count == 3 }
+        XCTAssertNil(entries(of: tail)[1].thread)
+
+        let subagents = folder.appendingPathComponent("s1/subagents")
+        try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
+        try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
+        eventually("the call has a thread") { entries(of: tail)[1].thread != nil }
+        XCTAssertEqual(entries(of: tail)[1].thread, ThreadRef(id: "a1", kind: .claude, title: "look around"))
+        XCTAssertEqual(rewritten.all, [1])
+        XCTAssertEqual(entries(of: tail).count, 3, "the thread changed no Entry count")
+    }
+}
+
+private final class Rewrites: @unchecked Sendable {
+    private let lock = NSLock()
+    private var indexes: [Int] = []
+    func add(_ more: [Int]) { lock.lock(); indexes += more; lock.unlock() }
+    var all: [Int] { lock.lock(); defer { lock.unlock() }; return indexes }
+}
+
+/// What a subscriber was sent, in order.
+private final class Received: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: [ConversationItem] = []
+    func add(_ items: [ConversationItem]) { lock.lock(); stored += items; lock.unlock() }
+    var items: [ConversationItem] { lock.lock(); defer { lock.unlock() }; return stored }
+    var entries: [ConversationEntry] { items.compactMap { if case .entry(let entry) = $0 { entry } else { nil } } }
+    var heads: [ConversationHead] { items.compactMap { if case .head(let head) = $0 { head } else { nil } } }
+}
+
+final class ConversationFeedTests: XCTestCase {
+    private var home: URL!
+    private var roots: TranscriptRoots!
+
+    override func setUpWithError() throws {
+        home = try temporaryFolder(self)
+        roots = TranscriptRoots(environment: [:], home: home)
+    }
+
+    private func transcript(_ id: String) -> ClaudeFile { ClaudeFile(url: roots.claude.appendingPathComponent("-work/\(id).jsonl")) }
+
+    private func snapshot(conversation: String?, file: ClaudeFile?, status: String = "working", agent: String = "claude") -> TmuxSnapshot {
+        TmuxSnapshot(windows: [], clients: [], panes: [
+            TmuxPane(id: "%1", windowID: "@1", command: "claude", agent: agent, agentStatus: status, unread: false,
+                     agentConversation: conversation ?? "", agentTranscript: file?.url.path ?? ""),
+        ], serverRunning: true)
+    }
+
+    private func subscribe(_ feed: ConversationFeed, after: Int? = nil, have: String? = nil) -> (ConversationFeed.Subscription, Received) {
+        let received = Received()
+        return (feed.subscribe(.pane("%1"), after: after, have: have) { received.add($0) }, received)
+    }
+
+    func testOpeningGivesTheHeadAndTheLastEntriesAndThenWhatTheAgentWrites() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(5))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the head and 5 Entries") { received.items.count == 6 }
+        XCTAssertEqual(received.heads, [ConversationHead(agent: .claude, id: "c-1", count: 5, status: .working)])
+        XCTAssertEqual(received.entries.map(\.entry.index), [0, 1, 2, 3, 4])
+        XCTAssertEqual(received.entries.map(\.entry.turn), [1, 1, 2, 2, 3], "a prompt opens a turn")
+
+        try file.append(ClaudeFile.exchange(3, from: 5))
+        eventually("3 more Entries") { received.entries.count == 8 }
+        XCTAssertEqual(received.entries.map(\.entry.index), Array(0..<8))
+        XCTAssertEqual(received.entries.last?.entry.text, "entry 7")
+        XCTAssertEqual(received.heads.count, 1, "an append is no new head")
+    }
+
+    func testAnOpenOfALongConversationGivesOnlyTheLastTwoHundred() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(450))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("200 Entries") { received.entries.count == 200 }
+        XCTAssertEqual(received.entries.map(\.entry.index), Array(250..<450))
+        XCTAssertEqual(received.heads.first?.count, 450)
+
+        // `after` far behind is the same as an open.
+        let (far, farReceived) = subscribe(feed, after: 3, have: "c-1")
+        defer { far.cancel() }
+        eventually("200 Entries for after 3") { farReceived.entries.count == 200 }
+        XCTAssertEqual(farReceived.entries.map(\.entry.index), Array(250..<450))
+    }
+
+    func testAfterGivesTheEntriesAfterItOnlyForTheConversationTheClientHolds() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(10))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let (resumed, got) = subscribe(feed, after: 6, have: "c-1")
+        let (other, otherGot) = subscribe(feed, after: 6, have: "c-0")
+        let (unknown, unknownGot) = subscribe(feed, after: 6, have: nil)
+        defer { [resumed, other, unknown].forEach { $0.cancel() } }
+        eventually("the Entries") { got.entries.count == 3 && otherGot.entries.count == 10 && unknownGot.entries.count == 10 }
+        XCTAssertEqual(got.entries.map(\.entry.index), [7, 8, 9])
+        XCTAssertEqual(got.heads.first?.count, 10)
+        XCTAssertEqual(otherGot.entries.map(\.entry.index), Array(0..<10), "a different id ignores after")
+    }
+
+    func testANewConversationIdGivesANewHeadAndTheNewFilesEntriesFromZero() throws {
+        let first = transcript("c-1"), second = transcript("c-2")
+        try first.append(ClaudeFile.exchange(4))
+        try second.append(ClaudeFile.line("user", "after clear"))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: first))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("4 Entries") { received.entries.count == 4 }
+
+        feed.update(snapshot(conversation: "c-2", file: second))
+        eventually("the new head and its Entry") { received.heads.count == 2 && received.entries.count == 5 }
+        XCTAssertEqual(received.heads.last, ConversationHead(agent: .claude, id: "c-2", count: 1, status: .working))
+        let newHead = try XCTUnwrap(received.items.firstIndex { if case .head(let head) = $0 { head.id == "c-2" } else { false } })
+        XCTAssertEqual(received.items.count - newHead, 2, "the new head comes right before the new file's Entry")
+        XCTAssertEqual(received.entries.last?.entry.index, 0)
+        XCTAssertEqual(received.entries.last?.entry.text, "after clear")
+
+        try first.append(ClaudeFile.line("user", "old file moves on"))
+        try second.append(ClaudeFile.line("assistant", "new file"))
+        eventually("the new file's append") { received.entries.last?.entry.text == "new file" }
+        XCTAssertFalse(received.entries.contains { $0.entry.text == "old file moves on" }, "the old file is no longer followed")
+    }
+
+    func testAStatusChangeAndAPaneWithoutAnAgentGiveHeads() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(2))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("2 Entries") { received.entries.count == 2 }
+        feed.update(snapshot(conversation: "c-1", file: file, status: "done"))
+        eventually("a head with done") { received.heads.last?.status == .done }
+        XCTAssertEqual(received.heads.last, ConversationHead(agent: .claude, id: "c-1", count: 2, status: .done))
+        feed.update(snapshot(conversation: "c-1", file: file, agent: ""))
+        eventually("a head with no Agent") { received.heads.last?.agent == nil }
+        XCTAssertEqual(received.heads.last, ConversationHead(agent: nil, id: nil, count: 0, status: nil))
+        XCTAssertEqual(received.entries.count, 2)
+    }
+
+    func testAConversationWithNoFileYetOpensEmptyAndGivesItsEntriesWhenTheFileComes() throws {
+        let file = transcript("c-1")
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("an empty head") { received.heads.count == 1 }
+        XCTAssertEqual(received.heads.first?.count, 0)
+        try FileManager.default.createDirectory(at: file.url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try file.append(ClaudeFile.exchange(2))
+        // A Pane update looks for the file again, as a status report of the Agent gives one.
+        eventually("the 2 Entries") {
+            feed.update(snapshot(conversation: "c-1", file: file))
+            return received.entries.count == 2
+        }
+        XCTAssertEqual(received.entries.map(\.entry.index), [0, 1])
+    }
+
+    func testAMarkerComesBeforeTheEntryItNames() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(2) + ClaudeFile.compact + ClaudeFile.line("user", "after"))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the items") { received.items.count == 5 }
+        XCTAssertEqual(received.items[3], .marker(Marker(before: 2, kind: .compacted)))
+        if case .entry(let entry) = received.items[4] { XCTAssertEqual(entry.entry.index, 2) } else { XCTFail("\(received.items)") }
+        try file.append(ClaudeFile.compact)
+        eventually("the trailing Marker") { received.items.count == 6 }
+        XCTAssertEqual(received.items[5], .marker(Marker(before: 3, kind: .compacted)))
+    }
+
+    func testATextOverFourKibIsCutOnACharacterBoundaryWithItsFullSizeAndTheWholeEntryIsAvailable() throws {
+        let file = transcript("c-1")
+        let long = String(repeating: "a", count: 4095) + "é" + String(repeating: "b", count: 100)
+        try file.append(ClaudeFile.line("user", "short") + ClaudeFile.line("assistant", long))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("2 Entries") { received.entries.count == 2 }
+        XCTAssertNil(received.entries[0].clipped)
+        let clipped = received.entries[1]
+        XCTAssertEqual(clipped.entry.text, String(repeating: "a", count: 4095), "the two bytes of é do not fit, so the cut is before it")
+        XCTAssertEqual(clipped.clipped, long.utf8.count)
+
+        let whole = try feed.entry(of: "c-1", at: 1)
+        XCTAssertEqual(whole.entry.text, long)
+        XCTAssertNil(whole.clipped)
+        XCTAssertEqual(try feed.entries(of: "c-1", from: 1, to: 50).map(\.clipped), [long.utf8.count], "a range is cut as the push is")
+        XCTAssertEqual(try feed.entries(of: "c-1", from: 5, to: 6), [], "a range past the end is empty")
+        XCTAssertThrowsError(try feed.entries(of: "c-1", from: 0, to: 200)) { XCTAssertEqual(($0 as? ConversationFeedError).map { "\($0)" }?.hasPrefix("invalidRange"), true) }
+        XCTAssertThrowsError(try feed.entries(of: "c-1", from: 3, to: 1))
+        XCTAssertThrowsError(try feed.entry(of: "c-1", at: 2)) { XCTAssertEqual($0 as? ConversationFeedError, .noEntry(2)) }
+        XCTAssertThrowsError(try feed.entry(of: "nope", at: 0)) { XCTAssertEqual($0 as? ConversationFeedError, .unknownConversation("nope")) }
+    }
+
+    func testAWholeEntryIsCutAtEightMebibytesAndKeepsClipped() throws {
+        let file = transcript("c-1")
+        let huge = String(repeating: "x", count: ConversationFeed.wholeBytes + 10)
+        try file.append(ClaudeFile.line("assistant", huge))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let whole = try feed.entry(of: "c-1", at: 0)
+        XCTAssertEqual(whole.entry.text.utf8.count, ConversationFeed.wholeBytes)
+        XCTAssertEqual(whole.clipped, ConversationFeed.wholeBytes + 10)
+    }
+
+    func testTwoSubscribersOfOneFileShareOneTailAndTheLastOneStopsIt() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(3))
+        let opens = Counter()
+        let feed = ConversationFeed(roots: roots, fileOpened: { opens.add() })
+        feed.update(snapshot(conversation: "c-1", file: file))
+        let (one, first) = subscribe(feed)
+        let (two, second) = subscribe(feed)
+        eventually("both have 3 Entries") { first.entries.count == 3 && second.entries.count == 3 }
+        XCTAssertEqual(opens.current, 1, "one tail read the file once for both")
+        XCTAssertEqual(feed.tailCount, 1)
+
+        try file.append(ClaudeFile.line("user", "more"))
+        eventually("both have 4") { first.entries.count == 4 && second.entries.count == 4 }
+        XCTAssertEqual(opens.current, 2, "one more read for the append, not one for each subscriber")
+
+        one.cancel()
+        eventually("one subscriber left") { feed.tailCount == 1 && feed.subscriberCount == 1 }
+        two.cancel()
+        eventually("no tail left") { feed.tailCount == 0 && !feed.hasSubscribers }
+    }
+
+    func testASubagentIsFollowedByItsThreadAndAParentsCallGetsItsThreadLater() throws {
+        let parent = transcript("c-1")
+        try parent.append(ClaudeFile.line("user", "go") + ClaudeFile.agentCall("toolu_A"))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: parent))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("2 Entries") { received.entries.count == 2 }
+
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        let child = ClaudeFile(url: subagents.appendingPathComponent("agent-a1.jsonl"))
+        try child.append(ClaudeFile.line("user", "look") + ClaudeFile.line("assistant", "found it"))
+        try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
+        eventually("the call Entry is sent again with its thread") { received.entries.count == 3 }
+        XCTAssertEqual(received.entries[2].entry.index, 1)
+        XCTAssertEqual(received.entries[2].entry.thread, ThreadRef(id: "a1", kind: .claude, title: "look around"))
+
+        let threadReceived = Received()
+        let thread = feed.subscribe(.thread(id: "a1", kind: .claude, parent: "c-1"), after: nil, have: nil) { threadReceived.add($0) }
+        defer { thread.cancel() }
+        eventually("the thread's Entries") { threadReceived.entries.count == 2 }
+        XCTAssertEqual(threadReceived.heads, [ConversationHead(agent: .claude, id: "a1", count: 2, status: nil)])
+        XCTAssertEqual(threadReceived.entries.map(\.entry.text), ["look", "found it"])
+        try child.append(ClaudeFile.line("assistant", "and more"))
+        eventually("the thread's append") { threadReceived.entries.count == 3 }
+    }
+
+    func testASubagentOfAParentWhoseTranscriptIsOutsideTheFolderIsFoundFromThePathThePaneRecorded() throws {
+        let parent = ClaudeFile(url: try temporaryFolder(self).appendingPathComponent("elsewhere/c-2.jsonl"))
+        try parent.append(ClaudeFile.line("user", "go") + ClaudeFile.agentCall("toolu_B"))
+        let child = ClaudeFile(url: parent.url.deletingPathExtension().appendingPathComponent("subagents/agent-b1.jsonl"))
+        try child.append(ClaudeFile.line("user", "look"))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-2", file: parent))
+
+        let received = Received()
+        let thread = feed.subscribe(.thread(id: "b1", kind: .claude, parent: "c-2"), after: nil, have: nil) { received.add($0) }
+        defer { thread.cancel() }
+        eventually("the thread's Entry") { received.entries.count == 1 }
+        XCTAssertEqual(received.entries.map(\.entry.text), ["look"])
+    }
+}

@@ -167,6 +167,9 @@ trust_level = "trusted"
             record = json.loads(report.read_text())
             return record if record.get('status') == 'working' else None
         record = wait(working_report, 'The real Codex daemon did not run the Extension for its prompt')
+        transcript = pathlib.Path(record.pop('transcript'))
         self.assertEqual(record, dict(version=1, conversation=self.conversations[0], status='working'))
+        self.assertTrue(transcript.is_file() and transcript.name.endswith('-'+self.conversations[0]+'.jsonl'), transcript)
+        self.assertTrue(transcript.resolve().is_relative_to(self.codex_home.resolve()), transcript)
         (self.s.root/'logs/real-hook-report.json').write_text(json.dumps(record))
         self.wait_statuses(['working', None])

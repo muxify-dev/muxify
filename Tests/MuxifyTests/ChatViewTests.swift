@@ -1,0 +1,703 @@
+import AppKit
+import SwiftUI
+import XCTest
+import MuxifyTestSupport
+@testable import MuxifyCore
+
+/// The Chat View's rules (ADR 0111): which Panes open in it, that the switch stays with the Pane, what the view shows of
+/// the feed, and where Focus goes.
+@MainActor
+final class ChatViewTests: XCTestCase {
+    private func pane(_ id: String, agent: String = "", command: String? = nil, active: Bool = false) -> TmuxPane {
+        TmuxPane(id: id, windowID: "@1", index: 0, isActive: active, title: "", path: "/work/app",
+                 command: command ?? (agent.isEmpty ? "zsh" : "2.1.289"), agent: agent, agentStatus: agent.isEmpty ? "" : "working",
+                 unread: false)
+    }
+
+    private func entry(_ index: Int, _ role: Entry.Role = .assistant, _ text: String = "text") -> ConversationItem {
+        .entry(ConversationEntry(entry: Entry(index: index, at: nil, role: role, text: text, turn: 1)))
+    }
+
+    private func head(_ id: String?, count: Int, agent: AgentKind? = .claude, status: AgentStatus? = .working) -> ConversationItem {
+        .head(ConversationHead(agent: agent, id: id, count: count, status: status))
+    }
+
+    // MARK: The default and the switch
+
+    func testOnlyAClaudeOrCodexPaneThatTheLinkCanReadOpensInTheChatView() {
+        let views = PaneViews()
+        let features = EnvironmentFeatures.all
+        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: features), .chat)
+        XCTAssertEqual(views.view(of: pane("%2", agent: "codex"), features: features), .chat)
+        XCTAssertEqual(views.view(of: pane("%3"), features: features), .terminal, "a shell Pane has only its Terminal View")
+        XCTAssertEqual(views.view(of: pane("%4", agent: "pi"), features: features), .terminal, "Pi has no Chat Adapter")
+        XCTAssertEqual(views.view(of: pane("%5", agent: "opencode"), features: features), .terminal, "OpenCode has no Chat Adapter")
+        XCTAssertEqual(views.view(of: pane("%6", agent: "not-an-agent"), features: features), .terminal, "an Agent of an unknown kind")
+        XCTAssertEqual(views.view(of: pane("%7", agent: "claude", command: "zsh"), features: features), .terminal,
+                       "an Agent that ended and left its options in a shell")
+        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: [.topics, .git, .worktrees]), .terminal,
+                       "a Host Server without the conversation capability")
+        XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: []), .terminal, "a Sessions-only link")
+    }
+
+    func testTheSwitchStaysWithItsPaneAcrossAChangeOfTheActivePane() {
+        var views = PaneViews()
+        let features = EnvironmentFeatures.all
+        let first = pane("%1", agent: "claude"), second = pane("%2", agent: "codex")
+        views.switchView(of: first, to: .terminal)
+        XCTAssertEqual(views.view(of: second, features: features), .chat, "another Pane did not keep its default")
+        views.switchView(of: second, to: .terminal)
+        views.switchView(of: second, to: .chat)
+        XCTAssertEqual(views.view(of: first, features: features), .terminal, "the first Pane lost its switch while the second was active")
+        XCTAssertEqual(views.view(of: second, features: features), .chat)
+    }
+
+    func testAPaneThatLostItsChoiceStartsInTheDefaultAgain() {
+        var views = PaneViews()
+        let first = pane("%1", agent: "claude")
+        views.switchView(of: first, to: .terminal)
+        views.keep(only: ["%2"])
+        XCTAssertEqual(views.view(of: first, features: .all), .chat, "a new Pane with a used id kept the old Pane's switch")
+    }
+
+    // MARK: What the view shows
+
+    func testTheChatViewFollowsThePaneItIsToldAndGivesItBack() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        XCTAssertEqual(link.watchedConversations.map(\.target), [.pane("%1")])
+        chat.follow("%1")
+        XCTAssertEqual(link.watchedConversations.count, 1, "following the same Pane again subscribed again")
+
+        link.sendConversation([head("a", count: 1), entry(0, .user, "hello")])
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["hello"])
+
+        chat.follow("%2")
+        XCTAssertEqual(link.cancelledConversations, 1, "the old Pane's subscription kept running")
+        XCTAssertEqual(link.watchedConversations.map(\.target), [.pane("%1"), .pane("%2")])
+        XCTAssertEqual(chat.entries, [], "the new Pane showed the old Pane's Entries")
+        XCTAssertNil(chat.head)
+
+        chat.follow(nil)
+        XCTAssertEqual(link.cancelledConversations, 2, "giving the place back to the Terminal left a subscription")
+        XCTAssertNil(chat.paneID)
+    }
+
+    func testALateItemOfAnOldSubscriptionIsDropped() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        chat.follow("%2")
+        link.sendConversation([head("new", count: 1), entry(0, .user, "new")])
+        link.sendConversation([head("old", count: 1), entry(0, .user, "old")], subscription: 0)
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["new"])
+    }
+
+    func testANewConversationIdStartsTheListAgainAndAShorterTranscriptDropsTheEntriesPastIt() {
+        let chat = ChatView(windowID: "@1")
+        chat.receive([head("a", count: 3), entry(0, .user, "one"), entry(1, .assistant, "two"), entry(2, .toolCall, "{}")])
+        XCTAssertEqual(chat.entries.count, 3)
+
+        chat.receive([entry(1, .assistant, "two, rewritten")])
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["one", "two, rewritten", "{}"], "an Entry sent again did not replace the one held")
+
+        chat.receive([head("a", count: 1)])
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["one"], "a head with a smaller count kept the Entries past it")
+
+        chat.receive([head("b", count: 0)])
+        XCTAssertEqual(chat.entries, [], "a new conversation id kept the old Entries")
+        XCTAssertEqual(chat.emptyState, "No turn yet")
+    }
+
+    func testTheEmptyStatesAndTheStatusLine() {
+        let chat = ChatView(windowID: "@1")
+        XCTAssertNil(chat.emptyState, "before the first head the view says nothing")
+        chat.receive([head(nil, count: 0, agent: .claude, status: .working)])
+        XCTAssertEqual(chat.emptyState, "No turn yet")
+        XCTAssertEqual(chat.statusLine, "Claude Code · working")
+        chat.receive([head(nil, count: 0, agent: nil, status: nil)])
+        XCTAssertEqual(chat.emptyState, "Agent ended")
+        XCTAssertNil(chat.statusLine)
+        chat.receive([head("a", count: 1, agent: .codex, status: .blocked), entry(0, .user, "hi")])
+        XCTAssertNil(chat.emptyState, "a list with rows has no empty state")
+        XCTAssertEqual(chat.statusLine, "Codex · blocked")
+    }
+
+    func testANewLinkAsksOnlyForTheEntriesAfterTheLastOneHeld() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 2), entry(0, .user, "one"), entry(1, .assistant, "two")])
+        chat.linkChanged()
+        XCTAssertEqual(link.cancelledConversations, 1)
+        XCTAssertEqual(link.watchedConversations.count, 2)
+        XCTAssertEqual(link.watchedConversations.last?.after, 1)
+        XCTAssertEqual(link.watchedConversations.last?.have, "a")
+        link.sendConversation([head("a", count: 3), entry(2, .assistant, "three")])
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["one", "two", "three"])
+    }
+
+    // MARK: Rows
+
+    private func made(_ index: Int, _ role: Entry.Role, _ text: String = "text", tool: String? = nil, call: String? = nil,
+                      thread: ThreadRef? = nil, meta: Entry.Meta? = nil) -> ConversationEntry {
+        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, thread: thread, meta: meta, turn: 1))
+    }
+
+    func testACallAndItsResultMakeOneRowAResultWithNoCallItsOwnAndAMarkerSitsBeforeTheEntryItNames() {
+        let thread = ThreadRef(id: "a1", kind: .claude, title: "look around")
+        let entries = [
+            made(4, .toolResult, "an answer to a call before the first Entry", tool: "Read", call: "early"),
+            made(5, .user, "go"),
+            made(6, .toolCall, #"{"command":"ls"}"#, tool: "Bash", call: "c1"),
+            made(7, .toolCall, #"{"prompt":"look"}"#, tool: "Agent", call: "c2", thread: thread),
+            made(8, .toolResult, "a.txt", tool: "Bash", call: "c1"),
+            made(9, .user, "summary of what came before", meta: .compactSummary),
+            made(10, .assistant, "done"),
+            made(11, .user, "[Request interrupted by user]", meta: .interrupt),
+        ]
+        let markers = [Marker(before: 2, kind: .resumed), Marker(before: 9, kind: .compacted), Marker(before: 10, kind: .apiError),
+                       Marker(before: 12, kind: .aborted)]
+        let rows = ChatRowItem.rows(entries: entries, markers: markers)
+        XCTAssertEqual(rows.map(\.id), ["chat-row-4", "chat-row-5", "chat-row-6", "chat-row-7", "chat-marker-9-compacted",
+                                        "chat-marker-10-api_error", "chat-row-10", "chat-marker-11-aborted", "chat-marker-12-aborted"],
+                       "a Marker before an Entry that is not held shows; one outside does not")
+        XCTAssertEqual(rows[0].row, .tool(call: nil, result: entries[0]))
+        XCTAssertEqual(rows[2].row, .tool(call: entries[2], result: entries[4]), "a call and its result are not one row")
+        XCTAssertEqual(rows[3].row, .thread(thread, call: entries[3], result: nil))
+        XCTAssertEqual(rows[4].row, .marker(.compacted, entry: entries[5]), "the compaction's summary is not the Marker's")
+        XCTAssertEqual(rows[7].row, .marker(.aborted, entry: entries[7]), "an interrupt with no Marker is not drawn as one")
+        XCTAssertEqual(rows[8].row, .marker(.aborted, entry: nil))
+    }
+
+    func testAnAssistantsInlineMarkdownIsDrawnAndItsLinesStay() {
+        let text = ChatRowView.markdown("**bold** and `code`\nnext line", size: 13)
+        XCTAssertEqual(text.string, "bold and code\nnext line")
+        let bold = text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        XCTAssertTrue(bold?.fontDescriptor.symbolicTraits.contains(.bold) == true)
+        let code = text.attribute(.font, at: (text.string as NSString).range(of: "code").location, effectiveRange: nil) as? NSFont
+        XCTAssertTrue(code?.isFixedPitch == true)
+    }
+
+    // MARK: Paging
+
+    private func entries(_ range: ClosedRange<Int>) -> [ConversationEntry] {
+        range.map { made($0, $0.isMultiple(of: 2) ? .user : .assistant, "Entry \($0)") }
+    }
+
+    private func settle(until done: () -> Bool) async {
+        for _ in 0..<200 where !done() { await Task.yield() }
+    }
+
+    func testAScrollNearTheTopAsksForTheEntriesBeforeTheFirstOnceAndKeepsTheRowInViewInPlace() async throws {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 400)] + entries(200...399).map(ConversationItem.entry))
+        let list = ChatListContainer(chatView: chat)
+        list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
+        list.show(chat.entries, chat.markers, of: chat.anchorKey, fontSize: 13)
+        let scrollView = try XCTUnwrap(list.subviews.compactMap { $0 as? NSScrollView }.first)
+        let clip = scrollView.contentView
+        XCTAssertGreaterThan(clip.bounds.origin.y, 1000, "the list did not open at its end")
+
+        clip.scroll(to: NSPoint(x: 0, y: 40))
+        clip.scroll(to: NSPoint(x: 0, y: 20))
+        await settle { !link.conversationRequests.isEmpty }
+        XCTAssertEqual(link.conversationRequests, [ConversationEntriesRequest(conversation: "a", .range(from: 0, to: 199))])
+        let firstInView = try XCTUnwrap(scrollView.documentView?.subviews.compactMap { $0 as? ChatRowView }
+            .first { $0.frame.maxY > clip.bounds.origin.y })
+        let distance = firstInView.frame.minY - clip.bounds.origin.y
+
+        link.answerConversationRequest(.success(entries(0...199)))
+        await settle { chat.entries.count == 400 }
+        XCTAssertEqual(chat.entries.first?.entry.index, 0)
+        list.show(chat.entries, chat.markers, of: chat.anchorKey, fontSize: 13)
+        let moved = try XCTUnwrap(scrollView.documentView?.subviews.compactMap { $0 as? ChatRowView }
+            .first { $0.item.id == firstInView.item.id })
+        XCTAssertEqual(moved.frame.minY - clip.bounds.origin.y, distance, accuracy: 0.5, "the row in view moved when older rows came in")
+        XCTAssertGreaterThan(clip.bounds.origin.y, 1000)
+        XCTAssertEqual(link.conversationRequests.count, 1, "the scroll back to the row asked again")
+    }
+
+    // MARK: Threads
+
+    func testAThreadOpensOverItsParentGoesBackAndANewConversationOfThePaneClosesIt() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        let thread = ThreadRef(id: "a1", kind: .claude, title: "look around")
+        chat.follow("%1")
+        link.sendConversation([head("p", count: 2), entry(0, .user, "go"),
+                               .entry(made(1, .toolCall, "{}", tool: "Agent", call: "c1", thread: thread))])
+
+        chat.open(thread)
+        XCTAssertEqual(link.watchedConversations.last?.target, .thread(id: "a1", kind: .claude, parent: "p"))
+        XCTAssertEqual(chat.thread, thread)
+        XCTAssertEqual(chat.anchorKey, "%1/a1")
+        link.sendConversation([head("a1", count: 1, status: nil), entry(0, .user, "look")])
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["look"])
+
+        link.sendConversation([head("p", count: 3, status: .blocked), entry(2, .assistant, "while it looks")], subscription: 0)
+        XCTAssertEqual(chat.thread, thread, "a head of the same conversation closed the thread")
+        XCTAssertEqual(chat.statusLine, "Claude Code · blocked", "the Status line does not follow the Pane while a thread shows")
+
+        chat.back()
+        XCTAssertNil(chat.thread)
+        XCTAssertEqual(link.cancelledConversations, 1, "going back left the thread's subscription")
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["go", "{}", "while it looks"], "the parent missed what came while the thread showed")
+
+        chat.open(thread)
+        link.sendConversation([head("q", count: 0)], subscription: 0)
+        XCTAssertNil(chat.thread, "the thread of the old conversation stayed open over the new one")
+        XCTAssertEqual(link.cancelledConversations, 2)
+    }
+
+    func testAPaneComesBackWithTheThreadThatWasOpen() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        let thread = ThreadRef(id: "a1", kind: .claude, title: "look around")
+        chat.follow("%1")
+        link.sendConversation([head("p", count: 0)])
+        chat.open(thread)
+        chat.follow("%2")
+        chat.follow("%1")
+        XCTAssertEqual(link.watchedConversations.suffix(2).map(\.target), [.pane("%1"), .thread(id: "a1", kind: .claude, parent: "p")])
+        XCTAssertEqual(chat.thread, thread)
+    }
+
+    func testEachPaneKeepsItsScrollAnchor() {
+        let chat = ChatView(windowID: "@1")
+        XCTAssertEqual(chat.anchor(for: "%1"), .end, "a Pane opens at the last row")
+        chat.setAnchor(.offset(120), for: "%1")
+        chat.setAnchor(.end, for: "%2")
+        XCTAssertEqual(chat.anchor(for: "%1"), .offset(120))
+        XCTAssertEqual(chat.anchor(for: "%2"), .end)
+    }
+
+    // MARK: Approvals
+
+    private func approval(_ id: String) -> Approval {
+        Approval(id: id, kind: .tool, title: "Allow Bash: touch x?", body: "", terminal: .live, options: [
+            Approval.Option(id: "allow", label: "Allow once", style: .primary),
+            Approval.Option(id: "deny", label: "Deny…", style: .destructive, takesText: true),
+            Approval.Option(id: "terminal", label: "Answer in Terminal", toTerminal: true),
+        ])
+    }
+
+    private func head(_ id: String, count: Int, approvals: [String]) -> ConversationItem {
+        .head(ConversationHead(agent: .claude, id: id, count: count, status: .working, approvals: approvals))
+    }
+
+    func testAnApprovalShowsAsACardUntilItClosesAndSendStaysOffWhileItIsOpen() {
+        let chat = ChatView(windowID: "@1")
+        chat.receive([head("a", count: 1, approvals: []), entry(0, .user, "hi")])
+        chat.edit("go on")
+        XCTAssertTrue(chat.canSend)
+
+        chat.receive([.approval(approval("p1")), head("a", count: 1, approvals: ["p1"])])
+        XCTAssertEqual(chat.approvals.map(\.id), ["p1"])
+        XCTAssertEqual(chat.sendBlock, .approval, "Send was on while a card was open")
+        XCTAssertFalse(chat.canSend)
+
+        chat.receive([.approvalClosed(ApprovalClosed(id: "p1", by: .terminal)), head("a", count: 1, approvals: [])])
+        XCTAssertEqual(chat.approvals, [], "the card stayed after its Approval closed")
+        XCTAssertNil(chat.sendBlock)
+
+        chat.receive([.approval(approval("p2")), head("a", count: 1, approvals: ["p2"])])
+        chat.receive([head("a", count: 1, approvals: [])])
+        XCTAssertEqual(chat.approvals, [], "a card stayed that the head no longer names")
+        chat.receive([.approval(approval("p3")), head("a", count: 1, approvals: ["p3"]), head("b", count: 0, approvals: [])])
+        XCTAssertEqual(chat.approvals, [], "a new conversation kept the old one's card")
+    }
+
+    func testOnlyAChatViewInTheTerminalsPlaceHoldsTheHooksAndTheOldHoldEndsAfterTheNewOneStarts() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        XCTAssertEqual(link.watchedConversations.map(\.watch), [false], "a Pane in its Terminal View held the hooks")
+        link.sendConversation([head("a", count: 1, approvals: []), entry(0, .user, "hi")])
+
+        chat.follow("%1", watching: true)
+        XCTAssertEqual(link.watchedConversations.map(\.watch), [false, true])
+        XCTAssertEqual(link.watchedConversations.last?.after, 0, "holding the hooks asked for the Entries again")
+        XCTAssertEqual(link.cancelledConversations, 1)
+        chat.follow("%1", watching: true)
+        XCTAssertEqual(link.watchedConversations.count, 2, "the same hold subscribed again")
+
+        chat.open(ThreadRef(id: "a1", kind: .claude, title: "helper"))
+        XCTAssertEqual(link.watchedConversations.last?.watch, false, "a sub-agent's subscription held the hooks: its Approvals come on the Pane's")
+
+        chat.back()
+        chat.follow("%1", watching: false)
+        XCTAssertEqual(link.watchedConversations.last?.watch, false, "the Terminal View kept the hooks")
+        XCTAssertEqual(link.watchedConversations.last?.target, .pane("%1"))
+        chat.follow(nil, watching: true)
+        XCTAssertFalse(chat.watching, "a view that follows no Pane holds hooks")
+    }
+
+    func testAnAnswerGoesWithItsTextAndARefusalTakesTheCardAway() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        var terminal = 0
+        chat.showTerminal = { terminal += 1 }
+        chat.follow("%1", watching: true)
+        link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
+
+        let card = chat.approvals[0]
+        chat.approvalTexts["p1"] = "not now"
+        chat.answer(card, .option(card.options[1], text: "not now"))
+        chat.answer(card, .option(card.options[0], text: nil))
+        await eventually("the answer did not come back") { chat.approvalTexts["p1"] == nil }
+        XCTAssertEqual(link.approvalAnswers.count, 1, "a second tap sent a second answer while the first was on its way")
+        XCTAssertEqual(link.approvalAnswers.first?.option, "deny")
+        XCTAssertEqual(link.approvalAnswers.first?.text, "not now")
+        XCTAssertNotNil(link.approvalAnswers.first?.request, "the answer had no Request id, so a resend could apply twice")
+        XCTAssertEqual(chat.approvals.map(\.id), ["p1"], "a won answer took the card before the Approval closed")
+
+        link.approvalAnswerResult = .success(ApprovalAnswerResult(refusal: .answered))
+        link.sendConversation([.approval(approval("p3")), head("a", count: 0, approvals: ["p1", "p3"])])
+        chat.answer(chat.approvals[1], .option(chat.approvals[1].options[0], text: "dropped"))
+        await eventually("the refusal did not take the card") { chat.approvals.map(\.id) == ["p1"] }
+        XCTAssertNil(link.approvalAnswers.last?.text, "an option without a field sent text")
+        XCTAssertFalse(chat.answering.contains("p3"), "a refused card stayed off")
+        XCTAssertEqual(terminal, 0)
+        link.sendConversation([.approvalClosed(ApprovalClosed(id: "p1", by: .chat)), head("a", count: 0, approvals: [])])
+
+        link.sendConversation([.approval(approval("p2")), head("a", count: 0, approvals: ["p2"])])
+        link.approvalAnswerResult = .failure(EnvironmentLinkError.unsupported("Approvals"))
+        chat.answer(chat.approvals[0], .option(chat.approvals[0].options[2], text: nil))
+        await eventually("the failure did not show") { chat.answerFailures["p2"] != nil }
+        XCTAssertEqual(chat.approvals.map(\.id), ["p2"], "a failed answer took the card")
+        XCTAssertEqual(terminal, 1, "\"Answer in Terminal\" did not switch the Pane to its Terminal View")
+    }
+
+    /// A Codex Approval that a Chat View holds blocks the Pane's terminal. A Terminal View of the Pane learns of it from its
+    /// listing subscription, and "Answer here" gives the Approval back to the terminal.
+    func testAHeldCodexApprovalOffersAnswerHereOnlyOnATerminalView() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        var blocked = approval("c1")
+        blocked.terminal = .blocked
+        let codexHead = ConversationItem.head(ConversationHead(agent: .codex, id: "a", count: 0, status: .blocked, approvals: ["c1"]))
+        chat.follow("%1")
+        link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
+        XCTAssertNil(chat.heldApproval, "an Approval that leaves the terminal live offered Answer here")
+
+        link.sendConversation([.approvalClosed(ApprovalClosed(id: "p1", by: .terminal)), .approval(blocked), codexHead])
+        XCTAssertEqual(chat.heldApproval?.id, "c1", "the Terminal View did not learn of the held Approval")
+        chat.answerHere()
+        await eventually("Answer here sent nothing") { !link.approvalAnswers.isEmpty }
+        XCTAssertEqual(link.approvalAnswers.map(\.option), ["terminal"])
+        XCTAssertNil(link.approvalAnswers.first?.text)
+        chat.answerHere()
+        XCTAssertEqual(link.approvalAnswers.count, 1, "a second press answered again while the first answer waited for its close")
+
+        chat.follow("%1", watching: true)
+        link.sendConversation([.approval(blocked), codexHead])
+        XCTAssertNil(chat.heldApproval, "the Chat View that holds the Approval offered Answer here: it shows the card")
+        chat.follow("%1")
+        link.sendConversation([.approvalClosed(ApprovalClosed(id: "c1", by: .terminal)), head("a", count: 0, approvals: [])])
+        XCTAssertNil(chat.heldApproval, "the bar stayed after the Approval closed")
+    }
+
+    /// The answer wins before its `approval_closed` comes. Until then the card stays off, so a fast second tap sends nothing.
+    func testAWonAnswerKeepsTheCardOffUntilItsApprovalCloses() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1", watching: true)
+        link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
+        let card = chat.approvals[0]
+        chat.approvalTexts["p1"] = "x"
+        chat.answer(card, .option(card.options[0], text: nil))
+        await eventually("the answer did not come back") { chat.approvalTexts["p1"] == nil }
+        XCTAssertTrue(chat.answering.contains("p1"), "the card was live again after its answer won")
+        chat.answer(card, .option(card.options[1], text: "no"))
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(link.approvalAnswers.map(\.option), ["allow"], "a second tap after the won answer sent a second answer")
+
+        link.sendConversation([.approvalClosed(ApprovalClosed(id: "p1", by: .chat)), head("a", count: 0, approvals: [])])
+        XCTAssertEqual(chat.approvals, [])
+        XCTAssertFalse(chat.answering.contains("p1"), "the closed Approval stayed in the answers on their way")
+    }
+
+    /// A long plan's box takes at most a part of the Pane's height and scrolls inside, and the cards together take at most a
+    /// part of the space between the Status line and the input, so in a short Pane a long plan and a second card leave the
+    /// list its place.
+    func testALongPlanAndASecondCardInAShortPaneLeaveTheListItsPlace() async throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link, height: 300)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        let plan = Approval(id: "plan", kind: .plan, title: "Claude Code has a plan",
+                            body: (1...2000).map { "- Step \($0): change the parser and test it" }.joined(separator: "\n"), terminal: .live,
+                            options: [Approval.Option(id: "change", label: "Change the plan…", takesText: true),
+                                      Approval.Option(id: "terminal", label: "Approve in Terminal", style: .primary, toTerminal: true)])
+        link.sendConversation([.approval(plan), .approval(approval("p1")), head("a", count: 0, approvals: ["plan", "p1"])])
+        await eventually("the two cards did not come") { chat.approvals.count == 2 }
+        let list = try XCTUnwrap(chat.keyView)
+        await eventually("the list has no height under a long plan and a second card in a short Pane") {
+            list.window?.contentView?.layoutSubtreeIfNeeded()
+            return list.frame.height >= 60
+        }
+    }
+
+    func testAQuestionsPicksAndTypedAnswersGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        var terminal = 0
+        chat.showTerminal = { terminal += 1 }
+        chat.follow("%1", watching: true)
+        let question = Approval(id: "q1", kind: .question, title: "Claude Code asks", body: "", terminal: .live,
+                                options: [Approval.Option(id: "terminal", label: "Answer in Terminal", toTerminal: true)],
+                                questions: [Approval.Question(id: "0", text: "Which colour?", options: [Approval.Option(id: "0", label: "Red")],
+                                                              multi: false, other: false)])
+        link.sendConversation([.approval(question), head("a", count: 0, approvals: ["q1"])])
+        chat.answer(chat.approvals[0], .answers(.init(picks: ["0": ["0"]], other: [:])))
+        await eventually("the answer did not go") { !link.approvalAnswers.isEmpty }
+        XCTAssertEqual(link.approvalAnswers.first?.answers, ["0": ["0"]])
+        XCTAssertNil(link.approvalAnswers.first?.other, "an answer with no typed text sent other")
+        XCTAssertNil(link.approvalAnswers.first?.option)
+        XCTAssertNotNil(link.approvalAnswers.first?.request)
+        XCTAssertEqual(terminal, 0, "a question's answer switched the Pane to its Terminal View")
+
+        link.approvalAnswerResult = .success(ApprovalAnswerResult(refusal: .answered))
+        link.sendConversation([.approval(Approval(id: "q2", kind: .question, title: "", body: "", terminal: .live, options: [],
+                                                  questions: question.questions)), head("a", count: 0, approvals: ["q1", "q2"])])
+        chat.answer(chat.approvals[1], .answers(.init(picks: [:], other: ["0": "Purple"])))
+        await eventually("the typed answer did not go") { link.approvalAnswers.count == 2 }
+        XCTAssertEqual(link.approvalAnswers.last?.other, ["0": "Purple"])
+        XCTAssertEqual(link.approvalAnswers.last?.answers, [:])
+    }
+
+    private func chatView(on link: FakeEnvironmentLink) -> ChatView {
+        let chat = ChatView(windowID: "@1")
+        chat.watcher = { target, after, have, watch, onItems in link.watchConversation(target, after: after, have: have, watch: watch, onItems) }
+        chat.reader = { request in try await link.conversationEntries(request) }
+        chat.answerer = { answer in try await link.answer(answer) }
+        return chat
+    }
+
+    // MARK: Keys
+
+    private func key(_ characters: String, _ modifiers: NSEvent.ModifierFlags = []) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0, context: nil,
+                         characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: 0)!
+    }
+
+    func testAKeyThatTypesTextGoesToTheInputAndAnyOtherKeyDoesNothing() {
+        for typed in ["a", "A", " ", "/", "1", "é", "\r"] {
+            XCTAssertTrue(ChatListContainer.typesText(key(typed)), "\(typed.debugDescription) should go to the input")
+        }
+        XCTAssertTrue(ChatListContainer.typesText(key("A", .shift)))
+        let arrow = String(UnicodeScalar(NSUpArrowFunctionKey)!)
+        for other in [arrow, "\u{1b}", "\u{7f}", "\t", "\u{3}"] {
+            XCTAssertFalse(ChatListContainer.typesText(key(other)), "\(other.debugDescription) should do nothing")
+        }
+        XCTAssertFalse(ChatListContainer.typesText(key("a", .command)), "a ⌘ key is for the menu, not the input")
+    }
+
+    // MARK: The input
+
+    /// The Chat View drawn in a hidden window, as the App Window draws it, with its link's tmux commands sent to `link`.
+    private func drawn(on link: FakeEnvironmentLink, height: CGFloat = 500) -> (chat: ChatView, window: NSWindow) {
+        _ = NSApplication.shared
+        let chat = chatView(on: link)
+        chat.makeRunner = { { try await link.view($0) } }
+        let frame = NSRect(x: 0, y: 0, width: 600, height: height)
+        let window = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = NSHostingView(rootView: ChatViewPanel(chatView: chat))
+        host.frame = frame
+        window.contentView = host
+        host.layoutSubtreeIfNeeded()
+        return (chat, window)
+    }
+
+    private func sent(_ text: String, to pane: String) -> [ViewCommand] {
+        [.paste(pane: pane, text: text), .sendKeys(target: pane, keys: ["Enter"], literal: false, client: nil)]
+    }
+
+    func testAKeyTypedOnTheListGoesIntoTheInputAndReturnSendsItAsAPasteThenEnter() async throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        let list = try XCTUnwrap(chat.keyView), input = try XCTUnwrap(chat.inputView)
+        window.makeFirstResponder(list)
+
+        list.keyDown(with: key("h"))
+        XCTAssertTrue(window.firstResponder === input, "the input did not take Focus from the list")
+        XCTAssertTrue(chat.hasKeyFocus, "the input's Focus is not the Chat View's")
+        window.firstResponder?.keyDown(with: key("i"))
+        window.firstResponder?.keyDown(with: key("\r", .shift))
+        window.firstResponder?.keyDown(with: key("x"))
+        XCTAssertEqual(chat.draft, "hi\nx", "⇧↩ did not make a new line")
+        XCTAssertEqual(link.commands, [], "a key sent before ↩")
+
+        window.firstResponder?.keyDown(with: key("\r"))
+        await eventually("the paste and its Enter did not reach the Pane") { link.commands.count == 2 && chat.draft.isEmpty }
+        XCTAssertEqual(link.commands, sent("hi\nx", to: "%1"))
+        XCTAssertEqual(chat.draft, "", "the input kept the text that reached the Pane")
+        XCTAssertEqual(chat.entries, [], "the chat showed a message that the Agent did not write")
+        XCTAssertNil(chat.sendFailure)
+    }
+
+    func testReturnOnTheListOnlyMovesFocusToTheInputAndDoesNotSend() throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit("held")
+        let list = try XCTUnwrap(chat.keyView)
+        window.makeFirstResponder(list)
+        list.keyDown(with: key("\r"))
+        XCTAssertTrue(window.firstResponder === chat.inputView)
+        XCTAssertEqual(chat.draft, "held")
+        XCTAssertEqual(link.commands, [])
+    }
+
+    func testTheTextIsTrimmedAndBlankTextDoesNotSend() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.makeRunner = { { try await link.view($0) } }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit(" \n\t ")
+        XCTAssertFalse(chat.canSend)
+        chat.send()
+        chat.edit("\n  go on  \n")
+        chat.send()
+        await eventually("the text did not reach the Pane") { link.commands.count == 2 }
+        XCTAssertEqual(link.commands, sent("go on", to: "%1"), "blank text sent, or the text was not trimmed")
+    }
+
+    func testSendIsOffWhileTheAgentWaitsForAnAnswerAndTheTextStays() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.makeRunner = { { try await link.view($0) } }
+        chat.follow("%1")
+        chat.edit("yes")
+        XCTAssertEqual(chat.sendBlock, .waiting, "the input sends before the feed says which Agent runs")
+        for (item, block) in [(head("a", count: 0, status: .blocked), ChatSendBlock.approval),
+                              (.head(ConversationHead(agent: .claude, id: "a", count: 0, status: .working, approvals: ["p1"])), .approval),
+                              (head("a", count: 0, agent: nil, status: nil), .agentEnded)] {
+            link.sendConversation([item])
+            XCTAssertEqual(chat.sendBlock, block)
+            XCTAssertFalse(chat.canSend)
+            chat.send()
+        }
+        XCTAssertEqual(ChatSendBlock.approval.reason, "Answer the Approval first")
+        await settle { !link.commands.isEmpty }
+        XCTAssertEqual(link.commands, [], "the input sent while the Agent could not take it")
+        XCTAssertEqual(chat.draft, "yes", "the input lost the text it could not send")
+
+        link.sendConversation([head("a", count: 0, status: .working)])
+        XCTAssertNil(chat.sendBlock)
+        XCTAssertTrue(chat.canSend)
+    }
+
+    func testAFailedSendKeepsTheTextAndSaysWhyUntilTheTextChanges() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.makeRunner = { { _ in throw TmuxError.failed(status: 1, stderr: "can't find pane: %1") } }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit("hello")
+        chat.send()
+        await eventually("the failed send said nothing") { chat.sendFailure != nil }
+        XCTAssertEqual(chat.draft, "hello")
+        XCTAssertTrue(chat.sendFailure?.contains("can't find pane") == true, String(describing: chat.sendFailure))
+        XCTAssertTrue(chat.canSend, "a failed send left Send off")
+        chat.edit("hello!")
+        XCTAssertNil(chat.sendFailure)
+    }
+
+    func testADialogThatOpensBeforeTheEnterKeepsTheEnterAndTheText() async {
+        for opens in [head("a", count: 0, status: .blocked),
+                      .head(ConversationHead(agent: .claude, id: "a", count: 0, status: .working, approvals: ["p1"]))] {
+            let link = FakeEnvironmentLink()
+            let chat = chatView(on: link)
+            chat.makeRunner = { { command in
+                let output = try await link.view(command)
+                // The dialog opens right after the paste reached the Pane, in the pause before Enter.
+                if case .paste = command { link.sendConversation([opens]) }
+                return output
+            } }
+            chat.follow("%1")
+            link.sendConversation([head("a", count: 0)])
+            chat.edit("yes")
+            chat.send()
+            await eventually("the send did not end") { !chat.isSending }
+            XCTAssertEqual(link.commands, [.paste(pane: "%1", text: "yes")], "the Enter went to the dialog")
+            XCTAssertEqual(chat.draft, "yes")
+            XCTAssertEqual(chat.sendFailure, "Enter not sent: an Approval opened. The text is in the Agent's prompt.")
+        }
+    }
+
+    func testAPaneLeftBeforeTheEnterGetsNoEnterAndKeepsItsText() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.makeRunner = { { command in
+            let output = try await link.view(command)
+            if case .paste = command { chat.follow("%2") }
+            return output
+        } }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit("yes")
+        chat.send()
+        await eventually("the paste did not go") { !link.commands.isEmpty }
+        chat.follow("%1")
+        await eventually("the send did not end") { !chat.isSending }
+        XCTAssertEqual(link.commands, [.paste(pane: "%1", text: "yes")], "an Enter went to a Pane whose dialogs the view did not see")
+        XCTAssertEqual(chat.draft, "yes")
+        XCTAssertEqual(chat.sendFailure, "Enter not sent: the Chat View left the Pane. The text is in the Agent's prompt.")
+    }
+
+    func testASendWhoseLinkChangedStopsAndKeepsTheText() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.makeRunner = { { _ in throw ChatSendStop.linkChanged } }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit("hello")
+        chat.send()
+        await eventually("the stopped send said nothing") { chat.sendFailure != nil }
+        XCTAssertEqual(chat.draft, "hello")
+        XCTAssertEqual(chat.sendFailure, "Not sent: the connection to the Environment changed")
+    }
+
+    func testEachPaneKeepsTheTextInItsInput() {
+        let chat = ChatView(windowID: "@1")
+        chat.follow("%1")
+        chat.edit("for one")
+        chat.follow("%2")
+        XCTAssertEqual(chat.draft, "", "another Pane showed the first Pane's text")
+        chat.edit("for two")
+        chat.follow("%1")
+        XCTAssertEqual(chat.draft, "for one")
+        chat.follow("%2")
+        XCTAssertEqual(chat.draft, "for two")
+    }
+
+    // MARK: Focus
+
+    private func gap(chatView: Bool, gitView: Bool = false, shown: PanelLayout.Shown = .both, last: FocusHolder? = .terminal) -> FocusGap {
+        FocusGap(firstResponderIsView: false, paletteIsOpen: false, sheetIsOpen: false, showsEmptyPage: false,
+                 gitViewIsOpen: gitView, chatViewIsShown: chatView, layout: PanelLayout(shown: shown), lastFocus: last)
+    }
+
+    func testTheChatViewTakesFocusFromTheTerminalItCoversAndTheGitViewCoversTheChatView() {
+        XCTAssertEqual(gap(chatView: true, last: .terminal).focusToRestore, .chatView)
+        XCTAssertEqual(gap(chatView: true, last: .chatView).focusToRestore, .chatView)
+        XCTAssertEqual(gap(chatView: true, last: nil).focusToRestore, .chatView)
+        XCTAssertEqual(gap(chatView: false, last: .chatView).focusToRestore, .terminal, "a Terminal View gives the Terminal Focus")
+        XCTAssertEqual(gap(chatView: true, gitView: true).focusToRestore, .gitView, "the Git View covers the Chat View")
+        XCTAssertEqual(gap(chatView: true, last: .browser).focusToRestore, .browser, "the Browser keeps the Focus it had")
+        XCTAssertEqual(gap(chatView: true, shown: .browser, last: .chatView).focusToRestore, .browser,
+                       "with the Terminal's place hidden the Chat View has no place")
+    }
+}

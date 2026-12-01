@@ -7,8 +7,13 @@ public struct MuxifyPaths: Equatable, Sendable {
     public let state: URL
     /// MUXIFY_CONFIG when it is set and not empty, so each launch can choose its Config; else the XDG path.
     public let configFile: URL
+    /// `HOME`, else the account's home: a process started with its own `HOME`, such as a test's, keeps every per-home
+    /// file, the Agents' Transcripts too, in it. `NSHomeDirectory()` alone reads the account on macOS.
+    public let home: String
 
-    public init(environment: [String: String] = ProcessInfo.processInfo.environment, home: String = NSHomeDirectory()) {
+    public init(environment: [String: String] = ProcessInfo.processInfo.environment, home: String? = nil) {
+        let home = home ?? environment["HOME"] ?? NSHomeDirectory()
+        self.home = home
         func value(_ name: String) -> String? { environment[name].flatMap { $0.isEmpty ? nil : $0 } }
         state = URL(fileURLWithPath: value("XDG_STATE_HOME") ?? home + "/.local/state", isDirectory: true)
             .appendingPathComponent("muxify", isDirectory: true)

@@ -1,0 +1,566 @@
+import AppKit
+import MuxifyCore
+import Observation
+
+/// Which of its two views a Pane shows. A Pane that has only its Terminal View never has one of these.
+enum ChatOrTerminal: Equatable {
+    case chat, terminal
+}
+
+/// Where the list of a conversation stands, so coming back to the Pane, or back from a sub-agent, puts it there again.
+enum ChatScrollAnchor: Equatable {
+    /// The last row is in view, and a new row keeps it there.
+    case end
+    case offset(CGFloat)
+}
+
+/// Why the Chat View's input cannot send now. This is the one rule for it: the Approvals that a Chat Adapter opens come in
+/// the `head`'s `approvals`, and a new reason is a new case here.
+enum ChatSendBlock: Equatable {
+    /// The feed has not said yet which Agent runs in the Pane.
+    case waiting
+    /// No Agent runs in the Pane, so the text would go to what runs there now, such as a shell.
+    case agentEnded
+    /// The Agent waits for an answer: an open Approval, or, while Approvals are not read, a dialog in its terminal, which
+    /// its `blocked` Status tells. The text would go into that dialog.
+    case approval
+
+    static func of(_ head: ConversationHead?) -> ChatSendBlock? {
+        guard let head else { return .waiting }
+        guard head.agent != nil else { return .agentEnded }
+        return !head.approvals.isEmpty || head.status == .blocked ? .approval : nil
+    }
+
+    var reason: String {
+        switch self {
+        case .waiting: "Waiting for the Agent"
+        case .agentEnded: "Agent ended"
+        case .approval: "Answer the Approval first"
+        }
+    }
+}
+
+/// Why a send stopped after it began. Once its paste went, the text is in the Agent's prompt, without Enter.
+enum ChatSendStop: Error, Equatable {
+    /// The Window's link changed. A Pane id names a Pane of one tmux server, so the rest would reach a Pane of another.
+    case linkChanged
+    /// During the pause before Enter, the rule turned Send off: a dialog that opened would take the Enter as its answer.
+    case blocked(ChatSendBlock)
+    /// During the pause before Enter, the view left the Pane, so it cannot tell whether a dialog opened there.
+    case paneLeft
+
+    var reason: String {
+        switch self {
+        case .linkChanged: "the connection to the Environment changed"
+        case .blocked(.approval): "an Approval opened"
+        case .blocked(.agentEnded): "the Agent ended"
+        case .blocked(.waiting), .paneLeft: "the Chat View left the Pane"
+        }
+    }
+}
+
+/// One conversation that the Chat View holds: the Pane's, or a sub-agent's that its thread row opened. Its Entries are a run
+/// of indexes with no gap, from the first one loaded to the last one sent.
+struct ChatConversation: Equatable {
+    /// A sub-agent's conversation: the thread, and the id of the conversation whose row opened it.
+    struct Thread: Equatable {
+        let ref: ThreadRef
+        let parent: String
+    }
+
+    /// Tells this conversation's items from those of the others in the stack, and from those of an earlier subscription.
+    let serial: Int
+    /// Nil for the Pane's conversation.
+    let thread: Thread?
+    var head: ConversationHead?
+    /// In index order.
+    var entries: [ConversationEntry] = []
+    /// In the order of their `before`.
+    var markers: [Marker] = []
+    /// A load of older Entries is on its way, so a scroll near the top asks for nothing more.
+    var loadingOlder = false
+    /// A load of older Entries failed: the list asks for none until the conversation starts again.
+    var olderFailed = false
+    /// The open Approvals that the feed sent, in the order they opened: only those that the `head` names.
+    var approvals: [Approval] = []
+
+    func target(in paneID: String) -> ConversationTarget {
+        thread.map { .thread(id: $0.ref.id, kind: $0.ref.kind, parent: $0.parent) } ?? .pane(paneID)
+    }
+
+    /// Takes what the feed sent: a new conversation id starts again, an Entry with the index of one held replaces it, and an
+    /// Entry past a gap after the last one starts the list at it, since the feed sends only the last Entries of a long gap.
+    mutating func apply(_ items: [ConversationItem]) {
+        for item in items {
+            switch item {
+            case .head(let new):
+                if new.id != head?.id {
+                    entries = []
+                    markers = []
+                    olderFailed = false
+                }
+                // The head names every open Approval, of a new conversation too: an `approval` item may come just before it.
+                approvals.removeAll { !new.approvals.contains($0.id) }
+                // A Transcript that got shorter: the Entries from `count` on are gone.
+                entries.removeAll { $0.entry.index >= new.count }
+                markers.removeAll { $0.before > new.count }
+                head = new
+            case .entry(let new):
+                insert([new])
+            case .marker(let marker):
+                guard !markers.contains(marker) else { continue }
+                markers.insert(marker, at: markers.firstIndex { $0.before > marker.before } ?? markers.endIndex)
+            case .approval(let approval):
+                if let at = approvals.firstIndex(where: { $0.id == approval.id }) { approvals[at] = approval } else { approvals.append(approval) }
+            case .approvalClosed(let closed):
+                approvals.removeAll { $0.id == closed.id }
+            }
+        }
+    }
+
+    /// Puts each Entry in its place by index, replacing one with the same index.
+    mutating func insert(_ new: [ConversationEntry]) {
+        for entry in new {
+            let index = entry.entry.index
+            if let last = entries.last?.entry.index, index > last {
+                if index > last + 1 { entries = [] }
+                entries.append(entry)
+            } else if let at = entries.firstIndex(where: { $0.entry.index >= index }) {
+                if entries[at].entry.index == index { entries[at] = entry } else { entries.insert(entry, at: at) }
+            } else {
+                entries.append(entry)
+            }
+        }
+    }
+}
+
+/// One App Window's Chat View: the Entries of the conversation of the Window's active Pane, in the Terminal's place
+/// (ADR 0111). Made on first use, as a `GitView` is, and kept while the Window lives. The store tells it which Pane to
+/// follow; it subscribes and reads through the Window's link, so a Local and a Remote App Window differ only in the link.
+///
+/// It holds a stack of conversations: the Pane's, then each sub-agent's that the user opened from a thread row. The top one
+/// shows. Each one in the stack keeps its subscription, so going back shows the parent as it is now, and a new conversation
+/// of the Pane closes the sub-agents of the old one. For the Panes it left, it keeps only the scroll anchors and the threads
+/// that were open, which it opens again when it follows the Pane again.
+///
+/// At the bottom, an input sends the user's text to the Pane's Agent as a paste into its Pane, then Enter.
+@MainActor
+@Observable
+final class ChatView {
+    /// The target, `after`, `have`, and `watch`, which holds the hooks of the Pane's Approvals.
+    typealias Watcher = (ConversationTarget, Int?, String?, Bool, @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
+    typealias Reader = (ConversationEntriesRequest) async throws -> [ConversationEntry]
+    typealias Answerer = (ApprovalAnswer) async throws -> ApprovalAnswerResult
+    typealias Runner = @MainActor (ViewCommand) async throws -> String
+
+    let windowID: String
+    /// Subscribes to a conversation through the Window's current link.
+    @ObservationIgnored var watcher: Watcher?
+    /// Reads older Entries, and one whole Entry, through the Window's current link.
+    @ObservationIgnored var reader: Reader?
+    /// Makes the runner of one send: it runs tmux commands through the Window's link of this moment, and throws
+    /// `ChatSendStop.linkChanged` once that link has changed.
+    @ObservationIgnored var makeRunner: (() -> Runner)?
+    /// Sends an answer to an Approval through the Window's current link.
+    @ObservationIgnored var answerer: Answerer?
+    /// Switches the Pane to its Terminal View, for an option that gives the Approval back to the terminal.
+    @ObservationIgnored var showTerminal: (() -> Void)?
+    /// The list, which takes Focus.
+    @ObservationIgnored weak var keyView: NSView?
+    /// The input at the bottom, which takes the keys that type text.
+    @ObservationIgnored weak var inputView: NSView?
+
+    /// The Pane that the view follows, nil while the Terminal View shows.
+    private(set) var paneID: String?
+    /// The view shows the Pane in the Terminal's place, so its subscription holds the hooks of the Pane's Approvals. While
+    /// the Pane shows its Terminal View, the view still follows it, and an Approval goes to the terminal at once.
+    private(set) var watching = false
+    /// The Pane's conversation first, then each open sub-agent's. Never empty.
+    private(set) var stack: [ChatConversation] = [ChatConversation(serial: 0, thread: nil)]
+
+    @ObservationIgnored private var anchors: [String: ChatScrollAnchor] = [:]
+    /// The threads open in each Pane the view left, with the id of the Pane's conversation that they belong to.
+    @ObservationIgnored private var openThreads: [String: [ChatConversation.Thread]] = [:]
+    @ObservationIgnored private var subscriptions: [Int: EnvironmentSubscription] = [:]
+    /// Each new subscription gets a new serial, so that a late item of an old one is dropped.
+    @ObservationIgnored private var serial = 0
+    @ObservationIgnored private var wantsFocus = false
+
+    /// The text in the input, for the Pane that the view follows.
+    private(set) var draft = ""
+    /// The text in the input of each Pane the view left, kept while the Window lives.
+    @ObservationIgnored private var drafts: [String: String] = [:]
+    /// The Panes whose text is on its way to them.
+    private var sending: Set<String> = []
+    /// Why the last send to a Pane failed, until the user changes the text or sends again.
+    private var failures: [String: String] = [:]
+
+    init(windowID: String) {
+        self.windowID = windowID
+    }
+
+    /// The conversation that shows.
+    var shown: ChatConversation { stack[stack.count - 1] }
+    var head: ConversationHead? { shown.head }
+    var entries: [ConversationEntry] { shown.entries }
+    var markers: [Marker] { shown.markers }
+    /// The sub-agent whose conversation shows, nil for the Pane's.
+    var thread: ThreadRef? { shown.thread?.ref }
+
+    /// Names the shown conversation for its scroll anchor: the Pane, then the path of threads to it.
+    var anchorKey: String? {
+        paneID.map { ([$0] + stack.compactMap { $0.thread?.ref.id }).joined(separator: "/") }
+    }
+
+    // MARK: Following
+
+    /// Follows the conversation of `paneID`, or none with nil, and holds the hooks of its Approvals while `watching`. Following
+    /// the Pane it follows already changes only the hold.
+    func follow(_ paneID: String?, watching: Bool = false) {
+        let watching = paneID != nil && watching
+        guard paneID != self.paneID else {
+            guard watching != self.watching else { return }
+            self.watching = watching
+            return subscribeAgain(at: 0)
+        }
+        self.watching = watching
+        if let old = self.paneID {
+            openThreads[old] = stack.compactMap(\.thread)
+            drafts[old] = draft.isEmpty ? nil : draft
+        }
+        cancelAll()
+        self.paneID = paneID
+        draft = paneID.flatMap { drafts.removeValue(forKey: $0) } ?? ""
+        stack = [ChatConversation(serial: nextSerial(), thread: nil)]
+        subscribe(stack[0], after: nil, have: nil)
+        for thread in paneID.flatMap({ openThreads.removeValue(forKey: $0) }) ?? [] { push(thread) }
+    }
+
+    /// The Window's link, or what it serves, changed: subscribes each conversation again, asking only for the Entries after
+    /// the last one that the view holds.
+    func linkChanged() {
+        guard paneID != nil else { return }
+        for at in stack.indices { subscribeAgain(at: at) }
+    }
+
+    /// A new subscription for the conversation at `at`, which keeps what the view holds. The old one ends after the new one
+    /// starts, so a hook that the view holds sees no moment without a watcher.
+    private func subscribeAgain(at index: Int) {
+        let conversation = stack[index]
+        let again = ChatConversation(serial: nextSerial(), thread: conversation.thread, head: conversation.head,
+                                     entries: conversation.entries, markers: conversation.markers, approvals: conversation.approvals)
+        stack[index] = again
+        let held = again.head?.id.flatMap { id in again.entries.last.map { (after: $0.entry.index, have: id) } }
+        subscribe(again, after: held?.after, have: held?.have)
+        subscriptions.removeValue(forKey: conversation.serial)?.cancel()
+    }
+
+    private func nextSerial() -> Int {
+        serial += 1
+        return serial
+    }
+
+    private func subscribe(_ conversation: ChatConversation, after: Int?, have: String?) {
+        guard let paneID, let watcher else { return }
+        let serial = conversation.serial
+        let watch = watching && conversation.thread == nil
+        subscriptions[serial] = watcher(conversation.target(in: paneID), after, have, watch) { [weak self] items in
+            self?.receive(items, into: serial)
+        }
+    }
+
+    private func cancelAll() {
+        subscriptions.values.forEach { $0.cancel() }
+        subscriptions = [:]
+    }
+
+    /// Ends the subscriptions. The window is going, or the server it read from is gone.
+    func close() {
+        follow(nil)
+    }
+
+    /// Takes what the feed sent for the Pane's conversation.
+    func receive(_ items: [ConversationItem]) {
+        receive(items, into: stack[0].serial)
+    }
+
+    private func receive(_ items: [ConversationItem], into serial: Int) {
+        guard let at = stack.firstIndex(where: { $0.serial == serial }) else { return }
+        var conversation = stack[at]
+        conversation.apply(items)
+        guard conversation != stack[at] else { return }
+        stack[at] = conversation
+        if at == 0 { answering.formIntersection(conversation.approvals.map(\.id)) }
+        // The sub-agents open belong to the conversation that their row was in: a new one of the Pane closes them.
+        if at == 0, stack.count > 1, stack[1].thread?.parent != conversation.head?.id { close(after: 0) }
+    }
+
+    // MARK: Threads
+
+    /// Opens the sub-agent's conversation over the shown one.
+    func open(_ thread: ThreadRef) {
+        guard let parent = shown.head?.id, shown.thread?.ref != thread else { return }
+        push(ChatConversation.Thread(ref: thread, parent: parent))
+    }
+
+    /// Goes back to the conversation under the shown sub-agent's.
+    func back() {
+        guard stack.count > 1 else { return }
+        close(after: stack.count - 2)
+    }
+
+    private func push(_ thread: ChatConversation.Thread) {
+        let conversation = ChatConversation(serial: nextSerial(), thread: thread)
+        stack.append(conversation)
+        subscribe(conversation, after: nil, have: nil)
+    }
+
+    /// Closes every conversation above the one at `index`.
+    private func close(after index: Int) {
+        for conversation in stack[(index + 1)...] { subscriptions.removeValue(forKey: conversation.serial)?.cancel() }
+        stack.removeSubrange((index + 1)...)
+    }
+
+    // MARK: Reads
+
+    /// Asks for the Entries before the first one held, at most `ConversationFeed.rangeCount`, once: a scroll near the top
+    /// while they come asks for nothing more.
+    func loadOlder() {
+        let conversation = shown
+        guard !conversation.loadingOlder, !conversation.olderFailed, let id = conversation.head?.id,
+              let first = conversation.entries.first?.entry.index, first > 0, let reader else { return }
+        stack[stack.count - 1].loadingOlder = true
+        let request = ConversationEntriesRequest(conversation: id, .range(from: max(0, first - ConversationFeed.rangeCount), to: first - 1))
+        let serial = conversation.serial
+        Task { [weak self] in
+            let older: [ConversationEntry]?
+            do { older = try await reader(request) } catch { older = nil }
+            self?.update(serial, id: id) { conversation in
+                conversation.loadingOlder = false
+                guard let older else { return conversation.olderFailed = true }
+                // Only Entries before the first held one: the list may have started again at a gap meanwhile.
+                guard let first = conversation.entries.first?.entry.index else { return }
+                conversation.entries = older.filter { $0.entry.index < first } + conversation.entries
+            }
+        }
+    }
+
+    /// Asks for the whole text of a clipped Entry of the shown conversation, which replaces the clipped one.
+    func loadWhole(_ index: Int) {
+        let conversation = shown
+        guard let id = conversation.head?.id, conversation.entries.contains(where: { $0.entry.index == index && $0.clipped != nil }),
+              let reader else { return }
+        let serial = conversation.serial
+        Task { [weak self] in
+            guard let whole = try? await reader(ConversationEntriesRequest(conversation: id, .whole(index: index))).first,
+                  whole.entry.index == index else { return }
+            self?.update(serial, id: id) { conversation in
+                guard let at = conversation.entries.firstIndex(where: { $0.entry.index == index }) else { return }
+                conversation.entries[at] = whole
+            }
+        }
+    }
+
+    /// Changes the conversation with `serial` while it still holds the conversation `id`.
+    private func update(_ serial: Int, id: String, _ change: (inout ChatConversation) -> Void) {
+        guard let at = stack.firstIndex(where: { $0.serial == serial }), stack[at].head?.id == id else { return }
+        change(&stack[at])
+    }
+
+    // MARK: What it says besides the Entries
+
+    /// The Agent of the Pane and its Status, for the line above the list.
+    var statusLine: String? {
+        guard let agent = stack[0].head?.agent else { return nil }
+        guard let status = stack[0].head?.status else { return agent.displayName }
+        return "\(agent.displayName) · \(status.rawValue)"
+    }
+
+    /// What replaces an empty list: no turn yet, or an Agent that is gone. Nothing while the first `head` has not come.
+    var emptyState: String? {
+        guard entries.isEmpty, let head else { return nil }
+        return head.agent == nil ? "Agent ended" : "No turn yet"
+    }
+
+    // MARK: Approvals
+
+    /// The Pane's open Approvals, a sub-agent's too: they show also while a sub-agent's chat shows, since the Pane's Agent waits.
+    var approvals: [Approval] { stack[0].approvals }
+    /// The Approvals whose answer is on its way, or won and waits for its `approval_closed`: their cards take no second answer.
+    private(set) var answering: Set<String> = []
+    /// Why the last answer to an Approval did not reach it, until the user answers again.
+    private(set) var answerFailures: [String: String] = [:]
+    /// The text in each card's field, for an option that takes text.
+    var approvalTexts: [String: String] = [:]
+
+    /// Sends the user's pick to the Approval's hook. The card goes when its `approval_closed` comes; a refusal says that the
+    /// Approval was closed already, so the card goes at once. An option that gives the Approval back to the terminal also
+    /// switches the Pane to its Terminal View.
+    func answer(_ approval: Approval, _ pick: ApprovalCard.Pick) {
+        guard !answering.contains(approval.id), approvals.contains(where: { $0.id == approval.id }), let answerer else { return }
+        answering.insert(approval.id)
+        answerFailures[approval.id] = nil
+        let request = RequestID(UUID().uuidString)
+        let (answer, toTerminal) = switch pick {
+        case .option(let option, let text):
+            (ApprovalAnswer(request: request, approval: approval.id, option: option.id, text: option.takesText ? text : nil), option.toTerminal)
+        case .answers(let answers):
+            (ApprovalAnswer(request: request, approval: approval.id, option: nil, answers: answers.picks,
+                            other: answers.other.isEmpty ? nil : answers.other), false)
+        }
+        let serial = stack[0].serial
+        Task { [weak self] in
+            let outcome: Result<ApprovalAnswerResult, Error>
+            do { outcome = .success(try await answerer(answer)) } catch { outcome = .failure(error) }
+            self?.answered(approval.id, in: serial, outcome: outcome, toTerminal: toTerminal)
+        }
+    }
+
+    /// The Approval that a Chat View on another client, or in another App Window, holds while this one follows the Pane
+    /// for its Terminal View: its hook blocks the Pane's terminal, which shows no dialog until an answer comes. Nil while
+    /// this Chat View holds the hooks itself, since it shows the card.
+    var heldApproval: Approval? {
+        watching ? nil : approvals.first { $0.terminal == .blocked }
+    }
+
+    /// "Answer here": gives the held Approval back to the Pane's terminal, which then shows its own dialog.
+    func answerHere() {
+        guard let approval = heldApproval, let option = approval.options.first(where: \.toTerminal) else { return }
+        answer(approval, .option(option, text: nil))
+    }
+
+    private func answered(_ id: String, in serial: Int, outcome: Result<ApprovalAnswerResult, Error>, toTerminal: Bool) {
+        switch outcome {
+        case .success(let result):
+            approvalTexts[id] = nil
+            // A won answer keeps the card off until its `approval_closed` takes it: a second tap now would answer twice.
+            guard result.refusal != nil else { break }
+            answering.remove(id)
+            if let at = stack.firstIndex(where: { $0.serial == serial }) {
+                stack[at].approvals.removeAll { $0.id == id }
+            }
+        case .failure(let error):
+            answering.remove(id)
+            answerFailures[id] = "Not answered: " + ((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+        }
+        if toTerminal { showTerminal?() }
+    }
+
+    // MARK: Input
+
+    /// What the input says while it is empty: the Pane's Agent, which gets the text also while a sub-agent's chat shows.
+    var inputPrompt: String {
+        stack[0].head?.agent.map { "Message \($0.displayName)" } ?? "Message the Agent"
+    }
+
+    var sendBlock: ChatSendBlock? { ChatSendBlock.of(stack[0].head) }
+    var isSending: Bool { paneID.map(sending.contains) ?? false }
+    var sendFailure: String? { paneID.flatMap { failures[$0] } }
+
+    /// Send is on while the rule lets it, no send is on its way, and the text is more than white space.
+    var canSend: Bool {
+        sendBlock == nil && !isSending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The user changed the text in the input.
+    func edit(_ text: String) {
+        guard text != draft else { return }
+        draft = text
+        if let paneID { failures[paneID] = nil }
+    }
+
+    /// Sends the input's text to the Agent as the user's turn: a paste into its Pane, bracketed for an Agent that asked for
+    /// it, then Enter. The chat shows the text when the Agent writes it to its Transcript, not before. The input clears when
+    /// the text reached the Pane; a failure keeps the text and says why.
+    func send() {
+        guard canSend, let paneID, let runner = makeRunner?() else { return }
+        let typed = draft
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        sending.insert(paneID)
+        failures[paneID] = nil
+        Task { [weak self] in
+            var failure: String?
+            var pasted = false
+            do {
+                _ = try await runner(.paste(pane: paneID, text: text))
+                pasted = true
+                // An Agent can take an Enter that comes with the paste as part of it.
+                try await Task.sleep(for: Self.enterDelay)
+                if let stop = self?.enterStop(for: paneID) { throw stop }
+                _ = try await runner(.sendKeys(target: paneID, keys: ["Enter"], literal: false, client: nil))
+            } catch {
+                let why = (error as? ChatSendStop)?.reason ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                failure = pasted ? "Enter not sent: \(why). The text is in the Agent's prompt." : "Not sent: \(why)"
+            }
+            self?.sent(typed, to: paneID, failure: failure)
+        }
+    }
+
+    /// Why the Enter after a paste into `pane` must not go now. The rule is asked again: a dialog can open in the pause.
+    private func enterStop(for pane: String) -> ChatSendStop? {
+        guard pane == paneID else { return .paneLeft }
+        return sendBlock.map(ChatSendStop.blocked)
+    }
+
+    /// The pause between the paste and its Enter, the phone's too.
+    static let enterDelay = Duration.milliseconds(150)
+
+    private func sent(_ typed: String, to pane: String, failure: String?) {
+        sending.remove(pane)
+        if let failure { return failures[pane] = failure }
+        // Text typed while the send was on its way stays.
+        if pane == paneID {
+            if draft == typed { draft = "" }
+        } else if drafts[pane] == typed {
+            drafts[pane] = nil
+        }
+    }
+
+    // MARK: Scroll
+
+    func anchor(for key: String?) -> ChatScrollAnchor {
+        key.flatMap { anchors[$0] } ?? .end
+    }
+
+    func setAnchor(_ anchor: ChatScrollAnchor, for key: String?) {
+        guard let key else { return }
+        anchors[key] = anchor
+    }
+
+    // MARK: Focus
+
+    /// Whether keys typed in the window are for the Chat View: its list or its input has Focus.
+    var hasKeyFocus: Bool {
+        guard let keyView, let window = keyView.window else { return false }
+        return window.firstResponder === keyView || inputView.map { window.firstResponder === $0 } == true
+    }
+
+    /// A key that types text, typed on the list: the input takes Focus and the key. ↩ only moves Focus, so it never sends
+    /// the text that the input holds.
+    func typeIntoInput(_ event: NSEvent) {
+        guard let inputView, let window = inputView.window, window.makeFirstResponder(inputView) else { return }
+        if event.characters != "\r" { inputView.keyDown(with: event) }
+    }
+
+    /// ⎋ in the input: Focus goes back to the list, whose keys scroll it.
+    func leaveInput() {
+        guard let keyView, let window = keyView.window else { return }
+        window.makeFirstResponder(keyView)
+    }
+
+    /// Focus once the list is on screen, as a Chat View that has just appeared has none yet.
+    func takeFocus() {
+        wantsFocus = true
+        DispatchQueue.main.async { [weak self] in self?.focusKeyView() }
+    }
+
+    func keyViewDidAppear() {
+        if wantsFocus { focusKeyView() }
+    }
+
+    private func focusKeyView() {
+        guard let keyView, let window = keyView.window else { return }
+        wantsFocus = false
+        if window.firstResponder !== keyView { window.makeFirstResponder(keyView) }
+    }
+}

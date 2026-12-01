@@ -25,21 +25,37 @@ public struct TranscriptRoots: Equatable, Sendable {
         }
     }
 
-    /// The Transcript file of `conversation`. Nil when its folder has none, or when the id is not safe to read.
-    public func transcript(of conversation: AgentConversation) -> URL? {
-        guard conversation.hasSafeID, let root = folder(for: conversation.kind) else { return nil }
-        let id = conversation.id
-        let matches: (String) -> Bool
-        switch conversation.kind {
-        case .claude: matches = { $0 == id + ".jsonl" }
-        case .codex: matches = { $0.hasSuffix("-\(id).jsonl") }
-        case .pi: matches = { $0.hasSuffix("_\(id).jsonl") }
-        case .opencode: return nil
+    /// The Transcript file of `conversation`. `recorded` is the path its Extension wrote on the Pane or in the report: it
+    /// is used, with no walk of the folder, when it names a regular file whose name ends with the conversation id. Else
+    /// the folder is walked, as for an older Extension. Nil when neither finds a file, or when the id is not safe to read.
+    public func transcript(of conversation: AgentConversation, recorded: String?) -> URL? {
+        if let file = recordedTranscript(of: conversation, recorded: recorded) {
+            var isFolder: ObjCBool = false
+            if FileManager.default.fileExists(atPath: file.path, isDirectory: &isFolder), !isFolder.boolValue { return file }
         }
-        guard let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
+        guard conversation.hasSafeID, let root = folder(for: conversation.kind), let matches = Self.fileName(of: conversation),
+              let files = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [.isRegularFileKey],
                                                          options: [.skipsHiddenFiles]) else { return nil }
         for case let file as URL in files where matches(file.lastPathComponent) { return file }
         return nil
+    }
+
+    /// The file that `recorded` names for `conversation`, whether or not it exists yet: a new conversation's Transcript is
+    /// written after its id is known. Nil when the path is empty or its name does not end with the conversation id.
+    public func recordedTranscript(of conversation: AgentConversation, recorded: String?) -> URL? {
+        guard conversation.hasSafeID, let recorded, !recorded.isEmpty, let matches = Self.fileName(of: conversation) else { return nil }
+        let file = URL(fileURLWithPath: recorded)
+        return matches(file.lastPathComponent) ? file : nil
+    }
+
+    private static func fileName(of conversation: AgentConversation) -> ((String) -> Bool)? {
+        let id = conversation.id
+        switch conversation.kind {
+        case .claude: return { $0 == id + ".jsonl" }
+        case .codex: return { $0.hasSuffix("-\(id).jsonl") }
+        case .pi: return { $0.hasSuffix("_\(id).jsonl") }
+        case .opencode: return nil
+        }
     }
 
     /// The kind whose folder holds `file`, through symlinks too.
@@ -51,58 +67,33 @@ public struct TranscriptRoots: Equatable, Sendable {
     }
 }
 
-/// Reads a Transcript into Entries, numbered in the order of the conversation.
+/// Reads a Transcript into Entries and Markers, numbered in the order of the conversation.
 public enum TranscriptReader {
-    /// Reads the file line by line. The Agent can be writing its last line, so a last line without a newline counts
-    /// only when it is complete JSON.
-    public static func entries(inFile file: URL, kind: AgentKind) throws -> [Entry] {
-        guard case .jsonLines(let decode) = TranscriptFormat.of(kind) else {
-            return entries(in: try Data(contentsOf: file), kind: kind)
+    /// Reads the file in pieces. The Agent can be writing its last line, so a last line without a newline counts only
+    /// when it is complete JSON. The sub-agents that its Entries started are found from the file's folder.
+    public static func conversation(inFile file: URL, kind: AgentKind) throws -> Conversation {
+        guard case .jsonLines = TranscriptFormat.of(kind) else {
+            return conversation(in: try Data(contentsOf: file), kind: kind)
         }
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
-        var lines = LineDecoder(decode: decode)
-        var pending = Data()
-        while let chunk = try handle.read(upToCount: 1 << 16), !chunk.isEmpty {
-            pending.append(chunk)
-            var start = pending.startIndex
-            while let newline = pending[start...].firstIndex(of: 0x0A) {
-                lines.append(pending[start..<newline])
-                start = newline + 1
-            }
-            pending.removeSubrange(..<start)
-        }
-        lines.append(pending)
-        return lines.entries
+        var decoder = TranscriptDecoder(kind: kind)
+        while let chunk = try handle.read(upToCount: 1 << 16), !chunk.isEmpty { decoder.append(chunk) }
+        decoder.append(Data(), endOfInput: true)
+        var threads = SubagentThreads(kind: kind, transcript: file)
+        for (index, thread) in threads.find(startedBy: decoder.entries) { decoder.attach(thread, toEntryAt: index) }
+        return Conversation(entries: decoder.entries, markers: decoder.markers)
     }
 
-    /// Reads a whole Transcript, or the output of `opencode export`.
-    public static func entries(in data: Data, kind: AgentKind) -> [Entry] {
+    /// Reads a whole Transcript, or the output of `opencode export`. Data has no folder, so no Entry gets a thread.
+    public static func conversation(in data: Data, kind: AgentKind) -> Conversation {
+        var decoder = TranscriptDecoder(kind: kind)
         switch TranscriptFormat.of(kind) {
-        case .jsonLines(let decode):
-            var lines = LineDecoder(decode: decode)
-            for line in data.split(separator: 0x0A, omittingEmptySubsequences: true) { lines.append(line) }
-            return lines.entries
+        case .jsonLines:
+            decoder.append(data, endOfInput: true)
         case .document(let decode):
-            guard let root = try? JSONSerialization.jsonObject(with: data) else { return [] }
-            return number(decode(root))
+            if let root = try? JSONSerialization.jsonObject(with: data) { decoder.add(decode(root)) }
         }
-    }
-
-    private struct LineDecoder {
-        let decode: ([String: Any], inout [String: String]) -> [EntryPart]
-        var toolNames: [String: String] = [:]
-        var parts: [EntryPart] = []
-
-        mutating func append(_ line: Data) {
-            guard !line.isEmpty, let record = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
-            parts += decode(record, &toolNames)
-        }
-
-        var entries: [Entry] { number(parts) }
-    }
-
-    private static func number(_ parts: [EntryPart]) -> [Entry] {
-        parts.enumerated().map { index, part in Entry(index: index, at: part.at, role: part.role, tool: part.tool, text: part.text) }
+        return Conversation(entries: decoder.entries, markers: decoder.markers)
     }
 }

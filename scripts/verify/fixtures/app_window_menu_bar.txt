@@ -58,6 +58,7 @@ View › Show Agents | checked
 View › Show Panes
 View › Show Bench | ⇧⌘S | disabled
 View › Show Git View | ⌘G | disabled
+View › Show Chat View | ⌥⌘C | disabled
 View › ---
 View › Commands | ⇧⌘P
 View › Go to… | ⌘P

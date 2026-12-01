@@ -433,9 +433,8 @@ enum CLIVerbs {
                 guard let day = DiagnosticsSummaryInvocation.day(word) else { throw CLIError.usage }
                 return day
             } ?? DiagnosticsSummaryInvocation.dayFormatter().string(from: parsed.now)
-            let home = parsed.environment["HOME"] ?? NSHomeDirectory()
             let folder = try parsed.value("--folder").map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-                ?? DiagnosticsSummaryInvocation.defaultFolder(home: home)
+                ?? DiagnosticsSummaryInvocation.defaultFolder(home: parsed.paths.home)
             return .diagnosticsSummary(DiagnosticsSummaryInvocation(date: date, folder: folder))
         },
     ]
@@ -1175,6 +1174,27 @@ enum CLIVerbs {
                                        one for each Entry
                 """) { parsed in
             .agentConversation(try AgentConversationInvocation(parsed))
+        },
+        CLIVerb(path: .agentApproval, synopsis: "--agent <kind> [--timeout <seconds>]",
+                options: [.value("--agent"), .value("--timeout")],
+                help: """
+                The approval hook of an Agent's Extension runs this with the hook's
+                JSON on stdin. When a Chat View shows the Agent's conversation, it waits
+                for an answer there and prints the decision for the Agent. With no
+                Chat View, no answer, or an answer in the terminal, it prints nothing,
+                and the Agent asks in its terminal. It always exits 0.
+                  --agent <kind>        the Agent: claude or codex
+                  --timeout <seconds>   the hook's timeout; it stops 1 second before
+                """) { parsed in
+            guard parsed.operands.isEmpty else { throw CLIError.usage }
+            guard let kind = try parsed.value("--agent").flatMap(AgentKind.init(rawValue:)), [.claude, .codex].contains(kind) else {
+                throw CLIError("--agent takes claude or codex", exitCode: 2)
+            }
+            let timeout = try parsed.value("--timeout").map { value in
+                guard let seconds = TimeInterval(value), seconds > 0 else { throw CLIError("--timeout takes a number of seconds above 0", exitCode: 2) }
+                return seconds
+            }
+            return .agentApproval(ApprovalInvocation(agent: kind, timeout: timeout, paths: parsed.paths, environment: parsed.environment))
         },
     ]
 }

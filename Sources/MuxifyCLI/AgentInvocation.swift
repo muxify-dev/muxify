@@ -199,7 +199,7 @@ extension AgentConversationInvocation {
         selection.maxChars = full ? nil : maxChars ?? 2000
         self.init(source: source, selection: selection, info: info, output: parsed.output,
                   roots: TranscriptRoots(environment: parsed.environment,
-                                         home: URL(fileURLWithPath: parsed.environment["HOME"] ?? NSHomeDirectory())))
+                                         home: URL(fileURLWithPath: parsed.paths.home)))
     }
 
     /// A..B, -20..-1, 40.. or ..10.
@@ -271,6 +271,7 @@ extension AgentConversationInvocation {
 
     private func readConversation(using runner: any CLICommandRunning) throws -> Read {
         let conversation: AgentConversation
+        var recorded: String?
         switch source {
         case .pane(let pane):
             guard let tmuxPane = try TmuxServer.local.snapshot().panes.first(where: { $0.id == pane.rawValue }) else {
@@ -282,6 +283,7 @@ extension AgentConversationInvocation {
             }
             guard found.hasSafeID else { throw CLIError("The conversation id of Pane \(pane.rawValue) is not safe to read.") }
             conversation = found
+            recorded = tmuxPane.agentTranscript
         case .conversation(let named):
             conversation = named
         case .transcript(let path, let kind):
@@ -297,13 +299,13 @@ extension AgentConversationInvocation {
             let command = "opencode export \(conversation.id)"
             let result = try runner.run("opencode", arguments: ["export", conversation.id], quiet: true)
             guard result.status == 0 else { throw CLIError("\(command) exited with status \(result.status).") }
-            let entries = TranscriptReader.entries(in: Data(result.output.utf8), kind: conversation.kind)
+            let entries = TranscriptReader.conversation(in: Data(result.output.utf8), kind: conversation.kind).entries
             if entries.isEmpty, !result.output.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 throw CLIError("No Entries could be read as \(conversation.kind.rawValue) from \(command).")
             }
             return Read(kind: conversation.kind, conversation: conversation.id, transcript: command, entries: entries)
         }
-        guard let file = roots.transcript(of: conversation) else {
+        guard let file = roots.transcript(of: conversation, recorded: recorded) else {
             throw CLIError("No Transcript of \(conversation.kind.rawValue) conversation \(conversation.id) in \(folder.path).")
         }
         return try read(file, kind: conversation.kind, conversation: conversation.id)
@@ -312,7 +314,7 @@ extension AgentConversationInvocation {
     private func read(_ file: URL, kind: AgentKind, conversation: String?) throws -> Read {
         let entries: [Entry]
         do {
-            entries = try TranscriptReader.entries(inFile: file, kind: kind)
+            entries = try TranscriptReader.conversation(inFile: file, kind: kind).entries
         } catch {
             throw CLIError("Muxify could not read \(file.path). \(error.localizedDescription)")
         }
@@ -427,7 +429,24 @@ private struct JSONEntry: Encodable {
         try values.encode(selected.text, forKey: .text)
         try values.encode(selected.chars, forKey: .chars)
         try values.encode(selected.truncated, forKey: .truncated)
+        try values.encode(selected.entry.turn, forKey: .turn)
+        try values.encodeIfPresent(selected.entry.call, forKey: .call)
+        try values.encodeIfPresent(selected.entry.thread.map(JSONThread.init), forKey: .thread)
+        try values.encodeIfPresent(selected.entry.meta?.rawValue, forKey: .meta)
     }
 
-    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, chars, truncated }
+    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, chars, truncated, turn, call, thread, meta }
+}
+
+/// The `thread` of a tool call Entry that starts a sub-agent, as a key of `--json`.
+private struct JSONThread: Encodable {
+    let id: String
+    let kind: AgentKind
+    let title: String
+
+    init(_ thread: ThreadRef) {
+        id = thread.id
+        kind = thread.kind
+        title = thread.title
+    }
 }

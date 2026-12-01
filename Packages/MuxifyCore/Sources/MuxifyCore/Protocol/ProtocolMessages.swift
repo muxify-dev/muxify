@@ -23,7 +23,9 @@ public enum HostProtocol {
     /// uses: the Mac `macCapabilities`, the phone all of them.
     public static let capabilities: [String] = HostCapability.allCases.map(\.rawValue)
     /// What the Mac uses of a Host Server's capabilities.
-    public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue]
+    public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
+                                                   HostCapability.conversation.rawValue,
+                                                   HostCapability.approvals.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -65,6 +67,13 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// (`LegacySnapshot`). The Host runs its `make_guest` as Unbench and its `choose_in_play` as Choose
     /// Unbenched…, and refuses its `fill_open_place`. A client with `board` gets no `open_place` card. It implies `board`.
     case benchLine = "bench-line"
+    /// `subscribe { conversation }`: an Agent's conversation as Entries and Markers, with `conversation_entries` for older
+    /// or whole Entries (ADR 0109). A client that did not declare it shows the Terminal View only.
+    case conversation
+    /// The Approvals of a conversation (ADR 0110, ADR 0112): the `watch` key of `subscribe { conversation }`,
+    /// `head.approvals`, the `approval` and `approval_closed` items, and `answer`. A client that did not declare it gets
+    /// none of them, and its subscription never holds a hook.
+    case approvals
 }
 
 /// The `kind` of a frame.
@@ -244,6 +253,12 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// (ADR 0099). Answers `{}`. Needs `status-line`: a Mac sends it only to a server that declared it, and an older
     /// server's Sessions keep their status line.
     case statusLine(StatusLineRequest)
+    /// Older Entries of a conversation that a `conversation` subscription follows, or one Entry whole, answered as
+    /// `ConversationEntries`. Needs `conversation`.
+    case conversationEntries(ConversationEntriesRequest)
+    /// An answer to an open Approval, answered `ApprovalAnswerResult`: `{}` when it won, else its refusal. Needs
+    /// `approvals`.
+    case answer(ApprovalAnswer)
 
     /// The capability that the client must have declared for the server to serve this request; nil for the
     /// protocol's base. A new case does not compile until it chooses.
@@ -256,6 +271,8 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .subscribe(let subscription): return subscription.capability
         case .browserTabs: return .browserTabs
         case .statusLine: return .statusLine
+        case .conversationEntries: return .conversation
+        case .answer: return .approvals
         case .ping, .shutdown, .markRead, .view, .topicChoices, .worktreeStarts, .adoptWorktrees, .claimOpen, .releaseOpen, .git, .gitWrite,
              .gitNetwork, .upload, .colours:
             return nil
@@ -282,6 +299,8 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case browserTabs = "browser_tabs"
         case colours
         case statusLine = "status_line"
+        case conversationEntries = "conversation_entries"
+        case answer
     }
 
     public init(from decoder: Decoder) throws {
@@ -314,6 +333,8 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .browserTabs: self = .browserTabs(try values.decode(BrowserTabsRequest.self, forKey: key))
         case .colours: self = .colours(try values.decode(ColoursRequest.self, forKey: key))
         case .statusLine: self = .statusLine(try values.decode(StatusLineRequest.self, forKey: key))
+        case .conversationEntries: self = .conversationEntries(try values.decode(ConversationEntriesRequest.self, forKey: key))
+        case .answer: self = .answer(try values.decode(ApprovalAnswer.self, forKey: key))
         }
     }
 
@@ -342,6 +363,8 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .browserTabs(let request): try values.encode(request, forKey: .browserTabs)
         case .colours(let request): try values.encode(request, forKey: .colours)
         case .statusLine(let request): try values.encode(request, forKey: .statusLine)
+        case .conversationEntries(let request): try values.encode(request, forKey: .conversationEntries)
+        case .answer(let answer): try values.encode(answer, forKey: .answer)
         }
     }
 }
@@ -407,6 +430,9 @@ public enum HostSubscription: Codable, Equatable, Sendable {
     /// `FocusEvent`s keyed by their kind: the Mac decides whose screen made each and whether to write that Window
     /// (ADR 0098). Nothing comes first. Protocol 2's base.
     case focus
+    /// One Agent's conversation, as `ConversationItem`s: a `head` and the last Entries first, then each Entry and Marker as
+    /// the Agent writes it. Needs `conversation`.
+    case conversation(ConversationSubscription)
 
     /// The capability that this subscription needs; nil for the protocol's base.
     public var capability: HostCapability? {
@@ -414,10 +440,11 @@ public enum HostSubscription: Codable, Equatable, Sendable {
         case .environment, .config, .repository, .focus: return nil
         case .topic: return .topicDetail
         case .snapshot: return .snapshot
+        case .conversation: return .conversation
         }
     }
 
-    private enum CodingKeys: String, CodingKey, CaseIterable { case environment, config, repository, topic, snapshot, focus }
+    private enum CodingKeys: String, CodingKey, CaseIterable { case environment, config, repository, topic, snapshot, focus, conversation }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: ProtocolKey.self)
@@ -432,6 +459,7 @@ public enum HostSubscription: Codable, Equatable, Sendable {
         case .topic: self = .topic(try values.decode(TopicSubscription.self, forKey: ProtocolKey(known.rawValue)))
         case .snapshot: self = .snapshot
         case .focus: self = .focus
+        case .conversation: self = .conversation(try values.decode(ConversationSubscription.self, forKey: ProtocolKey(known.rawValue)))
         }
     }
 
@@ -444,7 +472,296 @@ public enum HostSubscription: Codable, Equatable, Sendable {
         case .topic(let topic): try values.encode(topic, forKey: .topic)
         case .snapshot: try values.encode(ProtocolEmpty(), forKey: .snapshot)
         case .focus: try values.encode(ProtocolEmpty(), forKey: .focus)
+        case .conversation(let conversation): try values.encode(conversation, forKey: .conversation)
         }
+    }
+}
+
+// MARK: - The Conversation Feed
+
+/// `subscribe { conversation }`: follow the Agent of a Pane, or a sub-agent, as `ConversationItem`s.
+public struct ConversationSubscription: Codable, Equatable, Sendable {
+    public var target: ConversationTarget
+    /// The index of the last Entry that the client holds, or nil to open: the server sends the last
+    /// `ConversationFeed.openCount` Entries. It counts only with the `have` of the conversation that the client holds.
+    public var after: Int?
+    /// The conversation id that `after` belongs to. When it is not the current id, the server sends the new `head` and
+    /// ignores `after`.
+    public var have: String?
+    /// A Chat View shows the Pane, so the subscription holds the hooks of its Approvals. Only with `approvals`.
+    public var watch: Bool
+
+    public init(_ target: ConversationTarget, after: Int? = nil, have: String? = nil, watch: Bool = false) {
+        self.target = target
+        self.after = after
+        self.have = have
+        self.watch = watch
+    }
+
+    private enum CodingKeys: String, CodingKey { case pane, thread, after, have, watch }
+
+    private struct Thread: Codable {
+        var id: String
+        var kind: AgentKind
+        var parent: String
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if let pane = try values.decodeIfPresent(String.self, forKey: .pane) {
+            target = .pane(pane)
+        } else if let thread = try values.decodeIfPresent(Thread.self, forKey: .thread) {
+            target = .thread(id: thread.id, kind: thread.kind, parent: thread.parent)
+        } else {
+            throw ProtocolError(.invalid, "a conversation subscription names a pane or a thread")
+        }
+        after = try values.decodeIfPresent(Int.self, forKey: .after)
+        have = try values.decodeIfPresent(String.self, forKey: .have)
+        watch = try values.decodeIfPresent(Bool.self, forKey: .watch) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch target {
+        case .pane(let pane): try values.encode(pane, forKey: .pane)
+        case .thread(let id, let kind, let parent): try values.encode(Thread(id: id, kind: kind, parent: parent), forKey: .thread)
+        }
+        try values.encode(after, forKey: .after)
+        try values.encode(have, forKey: .have)
+        try values.encode(watch, forKey: .watch)
+    }
+}
+
+/// `conversation_entries`: Entries of the conversation with this id, which a `head` named. Entries `from` to `to`, both
+/// included, at most `ConversationFeed.rangeCount`, cut as the pushed ones are; or one Entry `whole`, with its text up to
+/// `ConversationFeed.wholeBytes`, where `clipped` stays set when it is longer.
+public struct ConversationEntriesRequest: Codable, Equatable, Sendable {
+    public enum Selection: Equatable, Sendable {
+        case range(from: Int, to: Int)
+        case whole(index: Int)
+    }
+
+    public var conversation: String
+    public var selection: Selection
+
+    public init(conversation: String, _ selection: Selection) {
+        self.conversation = conversation
+        self.selection = selection
+    }
+
+    private enum CodingKeys: String, CodingKey { case conversation, from, to, index, whole }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        conversation = try values.decode(String.self, forKey: .conversation)
+        if try values.decodeIfPresent(Bool.self, forKey: .whole) == true {
+            selection = .whole(index: try values.decode(Int.self, forKey: .index))
+        } else {
+            selection = .range(from: try values.decode(Int.self, forKey: .from), to: try values.decode(Int.self, forKey: .to))
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(conversation, forKey: .conversation)
+        switch selection {
+        case .range(let from, let to):
+            try values.encode(from, forKey: .from)
+            try values.encode(to, forKey: .to)
+        case .whole(let index):
+            try values.encode(index, forKey: .index)
+            try values.encode(true, forKey: .whole)
+        }
+    }
+}
+
+/// The answer to `conversation_entries`: the Entries in index order, each as the pushed `entry` item holds it.
+public struct ConversationEntries: Codable, Equatable, Sendable {
+    public var entries: [ConversationEntry]
+
+    public init(entries: [ConversationEntry]) { self.entries = entries }
+}
+
+/// The one JSON key that names an item of the `conversation` subscription: `head`, `entry`, `marker`, and with
+/// `approvals` also `approval` and `approval_closed`.
+extension ConversationItem: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case head, entry, marker, approval
+        case approvalClosed = "approval_closed"
+    }
+
+    private struct MarkerBody: Codable {
+        var before: Int
+        var kind: Marker.Kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        if let head = try values.decodeIfPresent(ConversationHead.self, forKey: .head) {
+            self = .head(head)
+        } else if let entry = try values.decodeIfPresent(ConversationEntry.self, forKey: .entry) {
+            self = .entry(entry)
+        } else if let marker = try values.decodeIfPresent(MarkerBody.self, forKey: .marker) {
+            self = .marker(Marker(before: marker.before, kind: marker.kind))
+        } else if let approval = try values.decodeIfPresent(Approval.self, forKey: .approval) {
+            self = .approval(approval)
+        } else if let closed = try values.decodeIfPresent(ApprovalClosed.self, forKey: .approvalClosed) {
+            self = .approvalClosed(closed)
+        } else {
+            throw ProtocolError(.unsupported, "this Muxify does not know the conversation item")
+        }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .head(let head): try values.encode(head, forKey: .head)
+        case .entry(let entry): try values.encode(entry, forKey: .entry)
+        case .marker(let marker): try values.encode(MarkerBody(before: marker.before, kind: marker.kind), forKey: .marker)
+        case .approval(let approval): try values.encode(approval, forKey: .approval)
+        case .approvalClosed(let closed): try values.encode(closed, forKey: .approvalClosed)
+        }
+    }
+}
+
+// MARK: - Approvals
+
+/// `call` and `thread` are `null` when they are none, as the contract writes them.
+extension Approval: Codable {
+    private enum CodingKeys: String, CodingKey { case id, kind, title, body, call, thread, terminal, options, questions }
+
+    private struct Thread: Codable {
+        var id: String
+        var kind: AgentKind
+        var title: String
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try values.decode(String.self, forKey: .id), kind: try values.decode(Kind.self, forKey: .kind),
+                  title: try values.decode(String.self, forKey: .title), body: try values.decode(String.self, forKey: .body),
+                  call: try values.decodeIfPresent(String.self, forKey: .call),
+                  thread: try values.decodeIfPresent(Thread.self, forKey: .thread).map { ThreadRef(id: $0.id, kind: $0.kind, title: $0.title) },
+                  terminal: try values.decode(Terminal.self, forKey: .terminal), options: try values.decode([Option].self, forKey: .options),
+                  questions: try values.decodeIfPresent([Question].self, forKey: .questions) ?? [])
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encode(kind, forKey: .kind)
+        try values.encode(title, forKey: .title)
+        try values.encode(body, forKey: .body)
+        try values.encode(call, forKey: .call)
+        try values.encode(thread.map { Thread(id: $0.id, kind: $0.kind, title: $0.title) }, forKey: .thread)
+        try values.encode(terminal, forKey: .terminal)
+        try values.encode(options, forKey: .options)
+        try values.encode(questions, forKey: .questions)
+    }
+}
+
+/// `option`, `answers` and `text` are `null` when they are none. `other` came later: it is left out when it is none, so an
+/// answer without typed text reads and writes as before it.
+extension ApprovalAnswer: Codable {
+    private enum CodingKeys: String, CodingKey { case request, approval, option, answers, other, text }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(request: try values.decodeIfPresent(RequestID.self, forKey: .request), approval: try values.decode(String.self, forKey: .approval),
+                  option: try values.decodeIfPresent(String.self, forKey: .option),
+                  answers: try values.decodeIfPresent([String: [String]].self, forKey: .answers),
+                  other: try values.decodeIfPresent([String: String].self, forKey: .other),
+                  text: try values.decodeIfPresent(String.self, forKey: .text))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(request, forKey: .request)
+        try values.encode(approval, forKey: .approval)
+        try values.encode(option, forKey: .option)
+        try values.encode(answers, forKey: .answers)
+        try values.encodeIfPresent(other, forKey: .other)
+        try values.encode(text, forKey: .text)
+    }
+}
+
+/// `{}` for the answer that won, `{"error": "stale"}` for a refusal.
+extension ApprovalAnswerResult: Codable {
+    private enum CodingKeys: String, CodingKey { case error }
+
+    public init(from decoder: Decoder) throws {
+        self.init(refusal: try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Refusal.self, forKey: .error))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(refusal, forKey: .error)
+    }
+}
+
+extension Marker.Kind: Codable {}
+
+extension ConversationHead: Codable {
+    private enum CodingKeys: String, CodingKey { case agent, id, count, status, approvals }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(agent: try values.decodeIfPresent(AgentKind.self, forKey: .agent), id: try values.decodeIfPresent(String.self, forKey: .id),
+                  count: try values.decode(Int.self, forKey: .count), status: try values.decodeIfPresent(AgentStatus.self, forKey: .status),
+                  approvals: try values.decodeIfPresent([String].self, forKey: .approvals) ?? [])
+    }
+
+    /// `agent`, `id` and `status` are `null` when they are none, so a client can tell "none" from a key that an older
+    /// server does not send.
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(agent, forKey: .agent)
+        try values.encode(id, forKey: .id)
+        try values.encode(count, forKey: .count)
+        try values.encode(status, forKey: .status)
+        try values.encode(approvals, forKey: .approvals)
+    }
+}
+
+extension ConversationEntry: Codable {
+    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, call, thread, clipped, meta, turn }
+
+    private struct Thread: Codable {
+        var id: String
+        var kind: AgentKind
+        var title: String
+    }
+
+    private static let time = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let thread = try values.decodeIfPresent(Thread.self, forKey: .thread)
+        entry = Entry(
+            index: try values.decode(Int.self, forKey: .index),
+            at: try values.decodeIfPresent(String.self, forKey: .at).flatMap { try? Self.time.parse($0) },
+            role: try values.decode(Entry.Role.self, forKey: .role), tool: try values.decodeIfPresent(String.self, forKey: .tool),
+            text: try values.decode(String.self, forKey: .text), call: try values.decodeIfPresent(String.self, forKey: .call),
+            thread: thread.map { ThreadRef(id: $0.id, kind: $0.kind, title: $0.title) },
+            meta: try values.decodeIfPresent(String.self, forKey: .meta).flatMap(Entry.Meta.init(rawValue:)),
+            turn: try values.decodeIfPresent(Int.self, forKey: .turn) ?? 0)
+        clipped = try values.decodeIfPresent(Int.self, forKey: .clipped)
+    }
+
+    /// A key with no value is left out, as the contract's `?` says.
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(entry.index, forKey: .index)
+        // The format cuts after the millisecond; half a millisecond more keeps the one that the Transcript wrote.
+        try values.encodeIfPresent(entry.at.map { Self.time.format($0.addingTimeInterval(0.0005)) }, forKey: .at)
+        try values.encode(entry.role, forKey: .role)
+        try values.encodeIfPresent(entry.tool, forKey: .tool)
+        try values.encode(entry.text, forKey: .text)
+        try values.encodeIfPresent(entry.call, forKey: .call)
+        try values.encodeIfPresent(entry.thread.map { Thread(id: $0.id, kind: $0.kind, title: $0.title) }, forKey: .thread)
+        try values.encodeIfPresent(clipped, forKey: .clipped)
+        try values.encodeIfPresent(entry.meta?.rawValue, forKey: .meta)
+        try values.encode(entry.turn, forKey: .turn)
     }
 }
 

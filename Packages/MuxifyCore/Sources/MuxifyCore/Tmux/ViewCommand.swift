@@ -89,7 +89,7 @@ public enum ViewCommand: Codable, Hashable, Sendable {
     case killSession(session: String)
     /// The current Pane of the App Window's own Client `client`. Refused when `client` no longer names that Client.
     case clientPane(client: String)
-    /// Pastes `text` into `pane` as a bracketed paste.
+    /// Pastes `text` into `pane` as a bracketed paste, its line breaks kept.
     case paste(pane: String, text: String)
 
     private enum CodingKeys: String, CodingKey {
@@ -211,13 +211,34 @@ public struct ViewCommandExecutor {
         if case .switchClient(let client, let target) = command, let switchOnListener, try switchOnListener(client, target) {
             return ""
         }
-        let arguments = Self.arguments(for: command)
-        guard case .paste = command, let buffer = arguments.firstIndex(of: "-b").map({ arguments[$0 + 1] }) else {
-            return try execute(arguments)
-        }
+        guard case .paste(let pane, let text) = command else { return try execute(Self.arguments(for: command)) }
+        // One tmux invocation per step: tmux refuses a command line past about 16 KiB, which one long text would be.
+        let buffer = Self.pasteBuffer()
         // `paste-buffer -d` deletes the buffer; this deletes it when the paste fails after `set-buffer`.
         defer { _ = try? execute(["delete-buffer", "-b", buffer]) }
-        return try execute(arguments)
+        var output = ""
+        for step in Self.pasteSteps(text, into: pane, buffer: buffer) { output = try execute(step) }
+        return output
+    }
+
+    /// The most Unicode scalars in one `set-buffer`. At 4 bytes each, a part stays well under tmux's 16 KiB command line.
+    static let pastePart = 2048
+
+    private static func pasteBuffer() -> String { "muxify-paste-" + UUID().uuidString }
+
+    /// Puts `text` in `buffer` part by part, then pastes it into `pane`: `-p` brackets it for a program that asked for a
+    /// bracketed paste, `-r` keeps each line break a line feed, and `-d` deletes the buffer. The control characters but
+    /// tab and the line breaks are dropped: an escape could end the bracketed paste early on a tmux that passes it on,
+    /// a ^C could stop the program, a NUL cannot go in a command line, and tmux pastes a DEL as the text `^?`.
+    static func pasteSteps(_ text: String, into pane: String, buffer: String) -> [[String]] {
+        let scalars = Array(text.unicodeScalars).filter { ($0.value >= 0x20 && $0.value != 0x7F) || ["\t", "\n", "\r"].contains($0) }
+        let parts = stride(from: 0, to: max(scalars.count, 1), by: pastePart).map { start in
+            var part = String.UnicodeScalarView()
+            part.append(contentsOf: scalars[start..<min(start + pastePart, scalars.count)])
+            return String(part)
+        }
+        return parts.enumerated().map { at, part in ["set-buffer", "-b", buffer] + (at > 0 ? ["-a"] : []) + ["--", Tmux.argument(part)] }
+            + [["paste-buffer", "-d", "-p", "-r", "-b", buffer, "-t", pane]]
     }
 
     /// The one tmux invocation of `command`, without the own-Client check. Commands are joined by `;`.
@@ -279,8 +300,8 @@ public struct ViewCommandExecutor {
         case .clientPane(let client):
             return ["display-message", "-p", "-c", client, "#{pane_id}"]
         case .paste(let pane, let text):
-            let buffer = "muxify-paste-" + UUID().uuidString
-            return ["set-buffer", "-b", buffer, "--", text, ";", "paste-buffer", "-d", "-p", "-b", buffer, "-t", pane]
+            // `run` sends these steps one by one, so a text too long for one command line still pastes.
+            return Array(pasteSteps(text, into: pane, buffer: pasteBuffer()).joined(separator: [";"]))
         }
     }
 

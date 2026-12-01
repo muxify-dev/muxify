@@ -28,8 +28,8 @@ struct SessionPathsInvocation: Equatable {
         environment = parsed.environment
     }
 
-    private var paths: MuxifyPaths { MuxifyPaths(environment: environment, home: home) }
-    private var home: String { environment["HOME"] ?? NSHomeDirectory() }
+    private var paths: MuxifyPaths { MuxifyPaths(environment: environment) }
+    private var home: String { paths.home }
     private var cache: SessionPathCache { SessionPathCache(file: paths.sessionPathCache(remote: nil)) }
 
     func run(executable: URL) async throws {

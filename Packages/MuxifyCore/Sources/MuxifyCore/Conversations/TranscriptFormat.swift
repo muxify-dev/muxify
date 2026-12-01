@@ -6,15 +6,28 @@ struct EntryPart {
     let role: Entry.Role
     var tool: String? = nil
     let text: String
+    var call: String? = nil
+    var meta: Entry.Meta? = nil
+}
+
+/// What a decoder reads from one record, in the order of the conversation. The reader turns the items into Entries and
+/// Markers in one pass, so no decoder counts indexes or turns.
+enum TranscriptItem {
+    case entry(EntryPart)
+    /// Sits before the Entry that it explains: the Marker's `before` is that Entry's index.
+    case marker(Marker.Kind)
+    /// A user turn begins here. It comes before the user Entry that opens the turn.
+    case turnStart
 }
 
 /// How each Agent CLI writes a conversation. These formats are not a public contract, so a record that a decoder does
-/// not know gives no Entries. Thinking is never an Entry, and each part of a vendor message is an Entry of its own.
+/// not know gives no Entries and no Markers. Thinking is never an Entry, and each part of a vendor message is an Entry of
+/// its own.
 enum TranscriptFormat {
     /// One JSON record on each line. `toolNames` maps the id of a tool call to its tool, for the result that comes later.
-    case jsonLines((_ record: [String: Any], _ toolNames: inout [String: String]) -> [EntryPart])
+    case jsonLines((_ record: [String: Any], _ toolNames: inout [String: String]) -> [TranscriptItem])
     /// One JSON document, as `opencode export` prints it.
-    case document((_ root: Any) -> [EntryPart])
+    case document((_ root: Any) -> [TranscriptItem])
 
     static func of(_ kind: AgentKind) -> TranscriptFormat {
         switch kind {
@@ -25,39 +38,79 @@ enum TranscriptFormat {
         }
     }
 
-    private static func claude(_ record: [String: Any], _ toolNames: inout [String: String]) -> [EntryPart] {
-        guard let type = record["type"] as? String, type == "user" || type == "assistant", record["isMeta"] as? Bool != true,
+    /// A user Entry that opens a turn.
+    private static func prompt(at: Date?, text: String) -> [TranscriptItem] {
+        [.turnStart, .entry(EntryPart(at: at, role: .user, text: text))]
+    }
+
+    private static let claudeInterruptPrefix = "[Request interrupted by user"
+
+    private static func claude(_ record: [String: Any], _ toolNames: inout [String: String]) -> [TranscriptItem] {
+        let type = record["type"] as? String
+        if type == "system" {
+            switch record["subtype"] as? String {
+            case "compact_boundary": return [.marker(.compacted)]
+            case "api_error": return [.marker(.apiError)]
+            default: return []
+            }
+        }
+        guard let type, type == "user" || type == "assistant", record["isMeta"] as? Bool != true,
               let message = record["message"] as? [String: Any], message["role"] as? String == type else { return [] }
         let at = date(record["timestamp"])
         let role: Entry.Role = type == "user" ? .user : .assistant
-        if let text = message["content"] as? String { return [EntryPart(at: at, role: role, text: text)] }
-        return (message["content"] as? [[String: Any]] ?? []).compactMap { part in
+        let isSummary = record["isCompactSummary"] as? Bool == true
+        // Claude Code writes a finished background task or an automatic continuation as user text. It belongs to
+        // the turn that is running, so only text that someone sent opens a turn.
+        let origin = (record["origin"] as? [String: Any])?["kind"] as? String
+        let isMachineMade = origin == "task-notification" || origin == "auto-continuation"
+        func words(_ text: String) -> [TranscriptItem] {
+            guard role == .user else { return [.entry(EntryPart(at: at, role: role, text: text))] }
+            if isSummary { return [.entry(EntryPart(at: at, role: role, text: text, meta: .compactSummary))] }
+            if text.hasPrefix(claudeInterruptPrefix) {
+                return [.marker(.aborted), .entry(EntryPart(at: at, role: role, text: text, meta: .interrupt))]
+            }
+            return isMachineMade ? [.entry(EntryPart(at: at, role: role, text: text))] : prompt(at: at, text: text)
+        }
+        let errorMarker: [TranscriptItem] = record["isApiErrorMessage"] as? Bool == true ? [.marker(.apiError)] : []
+        if let text = message["content"] as? String { return errorMarker + words(text) }
+        return errorMarker + (message["content"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
             switch part["type"] as? String {
             case "text":
-                return (part["text"] as? String).map { EntryPart(at: at, role: role, text: $0) }
+                return (part["text"] as? String).map(words) ?? []
             case "tool_use":
                 let name = part["name"] as? String ?? ""
-                if let id = part["id"] as? String { toolNames[id] = name }
-                return EntryPart(at: at, role: .toolCall, tool: name, text: compactJSON(part["input"]))
+                let id = part["id"] as? String
+                if let id { toolNames[id] = name }
+                return [.entry(EntryPart(at: at, role: .toolCall, tool: name, text: compactJSON(part["input"]), call: id))]
             case "tool_result":
-                return EntryPart(at: at, role: .toolResult, tool: (part["tool_use_id"] as? String).flatMap { toolNames[$0] },
-                                 text: text(of: part["content"]))
+                let id = part["tool_use_id"] as? String
+                return [.entry(EntryPart(at: at, role: .toolResult, tool: id.flatMap { toolNames[$0] }, text: text(of: part["content"]),
+                                         call: id))]
             default:
-                return nil
+                return []
             }
         }
     }
 
     /// Codex writes each message twice: as an event and as a model response item. Messages come from the events, which
     /// leave out the instructions that Codex adds to the conversation, and tool calls come from the response items.
-    private static func codex(_ record: [String: Any], _ toolNames: inout [String: String]) -> [EntryPart] {
+    private static func codex(_ record: [String: Any], _ toolNames: inout [String: String]) -> [TranscriptItem] {
         guard let payload = record["payload"] as? [String: Any] else { return [] }
         let at = date(record["timestamp"])
+        func entry(_ role: Entry.Role, _ text: String) -> [TranscriptItem] { [.entry(EntryPart(at: at, role: role, text: text))] }
         switch (record["type"] as? String, payload["type"] as? String) {
+        case ("compacted", _):
+            return [.marker(.compacted)]
+        case ("event_msg", "task_started"):
+            return [.turnStart]
+        case ("event_msg", "turn_aborted"):
+            return [.marker(.aborted)]
+        case ("event_msg", "error"):
+            return [.marker(.apiError)]
         case ("event_msg", "user_message"):
-            return (payload["message"] as? String).map { [EntryPart(at: at, role: .user, text: $0)] } ?? []
+            return (payload["message"] as? String).map { entry(.user, $0) } ?? []
         case ("event_msg", "agent_message"):
-            return (payload["message"] as? String).map { [EntryPart(at: at, role: .assistant, text: $0)] } ?? []
+            return (payload["message"] as? String).map { entry(.assistant, $0) } ?? []
         case ("event_msg", "item_completed"):
             guard let item = payload["item"] as? [String: Any] else { return [] }
             let role: Entry.Role
@@ -66,24 +119,26 @@ enum TranscriptFormat {
             case "AgentMessage": role = .assistant
             default: return []
             }
-            return (item["content"] as? [[String: Any]] ?? []).compactMap { part in
-                (part["type"] as? String)?.lowercased() == "text" ? (part["text"] as? String).map { EntryPart(at: at, role: role, text: $0) } : nil
+            return (item["content"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
+                (part["type"] as? String)?.lowercased() == "text" ? (part["text"] as? String).map { entry(role, $0) } ?? [] : []
             }
         case ("response_item", "function_call"), ("response_item", "custom_tool_call"):
             let name = payload["name"] as? String ?? ""
-            if let id = payload["call_id"] as? String { toolNames[id] = name }
+            let id = payload["call_id"] as? String
+            if let id { toolNames[id] = name }
             let input = payload["arguments"] as? String ?? payload["input"] as? String ?? ""
             let parsed = (try? JSONSerialization.jsonObject(with: Data(input.utf8), options: .fragmentsAllowed))
-            return [EntryPart(at: at, role: .toolCall, tool: name, text: parsed.map(compactJSON) ?? input)]
+            return [.entry(EntryPart(at: at, role: .toolCall, tool: name, text: parsed.map(compactJSON) ?? input, call: id))]
         case ("response_item", "function_call_output"), ("response_item", "custom_tool_call_output"):
-            return [EntryPart(at: at, role: .toolResult, tool: (payload["call_id"] as? String).flatMap { toolNames[$0] },
-                              text: text(of: payload["output"]))]
+            let id = payload["call_id"] as? String
+            return [.entry(EntryPart(at: at, role: .toolResult, tool: id.flatMap { toolNames[$0] }, text: text(of: payload["output"]),
+                                     call: id))]
         default:
             return []
         }
     }
 
-    private static func pi(_ record: [String: Any], _ toolNames: inout [String: String]) -> [EntryPart] {
+    private static func pi(_ record: [String: Any], _ toolNames: inout [String: String]) -> [TranscriptItem] {
         guard record["type"] as? String == "message", let message = record["message"] as? [String: Any] else { return [] }
         let at = date(record["timestamp"])
         let role: Entry.Role
@@ -91,23 +146,29 @@ enum TranscriptFormat {
         case "user": role = .user
         case "assistant": role = .assistant
         case "toolResult":
-            return [EntryPart(at: at, role: .toolResult, tool: message["toolName"] as? String, text: text(of: message["content"]))]
+            return [.entry(EntryPart(at: at, role: .toolResult, tool: message["toolName"] as? String, text: text(of: message["content"]),
+                                     call: message["toolCallId"] as? String))]
         default: return []
         }
-        if let text = message["content"] as? String { return [EntryPart(at: at, role: role, text: text)] }
-        return (message["content"] as? [[String: Any]] ?? []).compactMap { part in
+        func words(_ text: String) -> [TranscriptItem] {
+            role == .user ? prompt(at: at, text: text) : [.entry(EntryPart(at: at, role: role, text: text))]
+        }
+        if let text = message["content"] as? String { return words(text) }
+        return (message["content"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
             switch part["type"] as? String {
-            case "text": return (part["text"] as? String).map { EntryPart(at: at, role: role, text: $0) }
-            case "toolCall": return EntryPart(at: at, role: .toolCall, tool: part["name"] as? String, text: compactJSON(part["arguments"]))
-            default: return nil
+            case "text": return (part["text"] as? String).map(words) ?? []
+            case "toolCall":
+                return [.entry(EntryPart(at: at, role: .toolCall, tool: part["name"] as? String, text: compactJSON(part["arguments"]),
+                                         call: part["id"] as? String))]
+            default: return []
             }
         }
     }
 
     /// OpenCode keeps a tool call and its result in one part, so that part gives two Entries.
-    private static func opencode(_ root: Any) -> [EntryPart] {
+    private static func opencode(_ root: Any) -> [TranscriptItem] {
         guard let messages = (root as? [String: Any])?["messages"] as? [[String: Any]] else { return [] }
-        return messages.flatMap { message -> [EntryPart] in
+        return messages.flatMap { message -> [TranscriptItem] in
             let info = message["info"] as? [String: Any]
             let role: Entry.Role
             switch info?["role"] as? String {
@@ -116,16 +177,18 @@ enum TranscriptFormat {
             default: return []
             }
             let at = ((info?["time"] as? [String: Any])?["created"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
-            return (message["parts"] as? [[String: Any]] ?? []).flatMap { part -> [EntryPart] in
+            return (message["parts"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
                 switch part["type"] as? String {
                 case "text":
-                    return (part["text"] as? String).map { [EntryPart(at: at, role: role, text: $0)] } ?? []
+                    guard let text = part["text"] as? String else { return [] }
+                    return role == .user ? prompt(at: at, text: text) : [.entry(EntryPart(at: at, role: role, text: text))]
                 case "tool":
                     let name = part["tool"] as? String
+                    let id = part["callID"] as? String
                     let state = part["state"] as? [String: Any]
-                    let call = EntryPart(at: at, role: .toolCall, tool: name, text: compactJSON(state?["input"]))
+                    let call = TranscriptItem.entry(EntryPart(at: at, role: .toolCall, tool: name, text: compactJSON(state?["input"]), call: id))
                     guard let output = state?["output"] as? String ?? state?["error"] as? String else { return [call] }
-                    return [call, EntryPart(at: at, role: .toolResult, tool: name, text: output)]
+                    return [call, .entry(EntryPart(at: at, role: .toolResult, tool: name, text: output, call: id))]
                 default:
                     return []
                 }

@@ -1,0 +1,647 @@
+import Foundation
+
+/// What a Conversation Feed says about the conversation that it follows. A new `id` means that the client drops what it
+/// holds and starts again. `count` is the number of Entries at the time of the head, and Entries from `count` on come after
+/// it; a head with a smaller count than the client holds means that the Transcript got shorter.
+public struct ConversationHead: Equatable, Sendable {
+    /// Nil when no Agent runs in the Pane now.
+    public var agent: AgentKind?
+    /// Nil when the Agent has no conversation yet.
+    public var id: String?
+    public var count: Int
+    public var status: AgentStatus?
+    /// The ids of the open Approvals, for a subscriber that takes them. A client drops an Approval that is not in it.
+    public var approvals: [String]
+
+    public init(agent: AgentKind?, id: String?, count: Int, status: AgentStatus?, approvals: [String] = []) {
+        self.agent = agent
+        self.id = id
+        self.count = count
+        self.status = status
+        self.approvals = approvals
+    }
+}
+
+/// An Entry as the feed sends it: `entry.text` is cut at `ConversationFeed.clipBytes`, and `clipped` says how many UTF-8
+/// bytes the whole text has when it was cut.
+public struct ConversationEntry: Equatable, Sendable {
+    public var entry: Entry
+    public var clipped: Int?
+
+    public init(entry: Entry, clipped: Int? = nil) {
+        self.entry = entry
+        self.clipped = clipped
+    }
+}
+
+/// One thing the feed sends, in the order of the conversation: a Marker comes before the Entry that it names.
+public enum ConversationItem: Equatable, Sendable {
+    case head(ConversationHead)
+    case entry(ConversationEntry)
+    case marker(Marker)
+    case approval(Approval)
+    case approvalClosed(ApprovalClosed)
+}
+
+/// What a subscriber follows: the Agent in a Pane, or the sub-agent that an Entry started (`parent` is its parent's
+/// conversation id).
+public enum ConversationTarget: Equatable, Sendable {
+    case pane(String)
+    case thread(id: String, kind: AgentKind, parent: String)
+}
+
+public enum ConversationFeedError: Error, Equatable, LocalizedError {
+    /// No conversation with this id is open or can be found.
+    case unknownConversation(String)
+    case invalidRange(String)
+    case noEntry(Int)
+    /// An `answer` that the Approval cannot take, or a Request id that another Request has.
+    case invalidAnswer(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .unknownConversation(let id): "no conversation '\(id)'"
+        case .invalidRange(let reason): reason
+        case .noEntry(let index): "no Entry \(index)"
+        case .invalidAnswer(let reason): reason
+        }
+    }
+}
+
+/// An Agent's conversation as a feed of Entries and Markers, for the Host Server's `conversation` capability and for the
+/// Mac's own Chat View (ADR 0109). A subscriber names a Pane or a sub-agent and gets a head and the last Entries, then the
+/// Entries and Markers that the Agent writes. One `ConversationTail` per Transcript file serves every subscriber of it.
+///
+/// It knows nothing of the protocol: items go to the `deliver` closure of each subscriber, on that subscriber's own
+/// queue, so a closure may wait for room to send. The Pane-to-conversation map comes from the snapshots given to `update`.
+///
+/// With approval folders it is also the watcher of ADR 0112 for its machine: a subscriber that takes Approvals makes it
+/// show the Pane's conversation, held (`watch`) or listed, and gets the open Approvals of that conversation.
+public final class ConversationFeed: @unchecked Sendable {
+    /// The most Entries a subscriber gets when it opens, or when its `after` is further behind.
+    public static let openCount = 200
+    /// The text of a pushed Entry is cut at this many UTF-8 bytes.
+    public static let clipBytes = 4096
+    /// The text of a whole Entry is cut at this many UTF-8 bytes, so that a frame stays under the protocol's limit.
+    public static let wholeBytes = 8 * 1024 * 1024
+    /// The most Entries of one range request.
+    public static let rangeCount = 200
+
+    private let roots: TranscriptRoots
+    private let opened: @Sendable () -> Void
+    private let lock = NSLock()
+    // `lock` guards these.
+    private var snapshot: TmuxSnapshot?
+    private var subscriptions: [ObjectIdentifier: Subscription] = [:]
+    private var tails: [Folder: Held] = [:]
+    private var interests: [ObjectIdentifier: Interest] = [:]
+    /// What the watcher shows now, from `interests`: `watch` when any subscriber of the conversation watches.
+    private var shown: [String: ApprovalWatcher.Mode] = [:]
+    /// Set once in `init`.
+    private var watcher: ApprovalWatcher?
+    private let ledger: MuxifyPaths?
+
+    fileprivate struct Interest: Equatable {
+        let conversation: String
+        let mode: ApprovalWatcher.Mode
+    }
+
+    private struct Held {
+        let tail: ConversationTail
+        let conversation: String?
+        var holders: Int
+    }
+
+    /// `fileOpened` is called each time a tail opens a Transcript to read it. A test counts these. Without `approvals`
+    /// no subscriber gets an Approval; `ledger` names the state whose Request ledger holds the rows that the hooks write for
+    /// `answer`. Each use opens the ledger and closes it again. `log` gets each problem that turns Approvals off, once in
+    /// the process.
+    public init(roots: TranscriptRoots, approvals: ApprovalFolders? = nil, ledger: MuxifyPaths? = nil,
+                log: @escaping @Sendable (String) -> Void = { _ in }, fileOpened: @escaping @Sendable () -> Void = {}) {
+        self.roots = roots
+        self.ledger = ledger
+        opened = fileOpened
+        watcher = approvals.map { ApprovalWatcher(folders: $0, log: log) { [weak self] event in self?.heard(event) } }
+    }
+
+    // MARK: - Subscribing
+
+    /// Follows `target`. The first items are its head and its last Entries, or, with `after` and the `have` of the id that
+    /// the subscriber holds, the Entries after `after`; `after` is ignored when `have` is not the current id. With
+    /// `approvals`, a Pane's subscriber also gets the Approvals of its conversation, and `watch` holds their hooks: a
+    /// Chat View shows the Pane.
+    public func subscribe(_ target: ConversationTarget, after: Int?, have: String?, approvals: Bool = false, watch: Bool = false,
+                          deliver: @escaping @Sendable ([ConversationItem]) -> Void) -> Subscription {
+        let subscription = Subscription(feed: self, target: target, resume: have.flatMap { have in after.map { (after: $0, have: have) } },
+                                        approvals: approvals && watcher != nil, watch: watch, deliver: deliver)
+        lock.lock()
+        subscriptions[ObjectIdentifier(subscription)] = subscription
+        lock.unlock()
+        subscription.queue.async { subscription.refresh() }
+        return subscription
+    }
+
+    /// The Panes of the Host as they are now. Each subscriber follows its Pane's Agent from them: a new conversation id
+    /// gives it a new head.
+    public func update(_ snapshot: TmuxSnapshot) {
+        lock.lock()
+        self.snapshot = snapshot
+        let all = Array(subscriptions.values)
+        lock.unlock()
+        for subscription in all { subscription.queue.async { subscription.refresh() } }
+    }
+
+    public var hasSubscribers: Bool { subscriberCount > 0 }
+
+    var subscriberCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return subscriptions.count
+    }
+
+    /// The Transcript files that a tail follows now.
+    var tailCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return tails.count
+    }
+
+    /// Ends every subscription, and lets go of every hook.
+    public func stop() {
+        lock.lock()
+        let all = Array(subscriptions.values)
+        lock.unlock()
+        all.forEach { $0.cancel() }
+        watcher?.stop()
+    }
+
+    // MARK: - Approvals
+
+    /// Answers an open Approval. The first answer wins; a resend of a winning `request` gets its first result from the
+    /// ledger. Throws for an option that the Approval does not have, or picks that do not fit its questions.
+    public func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
+        guard let watcher else { return ApprovalAnswerResult(refusal: .unknown) }
+        if CodexApprovals.isQuestion(answer.approval) {
+            // No hook holds a Codex question: only its terminal answers it, and the client shows the terminal.
+            if let refusal = codexQuestionRefusal(answer.approval) { return ApprovalAnswerResult(refusal: refusal) }
+            guard answer.option == CodexApprovals.OptionID.terminal.rawValue, answer.answers == nil, answer.other == nil,
+                  answer.text == nil else { throw ConversationFeedError.invalidAnswer("a Codex question is answered in its terminal") }
+            return .won
+        }
+        if let request = answer.request, let ledger {
+            switch try RequestLedger(paths: ledger).lookup(PendingRequest(answer: request, approval: answer.approval)) {
+            case .replay: return .won
+            case .mismatch(let verb): throw ConversationFeedError.invalidAnswer("the Request id \(request) belongs to another \(verb)")
+            case .new, .resume: break
+            }
+        }
+        var decision: String?
+        if let offer = watcher.offer(answer.approval) {
+            let made: ApprovalDecision? = switch offer.agent {
+            case .claude: ClaudeApprovals.decision(for: answer, payload: offer.payload)
+            case .codex: CodexApprovals.decision(for: answer, payload: offer.payload)
+            case .pi, .opencode: nil
+            }
+            switch made {
+            case .decide(let output): decision = output
+            case .toTerminal: decision = nil
+            case nil:
+                throw ConversationFeedError.invalidAnswer(answer.option.map { "the Approval does not take option '\($0)' with this text" }
+                    ?? "the answers do not fit the Approval's questions")
+            }
+        }
+        // With no open offer, the watcher answers why: the refusal.
+        return await withCheckedContinuation { done in
+            watcher.answer(answer.approval, request: answer.request, decision: decision) { done.resume(returning: $0) }
+        }
+    }
+
+    /// Nil while a Codex conversation that a subscriber follows asks the question `id`; `stale` when it asked it and
+    /// stopped; `unknown` when none asked it.
+    private func codexQuestionRefusal(_ id: String) -> ApprovalAnswerResult.Refusal? {
+        lock.lock()
+        let codex = tails.values.map(\.tail).filter { $0.kind == .codex }
+        lock.unlock()
+        let refusals = codex.map { tail in tail.sync { CodexApprovals.refusal(question: id, entries: $0.entries, markers: $0.markers) } }
+        return refusals.contains(nil) ? nil : refusals.contains(.stale) ? .stale : .unknown
+    }
+
+    /// Records what `subscription` wants the watcher to show; nil when it no longer wants anything.
+    fileprivate func want(_ interest: Interest?, for subscription: Subscription) {
+        guard let watcher else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        interests[ObjectIdentifier(subscription)] = interest
+        var wanted: [String: ApprovalWatcher.Mode] = [:]
+        for interest in interests.values where wanted[interest.conversation] != .watch {
+            wanted[interest.conversation] = interest.mode
+        }
+        for conversation in Set(shown.keys).union(wanted.keys) where shown[conversation] != wanted[conversation] {
+            watcher.show(conversation, wanted[conversation])
+        }
+        shown = wanted
+    }
+
+    fileprivate func offers(of conversation: String) -> [ApprovalOffer] { watcher?.offers(of: conversation) ?? [] }
+
+    /// The terminal answered: its tool result is in the tail.
+    fileprivate func closeByTerminal(_ id: String) { watcher?.closeByTerminal(id) }
+
+    private func heard(_ event: ApprovalWatcher.Event) {
+        lock.lock()
+        let all = Array(subscriptions.values)
+        lock.unlock()
+        for subscription in all { subscription.queue.async { subscription.heard(event) } }
+    }
+
+    // MARK: - Reading
+
+    /// Entries `from` to `to`, both included, in index order, cut as the pushed ones are. A `to` past the end stops at the
+    /// last Entry. At most `rangeCount` Entries.
+    public func entries(of conversation: String, from: Int, to: Int) throws -> [ConversationEntry] {
+        guard from >= 0, from <= to else { throw ConversationFeedError.invalidRange("from \(from) to \(to) is not a range of Entries") }
+        guard to - from < Self.rangeCount else {
+            throw ConversationFeedError.invalidRange("a range holds at most \(Self.rangeCount) Entries, not \(to - from + 1)")
+        }
+        return try withTail(of: conversation) { tail in
+            let entries = tail.entries
+            guard from < entries.count else { return [] }
+            return entries[from...min(to, entries.count - 1)].map { Self.clip($0, to: Self.clipBytes) }
+        }
+    }
+
+    /// One Entry with its text cut at `wholeBytes`.
+    public func entry(of conversation: String, at index: Int) throws -> ConversationEntry {
+        try withTail(of: conversation) { tail in
+            let entries = tail.entries
+            guard entries.indices.contains(index) else { throw ConversationFeedError.noEntry(index) }
+            return Self.clip(entries[index], to: Self.wholeBytes)
+        }
+    }
+
+    /// Runs `body` on the tail of `conversation`: the one that a subscriber holds, else one made for this read, from the
+    /// Transcript of the Pane that runs the conversation now.
+    private func withTail<T>(of conversation: String, _ body: (ConversationTail) throws -> T) throws -> T {
+        lock.lock()
+        let held = tails.first { $0.value.conversation == conversation }
+        let known = snapshot?.panes.first { $0.agentConversation == conversation }
+        lock.unlock()
+        let tail: ConversationTail
+        if let held {
+            tail = acquire(file: held.value.tail.file, kind: held.value.tail.kind, conversation: conversation)
+        } else if let known, let kind = AgentKind(rawValue: known.agent),
+                  let file = roots.transcript(of: AgentConversation(kind: kind, id: conversation), recorded: known.agentTranscript) {
+            tail = acquire(file: file, kind: kind, conversation: conversation)
+        } else {
+            throw ConversationFeedError.unknownConversation(conversation)
+        }
+        defer { release(tail) }
+        return try tail.sync { try body($0) }
+    }
+
+    // MARK: - Tails
+
+    fileprivate func acquire(file: URL, kind: AgentKind, conversation: String?) -> ConversationTail {
+        let key = Folder.local(file.path)
+        lock.lock()
+        defer { lock.unlock() }
+        if var held = tails[key] {
+            held.holders += 1
+            tails[key] = held
+            return held.tail
+        }
+        let tail = ConversationTail(file: file, kind: kind, opened: opened)
+        tails[key] = Held(tail: tail, conversation: conversation, holders: 1)
+        tail.start()
+        return tail
+    }
+
+    fileprivate func release(_ tail: ConversationTail) {
+        let key = Folder.local(tail.file.path)
+        lock.lock()
+        defer { lock.unlock() }
+        guard var held = tails[key] else { return }
+        held.holders -= 1
+        if held.holders > 0 {
+            tails[key] = held
+        } else {
+            tails[key] = nil
+            tail.stop()
+        }
+    }
+
+    fileprivate func remove(_ subscription: Subscription) {
+        lock.lock()
+        subscriptions[ObjectIdentifier(subscription)] = nil
+        lock.unlock()
+    }
+
+    fileprivate func currentSnapshot() -> TmuxSnapshot? {
+        lock.lock()
+        defer { lock.unlock() }
+        return snapshot
+    }
+
+    /// The Entry with its text cut at `limit` UTF-8 bytes, on a character boundary.
+    static func clip(_ entry: Entry, to limit: Int) -> ConversationEntry {
+        let size = entry.text.utf8.count
+        guard size > limit else { return ConversationEntry(entry: entry) }
+        let text = entry.text
+        var end = text.utf8.index(text.utf8.startIndex, offsetBy: limit)
+        while end > text.startIndex, String.Index(end, within: text) == nil { end = text.utf8.index(before: end) }
+        return ConversationEntry(entry: Entry(index: entry.index, at: entry.at, role: entry.role, tool: entry.tool, text: String(text[..<end]),
+                                              call: entry.call, thread: entry.thread, meta: entry.meta, turn: entry.turn), clipped: size)
+    }
+
+    // MARK: - One subscriber
+
+    /// One client's follow of one Pane or sub-agent. Its state belongs to its own queue.
+    public final class Subscription: @unchecked Sendable {
+        fileprivate let queue = DispatchQueue(label: "dev.muxify.conversation-subscription")
+        private let feed: ConversationFeed
+        private let target: ConversationTarget
+        private let deliver: @Sendable ([ConversationItem]) -> Void
+        private let takesApprovals: Bool
+        private let watch: Bool
+        /// The open Approvals of the conversation that this subscriber was sent, with the offers they came from, and the
+        /// count of Entries when each came: a call after that is new.
+        private var approvals: [(offer: ApprovalOffer, approval: Approval, since: Int)] = []
+        /// The read-only questions that the Agent asks in its terminal now, which the subscriber was sent: no hook holds
+        /// them, so they come from the Entries.
+        private var questions: [Approval] = []
+        private var interest: Interest?
+        /// The `after` and `have` of the subscribe, used for the first head only.
+        private var resume: (after: Int, have: String)?
+        private var cancelled = false
+        /// What the subscriber follows now, and from what: the Pane's Agent, conversation and Status, and its recorded path.
+        private var following: Following?
+        private var tail: ConversationTail?
+        private var observer = 0
+        /// Bumped on each move to another tail, so that a late change of an old one is ignored.
+        private var generation = 0
+        /// The first Entry that this subscriber got, how many Entries and Markers it was sent.
+        private var floor = 0
+        private var sentEntries = 0
+        private var sentMarkers = 0
+        /// The earliest time to walk the Transcript folder again for a file that was not found.
+        private var nextWalk = Date.distantPast
+
+        fileprivate struct Following: Equatable {
+            var agent: AgentKind?
+            var id: String?
+            var status: AgentStatus?
+            var recorded: String
+        }
+
+        fileprivate init(feed: ConversationFeed, target: ConversationTarget, resume: (after: Int, have: String)?, approvals: Bool,
+                         watch: Bool, deliver: @escaping @Sendable ([ConversationItem]) -> Void) {
+            self.feed = feed
+            self.target = target
+            self.resume = resume
+            if case .pane = target { takesApprovals = approvals } else { takesApprovals = false }
+            self.watch = watch
+            self.deliver = deliver
+        }
+
+        /// Ends the follow: no item comes after this returns to its queue.
+        public func cancel() {
+            queue.async { [self] in
+                guard !cancelled else { return }
+                cancelled = true
+                detach()
+                feed.want(nil, for: self)
+                feed.remove(self)
+            }
+        }
+
+        // MARK: Which conversation
+
+        private func wanted() -> Following? {
+            switch target {
+            case .thread(let id, let kind, _):
+                return Following(agent: kind, id: id, status: nil, recorded: "")
+            case .pane(let id):
+                guard let snapshot = feed.currentSnapshot() else { return nil }
+                guard let pane = snapshot.panes.first(where: { $0.id == id }), Agent.runs(in: pane), let kind = AgentKind(rawValue: pane.agent) else {
+                    return Following(agent: nil, id: nil, status: nil, recorded: "")
+                }
+                return Following(agent: kind, id: pane.agentConversation.isEmpty ? nil : pane.agentConversation,
+                                 status: AgentStatus(rawValue: pane.agentStatus), recorded: pane.agentTranscript)
+            }
+        }
+
+        /// The Transcript file of what is followed, which may not exist yet.
+        private func file(of following: Following) -> URL? {
+            guard let kind = following.agent, let id = following.id else { return nil }
+            let roots = feed.roots
+            let conversation = AgentConversation(kind: kind, id: id)
+            switch target {
+            case .pane:
+                if let recorded = roots.recordedTranscript(of: conversation, recorded: following.recorded),
+                   FileManager.default.fileExists(atPath: recorded.deletingLastPathComponent().path) {
+                    return recorded
+                }
+                return walked { roots.transcript(of: conversation, recorded: nil) }
+            case .thread(_, _, let parent):
+                guard conversation.hasSafeID else { return nil }
+                switch kind {
+                case .codex:
+                    return walked { roots.transcript(of: conversation, recorded: nil) }
+                case .claude:
+                    // The parent's Transcript, from the path that its Pane's Extension recorded when a Pane runs it; the
+                    // sub-agents' files are in a folder beside it.
+                    let parentConversation = AgentConversation(kind: .claude, id: parent)
+                    let recorded = feed.currentSnapshot()?.panes.first { $0.agentConversation == parent }?.agentTranscript
+                    return walked { roots.transcript(of: parentConversation, recorded: recorded) }
+                        .map { $0.deletingPathExtension().appendingPathComponent("subagents/agent-\(id).jsonl") }
+                case .pi, .opencode:
+                    return nil
+                }
+            }
+        }
+
+        /// A walk of a Transcript folder, at most once a second for each subscriber, since a folder can hold thousands of files.
+        private func walked(_ walk: () -> URL?) -> URL? {
+            guard Date() >= nextWalk else { return nil }
+            let found = walk()
+            if found == nil { nextWalk = Date().addingTimeInterval(1) }
+            return found
+        }
+
+        // MARK: Following
+
+        /// Moves to what the Pane holds now, and sends what that changes.
+        fileprivate func refresh() {
+            guard !cancelled, let wanted = wanted() else { return }
+            let previous = following
+            following = wanted
+            let interest = takesApprovals ? wanted.id.map { Interest(conversation: $0, mode: watch ? .watch : .list) } : nil
+            if interest != self.interest {
+                self.interest = interest
+                feed.want(interest, for: self)
+            }
+            guard let previous, previous.agent == wanted.agent, previous.id == wanted.id else { return open(first: previous == nil) }
+            if tail == nil {
+                // The file of a new conversation may come later, or a walk of the folder may find it.
+                if wanted.id != nil, let file = file(of: wanted) { return open(first: false, knownFile: file) }
+            } else if previous.recorded != wanted.recorded, !wanted.recorded.isEmpty, let file = file(of: wanted),
+                      Folder.local(file.path) != tail.map { Folder.local($0.file.path) } {
+                return open(first: false, knownFile: file)
+            }
+            if previous.status != wanted.status { deliver([.head(head(count: count()))]) }
+        }
+
+        private func count() -> Int { tail?.sync { $0.entries.count } ?? 0 }
+
+        private func head(count: Int) -> ConversationHead {
+            ConversationHead(agent: following?.agent, id: following?.id, count: count, status: following?.status,
+                             approvals: approvals.map(\.approval.id) + questions.map(\.id))
+        }
+
+        private func detach() {
+            guard let tail else { return }
+            tail.stopObserving(observer)
+            feed.release(tail)
+            self.tail = nil
+            generation += 1
+        }
+
+        /// Sends the head and the Entries that open a conversation, and follows its file.
+        private func open(first: Bool, knownFile: URL? = nil) {
+            detach()
+            floor = 0
+            sentEntries = 0
+            sentMarkers = 0
+            let current = following
+            let resumed = first ? resume : nil
+            resume = nil
+            let offers = takesApprovals ? current?.id.map(feed.offers(of:)) ?? [] : []
+            guard let current, let kind = current.agent, let file = knownFile ?? file(of: current) else {
+                approvals = []
+                questions = []
+                let opened = approved(offers, entries: [])
+                deliver([.head(head(count: 0))] + opened.map(ConversationItem.approval))
+                return
+            }
+            let tail = feed.acquire(file: file, kind: kind, conversation: current.id)
+            self.tail = tail
+            let generation = generation
+            observer = tail.observe { [weak self] change in
+                guard let self else { return }
+                queue.async { self.changed(change, generation: generation) }
+            }
+            deliver(tail.sync { tail in
+                let entries = tail.entries
+                var start = max(0, entries.count - ConversationFeed.openCount)
+                if let resumed, resumed.have == current.id, resumed.after < entries.count {
+                    start = max(start, resumed.after + 1)
+                }
+                floor = start
+                sentEntries = start
+                sentMarkers = tail.markers.firstIndex { $0.before >= start } ?? tail.markers.count
+                approvals = []
+                questions = []
+                let opened = approved(offers, entries: entries)
+                let asked = asking(entries: entries, markers: tail.markers).opened
+                return [.head(head(count: entries.count))] + items(of: tail) + (opened + asked).map(ConversationItem.approval)
+            })
+        }
+
+        /// The tail got Entries, Markers or threads.
+        private func changed(_ change: ConversationTail.Change, generation: Int) {
+            guard !cancelled, generation == self.generation, let tail else { return }
+            if change.restarted {
+                open(first: false, knownFile: tail.file)
+                return
+            }
+            let sent = tail.sync { tail in
+                let entries = tail.entries
+                let again = change.rewritten.filter { $0 >= floor && $0 < sentEntries }.map { ConversationItem.entry(ConversationFeed.clip(entries[$0], to: ConversationFeed.clipBytes)) }
+                let asked = asking(entries: entries, markers: tail.markers)
+                let changed: [ConversationItem] = asked.opened.map(ConversationItem.approval) + asked.closed.map(ConversationItem.approvalClosed)
+                return again + items(of: tail) + approved(approvals.map(\.offer), entries: entries).map(ConversationItem.approval)
+                    + changed + (changed.isEmpty ? [] : [.head(head(count: entries.count))])
+            }
+            if !sent.isEmpty { deliver(sent) }
+        }
+
+        // MARK: Approvals
+
+        /// Makes the Approvals of `offers` from the Entries, keeps them, and gives the ones that are new or changed: a
+        /// `call` can show in the Transcript after the offer came. An Approval whose call has its result now was answered
+        /// in the terminal, so the hook gives it back.
+        private func approved(_ offers: [ApprovalOffer], entries: [Entry]) -> [Approval] {
+            var changed: [Approval] = []
+            for offer in offers {
+                let known = approvals.firstIndex { $0.offer.id == offer.id }
+                let since = known.map { approvals[$0].since } ?? entries.count
+                var made: Approval? = switch offer.agent {
+                case .claude: ClaudeApprovals.approval(id: offer.id, payload: offer.payload, entries: entries, newFrom: since)
+                case .codex: CodexApprovals.approval(id: offer.id, payload: offer.payload, entries: entries)
+                case .pi, .opencode: nil
+                }
+                // The call found first stays: a later call that runs the same command, or the result of this one, must
+                // not move the Approval to another call, whose result would then release the hook.
+                if let known, let found = approvals[known].approval.call { made?.call = found }
+                guard let approval = made else { continue }
+                if let call = approval.call, ClaudeApprovals.isAnswered(call: call, in: entries) { feed.closeByTerminal(approval.id) }
+                if let at = known {
+                    guard approvals[at].approval != approval else { continue }
+                    approvals[at].approval = approval
+                } else {
+                    approvals.append((offer, approval, since))
+                }
+                changed.append(approval)
+            }
+            return changed
+        }
+
+        /// Brings `questions` to the read-only questions of the Entries, for a subscriber of a Codex Pane that takes
+        /// Approvals: the ones that are new, and the ones that closed, when the terminal answered them or the turn ended.
+        private func asking(entries: [Entry], markers: [Marker]) -> (opened: [Approval], closed: [ApprovalClosed]) {
+            let now = takesApprovals && following?.agent == .codex ? CodexApprovals.questions(in: entries, markers: markers) : []
+            let opened = now.filter { !questions.contains($0) }
+            let closed = questions.filter { old in !now.contains { $0.id == old.id } }.map { ApprovalClosed(id: $0.id, by: .terminal) }
+            questions = now
+            return (opened, closed)
+        }
+
+        /// The watcher heard a hook open or close an Approval.
+        fileprivate func heard(_ event: ApprovalWatcher.Event) {
+            guard !cancelled, takesApprovals else { return }
+            switch event {
+            case .opened(let offer):
+                guard offer.conversation == following?.id, !approvals.contains(where: { $0.offer.id == offer.id }) else { return }
+                let entries = tail?.sync { $0.entries } ?? []
+                let opened = approved([offer], entries: entries)
+                guard !opened.isEmpty else { return }
+                deliver(opened.map(ConversationItem.approval) + [.head(head(count: entries.count))])
+            case .closed(let closed, _):
+                guard let at = approvals.firstIndex(where: { $0.offer.id == closed.id }) else { return }
+                approvals.remove(at: at)
+                deliver([.approvalClosed(closed), .head(head(count: count()))])
+            }
+        }
+
+        /// The Entries and Markers that the tail has beyond what was sent, each Marker before the Entry it names. On the tail's queue.
+        private func items(of tail: ConversationTail) -> [ConversationItem] {
+            let entries = tail.entries, markers = tail.markers
+            var items: [ConversationItem] = []
+            var next = sentMarkers
+            for index in sentEntries..<max(sentEntries, entries.count) {
+                while next < markers.count, markers[next].before <= index {
+                    items.append(.marker(markers[next]))
+                    next += 1
+                }
+                items.append(.entry(ConversationFeed.clip(entries[index], to: ConversationFeed.clipBytes)))
+            }
+            while next < markers.count {
+                items.append(.marker(markers[next]))
+                next += 1
+            }
+            sentEntries = max(sentEntries, entries.count)
+            sentMarkers = markers.count
+            return items
+        }
+    }
+}

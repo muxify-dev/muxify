@@ -516,6 +516,29 @@ final class CLICommandTests: XCTestCase {
         XCTAssertThrowsError(try CLICommand(arguments: ["topic", "status", "--conversations"], environment: ["TMUX_PANE": "%1"]))
     }
 
+    func testAgentApprovalTakesTheAgentAndTheHooksTimeout() throws {
+        let environment = ["HOME": "/home/me"]
+        let paths = MuxifyPaths(environment: environment, home: "/home/me")
+        XCTAssertEqual(try CLICommand(arguments: ["agent", "approval", "--agent", "claude", "--timeout", "600"], environment: environment),
+                       .agentApproval(ApprovalInvocation(agent: .claude, timeout: 600, paths: paths, environment: environment)))
+        XCTAssertEqual(try CLICommand(arguments: ["agent", "approval", "--agent", "claude"], environment: environment),
+                       .agentApproval(ApprovalInvocation(agent: .claude, timeout: nil, paths: paths, environment: environment)))
+        XCTAssertEqual(try CLICommand(arguments: ["agent", "approval", "--agent", "codex", "--timeout", "600"], environment: environment),
+                       .agentApproval(ApprovalInvocation(agent: .codex, timeout: 600, paths: paths, environment: environment)))
+        let errors: [([String], String)] = [
+            ([], "--agent takes claude or codex"),
+            (["--agent", "pi"], "--agent takes claude or codex"),
+            (["--agent", "claude", "--timeout", "0"], "--timeout takes a number of seconds above 0"),
+            (["--agent", "claude", "x"], CLIVerbs.usage(for: ["agent", "approval"])),
+        ]
+        for (arguments, message) in errors {
+            XCTAssertThrowsError(try CLICommand(arguments: ["agent", "approval"] + arguments, environment: environment), "\(arguments)") { error in
+                XCTAssertEqual((error as? CLIError)?.exitCode, 2, "\(arguments)")
+                XCTAssertEqual(error.localizedDescription, message, "\(arguments)")
+            }
+        }
+    }
+
     func testTopicCommandsRejectWhatTheShellToolRejected() {
         let inside = ["TMUX_PANE": "%7"]
         for arguments in [["topic"], ["topic", "close"], ["topic", "new", "a", "b"], ["topic", "new", " "],

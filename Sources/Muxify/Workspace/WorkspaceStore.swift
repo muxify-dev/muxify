@@ -1186,6 +1186,7 @@ final class WorkspaceStore {
         rememberSelection()
         recordVisit()
         updateTopicSelection()
+        syncChatView()
         let previousID = old?.windowID?.rawValue
         guard selectedWindowID != previousID else { return }
         SwitchPace.moved()
@@ -1197,7 +1198,7 @@ final class WorkspaceStore {
         previous?.suspend()
         if let gitView = selectedWindowID.flatMap({ gitViews[$0] }), gitView.isOpen {
             gitView.resume()
-        } else if coveredWindow {
+        } else if coveredWindow || chatPane != nil {
             moveFocusIntoWindow()
         }
     }
@@ -1311,6 +1312,12 @@ final class WorkspaceStore {
     /// Each Window's Git View, made when it first opens and kept while the
     /// Window lives. Observed, for the sidebar's Git View icons.
     private var gitViews: [String: GitView] = [:]
+    /// Each Window's Chat View, made when the Window first shows an Agent Pane in it and kept while the Window lives.
+    @ObservationIgnored private var chatViews: [String: ChatView] = [:]
+    /// The view each Pane shows. Observed: the Terminal's place, the header and the View menu read it.
+    private var paneViews = PaneViews()
+    /// Whether the Chat View took the Terminal's place at the last `syncChatView`, which is how it sees a change.
+    @ObservationIgnored private var chatViewWasShown = false
     /// The Git Views' Copied commits, by repository: shared by every Window in any Worktree of it.
     @ObservationIgnored private let copiedCommits = CopiedCommits()
     @ObservationIgnored private var persistWork: [String: DispatchWorkItem] = [:]
@@ -1673,6 +1680,7 @@ final class WorkspaceStore {
         browsers.values.forEach { $0.tearDown() }
         browsers.removeAll()
         removeGitViews()
+        removeChatViews()
         repositoryFacts.removeAll()
         consumingOpen.removeAll()
         agentStatuses.removeAll()
@@ -1715,6 +1723,7 @@ final class WorkspaceStore {
         timer?.invalidate()
         timer = nil
         removeGitViews()
+        removeChatViews()
         reconnectWork?.cancel()
         reconnectWork = nil
         persistWork.values.forEach { $0.cancel() }
@@ -1793,6 +1802,8 @@ final class WorkspaceStore {
             startPolling()
             refresh()
             gitLinkChanged()
+            chatViews.values.forEach { $0.linkChanged() }
+            syncChatView()
         case .serverStopped(let lastLine):
             serverStopped(lastLine: lastLine)
         case .serverUnavailable(let reason):
@@ -1915,6 +1926,7 @@ final class WorkspaceStore {
             browsers.values.forEach { $0.tearDown() }
             browsers.removeAll()
             removeGitViews()
+            removeChatViews()
             persistWork.values.forEach { $0.cancel() }
             persistWork.removeAll()
             dirtyBrowsers.removeAll()
@@ -1960,6 +1972,7 @@ final class WorkspaceStore {
         }
         if isTransitioning { return }
         updateTopicSelection()
+        syncChatView()
         if let unresolvedSelectedWindowID, selectedWindow?.id == unresolvedSelectedWindowID {
             moveFocusIntoWindow()
         }
@@ -1986,6 +1999,10 @@ final class WorkspaceStore {
             for id in gitViews.keys where !live.contains(id) {
                 gitViews.removeValue(forKey: id)?.close()
             }
+            for id in chatViews.keys where !live.contains(id) {
+                chatViews.removeValue(forKey: id)?.close()
+            }
+            paneViews.keep(only: Set(panes.map(\.id)))
         }
 
         if let exitedAfterRead, readNumber > exitedAfterRead {
@@ -2239,7 +2256,7 @@ final class WorkspaceStore {
     }
 
     func terminalVisibilityChanged() {
-        if !panelLayout.shows(.terminal) || currentGitView?.isOpen == true { stopReadingTerminal() }
+        if !panelLayout.shows(.terminal) || currentGitView?.isOpen == true || chatPane != nil { stopReadingTerminal() }
         refresh()
     }
 
@@ -2248,7 +2265,7 @@ final class WorkspaceStore {
     }
 
     private var shownReadScope: AgentReadScope? {
-        guard !showsPage, panelLayout.shows(.terminal), currentGitView?.isOpen != true,
+        guard !showsPage, panelLayout.shows(.terminal), currentGitView?.isOpen != true, chatPane == nil,
               router.intent == nil, pendingReadNavigations.isEmpty,
               selectedWindowID == readWindowID else { return nil }
         return selectedWindow.map(AgentReadScope.init)
@@ -2428,6 +2445,7 @@ final class WorkspaceStore {
         guard !palette.isOpen else { return nil }
         if terminalSideHasFocus { return .terminal }
         if currentGitView?.hasKeyFocus == true { return .gitView }
+        if currentChatView?.hasKeyFocus == true { return .chatView }
         return browserHasFocus ? .browser : nil
     }
 
@@ -2437,12 +2455,13 @@ final class WorkspaceStore {
         guard let window = terminalHost.window else { return }
         let gap = FocusGap(firstResponderIsView: window.firstResponder is NSView, paletteIsOpen: palette.isOpen,
                            sheetIsOpen: window.attachedSheet != nil || NSApp.modalWindow != nil,
-                           showsEmptyPage: showsPage, gitViewIsOpen: currentGitView?.isOpen == true,
+                           showsEmptyPage: showsPage, gitViewIsOpen: currentGitView?.isOpen == true, chatViewIsShown: chatPane != nil,
                            layout: panelLayout, lastFocus: lastFocus)
         switch gap.focusToRestore {
         case .terminal?: moveFocus(into: .terminal)
         case .browser?: moveFocus(into: .browser)
         case .gitView?: currentGitView?.takeFocus()
+        case .chatView?: currentChatView?.takeFocus()
         case nil: break
         }
     }
@@ -2465,7 +2484,7 @@ final class WorkspaceStore {
 
     /// The current Window's Browser has Focus (its page or omnibox).
     var browserHasFocus: Bool {
-        !terminalSideHasFocus && currentGitView?.hasKeyFocus != true && panelLayout.shows(.browser)
+        !terminalSideHasFocus && currentGitView?.hasKeyFocus != true && currentChatView?.hasKeyFocus != true && panelLayout.shows(.browser)
     }
 
     private var focusedSide: PanelLayout.Side { browserHasFocus ? .browser : .terminal }
@@ -2487,6 +2506,7 @@ final class WorkspaceStore {
         // The Window's Git View, open over its sides; one just gone to
         // takes Focus once it's on screen.
         if let gitView = selectedWindowID.flatMap({ gitViews[$0] }), gitView.isOpen { return gitView.takeFocus() }
+        if chatPane != nil { return currentChatView?.takeFocus() ?? () }
         moveFocus(into: panelLayout.shows(.terminal) ? .terminal : .browser)
     }
 
@@ -2504,6 +2524,8 @@ final class WorkspaceStore {
     func focusTerminal() {
         DispatchQueue.main.async { [weak self] in
             guard let self, panelLayout.shows(.terminal), !palette.isOpen else { return }
+            // The Chat View stands in the Terminal's place, so Focus goes to it, not to the Terminal under it.
+            if currentGitView?.isOpen != true, chatPane != nil { return currentChatView?.takeFocus() ?? () }
             guard let surface, !showsPage else { return }
             expectFocus(in: .terminal)
             surface.window?.makeFirstResponder(surface)
@@ -2728,6 +2750,135 @@ final class WorkspaceStore {
             let editorID = output.trimmingCharacters(in: .whitespacesAndNewlines)
             self.switchClient(to: Target(sessionID: sessionID, windowID: editorID, path: nil))
         }
+    }
+
+    // MARK: - Chat View
+
+    /// The Window's Chat View, made on first use.
+    private func chatView(for windowID: String) -> ChatView {
+        if let chatView = chatViews[windowID] { return chatView }
+        let chatView = ChatView(windowID: windowID)
+        chatView.watcher = { [weak self] target, after, have, watch, onItems in
+            self?.watchConversation(target, after: after, have: have, watch: watch, onItems) ?? EnvironmentSubscription {}
+        }
+        chatView.answerer = { [weak self] answer in
+            guard let self else { throw CancellationError() }
+            return try await self.link.answer(answer)
+        }
+        chatView.showTerminal = { [weak self] in
+            guard let self, self.chatPane != nil, self.chatViews[windowID] === self.currentChatView else { return }
+            self.toggleChatView()
+        }
+        chatView.reader = { [weak self] request in
+            guard let self else { throw CancellationError() }
+            return try await self.link.conversationEntries(request)
+        }
+        chatView.makeRunner = { [weak self] in
+            self?.chatRunner() ?? { _ in throw CancellationError() }
+        }
+        chatViews[windowID] = chatView
+        return chatView
+    }
+
+    /// Runs tmux commands through the link of now, for one send of a Chat View. A Pane id names a Pane of one tmux server,
+    /// so once the link changes, each command throws `ChatSendStop.linkChanged` and reaches no Pane.
+    func chatRunner() -> ChatView.Runner {
+        let link = self.link, current = generation
+        return { [weak self] command in
+            guard let self, self.generation == current else { throw ChatSendStop.linkChanged }
+            return try await link.view(command)
+        }
+    }
+
+    /// The Chat View of the Location's Window, once an Agent Pane has shown in it. Views don't make one, so `chatViews` changes
+    /// only in actions.
+    var currentChatView: ChatView? {
+        selectedWindowID.flatMap { chatViews[$0] }
+    }
+
+    /// The Location's active Pane, when it offers the Chat View: the Header's icon shows for it.
+    var chatOfferedPane: TmuxPane? {
+        guard !showsPage, let window = selectedWindow,
+              let pane = panes.first(where: { $0.id == window.activePaneID && $0.windowID == window.id }),
+              PaneViews.offersChat(pane, features: chatFeatures) else { return nil }
+        return pane
+    }
+
+    /// The Pane that the Chat View shows in the Terminal's place now: the Location's active Pane, while it offers the Chat View and
+    /// is switched to it.
+    var chatPane: TmuxPane? {
+        chatOfferedPane.flatMap { paneViews.view(of: $0, features: chatFeatures) == .chat ? $0 : nil }
+    }
+
+    /// What the link offers the Chat View: nothing until `chat_view.enabled` opts in, since the Chat View is in development. The
+    /// setting is this Mac's, so a Remote App Window reads it from the Local Config too.
+    private var chatFeatures: EnvironmentFeatures {
+        configStore.config.chatView.enabled ? link.features : link.features.subtracting([.conversation, .approvals])
+    }
+
+    /// The Approval that blocks the Terminal of the active Pane while it shows its Terminal View: a Chat View elsewhere holds
+    /// it. The bar over the Terminal offers "Answer here" for it.
+    var heldApproval: Approval? {
+        chatOfferedPane != nil && chatPane == nil ? currentChatView?.heldApproval : nil
+    }
+
+    /// Whether the "Answer here" of the held Approval is on its way.
+    var answeringHere: Bool {
+        heldApproval.map { currentChatView?.answering.contains($0.id) == true } ?? false
+    }
+
+    /// Gives the held Approval back to the active Pane's terminal.
+    func answerHere() {
+        guard heldApproval != nil else { return }
+        currentChatView?.answerHere()
+    }
+
+    /// Switches the active Pane between its Chat View and its Terminal View. A Pane with only its Terminal View does nothing.
+    func toggleChatView() {
+        guard let pane = chatOfferedPane else { return }
+        paneViews.switchView(of: pane, to: chatPane == nil ? .chat : .terminal)
+        syncChatView()
+        terminalVisibilityChanged()
+    }
+
+    /// The Chat View follows the Window's active Pane while it offers the Chat View, so that its Entries are there when the Pane
+    /// switches to it. It follows none otherwise. Focus goes with the place: a Chat View that appears over the Terminal takes it,
+    /// and one that leaves gives it back.
+    private func syncChatView() {
+        let offered = chatOfferedPane
+        let shown = chatPane
+        for (id, chatView) in chatViews where offered == nil || id != selectedWindowID { chatView.follow(nil) }
+        let wasShown = chatViewWasShown
+        chatViewWasShown = shown != nil
+        // Only a Chat View in the Terminal's place holds the hooks of the Pane's Approvals: in the Terminal View, they go to
+        // the terminal at once.
+        if let offered, let windowID = selectedWindowID { chatView(for: windowID).follow(offered.id, watching: shown != nil) }
+        guard shown != nil, let chatView = currentChatView else {
+            if wasShown, currentChatView?.hasKeyFocus == true { focusTerminal() }
+            return
+        }
+        if !wasShown {
+            stopReadingTerminal()
+            if terminalHasFocus { chatView.takeFocus() }
+        }
+    }
+
+    /// The `conversation` subscription of a Pane through the link. Its items belong to the link that sends them: a new link, or
+    /// new features, need a new subscription, which the Chat View makes on `linkChanged`.
+    private func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
+                                   _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
+        let current = generation
+        return link.watchConversation(target, after: after, have: have, watch: watch) { [weak self] items in
+            guard let self, self.generation == current else { return }
+            onItems(items)
+        }
+    }
+
+    private func removeChatViews() {
+        chatViews.values.forEach { $0.close() }
+        chatViews.removeAll()
+        paneViews.removeAll()
+        chatViewWasShown = false
     }
 
     // MARK: - Git View
@@ -3216,6 +3367,7 @@ final class WorkspaceStore {
         case .toggleTerminal: toggle(.terminal)
         case .toggleBrowser: toggle(.browser)
         case .toggleGitView: toggleGitView()
+        case .toggleChatView: toggleChatView()
         case .toggleMaximize: toggleMaximize()
         case .toggleMaximizeTerminal: toggleMaximize(.terminal)
         case .toggleMaximizeBrowser: toggleMaximize(.browser)

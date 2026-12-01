@@ -7,6 +7,7 @@ enum CodexReports {
         let version: Int
         let conversation: String
         let status: String?
+        let transcript: String?
     }
 
     private static let identifier = try! NSRegularExpression(
@@ -38,7 +39,7 @@ enum CodexReports {
         for file in \(patterns); do
             [ -f "$file" ] || continue
             printf 'D\(Tmux.separator)'
-            head -c 512 "$file" 2>/dev/null | tr -d '\\n\\r'
+            head -c 4096 "$file" 2>/dev/null | tr -d '\\n\\r'
             printf '\\n'
         done
         """
@@ -60,6 +61,7 @@ enum CodexReports {
                     snapshot.panes[index].agent = ""
                     snapshot.panes[index].agentStatus = ""
                     snapshot.panes[index].agentConversation = ""
+                    snapshot.panes[index].agentTranscript = ""
                 }
                 continue
             }
@@ -70,6 +72,7 @@ enum CodexReports {
             snapshot.panes[index].agent = AgentKind.codex.rawValue
             snapshot.panes[index].agentStatus = report?.status.flatMap(AgentStatus.init(rawValue:))?.rawValue ?? ""
             snapshot.panes[index].agentConversation = report?.conversation ?? ""
+            snapshot.panes[index].agentTranscript = report?.transcript ?? ""
         }
         let panes = Dictionary(snapshot.panes.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for index in snapshot.windows.indices {

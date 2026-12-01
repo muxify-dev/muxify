@@ -16,7 +16,12 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     /// without `bench-line` does not know their requests.
     static let benchLine = EnvironmentFeatures(rawValue: 1 << 3)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine]
+    /// The Conversation Feed: an Agent's Entries, for the Chat View (ADR 0109).
+    static let conversation = EnvironmentFeatures(rawValue: 1 << 4)
+    /// The Approvals of a Pane's conversation, which a Chat View shows as cards and answers (ADR 0110).
+    static let approvals = EnvironmentFeatures(rawValue: 1 << 5)
+
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces
@@ -282,6 +287,21 @@ protocol EnvironmentLink: AnyObject {
     /// and ssh's questions going to `ask` through askpass, and answers what git printed. A cancelled question ends it
     /// `TmuxError.cancelled`. It is never sent again. A link without `.git` throws `unsupported`.
     func runGitNetwork(_ network: GitNetwork, ask: @escaping GitAsk) async throws -> String
+
+    // MARK: Conversations
+
+    /// The `conversation` subscription of `target`: its first items are a `head` and the last Entries, or, when `have` is
+    /// the id of the conversation that the caller holds and `after` the index of its last Entry, only the Entries after
+    /// that. Items come on the main thread, in order. A link without `.conversation` sends none. With `.approvals`, a Pane's
+    /// items also hold its open Approvals, and `watch`, which a Chat View that shows the Pane sends, holds their hooks.
+    func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
+                           _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
+    /// `conversation_entries`: a range of at most `ConversationFeed.rangeCount` Entries of the conversation with the id that a
+    /// `head` named, cut as the pushed ones are, or one whole Entry. A link without `.conversation` throws `unsupported`.
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry]
+    /// `answer`: picks an option of an open Approval. A refusal says that another answer won or that the Approval closed.
+    /// A link without `.approvals` throws `unsupported`.
+    func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult
 
     // MARK: Retiring
 

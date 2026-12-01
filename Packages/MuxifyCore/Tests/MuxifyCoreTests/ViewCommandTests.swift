@@ -186,6 +186,48 @@ final class ViewCommandExecutorTests: DescriptorCheckedTestCase {
         XCTAssertFalse(text.contains("first-line"), text)
     }
 
+    func testAPasteLongerThanATmuxCommandLineArrivesWholeWithItsLineBreaks() throws {
+        // The terminal passes each byte on as it comes: no line editing, and a carriage return stays one.
+        let out = directory.appendingPathComponent("pasted")
+        let pane = try tmux(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=work:",
+                             "stty -icanon -icrnl -echo; exec cat > \(Tmux.shellQuote(out.path))"])
+        eventually("cat did not start") { (try? self.tmux(["display-message", "-p", "-t", pane, "#{pane_current_command}"])) == "cat" }
+        let text = "first line\nsecond é line\n" + String(repeating: "0123456789", count: 2000) + "\nlast"
+        try executor.run(.paste(pane: pane, text: text))
+        eventually("the paste did not arrive whole") { (try? String(contentsOf: out, encoding: .utf8)) == text }
+        XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), text)
+        XCTAssertEqual(try tmux(["list-buffers", "-F", "#{buffer_name}"]), "", "the paste left its buffer")
+    }
+
+    /// Pastes `text` into a new Pane that writes what it gets to a file, and returns the file's text once `expected` bytes came.
+    private func pasted(_ text: String, expecting expected: Int? = nil) throws -> String {
+        let out = directory.appendingPathComponent("pasted-\(UUID().uuidString)")
+        let pane = try tmux(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=work:",
+                             "stty -icanon -icrnl -echo; exec cat > \(Tmux.shellQuote(out.path))"])
+        eventually("cat did not start") { (try? self.tmux(["display-message", "-p", "-t", pane, "#{pane_current_command}"])) == "cat" }
+        try executor.run(.paste(pane: pane, text: text))
+        let bytes = expected ?? text.utf8.count
+        eventually("the paste did not arrive") { ((try? Data(contentsOf: out))?.count ?? 0) >= bytes }
+        return try String(contentsOf: out, encoding: .utf8)
+    }
+
+    func testAPasteKeepsEachSemicolonThatEndsAPartOrTheText() throws {
+        // tmux takes an argument that ends in `;` as the end of a command, and one that ends in `\;` as a `;`.
+        let part = String(repeating: "x", count: ViewCommandExecutor.pastePart - 1)
+        for text in ["echo hi;", "a\\;", "end;;", ";", "a\\\\;", (part + ";") + (part + "\\;") + (part + ";;") + "end;"] {
+            let got = try pasted(text)
+            XCTAssertTrue(got == text, "\(text.suffix(12).debugDescription) arrived as \(got.suffix(12).debugDescription), \(got.count) of \(text.count) characters")
+        }
+    }
+
+    func testAPasteDropsControlCharactersButTabAndLineBreaks() throws {
+        // `ESC[201~` could end a bracketed paste early, a ^C could stop the Agent, and a NUL cannot go in a command line.
+        let text = "keep\ttab\r\nline\u{1B}[201~after\u{03}\u{07}\u{00}\u{7F}end"
+        let kept = "keep\ttab\r\nline[201~afterend"
+        let got = try pasted(text, expecting: kept.utf8.count)
+        XCTAssertEqual(Array(got.utf8), Array(kept.utf8))
+    }
+
     func testSwitchClientMovesTheOwnClient() throws {
         try server.run(["new-session", "-d", "-s", "other", "-c", directory.path])
         let client = try attachClient(to: "work")

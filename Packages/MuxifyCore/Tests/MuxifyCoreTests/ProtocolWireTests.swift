@@ -12,7 +12,179 @@ final class ProtocolWireTests: XCTestCase {
 
     private static let requestID = RequestID("3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c")!
 
-    /// No Settled Topic: its detail holds a date that the Host formats in its own locale.
+    /// The Conversation Feed (`conversation`), pinned in `8-conversation`. The phone copies these frames. A client that
+    /// declared the capability subscribes to a Pane and gets a `head` and the Entries after `after`, one of them cut at 4 KiB
+    /// and one that starts a sub-agent; a Marker comes before the Entry it names. It subscribes to the sub-agent by its
+    /// thread, from the Entry that it holds. A `/clear` gives a `head` with a new id, and Entries from 0. Older Entries and
+    /// a whole Entry come as `conversation_entries`. A client that did not declare it is answered `unsupported`.
+    private func conversationFrames() throws -> [Data] {
+        let capabilities = Self.goToCapabilities + ["bench-line", "conversation"]
+        let parent = "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90", cleared = "c41d90aa-62b7-4f0e-8a15-7e3d9b20f6c4", thread = "a7c3e9d2b14f"
+        func at(_ time: String) -> Date { try! Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) }
+        let failures = (1...90).map { "--- FAIL: TestParse/nested_\($0) (0.00s)\n    parser_test.go:88: got [1 2 3] → want [1 2 4]" }
+        let output = "FAIL\tgithub.com/acme/parser\t0.412s\n" + failures.joined(separator: "\n") + "\n→ exit status 1\n"
+        let cut = ConversationFeed.clip(Entry(index: 3, at: at("2026-11-28T09:14:09.402Z"), role: .toolResult, tool: "Bash", text: output,
+                                              call: "toolu_01LT4HPbXaezhdjMAefxw5do", turn: 1), to: ConversationFeed.clipBytes)
+        precondition(cut.clipped != nil, "the fixture's output is long enough to be cut")
+        let started = ThreadRef(id: thread, kind: .claude, title: "Find callers of Parse")
+        let entries = [
+            ConversationEntry(entry: Entry(index: 0, at: at("2026-11-28T09:14:03.120Z"), role: .user, text: "Fix the failing test in parser_test.go", turn: 1)),
+            ConversationEntry(entry: Entry(index: 1, at: at("2026-11-28T09:14:05.871Z"), role: .assistant, text: "I will run the test first.", turn: 1)),
+            ConversationEntry(entry: Entry(index: 2, at: at("2026-11-28T09:14:06.033Z"), role: .toolCall, tool: "Bash",
+                                           text: #"{"command":"go test ./parser/..."}"#, call: "toolu_01LT4HPbXaezhdjMAefxw5do", turn: 1)),
+            cut,
+            ConversationEntry(entry: Entry(index: 4, at: at("2026-11-28T09:14:12.560Z"), role: .toolCall, tool: "Agent",
+                                           text: #"{"description":"Find callers of Parse","prompt":"List every caller of Parse"}"#,
+                                           call: "toolu_01HGFknBnTTa2hkvQmqjTndF", thread: started, turn: 1)),
+        ]
+        let aborted = Marker(before: 5, kind: .aborted)
+        let child = [
+            ConversationEntry(entry: Entry(index: 0, at: at("2026-11-28T09:14:13.004Z"), role: .user, text: "List every caller of Parse", turn: 1)),
+            ConversationEntry(entry: Entry(index: 1, at: at("2026-11-28T09:14:14.310Z"), role: .assistant, text: "Searching for callers.", turn: 1)),
+            ConversationEntry(entry: Entry(index: 2, at: at("2026-11-28T09:14:15.777Z"), role: .assistant, text: "Parse is called from 3 files.", turn: 1)),
+        ]
+        let whole = ConversationEntry(entry: Entry(index: 3, at: at("2026-11-28T09:14:09.402Z"), role: .toolResult, tool: "Bash", text: output,
+                                                   call: "toolu_01LT4HPbXaezhdjMAefxw5do", turn: 1))
+        func item(_ id: Int, _ item: ConversationItem) throws -> Data { try ProtocolLine.item(id: id, item) }
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65"))))),
+            try item(1, .head(ConversationHead(agent: .claude, id: parent, count: 5, status: .working))),
+            try item(1, .entry(entries[0])), try item(1, .entry(entries[1])), try item(1, .entry(entries[2])), try item(1, .entry(entries[3])),
+            try item(1, .entry(entries[4])),
+            try item(1, .marker(aborted)),
+            try ProtocolLine.request(id: 2, HostRequest.subscribe(.conversation(
+                ConversationSubscription(.thread(id: thread, kind: .claude, parent: parent), after: 0, have: thread)))),
+            try item(2, .head(ConversationHead(agent: .claude, id: thread, count: 3, status: nil))),
+            try item(2, .entry(child[1])), try item(2, .entry(child[2])),
+            try item(1, .head(ConversationHead(agent: .claude, id: cleared, count: 0, status: .working))),
+            try item(1, .entry(ConversationEntry(entry: Entry(index: 0, at: at("2026-11-28T09:31:40.215Z"), role: .user, text: "Now rename Parse to Decode", turn: 1)))),
+            try ProtocolLine.request(id: 3, HostRequest.conversationEntries(ConversationEntriesRequest(conversation: parent, .range(from: 0, to: 1)))),
+            try ProtocolLine.ok(id: 3, ConversationEntries(entries: Array(entries[0...1]))),
+            try ProtocolLine.request(id: 4, HostRequest.conversationEntries(ConversationEntriesRequest(conversation: parent, .whole(index: 3)))),
+            try ProtocolLine.ok(id: 4, ConversationEntries(entries: [whole])),
+            try ProtocolLine.request(id: 5, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65"), after: 4, have: parent, watch: true)))),
+            try ProtocolLine.error(id: 5, ProtocolError(.unsupported, "this client did not declare the capability conversation")),
+        ]
+    }
+
+    /// The Approvals (`approvals`), pinned in `9-approvals`. The phone copies these frames. A Chat View subscribes with
+    /// `watch`; the head lists the open Approval, and its `approval` item comes with its call. The first `answer` wins and
+    /// closes it `by: chat`; a later one is refused `answered`, a refusal that is an answer, not a failure. A client that did
+    /// not declare it is answered `unsupported` for `answer`. Then a question, answered with picks and no option, a
+    /// plan, answered with "Change the plan…" and its text, and two questions, answered with picks and typed answers. Then a
+    /// Codex Pane: its command Approval holds a blocked terminal and is allowed, and its question is read-only, answered in
+    /// the terminal, and closed `by: terminal` when its result comes.
+    private func approvalFrames() throws -> [Data] {
+        let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals"]
+        let conversation = "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90", id = "0a1b2c3d"
+        func at(_ time: String) -> Date { try! Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) }
+        let entries = [
+            ConversationEntry(entry: Entry(index: 0, at: at("2026-11-29T09:14:03.120Z"), role: .user, text: "Make the file x", turn: 1)),
+            ConversationEntry(entry: Entry(index: 1, at: at("2026-11-29T09:14:06.033Z"), role: .toolCall, tool: "Bash",
+                                           text: #"{"command":"touch x","description":"Make the file x"}"#, call: "toolu_01Ah7Qm2", turn: 1)),
+        ]
+        let payload = JSONValue.object([
+            "session_id": .string(conversation), "hook_event_name": .string("PermissionRequest"), "tool_name": .string("Bash"),
+            "tool_input": .object(["command": .string("touch x"), "description": .string("Make the file x")]),
+            "permission_suggestions": .array([.object(["type": .string("addRules"), "behavior": .string("allow"),
+                                                        "destination": .string("localSettings"),
+                                                        "rules": .array([.object(["toolName": .string("Bash"), "ruleContent": .string("touch:*")])])])]),
+        ])
+        let approval = try XCTUnwrap(ClaudeApprovals.approval(id: id, payload: payload, entries: entries.map(\.entry)))
+        precondition(approval.call == "toolu_01Ah7Qm2", "the fixture's call is found in the tail")
+        let question = try XCTUnwrap(ClaudeApprovals.approval(id: "1b2c3d4e", payload: ClaudeApprovalsTests.questionPayload(), entries: []))
+        let questions = try XCTUnwrap(ClaudeApprovals.approval(id: "3d4e5f6a", payload: ClaudeApprovalsTests.questionPayload(several: true),
+                                                               entries: []))
+        let plan = try XCTUnwrap(ClaudeApprovals.approval(id: "2c3d4e5f", payload: ClaudeApprovalsTests.planPayload(plan: "# Plan\n\n1. Make the file x"),
+                                                          entries: []))
+        func item(_ id: Int, _ item: ConversationItem) throws -> Data { try ProtocolLine.item(id: id, item) }
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation", "approvals"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65"), watch: true)))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .blocked, approvals: [id]))),
+            try item(1, .entry(entries[0])), try item(1, .entry(entries[1])),
+            try item(1, .approval(approval)),
+            try ProtocolLine.request(id: 2, HostRequest.answer(ApprovalAnswer(request: Self.requestID, approval: id, option: "allow"))),
+            try ProtocolLine.ok(id: 2, ApprovalAnswerResult.won),
+            try item(1, .approvalClosed(ApprovalClosed(id: id, by: .chat))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .working))),
+            try ProtocolLine.request(id: 3, HostRequest.answer(ApprovalAnswer(request: RequestID("9c1d2e3f-4a5b-4c6d-8e7f-0a1b2c3d4e5f")!,
+                                                                              approval: id, option: "deny", text: "Use mktemp"))),
+            try ProtocolLine.ok(id: 3, ApprovalAnswerResult(refusal: .answered)),
+            try ProtocolLine.request(id: 4, HostRequest.answer(ApprovalAnswer(request: nil, approval: id, option: "allow"))),
+            try ProtocolLine.error(id: 4, ProtocolError(.unsupported, "this client did not declare the capability approvals")),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .blocked, approvals: [question.id]))),
+            try item(1, .approval(question)),
+            try ProtocolLine.request(id: 5, HostRequest.answer(ApprovalAnswer(request: RequestID("5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b")!,
+                                                                              approval: question.id, option: nil, answers: ["0": ["1"]]))),
+            try ProtocolLine.ok(id: 5, ApprovalAnswerResult.won),
+            try item(1, .approvalClosed(ApprovalClosed(id: question.id, by: .chat))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .blocked, approvals: [plan.id]))),
+            try item(1, .approval(plan)),
+            try ProtocolLine.request(id: 6, HostRequest.answer(ApprovalAnswer(request: RequestID("6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c")!,
+                                                                              approval: plan.id, option: "change", text: "add tests"))),
+            try ProtocolLine.ok(id: 6, ApprovalAnswerResult.won),
+            try item(1, .approvalClosed(ApprovalClosed(id: plan.id, by: .chat))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .working))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .blocked, approvals: [questions.id]))),
+            try item(1, .approval(questions)),
+            try ProtocolLine.request(id: 7, HostRequest.answer(ApprovalAnswer(request: RequestID("7a8b9c0d-1e2f-4a3b-8c4d-5e6f7a8b9c0d")!,
+                                                                              approval: questions.id, option: nil, answers: ["1": ["0", "2"]],
+                                                                              other: ["0": "Purple, dark", "1": "Kiwi, gold"]))),
+            try ProtocolLine.ok(id: 7, ApprovalAnswerResult.won),
+            try item(1, .approvalClosed(ApprovalClosed(id: questions.id, by: .chat))),
+            try item(1, .head(ConversationHead(agent: .claude, id: conversation, count: 2, status: .working))),
+        ] + (try codexApprovalFrames())
+    }
+
+    /// A Codex Pane's Approvals: the command one, made from a `PermissionRequest` payload, and the read-only question, made
+    /// from a `request_user_input` call in the Transcript.
+    private func codexApprovalFrames() throws -> [Data] {
+        let conversation = CodexApprovalsTests.conversation, id = "4e5f6a7b"
+        func at(_ time: String) -> Date { try! Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time) }
+        let entries = [
+            Entry(index: 0, at: at("2026-11-30T08:02:11.401Z"), role: .user, text: "Make the file x", turn: 1),
+            Entry(index: 1, at: at("2026-11-30T08:02:14.877Z"), role: .toolCall, tool: "exec_command", text: #"{"cmd":"touch x"}"#,
+                  call: "call_7Hq2Lm4N", turn: 1),
+            Entry(index: 2, at: at("2026-11-30T08:02:21.090Z"), role: .toolResult, text: "", call: "call_7Hq2Lm4N", turn: 1),
+            Entry(index: 3, at: at("2026-11-30T08:02:23.512Z"), role: .toolCall, tool: "request_user_input",
+                  text: CodexApprovalsTests.questionArguments, call: "call_9Kd4Rp2S", turn: 1),
+            Entry(index: 4, at: at("2026-11-30T08:02:40.006Z"), role: .toolResult, text: "Blue", call: "call_9Kd4Rp2S", turn: 1),
+        ]
+        let payload = CodexApprovalsTests.payload(command: "touch x", description: "Make the file x")
+        let approval = try XCTUnwrap(CodexApprovals.approval(id: id, payload: payload, entries: Array(entries[0...1])))
+        precondition(approval.call == "call_7Hq2Lm4N", "the fixture's call is found in the tail")
+        let question = try XCTUnwrap(CodexApprovals.questions(in: Array(entries[0...3]), markers: []).first)
+        func item(_ item: ConversationItem) throws -> Data { try ProtocolLine.item(id: 8, item) }
+        func head(_ count: Int, _ status: AgentStatus, _ approvals: [String] = []) throws -> Data {
+            try item(.head(ConversationHead(agent: .codex, id: conversation, count: count, status: status, approvals: approvals)))
+        }
+        func entry(_ index: Int) throws -> Data { try item(.entry(ConversationEntry(entry: entries[index]))) }
+        return [
+            try ProtocolLine.request(id: 8, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%66"), watch: true)))),
+            try head(2, .blocked, [id]), try entry(0), try entry(1),
+            try item(.approval(approval)),
+            try ProtocolLine.request(id: 9, HostRequest.answer(ApprovalAnswer(request: RequestID("8b9c0d1e-2f3a-4b4c-9d5e-6f7a8b9c0d1e")!,
+                                                                              approval: id, option: "allow"))),
+            try ProtocolLine.ok(id: 9, ApprovalAnswerResult.won),
+            try item(.approvalClosed(ApprovalClosed(id: id, by: .chat))),
+            try head(2, .working),
+            try entry(2), try entry(3),
+            try item(.approval(question)),
+            try head(4, .blocked, [question.id]),
+            try ProtocolLine.request(id: 10, HostRequest.answer(ApprovalAnswer(request: RequestID("9c0d1e2f-3a4b-4c5d-8e6f-7a8b9c0d1e2f")!,
+                                                                               approval: question.id, option: "terminal"))),
+            try ProtocolLine.ok(id: 10, ApprovalAnswerResult.won),
+            try entry(4),
+            try item(.approvalClosed(ApprovalClosed(id: question.id, by: .terminal))),
+            try head(5, .working),
+        ]
+    }
+
+    /// Go to…, pinned in `6-go-to`. No Settled Topic: its detail holds a date that the Host formats in its own locale.
     private func goToFrames() throws -> [Data] {
         let backend = try XCTUnwrap(Tag(name: "backend"))
         var topics = Config.Topics()
@@ -503,7 +675,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -551,6 +723,7 @@ final class ProtocolWireTests: XCTestCase {
     private static func decodesAsAnItem(_ frame: ProtocolFrame) -> Bool {
         // `try?` would flatten a null item into a failure.
         do { _ = try frame.payload(ProtocolChunk.self); return true } catch {}
+        do { _ = try frame.payload(ConversationItem.self); return true } catch {}
         do { _ = try frame.payload(FocusEvent.self); return true } catch {}
         do { _ = try frame.payload(TopicDetailItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentItem.self); return true } catch {}
@@ -617,7 +790,7 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line"], "the Mac declares it, so the server serves it")
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals"], "the Mac declares it, so the server serves it")
     }
 
     func testTheBenchLineRequestsAndFailureKindsArePinned() throws {
@@ -662,10 +835,90 @@ final class ProtocolWireTests: XCTestCase {
         XCTAssertFalse(HostProtocol.macCapabilities.contains("go-to"), "the Mac builds its own list")
     }
 
+    func testTheConversationFeedsMessagesArePinnedAndNeedTheirCapability() throws {
+        func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
+        for (request, pinned) in [
+            (HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65")))),
+             #"{"subscribe":{"conversation":{"after":null,"have":null,"pane":"%65","watch":false}}}"#),
+            (.subscribe(.conversation(ConversationSubscription(.pane("%65"), after: 41, have: "c-1", watch: true))),
+             #"{"subscribe":{"conversation":{"after":41,"have":"c-1","pane":"%65","watch":true}}}"#),
+            (.subscribe(.conversation(ConversationSubscription(.thread(id: "a1", kind: .codex, parent: "p1"), after: 2, have: "a1"))),
+             #"{"subscribe":{"conversation":{"after":2,"have":"a1","thread":{"id":"a1","kind":"codex","parent":"p1"},"watch":false}}}"#),
+            (.conversationEntries(ConversationEntriesRequest(conversation: "c-1", .range(from: 10, to: 59))),
+             #"{"conversation_entries":{"conversation":"c-1","from":10,"to":59}}"#),
+            (.conversationEntries(ConversationEntriesRequest(conversation: "c-1", .whole(index: 7))),
+             #"{"conversation_entries":{"conversation":"c-1","index":7,"whole":true}}"#),
+        ] {
+            let line = try ProtocolLine.request(id: 3, request)
+            XCTAssertEqual(text(line), #"{"id":3,"kind":"request","request":"# + pinned + "}\n")
+            XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(line.dropLast())).payload(HostRequest.self), request)
+            XCTAssertEqual(request.capability, .conversation)
+        }
+        XCTAssertEqual(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"subscribe":{"conversation":{"pane":"%1"}}}"#.utf8)),
+                       .subscribe(.conversation(ConversationSubscription(.pane("%1")))), "after, have and watch have defaults")
+        XCTAssertEqual(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"subscribe":{"conversation":{"pane":"%1","later":1}}}"#.utf8)),
+                       .subscribe(.conversation(ConversationSubscription(.pane("%1")))), "an unknown key is ignored")
+        XCTAssertThrowsError(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"subscribe":{"conversation":{"after":1}}}"#.utf8)),
+                             "a subscription names a pane or a thread")
+
+        let thread = ThreadRef(id: "a1", kind: .claude, title: "Find callers")
+        let at = Date(timeIntervalSince1970: 1_764_321_000.25)
+        for (item, pinned) in [
+            (ConversationItem.head(ConversationHead(agent: .claude, id: "c-1", count: 214, status: .blocked)),
+             #"{"head":{"agent":"claude","approvals":[],"count":214,"id":"c-1","status":"blocked"}}"#),
+            (.head(ConversationHead(agent: nil, id: nil, count: 0, status: nil)),
+             #"{"head":{"agent":null,"approvals":[],"count":0,"id":null,"status":null}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 5, at: at, role: .toolCall, tool: "Agent", text: "{}", call: "t1", thread: thread, turn: 2))),
+             #"{"entry":{"at":"2025-11-28T09:10:00.250Z","call":"t1","index":5,"role":"tool_call","text":"{}","thread":{"id":"a1","kind":"claude","title":"Find callers"},"tool":"Agent","turn":2}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 6, at: nil, role: .user, text: "[summary]", meta: .compactSummary, turn: 1), clipped: 9000)),
+             #"{"entry":{"clipped":9000,"index":6,"meta":"compact_summary","role":"user","text":"[summary]","turn":1}}"#),
+            (.marker(Marker(before: 6, kind: .compacted)), #"{"marker":{"before":6,"kind":"compacted"}}"#),
+            (.marker(Marker(before: 9, kind: .apiError)), #"{"marker":{"before":9,"kind":"api_error"}}"#),
+        ] {
+            let line = try ProtocolLine.item(id: 4, item)
+            XCTAssertEqual(text(line), #"{"id":4,"item":"# + pinned + #","kind":"item"}"# + "\n")
+            XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(line.dropLast())).payload(ConversationItem.self), item)
+        }
+        XCTAssertTrue(HostProtocol.capabilities.contains("conversation"), "the server declares it")
+        XCTAssertTrue(HostProtocol.macCapabilities.contains("conversation"), "the Mac declares it, as the Chat View reads conversations")
+    }
+
     func testAnUnknownRequestCaseThrowsUnsupported() {
         XCTAssertThrowsError(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"frob":{}}"#.utf8))) { error in
             XCTAssertEqual((error as? ProtocolError)?.code, .unsupported)
         }
+    }
+
+    /// `effects` and `description` came after the first Approval frames: an Option without them reads as one with none, and
+    /// one with none is written without them.
+    func testAnOptionWithoutEffectsOrDescriptionReadsAndWritesAsBefore() throws {
+        let before = #"{"confirm":true,"id":"always","label":"Always allow…","style":"normal","takes_text":false,"to_terminal":false}"#
+        let option = try JSONDecoder().decode(Approval.Option.self, from: Data(before.utf8))
+        XCTAssertEqual(option.effects, [])
+        XCTAssertEqual(option.description, "")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(String(decoding: try encoder.encode(option), as: UTF8.self), before)
+        var with = option
+        with.effects = ["Allow edits without asking for this session"]
+        with.description = "Paint it red"
+        XCTAssertTrue(String(decoding: try encoder.encode(with), as: UTF8.self).contains(#""description":"Paint it red""#))
+        XCTAssertEqual(try JSONDecoder().decode(Approval.Option.self, from: encoder.encode(with)), with)
+    }
+
+    /// `other` came after the first Approval frames: an answer without it reads as one with no typed answers, and one with none
+    /// is written without it.
+    func testAnAnswerWithoutOtherReadsAndWritesAsBefore() throws {
+        let before = #"{"answers":{"0":["1"]},"approval":"q","option":null,"request":null,"text":null}"#
+        let answer = try JSONDecoder().decode(ApprovalAnswer.self, from: Data(before.utf8))
+        XCTAssertNil(answer.other)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        XCTAssertEqual(String(decoding: try encoder.encode(answer), as: UTF8.self), before)
+        var with = answer
+        with.other = ["1": "Kiwi, gold"]
+        XCTAssertTrue(String(decoding: try encoder.encode(with), as: UTF8.self).contains(#""other":{"1":"Kiwi, gold"}"#))
+        XCTAssertEqual(try JSONDecoder().decode(ApprovalAnswer.self, from: encoder.encode(with)), with)
     }
 
     /// The newest folder holds exactly this release's messages; every folder, this one and those of earlier
@@ -674,8 +927,8 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(7), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
-                                                                     "5-board", "6-go-to", "7-bench-line"])
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(9), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+                                                                     "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -692,7 +945,13 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try benchLineFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "8-conversation" {
+                XCTAssertEqual(lines, try conversationFrames().map { $0.dropLast() }, "the Conversation Feed's messages still encode as pinned")
+            }
+            if folder.lastPathComponent == "7-bench-line" {
+                XCTAssertEqual(lines, try benchLineFrames().map { $0.dropLast() }, "the Bench line's messages still encode as pinned")
             }
             if folder.lastPathComponent == "1-first-server" {
                 XCTAssertEqual(lines, try firstServersFrames().map { $0.dropLast() }, "the first server's messages still encode as pinned")

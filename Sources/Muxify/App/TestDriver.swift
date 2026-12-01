@@ -401,7 +401,8 @@ enum TestDriver {
     /// The option `watch` runs a command and then reads the frames of the elements it names after each pass of the main
     /// run loop, for `watch_seconds`. A run loop observer that comes after Core Animation's commit sees each layout
     /// that is drawn, so a view that is somewhere else for one frame shows in the answer. It answers `frames`: for each
-    /// identifier, its frames (x, y, width, height in screen points) in the order they came, each once until it changes.
+    /// identifier, its frames (x, y, width, height in screen points) in the order they came, each once until it changes,
+    /// and `appeared`: for each identifier, the Unix time of the first drawn frame that had it, to time a view's arrival.
     /// A `drag` or `click` takes many ticks: the frames come from its whole path, and `watch_seconds` count from its end.
     private final class Watch: Steps {
         let nonce: String
@@ -412,6 +413,7 @@ enum TestDriver {
         private var result: [String: Any] = [:]
         private var objects: [String: NSObject] = [:]
         private var frames: [String: [[Double]]] = [:]
+        private var appeared: [String: Double] = [:]
         private var observer: CFRunLoopObserver?
 
         init(nonce: String, watched: [String], seconds: Double, command: [String: Any]) {
@@ -449,11 +451,14 @@ enum TestDriver {
             if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
             observer = nil
             result["frames"] = frames
+            result["appeared"] = appeared
             result["rows"] = TestDriver.dump().map(\.row)
             return result
         }
 
         private func sample() {
+            // The time of this frame, before the dump that finds a new element, which can take long in a big tree.
+            let now = Date().timeIntervalSince1970
             if watched.contains(where: { objects[$0] == nil }) {
                 for element in TestDriver.dump() {
                     if let identifier = element.row["accessibilityIdentifier"], watched.contains(identifier) {
@@ -464,6 +469,7 @@ enum TestDriver {
             for identifier in watched {
                 guard let frame = (objects[identifier]?.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue else { continue }
                 let value = [frame.minX, frame.minY, frame.width, frame.height].map(Double.init)
+                if appeared[identifier] == nil { appeared[identifier] = now }
                 if frames[identifier]?.last != value { frames[identifier, default: []].append(value) }
             }
         }
@@ -522,6 +528,17 @@ enum TestDriver {
             NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
             return ["rows": [], "pressed": true]
         }
+        // Sets the size of the first App Window, as a drag of its corner does, and keeps its top left corner. The answer
+        // has the size it had, so that a check can put it back.
+        if name == "window_size" {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.windowController is AppWindowController }),
+                  let width = command["width"] as? Double, let height = command["height"] as? Double else {
+                return ["rows": [], "pressed": false]
+            }
+            let before = window.frame
+            window.setFrame(NSRect(x: before.minX, y: before.maxY - height, width: width, height: height), display: true)
+            return ["rows": [], "pressed": true, "size": [Double(before.width), Double(before.height)]]
+        }
         // The main menu bar as data, each menu with the items it updates before it opens, without opening one.
         if name == "menus" {
             guard let mainMenu = updatedMainMenu() else { return ["rows": [], "pressed": false] }
@@ -534,6 +551,21 @@ enum TestDriver {
                 return ["rows": [], "pressed": false, "error": "no menu item " + path.joined(separator: " › ")]
             }
             return ["rows": [], "pressed": perform(item)]
+        }
+        // Types `text` into the first App Window, one key down for each character, at the view that has Focus there. The
+        // window stays behind: it needs no key window and no real key.
+        if name == "type" {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.windowController is AppWindowController }) else {
+                return ["rows": [], "pressed": false]
+            }
+            for character in text.map(String.init) {
+                guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                                   timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                                                   context: nil, characters: character, charactersIgnoringModifiers: character,
+                                                   isARepeat: false, keyCode: 0) else { continue }
+                window.sendEvent(event)
+            }
+            return ["rows": [], "pressed": true]
         }
         if name == "responder" {
             let classes = NSApp.windows.filter(\.isVisible).compactMap { $0.firstResponder.map { String(describing: type(of: $0)) } }
@@ -559,7 +591,11 @@ enum TestDriver {
                     // reaches the SwiftUI binding, so the editor takes the text and reports the change.
                     // The element is the field's cell; the field is its control view.
                     let field = object as? NSTextField ?? (object as? NSCell)?.controlView as? NSTextField
-                    if let editor = field?.currentEditor() as? NSTextView {
+                    if let textView = object as? NSTextView {
+                        // A text view of its own, such as the Chat View's input: it reports the change as typing does.
+                        textView.string = text
+                        textView.didChangeText()
+                    } else if let editor = field?.currentEditor() as? NSTextView {
                         if command["paste"] as? Bool == true {
                             // As ⌘V: the text goes in at the caret, which moves after it.
                             editor.insertText(text, replacementRange: editor.selectedRange())
@@ -569,8 +605,9 @@ enum TestDriver {
                         }
                     } else {
                         _ = object.perform(Selectors.setValue, with: text)
-                        // A hidden field's binding hears only its delegate, as when the user types.
-                        if let field = field as? NSSecureTextField {
+                        // A field without keyboard focus, hidden or not: its binding hears only its delegate, as when the
+                        // user types.
+                        if let field {
                             field.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: field))
                         }
                     }

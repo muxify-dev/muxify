@@ -395,7 +395,7 @@ private struct Wire {
         let directory = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("mxp-" + UUID().uuidString.prefix(8))
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let context = HostServerContext(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": directory.path + "/state"], home: "/nonexistent"),
-                                        tmux: TmuxServer(socketPath: directory.path + "/s"), config: { Config() }, home: "/nonexistent")
+                                        tmux: TmuxServer(socketPath: directory.path + "/s"), config: { Config() })
         return HostServer.make(input: serverInput, output: serverOutput, build: build, context: context)
     }
 

@@ -1729,6 +1729,56 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         return (["CLAUDE_CONFIG_DIR": config.path], URL(fileURLWithPath: String(cString: real)))
     }
 
+    /// `muxify server` takes its home from HOME, as the other verbs do: a Host Server started with its own HOME, as in a
+    /// test's sandbox, shows the Transcripts under that HOME and never the account's.
+    func testTheHostServerReadsItsConfigAndTheAgentsTranscriptsUnderHOME() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let home = sandbox.root.appendingPathComponent("home", isDirectory: true)
+        let claude = home.appendingPathComponent(".claude/projects/-game", isDirectory: true)
+        let codex = home.appendingPathComponent(".codex/sessions/2026/11/30", isDirectory: true)
+        for folder in [claude, codex] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let claudeID = UUID().uuidString.lowercased(), codexID = UUID().uuidString.lowercased()
+        try Data((#"{"type":"user","message":{"role":"user","content":"claude under HOME"}}"# + "\n").utf8)
+            .write(to: claude.appendingPathComponent(claudeID + ".jsonl"))
+        try Data((#"{"timestamp":"2026-11-30T09:00:00.000Z","type":"event_msg","payload":{"type":"user_message","message":"codex under HOME"}}"# + "\n").utf8)
+            .write(to: codex.appendingPathComponent("rollout-2026-11-30T09-00-00-\(codexID).jsonl"))
+        // No recorded path, so the server looks for each Transcript in its Agent's folder under the home: the Claude
+        // Code Pane's, and a Codex thread's, which the server finds by its id alone.
+        let claudePane = try sandbox.fakeAgent(in: "main", status: "done", unread: false, conversation: claudeID)
+        // An empty CLAUDE_CONFIG_DIR or CODEX_HOME counts as unset: the folders are then the ones under HOME.
+        let environment = sandbox.cliEnvironment(pane: nil).merging(["HOME": home.path, "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""]) { $1 }
+        let server = try startServer(environment: environment, capabilities: ["conversation"])
+        defer { stopIfRunning(server.process) }
+        try await server.client.connect()
+
+        // The config item names the server's home. It comes first: a server that takes the account's home stops the
+        // test here, before it looks for a Transcript in the account's folders.
+        let configs = server.client.subscribe(HostRequest.subscribe(.config), as: HostConfig.self)
+        var served: HostConfig?
+        for try await config in configs { served = config; break }
+        guard served?.home == home.path else { return XCTFail("the server's home is \(String(describing: served?.home)), not HOME \(home.path)") }
+
+        let targets: [(ConversationTarget, String)] = [(.pane(claudePane.rawValue), "claude under HOME"),
+                                                       (.thread(id: codexID, kind: .codex, parent: claudeID), "codex under HOME")]
+        for (target, text) in targets {
+            let texts = Texts()
+            let items = server.client.subscribe(HostRequest.subscribe(.conversation(ConversationSubscription(target))), as: ConversationItem.self)
+            let consumer = Task { do { for try await item in items { if case .entry(let entry) = item { texts.add(entry.entry.text) } } } catch {} }
+            defer { consumer.cancel() }
+            await eventually("the Entry of the Transcript under HOME") { texts.all == [text] }
+            XCTAssertEqual(texts.all, [text])
+        }
+    }
+
+    private final class Texts: @unchecked Sendable {
+        private let lock = NSLock()
+        private var log: [String] = []
+
+        func add(_ text: String) { lock.lock(); log.append(text); lock.unlock() }
+        var all: [String] { lock.lock(); defer { lock.unlock() }; return log }
+    }
+
     func testAgentConversationReadsTheTranscriptOfThePanesAgent() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
@@ -1742,7 +1792,8 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(lines.first, ["kind": "claude", "conversation": "conv-1", "transcript": transcript.file.path] as NSDictionary)
         XCTAssertEqual(lines.dropFirst().map { $0["index"] as? Int }, [0, 3, 4, 7], "user and assistant Entries keep their index")
         XCTAssertEqual(lines[1], ["index": 0, "at": "2026-10-18T09:00:00Z", "role": "user", "tool": NSNull(), "text": "ask 0",
-                                  "chars": 5, "truncated": false] as NSDictionary)
+                                  "chars": 5, "truncated": false, "turn": 1] as NSDictionary)
+        XCTAssertEqual(lines.dropFirst().map { $0["turn"] as? Int }, [1, 1, 2, 2])
         XCTAssertEqual(lines[2]["truncated"] as? Bool, true)
         XCTAssertEqual(read.stderr, "muxify: showed 4 of 4 user and assistant Entries (index 0..7); 4 tool Entries hidden; "
                        + "2 Entries cut at 10 characters. Use --tools, --range or --full to read more.\n")
@@ -1759,6 +1810,14 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
 
 
         """)
+
+        let withTools = try await run(cli, arguments: ["agent", "conversation", "--transcript", transcript.file.path, "--tools", "--json"],
+                                      environment: environment)
+        XCTAssertEqual(withTools.status, 0, withTools.output)
+        let toolLines = try withTools.stdout.split(separator: "\n").dropFirst()
+            .map { try XCTUnwrap(try JSONSerialization.jsonObject(with: Data($0.utf8)) as? NSDictionary) }
+        XCTAssertEqual(toolLines.map { $0["call"] as? String }, [nil, "t0", "t0", nil, nil, "t1", "t1", nil], "only a tool Entry has a call")
+        XCTAssertTrue(toolLines.allSatisfy { $0["thread"] == nil && $0["meta"] == nil }, "no thread and no meta without a value")
 
         let info = try await run(cli, arguments: ["agent", "conversation", "--transcript", transcript.file.path, "--info", "--json"],
                                  environment: environment)

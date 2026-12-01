@@ -6,8 +6,8 @@ doing. There is one folder per Agent:
 
 | Folder      | Agent       | Extension                                   |
 | ----------- | ----------- | ------------------------------------------- |
-| `claude/`   | Claude Code | `muxify-status.sh`, a hook script           |
-| `codex/`    | Codex CLI   | `muxify-status.sh`, a hook script           |
+| `claude/`   | Claude Code | `muxify-status.sh` and `muxify-approval.sh`, hook scripts |
+| `codex/`    | Codex CLI   | `muxify-status.sh` and `muxify-approval.sh`, hook scripts |
 | `opencode/` | OpenCode 2  | `muxify-status/`, a TUI plugin directory    |
 | `pi/`       | Pi          | `muxify-status.ts`, an extension file       |
 
@@ -19,19 +19,20 @@ skills folder of Claude Code and of Codex.
 
 ## What an Extension does
 
-Claude Code, OpenCode and Pi write three tmux pane options on the Agent's own Pane
+Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pane
 ([ADR 0004](../docs/adr/0004-agents-report-status-through-pane-options.md)):
 
 | Option                | Values                                  |
 | --------------------- | --------------------------------------- |
 | `@muxify_agent`       | `claude`, `codex`, `opencode` or `pi`   |
 | `@muxify_agent_conversation` | The Agent's conversation id |
+| `@muxify_agent_transcript` | Claude Code only: the path of the conversation's Transcript file, from `transcript_path` in the hook payload |
 | `@muxify_agent_status`| `working`, `blocked`, `done` or `failed`; unset = no Status yet |
 
 - Every write targets the Agent's own Pane: `tmux set -p -t "$TMUX_PANE" …`.
 - Status reporting also names the Agent and its conversation, so an Extension
   installed during a conversation can report it.
-- When the Agent exits normally, all three options are unset (`set -p -u`).
+- When the Agent exits normally, every option is unset (`set -p -u`).
 - Outside tmux (`TMUX_PANE` empty) an Extension does nothing, and it never
   fails the Agent's hook: tmux errors are ignored.
 
@@ -52,8 +53,10 @@ directory exists under your home directory, installs the Extension (or updates
 it if it is already there) and prints one line per Agent, such as
 `claude: installed`, `opencode: updated` or `pi: not found` (or
 `claude: failed (<reason>)`). After a `codex: installed` or `codex: updated`
-line it adds two reminders. Trust the hooks once through `/hooks` in Codex.
-Restart existing Codex TUIs to load the conversation title setting.
+line it adds reminders. When the run added or changed a Codex hook entry or a
+hook script, it says to trust the hooks again through `/hooks` in Codex: Codex
+does not run a new or changed hook until you trust it. Restart existing Codex
+TUIs to load the conversation title setting.
 Running it again changes nothing but the Extension files themselves, so it is
 also how you update.
 
@@ -76,14 +79,20 @@ For Claude Code (detected by `~/.claude`), the installer:
 
 - copies `claude/muxify-status.sh` to `~/.claude/hooks/muxify-status.sh`
   (a copy, not a symlink);
+- copies `claude/muxify-approval.sh` to `~/.claude/hooks/muxify-approval.sh`;
 - adds one hook entry per event below to `~/.claude/settings.json`, each
   running `sh "$HOME/.claude/hooks/muxify-status.sh"` synchronously (so events
   stay in order) with a 5 second timeout. The `PreToolUse` entry has the
   matcher `AskUserQuestion|ExitPlanMode`;
+- adds one more `PermissionRequest` entry that runs
+  `sh "$HOME/.claude/hooks/muxify-approval.sh"` with the timeout from the
+  `timeout=` line of that script (see [Approval hook](#approval-hook));
 - copies `settings.json` to `settings.json.bak` before changing it, adds an
   entry only when that event has no hook with the identical command yet, never
   touches or reorders other entries (Raycast, herdr, lavish …) or other keys,
-  and leaves both files alone when nothing is missing;
+  and leaves both files alone when nothing is missing. A hook that already runs
+  one of these commands gets the timeout of the new entry, so a changed timeout
+  reaches installed copies. The same holds for Codex;
 - needs `jq`; without it, it prints `claude: failed (jq not found)` and changes
   nothing;
 - replaces `~/.claude/skills/muxify/` with a copy of `skills/muxify/`, and
@@ -96,14 +105,17 @@ For Codex, the installer uses `$CODEX_HOME` when set, else `~/.codex`:
   while it preserves the other title items and unrelated settings. When the
   setting is absent, it preserves Codex's default title items. An empty list
   becomes `["thread-id"]`. A changed config gets a `config.toml.bak` backup;
-- copies `codex/muxify-status.sh` to the Codex home as `muxify-status.sh`.
-  An existing symlink is replaced;
+- copies `codex/muxify-status.sh` and `codex/muxify-approval.sh` to the Codex
+  home with the same names. An existing symlink is replaced;
 - adds one hook entry per event in the [Codex](#codex) table to
   `~/.codex/hooks.json` (creating it if missing), each
   `{"hooks": [{"type": "command", "command": "sh \"$HOME/.codex/muxify-status.sh\"", "timeout": 5}]}`:
   no matcher, so it runs for every tool, and synchronous. Codex runs hook
   commands through your login shell (fish here), so the command is a plain
   line that fish, zsh and bash all read the same way;
+- adds a second `PermissionRequest` entry after the status entry, which runs
+  `sh "$HOME/.codex/muxify-approval.sh"` with the timeout from the `timeout=`
+  line of that script (see [Codex Approvals](#codex-approvals));
 - follows the same rules as for Claude Code: `hooks.json.bak` before changing
   it, an entry only when that event has no hook with the identical command yet,
   other entries and keys left alone, and nothing written when nothing is missing;
@@ -147,6 +159,34 @@ Known gap: Claude Code fires no hook when you press Esc to interrupt a turn or
 deny a permission prompt, so the Status keeps its last value (working or
 blocked) until the next event, such as your next prompt.
 
+### Approval hook
+
+`claude/muxify-approval.sh` is a POSIX `sh` script that Claude Code runs for
+`PermissionRequest` only, next to the status hook. It lets a Chat View answer
+a tool permission. The script passes the payload on stdin to
+`muxify agent approval --agent claude --timeout 600` and prints what that
+prints: the hook's JSON decision. It prints it only when `muxify` exits 0.
+
+When no Chat View shows the Pane, `muxify` returns at once with no decision.
+The script then prints nothing and exits 0, and the terminal dialog works as
+before. The same holds when `muxify` is not found or exits non-zero. The script
+always exits 0 and never reads `TMUX` or `TMUX_PANE`.
+
+The hook timeout is 600 seconds. The `timeout=600` line at the top of the script
+is its one source: the installer reads it. After 600 seconds Claude Code ends
+the hook, and the terminal dialog still works.
+
+The script looks for `muxify` on `PATH`, then at `~/.local/bin/muxify`, then at
+`/Applications/Muxify.app/Contents/Resources/bin/muxify`. Claude Code does not
+always give hooks the PATH of your shell, so the two fixed places matter.
+
+The hook and Muxify meet in `/tmp/muxify-<uid>/`, as tmux does in
+`/tmp/tmux-<uid>/`. Muxify makes the folder with mode 0700. When another user
+owns it, or it is a link or open to other users, the Chat View gets no
+Approvals and the terminal keeps each one. The Mac app's Diagnostics log and
+the Host Server's log say "approvals off" with the reason.
+`MUXIFY_RUNTIME_DIR` names another folder, for tests.
+
 ## Codex
 
 Codex works in its default shared-daemon mode. Its Extension records Status by
@@ -164,8 +204,10 @@ A project or profile that overrides `tui.terminal_title` must also include
 invalid conversation IDs. It writes one small JSON report, by atomic rename,
 to `$HOME/.local/state/muxify/codex/<conversation-id>.json`. This fixed location
 is independent of `CODEX_HOME` and `XDG_STATE_HOME`, which can differ between
-the daemon and the app. Reports contain only a version, conversation ID and
-Status. The Extension needs no tmux environment and writes no tmux options.
+the daemon and the app. Reports contain only a version, conversation ID,
+Status and, when the payload has one, `transcript`: the path of the Transcript
+file (`transcript_path`). The key is optional, so the version stays 1.
+The Extension needs no tmux environment and writes no tmux options.
 
 | Hook event | Status |
 | --- | --- |
@@ -183,6 +225,28 @@ accepts a prefix only when it matches one report. Two Panes can show the same
 conversation. A shell or another program does not become an Agent from a stale
 title. Old Codex pane options do not override these reports and are ignored after
 Codex exits. Other Agents continue to use their pane options.
+
+### Codex Approvals
+
+`codex/muxify-approval.sh` works as the [Approval hook](#approval-hook) of
+Claude Code does, with `--agent codex`. Codex runs it for `PermissionRequest`
+after the status hook. The hook can run in the Codex daemon, whose Pane is not
+the conversation's Pane, so `muxify` finds the Pane from the conversation ID in
+the payload. While the hook waits, the Codex terminal shows "Running hooks" and
+no dialog: the terminal is blocked. A Terminal View of that Pane then shows
+"Approval open in the Chat View · Answer here". "Answer here" makes the hook
+return with no decision, and Codex shows its own dialog.
+
+The Chat View can allow or deny a command. Codex takes no changed input and no
+"Always allow" from a hook. A `request_user_input` question is shown read-only,
+with one option, "Answer in Terminal": no hook can answer it.
+
+The hook timeout is 600 seconds, from the `timeout=600` line of the script.
+
+An older `muxify` takes only `--agent claude` and refuses `codex` with exit
+status 2. When the first `muxify` the script finds does that, the script tries
+the next one: `~/.local/bin/muxify`, then the app's own. Any other failure gives
+the Approval to the Codex terminal.
 
 The app and CLI read reports on the Environment's machine through the selected
 tmux server. Normal polls read only reports for current title prefixes. Reports

@@ -45,6 +45,7 @@ listed below.
 | `toggle_terminal` | ⌘J | Show or hide the current Window's Terminal. It does nothing while the Terminal is the only side shown |
 | `toggle_browser` | ⌘B | Show or hide the current Window's Browser. It does nothing while the Browser is the only side shown |
 | `toggle_git_view` | ⌘G | Show or hide the [Git View](configuration.md#git-view) of the current Window's repository |
+| `toggle_chat_view` | ⌥⌘C | Switch the current Window's active Pane between its Chat View and its Terminal View, while the Pane runs Claude Code or Codex and its Environment can read the conversation. The app keeps the choice for each Pane, and a Pane starts in the Chat View. While the Chat View has Focus, a printable key switches the Pane to the Terminal View and goes to the terminal. ⌥⌘C is no default of Muxify or of Ghostty |
 | `toggle_maximize` | ⇧⌘↩ | Maximize the side that has Focus: show it alone and hide the Sidebar. While the Window is Maximized, Restore it |
 | `toggle_maximize_terminal` | ⌥⌘J | Maximize the Terminal and move Focus to it. While the Terminal is Maximized, Restore the Window |
 | `toggle_maximize_browser` | ⌥⌘B | Maximize the Browser and move Focus to it, also when the Browser is hidden. While the Browser is Maximized, Restore the Window |
@@ -242,6 +243,7 @@ keybindings:
   toggle_terminal: cmd+j
   toggle_browser: cmd+b
   toggle_git_view: cmd+g
+  toggle_chat_view: alt+cmd+c
   toggle_maximize: shift+cmd+enter
   toggle_maximize_terminal: alt+cmd+j
   toggle_maximize_browser: alt+cmd+b

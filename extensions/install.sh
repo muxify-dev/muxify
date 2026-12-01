@@ -11,6 +11,7 @@
 # Prints exactly one line per Agent:
 #   <agent>: installed | updated | not found | failed (<reason>)
 # followed, for Codex once installed or updated, by indented reminder lines;
+# the line about trust shows only when a Codex hook was added or changed;
 # exits non-zero when any Agent failed.
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
@@ -18,13 +19,15 @@ failed=0
 
 # add_hook_entries <file> <entries>
 #
-# <entries> is a JSON object {"<Event>": <entry>, ...}, each entry in the
-# hooks-file shape {"matcher"?: "...", "hooks": [{"type": "command",
+# <entries> is a JSON object {"<Event>": <entry>, ...} (an array of entries
+# for an event is allowed too), each entry in the hooks-file shape {"matcher"?: "...", "hooks": [{"type": "command",
 # "command": "...", ...}]}. Appends each entry to the file's .hooks.<Event>
-# list unless that event already has a hook running the identical command.
+# list unless that event already has a hook running the identical command; a
+# hook that already runs it gets the new entry's "timeout", so a changed timeout
+# reaches users who installed before.
 # Other entries, their order and every other key are left as they are. When
-# something is added, the file is first copied to <file>.bak; when nothing is
-# missing, neither file is written. A missing or empty file counts as {}.
+# something changes, the file is first copied to <file>.bak; when nothing
+# changes, neither file is written. A missing or empty file counts as {}.
 add_hook_entries() {
 	hooks_file=$1
 	merged=$(
@@ -32,9 +35,13 @@ add_hook_entries() {
 			jq --argjson add "$2" '
 				. as $doc
 				| def runs($cmd): any((.hooks // [])[]; .command == $cmd);
-				reduce ($add | to_entries[]) as $e (.;
-					if any((.hooks[$e.key] // [])[]; runs($e.value.hooks[0].command)) then .
-					else .hooks[$e.key] = (.hooks[$e.key] // []) + [$e.value]
+				def settimeout($cmd; $t):
+					map(if has("hooks") then .hooks |= map(if .command == $cmd and $t != null then .timeout = $t else . end) else . end);
+				reduce ($add | to_entries[] | .key as $event | (.value | if type == "array" then . else [.] end)[] | {event: $event, entry: .}) as $e (.;
+					$e.entry.hooks[0] as $h
+					| if any((.hooks[$e.event] // [])[]; runs($h.command))
+					then .hooks[$e.event] |= settimeout($h.command; $h.timeout)
+					else .hooks[$e.event] = (.hooks[$e.event] // []) + [$e.entry]
 					end)
 				| if . == $doc then empty else . end'
 	) || return 1
@@ -57,8 +64,9 @@ install_skill() {
 		cp -R "$here/skills/muxify" "$1/muxify"
 }
 
-# Claude Code: one hook script for every event, registered in settings.json,
-# and the muxify skill.
+# Claude Code: one status hook script for every event and one approval hook
+# script for PermissionRequest, registered in settings.json, and the muxify
+# skill.
 install_claude() {
 	claude_dir=$HOME/.claude
 	if [ ! -d "$claude_dir" ]; then
@@ -82,10 +90,24 @@ install_claude() {
 				(if $event == "PreToolUse" then {matcher: "AskUserQuestion|ExitPlanMode"} else {} end)
 				+ {hooks: [{type: "command", command: $cmd, timeout: 5}]})')
 
+	approval_script=$claude_dir/hooks/muxify-approval.sh
+	approval_command='sh "$HOME/.claude/hooks/muxify-approval.sh"'
+	# The approval script's timeout= line is the one source of its hook timeout.
+	approval_timeout=$(sed -n 's/^timeout=\([0-9][0-9]*\)$/\1/p' "$here/claude/muxify-approval.sh")
+	if [ -z "$approval_timeout" ]; then
+		echo "claude: failed (no timeout in the approval hook script)"
+		return 1
+	fi
+	# PermissionRequest already has the status entry, so its value becomes a list.
+	claude_entries=$(printf '%s' "$claude_entries" | jq --arg cmd "$approval_command" --argjson timeout "$approval_timeout" '
+		.PermissionRequest = [.PermissionRequest, {hooks: [{type: "command", command: $cmd, timeout: $timeout}]}]')
+
 	if [ -e "$claude_script" ]; then result=updated; else result=installed; fi
 	if ! { mkdir -p "$claude_dir/hooks" &&
 		cp "$here/claude/muxify-status.sh" "$claude_script" &&
-		chmod 755 "$claude_script"; }; then
+		chmod 755 "$claude_script" &&
+		cp "$here/claude/muxify-approval.sh" "$approval_script" &&
+		chmod 755 "$approval_script"; }; then
 		echo "claude: failed (could not copy the hook script)"
 		return 1
 	fi
@@ -100,8 +122,8 @@ install_claude() {
 	echo "claude: $result"
 }
 
-# Codex CLI: one hook script for every event, registered in hooks.json, and the
-# muxify skill.
+# Codex CLI: one status hook script for every event and one approval hook
+# script for PermissionRequest, registered in hooks.json, and the muxify skill.
 install_codex() {
 	codex_dir=${CODEX_HOME:-$HOME/.codex}
 	if [ ! -d "$codex_dir" ]; then
@@ -121,29 +143,40 @@ install_codex() {
 	fi
 
 	codex_script=$codex_dir/muxify-status.sh
-	# Codex runs hook commands through the user's login shell (fish here), so
-	# the command is a plain line every shell reads the same way; that shell
-	# expands $HOME.
-	codex_command='sh "$HOME/.codex/muxify-status.sh"'
-	if [ -n "${CODEX_HOME:-}" ]; then
-		codex_command=$(python3 - "$codex_script" <<'PY'
-import re
-import sys
-print('sh "' + re.sub(r'([\\$`\"])', r'\\\1', sys.argv[1]) + '"')
-PY
-		) || return 1
-	fi
+	codex_command=$(codex_hook_command muxify-status.sh) || return 1
 	# No matcher (every tool), synchronous so events stay in order.
 	codex_entries=$(jq -n --arg cmd "$codex_command" '
 		reduce ("SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest",
 			"PostToolUse", "Stop", "Interrupt", "SessionEnd") as $event ({};
 			.[$event] = {hooks: [{type: "command", command: $cmd, timeout: 5}]})')
 
+	approval_script=$codex_dir/muxify-approval.sh
+	approval_command=$(codex_hook_command muxify-approval.sh) || return 1
+	# The approval script's timeout= line is the one source of its hook timeout.
+	approval_timeout=$(sed -n 's/^timeout=\([0-9][0-9]*\)$/\1/p' "$here/codex/muxify-approval.sh")
+	if [ -z "$approval_timeout" ]; then
+		echo "codex: failed (no timeout in the approval hook script)"
+		return 1
+	fi
+	# PermissionRequest already has the status entry, so its value becomes a list.
+	codex_entries=$(printf '%s' "$codex_entries" | jq --arg cmd "$approval_command" --argjson timeout "$approval_timeout" '
+		.PermissionRequest = [.PermissionRequest, {hooks: [{type: "command", command: $cmd, timeout: $timeout}]}]')
+
 	if [ -e "$codex_script" ] || [ -L "$codex_script" ]; then result=updated; else result=installed; fi
+	# Codex runs a new or changed hook only after the user trusts it in /hooks,
+	# so the installer says so when it adds or changes one: a hook entry, or a
+	# script that a hook runs.
+	changed=0
+	for name in muxify-status.sh muxify-approval.sh; do
+		cmp -s "$here/codex/$name" "$codex_dir/$name" || changed=1
+	done
+	hooks_before=$(cat "$codex_dir/hooks.json" 2>/dev/null)
 	# Remove first, so a symlink in its place is replaced, not written through.
-	if ! { rm -f "$codex_script" &&
+	if ! { rm -f "$codex_script" "$approval_script" &&
 		cp "$here/codex/muxify-status.sh" "$codex_script" &&
-		chmod 755 "$codex_script"; }; then
+		chmod 755 "$codex_script" &&
+		cp "$here/codex/muxify-approval.sh" "$approval_script" &&
+		chmod 755 "$approval_script"; }; then
 		echo "codex: failed (could not copy the hook script)"
 		return 1
 	fi
@@ -151,12 +184,15 @@ PY
 		echo "codex: failed (could not update hooks.json)"
 		return 1
 	fi
+	[ "$(cat "$codex_dir/hooks.json" 2>/dev/null)" = "$hooks_before" ] || changed=1
 	if ! install_skill "$codex_dir/skills"; then
 		echo "codex: failed (could not copy the muxify skill)"
 		return 1
 	fi
 	echo "codex: $result"
-	echo "  Trust the new hooks once: run /hooks in Codex and approve them."
+	if [ "$changed" = 1 ]; then
+		echo "  Trust the new or changed hooks: run /hooks in Codex and approve them."
+	fi
 	echo "  Restart running Codex TUIs to load the conversation title. Default daemon mode is supported."
 }
 
@@ -200,6 +236,24 @@ install_pi() {
 		return 1
 	fi
 	echo "pi: $result"
+}
+
+# codex_hook_command <script name>
+#
+# The hook command that runs the script in the Codex folder. Codex runs hook
+# commands through the user's login shell (fish here), so the command is a
+# plain line every shell reads the same way; that shell expands $HOME. With
+# CODEX_HOME set, the command names the script's whole path, quoted.
+codex_hook_command() {
+	if [ -z "${CODEX_HOME:-}" ]; then
+		printf 'sh "$HOME/.codex/%s"\n' "$1"
+		return 0
+	fi
+	python3 - "$codex_dir/$1" <<'PY'
+import re
+import sys
+print('sh "' + re.sub(r'([\\$`\"])', r'\\\1', sys.argv[1]) + '"')
+PY
 }
 
 for agent in claude codex opencode pi; do

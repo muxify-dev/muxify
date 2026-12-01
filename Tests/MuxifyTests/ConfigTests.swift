@@ -26,6 +26,7 @@ final class ConfigTests: XCTestCase {
             (["browser", "history"], \.browser.history, true, true),
             (["diagnostics", "enabled"], \.diagnostics.enabled, false, true),
             (["diagnostics", "display_links"], \.diagnostics.displayLinks, false, true),
+            (["chat_view", "enabled"], \.chatView.enabled, false, true),
             (["ui", "focus_marker"], \.focusMarker, false, false),
             (["ui", "pulse"], \.pulse, true, false),
             (["topics", "reopen_at_launch"], \.topics.reopenAtLaunch, false, false),

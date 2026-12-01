@@ -71,6 +71,16 @@ public struct Config: Equatable {
 
     public var diagnostics = Diagnostics()
 
+    /// The `chat_view` section: the Chat View is in development, so an App Window offers it only when `chat_view.enabled`
+    /// opts in. It is about the app on this Mac, so only the Local Config sets it.
+    public struct ChatView: Equatable {
+        public var enabled = false
+
+        public init(enabled: Bool = false) { self.enabled = enabled }
+    }
+
+    public var chatView = ChatView()
+
     /// The `update` section: Muxify's background checks for a newer build, and the Update Channel it reads. It is
     /// about the app on this Mac, so only the Local Config sets it.
     public struct Update: Equatable {
@@ -553,6 +563,12 @@ public struct Config: Equatable {
         #   # running. It fills the log fast, so it is off by default.
         #   display_links: false
         #
+        # chat_view:
+        #   # Offers the Chat View for a Pane where an Agent runs: its
+        #   # conversation, its Approvals as cards, and a Composer. It is in
+        #   # development, so it is off by default.
+        #   enabled: false
+        #
         # update:
         #   # Checks for a newer Muxify at launch and every 24 hours, and
         #   # shows it on the Update Button. Check for Updates works either
@@ -750,6 +766,7 @@ private struct ConfigReader {
         "hints": { $0.readHints($1) },
         "browser": { $0.readBrowser($1) },
         "diagnostics": { $0.readDiagnostics($1) },
+        "chat_view": { $0.readChatView($1) },
         "update": { $0.readUpdate($1) },
         "sidebar": { $0.readSidebar($1) },
         "ghostty": { $0.readGhostty($1) },
@@ -764,7 +781,7 @@ private struct ConfigReader {
     ]
 
     /// About the app on this Mac, not the machine the Config is on.
-    static let appSections: Set<String> = ["ghostty", "browser", "diagnostics", "update", "remote_environments"]
+    static let appSections: Set<String> = ["ghostty", "browser", "diagnostics", "chat_view", "update", "remote_environments"]
 
     mutating func readSections(_ root: Node) {
         config.overrides = tree.overridePaths
@@ -1076,6 +1093,20 @@ private struct ConfigReader {
                 continue
             }
             if name == "enabled" { config.diagnostics.enabled = enabled } else { config.diagnostics.displayLinks = enabled }
+        }
+    }
+
+    mutating func readChatView(_ node: Node) {
+        for (name, key, value) in entries(of: node, "chat_view") {
+            guard name == "enabled" else {
+                problem(at: key, "unknown key \"chat_view.\(name)\"")
+                continue
+            }
+            guard value.tag == Yams.Tag(.bool), let enabled = value.bool else {
+                problem(at: value, "chat_view.enabled: expected a boolean")
+                continue
+            }
+            config.chatView.enabled = enabled
         }
     }
 

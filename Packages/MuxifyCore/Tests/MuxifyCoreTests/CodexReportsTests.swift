@@ -10,8 +10,9 @@ final class CodexReportsTests: XCTestCase {
             .joined(separator: Tmux.separator)
     }
 
-    private func report(_ id: String, status: String?, version: Int = 1) -> String {
-        let json: [String: Any] = ["version": version, "conversation": id, "status": status as Any? ?? NSNull()]
+    private func report(_ id: String, status: String?, version: Int = 1, transcript: String? = nil) -> String {
+        var json: [String: Any] = ["version": version, "conversation": id, "status": status as Any? ?? NSNull()]
+        json["transcript"] = transcript
         return "D" + Tmux.separator + String(decoding: try! JSONSerialization.data(withJSONObject: json), as: UTF8.self)
     }
 
@@ -75,6 +76,22 @@ final class CodexReportsTests: XCTestCase {
         XCTAssertEqual(snapshot.panes[0].agentStatus, "")
     }
 
+    func testReportTranscriptReachesItsPaneAndAReportWithoutOneStillJoins() {
+        let path = "/elsewhere/rollout-2026-10-18T09-00-00-\(first).jsonl"
+        let snapshot = Tmux.parseSnapshot([
+            pane("%1", conversation: first + " | one"), pane("%2", conversation: second + " | two"),
+            report(first, status: "working", transcript: path), report(second, status: "done"),
+        ].joined(separator: "\n"))
+        XCTAssertEqual(snapshot.panes.map(\.agentTranscript), [path, ""])
+        XCTAssertEqual(snapshot.panes.map(\.agentStatus), ["working", "done"])
+    }
+
+    func testPaneOptionTranscriptIsRead() {
+        let row = ["P", "%1", "@1", "claude", "claude", "done", "0", "c-1", "0", "1", "/work", "title", "/dev/ttys001", "/t/c-1.jsonl"]
+            .joined(separator: Tmux.separator)
+        XCTAssertEqual(Tmux.parseSnapshot(row).panes[0].agentTranscript, "/t/c-1.jsonl")
+    }
+
     func testSessionEndKeepsIdentityWithoutInventingStatus() {
         let snapshot = Tmux.parseSnapshot([
             pane("%1", conversation: first), report(first, status: nil),
@@ -89,8 +106,9 @@ final class CodexReportsTests: XCTestCase {
         let directory = home.appendingPathComponent(".local/state/muxify/codex")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: home) }
+        let long = "/" + String(repeating: "d", count: 600) + "/rollout-\(first).jsonl"
         for id in [first, second] {
-            let json = report(id, status: "working").components(separatedBy: Tmux.separator)[1]
+            let json = report(id, status: "working", transcript: long).components(separatedBy: Tmux.separator)[1]
             try json.write(to: directory.appendingPathComponent(id + ".json"), atomically: true, encoding: .utf8)
         }
         let inventory = pane("%1", conversation: String(first.prefix(29)) + "... ⠋ Working")
@@ -106,5 +124,6 @@ final class CodexReportsTests: XCTestCase {
         let snapshot = Tmux.parseSnapshot(inventory + "\n" + output)
         XCTAssertEqual(snapshot.panes[0].agentConversation, first)
         XCTAssertEqual(snapshot.panes[0].agentStatus, "working")
+        XCTAssertEqual(snapshot.panes[0].agentTranscript, long, "a report longer than 600 bytes is read whole")
     }
 }
