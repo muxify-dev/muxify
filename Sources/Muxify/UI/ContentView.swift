@@ -634,21 +634,6 @@ extension View {
     }
 }
 
-/// Empty space that moves the window when dragged, since there is no title
-/// bar to grab anymore.
-struct WindowDragArea: View {
-    var body: some View {
-        if #available(macOS 15.0, *) {
-            Color.clear
-                .contentShape(Rectangle())
-                .gesture(WindowDragGesture())
-                .allowsWindowActivationEvents(true)
-        } else {
-            Color.clear
-        }
-    }
-}
-
 /// The divider beside a panel; drag it to resize the panel.
 private struct PanelResizeHandle: View {
     /// The panel's width as laid out.

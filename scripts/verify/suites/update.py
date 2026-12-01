@@ -316,6 +316,32 @@ class Update(unittest.TestCase):
             self.assertIn(line, log)
         self.assertNotIn('update: installed', log)
 
+    def app_window_frame(self):
+        window = None
+        for row in self.s.rows():
+            if row.get('accessibilityRole') == 'AXWindow':
+                window = row
+            if row.get('accessibilityIdentifier') == 'header-bar':
+                return window['accessibilityFrame']
+
+    def test_a_double_click_on_the_update_button_leaves_the_app_window_and_a_click_opens_the_popover(self):
+        # The title bar's double-click zooms from the launch, so a double-click that reached the header's empty space,
+        # in place of the button, would zoom the App Window.
+        self.addCleanup(self.s.restart_app)
+        self.s.restart_app(['-AppleActionOnDoubleClick', 'Maximize'])
+        self.s.press_menu_item('Check for Updates…')
+        self.wait_button('Update Available: 0.2.0')
+        before = self.app_window_frame()
+        self.s.act('click', 'update-button', count=2)
+        time.sleep(1.5)
+        self.assertEqual(self.app_window_frame(), before, 'a double-click on the Update Button moved the App Window')
+        if self.s.has('update-popover'):
+            self.s.act('press', 'update-button')
+            self.s.wait_rows(lambda rs: not self.s.has('update-popover', rs), 'the Update Popover did not close')
+        self.s.act('click', 'update-button')
+        self.s.wait_rows(lambda rs: self.s.has('update-popover', rs), 'a click on the Update Button did not open the popover')
+        self.assertEqual(self.app_window_frame(), before, 'a click on the Update Button moved the App Window')
+
 
 class BackgroundCheck(unittest.TestCase):
     """The default update Config: a background check at launch, the first launch included, and on a channel change."""

@@ -347,7 +347,7 @@ _Avoid_: focus ring, focus indicator, grabber
 
 **Maximize**:
 Showing one of a Window's Terminal and Browser alone, with the Sidebar hidden, until the user restores the Window; it never changes the toggles.
-_Avoid_: focus, zoom (tmux zooms a Pane), solo, full screen
+_Avoid_: focus, zoom (tmux zooms a Pane), solo, full screen, fill or zoom (when you mean macOS filling or zooming the App Window)
 
 **Zoom**:
 tmux showing one Pane of a Window alone, until the user zooms it again. It never changes the Window's layout of Panes.
