@@ -90,18 +90,22 @@ private struct TabStrip: View {
                         )
                     }
                     ToolbarIconButton(systemName: "plus", help: "New Tab (⌘T)", action: browser.newTab)
+                        .accessibilityIdentifier("browser-new-tab")
                 }
                 .padding(.horizontal, BrowserTabWidth.padding)
+                // The row is at least as wide as the strip, so its empty space beyond the New Tab button is the drag
+                // area's. The area is inside the scroll view, which would take its clicks in front of one behind it.
+                .frame(minWidth: proxy.size.width, alignment: .leading)
                 .frame(height: proxy.size.height)
+                .background(WindowDragArea())
                 // The scroll view reaches up under the title bar, so the strip's accessibility frame is its row: the
-                // Tabs and the New Tab button, as high as the strip.
+                // Tabs, the New Tab button and the empty space beyond, as high as the strip.
                 .contentShape(.accessibility, Rectangle())
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("browser-tab-strip")
             }
         }
         .frame(height: fontSize(36))
-        .background(WindowDragArea())
         .background(Color.primary.opacity(0.035))
     }
 }

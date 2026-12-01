@@ -8,9 +8,14 @@ the active app.
 The focused App Window changes only through a choice of Environment while the app is in the background, so the Show
 Panes check opens a Remote App Window. Its SSH fixture runs remote commands locally, so the Remote Environment's tmux
 server is the Sandbox server.
+
+A double-click on the header's empty space, or on the Browser tab strip's, does what the macOS setting of a title bar's double-click says. Each of
+those checks launches with the setting as an argument, so none depends on the user's own setting, and relaunches with
+the suite's arguments after it.
 """
 
 import difflib
+import json
 import re
 import shlex
 import subprocess
@@ -21,6 +26,8 @@ from scripts.verify.sandbox import REPO, Sandbox, alive, wait
 
 MENU_BAR = REPO/'scripts/verify/fixtures/app_window_menu_bar.txt'
 LAUNCH_ARGS = ['-sidebarVisible', 'YES']
+# The macOS setting of a title bar's double-click, from the launch, so no check depends on the user's own setting.
+DOUBLE_CLICK = '-AppleActionOnDoubleClick'
 # The App Window's size at launch, at which PARTS were recorded.
 WINDOW_SIZE = (1500, 920)
 # The frame of each part with the Browser shown: x, y, width and height in points from the App Window's top left corner.
@@ -82,6 +89,24 @@ def menu_lines(items, path=()):
 def rect(row):
     """x, y, width and height of a dump row's accessibilityFrame, in screen points from the bottom left."""
     return tuple(map(float, re.findall(r'-?[\d.]+', row['accessibilityFrame'])))
+
+
+def visible_frames():
+    """x, y, width and height of each screen's visible frame, without the menu bar and the Dock, in the space of
+    accessibilityFrame: what a zoomed window fills."""
+    script = ('ObjC.import("AppKit"); JSON.stringify(ObjC.unwrap($.NSScreen.screens).map(s => {const f = s.visibleFrame;'
+              ' return [f.origin.x, f.origin.y, f.size.width, f.size.height]}))')
+    return [tuple(frame) for frame in json.loads(subprocess.run(['osascript', '-l', 'JavaScript', '-e', script],
+                                                                check=True, capture_output=True, text=True).stdout)]
+
+
+def same_frame(a, b):
+    return all(abs(x - y) <= 1 for x, y in zip(a, b))
+
+
+# The controls on the header's right, from the first; the header's empty space ends at the first that shows.
+RIGHT_CONTROLS = ['update-button', 'toggle-git-view', 'header-environment-selector', 'toggle-maximize', 'toggle-sidebar',
+                  'toggle-terminal', 'toggle-browser']
 
 
 class AppWindow(unittest.TestCase):
@@ -258,3 +283,224 @@ exec /bin/sh -c "$command"
         self.s.quit()
         self.s.launch(LAUNCH_ARGS, fresh=False)
         wait(lambda: frames() == kept, lambda: 'after the relaunch the App Windows are %s, not %s' % (frames(), kept))
+
+    # A double-click on the header's empty space acts as on a Mac title bar, as the macOS setting says.
+
+    def relaunch_with_double_click(self, setting):
+        """Relaunches the app with the double-click setting `setting`, and puts the suite's launch arguments back after
+        the check."""
+        self.addCleanup(self.relaunch)
+        self.relaunch(DOUBLE_CLICK, setting)
+        windows = self.app_windows()
+        self.assertEqual(len(windows), 1, 'the app did not start on one App Window')
+        return windows[0]
+
+    def frame(self, window=None):
+        return rect((window or self.app_windows()[0])[0])
+
+    def header_gap(self, window):
+        """The middle of the header's empty space, from the dumped frames: between the right edge of the last Window
+        list element and the left edge of the first right-hand control, at the header's vertical middle. The drag area
+        spans the controls as well, so its own frame does not tell where the empty space is."""
+        header = rect(self.s.row('header-bar', window))
+        lefts = [rect(row) for row in window if row.get('accessibilityIdentifier', '').startswith('header-window-')
+                 or row.get('accessibilityIdentifier') == 'header-session-name']
+        left = max(x + width for x, _, width, _ in lefts) if lefts else header[0] + 80
+        right = min(rect(self.s.row(key, window))[0] for key in RIGHT_CONTROLS if self.s.has(key, window))
+        self.assertGreater(right - left, 20, 'the header has no empty space between %s and %s' % (left, right))
+        return [(left + right) / 2, header[1] + header[3] / 2]
+
+    def double_click_header(self, window=None):
+        point = self.header_gap(window or self.app_windows()[0])
+        self.s.act('click', count=2, at=point)
+        return point
+
+    def visible_frame(self, frame):
+        x, y, width, height = frame
+        middle = (x + width / 2, y + height / 2)
+        return next(screen for screen in visible_frames()
+                    if screen[0] <= middle[0] <= screen[0] + screen[2] and screen[1] <= middle[1] <= screen[1] + screen[3])
+
+    def wait_frame(self, expected, message, window_index=0):
+        return wait(lambda: same_frame(self.frame(self.app_windows()[window_index]), expected),
+                    lambda: '%s: the App Window is at %s, not %s' % (message, self.frame(), expected), 10)
+
+    def assert_zooms_and_restores(self, double_click, place):
+        """Double-clicks twice with `double_click`, on `place`: the first must zoom the App Window to its screen's
+        visible frame, and the second must restore the frame from before."""
+        before = self.frame()
+        visible = self.visible_frame(before)
+        self.assertFalse(same_frame(before, visible), 'the App Window already fills the screen, so a zoom shows nothing')
+        double_click()
+        self.wait_frame(visible, 'a double-click on %s did not zoom the App Window to the screen' % place)
+        double_click()
+        self.wait_frame(before, 'a second double-click on %s did not restore the App Window' % place)
+
+    def test_a_double_click_on_the_header_zooms_the_app_window_and_a_second_restores_it(self):
+        self.relaunch_with_double_click('Maximize')
+        self.assert_zooms_and_restores(self.double_click_header, 'the header')
+
+    def test_a_double_click_on_the_session_name_zooms_the_app_window_and_a_second_restores_it(self):
+        self.relaunch_with_double_click('Maximize')
+        self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs), 'the header shows no Session name')
+        name = self.s.row('header-session-name')
+        # The drag area in front of the name leaves its tooltip and its row.
+        self.assertEqual(name.get('accessibilityHelp'), name.get('accessibilityValue'),
+                         'the Session name lost its tooltip: %s' % name)
+        self.assert_zooms_and_restores(lambda: self.s.act('click', 'header-session-name', count=2), 'the Session name')
+
+    # The Browser's tab strip has the same empty space, beyond its Tabs and the New Tab button.
+
+    def show_browser_tabs(self, count):
+        """Shows the Browser of a new tmux Window with `count` Tabs, the first active, and returns the Window's id."""
+        page = self.s.root/'tab.html'
+        page.write_text('<!doctype html><title>Tab</title>')
+        name = 'tabs-%d-%s' % (count, self.id().rsplit('.', 1)[-1][-12:])
+        tabs = ' '.join('%s?%d' % (page.as_uri(), index) for index in range(count))
+        # One tmux call, so the app never reads the Window without its Browser options.
+        options = [arg for option, value in [('@muxify_tabs', tabs), ('@muxify_active_tab', '0'), ('@muxify_browser', 'on')]
+                   for arg in (';', 'set-option', '-w', '-t', 'app-window:' + name, option, value)]
+        self.s.tmux('new-window', '-d', '-t', 'app-window:', '-n', name, '/bin/sh', *options)
+        window = self.s.tmux('display-message', '-p', '-t', 'app-window:' + name, '#{window_id}')
+        self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
+        self.addCleanup(self.s.show, self.window)
+        self.s.show(window)
+        self.s.wait_rows(lambda rs: len(self.tab_rows(rs)) == count and self.s.has('browser-new-tab', rs),
+                         lambda: 'the Browser does not show %d Tabs and the New Tab button: %d Tabs' % (count, len(self.tab_rows())))
+        return window
+
+    def tab_rows(self, rows=None):
+        return [row for row in (self.s.rows() if rows is None else rows)
+                if re.fullmatch(r'browser-tab-[0-9A-Fa-f-]{36}', row.get('accessibilityIdentifier', ''))]
+
+    def tab_strip_gap(self):
+        """The middle of the tab strip's empty space, from the dumped frames: between the right edge of the New Tab
+        button and the right edge of the strip, at the button's vertical middle."""
+        strip = rect(self.s.row('browser-tab-strip'))
+        button = rect(self.s.row('browser-new-tab'))
+        left, right = button[0] + button[2], strip[0] + strip[2]
+        self.assertGreater(right - left, 20, 'the tab strip has no room beyond the New Tab button: %s, %s' % (button, strip))
+        return [(left + right) / 2, button[1] + button[3] / 2]
+
+    def test_a_double_click_on_the_tab_strips_empty_space_zooms_the_app_window_and_a_second_restores_it(self):
+        self.relaunch_with_double_click('Maximize')
+        self.show_browser_tabs(2)
+        self.assert_zooms_and_restores(lambda: self.s.act('click', count=2, at=self.tab_strip_gap()),
+                                       'the tab strip\'s empty space')
+
+    def test_a_double_click_on_a_tab_selects_it_and_leaves_the_app_window_where_it_is(self):
+        window = self.relaunch_with_double_click('Maximize')
+        tmux_window = self.show_browser_tabs(2)
+        active = lambda: self.s.tmux('show-options', '-wqv', '-t', tmux_window, '@muxify_active_tab')
+        self.assertEqual(active(), '0', 'the first Tab is not the active one')
+        before = self.frame(window)
+        self.s.act('click', self.tab_rows()[1]['accessibilityIdentifier'], count=2)
+        wait(lambda: active() == '1', lambda: 'a double-click on the second Tab left Tab %s active' % active(), 10)
+        time.sleep(1)
+        self.assertTrue(same_frame(self.frame(), before), 'a double-click on a Tab moved the App Window from %s to %s'
+                        % (before, self.frame()))
+
+    def test_a_double_click_on_the_new_tab_button_opens_tabs_and_leaves_the_app_window_where_it_is(self):
+        window = self.relaunch_with_double_click('Maximize')
+        self.show_browser_tabs(2)
+        before = self.frame(window)
+        self.s.act('click', 'browser-new-tab', count=2)
+        wait(lambda: len(self.tab_rows()) > 2, lambda: 'a double-click on the New Tab button left %d Tabs' % len(self.tab_rows()), 10)
+        time.sleep(1)
+        self.assertTrue(same_frame(self.frame(), before), 'a double-click on the New Tab button moved the App Window '
+                        'from %s to %s' % (before, self.frame()))
+
+    def test_a_double_click_on_the_header_minimizes_the_app_window_with_the_minimize_setting(self):
+        self.relaunch_with_double_click('Minimize')
+        self.double_click_header()
+        # A minimized window is not visible, so the dump has none, and the app still runs.
+        wait(lambda: not self.app_windows() and alive(self.s.pid),
+             lambda: 'the App Window did not minimize: %d App Windows show' % len(self.app_windows()), 10)
+
+    def test_a_double_click_on_the_header_does_nothing_with_no_action(self):
+        before = self.frame(self.relaunch_with_double_click('None'))
+        self.double_click_header()
+        time.sleep(1.5)
+        self.assertEqual(len(self.app_windows()), 1, 'the App Window went away on a double-click with No Action')
+        self.assertTrue(same_frame(self.frame(), before), 'the App Window moved from %s to %s with No Action'
+                        % (before, self.frame()))
+
+    def test_a_double_click_on_a_header_control_does_what_the_control_does(self):
+        self.relaunch_with_double_click('Maximize')
+        # A Session in a repository, so the Git button shows, with two Windows, so the Window list has one to select.
+        folder = self.s.root/'header-controls'
+        folder.mkdir(exist_ok=True)
+        subprocess.run(['git', 'init', '-q', '-b', 'main', str(folder)], check=True)
+        first = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'header-controls', '-c', str(folder), '/bin/sh')
+        second = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', 'header-controls', '-c', str(folder), '/bin/sh')
+        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', 'header-controls')
+        self.addCleanup(self.s.show, self.window)
+        self.s.show(first)
+        self.addCleanup(self.choose_if_shown, 'Browser', 'Hide Browser')
+        self.s.act('menu', path=['Browser', 'Show Browser'])
+        keys = ['toggle-sidebar', 'header-window-' + second, 'toggle-git-view', 'toggle-maximize', 'toggle-terminal',
+                'toggle-browser']
+        self.s.wait_rows(lambda rs: all(self.s.has(key, rs) for key in keys) and self.s.has('browser-panel', rs),
+                         lambda: 'the header does not show %s' % [key for key in keys if not self.s.has(key)])
+        before = self.frame()
+        value = lambda key: self.s.row(key).get('accessibilityValue')
+        # Two clicks on a toggle turn it on and off again. One that the empty space took would leave the toggle
+        # turned once, or zoom the App Window.
+        for key in ['toggle-sidebar', 'toggle-git-view', 'toggle-maximize', 'toggle-terminal', 'toggle-browser']:
+            start = value(key)
+            self.s.act('click', key, count=2)
+            time.sleep(1)
+            wait(lambda: value(key) == start, lambda: 'two clicks on %s left it %s, not %s' % (key, value(key), start), 10)
+            self.assertTrue(same_frame(self.frame(), before), 'a double-click on %s moved the App Window from %s to %s'
+                            % (key, before, self.frame()))
+        key = 'header-window-' + second
+        self.s.act('click', key, count=2)
+        wait(lambda: value(key) == 'selected', lambda: 'a double-click on %s did not select its Window: %s' % (key, value(key)), 10)
+        time.sleep(1)
+        self.assertTrue(same_frame(self.frame(), before), 'a double-click on %s moved the App Window from %s to %s'
+                        % (key, before, self.frame()))
+
+    def test_a_double_click_on_the_header_zooms_only_its_own_app_window(self):
+        self.relaunch_with_double_click('Maximize')
+        self.s.act('menu', path=['File', 'New Muxify Window'])
+        windows = wait(lambda: (lambda shown: shown if len(shown) == 2 else None)(self.app_windows()),
+                       'New Muxify Window opened no second App Window')
+        before = [self.frame(window) for window in windows]
+        point = self.double_click_header(windows[-1])
+        # The point goes to the front App Window where the two overlap.
+        changed = lambda: [index for index, window in enumerate(self.app_windows()) if not same_frame(self.frame(window), before[index])]
+        index = wait(lambda: changed() or None, 'a double-click on a header zoomed neither App Window', 10)[0]
+        visible = self.visible_frame(before[index])
+        self.wait_frame(visible, 'the double-clicked App Window did not zoom to the screen', index)
+        time.sleep(1)
+        self.assertEqual(changed(), [index], 'a double-click on one App Window\'s header changed the frames of %s' % changed())
+        x, y, width, height = before[index]
+        self.assertTrue(x <= point[0] <= x + width and y <= point[1] <= y + height,
+                        'the App Window that zoomed was not under the double-click')
+        self.double_click_header(self.app_windows()[index])
+        self.wait_frame(before[index], 'a second double-click did not restore the App Window', index)
+
+    def test_the_window_menu_zoom_still_zooms_and_restores_the_app_window(self):
+        before = self.frame()
+        visible = self.visible_frame(before)
+        self.s.act('menu', path=['Window', 'Zoom'])
+        self.addCleanup(lambda: same_frame(self.frame(), before) or self.s.act('menu', path=['Window', 'Zoom']))
+        self.wait_frame(visible, 'Window › Zoom did not zoom the App Window')
+        self.s.act('menu', path=['Window', 'Zoom'])
+        self.wait_frame(before, 'a second Window › Zoom did not restore the App Window')
+
+    def test_a_double_click_on_the_header_leaves_tmux_zoom_and_muxify_maximize_as_they_were(self):
+        self.relaunch_with_double_click('Maximize')
+        self.s.show(self.window)
+        pane = self.s.tmux('split-window', '-d', '-P', '-F', '#{pane_id}', '-t', self.window, '/bin/sh')
+        self.addCleanup(self.s.tmux_ok, 'kill-pane', '-t', pane)
+        zoomed = lambda: self.s.tmux('display-message', '-p', '-t', self.window, '#{window_zoomed_flag}')
+        maximize = lambda: self.s.row('toggle-maximize').get('accessibilityValue')
+        for flag in ['0', '1']:
+            if zoomed() != flag:
+                self.s.tmux('resize-pane', '-Z', '-t', self.window)
+            wait(lambda: zoomed() == flag, 'tmux did not set the Zoom to %s' % flag)
+            state = maximize()
+            self.assert_zooms_and_restores(self.double_click_header, 'the header')
+            self.assertEqual(zoomed(), flag, 'a header double-click changed tmux\'s Zoom')
+            self.assertEqual(maximize(), state, 'a header double-click changed Muxify\'s Maximize')

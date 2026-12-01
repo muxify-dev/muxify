@@ -196,7 +196,10 @@ enum TestDriver {
     }
 
     /// `click` presses the target at its centre and lets go there, without moving: a plain click of the mouse.
-    /// The option `command_key` holds ⌘ through the click, as a ⌘-click does.
+    /// The option `command_key` holds ⌘ through the click, as a ⌘-click does. `count: 2` makes it a whole double-click:
+    /// a press and a release with a click count of 1, then a press and a release with a click count of 2, as the mouse
+    /// sends them. `at: [x, y]` aims at that point in screen points, the space of `accessibilityFrame`, in place of the
+    /// target's centre; the target may then be empty.
     /// `drag` presses the target, moves to the element named by `text` and lets go there: in its upper quarter,
     /// or its lower quarter with the option `edge: "bottom"`. The option `inset` lets go that many points from that edge
     /// of the element in place of its quarter, and `hold` rests there for that many seconds, with no event, before it
@@ -212,6 +215,8 @@ enum TestDriver {
         private weak var window: NSWindow?
         private var moves: [(type: NSEvent.EventType, point: NSPoint)] = []
         private let modifierFlags: NSEvent.ModifierFlags
+        /// The presses so far: the click count of the latest press and of its release.
+        private var presses = 0
         private var pressed = false
         /// The destination that the drag goes on to after its rest at `via`; `frame` is nil until the destination shows.
         private var pendingDestination: (identifier: String, bottom: Bool, frame: NSRect?)?
@@ -236,16 +241,22 @@ enum TestDriver {
                 return ((elements.first { $0.row["accessibilityIdentifier"] == identifier }?.object)?
                     .value(forKey: "accessibilityFrame") as? NSValue)?.rectValue
             }
+            if command["command"] as? String == "click" {
+                let at = (command["at"] as? [Double]).flatMap { $0.count == 2 ? NSPoint(x: $0[0], y: $0[1]) : nil }
+                guard let start = at ?? frame(command["target"] as? String).map({ NSPoint(x: $0.midX, y: $0.midY) }) else { return }
+                let windows = NSApp.windows.filter { $0.isVisible && $0.frame.contains(start) }
+                // A point can lie in two windows that overlap: it goes to the front one, as a real click does.
+                guard let window = at == nil ? windows.first : windows.min(by: { $0.orderedIndex < $1.orderedIndex }) else { return }
+                self.window = window
+                let count = max(1, command["count"] as? Int ?? 1)
+                moves = Array(repeating: [(.leftMouseDown, start), (.leftMouseUp, start)], count: count).flatMap { $0 }
+                pressed = true
+                return
+            }
             guard let source = frame(command["target"] as? String),
                   let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.contains(NSPoint(x: source.midX, y: source.midY)) })
             else { return }
             let start = NSPoint(x: source.midX, y: source.midY)
-            if command["command"] as? String == "click" {
-                self.window = window
-                moves = [(.leftMouseDown, start), (.leftMouseUp, start)]
-                pressed = true
-                return
-            }
             let via = frame(command["via"] as? String)
             let bottom = command["edge"] as? String == "bottom"
             let inset = (command["inset"] as? Double).map { CGFloat($0) }
@@ -310,10 +321,11 @@ enum TestDriver {
             func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent? {
                 NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: point), modifierFlags: modifierFlags,
                                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                                   eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
+                                   eventNumber: 0, clickCount: max(presses, 1), pressure: type == .leftMouseUp ? 0 : 1)
             }
             let (type, point) = moves.removeFirst()
             lastPoint = point
+            if type == .leftMouseDown { presses += 1 }
             // A text field follows the mouse in a loop of its own until the mouse up comes from the queue.
             if type == .leftMouseDown, let up = moves.first, up.type == .leftMouseUp {
                 moves.removeFirst()
@@ -866,6 +878,13 @@ enum TestDriver {
 
     /// Performs the item's action as a choice from its open menu does, when it is enabled and still in its menu.
     private static func perform(_ item: NSMenuItem) -> Bool {
+        // The app stays in the background, so it has no main window, and an item that acts on the main window, such
+        // as Window › Zoom, has no target and is disabled. It acts on the first App Window, as when that window is main.
+        if item.target == nil, let action = item.action, NSApp.target(forAction: action, to: nil, from: item) == nil,
+           let window = NSApp.windows.first(where: { $0.isVisible && $0.styleMask.contains(.titled) }),
+           window.responds(to: action), window.validateUserInterfaceItem(item) {
+            return NSApp.sendAction(action, to: window, from: item)
+        }
         guard item.isEnabled, let menu = item.menu, menu.index(of: item) >= 0 else {
             NSLog("muxify test driver: menu item %@ refused: enabled=%d menu=%@", item.title, item.isEnabled ? 1 : 0,
                   String(describing: item.menu?.title))
