@@ -16,6 +16,20 @@ private struct ClaudeFile {
         #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"\#(id)","name":"Agent","input":{"prompt":"look"}}]}}"# + "\n"
     }
 
+    static func toolUse(_ id: String, _ name: String, input: String) -> String {
+        #"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"\#(id)","name":"\#(name)","input":\#(input)}]}}"# + "\n"
+    }
+
+    static func toolResult(_ id: String, _ text: String) -> String {
+        #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\#(id)","content":"\#(text)"}]}}"# + "\n"
+    }
+
+    /// What Claude Code writes when a background task ends.
+    static func notice(taskID: String) -> String {
+        let text = "<task-notification>\n<task-id>\(taskID)</task-id>\n<status>completed</status>\n<summary>Agent done</summary>\n<result>ok</result>\n</task-notification>"
+        return #"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"\#(text.replacingOccurrences(of: "\n", with: "\\n"))"}}"# + "\n"
+    }
+
     static let compact = #"{"type":"system","subtype":"compact_boundary"}"# + "\n"
 
     /// `count` Entries: a prompt and an answer, again and again.
@@ -149,6 +163,7 @@ private final class Received: @unchecked Sendable {
     func add(_ items: [ConversationItem]) { lock.lock(); stored += items; lock.unlock() }
     var items: [ConversationItem] { lock.lock(); defer { lock.unlock() }; return stored }
     var entries: [ConversationEntry] { items.compactMap { if case .entry(let entry) = $0 { entry } else { nil } } }
+    var activity: [ThreadActivity] { items.compactMap { if case .threadActivity(let activity) = $0 { activity } else { nil } } }
     var heads: [ConversationHead] { items.compactMap { if case .head(let head) = $0 { head } else { nil } } }
 }
 
@@ -384,6 +399,55 @@ final class ConversationFeedTests: XCTestCase {
         XCTAssertEqual(threadReceived.entries.map(\.entry.text), ["look", "found it"])
         try child.append(ClaudeFile.line("assistant", "and more"))
         eventually("the thread's append") { threadReceived.entries.count == 3 }
+    }
+
+    func testABackgroundSubagentGivesItsActivityAsItsTranscriptGrowsAndNoneAfterItsNoticeCame() throws {
+        let parent = transcript("c-3")
+        try parent.append(ClaudeFile.line("user", "go") + ClaudeFile.toolUse("toolu_A", "Agent", input: #"{"prompt":"look"}"#)
+                          + ClaudeFile.toolResult("toolu_A", "Async agent launched successfully. agentId: a1"))
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        let child = ClaudeFile(url: subagents.appendingPathComponent("agent-a1.jsonl"))
+        try child.append(ClaudeFile.line("user", "look") + ClaudeFile.toolUse("t1", "Bash", input: #"{"command":"make test"}"#))
+        try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-3", file: parent))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the running tool") { received.activity.last == ThreadActivity(thread: "a1", tools: 0, now: .init(tool: "Bash", summary: "make test")) }
+
+        try child.append(ClaudeFile.toolResult("t1", "done") + ClaudeFile.toolUse("t2", "Read", input: #"{"file_path":"/tmp/a"}"#))
+        eventually("a tool done and the next one running") { received.activity.last == ThreadActivity(thread: "a1", tools: 1, now: .init(tool: "Read", summary: "/tmp/a")) }
+        try child.append(ClaudeFile.toolResult("t2", "done"))
+        eventually("idle") { received.activity.last == ThreadActivity(thread: "a1", tools: 2) }
+
+        try parent.append(ClaudeFile.notice(taskID: "a1"))
+        eventually("the notice") { received.entries.last?.entry.notice?.taskID == "a1" }
+        let sent = received.activity.count
+        try child.append(ClaudeFile.toolUse("t3", "Bash", input: "{}"))
+        Thread.sleep(forTimeInterval: 1.5) // absence: the Host sends nothing, so there is nothing to wait for
+        XCTAssertEqual(received.activity.count, sent, "a thread whose task ended still sent its activity")
+
+        let late = Received()
+        let again = feed.subscribe(.pane("%1"), after: nil, have: nil) { late.add($0) }
+        defer { again.cancel() }
+        eventually("a new subscriber's open") { late.entries.count == 4 }
+        XCTAssertEqual(late.activity, [], "an open sent the activity of a thread that ended")
+    }
+
+    func testASubagentWhoseCallHasAResultThatIsNotALaunchIsNotFollowed() throws {
+        let parent = transcript("c-4")
+        try parent.append(ClaudeFile.line("user", "go") + ClaudeFile.toolUse("toolu_A", "Agent", input: #"{"prompt":"look"}"#)
+                          + ClaudeFile.toolResult("toolu_A", "It found 3 callers."))
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        try ClaudeFile(url: subagents.appendingPathComponent("agent-a1.jsonl")).append(ClaudeFile.toolUse("t1", "Bash", input: "{}"))
+        try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-4", file: parent))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the call Entry with its thread") { received.entries.contains { $0.entry.thread != nil } }
+        Thread.sleep(forTimeInterval: 1) // absence: the Host sends nothing, so there is nothing to wait for
+        XCTAssertEqual(received.activity, [])
     }
 
     func testASubagentOfAParentWhoseTranscriptIsOutsideTheFolderIsFoundFromThePathThePaneRecorded() throws {

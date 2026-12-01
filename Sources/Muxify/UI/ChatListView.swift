@@ -9,6 +9,8 @@ struct ChatListView: NSViewRepresentable {
     let chatView: ChatView
     let entries: [ConversationEntry]
     let markers: [Marker]
+    /// What each running sub-agent does now, by thread id.
+    let activity: [String: ThreadActivity]
     let pending: [ChatRowItem]
     /// The conversation's scroll anchor key: a new one starts the list again.
     let anchorKey: String?
@@ -23,7 +25,7 @@ struct ChatListView: NSViewRepresentable {
     func updateNSView(_ container: ChatListContainer, context: Context) {
         container.chatView = chatView
         chatView.keyView = container
-        container.show(entries, markers, pending: pending, of: anchorKey, fontSize: fontSize)
+        container.show(entries, markers, activity: activity, pending: pending, of: anchorKey, fontSize: fontSize)
     }
 }
 
@@ -124,7 +126,7 @@ final class ChatListContainer: NSView {
 
     /// Shows the rows of the conversation that `key` names. A new one starts its list again, at the place the Chat View kept
     /// for it. The same one keeps the rows that did not change.
-    func show(_ entries: [ConversationEntry], _ markers: [Marker], pending: [ChatRowItem], of key: String?, fontSize: CGFloat) {
+    func show(_ entries: [ConversationEntry], _ markers: [Marker], activity: [String: ThreadActivity], pending: [ChatRowItem], of key: String?, fontSize: CGFloat) {
         if key != shownKey || fontSize != self.fontSize {
             if key != shownKey {
                 pendingAnchor = chatView.anchor(for: key)
@@ -137,7 +139,7 @@ final class ChatListContainer: NSView {
             rows.forEach { $0.removeFromSuperview() }
             rows = []
         }
-        folded = ChatToolGroups.grouped(ChatRowItem.rows(entries: entries, markers: markers)) + pending
+        folded = ChatToolGroups.grouped(ChatSubagents.settled(ChatRowItem.rows(entries: entries, markers: markers), activity: activity)) + pending
         render(keeping: currentKeep(), entries: entries)
     }
 
@@ -174,7 +176,7 @@ final class ChatListContainer: NSView {
 
     private func pressed(_ item: ChatRowItem) {
         switch item.row {
-        case .thread(let ref, _, _):
+        case .thread(let ref, _, _, _):
             chatView.open(ref)
         case .user(let entry), .assistant(let entry), .command(let entry):
             chatView.loadWhole(entry.entry.index)

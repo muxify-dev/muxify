@@ -41,6 +41,8 @@ public enum ConversationItem: Equatable, Sendable {
     case marker(Marker)
     case approval(Approval)
     case approvalClosed(ApprovalClosed)
+    /// What a running sub-agent does now. The latest one for a thread replaces the ones before.
+    case threadActivity(ThreadActivity)
 }
 
 /// What a subscriber follows: the Agent in a Pane, or the sub-agent that an Entry started (`parent` is its parent's
@@ -545,6 +547,7 @@ public final class ConversationFeed: @unchecked Sendable {
                 let opened = approved(offers, entries: entries)
                 let asked = asking(entries: entries, markers: tail.markers).opened
                 return [.head(head(count: entries.count))] + items(of: tail) + (opened + asked).map(ConversationItem.approval)
+                    + tail.threadActivity.map(ConversationItem.threadActivity)
             })
         }
 
@@ -560,7 +563,7 @@ public final class ConversationFeed: @unchecked Sendable {
                 let again = change.rewritten.filter { $0 >= floor && $0 < sentEntries }.map { ConversationItem.entry(ConversationFeed.clip(entries[$0], to: ConversationFeed.clipBytes)) }
                 let asked = asking(entries: entries, markers: tail.markers)
                 let changed: [ConversationItem] = asked.opened.map(ConversationItem.approval) + asked.closed.map(ConversationItem.approvalClosed)
-                return again + items(of: tail) + approved(approvals.map(\.offer), entries: entries).map(ConversationItem.approval)
+                return again + items(of: tail) + change.activity.map(ConversationItem.threadActivity) + approved(approvals.map(\.offer), entries: entries).map(ConversationItem.approval)
                     + changed + (changed.isEmpty ? [] : [.head(head(count: entries.count))])
             }
             if !sent.isEmpty { deliver(sent) }

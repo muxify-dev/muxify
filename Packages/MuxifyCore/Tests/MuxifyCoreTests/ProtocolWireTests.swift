@@ -78,6 +78,10 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 4, ConversationEntries(entries: [whole])),
             try ProtocolLine.request(id: 5, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65"), after: 4, have: parent, watch: true)))),
             try ProtocolLine.error(id: 5, ProtocolError(.unsupported, "this client did not declare the capability conversation")),
+            // A running sub-agent: the call that runs, then the same thread idle with one more tool done. No capability: a client
+            // that does not know the item drops it.
+            try item(1, .threadActivity(ThreadActivity(thread: "a1b2c3", tools: 12, now: ThreadActivity.Now(tool: "Bash", summary: "make test")))),
+            try item(1, .threadActivity(ThreadActivity(thread: "a1b2c3", tools: 13))),
         ]
     }
 
@@ -893,6 +897,9 @@ final class ProtocolWireTests: XCTestCase {
              #"{"entry":{"index":9,"notice":{"duration_ms":90000,"status":"completed","summary":"Agent finished","tool_uses":3},"role":"notice","text":"done","turn":3}}"#),
             (.entry(ConversationEntry(entry: Entry(index: 10, at: nil, role: .notice, text: "", notice: Entry.Notice(summary: "Task ended"), turn: 3))),
              #"{"entry":{"index":10,"notice":{"summary":"Task ended"},"role":"notice","text":"","turn":3}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 11, at: nil, role: .notice, text: "", notice: Entry.Notice(summary: "Agent done", taskID: "a1"), turn: 3))),
+             #"{"entry":{"index":11,"notice":{"summary":"Agent done","task_id":"a1"},"role":"notice","text":"","turn":3}}"#),
+            (.threadActivity(ThreadActivity(thread: "a1", tools: 2)), #"{"thread_activity":{"thread":"a1","tools":2}}"#),
             (.marker(Marker(before: 6, kind: .compacted)), #"{"marker":{"before":6,"kind":"compacted"}}"#),
             (.marker(Marker(before: 9, kind: .apiError)), #"{"marker":{"before":9,"kind":"api_error"}}"#),
         ] {

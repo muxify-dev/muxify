@@ -1,5 +1,6 @@
 """The Chat View's rows for what Claude Code writes on its own: a slash command is a bubble with its output dim under it, a
-finished background task is one Notice line that opens to its result, and a run of tool calls is one Tool group row.
+finished background task is one Notice line that opens to its result, and a run of tool calls is one Tool group row. The
+Status line counts the sub-agents that still run, and a click on it lists them.
 
 The fixture is one Session with a `sleep 600` Pane that carries the options of a Claude Code Agent, and a Transcript that
 this suite writes: records in the shape Claude Code writes them, with no Agent CLI running.
@@ -101,6 +102,11 @@ class ChatViewHarness(unittest.TestCase):
     def label(self, row_id, rs=None):
         return self.s.row(row_id, rs).get('accessibilityLabel', '')
 
+    def words(self, row_id, rs=None):
+        """What a row says: a button has it as its label, a Text as its value."""
+        row = self.s.row(row_id, rs)
+        return row.get('accessibilityLabel') or row.get('accessibilityValue') or ''
+
     def test_slash_command_is_a_bubble_and_its_output_a_dim_row_closed_after_three_lines(self):
         rs = self.s.wait_rows(lambda rs: self.s.has('chat-row-3', rs), 'the command output did not show')
         self.assertEqual(self.label('chat-row-2', rs), '/cost', 'the command row shows the XML')
@@ -158,8 +164,59 @@ class ChatViewHarness(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('chat-row-13', rs), 'the group did not close')
 
 
-if __name__ == '__main__':
-    unittest.main()
+    def append_records(self, records):
+        with self.transcript.open('a') as file:
+            file.write(''.join(json.dumps(r) + '\n' for r in self.stamped(records)))
+
+    def start_subagent(self, thread, call, title):
+        """A background sub-agent: its call and the launch result in the parent's Transcript, and its own files."""
+        folder = self.transcript.with_suffix('') / 'subagents'
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder/('agent-%s.meta.json' % thread)).write_text(json.dumps(dict(toolUseId=call, description=title)))
+        (folder/('agent-%s.jsonl' % thread)).write_text(''.join(json.dumps(r) + '\n' for r in self.stamped(
+            [user('look'), assistant(tool_use('t1', 'Bash', command='make test'))])))
+        self.append_records([assistant(tool_use(call, 'Agent', description=title, subagent_type='Explore')),
+                             tool_result(call, 'Async agent launched successfully.\nagentId: ' + thread)])
+
+    def end_subagent(self, thread):
+        text = NOTICE_TEXT.replace('af742d5c', thread)
+        self.append_records([user(text, origin=dict(kind='task-notification'))])
+
+    def test_the_status_line_counts_the_running_sub_agents_and_its_list_opens_one(self):
+        s = self.s
+        rs = s.wait_rows(lambda rs: s.has('chat-status', rs), 'the Status line did not show')
+        self.assertEqual(self.words('chat-status', rs), 'Claude Code · working')
+        self.assertEqual(s.row('chat-status', rs).get('accessibilityRole'), 'AXStaticText', 'the Status line is a button with no sub-agent')
+
+        self.start_subagent('ca11e7', 'sa-1', 'Find callers')
+        self.start_subagent('f1d0c4', 'sa-2', 'Check the docs')
+        rs = s.wait_rows(lambda rs: '2 sub-agents active' in self.words('chat-status', rs), 'the Status line did not count 2 sub-agents', seconds=30)
+        self.assertEqual(self.words('chat-status', rs), 'Claude Code · working · 2 sub-agents active')
+        self.assertEqual(s.row('chat-status', rs).get('accessibilityRole'), 'AXButton', 'the Status line is no button with sub-agents')
+        # The thread row says what the Host sent of the sub-agent's Transcript: the running tool and its summary.
+        rs = s.wait_rows(lambda rs: 'now using Bash' in ''.join(self.label(r['accessibilityIdentifier'], rs) for r in rs
+                                                              if r.get('accessibilityIdentifier', '').startswith('chat-row-')),
+                         'no thread row says what its sub-agent uses')
+
+        s.act('press', 'chat-status')
+        rs = s.wait_rows(lambda rs: s.has('chat-subagent-ca11e7', rs) and s.has('chat-subagent-f1d0c4', rs), 'the list shows no sub-agent')
+        first = self.label('chat-subagent-ca11e7', rs)
+        self.assertIn('Explore', first)
+        self.assertIn('Find callers', first)
+        self.assertIn('now using Bash', first)
+
+        s.act('press', 'chat-subagent-ca11e7')
+        rs = s.wait_rows(lambda rs: s.has('chat-thread-title', rs), 'a pick in the list did not open the sub-agent')
+        self.assertIn('Find callers', self.words('chat-thread-title', rs))
+        s.act('press', 'chat-thread-back')
+        s.wait_rows(lambda rs: s.has('chat-status', rs), 'the Status line did not come back')
+
+        self.end_subagent('ca11e7')
+        rs = s.wait_rows(lambda rs: '1 sub-agent active' in self.words('chat-status', rs), 'the notice did not end the sub-agent', seconds=30)
+        self.assertEqual(self.words('chat-status', rs), 'Claude Code · working · 1 sub-agent active')
+        self.end_subagent('f1d0c4')
+        rs = s.wait_rows(lambda rs: 'sub-agent' not in self.words('chat-status', rs), 'the Status line still counts a sub-agent', seconds=30)
+        self.assertEqual(s.row('chat-status', rs).get('accessibilityRole'), 'AXStaticText', 'the Status line is a button with no sub-agent')
 
     def test_a_drag_in_a_row_selects_its_text_and_copy_puts_it_on_the_pasteboard(self):
         rs = self.s.wait_rows(lambda rs: self.s.has('chat-row-8', rs), 'the assistant row did not show')
@@ -192,3 +249,7 @@ if __name__ == '__main__':
             self.s.tmux('kill-pane', '-t', pane)
         self.s.tmux('select-pane', '-t', self.pane)
         self.s.wait_rows(lambda rs: self.s.has('chat-row-8', rs), 'the Chat View did not come back')
+
+
+if __name__ == '__main__':
+    unittest.main()

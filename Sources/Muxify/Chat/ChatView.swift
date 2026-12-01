@@ -116,6 +116,8 @@ struct ChatConversation: Equatable {
     var entries: [ConversationEntry] = []
     /// In the order of their `before`.
     var markers: [Marker] = []
+    /// What each running sub-agent does now, by thread id: the latest `thread_activity` item of each.
+    var activity: [String: ThreadActivity] = [:]
     /// A load of older Entries is on its way, so a scroll near the top asks for nothing more.
     var loadingOlder = false
     /// A load of older Entries failed: the list asks for none until the conversation starts again.
@@ -136,6 +138,7 @@ struct ChatConversation: Equatable {
                 if new.id != head?.id {
                     entries = []
                     markers = []
+                    activity = [:]
                     olderFailed = false
                 }
                 // The head names every open Approval, of a new conversation too: an `approval` item may come just before it.
@@ -153,6 +156,8 @@ struct ChatConversation: Equatable {
                 if let at = approvals.firstIndex(where: { $0.id == approval.id }) { approvals[at] = approval } else { approvals.append(approval) }
             case .approvalClosed(let closed):
                 approvals.removeAll { $0.id == closed.id }
+            case .threadActivity(let new):
+                activity[new.thread] = new
             }
         }
     }
@@ -249,6 +254,7 @@ final class ChatView {
     var head: ConversationHead? { shown.head }
     var entries: [ConversationEntry] { shown.entries }
     var markers: [Marker] { shown.markers }
+    var activity: [String: ThreadActivity] { shown.activity }
     /// The sub-agent whose conversation shows, nil for the Pane's.
     var thread: ThreadRef? { shown.thread?.ref }
 
@@ -293,7 +299,8 @@ final class ChatView {
     private func subscribeAgain(at index: Int) {
         let conversation = stack[index]
         let again = ChatConversation(serial: nextSerial(), thread: conversation.thread, head: conversation.head,
-                                     entries: conversation.entries, markers: conversation.markers, approvals: conversation.approvals)
+                                     entries: conversation.entries, markers: conversation.markers, activity: conversation.activity,
+                                     approvals: conversation.approvals)
         stack[index] = again
         let held = again.head?.id.flatMap { id in again.entries.last.map { (after: $0.entry.index, have: id) } }
         subscribe(again, after: held?.after, have: held?.have)
@@ -420,11 +427,17 @@ final class ChatView {
 
     // MARK: What it says besides the Entries
 
-    /// The Agent of the Pane and its Status, for the line above the list.
+    /// The Agent of the Pane and its Status, then how many of its sub-agents still run, for the line above the list.
     var statusLine: String? {
         guard let agent = stack[0].head?.agent else { return nil }
-        guard let status = stack[0].head?.status else { return agent.displayName }
-        return "\(agent.displayName) · \(status.rawValue)"
+        let line = stack[0].head?.status.map { "\(agent.displayName) · \($0.rawValue)" } ?? agent.displayName
+        return ChatSubagents.words(count: activeSubagents.count).map { line + " · " + $0 } ?? line
+    }
+
+    /// The sub-agents of the Pane's conversation that still run, counted from every Entry that the view holds, also the
+    /// ones whose row is out of sight. Also while a sub-agent's own chat shows.
+    var activeSubagents: [ChatSubagents.Running] {
+        ChatSubagents.running(ChatRowItem.rows(entries: stack[0].entries, markers: stack[0].markers), activity: stack[0].activity)
     }
 
     /// What replaces an empty list: no turn yet, or an Agent that is gone. Nothing while the first `head` has not come.

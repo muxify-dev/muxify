@@ -14,7 +14,9 @@ final class ConversationTail: @unchecked Sendable {
         var rewritten: [Int] = []
         /// The file got shorter, so the tail read it again from the start.
         var restarted = false
-        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew }
+        /// The running sub-agents whose activity is new or changed.
+        var activity: [ThreadActivity] = []
+        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && activity.isEmpty }
         fileprivate var grew = false
     }
 
@@ -25,6 +27,7 @@ final class ConversationTail: @unchecked Sendable {
     private let opened: @Sendable () -> Void
     private var decoder: TranscriptDecoder
     private var threads: SubagentThreads
+    private var activity = ThreadActivityTracker()
     private var offset: UInt64 = 0
     private var watcher: FolderWatcher?
     #if canImport(Darwin)
@@ -74,6 +77,8 @@ final class ConversationTail: @unchecked Sendable {
     /// Every Entry and Marker so far. On the tail's queue.
     var entries: [Entry] { decoder.entries }
     var markers: [Marker] { decoder.markers }
+    /// The activity of each running sub-agent so far. On the tail's queue.
+    var threadActivity: [ThreadActivity] { activity.current }
 
     /// Calls `handler`, on the tail's queue, after each change. Returns what `stopObserving` takes.
     func observe(_ handler: @escaping (Change) -> Void) -> Int {
@@ -103,6 +108,7 @@ final class ConversationTail: @unchecked Sendable {
             if index < announcedEntries && !restarted { change.rewritten.append(index) }
         }
         change.rewritten.sort()
+        change.activity = activity.update(running: SubagentRun.running(in: decoder.entries), files: threads.files, kind: kind)
         announcedEntries = decoder.entries.count
         announcedMarkers = decoder.markers.count
         guard !change.isEmpty else { return }
@@ -118,6 +124,7 @@ final class ConversationTail: @unchecked Sendable {
         guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size]) as? UInt64, size < offset else { return false }
         decoder = TranscriptDecoder(kind: kind)
         threads = SubagentThreads(kind: kind, transcript: file)
+        activity = ThreadActivityTracker()
         offset = 0
         announcedEntries = 0
         announcedMarkers = 0

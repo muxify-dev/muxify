@@ -45,7 +45,8 @@ enum ClaudeHarnessRecord {
         func count(_ tag: String) -> Int? { body(tag, in: usage).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }
         return Entry.Notice(status: body("status", in: text)?.trimmingCharacters(in: .whitespacesAndNewlines),
                             summary: body("summary", in: text).map { decodeEntities($0).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "",
-                            toolUses: count("tool_uses"), durationMs: count("duration_ms"))
+                            toolUses: count("tool_uses"), durationMs: count("duration_ms"),
+                            taskID: body("task-id", in: text).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     /// Stdout, then stderr on a new line when it has text, with the terminal's escape codes removed.

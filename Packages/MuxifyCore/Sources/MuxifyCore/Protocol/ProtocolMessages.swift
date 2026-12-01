@@ -583,11 +583,24 @@ public struct ConversationEntries: Codable, Equatable, Sendable {
 }
 
 /// The one JSON key that names an item of the `conversation` subscription: `head`, `entry`, `marker`, and with
-/// `approvals` also `approval` and `approval_closed`.
+/// `approvals` also `approval` and `approval_closed`. `thread_activity` needs no capability: a client that does not know
+/// the item drops it, as it drops an Entry role it does not know.
 extension ConversationItem: Codable {
     private enum CodingKeys: String, CodingKey {
         case head, entry, marker, approval
         case approvalClosed = "approval_closed"
+        case threadActivity = "thread_activity"
+    }
+
+    private struct ActivityBody: Codable {
+        struct Now: Codable {
+            var tool: String
+            var summary: String
+        }
+
+        var thread: String
+        var tools: Int
+        var now: Now?
     }
 
     private struct MarkerBody: Codable {
@@ -607,6 +620,9 @@ extension ConversationItem: Codable {
             self = .approval(approval)
         } else if let closed = try values.decodeIfPresent(ApprovalClosed.self, forKey: .approvalClosed) {
             self = .approvalClosed(closed)
+        } else if let activity = try values.decodeIfPresent(ActivityBody.self, forKey: .threadActivity) {
+            self = .threadActivity(ThreadActivity(thread: activity.thread, tools: activity.tools,
+                                                  now: activity.now.map { ThreadActivity.Now(tool: $0.tool, summary: $0.summary) }))
         } else {
             throw ProtocolError(.unsupported, "this Muxify does not know the conversation item")
         }
@@ -620,6 +636,9 @@ extension ConversationItem: Codable {
         case .marker(let marker): try values.encode(MarkerBody(before: marker.before, kind: marker.kind), forKey: .marker)
         case .approval(let approval): try values.encode(approval, forKey: .approval)
         case .approvalClosed(let closed): try values.encode(closed, forKey: .approvalClosed)
+        case .threadActivity(let activity):
+            try values.encode(ActivityBody(thread: activity.thread, tools: activity.tools,
+                                           now: activity.now.map { ActivityBody.Now(tool: $0.tool, summary: $0.summary) }), forKey: .threadActivity)
         }
     }
 }
@@ -737,11 +756,13 @@ extension ConversationEntry: Codable {
         var summary: String
         var toolUses: Int?
         var durationMs: Int?
+        var taskID: String?
 
         private enum CodingKeys: String, CodingKey {
             case status, summary
             case toolUses = "tool_uses"
             case durationMs = "duration_ms"
+            case taskID = "task_id"
         }
     }
 
@@ -758,7 +779,7 @@ extension ConversationEntry: Codable {
             text: try values.decode(String.self, forKey: .text), call: try values.decodeIfPresent(String.self, forKey: .call),
             thread: thread.map { ThreadRef(id: $0.id, kind: $0.kind, title: $0.title) },
             meta: try values.decodeIfPresent(String.self, forKey: .meta).flatMap(Entry.Meta.init(rawValue:)),
-            notice: notice.map { Entry.Notice(status: $0.status, summary: $0.summary, toolUses: $0.toolUses, durationMs: $0.durationMs) },
+            notice: notice.map { Entry.Notice(status: $0.status, summary: $0.summary, toolUses: $0.toolUses, durationMs: $0.durationMs, taskID: $0.taskID) },
             turn: try values.decodeIfPresent(Int.self, forKey: .turn) ?? 0)
         clipped = try values.decodeIfPresent(Int.self, forKey: .clipped)
     }
@@ -776,7 +797,7 @@ extension ConversationEntry: Codable {
         try values.encodeIfPresent(entry.thread.map { Thread(id: $0.id, kind: $0.kind, title: $0.title) }, forKey: .thread)
         try values.encodeIfPresent(clipped, forKey: .clipped)
         try values.encodeIfPresent(entry.meta?.rawValue, forKey: .meta)
-        try values.encodeIfPresent(entry.notice.map { Notice(status: $0.status, summary: $0.summary, toolUses: $0.toolUses, durationMs: $0.durationMs) },
+        try values.encodeIfPresent(entry.notice.map { Notice(status: $0.status, summary: $0.summary, toolUses: $0.toolUses, durationMs: $0.durationMs, taskID: $0.taskID) },
                                    forKey: .notice)
         try values.encode(entry.turn, forKey: .turn)
     }

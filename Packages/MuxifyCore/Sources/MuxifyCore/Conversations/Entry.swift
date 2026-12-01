@@ -50,12 +50,15 @@ public struct Entry: Hashable, Sendable {
         public let summary: String
         public let toolUses: Int?
         public let durationMs: Int?
+        /// The id of the task, which is the id of the sub-agent thread when the task is a sub-agent.
+        public let taskID: String?
 
-        public init(status: String? = nil, summary: String, toolUses: Int? = nil, durationMs: Int? = nil) {
+        public init(status: String? = nil, summary: String, toolUses: Int? = nil, durationMs: Int? = nil, taskID: String? = nil) {
             self.status = status
             self.summary = summary
             self.toolUses = toolUses
             self.durationMs = durationMs
+            self.taskID = taskID
         }
     }
 
