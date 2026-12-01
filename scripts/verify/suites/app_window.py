@@ -325,35 +325,29 @@ exec /bin/sh -c "$command"
         return wait(lambda: same_frame(self.frame(self.app_windows()[window_index]), expected),
                     lambda: '%s: the App Window is at %s, not %s' % (message, self.frame(), expected), 10)
 
-    def zoom_by_header(self):
-        """Zooms the App Window by a double-click on the header's empty space, and returns its frame from before."""
+    def assert_zooms_and_restores(self, double_click, place):
+        """Double-clicks twice with `double_click`, on `place`: the first must zoom the App Window to its screen's
+        visible frame, and the second must restore the frame from before."""
         before = self.frame()
         visible = self.visible_frame(before)
         self.assertFalse(same_frame(before, visible), 'the App Window already fills the screen, so a zoom shows nothing')
-        self.double_click_header()
-        self.wait_frame(visible, 'a double-click on the header did not zoom the App Window to the screen')
-        return before
+        double_click()
+        self.wait_frame(visible, 'a double-click on %s did not zoom the App Window to the screen' % place)
+        double_click()
+        self.wait_frame(before, 'a second double-click on %s did not restore the App Window' % place)
 
     def test_a_double_click_on_the_header_zooms_the_app_window_and_a_second_restores_it(self):
         self.relaunch_with_double_click('Maximize')
-        before = self.zoom_by_header()
-        self.double_click_header()
-        self.wait_frame(before, 'a second double-click on the header did not restore the App Window')
+        self.assert_zooms_and_restores(self.double_click_header, 'the header')
 
     def test_a_double_click_on_the_session_name_zooms_the_app_window_and_a_second_restores_it(self):
-        window = self.relaunch_with_double_click('Maximize')
+        self.relaunch_with_double_click('Maximize')
         self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs), 'the header shows no Session name')
         name = self.s.row('header-session-name')
         # The drag area in front of the name leaves its tooltip and its row.
         self.assertEqual(name.get('accessibilityHelp'), name.get('accessibilityValue'),
                          'the Session name lost its tooltip: %s' % name)
-        before = self.frame(window)
-        visible = self.visible_frame(before)
-        self.assertFalse(same_frame(before, visible), 'the App Window already fills the screen, so a zoom shows nothing')
-        self.s.act('click', 'header-session-name', count=2)
-        self.wait_frame(visible, 'a double-click on the Session name did not zoom the App Window to the screen')
-        self.s.act('click', 'header-session-name', count=2)
-        self.wait_frame(before, 'a second double-click on the Session name did not restore the App Window')
+        self.assert_zooms_and_restores(lambda: self.s.act('click', 'header-session-name', count=2), 'the Session name')
 
     # The Browser's tab strip has the same empty space, beyond its Tabs and the New Tab button.
 
@@ -389,15 +383,10 @@ exec /bin/sh -c "$command"
         return [(left + right) / 2, button[1] + button[3] / 2]
 
     def test_a_double_click_on_the_tab_strips_empty_space_zooms_the_app_window_and_a_second_restores_it(self):
-        window = self.relaunch_with_double_click('Maximize')
+        self.relaunch_with_double_click('Maximize')
         self.show_browser_tabs(2)
-        before = self.frame(window)
-        visible = self.visible_frame(before)
-        self.assertFalse(same_frame(before, visible), 'the App Window already fills the screen, so a zoom shows nothing')
-        self.s.act('click', count=2, at=self.tab_strip_gap())
-        self.wait_frame(visible, 'a double-click on the tab strip\'s empty space did not zoom the App Window to the screen')
-        self.s.act('click', count=2, at=self.tab_strip_gap())
-        self.wait_frame(before, 'a second double-click on the tab strip\'s empty space did not restore the App Window')
+        self.assert_zooms_and_restores(lambda: self.s.act('click', count=2, at=self.tab_strip_gap()),
+                                       'the tab strip\'s empty space')
 
     def test_a_double_click_on_a_tab_selects_it_and_leaves_the_app_window_where_it_is(self):
         window = self.relaunch_with_double_click('Maximize')
@@ -512,8 +501,6 @@ exec /bin/sh -c "$command"
                 self.s.tmux('resize-pane', '-Z', '-t', self.window)
             wait(lambda: zoomed() == flag, 'tmux did not set the Zoom to %s' % flag)
             state = maximize()
-            before = self.zoom_by_header()
-            self.double_click_header()
-            self.wait_frame(before, 'a second double-click did not restore the App Window')
+            self.assert_zooms_and_restores(self.double_click_header, 'the header')
             self.assertEqual(zoomed(), flag, 'a header double-click changed tmux\'s Zoom')
             self.assertEqual(maximize(), state, 'a header double-click changed Muxify\'s Maximize')

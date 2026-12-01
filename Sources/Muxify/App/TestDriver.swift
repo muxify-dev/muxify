@@ -215,7 +215,7 @@ enum TestDriver {
         private weak var window: NSWindow?
         private var moves: [(type: NSEvent.EventType, point: NSPoint)] = []
         private let modifierFlags: NSEvent.ModifierFlags
-        /// The presses so far, the click count of the next press and of its release.
+        /// The presses so far: the click count of the latest press and of its release.
         private var presses = 0
         private var pressed = false
         /// The destination that the drag goes on to after its rest at `via`; `frame` is nil until the destination shows.
