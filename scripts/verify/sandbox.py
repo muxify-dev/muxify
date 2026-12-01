@@ -422,9 +422,14 @@ class Sandbox:
     def show(self, window):
         """Asks this run's app copy to show the Window, as `muxify window open` does, and waits until it does. A
         switch-client to the Window that the Client is already on does not move it, so the app keeps an Empty Topic
-        page that it shows over that Window."""
+        page that it shows over that Window. The app shows the Window before its switch-client reaches tmux, so this
+        also waits until the Terminal's Client is there: a check that reads tmux next reads it after the move."""
         self.select(window)
         self.wait_shown(window)
+        target = self.tmux_ok('display-message', '-p', '-t', window, '#{window_id}').stdout.strip()
+        clients = lambda: self.tmux_ok('list-clients', '-F', '#{client_control_mode} #{window_id}').stdout.splitlines()
+        wait(lambda: '0 ' + target in clients(),
+             lambda: 'tmux did not move the Terminal\'s Client to %s: %s' % (target, clients()))
 
     def select(self, window):
         """Sends this run's app copy the `muxify://select` link of the Window, and does not wait for it. -a sends the
@@ -434,8 +439,8 @@ class Sandbox:
 
     def wait_shown(self, target, seconds=10):
         """Waits until the app shows the tmux Window: the App Window's title names its Session, and its Sidebar row,
-        in either mode, is selected when the dump has one. tmux moves a client at once; the app follows at its
-        next read of tmux."""
+        in either mode, is selected when the dump has one. When tmux moves a client, the app follows at its next
+        read of tmux. When the app starts the move, it shows the Window first and tmux follows."""
         window = session = ''
         last = {}
         def shown():
