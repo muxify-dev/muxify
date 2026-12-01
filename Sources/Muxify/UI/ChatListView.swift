@@ -3,11 +3,13 @@ import MuxifyCore
 import SwiftUI
 
 /// The Chat View's list of rows. It is AppKit because it is a long list that scrolls (ADR 0083), laid out with frames. The
-/// rows come from `ChatRowItem.rows`: user text, assistant text, a tool call with its result, a sub-agent's thread, a Marker.
+/// rows come from `ChatRowItem.rows`: user text, assistant text, a tool call with its result, a sub-agent's thread, a Marker;
+/// then the rows of the messages that the user sent and the Transcript does not have yet.
 struct ChatListView: NSViewRepresentable {
     let chatView: ChatView
     let entries: [ConversationEntry]
     let markers: [Marker]
+    let pending: [ChatRowItem]
     /// The conversation's scroll anchor key: a new one starts the list again.
     let anchorKey: String?
     let fontSize: CGFloat
@@ -21,7 +23,7 @@ struct ChatListView: NSViewRepresentable {
     func updateNSView(_ container: ChatListContainer, context: Context) {
         container.chatView = chatView
         chatView.keyView = container
-        container.show(entries, markers, of: anchorKey, fontSize: fontSize)
+        container.show(entries, markers, pending: pending, of: anchorKey, fontSize: fontSize)
     }
 }
 
@@ -116,7 +118,7 @@ final class ChatListContainer: NSView {
 
     /// Shows the rows of the conversation that `key` names. A new one starts its list again, at the place the Chat View kept
     /// for it. The same one keeps the rows that did not change.
-    func show(_ entries: [ConversationEntry], _ markers: [Marker], of key: String?, fontSize: CGFloat) {
+    func show(_ entries: [ConversationEntry], _ markers: [Marker], pending: [ChatRowItem], of key: String?, fontSize: CGFloat) {
         if key != shownKey || fontSize != self.fontSize {
             if key != shownKey {
                 pendingAnchor = chatView.anchor(for: key)
@@ -128,7 +130,7 @@ final class ChatListContainer: NSView {
             rows.forEach { $0.removeFromSuperview() }
             rows = []
         }
-        let items = ChatRowItem.rows(entries: entries, markers: markers)
+        let items = ChatRowItem.rows(entries: entries, markers: markers) + pending
         let keep = currentKeep()
         if case .row = keep, left == nil { leaveEnd() }
         lastEntry = entries.last?.entry.index
@@ -136,9 +138,12 @@ final class ChatListContainer: NSView {
         var next: [ChatRowView] = []
         next.reserveCapacity(items.count)
         for item in items {
-            if let row = held.removeValue(forKey: item.id), row.item == item, row.isOpen == openRows.contains(item.id) {
-                next.append(row)
+            let old = held.removeValue(forKey: item.id)
+            if let old, old.item == item, old.isOpen == openRows.contains(item.id) {
+                next.append(old)
             } else {
+                // A row whose item changed, as a tool call that got its result, is made again: the old one goes.
+                old?.removeFromSuperview()
                 let row = ChatRowView(item: item, isOpen: openRows.contains(item.id), fontSize: fontSize) { [weak self] in self?.pressed($0) }
                 document.addSubview(row)
                 next.append(row)
@@ -155,6 +160,8 @@ final class ChatListContainer: NSView {
             chatView.open(ref)
         case .user(let entry), .assistant(let entry):
             chatView.loadWhole(entry.entry.index)
+        case .pending:
+            break
         case .tool(let call, let result):
             if toggle(item) { [call, result].compactMap { $0 }.filter { $0.clipped != nil }.forEach { chatView.loadWhole($0.entry.index) } }
         case .marker(_, let entry):

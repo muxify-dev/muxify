@@ -13,6 +13,8 @@ enum ChatRow: Equatable {
     /// A Marker, or a user Entry that the app draws as one (`meta`), or both: a Marker and the Entry right after it that
     /// says what it means, as a compaction's summary.
     case marker(Marker.Kind, entry: ConversationEntry?)
+    /// A message that the user sent, which the Transcript does not have yet, with what became of it.
+    case pending(text: String, status: String)
 }
 
 /// One row with its identity in the list.
@@ -114,7 +116,13 @@ final class ChatRowView: NSView {
     private var laidOut: (width: CGFloat, frames: [NSRect], height: CGFloat)?
 
     private struct Block {
-        enum Style { case plain, bubble, code, card, marker }
+        enum Style {
+            case plain, bubble, code, card, marker
+            /// A bubble, dimmed: the user's message that the Transcript does not have yet.
+            case pendingBubble
+
+            var isBubble: Bool { self == .bubble || self == .pendingBubble }
+        }
         let text: NSAttributedString
         let style: Style
         let singleLine: Bool
@@ -122,7 +130,7 @@ final class ChatRowView: NSView {
         var inset: NSSize {
             switch style {
             case .plain, .marker: .zero
-            case .bubble, .card: NSSize(width: 10, height: 7)
+            case .bubble, .pendingBubble, .card: NSSize(width: 10, height: 7)
             case .code: NSSize(width: 8, height: 6)
             }
         }
@@ -163,6 +171,7 @@ final class ChatRowView: NSView {
         case .tool, .thread: true
         case .marker(_, let entry): entry != nil
         case .user(let entry), .assistant(let entry): entry.clipped != nil
+        case .pending: false
         }
     }
 
@@ -170,6 +179,13 @@ final class ChatRowView: NSView {
         switch row {
         case .user(let entry):
             return [Block(text: clippedText(style.text(entry.entry.text, style.body), entry, style), style: .bubble, singleLine: false)]
+        case .pending(let text, let status):
+            let right = NSMutableParagraphStyle()
+            right.alignment = .right
+            let line = NSAttributedString(string: status, attributes: [.font: style.small, .foregroundColor: NSColor.tertiaryLabelColor,
+                                                                        .paragraphStyle: right])
+            return [Block(text: style.text(text, style.body, .secondaryLabelColor), style: .pendingBubble, singleLine: false),
+                    Block(text: line, style: .plain, singleLine: true)]
         case .assistant(let entry):
             return [Block(text: clippedText(markdown(entry.entry.text, style: style), entry, style), style: .plain, singleLine: false)]
         case .tool(let call, let result):
@@ -276,14 +292,14 @@ final class ChatRowView: NSView {
         var y: CGFloat = 0
         for block in blocks {
             let inset = block.inset
-            let maxText = max(1, (block.style == .bubble ? width * 0.8 : width) - 2 * inset.width)
+            let maxText = max(1, (block.style.isBubble ? width * 0.8 : width) - 2 * inset.width)
             let font = block.text.length > 0 ? block.text.attribute(.font, at: 0, effectiveRange: nil) as? NSFont : nil
             let measured = block.text.boundingRect(with: NSSize(width: maxText, height: .greatestFiniteMagnitude),
                                                    options: [.usesLineFragmentOrigin, .usesFontLeading])
             let textHeight = block.singleLine || block.text.length == 0
                 ? ceil(font.map { $0.ascender - $0.descender + $0.leading } ?? 16) : ceil(measured.height)
-            let blockWidth = block.style == .bubble ? min(width, ceil(measured.width) + 2 * inset.width) : width
-            let x = block.style == .bubble ? width - blockWidth : 0
+            let blockWidth = block.style.isBubble ? min(width, ceil(measured.width) + 2 * inset.width) : width
+            let x = block.style.isBubble ? width - blockWidth : 0
             frames.append(NSRect(x: x, y: y, width: blockWidth, height: textHeight + 2 * inset.height))
             y += textHeight + 2 * inset.height + Self.blockGap
         }
@@ -302,6 +318,9 @@ final class ChatRowView: NSView {
             case .plain: break
             case .bubble:
                 NSColor.controlAccentColor.withAlphaComponent(0.16).setFill()
+                NSBezierPath(roundedRect: frame, xRadius: 10, yRadius: 10).fill()
+            case .pendingBubble:
+                NSColor.controlAccentColor.withAlphaComponent(0.07).setFill()
                 NSBezierPath(roundedRect: frame, xRadius: 10, yRadius: 10).fill()
             case .code:
                 NSColor.labelColor.withAlphaComponent(0.05).setFill()

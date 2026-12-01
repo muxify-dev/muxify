@@ -14,8 +14,8 @@ final class ChatViewTests: XCTestCase {
                  unread: false)
     }
 
-    private func entry(_ index: Int, _ role: Entry.Role = .assistant, _ text: String = "text") -> ConversationItem {
-        .entry(ConversationEntry(entry: Entry(index: index, at: nil, role: role, text: text, turn: 1)))
+    private func entry(_ index: Int, _ role: Entry.Role = .assistant, _ text: String = "text", turn: Int = 1) -> ConversationItem {
+        .entry(ConversationEntry(entry: Entry(index: index, at: nil, role: role, text: text, turn: turn)))
     }
 
     private func head(_ id: String?, count: Int, agent: AgentKind? = .claude, status: AgentStatus? = .working) -> ConversationItem {
@@ -197,7 +197,7 @@ final class ChatViewTests: XCTestCase {
         link.sendConversation([head("a", count: 400)] + entries(200...399).map(ConversationItem.entry))
         let list = ChatListContainer(chatView: chat)
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
-        list.show(chat.entries, chat.markers, of: chat.anchorKey, fontSize: 13)
+        list.show(chat.entries, chat.markers, pending: [], of: chat.anchorKey, fontSize: 13)
         let scrollView = try XCTUnwrap(list.subviews.compactMap { $0 as? NSScrollView }.first)
         let clip = scrollView.contentView
         XCTAssertGreaterThan(clip.bounds.origin.y, 1000, "the list did not open at its end")
@@ -213,7 +213,7 @@ final class ChatViewTests: XCTestCase {
         link.answerConversationRequest(.success(entries(0...199)))
         await settle { chat.entries.count == 400 }
         XCTAssertEqual(chat.entries.first?.entry.index, 0)
-        list.show(chat.entries, chat.markers, of: chat.anchorKey, fontSize: 13)
+        list.show(chat.entries, chat.markers, pending: [], of: chat.anchorKey, fontSize: 13)
         let moved = try XCTUnwrap(scrollView.documentView?.subviews.compactMap { $0 as? ChatRowView }
             .first { $0.item.id == firstInView.item.id })
         XCTAssertEqual(moved.frame.minY - clip.bounds.origin.y, distance, accuracy: 0.5, "the row in view moved when older rows came in")
@@ -540,8 +540,121 @@ final class ChatViewTests: XCTestCase {
         await eventually("the paste and its Enter did not reach the Pane") { link.commands.count == 2 && chat.draft.isEmpty }
         XCTAssertEqual(link.commands, sent("hi\nx", to: "%1"))
         XCTAssertEqual(chat.draft, "", "the input kept the text that reached the Pane")
-        XCTAssertEqual(chat.entries, [], "the chat showed a message that the Agent did not write")
+        XCTAssertEqual(chat.entries, [], "the chat showed a message that the Agent did not write as its Entry")
+        XCTAssertEqual(chat.pending.map(\.text), ["hi\nx"], "the sent message did not show at once")
         XCTAssertNil(chat.sendFailure)
+    }
+
+    // MARK: Pending messages
+
+    func testASentMessageShowsAtOnceAsPendingUntilTheUserEntryOfItsTurnComes() async throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link)
+        defer { window.contentView = nil }
+        var release: CheckedContinuation<Void, Never>?
+        chat.makeRunner = { { command in
+            if case .paste = command { await withCheckedContinuation { release = $0 } }
+            return try await link.view(command)
+        } }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 2), entry(0, .user, "first", turn: 1), entry(1, .assistant, "ok", turn: 1)])
+        chat.edit("  second  ")
+        chat.send()
+        XCTAssertEqual(chat.pendingRows.map(\.row), [.pending(text: "second", status: "Sending…")], "the message did not show at once")
+        XCTAssertEqual(chat.pendingRows.map(\.id), ["chat-pending-1"])
+        XCTAssertEqual(chat.pendingRows.first?.index, 2, "the pending row is not after the last Entry")
+        window.contentView?.layoutSubtreeIfNeeded()
+        let list = try XCTUnwrap(chat.keyView)
+        func rowIDs(_ view: NSView) -> [String] { (view as? ChatRowView).map { [$0.item.id] } ?? view.subviews.flatMap(rowIDs) }
+        XCTAssertEqual(rowIDs(list).suffix(1), ["chat-pending-1"], "the list did not draw the pending row last")
+        XCTAssertNil(chat.emptyState)
+
+        await eventually("the paste did not wait") { release != nil }
+        release?.resume()
+        await eventually("the send did not end") { !chat.isSending }
+        XCTAssertEqual(chat.pendingRows.map(\.row), [.pending(text: "second", status: "Sent · waiting for Claude Code")])
+        window.contentView?.layoutSubtreeIfNeeded()
+        XCTAssertEqual(rowIDs(list).filter { $0 == "chat-pending-1" }.count, 1, "the row of the sending message stayed under the sent one")
+
+        link.sendConversation([head("a", count: 3), entry(2, .user, "<task-notification>", turn: 1)])
+        XCTAssertEqual(chat.pending.count, 1, "a user Entry that opens no turn took the message")
+        link.sendConversation([head("a", count: 4), entry(3, .user, "second, as the Agent wrote it", turn: 2)])
+        XCTAssertEqual(chat.pending, [], "the Entry of the message's turn did not replace it")
+    }
+
+    private func pendingChat(_ texts: [String]) async -> (FakeEnvironmentLink, ChatView) {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.makeRunner = { { try await link.view($0) } }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 1), entry(0, .user, "first", turn: 1)])
+        for text in texts {
+            chat.edit(text)
+            chat.send()
+            await eventually("the send did not end") { !chat.isSending }
+        }
+        return (link, chat)
+    }
+
+    func testEachNewTurnTakesTheOldestPendingMessage() async {
+        let (link, chat) = await pendingChat(["two", "three"])
+        XCTAssertEqual(chat.pending.map(\.text), ["two", "three"])
+        link.sendConversation([head("a", count: 2), entry(1, .user, "two", turn: 2)])
+        XCTAssertEqual(chat.pending.map(\.text), ["three"], "one turn took both messages, or the newer one")
+        link.sendConversation([head("a", count: 3), entry(2, .assistant, "ok", turn: 2)])
+        XCTAssertEqual(chat.pending.map(\.text), ["three"], "the turn that took the first message took the second")
+        link.sendConversation([head("a", count: 4), entry(3, .user, "3", turn: 3)])
+        XCTAssertEqual(chat.pending, [])
+    }
+
+    func testPendingMessagesGoWithANewConversationOrAnAgentThatEnded() async {
+        var (link, chat) = await pendingChat(["two"])
+        link.sendConversation([head("b", count: 0)])
+        XCTAssertEqual(chat.pending, [], "a new conversation kept a message of the old one")
+        (link, chat) = await pendingChat(["two"])
+        link.sendConversation([head("a", count: 1, agent: nil, status: nil)])
+        XCTAssertEqual(chat.pending, [], "an Agent that ended kept the message")
+    }
+
+    func testAMessageSentBeforeTheAgentHadAConversationBelongsToTheFirstOneThatComes() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.makeRunner = { { try await link.view($0) } }
+        chat.follow("%1")
+        link.sendConversation([head(nil, count: 0)])
+        chat.edit("hello")
+        chat.send()
+        await eventually("the send did not end") { !chat.isSending }
+        XCTAssertEqual(link.commands, sent("hello", to: "%1"), "an Agent with no conversation yet got no text")
+        link.sendConversation([head("a", count: 0)])
+        XCTAssertEqual(chat.pending.map(\.text), ["hello"], "the first conversation took the message away")
+        link.sendConversation([head("a", count: 1), entry(0, .user, "hello", turn: 1)])
+        XCTAssertEqual(chat.pending, [])
+    }
+
+    func testAFailedSendShowsNoPendingMessage() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.makeRunner = { { _ in throw TmuxError.failed(status: 1, stderr: "can't find pane: %1") } }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 0)])
+        chat.edit("hello")
+        chat.send()
+        XCTAssertEqual(chat.pending.map(\.text), ["hello"])
+        await eventually("the failed send said nothing") { chat.sendFailure != nil }
+        XCTAssertEqual(chat.pending, [], "the text shows twice: in the input and as a pending message")
+        XCTAssertEqual(chat.draft, "hello")
+    }
+
+    func testAPendingMessageStaysWithItsPaneAndShowsOnlyInThePanesChat() async {
+        let (link, chat) = await pendingChat(["two"])
+        chat.follow("%2")
+        XCTAssertEqual(chat.pending, [], "another Pane showed the first Pane's message")
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 1), entry(0, .user, "first", turn: 1)])
+        XCTAssertEqual(chat.pending.map(\.text), ["two"], "the message went when the view left its Pane")
+        chat.open(ThreadRef(id: "t1", kind: .claude, title: "look"))
+        XCTAssertEqual(chat.pending, [], "a sub-agent's chat showed the Pane's message")
     }
 
     func testReturnOnTheListOnlyMovesFocusToTheInputAndDoesNotSend() throws {

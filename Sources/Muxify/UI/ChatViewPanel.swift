@@ -46,7 +46,8 @@ struct ChatViewPanel: View {
             }
             ListAndCards {
                 ZStack {
-                    ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, anchorKey: chatView.anchorKey,
+                    ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, pending: chatView.pendingRows,
+                                 anchorKey: chatView.anchorKey,
                                  fontSize: fontSize(13))
                     if let empty = chatView.emptyState {
                         Text(empty)

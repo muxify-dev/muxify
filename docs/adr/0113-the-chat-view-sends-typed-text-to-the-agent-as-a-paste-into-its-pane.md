@@ -1,5 +1,7 @@
 # The Chat View sends typed text to the Agent as a paste into its Pane
 
+> **Changed by [ADR-0114](0114-the-chat-view-shows-a-sent-message-at-once-as-a-pending-message.md):** a sent message shows at once as a Pending Message at the end of the chat, until the Entry of its turn takes its place.
+
 Decided on 2026-11-29, in the review of the first desktop Chat View.
 
 The first Chat View was read-only. A key typed in it switched the Pane to the Terminal View and went to the terminal. In review, Gleb asked for the opposite: the user chats in the Chat View all the way, in a native input that has the platform's text editing, such as autocomplete on the phone. The Chat View is a compose mode that sends the user's turn to the real Agent session.
