@@ -2431,7 +2431,7 @@ final class WorkspaceStore {
 
     func readFocusedPanel() {
         guard let window = terminalHost.window else { return }
-        focusedPanel = window.firstResponder is NSView ? keyFocus : nil
+        focusedPanel = window.firstResponder is NSView ? keySide : nil
         incomingFocus = nil
         if window.firstResponder is NSView {
             if let holder = focusHolder { lastFocus = holder }
@@ -2490,8 +2490,13 @@ final class WorkspaceStore {
 
     private var focusedSide: PanelLayout.Side { browserHasFocus ? .browser : .terminal }
 
-    /// The side whose keybinds act, nil while the Git View has Focus.
-    private var keyFocus: PanelLayout.Side? { terminalSideHasFocus ? .terminal : browserHasFocus ? .browser : nil }
+    /// The side whose keybinds act, nil while the Git View or the Chat View has Focus.
+    private var keySide: PanelLayout.Side? { terminalSideHasFocus ? .terminal : browserHasFocus ? .browser : nil }
+
+    /// What the keybinds go by: the side with Focus, or the Chat View. Nil while the Git View has Focus.
+    private var keyFocus: KeyFocus? {
+        keySide.map(KeyFocus.init) ?? (currentChatView?.hasKeyFocus == true ? .chatView : nil)
+    }
 
     func moveFocus(into side: PanelLayout.Side) {
         switch side {

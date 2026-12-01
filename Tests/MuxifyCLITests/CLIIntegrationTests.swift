@@ -1834,7 +1834,7 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
                                   "chars": 5, "truncated": false, "turn": 1] as NSDictionary)
         XCTAssertEqual(lines.dropFirst().map { $0["turn"] as? Int }, [1, 1, 2, 2])
         XCTAssertEqual(lines[2]["truncated"] as? Bool, true)
-        XCTAssertEqual(read.stderr, "muxify: showed 4 of 4 user and assistant Entries (index 0..7); 4 tool Entries hidden; "
+        XCTAssertEqual(read.stderr, "muxify: showed 4 of 4 user and assistant Entries (index 0..7); 4 tool and harness Entries hidden; "
                        + "2 Entries cut at 10 characters. Use --tools, --range or --full to read more.\n")
 
         let tools = try await run(cli, arguments: ["agent", "conversation", agent.rawValue, "--tool", "bash", "--after", "4"], environment: environment)
@@ -1864,7 +1864,7 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(try jsonLine(info.stdout) as NSDictionary, [
             "kind": "claude", "conversation": NSNull(), "transcript": transcript.file.path, "entries": 8,
             "first_at": "2026-10-18T09:00:00Z", "last_at": "2026-10-18T09:01:00Z",
-            "roles": ["user": 2, "assistant": 2, "tool_call": 2, "tool_result": 2],
+            "roles": ["user": 2, "assistant": 2, "tool_call": 2, "tool_result": 2, "command": 0, "command_output": 0, "notice": 0],
         ] as NSDictionary)
     }
 

@@ -6,8 +6,16 @@ public struct Entry: Hashable, Sendable {
         case user, assistant
         case toolCall = "tool_call"
         case toolResult = "tool_result"
+        /// A slash command or a `!` shell command that the person ran. It opens a turn.
+        case command
+        /// What a command printed. It opens no turn.
+        case commandOutput = "command_output"
+        /// A background task that finished, which the harness reports with no word from the person.
+        case notice
 
         public var isTool: Bool { self == .toolCall || self == .toolResult }
+        /// An Entry that the harness writes, as a command, its output or a notice, and not the person or the model.
+        public var isHarness: Bool { self == .command || self == .commandOutput || self == .notice }
     }
 
     /// The position in the whole decoded conversation. It does not change while the vendor only adds to the
@@ -25,6 +33,8 @@ public struct Entry: Hashable, Sendable {
     public let thread: ThreadRef?
     /// A user Entry that the vendor writes for the app and not for the person, which an app draws as a Marker.
     public let meta: Meta?
+    /// On a `notice`: what the harness said about the task.
+    public let notice: Notice?
     /// The number of user turns that began up to and including this Entry. Zero before the first one.
     public let turn: Int
 
@@ -33,8 +43,24 @@ public struct Entry: Hashable, Sendable {
         case interrupt
     }
 
+    /// What a task notification says: how the task ended and, for an Agent, how much it did. The Entry's `text` is the
+    /// task's result.
+    public struct Notice: Hashable, Sendable {
+        public let status: String?
+        public let summary: String
+        public let toolUses: Int?
+        public let durationMs: Int?
+
+        public init(status: String? = nil, summary: String, toolUses: Int? = nil, durationMs: Int? = nil) {
+            self.status = status
+            self.summary = summary
+            self.toolUses = toolUses
+            self.durationMs = durationMs
+        }
+    }
+
     public init(index: Int, at: Date?, role: Role, tool: String? = nil, text: String, call: String? = nil, thread: ThreadRef? = nil,
-                meta: Meta? = nil, turn: Int = 0) {
+                meta: Meta? = nil, notice: Notice? = nil, turn: Int = 0) {
         self.index = index
         self.at = at
         self.role = role
@@ -43,6 +69,7 @@ public struct Entry: Hashable, Sendable {
         self.call = call
         self.thread = thread
         self.meta = meta
+        self.notice = notice
         self.turn = turn
     }
 }
@@ -50,7 +77,7 @@ public struct Entry: Hashable, Sendable {
 extension Entry {
     /// This Entry as the call that starts `thread`.
     func starting(_ thread: ThreadRef) -> Entry {
-        Entry(index: index, at: at, role: role, tool: tool, text: text, call: call, thread: thread, meta: meta, turn: turn)
+        Entry(index: index, at: at, role: role, tool: tool, text: text, call: call, thread: thread, meta: meta, notice: notice, turn: turn)
     }
 }
 

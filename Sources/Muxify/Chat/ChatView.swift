@@ -218,6 +218,8 @@ final class ChatView {
     private(set) var stack: [ChatConversation] = [ChatConversation(serial: 0, thread: nil)]
 
     @ObservationIgnored private var anchors: [String: ChatScrollAnchor] = [:]
+    /// The Tool groups the user opened in each conversation, by the key of `anchorKey`, kept while the Window lives.
+    @ObservationIgnored private var groupsOpened: [String: Set<String>] = [:]
     /// The threads open in each Pane the view left, with the id of the Pane's conversation that they belong to.
     @ObservationIgnored private var openThreads: [String: [ChatConversation.Thread]] = [:]
     @ObservationIgnored private var subscriptions: [Int: EnvironmentSubscription] = [:]
@@ -606,12 +608,23 @@ final class ChatView {
         anchors[key] = anchor
     }
 
+    func openGroups(for key: String?) -> Set<String> {
+        key.flatMap { groupsOpened[$0] } ?? []
+    }
+
+    func setOpenGroups(_ groups: Set<String>, for key: String?) {
+        guard let key else { return }
+        groupsOpened[key] = groups.isEmpty ? nil : groups
+    }
+
     // MARK: Focus
 
     /// Whether keys typed in the window are for the Chat View: its list or its input has Focus.
     var hasKeyFocus: Bool {
         guard let keyView, let window = keyView.window else { return false }
-        return window.firstResponder === keyView || inputView.map { window.firstResponder === $0 } == true
+        // A row's text view, where the user selected text, is inside the list.
+        return window.firstResponder === keyView || (window.firstResponder as? NSView)?.isDescendant(of: keyView) == true
+            || inputView.map { window.firstResponder === $0 } == true
     }
 
     /// A key that types text, typed on the list: the input takes Focus and the key. ↩ only moves Focus, so it never sends

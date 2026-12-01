@@ -14,7 +14,8 @@ final class ProtocolWireTests: XCTestCase {
 
     /// The Conversation Feed (`conversation`), pinned in `8-conversation`. The phone copies these frames. A client that
     /// declared the capability subscribes to a Pane and gets a `head` and the Entries after `after`, one of them cut at 4 KiB
-    /// and one that starts a sub-agent; a Marker comes before the Entry it names. It subscribes to the sub-agent by its
+    /// and one that starts a sub-agent; a Marker comes before the Entry it names. A slash command, its output and two task notices follow as `command`, `command_output`
+    /// and `notice` Entries. It subscribes to the sub-agent by its
     /// thread, from the Entry that it holds. A `/clear` gives a `head` with a new id, and Entries from 0. Older Entries and
     /// a whole Entry come as `conversation_entries`. A client that did not declare it is answered `unsupported`.
     private func conversationFrames() throws -> [Data] {
@@ -38,6 +39,16 @@ final class ProtocolWireTests: XCTestCase {
                                            call: "toolu_01HGFknBnTTa2hkvQmqjTndF", thread: started, turn: 1)),
         ]
         let aborted = Marker(before: 5, kind: .aborted)
+        // What the harness wrote after the abort: a command opens turn 2, its output and the notices open none.
+        let harness = [
+            ConversationEntry(entry: Entry(index: 5, at: at("2026-11-28T09:20:01.002Z"), role: .command, text: "/cost", turn: 2)),
+            ConversationEntry(entry: Entry(index: 6, at: at("2026-11-28T09:20:01.310Z"), role: .commandOutput, text: "Total cost: $0.42", turn: 2)),
+            ConversationEntry(entry: Entry(index: 7, at: at("2026-11-28T09:20:09.775Z"), role: .notice, text: "Parse is called from 3 files.",
+                                           notice: Entry.Notice(status: "completed", summary: #"Agent "Find callers of Parse" completed"#,
+                                                                toolUses: 33, durationMs: 555586), turn: 2)),
+            ConversationEntry(entry: Entry(index: 8, at: at("2026-11-28T09:20:11.040Z"), role: .notice, text: "",
+                                           notice: Entry.Notice(summary: #"Background command "make verify" failed (exit code 2)"#), turn: 2)),
+        ]
         let child = [
             ConversationEntry(entry: Entry(index: 0, at: at("2026-11-28T09:14:13.004Z"), role: .user, text: "List every caller of Parse", turn: 1)),
             ConversationEntry(entry: Entry(index: 1, at: at("2026-11-28T09:14:14.310Z"), role: .assistant, text: "Searching for callers.", turn: 1)),
@@ -54,6 +65,7 @@ final class ProtocolWireTests: XCTestCase {
             try item(1, .entry(entries[0])), try item(1, .entry(entries[1])), try item(1, .entry(entries[2])), try item(1, .entry(entries[3])),
             try item(1, .entry(entries[4])),
             try item(1, .marker(aborted)),
+            try item(1, .entry(harness[0])), try item(1, .entry(harness[1])), try item(1, .entry(harness[2])), try item(1, .entry(harness[3])),
             try ProtocolLine.request(id: 2, HostRequest.subscribe(.conversation(
                 ConversationSubscription(.thread(id: thread, kind: .claude, parent: parent), after: 0, have: thread)))),
             try item(2, .head(ConversationHead(agent: .claude, id: thread, count: 3, status: nil))),
@@ -872,6 +884,15 @@ final class ProtocolWireTests: XCTestCase {
              #"{"entry":{"at":"2025-11-28T09:10:00.250Z","call":"t1","index":5,"role":"tool_call","text":"{}","thread":{"id":"a1","kind":"claude","title":"Find callers"},"tool":"Agent","turn":2}}"#),
             (.entry(ConversationEntry(entry: Entry(index: 6, at: nil, role: .user, text: "[summary]", meta: .compactSummary, turn: 1), clipped: 9000)),
              #"{"entry":{"clipped":9000,"index":6,"meta":"compact_summary","role":"user","text":"[summary]","turn":1}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 7, at: nil, role: .command, text: "! git status -sb", turn: 3))),
+             #"{"entry":{"index":7,"role":"command","text":"! git status -sb","turn":3}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 8, at: nil, role: .commandOutput, text: "On branch master", turn: 3))),
+             #"{"entry":{"index":8,"role":"command_output","text":"On branch master","turn":3}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 9, at: nil, role: .notice, text: "done",
+                                                   notice: Entry.Notice(status: "completed", summary: "Agent finished", toolUses: 3, durationMs: 90_000), turn: 3))),
+             #"{"entry":{"index":9,"notice":{"duration_ms":90000,"status":"completed","summary":"Agent finished","tool_uses":3},"role":"notice","text":"done","turn":3}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 10, at: nil, role: .notice, text: "", notice: Entry.Notice(summary: "Task ended"), turn: 3))),
+             #"{"entry":{"index":10,"notice":{"summary":"Task ended"},"role":"notice","text":"","turn":3}}"#),
             (.marker(Marker(before: 6, kind: .compacted)), #"{"marker":{"before":6,"kind":"compacted"}}"#),
             (.marker(Marker(before: 9, kind: .apiError)), #"{"marker":{"before":9,"kind":"api_error"}}"#),
         ] {

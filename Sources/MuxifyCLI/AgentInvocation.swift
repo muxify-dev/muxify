@@ -352,7 +352,8 @@ extension AgentConversationInvocation {
         var parts = [phrase]
         if result.hiddenByRole > 0 {
             let hidden = Entry.Role.allCases.filter { !selection.roles.contains($0) }
-            let what = !selection.tools.isEmpty ? "other" : hidden.allSatisfy(\.isTool) ? "tool" : list(hidden.map(\.rawValue))
+            let what = !selection.tools.isEmpty ? "other" : hidden.allSatisfy(\.isTool) ? "tool"
+                : hidden.allSatisfy { $0.isTool || $0.isHarness } ? "tool and harness" : list(hidden.map(\.rawValue))
             parts.append("\(result.hiddenByRole) \(what) Entries hidden")
         }
         if result.cut > 0, let limit = selection.maxChars { parts.append("\(result.cut) Entries cut at \(limit) characters") }

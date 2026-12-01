@@ -6,7 +6,7 @@ import os
 /// Lets scripts/verify drive a Debug build through its accessibility tree.
 /// The script writes `command.json` (with a fresh nonce) into the folder
 /// named by MUXIFY_TEST_DRIVER; a timer on the main run loop answers each new
-/// nonce in `result.json`. Commands: dump, press, set, focus, action, drag, hover, snapshot, responder, scroll, stall,
+/// nonce in `result.json`. Commands: dump, press, set, focus, action, drag, hover, snapshot, responder, copy_selection, scroll, stall,
 /// idle_clock, card_rebuild, binding, keybind, counts, menus, menu, each with the option `reveal` that scrolls the target into view first, and `watch` that reads
 /// frames of elements in each drawn frame after it. None of
 /// them activates the app, opens a menu or moves the pointer, so a run never takes focus.
@@ -291,6 +291,13 @@ enum TestDriver {
             (1...8).map { NSPoint(x: from.x, y: from.y + (stopY - from.y) * CGFloat($0) / 8) }
         }
 
+        /// Whether the press lands on a text view, or on a Chat View row, whose text view comes with the press.
+        private static func followsTheMouseInALoop(under point: NSPoint, in window: NSWindow) -> Bool {
+            guard let content = window.contentView, let parent = content.superview else { return false }
+            let hit = content.hitTest(parent.convert(window.convertPoint(fromScreen: point), from: nil))
+            return hit is NSTextView || hit is ChatRowView
+        }
+
         func step() -> [String: Any]? {
             if moves.isEmpty, let pendingDestination, let held = lastPoint {
                 let found = pendingDestination.frame.map(NSValue.init(rect:))
@@ -326,10 +333,12 @@ enum TestDriver {
             let (type, point) = moves.removeFirst()
             lastPoint = point
             if type == .leftMouseDown { presses += 1 }
-            // A text field follows the mouse in a loop of its own until the mouse up comes from the queue.
-            if type == .leftMouseDown, let up = moves.first, up.type == .leftMouseUp {
-                moves.removeFirst()
-                event(up.type, at: up.point).map { NSApp.postEvent($0, atStart: false) }
+            // A text field or a text view follows the mouse in a loop of its own until the mouse up comes from the queue,
+            // and a timer does not run in that loop: the rest of the path goes to the queue before the press.
+            if type == .leftMouseDown, moves.first?.type == .leftMouseUp || Self.followsTheMouseInALoop(under: point, in: window) {
+                let rest = moves
+                moves = []
+                for move in rest { event(move.type, at: move.point).map { NSApp.postEvent($0, atStart: false) } }
             }
             event(type, at: point).map(NSApp.sendEvent)
             return nil
@@ -578,6 +587,33 @@ enum TestDriver {
                 window.sendEvent(event)
             }
             return ["rows": [], "pressed": true]
+        }
+        // The text that the first App Window's first responder has selected, and what its Copy puts on the pasteboard: the
+        // action ⌘C sends, sent to that responder directly, as the window is not key. The pasteboard has what it had again after.
+        if name == "copy_selection" {
+            guard let window = NSApp.windows.first(where: { $0.isVisible && $0.windowController is AppWindowController }) else {
+                return ["rows": [], "pressed": false]
+            }
+            var result: [String: Any] = ["rows": [], "pressed": true]
+            let responder = window.firstResponder
+            result["responder"] = responder.map { String(describing: type(of: $0)) } ?? ""
+            if let view = responder as? NSTextView {
+                result["selected"] = (view.string as NSString).substring(with: view.selectedRange())
+            }
+            let pasteboard = NSPasteboard.general
+            let before = pasteboard.pasteboardItems?.map { item in
+                Dictionary(uniqueKeysWithValues: item.types.compactMap { type in item.data(forType: type).map { (type, $0) } })
+            } ?? []
+            pasteboard.clearContents()
+            result["sent"] = responder.map { $0.responds(to: #selector(NSText.copy(_:))) && NSApp.sendAction(#selector(NSText.copy(_:)), to: $0, from: nil) } ?? false
+            result["copied"] = pasteboard.string(forType: .string) ?? ""
+            pasteboard.clearContents()
+            for saved in before {
+                let item = NSPasteboardItem()
+                for (type, data) in saved { item.setData(data, forType: type) }
+                pasteboard.writeObjects([item])
+            }
+            return result
         }
         if name == "responder" {
             let classes = NSApp.windows.filter(\.isVisible).compactMap { $0.firstResponder.map { String(describing: type(of: $0)) } }

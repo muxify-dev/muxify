@@ -8,6 +8,7 @@ struct EntryPart {
     let text: String
     var call: String? = nil
     var meta: Entry.Meta? = nil
+    var notice: Entry.Notice? = nil
 }
 
 /// What a decoder reads from one record, in the order of the conversation. The reader turns the items into Entries and
@@ -70,6 +71,7 @@ enum TranscriptFormat {
             if text.hasPrefix(claudeInterruptPrefix) {
                 return [.marker(.aborted), .entry(EntryPart(at: at, role: role, text: text, meta: .interrupt))]
             }
+            if let harness = ClaudeHarnessRecord(text, origin: origin) { return harness.items(at: at) }
             return isMachineMade ? [.entry(EntryPart(at: at, role: role, text: text))] : prompt(at: at, text: text)
         }
         let errorMarker: [TranscriptItem] = record["isApiErrorMessage"] as? Bool == true ? [.marker(.apiError)] : []
