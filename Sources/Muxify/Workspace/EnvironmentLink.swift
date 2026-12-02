@@ -26,7 +26,11 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     /// current Session and say nothing.
     static let topicWindows = EnvironmentFeatures(rawValue: 1 << 7)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows]
+    /// New Folder in Add a Session and Start a Session…: the Environment makes a folder in a `sessions.paths` root on its
+    /// own machine. A Host Server without `new-session-path` does not know the request.
+    static let newFolder = EnvironmentFeatures(rawValue: 1 << 8)
+
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows, .newFolder]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces
@@ -101,10 +105,13 @@ struct AttachmentEnd {
 enum EnvironmentLinkError: Error, Equatable, CustomStringConvertible {
     /// The Environment does not serve what was asked: the link lacks its feature.
     case unsupported(String)
+    /// The Environment's own words for why it did not do it, as `NewFolderRefusal` words them.
+    case refused(String)
 
     var description: String {
         switch self {
         case .unsupported(let what): "\(what) is unavailable on this Environment."
+        case .refused(let message): message
         }
     }
 
@@ -187,6 +194,9 @@ protocol EnvironmentLink: AnyObject {
     func snapshotNow() throws -> TmuxSnapshot
     /// The Session Path discovery output for `roots`, as `SessionPathDiscovery` reads it; nil when there is none.
     func sessionPathOutput(roots: [SessionPathRoot], arguments: [String]) async throws -> String?
+    /// Makes the folder `path` on the Environment's machine, which `roots` make a Session Path of (`NewSessionPath`), and
+    /// returns the folder as that machine spells it. It needs `.newFolder`.
+    func makeSessionPath(_ path: String, roots: [SessionPathRoot]) async throws -> String
     /// Pastes the attachments into the Client's current Pane, uploading files first where they are not on this Mac.
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String
     /// The command line that attaches the App Window's terminal.
