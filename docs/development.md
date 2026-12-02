@@ -313,9 +313,12 @@ The app then writes to `~/Library/Logs/Muxify/`:
     files it counted, and `commits` for `history` and `log`).
   - `event=diff`, when a diff that the Git View waited for shows:
     `open_ms`, from the open to its first diff, or `selection_ms`, from the
-    selection that asked for it; `from`, `git` when git was read for it or
-    `held` when it is what the Git View already held; and `rows`, the
-    diff's rows.
+    selection that asked for it; `from`, `git` when git was read for it,
+    `store` when it came from the diffs its Environment's Git Views share,
+    or `held` when it is what the Git View already held; and `rows`, the
+    diff's rows. A change's diff that came from the store is then read
+    again, and replaced only when git's output differs; that read writes
+    no `diff` record.
 
   An open is timed until its frame and its first diff have shown and its
   Changes part has answered; an open with nothing to show in the diff pane

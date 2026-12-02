@@ -275,8 +275,8 @@ protocol EnvironmentLink: AnyObject {
 
     // MARK: Git
 
-    /// Runs one of the Git View's reads on the repository's machine (ADR 0087). A link without `.git` throws
-    /// `unsupported`.
+    /// Runs one of the Git View's reads on the repository's machine (ADR 0087). Cancelling the task stops it: the Local
+    /// link stops its git, and a Host's link sends `cancel`. A link without `.git` throws `unsupported`.
     func git(_ read: GitRead) async throws -> GitAnswer
     /// Runs one of the Git View's writes that need no network on the repository's machine (ADR 0087), and answers
     /// what git printed. It is never sent again: one whose answer the link lost may or may not have happened. A link
@@ -391,10 +391,17 @@ enum EnvironmentLinks {
         return HostEnvironmentLink.overSSH(environment: environment, sshExecutable: sshExecutable)
     }
 
-    /// Runs a Git View read on this Mac, off the main thread.
+    /// Runs a Git View read on this Mac, off the main thread. Cancelling the task stops its git.
     static func readGit(_ read: GitRead) async throws -> GitAnswer {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try GitReader().run(read) }) }
+        let runner = CommandRunner()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result { try GitReader(scripts: LocalScripts(runner: runner)).run(read) })
+                }
+            }
+        } onCancel: {
+            runner.cancel()
         }
     }
 

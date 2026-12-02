@@ -728,6 +728,8 @@ final class HostEnvironmentLink: EnvironmentLink {
             case .text:
                 var data = Data()
                 for try await chunk in client.stream(HostRequest.git(read)) { data.append(chunk) }
+                // A cancelled stream ends early, without an error.
+                try Task.checkCancellation()
                 return .text(String(decoding: data, as: UTF8.self))
             }
         } catch let error as ProtocolError {

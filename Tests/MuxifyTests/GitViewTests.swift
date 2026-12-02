@@ -1198,6 +1198,33 @@ final class GitScriptTests: XCTestCase {
         let stash = try run(GitReads.gitScript, repository, "stash", "show", "--patch", "--no-color", "stash@{0}")
         XCTAssertEqual(GitPatch.parse(stash).files.first?.hunks.first?.lines.last?.text, "stashed")
     }
+
+    /// A Local read that a new selection stops ends its git at once: a change's diff, whose script runs git without
+    /// `exec`, here through a textconv that would run for 30 s.
+    func testCancellingALocalReadEndsItsGit() async throws {
+        let pid = directory.url.appendingPathComponent("textconv.pid").path
+        let textconv = directory.url.appendingPathComponent("slow")
+        try "#!/bin/sh\necho $$ > '\(pid)'\nexec sleep 30\n".write(to: textconv, atomically: true, encoding: .utf8)
+        XCTAssertEqual(chmod(textconv.path, 0o755), 0)
+        try run("""
+        cd "$1" && printf 'slow.txt diff=slow\\n' > .gitattributes && git config diff.slow.textconv "$2"
+        printf 'one\\n' > slow.txt && git add .gitattributes slow.txt && git commit -q -m slow && printf 'two\\n' >> slow.txt
+        """, repository, textconv.path)
+
+        let read = Task { try await EnvironmentLinks.readGit(.change(root: repository, path: "slow.txt", from: nil, context: 3,
+                                                                      groups: [.unstaged])) }
+        var sleeper: Int32?
+        await eventually("git did not run the textconv") {
+            sleeper = (try? String(contentsOfFile: pid, encoding: .utf8)).flatMap { Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            return sleeper != nil
+        }
+        read.cancel()
+        do {
+            let answer = try await read.value
+            XCTFail("the cancelled read answered \(answer)")
+        } catch {}
+        await eventually("the cancelled read's git ran on") { kill(sleeper ?? 0, 0) != 0 }
+    }
 }
 
 @MainActor
@@ -3832,6 +3859,188 @@ final class GitViewSharedReadsTests: XCTestCase {
         XCTAssertEqual(reads.diff("diff 0")?.id, "commit:0")
         XCTAssertEqual(reads.diff("diff new")?.id, "commit:new")
         for index in 2..<GitReadCache.diffLimit { XCTAssertNotNil(reads.diff("diff \(index)"), "diff \(index) went first") }
+    }
+}
+
+/// Moving between items never waits on a timer or a stale read: a move reads its diff at once and stops the read of the
+/// last one, and a diff its Environment's Git Views keep shows at once.
+@MainActor
+final class GitViewNavigationTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        // A read the store applies asks whether the app is active.
+        _ = NSApplication.shared
+    }
+
+    override func tearDown() {
+        // A read the test left waiting ends, as the link's would when its App Window closes.
+        for waiting in held { waiting.continuation.resume(throwing: TmuxError.notReady) }
+        held = []
+        super.tearDown()
+    }
+
+    /// The reads waiting for an answer, in the order they were sent.
+    private var held: [(read: GitRead, continuation: CheckedContinuation<GitAnswer, Error>)] = []
+    /// The reads whose task was cancelled, in order.
+    private var stopped: [GitRead] = []
+
+    private let changes = GitChangesPart(root: "/repo", repositoryName: "repo", commonDirectory: "/repo/.git", head: "feature",
+                                         changes: [GitChange(index: " ", worktree: "M", path: "a.txt", additions: 1, deletions: 0),
+                                                   GitChange(index: " ", worktree: "M", path: "b.txt", additions: 1, deletions: 0)])
+    private let branches = GitBranchesPart(branches: [
+        GitBranch(name: "feature", sha: "f1", isHead: true, upstream: nil, track: "", date: nil, worktreePath: nil),
+        GitBranch(name: "main", sha: "m1", isHead: false, upstream: nil, track: "", date: nil, worktreePath: nil),
+    ], mainBranch: "main")
+    private let history = GitLog(commits: [GitCommit(sha: "f1f1f1f1", author: "Me", date: Date(timeIntervalSince1970: 0), tags: [],
+                                                     subject: "Feature")])
+
+    private func diff(of path: String) -> GitRead {
+        .change(root: "/repo", path: path, from: nil, context: 3, groups: [.unstaged])
+    }
+
+    /// What git prints for a change's diff that adds `lines` after a line `one`.
+    private func patch(_ path: String, adding lines: [String]) -> String {
+        "\n\u{1E}unstaged\ndiff --git a/\(path) b/\(path)\n--- a/\(path)\n+++ b/\(path)\n@@ -1 +1,\(lines.count + 1) @@\n one\n"
+            + lines.map { "+\($0)\n" }.joined()
+    }
+
+    /// A Git View opened on `/repo` with its four parts read; every other read waits.
+    private func openGitView() async -> (WorkspaceStore, FakeEnvironmentLink, GitView) {
+        let link = FakeEnvironmentLink(isOnThisMac: false)
+        link.gitAnswer = { [unowned self] read in
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { self.held.append((read, $0)) }
+            } onCancel: { [unowned self] in
+                // The Git View cancels on the main thread.
+                MainActor.assumeIsolated { self.stopped.append(read) }
+            }
+        }
+        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(),
+                                   visitStore: isolatedVisits()) { _ in link }
+        store.startLinkForTesting()
+        let tty = "/dev/ttys042"
+        link.send(.snapshot(TmuxSnapshot(windows: [.fixture(path: "/repo")], clients: [TmuxClient(tty: tty, sessionID: "$1", windowID: "@1")],
+                                         panes: [], serverRunning: true, serverID: "test", ownClientTTY: tty)))
+        let gitView = store.gitView(for: "@1")
+        gitView.open()
+        await answer(.changes(folder: "/repo"), with: .changes(changes))
+        await answer(.branches(folder: "/repo"), with: .branches(branches))
+        await answer(.history(folder: "/repo"), with: .log(history))
+        await answer(.stashes(folder: "/repo"), with: .stashes(GitStashesPart()))
+        await eventually("the parts did not show") {
+            gitView.changesPart.value != nil && gitView.branchesPart.value != nil && gitView.historyPart.value != nil
+                && gitView.stashesPart.value != nil
+        }
+        return (store, link, gitView)
+    }
+
+    /// Answers the first read held that is `read`, once it waits.
+    private func answer(_ read: GitRead, with answer: GitAnswer) async {
+        await eventually("no \(read) waits") { self.held.contains { $0.read == read } }
+        guard let index = held.firstIndex(where: { $0.read == read }) else { return }
+        held.remove(at: index).continuation.resume(returning: answer)
+    }
+
+    /// Runs what waits for the main actor, and no timer: a read sent in the same turn as a key is sent by then.
+    private func yields(until done: () -> Bool) async {
+        for _ in 0..<50 where !done() { await Task.yield() }
+    }
+
+    func testAMoveReadsItsDiffAtOnceAndStopsTheReadOfTheLastOneWhoseAnswerNeverShows() async {
+        let (store, link, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        XCTAssertEqual(gitView.level.selection, "change:a.txt")
+        await eventually("the first change's diff was not read") { self.held.contains { $0.read == self.diff(of: "a.txt") } }
+
+        gitView.perform(.down)
+        XCTAssertEqual(gitView.level.selection, "change:b.txt")
+        await yields { link.gitReads.last == diff(of: "b.txt") }
+        XCTAssertEqual(link.gitReads.last, diff(of: "b.txt"), "the move's diff was not read in the same turn as the key")
+        XCTAssertEqual(stopped, [diff(of: "a.txt")], "the move did not stop the read of the last selection")
+
+        // The stopped read answers anyway: it neither shows nor is kept.
+        await answer(diff(of: "a.txt"), with: .text(patch("a.txt", adding: ["stale"])))
+        await answer(diff(of: "b.txt"), with: .text(patch("b.txt", adding: ["two"])))
+        await eventually("the move's diff did not show") { gitView.content?.output == self.patch("b.txt", adding: ["two"]) }
+        gitView.perform(.up)
+        XCTAssertEqual(gitView.content?.output, patch("b.txt", adding: ["two"]), "the stopped read's answer was kept")
+        await yields { link.gitReads.last == diff(of: "a.txt") }
+        XCTAssertEqual(link.gitReads.filter { $0 == diff(of: "a.txt") }.count, 2, "the change was not read again")
+
+        // A branch's history is read in the same turn as the key, and a move off it stops the read.
+        gitView.perform(.tab(.branches))
+        XCTAssertEqual(gitView.level.selection, "branch:feature")
+        gitView.perform(.down)
+        XCTAssertEqual(gitView.level.selection, "branch:main")
+        let log = GitRead.log(root: "/repo", branch: "main")
+        await yields { link.gitReads.last == log }
+        XCTAssertEqual(link.gitReads.last, log, "the branch's history was not read in the same turn as the key")
+        gitView.perform(.up)
+        await yields { stopped.last == log }
+        XCTAssertEqual(stopped.last, log, "a move off the branch did not stop the read of its history")
+    }
+
+    func testACommitAndABranchsHistoryTheStoreKeepsShowWithNoRead() async {
+        let (store, link, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        let commit = GitRead.commit(root: "/repo", sha: "f1f1f1f1"), log = GitRead.log(root: "/repo", branch: "main")
+        gitView.perform(.tab(.history))
+        await answer(commit, with: .text(""))
+        await eventually("the commit's diff did not show") { gitView.content?.id == "commit:f1f1f1f1" }
+        gitView.perform(.tab(.branches))
+        gitView.perform(.down)
+        await answer(log, with: .log(history))
+        await eventually("the branch's card did not show its history") { gitView.request()?.id == "branch:main:f1f1f1f1" }
+
+        gitView.perform(.tab(.history))
+        XCTAssertEqual(gitView.content?.id, "commit:f1f1f1f1", "the kept commit did not show at once")
+        gitView.perform(.tab(.branches))
+        XCTAssertEqual(gitView.level.selection, "branch:main")
+        XCTAssertEqual(gitView.request()?.id, "branch:main:f1f1f1f1", "the kept history did not show at once")
+        let reads = await settled("the reads did not settle") { link.gitReads }
+        XCTAssertEqual(reads.filter { $0 == commit }.count, 1, "a kept commit was read again")
+        XCTAssertEqual(reads.filter { $0 == log }.count, 1, "a kept branch's history was read again")
+    }
+
+    func testAChangeTheStoreKeepsShowsAtOnceThenIsReplacedOnlyWhenGitsOutputDiffersKeepingThePosition() async {
+        let (store, link, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        let first = patch("a.txt", adding: ["two"])
+        await answer(diff(of: "a.txt"), with: .text(first))
+        await eventually("the first diff did not show") { gitView.content?.output == first }
+
+        /// Moves to b.txt and back: a.txt shows what was kept at once, and git is asked again.
+        func moveAwayAndBack() async {
+            gitView.perform(.down)
+            await answer(diff(of: "b.txt"), with: .text(patch("b.txt", adding: ["b"])))
+            await eventually("b.txt's diff did not show") { gitView.content?.id == gitView.request()?.id }
+            let reads = link.gitReads.count
+            gitView.perform(.up)
+            XCTAssertEqual(gitView.content?.output, first, "the kept change did not show at once")
+            await yields { link.gitReads.count > reads }
+            XCTAssertEqual(link.gitReads.last, diff(of: "a.txt"), "the kept change was not read again")
+            // The cursor on the added line, to see that it stays.
+            gitView.perform(.focusDiff)
+            gitView.perform(.down)
+            gitView.perform(.focusList)
+        }
+
+        await moveAwayAndBack()
+        let cursor = gitView.cursor, top = gitView.scrollRow
+        XCTAssertNotNil(cursor)
+        await answer(diff(of: "a.txt"), with: .text(first))
+        // absence: git's same output again changes nothing.
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(gitView.content?.output, first)
+        XCTAssertEqual(gitView.cursor, cursor, "the same output moved the cursor")
+        XCTAssertEqual(gitView.scrollRow, top, "the same output scrolled the diff")
+
+        await moveAwayAndBack()
+        let newer = patch("a.txt", adding: ["two", "three"])
+        await answer(diff(of: "a.txt"), with: .text(newer))
+        await eventually("git's newer output did not replace the kept diff") { gitView.content?.output == newer }
+        XCTAssertEqual(gitView.cursor, cursor, "the newer output moved the cursor")
+        XCTAssertEqual(gitView.scrollRow, top, "the newer output scrolled the diff")
     }
 }
 

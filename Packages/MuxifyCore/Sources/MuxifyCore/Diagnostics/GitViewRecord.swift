@@ -8,9 +8,10 @@ public enum GitViewRecord: Equatable, Sendable {
         case open, selection
     }
 
-    /// Where a diff that showed came from: a git read, or what the Git View already held.
+    /// Where a diff that showed came from: a git read, the diffs its Environment's Git Views share, or what the Git View
+    /// already held.
     public enum Source: String, Sendable {
-        case git, held
+        case git, store, held
     }
 
     /// The frame first showed, `open` seconds after the open.

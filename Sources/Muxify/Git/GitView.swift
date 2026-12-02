@@ -467,9 +467,8 @@ final class GitView {
     /// The diff the Git View waits to show, and what its `git_view` line times it from, by system uptime.
     @ObservationIgnored private var awaitedDiff: (id: String, since: GitViewRecord.Since, start: TimeInterval)?
     @ObservationIgnored private var readingWork: DispatchWorkItem?
-    @ObservationIgnored private var contentWork: DispatchWorkItem?
-    @ObservationIgnored private var loadingID: String?
-    @ObservationIgnored private var logWork: DispatchWorkItem?
+    /// The read of the selection's diff, by its request's id, which a read for another diff stops.
+    @ObservationIgnored private var diffRead: (id: String, task: Task<Void, Never>?)?
     /// Git commands that change the repository, run one at a time.
     @ObservationIgnored private var writes: [Write] = []
     /// The parts that the writes run since the last read after them can have changed.
@@ -478,8 +477,9 @@ final class GitView {
     var queuedWrites: [WriteCommand] { writes.map(\.command) }
     /// The network commands started, for tests, which have no store to run them.
     private(set) var networkCommands: [GitNetwork] = []
-    /// The branch and commit whose history is being read.
-    @ObservationIgnored private var readingLog: String?
+    /// The read of the history of the branch selected or gone into, by the branch and its commit, which a read for
+    /// another branch stops.
+    @ObservationIgnored private var logRead: (branch: String, task: Task<Void, Never>?)?
     @ObservationIgnored private var shownScope = Scope.all
     /// v: moving the cursor extends the range, as in lazygit.
     @ObservationIgnored private var isRangeSelecting = false
@@ -615,12 +615,11 @@ final class GitView {
         writeError = nil
         wantsFocus = false
         wantsEditor = false
-        contentWork?.cancel()
-        loadingID = nil
+        stopDiffRead()
         opening = nil
         awaitedDiff = nil
-        logWork?.cancel()
-        readingLog = nil
+        logRead?.task?.cancel()
+        logRead = nil
         stopRefreshing()
         let responder = previousResponder
         previousResponder = nil
@@ -1504,14 +1503,14 @@ final class GitView {
     }
 
     /// Opens the file in the editor, unless it's gone from the working tree.
-    /// The selection's diff is read a moment after the selection moves, so
-    /// `e` right after `j` waits for it: the line comes from the diff. Leaving
-    /// the Window meanwhile still opens the editor, but doesn't come back to it.
+    /// The selection's diff can still be reading, so `e` right after `j`
+    /// waits for it: the line comes from the diff. Leaving the Window
+    /// meanwhile still opens the editor, but doesn't come back to it.
     func openInEditor() {
         guard let store, let root = snapshot?.root, let request = request() else { return }
         guard content?.id == request.id else {
             wantsEditor = true
-            if loadingID != request.id { loadContent(reload: true) }
+            if diffRead?.id != request.id { loadContent(reload: true) }
             return
         }
         guard let target = editorTarget else { return }
@@ -3194,17 +3193,22 @@ final class GitView {
     }
 
     /// The cursor's row, unless scrolled out of sight; keys then start from
-    /// the top of the pane.
+    /// the top of the pane. A diff shown at once, from its Environment's
+    /// reads, can take a key before its rows report their frames: a row
+    /// without one is on screen within a screen of the top.
     private func visibleCursor() -> Int? {
-        guard let row = cursor?.row, diffRows.indices.contains(row), let frame = lineFrames[row],
-              frame.maxY > 0, frame.minY < diffHeight else { return nil }
-        return row
+        guard let row = cursor?.row, diffRows.indices.contains(row) else { return nil }
+        guard let frame = lineFrames[row] else { return (topIndex..<topIndex + rowsOnScreen).contains(row) ? row : nil }
+        return frame.maxY > 0 && frame.minY < diffHeight ? row : nil
     }
+
+    /// About how many rows the pane shows.
+    private var rowsOnScreen: Int { max(8, Int(diffHeight / textMetrics.lineHeight)) }
 
     /// The first change on screen, as lazygit starts on the first change.
     private func firstLine() -> Int? {
         let lines = diffRows.indices.dropFirst(topIndex).filter { diffRows[$0].isLine }
-        let onScreen = lines.prefix(max(8, Int(diffHeight / textMetrics.lineHeight)))
+        let onScreen = lines.prefix(rowsOnScreen)
         return onScreen.first { diffRows[$0].isChange } ?? lines.first ?? diffRows.indices.last { diffRows[$0].isLine }
     }
 
@@ -3619,37 +3623,34 @@ final class GitView {
         return items[min(old, items.count - 1)].id
     }
 
-    /// Reads the history of the branch selected in Branches or gone into,
-    /// unless it's read at the commit the branch is at.
+    /// Reads the history of the branch selected in Branches or gone into at
+    /// once, unless its Environment's reads keep it at the commit the branch
+    /// is at. A read for another branch stops: its history would not show.
     private func readBranchLog() {
         let item = list == .branch ? level.owner : list == .branches ? selectedItem : nil
-        guard case .branch(let branch)? = item, !branch.isHead, branchLog(of: branch)?.sha != branch.sha,
-              readingLog != "\(branch.name) \(branch.sha)" else { return }
-        logWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.runLog(of: branch) }
-        }
-        logWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
-    }
-
-    private func runLog(of branch: GitBranch) {
-        guard store != nil, let root = snapshot?.root, let repository = location?.repository else { return }
-        readingLog = "\(branch.name) \(branch.sha)"
-        readGit(.log(root: root, branch: branch.name), \.log) { [weak self] result in
+        var wanted: GitBranch?
+        if case .branch(let branch)? = item, !branch.isHead, branchLog(of: branch)?.sha != branch.sha { wanted = branch }
+        let key = wanted.map { "\($0.name) \($0.sha)" }
+        guard logRead?.branch != key else { return }
+        logRead?.task?.cancel()
+        logRead = nil
+        guard let branch = wanted, let key, store != nil, let root = snapshot?.root, let repository = location?.repository else { return }
+        logRead = (key, nil)
+        let task = readGit(.log(root: root, branch: branch.name), \.log) { [weak self] result in
             guard let self, self.isOpen else { return }
+            self.logRead = nil
             switch result {
             case .success(let log): self.didRead(log, of: branch, in: repository)
             case .failure(let error): self.didRead(GitLog(error: Self.message(for: error)), of: branch, in: repository)
             }
         }
+        logRead?.task = task
     }
 
     /// A branch's history was read: its card lists it, and its commits keep
     /// their selection, else select the commit now where it was, or the
     /// first.
     private func didRead(_ log: GitLog, of branch: GitBranch, in repository: String) {
-        if readingLog == "\(branch.name) \(branch.sha)" { readingLog = nil }
         let previous = levels[.branches].flatMap { $0.count > 1 ? items(for: $0[1]).map(\.id) : nil } ?? []
         sharedReads.keep(log, of: branch, in: repository, from: self)
         if var stack = levels[.branches], stack.count > 1, case .branch(let owner)? = stack[1].owner, owner.name == branch.name {
@@ -3684,12 +3685,13 @@ final class GitView {
         }
     }
 
-    /// Reads the diff soon, so holding j doesn't start a git process per
-    /// row.
+    /// Shows the selection's diff: at once when its Environment's reads keep
+    /// it, else read now. A read for another diff stops: its answer would not
+    /// show, and holding j runs one git process at a time, as in lazygit.
     private func loadContent(reload: Bool = false) {
-        contentWork?.cancel()
-        guard let request = request() else {
-            loadingID = nil
+        let request = request()
+        if diffRead?.id != request?.id { stopDiffRead() }
+        guard let request else {
             awaitedDiff = nil
             content = nil
             diffRows = []
@@ -3706,28 +3708,27 @@ final class GitView {
             return
         }
         awaitDiff(request.id, reload: reload)
-        // Commits, stashes and comparisons don't change: one read by any Git View of the repository shows without git.
-        if request.isFixed, let location, let kept = sharedReads.diff(diffKey(for: request, at: location)) {
-            show(kept: kept, for: request, from: .held)
-            return
+        // A diff that any Git View of the Environment read shows at once. Commits, stashes and comparisons don't change,
+        // so they show without git. A change is read again, and replaced only when git's output differs.
+        if let location, let kept = sharedReads.diff(diffKey(for: request, at: location)) {
+            show(kept: kept, for: request, from: .store)
+            if request.isFixed { return }
         }
         if let output = request.localOutput {
             show(output, for: request, from: .held)
             return
         }
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.run(request) }
-        }
-        contentWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (reload ? 0 : 0.06), execute: work)
+        // A refresh reads a change again: a read still running may have missed what changed.
+        if diffRead == nil || reload && !request.isFixed { run(request) }
     }
 
     private func run(_ request: Request) {
+        stopDiffRead()
         guard store != nil, let read = request.read else { return }
-        loadingID = request.id
-        readGit(read, \.text) { [weak self] result in
-            guard let self, self.isOpen, self.loadingID == request.id else { return }
-            self.loadingID = nil
+        diffRead = (request.id, nil)
+        let task = readGit(read, \.text) { [weak self] result in
+            guard let self, self.isOpen else { return }
+            self.diffRead = nil
             switch result {
             case .success(let output):
                 self.show(output, for: request, from: .git)
@@ -3735,6 +3736,12 @@ final class GitView {
                 self.show(output: "", error: Self.message(for: error), for: request, from: .git)
             }
         }
+        diffRead?.task = task
+    }
+
+    private func stopDiffRead() {
+        diffRead?.task?.cancel()
+        diffRead = nil
     }
 
     private func show(_ output: String, for request: Request, from source: GitViewRecord.Source) {
@@ -3859,12 +3866,14 @@ final class GitView {
     private static var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
 
     /// Runs a read through the store, and writes its `git_view` line: its case, how long it took, whether it failed,
-    /// and how long after the open it answered when the open sent it.
+    /// and how long after the open it answered when the open sent it. Cancelling the task it returns stops the read,
+    /// which then writes no line and never calls back.
+    @discardableResult
     private func readGit<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?,
-                            completion: @escaping (Result<T, Error>) -> Void) {
+                            completion: @escaping (Result<T, Error>) -> Void) -> Task<Void, Never>? {
         let start = Self.uptime
         let opened = opening?.start
-        store?.readGit(read, { $0 }) { result in
+        return store?.readGit(read, { $0 }) { result in
             let end = Self.uptime
             Diagnostics.write(GitViewRecord.read(read, took: end - start, answer: try? result.get(),
                                                  open: opened.map { end - $0 }).record)

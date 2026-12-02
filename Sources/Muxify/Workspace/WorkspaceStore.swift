@@ -1760,14 +1760,16 @@ final class WorkspaceStore {
     }
 
     /// Sends a command through the link. Its reply belongs to the link that sent it, never to whatever
-    /// Environment happens to be selected when it finishes: a reply from a retired link is dropped.
+    /// Environment happens to be selected when it finishes: a reply from a retired link is dropped, and so is one whose
+    /// task was cancelled.
+    @discardableResult
     private func send<T>(_ command: @escaping @MainActor (EnvironmentLink) async throws -> T,
-                         completion: @escaping (Result<T, Error>) -> Void) {
+                         completion: @escaping (Result<T, Error>) -> Void) -> Task<Void, Never> {
         let link = self.link, current = generation
-        Task { [weak self] in
+        return Task { [weak self] in
             let result: Result<T, Error>
             do { result = .success(try await command(link)) } catch { result = .failure(error) }
-            guard let self, self.generation == current else { return }
+            guard let self, self.generation == current, !Task.isCancelled else { return }
             completion(result)
         }
     }
@@ -3012,17 +3014,20 @@ final class WorkspaceStore {
     nonisolated static let unaskedAnswer = GitViewError(message: "Muxify read an answer it did not ask for.")
 
     /// Runs one of the Git View's reads on the repository's machine through the link, and calls back with what `pick`
-    /// takes of its answer. Its reply belongs to the link that sent it.
-    func readGit<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?, completion: @escaping (Result<T, Error>) -> Void) {
+    /// takes of its answer. Its reply belongs to the link that sent it. Cancelling the task it returns stops the read,
+    /// which then never calls back; nil when it called back at once.
+    @discardableResult
+    func readGit<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?,
+                    completion: @escaping (Result<T, Error>) -> Void) -> Task<Void, Never>? {
         if let message = gitViewUnavailableMessage {
             completion(.failure(GitViewError(message: message)))
-            return
+            return nil
         }
         guard isLinked, !isTransitioning, link.isOnThisMac || isConnected else {
             completion(.failure(GitViewError(message: "Not connected to \(environmentName).")))
-            return
+            return nil
         }
-        send({ link in
+        return send({ link in
             guard let value = pick(try await link.git(read)) else { throw Self.unaskedAnswer }
             return value
         }, completion: completion)

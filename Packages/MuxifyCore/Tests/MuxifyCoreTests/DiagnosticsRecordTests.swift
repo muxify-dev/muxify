@@ -202,6 +202,7 @@ final class DiagnosticsRecordTests: XCTestCase {
             .read(.commit(root: root, sha: "abc1"), took: 0.15, answer: nil, open: nil),
             .diff(since: .open, after: 0.5204, from: .git, rows: 42),
             .diff(since: .selection, after: 0.081, from: .held, rows: 7),
+            .diff(since: .selection, after: 0.0021, from: .store, rows: 7),
         ]
         let lines = records.map { $0.record.line(at: date) }
         XCTAssertEqual(lines, [
@@ -218,6 +219,7 @@ final class DiagnosticsRecordTests: XCTestCase {
             "2026-11-11 17:07:34.120 git_view event=read read=commit ms=150 failed=true",
             "2026-11-11 17:07:34.120 git_view event=diff open_ms=520 from=git rows=42",
             "2026-11-11 17:07:34.120 git_view event=diff selection_ms=81 from=held rows=7",
+            "2026-11-11 17:07:34.120 git_view event=diff selection_ms=2 from=store rows=7",
         ])
         for (line, record) in zip(lines, records) {
             for secret in ["secret", "private", "Me", "/"] { XCTAssertFalse(line.contains(secret), "\(line) holds \(secret)") }
