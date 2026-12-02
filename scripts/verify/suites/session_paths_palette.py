@@ -90,6 +90,33 @@ class SessionPathsPalette(unittest.TestCase):
         self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=saved-repo', '@muxify_topic'), '', 'the Session has a Topic')
         self.assertNotIn('main', self.sessions())
 
+    def test_start_a_session_makes_a_new_folder_in_a_root_and_starts_a_session_there(self):
+        """A typed name that no row matches ends in the ＋ New Folder row. ↩ on it opens the Where? step with the folder
+        that the `projects/*` root makes Session Paths in; its row makes the folder and starts a No Topic Session there,
+        named after it. Every step is a press, so the check takes no focus."""
+        self.addCleanup(self.restore_base)
+        self.addCleanup(lambda: self.s.tmux_ok('kill-session', '-t', '=brand-new'))
+        self.addCleanup(lambda: shutil.rmtree(self.projects/'brand-new', ignore_errors=True))
+        self.s.tmux_ok('kill-server')
+        self.s.restart_app(LAUNCH_ARGS)
+        wait(lambda: self.s.has('palette-row-home-folder'), 'the palette did not open on Start a Session at launch', seconds=20)
+
+        def offered():
+            self.search('brand-new')
+            return self.s.has('palette-row-new-folder')
+        wait(offered, 'a typed name has no New Folder row', seconds=20)
+        self.s.act('press', 'palette-row-new-folder')
+        parent = 'palette-row-parent:' + str(self.projects)
+        wait(lambda: self.s.has(parent), 'the Where? step does not list %s' % self.projects)
+        self.assertFalse((self.projects/'brand-new').exists(), 'the folder was made before a parent was chosen')
+        self.s.act('press', parent)
+        wait(lambda: 'brand-new' in self.sessions(), 'no Session named after the new folder: %s' % self.sessions())
+        self.assertTrue((self.projects/'brand-new').is_dir(), 'the folder is not there')
+        path = self.s.tmux('display-message', '-p', '-t', '=brand-new:', '#{session_path}')
+        self.assertEqual(os.path.realpath(path), os.path.realpath(self.projects/'brand-new'))
+        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=brand-new:', '@muxify_topic'), '', 'the Session has a Topic')
+        self.assertEqual(list((self.projects/'brand-new').iterdir()), [], 'something made the folder a repository')
+
     def test_the_last_found_session_paths_show_right_after_a_restart_until_discovery_finishes(self):
         wait(self.cache.exists, 'the first discovery saved no output at %s' % self.cache, seconds=20)
         newcomer = self.projects/'newcomer'
