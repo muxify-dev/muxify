@@ -15,7 +15,7 @@ struct SidebarFormatContexts {
 
     init(model: BoardModel, windows: [TmuxWindow], panes: [TmuxPane], agents: [Agent],
          branches: TopicBranches, records: [TopicRecord], boardSessions: [BoardSession] = [], sessionPaths: [SessionPath], tabCounts: [String: Int],
-         isOnThisMac: Bool = true, features: EnvironmentFeatures = .all) {
+         isOnThisMac: Bool = true, features: EnvironmentFeatures = .all, config: Config = Config()) {
         // A branch is read from a HEAD file on this Mac, and a Topic only where the Environment serves Topics.
         let servesTopics = features.contains(.topics)
         let panesByWindow = Dictionary(grouping: panes, by: \.windowID)
@@ -54,7 +54,7 @@ struct SidebarFormatContexts {
                     .window_panes: String(window.paneCount), .window_zoomed_flag: window.isZoomed ? "1" : "0",
                     .tab_count: String(tabCounts[window.id] ?? 0),
                     .pane_current_command: window.command, .pane_current_path: window.path,
-                    .agent_kind: firstAgent?.kind.displayName ?? "", .agent_status: firstAgent?.status?.rawValue ?? "",
+                    .agent_kind: firstAgent.map { config.displayName(of: $0.kind) } ?? "", .agent_status: firstAgent?.status?.rawValue ?? "",
                 ])
                 let children = windowPanes.map { pane -> Context in
                     let agent = agentsByPane[pane.id]
@@ -63,7 +63,7 @@ struct SidebarFormatContexts {
                         .pane_current_command: pane.command, .pane_current_path: pane.path,
                         .pane_active_flag: pane.isActive ? "1" : "0",
                         .branch: isOnThisMac ? branches[.local(pane.path)] ?? "" : "",
-                        .agent_kind: agent?.kind.displayName ?? "", .agent_status: agent?.status?.rawValue ?? "",
+                        .agent_kind: agent.map { config.displayName(of: $0.kind) } ?? "", .agent_status: agent?.status?.rawValue ?? "",
                         .agent_unread_flag: agent?.unread == true ? "1" : "0",
                         .agent_group: model.agentGroups[pane.id] ?? "",
                     ])

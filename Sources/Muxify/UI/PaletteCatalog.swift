@@ -63,6 +63,8 @@ struct PaletteCatalog {
     var commandSummaries: [PaletteCommand: String] = [:]
     /// The Agent mark of each Agent, by Pane ID.
     var agentMarks: [String: AgentMark] = [:]
+    /// Gives each Agent the name that the Config gives it.
+    var config = Config()
 
     /// Whether the topics Source has rows: Topics are on, in a Local App Window.
     var offersTopics: Bool { board?.topicsEnabled == true }
@@ -238,7 +240,7 @@ struct PaletteCatalog {
             let path = agent.path.isEmpty ? window?.path ?? "" : agent.path
             return PickCandidate(
                 id: "agent:\(agent.paneID)", kind: .agent, title: agent.label,
-                fields: [.detail(agent.kind.displayName), .detail(agent.location), .hidden(agent.status?.rawValue ?? ""),
+                fields: [.detail(config.displayName(of: agent.kind)), .detail(agent.location), .hidden(agent.status?.rawValue ?? ""),
                          .hidden(Paths.tildify(path, home: homeDirectory))],
                 isCurrent: agent.windowID == selectedWindowID, activity: window?.sessionActivity ?? 0,
                 pick: .available(PaletteItem(ref: .agent(agent), path: path, target: agent.paneID,

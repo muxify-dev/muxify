@@ -16,7 +16,7 @@ public enum ClaudeApprovals {
         guard payload["hook_event_name"]?.string == "PermissionRequest", let tool = payload["tool_name"]?.string else { return nil }
         let input = payload["tool_input"] ?? .object([:])
         let thread = payload["agent_id"]?.string.flatMap { $0.isEmpty ? nil : $0 }.map { agent in
-            entries.last { $0.thread?.id == agent }?.thread
+            entries.last { $0.threads.contains { $0.id == agent } }?.threads.first { $0.id == agent }
                 ?? ThreadRef(id: agent, kind: .claude, title: payload["agent_type"]?.string ?? "")
         }
         let call = thread == nil ? self.call(tool: tool, input: input, in: entries, newFrom: newFrom ?? entries.count) : nil

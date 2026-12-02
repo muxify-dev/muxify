@@ -20,19 +20,19 @@ struct SubagentThreads {
         self.transcript = transcript
     }
 
-    /// The thread of each of `entries` that starts one and has none yet, by Entry index.
-    mutating func find(startedBy entries: [Entry]) -> [Int: ThreadRef] {
-        let calls = entries.filter { $0.role == .toolCall && $0.thread == nil }
+    /// The threads of each of `entries` that starts some and has none yet, by Entry index.
+    mutating func find(startedBy entries: [Entry]) -> [Int: [ThreadRef]] {
+        let calls = entries.filter { $0.role == .toolCall && $0.threads.isEmpty }
         switch kind {
         case .claude: return claude(calls)
         case .codex: return codex(calls)
-        case .pi, .opencode: return [:]
+        case .pi, .opencode, .named: return [:]
         }
     }
 
     /// `<session>/subagents/agent-<id>.meta.json` holds `toolUseId`, the call that started the sub-agent, and its
     /// `description`. It exists while the sub-agent runs, when the parent's tool result does not name the agent yet.
-    private mutating func claude(_ calls: [Entry]) -> [Int: ThreadRef] {
+    private mutating func claude(_ calls: [Entry]) -> [Int: [ThreadRef]] {
         let folder = transcript.deletingPathExtension().appendingPathComponent("subagents")
         guard !calls.isEmpty, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [:] }
         for name in names where name.hasPrefix("agent-") && name.hasSuffix(".meta.json") && !readMetas.contains(name) {
@@ -47,14 +47,14 @@ struct SubagentThreads {
         }
         guard !byCall.isEmpty else { return [:] }
         return Dictionary(uniqueKeysWithValues: calls.compactMap { entry in
-            entry.call.flatMap { byCall[$0] }.map { (entry.index, $0) }
+            entry.call.flatMap { byCall[$0] }.map { (entry.index, [$0]) }
         })
     }
 
     /// The parent's `spawn_agent` call names the child only by `task_name`. The child's rollout starts with a
     /// `session_meta` that has its `id`, its `parent_thread_id` and its `agent_path`, `/root/<task_name>`. A child never
     /// starts before its parent, so the scan covers the parent's day and the days after it.
-    private mutating func codex(_ calls: [Entry]) -> [Int: ThreadRef] {
+    private mutating func codex(_ calls: [Entry]) -> [Int: [ThreadRef]] {
         let spawns: [(index: Int, name: String)] = calls.compactMap { entry in
             guard entry.tool == "spawn_agent",
                   let input = try? JSONSerialization.jsonObject(with: Data(entry.text.utf8)) as? [String: Any],
@@ -65,13 +65,13 @@ struct SubagentThreads {
         if parentID == nil { parentID = sessionMeta(of: transcript)?["id"] as? String }
         guard let parent = parentID else { return [:] }
         var unclaimed = spawns
-        var found: [Int: ThreadRef] = [:]
+        var found: [Int: [ThreadRef]] = [:]
         for rollout in Self.rollouts(from: transcript) {
             guard let meta = cachedSessionMeta(of: rollout), meta["parent_thread_id"] as? String == parent,
                   let id = meta["id"] as? String, let path = meta["agent_path"] as? String,
                   let name = path.split(separator: "/").last.map(String.init),
                   let spawn = unclaimed.firstIndex(where: { $0.name == name }) else { continue }
-            found[unclaimed[spawn].index] = ThreadRef(id: id, kind: .codex, title: name)
+            found[unclaimed[spawn].index] = [ThreadRef(id: id, kind: .codex, title: name)]
             files[id] = rollout
             unclaimed.remove(at: spawn)
             if unclaimed.isEmpty { break }

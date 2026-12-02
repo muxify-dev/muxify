@@ -129,7 +129,7 @@ extension AgentConversationInvocation {
         }
         let conversation = try parsed.value("--conversation")
         let kind = try parsed.value("--kind").map { value in
-            guard let kind = AgentKind(rawValue: value) else { throw CLIError("--kind takes claude, codex, pi or opencode", exitCode: 2) }
+            guard let kind = AgentKind(rawValue: value), kind.isBuiltIn else { throw CLIError("--kind takes claude, codex, pi or opencode", exitCode: 2) }
             return kind
         }
         let transcript = try parsed.value("--transcript")
@@ -290,7 +290,7 @@ extension AgentConversationInvocation {
             let file = URL(fileURLWithPath: path)
             guard FileManager.default.isReadableFile(atPath: file.path) else { throw CLIError("No Transcript at \(file.path).") }
             guard let kind = kind ?? roots.kind(ofTranscriptAt: file) else {
-                let folders = AgentKind.allCases.compactMap { roots.folder(for: $0)?.path }.joined(separator: ", ")
+                let folders = AgentKind.builtIn.compactMap { roots.folder(for: $0)?.path }.joined(separator: ", ")
                 throw CLIError("\(file.path) is in none of \(folders); give its --kind", exitCode: 2)
             }
             return try read(file, kind: kind, conversation: nil)
@@ -432,14 +432,17 @@ private struct JSONEntry: Encodable {
         try values.encode(selected.truncated, forKey: .truncated)
         try values.encode(selected.entry.turn, forKey: .turn)
         try values.encodeIfPresent(selected.entry.call, forKey: .call)
-        try values.encodeIfPresent(selected.entry.thread.map(JSONThread.init), forKey: .thread)
+        if !selected.entry.threads.isEmpty {
+            try values.encode(selected.entry.threads.map(JSONThread.init), forKey: .threads)
+            try values.encode(JSONThread(selected.entry.threads[0]), forKey: .thread)
+        }
         try values.encodeIfPresent(selected.entry.meta?.rawValue, forKey: .meta)
     }
 
-    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, chars, truncated, turn, call, thread, meta }
+    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, chars, truncated, turn, call, thread, threads, meta }
 }
 
-/// The `thread` of a tool call Entry that starts a sub-agent, as a key of `--json`.
+/// A sub-agent that a tool call Entry started, as `--json` shows it in `threads`, and its first as `thread`.
 private struct JSONThread: Encodable {
     let id: String
     let kind: AgentKind

@@ -5,7 +5,7 @@ import XCTest
 final class ChatSubagentsTests: XCTestCase {
     private func entry(_ index: Int, _ role: Entry.Role, tool: String? = nil, text: String = "", call: String? = nil,
                        thread: ThreadRef? = nil, notice: Entry.Notice? = nil) -> ConversationEntry {
-        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, thread: thread, notice: notice, turn: 1))
+        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, threads: thread.map { [$0] } ?? [], notice: notice, turn: 1))
     }
 
     /// The rows of one Agent call that started `id`, and its result when `result` is given.
@@ -48,6 +48,18 @@ final class ChatSubagentsTests: XCTestCase {
         XCTAssertEqual(list.map(\.ref.id), ["a1", "b2"])
         XCTAssertEqual(list.map(\.name), ["Explore", "Claude Code"])
         XCTAssertEqual(list.map(\.nowUsing), ["now using Bash", nil])
+    }
+
+    func testACallThatStartedSeveralSubagentsDrawsAThreadRowForEachAndCountsEachAsActive() {
+        let refs = ["a1", "b2"].map { ThreadRef(id: $0, kind: .named("membr"), title: $0) }
+        let call = ConversationEntry(entry: Entry(index: 0, at: nil, role: .toolCall, tool: "spawn", text: "{}", call: "c", threads: refs, turn: 1))
+        let items = ChatRowItem.rows(entries: [call], markers: [])
+        XCTAssertEqual(items.map(\.id), ["chat-row-0", "chat-row-0-thread-1"])
+        XCTAssertEqual(ChatSubagents.running(items, activity: [:]).map(\.ref.id), ["a1", "b2"])
+        let answered = ConversationEntry(entry: Entry(index: 1, at: nil, role: .toolResult, tool: "spawn", text: "ok", call: "c", turn: 1))
+        let settled = ChatRowItem.rows(entries: [call, answered], markers: [])
+        XCTAssertEqual(ChatSubagents.running(settled, activity: [:]), [], "the one result ends the call's sub-agents")
+        XCTAssertEqual(settled.count, 2)
     }
 
     func testTheStatusWordsCountAndSayNothingWithNone() {

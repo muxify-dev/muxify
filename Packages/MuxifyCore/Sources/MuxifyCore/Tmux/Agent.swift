@@ -2,8 +2,27 @@ import Foundation
 
 /// Which coding-agent CLI an Agent is, as its Extension names it in the Pane's
 /// `@muxify_agent` option (ADR 0004). The raw value is also its icon's name.
-public enum AgentKind: String, CaseIterable, Codable, Sendable {
+/// The four built-in Agents have Transcripts and hooks of their own. Any other
+/// valid name is an Agent that brings its own Chat Adapter (ADR 0120).
+public enum AgentKind: Hashable, Sendable {
     case claude, codex, opencode, pi
+    case named(String)
+
+    public static let builtIn: [AgentKind] = [.claude, .codex, .opencode, .pi]
+
+    /// A name Muxify takes for an Agent: 1 to 32 letters, digits, `_` or `-`.
+    public static func isValidName(_ name: String) -> Bool {
+        (1...32).contains(name.utf8.count) && name.utf8.allSatisfy { byte in
+            (UInt8(ascii: "a")...UInt8(ascii: "z")).contains(byte) || (UInt8(ascii: "A")...UInt8(ascii: "Z")).contains(byte)
+                || (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(byte) || byte == UInt8(ascii: "_") || byte == UInt8(ascii: "-")
+        }
+    }
+
+    /// Whether the Agent has a Transcript decoder and hooks of its own.
+    public var isBuiltIn: Bool {
+        if case .named = self { return false }
+        return true
+    }
 
     public var displayName: String {
         switch self {
@@ -11,7 +30,45 @@ public enum AgentKind: String, CaseIterable, Codable, Sendable {
         case .codex: return "Codex"
         case .opencode: return "OpenCode"
         case .pi: return "Pi"
+        case .named(let name): return name
         }
+    }
+}
+
+extension AgentKind: RawRepresentable, Codable {
+    public init?(rawValue: String) {
+        switch rawValue {
+        case "claude": self = .claude
+        case "codex": self = .codex
+        case "opencode": self = .opencode
+        case "pi": self = .pi
+        default:
+            guard Self.isValidName(rawValue) else { return nil }
+            self = .named(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .claude: return "claude"
+        case .codex: return "codex"
+        case .opencode: return "opencode"
+        case .pi: return "pi"
+        case .named(let name): return name
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let value = try decoder.singleValueContainer().decode(String.self)
+        guard let kind = AgentKind(rawValue: value) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "not an Agent name: \(value)"))
+        }
+        self = kind
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
     }
 }
 

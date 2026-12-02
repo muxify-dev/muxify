@@ -405,6 +405,7 @@ extension AgentKind {
         case .codex: return program + " resume " + argument
         case .opencode: return program + " --session " + argument
         case .pi: return program + " --session " + argument
+        case .named: return program
         }
     }
 

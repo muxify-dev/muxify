@@ -36,6 +36,8 @@ public enum SidebarMode: String, Sendable {
 
 /// The Config: how Muxify itself behaves, read from a YAML file.
 public struct Config: Equatable {
+    public init() {}
+
     public var sidebar = Sidebar()
     /// What `SessionPathDiscovery` found for `sessionRoots` last. Loading a Config never fills it.
     public var sessionPaths: [SessionPath] = []
@@ -81,6 +83,34 @@ public struct Config: Equatable {
     }
 
     public var chatView = ChatView()
+
+    /// The `agents` section: what an Agent that the Pane names brings (ADR 0120). It is not an app section, since the
+    /// Chat Adapter runs on the machine that runs the Agent: a Host Server reads its own Config's.
+    public struct AgentConfig: Equatable, Sendable {
+        /// `agents.<name>.name`: what the sidebar calls the Agent, in place of the name the Pane wrote.
+        public var name: String?
+        /// `agents.<name>.adapter`: the command and arguments of the Agent's Chat Adapter, run with no shell.
+        public var adapter: [String]?
+
+        public init(name: String? = nil, adapter: [String]? = nil) {
+            self.name = name
+            self.adapter = adapter
+        }
+    }
+
+    public var agents: [String: AgentConfig] = [:]
+
+    /// The Chat Adapter command that `agents` gives a named Agent. A built-in Agent has none.
+    public func adapterCommand(for kind: AgentKind) -> [String]? {
+        guard case .named(let name) = kind else { return nil }
+        return agents[name]?.adapter
+    }
+
+    /// What the sidebar and the palette call the Agent: its `name` in `agents`, else its own name.
+    public func displayName(of kind: AgentKind) -> String {
+        if case .named(let name) = kind, let given = agents[name]?.name { return given }
+        return kind.displayName
+    }
 
     /// The `update` section: Muxify's background checks for a newer build, and the Update Channel it reads. It is
     /// about the app on this Mac, so only the Local Config sets it.
@@ -572,6 +602,18 @@ public struct Config: Equatable {
         #   # (The older name of this key, `enabled`, still works.)
         #   open_agents: false
         #
+        # agents:
+        #   # An Agent whose Extension writes another name than claude,
+        #   # codex, opencode or pi into the Pane is an Agent with a Status
+        #   # and a Terminal View. Its `adapter` gives it the Chat View too:
+        #   # the command and arguments of a program that sends its
+        #   # conversation as newline JSON. Muxify adds the conversation id
+        #   # as the last argument, and runs the program on the machine that
+        #   # runs the Agent. `name` is what the sidebar shows.
+        #   membr:
+        #     name: Membr
+        #     adapter: [membr, adapter]
+        #
         # update:
         #   # Checks for a newer Muxify at launch and every 24 hours, and
         #   # shows it on the Update Button. Check for Updates works either
@@ -771,6 +813,7 @@ private struct ConfigReader {
         "browser": { $0.readBrowser($1) },
         "diagnostics": { $0.readDiagnostics($1) },
         "chat_view": { $0.readChatView($1) },
+        "agents": { $0.readAgents($1) },
         "update": { $0.readUpdate($1) },
         "sidebar": { $0.readSidebar($1) },
         "ghostty": { $0.readGhostty($1) },
@@ -1111,6 +1154,41 @@ private struct ConfigReader {
                 continue
             }
             config.chatView.opensAgents = enabled
+        }
+    }
+
+    mutating func readAgents(_ node: Node) {
+        for (agent, agentKey, body) in entries(of: node, "agents") {
+            guard AgentKind.isValidName(agent) else {
+                problem(at: agentKey, "agents.\(agent): a name is 1 to 32 letters, digits, _ or -")
+                continue
+            }
+            let builtIn = AgentKind.builtIn.map(\.rawValue).contains(agent)
+            var made = config.agents[agent] ?? Config.AgentConfig()
+            for (name, key, value) in entries(of: body, "agents.\(agent)") {
+                switch name {
+                case "name":
+                    guard value.tag == Yams.Tag(.str), let text = value.string, !text.isEmpty else {
+                        problem(at: value, "agents.\(agent).name: expected a name")
+                        continue
+                    }
+                    made.name = text
+                case "adapter":
+                    guard !builtIn else {
+                        problem(at: key, "agents.\(agent).adapter: \(agent) is a built-in Agent and reads its own Transcript")
+                        continue
+                    }
+                    let words = value.sequence?.compactMap { $0.tag == Yams.Tag(.str) ? $0.string : nil }
+                    guard let words, !words.isEmpty, words.count == value.sequence?.count else {
+                        problem(at: value, "agents.\(agent).adapter: expected a list of the command and its arguments, as strings")
+                        continue
+                    }
+                    made.adapter = words
+                default:
+                    problem(at: key, "unknown key \"agents.\(agent).\(name)\"")
+                }
+            }
+            config.agents[agent] = made
         }
     }
 

@@ -44,6 +44,8 @@ enum TranscriptFormat {
         case .codex: return .jsonLines(codex)
         case .pi: return .jsonLines(pi)
         case .opencode: return .document(opencode)
+        // A named Agent writes no Transcript; its Chat Adapter sends the Entries.
+        case .named: return .document { _ in [] }
         }
     }
 

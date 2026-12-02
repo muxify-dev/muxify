@@ -110,10 +110,10 @@ final class TranscriptTests: XCTestCase {
         for result in entries where result.role == .toolResult {
             XCTAssertTrue(entries.contains { $0.role == .toolCall && $0.call == result.call && $0.index < result.index }, "\(result)")
         }
-        XCTAssertEqual(entries.compactMap(\.thread).map(\.id), ["aa8f5f551c7c33783"])
-        let agentCall = try XCTUnwrap(entries.first { $0.thread != nil })
+        XCTAssertEqual(entries.flatMap(\.threads).map(\.id), ["aa8f5f551c7c33783"])
+        let agentCall = try XCTUnwrap(entries.first { !$0.threads.isEmpty })
         XCTAssertEqual(agentCall.tool, "Agent")
-        XCTAssertEqual(agentCall.thread, ThreadRef(id: "aa8f5f551c7c33783", kind: .claude, title: "scrubbed 767"))
+        XCTAssertEqual(agentCall.threads, [ThreadRef(id: "aa8f5f551c7c33783", kind: .claude, title: "scrubbed 767")])
         XCTAssertEqual(entries.filter { $0.meta != nil }.map { [$0.index: $0.meta!] }, [[6: .compactSummary], [7: .interrupt]])
         XCTAssertEqual(read.markers, [Marker(before: 6, kind: .compacted), Marker(before: 7, kind: .aborted),
                                       Marker(before: 8, kind: .apiError), Marker(before: 9, kind: .apiError)])
@@ -137,12 +137,12 @@ final class TranscriptTests: XCTestCase {
         for result in read.entries where result.role == .toolResult && result.tool != nil {
             XCTAssertTrue(read.entries.contains { $0.role == .toolCall && $0.call == result.call && $0.index < result.index }, "\(result)")
         }
-        XCTAssertEqual(read.entries.filter { $0.thread != nil }.map(\.index), [4])
+        XCTAssertEqual(read.entries.filter { !$0.threads.isEmpty }.map(\.index), [4])
         XCTAssertEqual(read.entries[4].tool, "spawn_agent")
-        XCTAssertEqual(read.entries[4].thread, ThreadRef(id: "01a21270-538d-7292-8024-3510ad730e3d", kind: .codex, title: "facts"))
+        XCTAssertEqual(read.entries[4].threads, [ThreadRef(id: "01a21270-538d-7292-8024-3510ad730e3d", kind: .codex, title: "facts")])
         XCTAssertEqual(read.markers.map(\.kind), [.aborted, .compacted, .aborted])
         XCTAssertEqual(try TranscriptReader.conversation(inFile: child, kind: .codex).entries.map(\.role), [.assistant])
-        XCTAssertTrue(TranscriptReader.conversation(in: try Data(contentsOf: parent), kind: .codex).entries.allSatisfy { $0.thread == nil },
+        XCTAssertTrue(TranscriptReader.conversation(in: try Data(contentsOf: parent), kind: .codex).entries.allSatisfy { $0.threads.isEmpty },
                       "Data has no folder to look in")
     }
 
@@ -157,7 +157,7 @@ final class TranscriptTests: XCTestCase {
         try Data(#"{"toolUseId":"t1","description":"Check the logs"}"#.utf8).write(to: subagents.appendingPathComponent("agent-abc.meta.json"))
         try Data("{}".utf8).write(to: subagents.appendingPathComponent("agent-broken.meta.json"))
         let entries = try TranscriptReader.conversation(inFile: file, kind: .claude).entries
-        XCTAssertEqual(entries.map(\.thread), [ThreadRef(id: "abc", kind: .claude, title: "Check the logs"), nil])
+        XCTAssertEqual(entries.map(\.threads), [[ThreadRef(id: "abc", kind: .claude, title: "Check the logs")], []])
     }
 
     func testClaudeTurnsGrowAtUserPromptsOnly() {
@@ -282,7 +282,7 @@ final class TranscriptTests: XCTestCase {
         let thread = ThreadRef(id: "a3880450736da05d0", kind: .claude, title: "Fact-check proposal page")
         var decoder = TranscriptDecoder(kind: .claude)
         decoder.append(jsonLines(Array(queuedNoticeRecords.prefix(3))) + Data("\n".utf8))
-        decoder.attach(thread, toEntryAt: 1)
+        decoder.attach([thread], toEntryAt: 1)
         XCTAssertEqual(SubagentRun.running(in: decoder.entries), [thread], "a background launch runs until its notice")
         decoder.append(Data((queuedNoticeRecords[3] + "\n").utf8))
         XCTAssertEqual(SubagentRun.running(in: decoder.entries), [])
@@ -476,7 +476,8 @@ final class TranscriptTests: XCTestCase {
             .object(["agent": .string("claude"), "agent_conversation": .string("live"),
                      "panes": .array([.object(["agent": .string("pi"), "agent_conversation": .string("side")])])]),
             .object(["agent": .string("codex"), "agent_conversation": .string("old")]),
-            .object(["agent": .string("nobody"), "agent_conversation": .string("unknown kind")]),
+            .object(["agent": .string("nobody"), "agent_conversation": .string("a named agent")]),
+            .object(["agent": .string("not a name"), "agent_conversation": .string("unknown kind")]),
         ])])]
         let window = TmuxWindow.fixture(name: "", path: "/", command: "", topicID: "topic", sessionPath: "/", activePaneID: "%1")
         let pane = TmuxPane(id: "%1", windowID: "@1", command: "claude", agent: "claude", agentStatus: "working", unread: false,
@@ -486,6 +487,7 @@ final class TranscriptTests: XCTestCase {
             AgentConversation(kind: .claude, id: "live"),
             AgentConversation(kind: .pi, id: "side"),
             AgentConversation(kind: .codex, id: "old"),
+            AgentConversation(kind: .named("nobody"), id: "a named agent"),
         ])
     }
 }

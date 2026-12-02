@@ -85,7 +85,7 @@ final class ClaudeApprovalsTests: XCTestCase {
 
     func testASubAgentsApprovalNamesItsThread() {
         let entries = [Entry(index: 0, at: nil, role: .toolCall, tool: "Task", text: "{}", call: "toolu_t",
-                             thread: ThreadRef(id: "a12", kind: .claude, title: "Explore the parser"))]
+                             threads: [ThreadRef(id: "a12", kind: .claude, title: "Explore the parser")])]
         let approval = ClaudeApprovals.approval(id: "a", payload: Self.payload(agent: "a12"), entries: entries)
         XCTAssertEqual(approval?.thread, ThreadRef(id: "a12", kind: .claude, title: "Explore the parser"))
     }

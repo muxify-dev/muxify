@@ -1624,7 +1624,7 @@ final class GitView {
     /// An Agent as the guard names it: its kind, then its Topic, else its Session.
     func guardName(of agent: Agent) -> String {
         let topic = store?.board.topicTitle(ofSession: agent.sessionID)
-        return "\(agent.kind.displayName) in \(topic ?? agent.sessionName)"
+        return "\(store?.config.displayName(of: agent.kind) ?? agent.kind.displayName) in \(topic ?? agent.sessionName)"
     }
 
     /// The one entry point of the Agent guard, for an operation that already asks in `menu`: opens it as it is when

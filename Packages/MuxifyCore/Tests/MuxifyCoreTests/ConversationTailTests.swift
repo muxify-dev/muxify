@@ -137,13 +137,13 @@ final class ConversationTailTests: XCTestCase {
         tail.start()
         defer { tail.stop() }
         eventually("3 Entries") { entries(of: tail).count == 3 }
-        XCTAssertNil(entries(of: tail)[1].thread)
+        XCTAssertEqual(entries(of: tail)[1].threads, [])
 
         let subagents = folder.appendingPathComponent("s1/subagents")
         try FileManager.default.createDirectory(at: subagents, withIntermediateDirectories: true)
         try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
-        eventually("the call has a thread") { entries(of: tail)[1].thread != nil }
-        XCTAssertEqual(entries(of: tail)[1].thread, ThreadRef(id: "a1", kind: .claude, title: "look around"))
+        eventually("the call has a thread") { !entries(of: tail)[1].threads.isEmpty }
+        XCTAssertEqual(entries(of: tail)[1].threads, [ThreadRef(id: "a1", kind: .claude, title: "look around")])
         XCTAssertEqual(rewritten.all, [1])
         XCTAssertEqual(entries(of: tail).count, 3, "the thread changed no Entry count")
     }
@@ -316,7 +316,7 @@ final class ConversationFeedTests: XCTestCase {
         XCTAssertEqual(received.items[5], .marker(Marker(before: 3, kind: .compacted)))
     }
 
-    func testATextOverFourKibIsCutOnACharacterBoundaryWithItsFullSizeAndTheWholeEntryIsAvailable() throws {
+    func testATextOverFourKibIsCutOnACharacterBoundaryWithItsFullSizeAndTheWholeEntryIsAvailable() async throws {
         let file = transcript("c-1")
         let long = String(repeating: "a", count: 4095) + "é" + String(repeating: "b", count: 100)
         try file.append(ClaudeFile.line("user", "short") + ClaudeFile.line("assistant", long))
@@ -324,30 +324,32 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-1", file: file))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        eventually("2 Entries") { received.entries.count == 2 }
+        await eventually("2 Entries") { received.entries.count == 2 }
         XCTAssertNil(received.entries[0].clipped)
         let clipped = received.entries[1]
         XCTAssertEqual(clipped.entry.text, String(repeating: "a", count: 4095), "the two bytes of é do not fit, so the cut is before it")
         XCTAssertEqual(clipped.clipped, long.utf8.count)
 
-        let whole = try feed.entry(of: "c-1", at: 1)
+        let whole = try await feed.entry(of: "c-1", at: 1)
         XCTAssertEqual(whole.entry.text, long)
         XCTAssertNil(whole.clipped)
-        XCTAssertEqual(try feed.entries(of: "c-1", from: 1, to: 50).map(\.clipped), [long.utf8.count], "a range is cut as the push is")
-        XCTAssertEqual(try feed.entries(of: "c-1", from: 5, to: 6), [], "a range past the end is empty")
-        XCTAssertThrowsError(try feed.entries(of: "c-1", from: 0, to: 200)) { XCTAssertEqual(($0 as? ConversationFeedError).map { "\($0)" }?.hasPrefix("invalidRange"), true) }
-        XCTAssertThrowsError(try feed.entries(of: "c-1", from: 3, to: 1))
-        XCTAssertThrowsError(try feed.entry(of: "c-1", at: 2)) { XCTAssertEqual($0 as? ConversationFeedError, .noEntry(2)) }
-        XCTAssertThrowsError(try feed.entry(of: "nope", at: 0)) { XCTAssertEqual($0 as? ConversationFeedError, .unknownConversation("nope")) }
+        let ranged = try await feed.entries(of: "c-1", from: 1, to: 50)
+        XCTAssertEqual(ranged.map(\.clipped), [long.utf8.count], "a range is cut as the push is")
+        let past = try await feed.entries(of: "c-1", from: 5, to: 6)
+        XCTAssertEqual(past, [], "a range past the end is empty")
+        do { _ = try await feed.entries(of: "c-1", from: 0, to: 200); XCTFail("too many") } catch { XCTAssertEqual((error as? ConversationFeedError).map { "\($0)" }?.hasPrefix("invalidRange"), true) }
+        do { _ = try await feed.entries(of: "c-1", from: 3, to: 1); XCTFail("backwards") } catch {}
+        do { _ = try await feed.entry(of: "c-1", at: 2); XCTFail("no Entry") } catch { XCTAssertEqual(error as? ConversationFeedError, .noEntry(2)) }
+        do { _ = try await feed.entry(of: "nope", at: 0); XCTFail("unknown") } catch { XCTAssertEqual(error as? ConversationFeedError, .unknownConversation("nope")) }
     }
 
-    func testAWholeEntryIsCutAtEightMebibytesAndKeepsClipped() throws {
+    func testAWholeEntryIsCutAtEightMebibytesAndKeepsClipped() async throws {
         let file = transcript("c-1")
         let huge = String(repeating: "x", count: ConversationFeed.wholeBytes + 10)
         try file.append(ClaudeFile.line("assistant", huge))
         let feed = ConversationFeed(roots: roots)
         feed.update(snapshot(conversation: "c-1", file: file))
-        let whole = try feed.entry(of: "c-1", at: 0)
+        let whole = try await feed.entry(of: "c-1", at: 0)
         XCTAssertEqual(whole.entry.text.utf8.count, ConversationFeed.wholeBytes)
         XCTAssertEqual(whole.clipped, ConversationFeed.wholeBytes + 10)
     }
@@ -389,7 +391,7 @@ final class ConversationFeedTests: XCTestCase {
         try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
         eventually("the call Entry is sent again with its thread") { received.entries.count == 3 }
         XCTAssertEqual(received.entries[2].entry.index, 1)
-        XCTAssertEqual(received.entries[2].entry.thread, ThreadRef(id: "a1", kind: .claude, title: "look around"))
+        XCTAssertEqual(received.entries[2].entry.threads, [ThreadRef(id: "a1", kind: .claude, title: "look around")])
 
         let threadReceived = Received()
         let thread = feed.subscribe(.thread(id: "a1", kind: .claude, parent: "c-1"), after: nil, have: nil) { threadReceived.add($0) }
@@ -445,7 +447,7 @@ final class ConversationFeedTests: XCTestCase {
         feed.update(snapshot(conversation: "c-4", file: parent))
         let (subscription, received) = subscribe(feed)
         defer { subscription.cancel() }
-        eventually("the call Entry with its thread") { received.entries.contains { $0.entry.thread != nil } }
+        eventually("the call Entry with its thread") { received.entries.contains { !$0.entry.threads.isEmpty } }
         Thread.sleep(forTimeInterval: 1) // absence: the Host sends nothing, so there is nothing to wait for
         XCTAssertEqual(received.activity, [])
     }

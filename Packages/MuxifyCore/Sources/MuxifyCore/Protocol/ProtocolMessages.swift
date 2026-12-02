@@ -259,6 +259,9 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// An answer to an open Approval, answered `ApprovalAnswerResult`: `{}` when it won, else its refusal. Needs
     /// `approvals`.
     case answer(ApprovalAnswer)
+    /// Text for the Agent of a conversation whose Chat Adapter offers `say`, answered `ConversationSaid`. Needs
+    /// `conversation`.
+    case say(ConversationSay)
 
     /// The capability that the client must have declared for the server to serve this request; nil for the
     /// protocol's base. A new case does not compile until it chooses.
@@ -271,7 +274,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .subscribe(let subscription): return subscription.capability
         case .browserTabs: return .browserTabs
         case .statusLine: return .statusLine
-        case .conversationEntries: return .conversation
+        case .conversationEntries, .say: return .conversation
         case .answer: return .approvals
         case .ping, .shutdown, .markRead, .view, .topicChoices, .worktreeStarts, .adoptWorktrees, .claimOpen, .releaseOpen, .git, .gitWrite,
              .gitNetwork, .upload, .colours:
@@ -300,7 +303,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case colours
         case statusLine = "status_line"
         case conversationEntries = "conversation_entries"
-        case answer
+        case answer, say
     }
 
     public init(from decoder: Decoder) throws {
@@ -335,6 +338,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .statusLine: self = .statusLine(try values.decode(StatusLineRequest.self, forKey: key))
         case .conversationEntries: self = .conversationEntries(try values.decode(ConversationEntriesRequest.self, forKey: key))
         case .answer: self = .answer(try values.decode(ApprovalAnswer.self, forKey: key))
+        case .say: self = .say(try values.decode(ConversationSay.self, forKey: key))
         }
     }
 
@@ -365,6 +369,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .statusLine(let request): try values.encode(request, forKey: .statusLine)
         case .conversationEntries(let request): try values.encode(request, forKey: .conversationEntries)
         case .answer(let answer): try values.encode(answer, forKey: .answer)
+        case .say(let say): try values.encode(say, forKey: .say)
         }
     }
 }
@@ -582,6 +587,33 @@ public struct ConversationEntries: Codable, Equatable, Sendable {
     public init(entries: [ConversationEntry]) { self.entries = entries }
 }
 
+/// `say`: `text` is the user's turn for the Agent of the conversation with this id, which a `head` named and whose
+/// `verbs` hold `say`.
+public struct ConversationSay: Codable, Equatable, Sendable {
+    public var conversation: String
+    public var text: String
+
+    public init(conversation: String, text: String) {
+        self.conversation = conversation
+        self.text = text
+    }
+}
+
+/// The answer to `say`: the index of the Entry that the Agent made of the text, when its Adapter knows it; the Entry itself
+/// comes on the subscription.
+public struct ConversationSaid: Codable, Equatable, Sendable {
+    public var index: Int?
+
+    public init(index: Int?) { self.index = index }
+
+    private enum CodingKeys: String, CodingKey { case index }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(index, forKey: .index)
+    }
+}
+
 /// The one JSON key that names an item of the `conversation` subscription: `head`, `entry`, `marker`, and with
 /// `approvals` also `approval` and `approval_closed`. `thread_activity` needs no capability: a client that does not know
 /// the item drops it, as it drops an Entry role it does not know.
@@ -721,13 +753,21 @@ extension ApprovalAnswerResult: Codable {
 extension Marker.Kind: Codable {}
 
 extension ConversationHead: Codable {
-    private enum CodingKeys: String, CodingKey { case agent, id, count, status, approvals }
+    private enum CodingKeys: String, CodingKey {
+        case agent, id, count, status, approvals, verbs
+        case adapterFailure = "adapter_failure"
+        case adapterRestarts = "adapter_restarts"
+    }
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        // A verb that this Muxify does not know is not offered.
+        let verbs = (try values.decodeIfPresent([String].self, forKey: .verbs) ?? []).compactMap(AdapterVerb.init(rawValue:))
         self.init(agent: try values.decodeIfPresent(AgentKind.self, forKey: .agent), id: try values.decodeIfPresent(String.self, forKey: .id),
                   count: try values.decode(Int.self, forKey: .count), status: try values.decodeIfPresent(AgentStatus.self, forKey: .status),
-                  approvals: try values.decodeIfPresent([String].self, forKey: .approvals) ?? [])
+                  approvals: try values.decodeIfPresent([String].self, forKey: .approvals) ?? [], verbs: verbs,
+                  adapterFailure: try values.decodeIfPresent(String.self, forKey: .adapterFailure),
+                  adapterRestarts: try values.decodeIfPresent(Bool.self, forKey: .adapterRestarts) ?? false)
     }
 
     /// `agent`, `id` and `status` are `null` when they are none, so a client can tell "none" from a key that an older
@@ -739,11 +779,14 @@ extension ConversationHead: Codable {
         try values.encode(count, forKey: .count)
         try values.encode(status, forKey: .status)
         try values.encode(approvals, forKey: .approvals)
+        if !verbs.isEmpty { try values.encode(verbs, forKey: .verbs) }
+        try values.encodeIfPresent(adapterFailure, forKey: .adapterFailure)
+        if adapterRestarts { try values.encode(true, forKey: .adapterRestarts) }
     }
 }
 
 extension ConversationEntry: Codable {
-    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, call, thread, clipped, meta, notice, turn }
+    private enum CodingKeys: String, CodingKey { case index, at, role, tool, text, call, thread, threads, clipped, meta, notice, turn }
 
     private struct Thread: Codable {
         var id: String
@@ -771,13 +814,15 @@ extension ConversationEntry: Codable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let notice = try values.decodeIfPresent(Notice.self, forKey: .notice)
-        let thread = try values.decodeIfPresent(Thread.self, forKey: .thread)
+        // A Host from before `threads` sends only the first thread, as `thread`.
+        let threads = try values.decodeIfPresent([Thread].self, forKey: .threads)
+            ?? values.decodeIfPresent(Thread.self, forKey: .thread).map { [$0] } ?? []
         entry = Entry(
             index: try values.decode(Int.self, forKey: .index),
             at: try values.decodeIfPresent(String.self, forKey: .at).flatMap { try? Self.time.parse($0) },
             role: try values.decode(Entry.Role.self, forKey: .role), tool: try values.decodeIfPresent(String.self, forKey: .tool),
             text: try values.decode(String.self, forKey: .text), call: try values.decodeIfPresent(String.self, forKey: .call),
-            thread: thread.map { ThreadRef(id: $0.id, kind: $0.kind, title: $0.title) },
+            threads: threads.map { ThreadRef(id: $0.id, kind: $0.kind, title: $0.title) },
             meta: try values.decodeIfPresent(String.self, forKey: .meta).flatMap(Entry.Meta.init(rawValue:)),
             notice: notice.map { Entry.Notice(status: $0.status, summary: $0.summary, toolUses: $0.toolUses, durationMs: $0.durationMs, taskID: $0.taskID) },
             turn: try values.decodeIfPresent(Int.self, forKey: .turn) ?? 0)
@@ -794,7 +839,12 @@ extension ConversationEntry: Codable {
         try values.encodeIfPresent(entry.tool, forKey: .tool)
         try values.encode(entry.text, forKey: .text)
         try values.encodeIfPresent(entry.call, forKey: .call)
-        try values.encodeIfPresent(entry.thread.map { Thread(id: $0.id, kind: $0.kind, title: $0.title) }, forKey: .thread)
+        // `thread` is the first of `threads`, for a client from before there were several.
+        if !entry.threads.isEmpty {
+            let threads = entry.threads.map { Thread(id: $0.id, kind: $0.kind, title: $0.title) }
+            try values.encode(threads, forKey: .threads)
+            try values.encode(threads[0], forKey: .thread)
+        }
         try values.encodeIfPresent(clipped, forKey: .clipped)
         try values.encodeIfPresent(entry.meta?.rawValue, forKey: .meta)
         try values.encodeIfPresent(entry.notice.map { Notice(status: $0.status, summary: $0.summary, toolUses: $0.toolUses, durationMs: $0.durationMs, taskID: $0.taskID) },

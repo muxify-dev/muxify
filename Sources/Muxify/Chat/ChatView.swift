@@ -24,10 +24,13 @@ enum ChatSendBlock: Equatable {
     /// The Agent waits for an answer: an open Approval, or, while Approvals are not read, a dialog in its terminal, which
     /// its `blocked` Status tells. The text would go into that dialog.
     case approval
+    /// The Agent's Chat Adapter cannot run now, with the reason that the head gives.
+    case adapterFailure(String)
 
     static func of(_ head: ConversationHead?) -> ChatSendBlock? {
         guard let head else { return .waiting }
         guard head.agent != nil else { return .agentEnded }
+        if let failure = head.adapterFailure { return .adapterFailure(failure) }
         return !head.approvals.isEmpty || head.status == .blocked ? .approval : nil
     }
 
@@ -36,6 +39,7 @@ enum ChatSendBlock: Equatable {
         case .waiting: "Waiting for the Agent"
         case .agentEnded: "Agent ended"
         case .approval: "Answer the Approval first"
+        case .adapterFailure(let failure): failure
         }
     }
 }
@@ -54,6 +58,7 @@ enum ChatSendStop: Error, Equatable {
         case .linkChanged: "the connection to the Environment changed"
         case .blocked(.approval): "an Approval opened"
         case .blocked(.agentEnded): "the Agent ended"
+        case .blocked(.adapterFailure): "the Agent's Chat Adapter stopped"
         case .blocked(.waiting), .paneLeft: "the Chat View left the Pane"
         }
     }
@@ -79,6 +84,9 @@ struct PendingMessage: Equatable {
     /// that a user Entry opens is this message's.
     var after: Int
     var phase: Phase
+    /// The index of the Entry that a Say made of the message, when the Adapter told it: the Entry with that index takes the
+    /// message, whatever its turn.
+    var index: Int?
 
     /// The messages that the conversation does not have yet. Each user Entry that opens a turn after a message's `after`
     /// takes the oldest message, without a text compare: an Agent can change the text, as Claude Code does with a path to
@@ -91,6 +99,10 @@ struct PendingMessage: Equatable {
         for var message in messages {
             if message.conversation == nil { message.conversation = head.id }
             guard message.conversation == head.id else { continue }
+            if let index = message.index {
+                if !conversation.entries.contains(where: { $0.entry.index == index }) { left.append(message) }
+                continue
+            }
             message.after = max(message.after, taken)
             if let turn = openers.first(where: { $0 > message.after }) { taken = turn } else { left.append(message) }
         }
@@ -196,6 +208,7 @@ final class ChatView {
     typealias Reader = (ConversationEntriesRequest) async throws -> [ConversationEntry]
     typealias Answerer = (ApprovalAnswer) async throws -> ApprovalAnswerResult
     typealias Runner = @MainActor (ViewCommand) async throws -> String
+    typealias Sayer = (ConversationSay) async throws -> Int?
 
     let windowID: String
     /// Subscribes to a conversation through the Window's current link.
@@ -205,6 +218,8 @@ final class ChatView {
     /// Makes the runner of one send: it runs tmux commands through the Window's link of this moment, and throws
     /// `ChatSendStop.linkChanged` once that link has changed.
     @ObservationIgnored var makeRunner: (() -> Runner)?
+    /// Gives text to the Agent through its Chat Adapter, through the Window's current link.
+    @ObservationIgnored var sayer: Sayer?
     /// Sends an answer to an Approval through the Window's current link.
     @ObservationIgnored var answerer: Answerer?
     /// Switches the Pane to its Terminal View, for an option that gives the Approval back to the terminal.
@@ -443,6 +458,7 @@ final class ChatView {
     /// What replaces an empty list: no turn yet, or an Agent that is gone. Nothing while the first `head` has not come.
     var emptyState: String? {
         guard entries.isEmpty, pending.isEmpty, let head else { return nil }
+        if let failure = head.adapterFailure { return head.adapterRestarts ? failure + "\nRestarting…" : failure }
         return head.agent == nil ? "Agent ended" : "No turn yet"
     }
 
@@ -559,6 +575,7 @@ final class ChatView {
     /// in the input and says why.
     func send() {
         guard canSend, let paneID, let runner = makeRunner?() else { return }
+        let say = stack[0].head.flatMap { head in head.verbs.contains(.say) ? head.id : nil }
         let typed = draft
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         sending.insert(paneID)
@@ -567,6 +584,20 @@ final class ChatView {
         let pendingID = lastPendingID
         pendings[paneID, default: []].append(PendingMessage(id: pendingID, text: text, conversation: stack[0].head?.id,
                                                             after: stack[0].entries.last?.entry.turn ?? 0, phase: .sending))
+        if let say, let sayer {
+            // The Agent's Adapter takes the text itself: no paste, and the Entry that it makes comes by its index.
+            Task { [weak self] in
+                var failure: String?
+                var index: Int?
+                do {
+                    index = try await sayer(ConversationSay(conversation: say, text: text))
+                } catch {
+                    failure = "Not sent: " + ((error as? LocalizedError)?.errorDescription ?? String(describing: error))
+                }
+                self?.sent(typed, to: paneID, pending: pendingID, failure: failure, index: index)
+            }
+            return
+        }
         Task { [weak self] in
             var failure: String?
             var pasted = false
@@ -594,14 +625,22 @@ final class ChatView {
     /// The pause between the paste and its Enter, the phone's too.
     static let enterDelay = Duration.milliseconds(150)
 
-    private func sent(_ typed: String, to pane: String, pending: Int, failure: String?) {
+    private func sent(_ typed: String, to pane: String, pending: Int, failure: String?, index: Int? = nil) {
         sending.remove(pane)
         if let failure {
             pendings[pane]?.removeAll { $0.id == pending }
             if pendings[pane]?.isEmpty == true { pendings[pane] = nil }
             return failures[pane] = failure
         }
-        if let at = pendings[pane]?.firstIndex(where: { $0.id == pending }) { pendings[pane]?[at].phase = .sent }
+        if let at = pendings[pane]?.firstIndex(where: { $0.id == pending }) {
+            pendings[pane]?[at].phase = .sent
+            pendings[pane]?[at].index = index
+            // The Entry may have come before the reply: then the message is already in the chat.
+            if pane == paneID, let held = pendings[pane] {
+                let left = PendingMessage.remaining(held, in: stack[0])
+                if left != held { pendings[pane] = left.isEmpty ? nil : left }
+            }
+        }
         // Text typed while the send was on its way stays.
         if pane == paneID {
             if draft == typed { draft = "" }

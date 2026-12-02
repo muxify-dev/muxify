@@ -29,8 +29,9 @@ public struct Entry: Hashable, Sendable {
     public let text: String
     /// The vendor's id of a tool call. A tool result has the id of the call it answers. Nil when the vendor gives none.
     public let call: String?
-    /// On a tool call that starts a sub-agent: that sub-agent's conversation.
-    public let thread: ThreadRef?
+    /// On a tool call that starts sub-agents: their conversations, in the order the call started them. One call can start
+    /// several.
+    public let threads: [ThreadRef]
     /// A user Entry that the vendor writes for the app and not for the person, which an app draws as a Marker.
     public let meta: Meta?
     /// On a `notice`: what the harness said about the task.
@@ -62,7 +63,7 @@ public struct Entry: Hashable, Sendable {
         }
     }
 
-    public init(index: Int, at: Date?, role: Role, tool: String? = nil, text: String, call: String? = nil, thread: ThreadRef? = nil,
+    public init(index: Int, at: Date?, role: Role, tool: String? = nil, text: String, call: String? = nil, threads: [ThreadRef] = [],
                 meta: Meta? = nil, notice: Notice? = nil, turn: Int = 0) {
         self.index = index
         self.at = at
@@ -70,7 +71,7 @@ public struct Entry: Hashable, Sendable {
         self.tool = tool
         self.text = text
         self.call = call
-        self.thread = thread
+        self.threads = threads
         self.meta = meta
         self.notice = notice
         self.turn = turn
@@ -78,9 +79,9 @@ public struct Entry: Hashable, Sendable {
 }
 
 extension Entry {
-    /// This Entry as the call that starts `thread`.
-    func starting(_ thread: ThreadRef) -> Entry {
-        Entry(index: index, at: at, role: role, tool: tool, text: text, call: call, thread: thread, meta: meta, notice: notice, turn: turn)
+    /// This Entry as the call that starts `threads`.
+    func starting(_ threads: [ThreadRef]) -> Entry {
+        Entry(index: index, at: at, role: role, tool: tool, text: text, call: call, threads: threads, meta: meta, notice: notice, turn: turn)
     }
 }
 

@@ -12,8 +12,18 @@ public struct ConversationHead: Equatable, Sendable {
     public var status: AgentStatus?
     /// The ids of the open Approvals, for a subscriber that takes them. A client drops an Approval that is not in it.
     public var approvals: [String]
+    /// The optional requests the Agent's Chat Adapter takes. Empty for a built-in Agent.
+    public var verbs: [AdapterVerb]
+    /// Why the Chat Adapter cannot serve the conversation now. While it is set, the other fields are what the client held.
+    public var adapterFailure: String?
+    /// With `adapterFailure`: a new Adapter process starts by itself.
+    public var adapterRestarts: Bool
 
-    public init(agent: AgentKind?, id: String?, count: Int, status: AgentStatus?, approvals: [String] = []) {
+    public init(agent: AgentKind?, id: String?, count: Int, status: AgentStatus?, approvals: [String] = [], verbs: [AdapterVerb] = [],
+                adapterFailure: String? = nil, adapterRestarts: Bool = false) {
+        self.verbs = verbs
+        self.adapterFailure = adapterFailure
+        self.adapterRestarts = adapterRestarts
         self.agent = agent
         self.id = id
         self.count = count
@@ -59,9 +69,12 @@ public enum ConversationFeedError: Error, Equatable, LocalizedError {
     case noEntry(Int)
     /// An `answer` that the Approval cannot take, or a Request id that another Request has.
     case invalidAnswer(String)
+    /// The conversation's Chat Adapter failed the request, or does not take it.
+    case adapter(ChatAdapterError)
 
     public var errorDescription: String? {
         switch self {
+        case .adapter(let error): error.localizedDescription
         case .unknownConversation(let id): "no conversation '\(id)'"
         case .invalidRange(let reason): reason
         case .noEntry(let index): "no Entry \(index)"
@@ -102,6 +115,24 @@ public final class ConversationFeed: @unchecked Sendable {
     /// Set once in `init`.
     private var watcher: ApprovalWatcher?
     private let ledger: MuxifyPaths?
+    private let adapterTiming: ChatAdapterProcess.Timing
+    private let adapterEnvironment: [String: String]
+    // `lock` guards these too.
+    /// The Chat Adapter command of each named Agent, by name.
+    private var adapterCommands: [String: [String]] = [:]
+    /// One process for each Agent and conversation that a subscriber or a request uses (ADR 0120).
+    private var adapterPool: [String: ChatAdapterProcess] = [:]
+    /// What each adapter-backed subscription follows, so a request for its conversation reaches the same process.
+    private var adapterRoutes: [ObjectIdentifier: AdapterRoute] = [:]
+    /// The process that opened each Approval that a subscriber was sent and that is still open.
+    private var adapterApprovals: [String: ChatAdapterProcess] = [:]
+
+    fileprivate struct AdapterRoute {
+        let conversation: String
+        let process: ChatAdapterProcess
+        /// The Thread of the conversation, when the route follows a sub-agent.
+        let thread: String?
+    }
 
     fileprivate struct Interest: Equatable {
         let conversation: String
@@ -119,8 +150,12 @@ public final class ConversationFeed: @unchecked Sendable {
     /// `answer`. Each use opens the ledger and closes it again. `log` gets each problem that turns Approvals off, once in
     /// the process.
     public init(roots: TranscriptRoots, approvals: ApprovalFolders? = nil, ledger: MuxifyPaths? = nil,
+                adapterTiming: ChatAdapterProcess.Timing = .init(),
+                adapterEnvironment: [String: String] = ProcessInfo.processInfo.environment,
                 log: @escaping @Sendable (String) -> Void = { _ in }, fileOpened: @escaping @Sendable () -> Void = {}) {
         self.roots = roots
+        self.adapterTiming = adapterTiming
+        self.adapterEnvironment = adapterEnvironment
         self.ledger = ledger
         opened = fileOpened
         watcher = approvals.map { ApprovalWatcher(folders: $0, log: log) { [weak self] event in self?.heard(event) } }
@@ -143,6 +178,18 @@ public final class ConversationFeed: @unchecked Sendable {
         return subscription
     }
 
+    /// The Chat Adapter command of each named Agent, from the Config (`agents.<name>.adapter`). A follow that waits for its
+    /// Agent's command starts when it comes; a process that runs a command that is gone stays until its subscribers leave.
+    public func setAdapters(_ commands: [String: [String]]) {
+        lock.lock()
+        let changed = adapterCommands != commands
+        adapterCommands = commands
+        let all = Array(subscriptions.values)
+        lock.unlock()
+        guard changed else { return }
+        for subscription in all { subscription.queue.async { subscription.refresh() } }
+    }
+
     /// The Panes of the Host as they are now. Each subscriber follows its Pane's Agent from them: a new conversation id
     /// gives it a new head.
     public func update(_ snapshot: TmuxSnapshot) {
@@ -159,6 +206,13 @@ public final class ConversationFeed: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return subscriptions.count
+    }
+
+    /// The Chat Adapter processes that are not let go yet.
+    var adapterProcessCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return adapterPool.count
     }
 
     /// The Transcript files that a tail follows now.
@@ -182,6 +236,10 @@ public final class ConversationFeed: @unchecked Sendable {
     /// Answers an open Approval. The first answer wins; a resend of a winning `request` gets its first result from the
     /// ledger. Throws for an option that the Approval does not have, or picks that do not fit its questions.
     public func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
+        if let adapter = adapterProcess(approving: answer.approval) {
+            let reply = try await Self.adapting { try await adapter.send(.answer(answer)) }
+            return ApprovalAnswerResult(refusal: reply.refusal)
+        }
         guard let watcher else { return ApprovalAnswerResult(refusal: .unknown) }
         if CodexApprovals.isQuestion(answer.approval) {
             // No hook holds a Codex question: only its terminal answers it, and the client shows the terminal.
@@ -202,7 +260,7 @@ public final class ConversationFeed: @unchecked Sendable {
             let made: ApprovalDecision? = switch offer.agent {
             case .claude: ClaudeApprovals.decision(for: answer, payload: offer.payload)
             case .codex: CodexApprovals.decision(for: answer, payload: offer.payload)
-            case .pi, .opencode: nil
+            case .pi, .opencode, .named: nil
             }
             switch made {
             case .decide(let output): decision = output
@@ -259,26 +317,127 @@ public final class ConversationFeed: @unchecked Sendable {
     // MARK: - Reading
 
     /// Entries `from` to `to`, both included, in index order, cut as the pushed ones are. A `to` past the end stops at the
-    /// last Entry. At most `rangeCount` Entries.
-    public func entries(of conversation: String, from: Int, to: Int) throws -> [ConversationEntry] {
+    /// last Entry. At most `rangeCount` Entries. A conversation of a Chat Adapter is read from it.
+    public func entries(of conversation: String, from: Int, to: Int) async throws -> [ConversationEntry] {
         guard from >= 0, from <= to else { throw ConversationFeedError.invalidRange("from \(from) to \(to) is not a range of Entries") }
         guard to - from < Self.rangeCount else {
             throw ConversationFeedError.invalidRange("a range holds at most \(Self.rangeCount) Entries, not \(to - from + 1)")
         }
-        return try withTail(of: conversation) { tail in
-            let entries = tail.entries
-            guard from < entries.count else { return [] }
-            return entries[from...min(to, entries.count - 1)].map { Self.clip($0, to: Self.clipBytes) }
+        if let route = adapterRoute(of: conversation) {
+            let reply = try await Self.adapting { try await route.process.send(.entries(thread: route.thread, from: from, to: to)) }
+            return (reply.entries ?? []).prefix(Self.rangeCount).map { Self.clipped($0, to: Self.clipBytes) }
+        }
+        return try await offloaded {
+            try self.withTail(of: conversation) { tail in
+                let entries = tail.entries
+                guard from < entries.count else { return [] }
+                return entries[from...min(to, entries.count - 1)].map { Self.clip($0, to: Self.clipBytes) }
+            }
         }
     }
 
     /// One Entry with its text cut at `wholeBytes`.
-    public func entry(of conversation: String, at index: Int) throws -> ConversationEntry {
-        try withTail(of: conversation) { tail in
-            let entries = tail.entries
-            guard entries.indices.contains(index) else { throw ConversationFeedError.noEntry(index) }
-            return Self.clip(entries[index], to: Self.wholeBytes)
+    public func entry(of conversation: String, at index: Int) async throws -> ConversationEntry {
+        if let route = adapterRoute(of: conversation) {
+            let reply = try await Self.adapting { try await route.process.send(.entries(thread: route.thread, from: index, to: index)) }
+            guard let found = reply.entries?.first(where: { $0.entry.index == index }) else { throw ConversationFeedError.noEntry(index) }
+            return Self.clipped(found, to: Self.wholeBytes)
         }
+        return try await offloaded {
+            try self.withTail(of: conversation) { tail in
+                let entries = tail.entries
+                guard entries.indices.contains(index) else { throw ConversationFeedError.noEntry(index) }
+                return Self.clip(entries[index], to: Self.wholeBytes)
+            }
+        }
+    }
+
+    /// Gives `text` to the conversation's Agent as the user's turn, through its Chat Adapter. The index of the Entry that
+    /// the Agent made of it, when the Adapter says.
+    public func say(conversation: String, text: String) async throws -> Int? {
+        guard let route = adapterRoute(of: conversation) else { throw ConversationFeedError.unknownConversation(conversation) }
+        guard route.thread == nil else { throw ConversationFeedError.adapter(.unsupported("a sub-agent takes no message")) }
+        return try await Self.adapting { try await route.process.send(.say(text)) }.index
+    }
+
+    /// Runs a request of a Chat Adapter's process and gives its failure as the feed's.
+    private static func adapting(_ request: () async throws -> AdapterWire.Reply) async throws -> AdapterWire.Reply {
+        do {
+            return try await request()
+        } catch let error as ChatAdapterError {
+            throw ConversationFeedError.adapter(error)
+        }
+    }
+
+    private static func clipped(_ entry: ConversationEntry, to limit: Int) -> ConversationEntry {
+        entry.clipped == nil ? clip(entry.entry, to: limit) : entry
+    }
+
+    /// Runs `work` on a queue of its own, so that a read of a file does not hold a thread of the caller's pool.
+    private func offloaded<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try work() }) }
+        }
+    }
+
+    // MARK: - Chat Adapters
+
+    fileprivate func hasAdapter(_ kind: AgentKind) -> Bool {
+        guard case .named(let name) = kind else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        return adapterCommands[name] != nil
+    }
+
+    /// The process of the Agent's conversation: the one that runs, else a new one. Nil when the Config has no command.
+    fileprivate func adapterProcess(kind: AgentKind, conversation: String) -> ChatAdapterProcess? {
+        guard case .named(let name) = kind else { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        guard let argv = adapterCommands[name] else { return nil }
+        let key = name + "\u{0}" + conversation
+        if let process = adapterPool[key] { return process }
+        let process = ChatAdapterProcess(kind: kind, conversation: conversation, argv: argv, timing: adapterTiming,
+                                         environment: adapterEnvironment) { [weak self] retired in self?.dropAdapter(retired, key: key) }
+        adapterPool[key] = process
+        return process
+    }
+
+    private func adapterProcess(approving id: String) -> ChatAdapterProcess? {
+        lock.lock()
+        defer { lock.unlock() }
+        return adapterApprovals[id]
+    }
+
+    private func dropAdapter(_ process: ChatAdapterProcess, key: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if adapterPool[key] === process { adapterPool[key] = nil }
+        adapterApprovals = adapterApprovals.filter { $0.value !== process }
+    }
+
+    /// Where a request for `conversation` goes: the process of a subscriber that follows it, else the one of the Pane that
+    /// runs it now, when its Agent has a command in the Config.
+    private func adapterRoute(of conversation: String) -> AdapterRoute? {
+        lock.lock()
+        let followed = adapterRoutes.values.first { $0.conversation == conversation }
+        let pane = snapshot?.panes.first { $0.agentConversation == conversation }
+        lock.unlock()
+        if let followed { return followed }
+        guard let pane, let kind = AgentKind(rawValue: pane.agent), let process = adapterProcess(kind: kind, conversation: conversation) else { return nil }
+        return AdapterRoute(conversation: conversation, process: process, thread: nil)
+    }
+
+    fileprivate func route(_ route: AdapterRoute?, for subscription: Subscription) {
+        lock.lock()
+        adapterRoutes[ObjectIdentifier(subscription)] = route
+        lock.unlock()
+    }
+
+    fileprivate func opened(approval id: String, by process: ChatAdapterProcess?) {
+        lock.lock()
+        adapterApprovals[id] = process
+        lock.unlock()
     }
 
     /// Runs `body` on the tail of `conversation`: the one that a subscriber holds, else one made for this read, from the
@@ -352,7 +511,7 @@ public final class ConversationFeed: @unchecked Sendable {
         var end = text.utf8.index(text.utf8.startIndex, offsetBy: limit)
         while end > text.startIndex, String.Index(end, within: text) == nil { end = text.utf8.index(before: end) }
         return ConversationEntry(entry: Entry(index: entry.index, at: entry.at, role: entry.role, tool: entry.tool, text: String(text[..<end]),
-                                              call: entry.call, thread: entry.thread, meta: entry.meta, notice: entry.notice,
+                                              call: entry.call, threads: entry.threads, meta: entry.meta, notice: entry.notice,
                                               turn: entry.turn), clipped: size)
     }
 
@@ -379,6 +538,8 @@ public final class ConversationFeed: @unchecked Sendable {
         /// What the subscriber follows now, and from what: the Pane's Agent, conversation and Status, and its recorded path.
         private var following: Following?
         private var tail: ConversationTail?
+        /// Set instead of `tail` while a Chat Adapter's process serves the conversation.
+        private var adapter: AdapterFollow?
         private var observer = 0
         /// Bumped on each move to another tail, so that a late change of an old one is ignored.
         private var generation = 0
@@ -388,6 +549,14 @@ public final class ConversationFeed: @unchecked Sendable {
         private var sentMarkers = 0
         /// The earliest time to walk the Transcript folder again for a file that was not found.
         private var nextWalk = Date.distantPast
+
+        private struct AdapterFollow {
+            let process: ChatAdapterProcess
+            let following: ChatAdapterProcess.Following
+            /// The last head, and how many Entries the subscriber has: a head that tells of a failure keeps both.
+            var head: ConversationHead?
+            var count = 0
+        }
 
         fileprivate struct Following: Equatable {
             var agent: AgentKind?
@@ -457,7 +626,7 @@ public final class ConversationFeed: @unchecked Sendable {
                     let recorded = feed.currentSnapshot()?.panes.first { $0.agentConversation == parent }?.agentTranscript
                     return walked { roots.transcript(of: parentConversation, recorded: recorded) }
                         .map { $0.deletingPathExtension().appendingPathComponent("subagents/agent-\(id).jsonl") }
-                case .pi, .opencode:
+                case .pi, .opencode, .named:
                     return nil
                 }
             }
@@ -484,6 +653,15 @@ public final class ConversationFeed: @unchecked Sendable {
                 feed.want(interest, for: self)
             }
             guard let previous, previous.agent == wanted.agent, previous.id == wanted.id else { return open(first: previous == nil) }
+            if adapter != nil {
+                // The Adapter's own Status wins; the Pane's stands in only while the Adapter gives none.
+                if previous.status != wanted.status, var head = adapter?.head, head.status == nil {
+                    head.status = wanted.status
+                    deliver([.head(head)])
+                }
+                return
+            }
+            if let kind = wanted.agent, wanted.id != nil, feed.hasAdapter(kind) { return open(first: false) }
             if tail == nil {
                 // The file of a new conversation may come later, or a walk of the folder may find it.
                 if wanted.id != nil, let file = file(of: wanted) { return open(first: false, knownFile: file) }
@@ -494,7 +672,7 @@ public final class ConversationFeed: @unchecked Sendable {
             if previous.status != wanted.status { deliver([.head(head(count: count()))]) }
         }
 
-        private func count() -> Int { tail?.sync { $0.entries.count } ?? 0 }
+        private func count() -> Int { adapter?.count ?? tail?.sync { $0.entries.count } ?? 0 }
 
         private func head(count: Int) -> ConversationHead {
             ConversationHead(agent: following?.agent, id: following?.id, count: count, status: following?.status,
@@ -502,6 +680,12 @@ public final class ConversationFeed: @unchecked Sendable {
         }
 
         private func detach() {
+            if let adapter {
+                adapter.following.cancel()
+                self.adapter = nil
+                feed.route(nil, for: self)
+                generation += 1
+            }
             guard let tail else { return }
             tail.stopObserving(observer)
             feed.release(tail)
@@ -519,6 +703,7 @@ public final class ConversationFeed: @unchecked Sendable {
             let resumed = first ? resume : nil
             resume = nil
             let offers = takesApprovals ? current?.id.map(feed.offers(of:)) ?? [] : []
+            if let current, let kind = current.agent, let id = current.id, openAdapter(kind: kind, id: id, resumed: resumed) { return }
             guard let current, let kind = current.agent, let file = knownFile ?? file(of: current) else {
                 approvals = []
                 questions = []
@@ -549,6 +734,66 @@ public final class ConversationFeed: @unchecked Sendable {
                 return [.head(head(count: entries.count))] + items(of: tail) + (opened + asked).map(ConversationItem.approval)
                     + tail.threadActivity.map(ConversationItem.threadActivity)
             })
+        }
+
+        // MARK: A Chat Adapter
+
+        /// Follows the conversation through its Adapter's process, when the Config has one for the Agent. The process sends the
+        /// head and the Entries, and the Approvals and activity as they come.
+        private func openAdapter(kind: AgentKind, id: String, resumed: (after: Int, have: String)?) -> Bool {
+            guard feed.hasAdapter(kind) else { return false }
+            let process: String, thread: String?
+            switch target {
+            case .pane: (process, thread) = (id, nil)
+            case .thread(_, _, let parent): (process, thread) = (parent, id)
+            }
+            let after = resumed.flatMap { $0.have == id ? $0.after : nil }
+            let generation = generation
+            // A process that was let go between the lookup and the follow is replaced once.
+            for _ in 0..<2 {
+                guard let chosen = feed.adapterProcess(kind: kind, conversation: process) else { return false }
+                let following = chosen.follow(thread: thread, after: after, count: ConversationFeed.openCount) { [weak self] event in
+                    guard let self else { return }
+                    queue.async { self.adapterEvent(event, generation: generation) }
+                }
+                guard let following else { continue }
+                adapter = AdapterFollow(process: chosen, following: following)
+                feed.route(AdapterRoute(conversation: id, process: chosen, thread: thread), for: self)
+                return true
+            }
+            return false
+        }
+
+        private func adapterEvent(_ event: ChatAdapterProcess.Event, generation: Int) {
+            guard !cancelled, generation == self.generation, var follow = adapter else { return }
+            defer { adapter = follow }
+            switch event {
+            case .item(.head(var head)):
+                head.id = head.id ?? following?.id
+                follow.head = head
+                follow.count = head.count
+                head.status = head.status ?? following?.status
+                deliver([.head(head)])
+            case .item(let item):
+                switch item {
+                case .entry(let entry): follow.count = max(follow.count, entry.entry.index + 1)
+                case .approval(let approval): feed.opened(approval: approval.id, by: follow.process)
+                case .approvalClosed(let closed): feed.opened(approval: closed.id, by: nil)
+                case .head, .marker, .threadActivity: break
+                }
+                deliver([item])
+            case .unavailable(let reason, let restarting):
+                deliver([.head(failed(reason, restarting: restarting, after: follow))])
+            case .refused(let message):
+                deliver([.head(failed(message, restarting: false, after: follow))])
+            }
+        }
+
+        /// A head with what the client holds and why the Adapter cannot serve it.
+        private func failed(_ reason: String, restarting: Bool, after follow: AdapterFollow) -> ConversationHead {
+            ConversationHead(agent: following?.agent, id: following?.id, count: follow.count, status: following?.status,
+                             approvals: follow.head?.approvals ?? [], verbs: follow.head?.verbs ?? [], adapterFailure: reason,
+                             adapterRestarts: restarting)
         }
 
         /// The tail got Entries, Markers or threads.
@@ -582,7 +827,7 @@ public final class ConversationFeed: @unchecked Sendable {
                 var made: Approval? = switch offer.agent {
                 case .claude: ClaudeApprovals.approval(id: offer.id, payload: offer.payload, entries: entries, newFrom: since)
                 case .codex: CodexApprovals.approval(id: offer.id, payload: offer.payload, entries: entries)
-                case .pi, .opencode: nil
+                case .pi, .opencode, .named: nil
                 }
                 // The call found first stays: a later call that runs the same command, or the result of this one, must
                 // not move the Approval to another call, whose result would then release the hook.

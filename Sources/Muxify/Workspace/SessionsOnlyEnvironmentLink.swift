@@ -163,4 +163,8 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
         throw EnvironmentLinkError.unsupported("Approvals")
     }
+
+    func say(_ say: ConversationSay) async throws -> Int? {
+        throw EnvironmentLinkError.unsupported("The Chat View")
+    }
 }

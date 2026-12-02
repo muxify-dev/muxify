@@ -302,6 +302,12 @@ protocol EnvironmentLink: AnyObject {
     /// `answer`: picks an option of an open Approval. A refusal says that another answer won or that the Approval closed.
     /// A link without `.approvals` throws `unsupported`.
     func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult
+    /// `say`: text for the Agent of a conversation whose head offers `say`, as its Chat Adapter takes it. The index of the Entry
+    /// that the text made, when the Adapter says. A link without `.conversation` throws `unsupported`.
+    func say(_ say: ConversationSay) async throws -> Int?
+    /// The Chat Adapter commands of this Mac's Config, for the link that runs Agents here. A Host's own Config gives the
+    /// commands of its Agents, so every other link ignores them.
+    func useChatAdapters(_ commands: [String: [String]])
 
     // MARK: Retiring
 
@@ -366,6 +372,10 @@ extension EnvironmentLink {
 /// What answers a Host Server's request for its App Window: a Browser command's reply, `done` for a `select`, or
 /// nil when nothing serves it.
 typealias HostRequestHandler = @MainActor (MacRequest) async -> BrowserAgentReply?
+
+extension EnvironmentLink {
+    func useChatAdapters(_ commands: [String: [String]]) {}
+}
 
 /// The links of the app.
 enum EnvironmentLinks {
