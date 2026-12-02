@@ -136,10 +136,9 @@ final class FakeEnvironmentLink: EnvironmentLink {
         sessionPathLooks += 1
         return await sessionPathAnswer?(roots)
     }
-    var madeFolders: [String] = []
+    /// Makes the folder on this Mac's disk, as the local link does.
     func makeSessionPath(_ path: String, roots: [SessionPathRoot]) async throws -> String {
-        madeFolders.append(path)
-        return path
+        try NewSessionPath.make(path: path, roots: roots, aliases: [:], cache: nil).folder.path
     }
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String { throw TmuxError.notReady }
 

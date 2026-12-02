@@ -281,6 +281,28 @@ final class SessionPathDiscoveryTests: XCTestCase {
         look.open()
         await eventually("the finished look did not replace the saved one") { store.sessionPaths.map(\.name) == ["alpha", "beta"] }
     }
+
+    /// New Folder's last step: the store makes the folder in the chosen parent, looks for the Session Paths again, and
+    /// starts a No Topic Session in the new one, named after it.
+    @MainActor
+    func testStartASessionInANewFolderMakesTheFolderAndStartsASessionThere() throws {
+        let root = try TestDirectory()
+        keepStateIn(root)
+        try makeFolder("work/alpha", in: root)
+        let link = FakeEnvironmentLink()
+        link.sessionPathAnswer = { SessionPathDiscovery.output(for: $0) }
+        let store = store(on: link, config: "sessions:\n  paths:\n    - path: \(root.url.path)/work/*\n")
+        eventually("the first look did not find the parent") { !store.sessionPathParents.isEmpty }
+        let parent = try XCTUnwrap(store.sessionPathParents.first)
+
+        store.makeFolder(named: "fresh", in: parent, purpose: .startSession)
+        let fresh = root.url.appendingPathComponent("work/fresh")
+        eventually("no Session started in the new folder: \(link.requests)") {
+            link.requests.contains { $0.command == .newSession(sessionPath: fresh.path, name: "fresh") }
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path), "the folder is not there")
+        XCTAssertNil(store.newFolderFailure)
+    }
 }
 
 /// Holds a look for SessionPaths until the test opens it, as a slow disk does.
