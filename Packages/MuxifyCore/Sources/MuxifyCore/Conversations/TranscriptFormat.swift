@@ -56,6 +56,18 @@ enum TranscriptFormat {
 
     private static let claudeInterruptPrefix = "[Request interrupted by user"
 
+    /// Claude Code writes the text that a person pasted, or that a Chat View sent as a paste, inside
+    /// `<pasted_content id="…">` and `</pasted_content id="…">` on lines of their own. The apps show what was pasted.
+    private static let claudePaste = try! NSRegularExpression(pattern: #"<pasted_content id="([^"]*)">\n?([\s\S]*?)\n?</pasted_content id="\1">"#)
+
+    /// A Claude prompt that a person sent, with each paste as its text.
+    private static func claudePrompt(at: Date?, text: String) -> [TranscriptItem] {
+        let range = NSRange(text.startIndex..., in: text)
+        guard claudePaste.firstMatch(in: text, range: range) != nil else { return prompt(at: at, text: text) }
+        let unwrapped = claudePaste.stringByReplacingMatches(in: text, range: range, withTemplate: "$2")
+        return prompt(at: at, text: unwrapped.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     private static func claude(_ record: [String: Any], _ memory: inout TranscriptMemory) -> [TranscriptItem] {
         let type = record["type"] as? String
         if type == "system" {
@@ -83,7 +95,7 @@ enum TranscriptFormat {
                 return [.marker(.aborted), .entry(EntryPart(at: at, role: role, text: text, meta: .interrupt))]
             }
             if let harness = ClaudeHarnessRecord(text, origin: origin) { return harness.withHandback(from: &memory).items(at: at) }
-            return isMachineMade ? [.entry(EntryPart(at: at, role: role, text: text))] : prompt(at: at, text: text)
+            return isMachineMade ? [.entry(EntryPart(at: at, role: role, text: text))] : claudePrompt(at: at, text: text)
         }
         let errorMarker: [TranscriptItem] = record["isApiErrorMessage"] as? Bool == true ? [.marker(.apiError)] : []
         if let text = message["content"] as? String { return errorMarker + words(text) }
@@ -123,7 +135,7 @@ enum TranscriptFormat {
             return notice.withHandback(from: &memory).items(at: at)
         case "prompt":
             guard origin == nil || origin == "human", !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
-            return prompt(at: at, text: text)
+            return claudePrompt(at: at, text: text)
         default:
             return []
         }
