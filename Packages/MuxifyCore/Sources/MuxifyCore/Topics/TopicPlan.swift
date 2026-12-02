@@ -63,7 +63,7 @@ extension TopicWorkingCopy {
             fields["branch"] = worktree.branch.map(JSONValue.string)
             return SessionStart(directory: worktree.folder.path, worktreeFields: fields, newWorktree: nil)
         case .newWorktree(let commit, let parent, let setup):
-            let branches = Set((try? Shell.run("/usr/bin/git", ["for-each-ref", "--format=%(refname:short)", "refs/heads"], directory: sessionPath.folder.path))?.split(separator: "\n").map(String.init) ?? [])
+            let branches = Set((try? Shell.run(GitBinary.shared.executable, ["for-each-ref", "--format=%(refname:short)", "refs/heads"], directory: sessionPath.folder.path))?.split(separator: "\n").map(String.init) ?? [])
             var branch = slug
             var number = 2
             while branches.contains(branch) || FileManager.default.fileExists(atPath: (parent as NSString).appendingPathComponent(branch)) {

@@ -189,13 +189,14 @@ The app then writes to `~/Library/Logs/Muxify/`:
   CPU reports macOS wrote for the app since the newest day file was last
   written; each freeze of the main thread over a second; a `minute` record
   each minute, a `burst` record for each Burst and `digest` records for each
-  sample (below); Muxify's own messages and the errors the system logged
-  for the app; and the app, window, Space, screen and sleep changes.
+  sample, and `git_view` records that time the Git View (below); Muxify's own
+  messages and the errors the system logged for the app; and the app,
+  window, Space, screen and sleep changes.
 - A record is one line that a program can read: the timestamp, a kind word
-  (`minute`, `burst`, `freeze`, `digest` or `limit`), then space-separated
-  `key=value` fields. A value holds no spaces, a list is comma-separated, and
-  a pair in a list is `name:value`, split at its last colon, so a name may
-  hold colons. `DiagnosticsRecord` in MuxifyCore writes
+  (`minute`, `burst`, `freeze`, `digest`, `git_view` or `limit`), then
+  space-separated `key=value` fields. A value holds no spaces, a list is
+  comma-separated, and a pair in a list is `name:value`, split at its last
+  colon, so a name may hold colons. `DiagnosticsRecord` in MuxifyCore writes
   and parses them. The other lines are free text.
 - The `minute` record's fields, in this order:
   - `cpu.app.avg` and `cpu.app.peak`: the app's average CPU over the minute
@@ -239,10 +240,17 @@ The app then writes to `~/Library/Logs/Muxify/`:
     (`BodyCount` in `App/BodyCount.swift`) is in every build and counts only
     while Diagnostics is on. The counted views are `SidebarCard`,
     `TopicCard`, `Board` and `BoardPart`, the Sidebar page roots
-    `BoardSection` and `SessionsSection`, and the Working-mark views
-    `AgentMarkView` and `AgentMarkSpine`. Diagnostics never resets the
-    counter; a count that fell, after the TestDriver's `counts reset=True`,
-    counts again from zero, so a figure is never negative.
+    `BoardSection` and `SessionsSection`, the Working-mark views
+    `AgentMarkView` and `AgentMarkSpine`, the Git View's diff rows
+    `GitDiffRow` and their selections `GitLineSelection`, and its
+    `GitToolbar`, `GitFilterField`, list headers `GitListHeader`, lists
+    `GitListView` and their rows `GitListRow`. `GitListRows` counts the
+    builds of a Git View list's rows, which are not a view's body: once per
+    change of what the list shows, and none for a key that moves its
+    selection. Diagnostics
+    never resets the counter; a count that fell, after the TestDriver's
+    `counts reset=True`, counts again from zero, so a figure is never
+    negative.
   - `window`: the App Window, `visible` or `occluded` and `active` or
     `inactive`, as `visible,active`; `none` with no App Window.
   - `working_marks`: the Working marks of the Active Environment's Agents;
@@ -299,6 +307,38 @@ The app then writes to `~/Library/Logs/Muxify/`:
   that holds a space, a comma or a bracket becomes `(...)`, and it is cut at
   80 characters. An empty list is `none`. A sample the app cannot read, or
   with no main thread, gets a free-text `digest:` line instead.
+- The Git View writes `git_view` records (`GitViewRecord` in MuxifyCore),
+  each with an `event` and its times in whole milliseconds:
+  - `event=frame`: `open_ms`, from the open (its key, menu item or button)
+    to the Git View's frame first drawn.
+  - `event=read`, for each read the Git View sends: `read`, its `GitRead`
+    case, such as `changes`, `history` or `change`; `ms`, how long it took;
+    `open_ms`, from the open to its answer, for a read sent while the open is
+    timed; `failed=true` only when it failed; and `commits` and `files`, the
+    commits and changed files its answer holds, only for an answer that
+    holds them (`status`, `files` for `changes`, `files` for `untracked`, the
+    files it counted, and `commits` for `history` and `log`).
+  - `event=diff`, when a diff that the Git View waited for shows, which is
+    once the rows of its first screen are highlighted (the rest takes its
+    colors after): `open_ms`, from the open to its first diff, or
+    `selection_ms`, from the selection that asked for it; `from`, `git` when git was read for it,
+    `store` when it came from the diffs its Environment's Git Views share,
+    or `held` when it is what the Git View already held; and `rows`, the
+    diff's rows. A change's diff that came from the store is then read
+    again, and replaced only when git's output differs; that read writes
+    no `diff` record.
+
+  An open is timed until its frame and its first diff have shown and its
+  Changes part has answered; an open with nothing to show in the diff pane
+  waits for no diff. The open reads the four parts side by side, `changes`,
+  `branches`, `history` and `stashes`, each with its own record, or `status`
+  alone from a Host Server without the `git-parts` capability. Two later
+  reads have records of their own: `untracked`, the untracked files' line
+  counts, sent once Changes has drawn when it lists untracked files, and
+  `divergence`, each branch against HEAD, sent only while Branches is shown.
+  `status` answers both for an older Host Server. A
+  diff read again after a refresh writes no `diff` record. The records name
+  no path, branch or repository.
 - When a day's file opens, every Diagnostics log file last written over 7 days
   ago is deleted, the older `muxify.log` and `muxify.1.log` too.
 - Once a day's file passes 50 MB, it writes one `limit` line, and for the rest
@@ -332,8 +372,27 @@ To find the trouble by hand, start with
 `grep " minute " ~/Library/Logs/Muxify/muxify-*.log` gives the minutes, and
 `grep " burst " ~/Library/Logs/Muxify/muxify-*.log` the Bursts, and
 `grep " digest sample=burst-" ~/Library/Logs/Muxify/muxify-*.log` the digests
-of their samples.
+of their samples, and `grep " git_view " ~/Library/Logs/Muxify/muxify-*.log`
+the Git View's times.
 A verify run writes these files into its sandbox's `logs/`, never into yours.
+
+To time the Git View's reads on real repositories, run
+`make bench-git REPOS="<path> <path> …"`. It builds MuxifyCore's `GitBench`
+in Release and, for each repository, runs the reads the Git View sends:
+the four parts (`changes`, `branches`, `history` and `stashes`) and the first
+change's diff on opening, `status`, which an older Host Server answers in the
+parts' place, the untracked files' line counts (`untracked`, `later`) once
+Changes has drawn, the HEAD commit's diff in History, and each branch against
+HEAD (`divergence`) and a branch's log in Branches. They run
+through the app's `GitReader` and `/bin/sh` scripts, with the PATH the app
+gives its child processes when the Finder starts it; the first line names
+the git that PATH finds. It prints each read's minimum and median over 5
+runs, in milliseconds; the open sum: `changes` and then the first change's
+diff, which the open waits on in turn before Changes and its diff show; the
+parts' sum and the slowest part, which the open waits on before every tab has
+drawn; and `status` beside them. The two later reads are in neither sum. Its timings are for a Release build, as the Git View's targets are,
+while `make build` is Debug.
+It only reads: it writes nothing to a repository and starts no tmux.
 
 ## Releases and Tip Builds
 

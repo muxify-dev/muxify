@@ -8,6 +8,7 @@ import Foundation
 public struct DiagnosticsRecord: Equatable, Sendable {
     public enum Kind: String, CaseIterable, Sendable {
         case minute, burst, freeze, digest, limit
+        case gitView = "git_view"
     }
 
     public struct Field: Equatable, Sendable {

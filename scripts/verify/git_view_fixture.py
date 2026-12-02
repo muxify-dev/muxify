@@ -12,7 +12,11 @@ nothing. The Git View opens through its View menu item, "Show Git View".
 Accessibility identifiers of the Git View:
     git-view                 the Git View; its actions are the keys
     git-toolbar              the toolbar; its label is the text it shows, joined by " · ": the repository,
-                             its tags, and "↑<ahead> ↓<behind> vs <base>"
+                             HEAD, its tags, and "↑<ahead> ↓<behind> vs <base>" once the Branches part is
+                             read, then "Reading…" while the reads of the open or of R run. The toolbar, tabs
+                             and panes draw before any read answers; each tab's list draws when its own part
+                             (Changes, History, Branches or Stashes) is read, and is blank before, then says
+                             "Reading…" after 200 ms. The driver's `git_delay` holds one part's read back (verify README)
     git-tab-<tab>            a tab, for changes, history, branches and stashes; its value is "selected" or ""
     git-row-<item id>        a list row, for change:<path>, folder:<list>:<path>, commit:<sha>, stash:<sha>,
                              branch:<name> and file:<path>; its label is its name (a change's file name, a
@@ -187,7 +191,8 @@ class GitViewFixture(unittest.TestCase):
     def open_git_view(self):
         self.s.press_menu_item('Show Git View')
         self.s.wait_rows(self.is_open, 'the Git View did not open')
-        self.s.wait_rows(lambda rs: self.s.has('git-toolbar', rs), 'the Git View did not read the repository')
+        self.s.wait_rows(lambda rs: self.s.has('git-toolbar', rs) and 'Reading…' not in self.toolbar(rs),
+                         'the Git View did not read the repository')
 
     def close_palette(self):
         if self.s.has('palette-search'):
@@ -228,6 +233,19 @@ class GitViewFixture(unittest.TestCase):
                 return
             self.key('j')
         self.fail('could not select ' + key)
+
+    def diagnostics_on(self):
+        """Turns Diagnostics on until the check ends, so the driver counts the bodies drawn."""
+        config = self.s.root/'config/muxify/config.yaml'
+        original = config.read_text()
+        self.addCleanup(config.write_text, original)
+        log = lambda: ''.join(path.read_text(errors='replace') for path in (self.s.root/'logs').glob('muxify-*.log'))
+        # An earlier check may have turned it on already: wait for this Config's own line, or its reload would come
+        # during the count.
+        turned_on = lambda: log().count('on: pid %d' % self.s.pid)
+        before = turned_on()
+        config.write_text(original + 'diagnostics:\n  enabled: true\n')
+        wait(lambda: turned_on() > before, 'Diagnostics did not turn on', 10)
 
     def toolbar(self, rs=None):
         return self.s.row('git-toolbar', rs).get('accessibilityLabel', '')

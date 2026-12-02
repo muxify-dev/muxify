@@ -138,6 +138,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         if session?.supports(HostCapability.benchLine.rawValue) == true { features.insert(.benchLine) }
         if session?.supports(HostCapability.conversation.rawValue) == true { features.insert(.conversation) }
         if features.contains(.conversation), session?.supports(HostCapability.approvals.rawValue) == true { features.insert(.approvals) }
+        if session?.supports(HostCapability.gitParts.rawValue) == true { features.insert(.gitParts) }
         return features
     }
     var publishesChanges: Bool { serving }
@@ -717,11 +718,18 @@ final class HostEnvironmentLink: EnvironmentLink {
         do {
             switch read.answer {
             case .snapshot: return .snapshot(try await client.call(HostRequest.git(read), as: GitSnapshot.self))
+            case .changes: return .changes(try await client.call(HostRequest.git(read), as: GitChangesPart.self))
+            case .branches: return .branches(try await client.call(HostRequest.git(read), as: GitBranchesPart.self))
+            case .stashes: return .stashes(try await client.call(HostRequest.git(read), as: GitStashesPart.self))
+            case .untracked: return .untracked(try await client.call(HostRequest.git(read), as: GitUntrackedLines.self))
+            case .divergence: return .divergence(try await client.call(HostRequest.git(read), as: GitDivergence.self))
             case .log: return .log(try await client.call(HostRequest.git(read), as: GitLog.self))
             case .remote: return .remote(try await client.call(HostRequest.git(read), as: GitRemote.self))
             case .text:
                 var data = Data()
                 for try await chunk in client.stream(HostRequest.git(read)) { data.append(chunk) }
+                // A cancelled stream ends early, without an error.
+                try Task.checkCancellation()
                 return .text(String(decoding: data, as: UTF8.self))
             }
         } catch let error as ProtocolError {

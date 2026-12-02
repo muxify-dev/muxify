@@ -8,7 +8,7 @@ import os
 /// main thread's busy share, memory, the same for its commands, WebKit and the tmux server, the user's input, the
 /// counted SwiftUI bodies that ran and what was moving); a `burst` record for each Burst of high CPU, with its
 /// bodies and samples taken during it; `digest` records
-/// that fold each sample's main thread; Muxify's own
+/// that fold each sample's main thread; `git_view` records that time the Git View (`GitView`); Muxify's own
 /// messages and the errors the system logs for it; crash and hang reports left since the last run; and the app,
 /// window, Space and sleep changes around them. `diagnostics.display_links` adds the display-link probe. See
 /// "Diagnostics" in docs/development.md.

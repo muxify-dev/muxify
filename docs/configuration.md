@@ -1204,7 +1204,8 @@ Hooks and signing run as they do in a terminal; when one fails, the box shows
 what it said.
 
 Diffs have line numbers, syntax highlighting, and the enclosing function in each
-hunk's header. The toolbar switches them between Unified and Split (side by
+hunk's header. A big diff shows once its first screen is highlighted; the lines
+below it take their colors a moment later, top first. The toolbar switches them between Unified and Split (side by
 side); the choice is remembered. In a changed line, the words that changed are
 marked with a stronger band than the line's, on both the removed line and the
 added line it pairs with, as GitHub and delta do: a run of removed lines pairs
@@ -1285,11 +1286,15 @@ Changes apply live; invalid values use the defaults and appear in the Config
 problems banner, as does a `services` entry with no `:` or with an unknown
 provider, which is skipped.
 
-The Git View reads the repository when it opens, every 10 seconds, when Muxify
-comes to the front, with R, and after you stage or commit. On this Mac it also
-reads it again as soon as the repository changes, such as after a commit typed
-in a Pane: it watches the working tree and the git directories, waits for the
-changes to settle for a quarter of a second, and reads at most once a second.
+The Git View reads the repository when it opens, with R, and after you stage
+or commit, reading again only what the command can change: staging reads
+Changes, a commit Changes, History and Branches. On this Mac, every 10 seconds
+and when Muxify comes to the front, it checks HEAD, the index's time and the
+status, and reads the repository again only when one changed. It also reads it
+again as soon as the repository changes, such as after a commit typed in a
+Pane: it watches the working tree and the git directories, waits for the
+changes to settle for a quarter of a second, and reads at most once a second. A
+change only in the working tree reads only Changes.
 On a Remote Environment, git runs on that machine, and every 2 seconds the
 Git View checks HEAD, the index's time and the status there over its ssh
 connection, reading the repository again when one changed. It needs only `git`

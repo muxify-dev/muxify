@@ -24,35 +24,52 @@ struct GitWatchedRepository: Equatable {
         guard !commonDirectory.isEmpty, commonDirectory != root, !commonDirectory.hasPrefix(root + "/") else { return [root] }
         return [root, commonDirectory]
     }
+
+    /// Where the changes in folders that FSEvents reported were (ADR 0122): only in the working tree when each folder is
+    /// in the top folder and outside the common git directory and every `.git` folder, else in a git directory too.
+    func place(of paths: [String]) -> RepositoryEvent.Place {
+        func folder(_ path: String) -> String { path.hasSuffix("/") ? path : path + "/" }
+        let top = folder(root), common = commonDirectory.isEmpty ? nil : folder(commonDirectory)
+        let inWorkingTree = paths.map(folder).allSatisfy { path in
+            path.hasPrefix(top) && !path.contains("/.git/") && !(common.map(path.hasPrefix) ?? false)
+        }
+        return inWorkingTree ? .workingTree : .gitDirectory
+    }
 }
 
 /// Tells the Git View that its repository may have changed, so it reads it again (ADR 0072, ADR 0087). The Git View starts it while it is open and current and stops it when it
 /// closes or is suspended; it debounces and spaces the reads itself. Calls come on the main thread.
 protocol GitWatcher: AnyObject {
-    /// Reports changes to `repository` by calling `changed` on the main thread. Started again with another
-    /// repository, it watches that one instead.
-    func start(_ repository: GitWatchedRepository, changed: @escaping () -> Void)
+    /// Reports changes to `repository` by calling `changed` on the main thread, with where they were: nil when it does
+    /// not say, as a Host's events. Started again with another repository, it watches that one instead.
+    func start(_ repository: GitWatchedRepository, changed: @escaping (RepositoryEvent.Place?) -> Void)
     /// Reports nothing more until started again.
     func stop()
 }
 
 /// Watches a repository in the Local Environment with FSEvents, on its folders and everything in them: what feeds the
-/// Local link's `repository` subscription.
+/// Local link's `repository` subscription. It says where each batch of changes was, from the folders FSEvents gives.
 final class GitFileWatcher: GitWatcher {
     private var stream: FSEventStreamRef?
     private var watched: GitWatchedRepository?
-    private var changed: (() -> Void)?
+    private var changed: ((RepositoryEvent.Place?) -> Void)?
 
-    func start(_ repository: GitWatchedRepository, changed: @escaping () -> Void) {
+    func start(_ repository: GitWatchedRepository, changed: @escaping (RepositoryEvent.Place?) -> Void) {
         self.changed = changed
         guard stream == nil || repository != watched else { return }
         stopStream()
         watched = repository
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(),
                                            retain: nil, release: nil, copyDescription: nil)
-        let callback: FSEventStreamCallback = { _, info, _, _, _, _ in
+        let callback: FSEventStreamCallback = { _, info, count, paths, flags, _ in
             guard let info else { return }
-            Unmanaged<GitFileWatcher>.fromOpaque(info).takeUnretainedValue().changed?()
+            let watcher = Unmanaged<GitFileWatcher>.fromOpaque(info).takeUnretainedValue()
+            let folders = paths.assumingMemoryBound(to: UnsafePointer<CChar>.self)
+            let changed = (0..<count).map { String(cString: folders[$0]) }
+            // A folder to scan again, as after FSEvents dropped events, may hold a change anywhere in it.
+            let rescan = (0..<count).contains { flags[$0] & FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs) != 0 }
+            let place: RepositoryEvent.Place? = rescan ? .gitDirectory : watcher.watched?.place(of: changed)
+            watcher.changed?(place)
         }
         // The Git View debounces; FSEvents only gathers what comes within 50 ms, and reports the first event at once.
         guard let stream = FSEventStreamCreate(nil, callback, &context, repository.folders as CFArray,
@@ -94,20 +111,20 @@ final class RepositoryWatcher: GitWatcher {
     private let watchRepository: Watch
     private var subscription: EnvironmentSubscription?
     private var watched: GitWatchedRepository?
-    private var changed: (() -> Void)?
+    private var changed: ((RepositoryEvent.Place?) -> Void)?
 
     init(_ watchRepository: @escaping Watch) {
         self.watchRepository = watchRepository
     }
 
-    func start(_ repository: GitWatchedRepository, changed: @escaping () -> Void) {
+    func start(_ repository: GitWatchedRepository, changed: @escaping (RepositoryEvent.Place?) -> Void) {
         self.changed = changed
         guard subscription == nil || repository != watched else { return }
         stopSubscription()
         watched = repository
         subscription = MainActor.assumeIsolated {
             watchRepository(repository.root) { [weak self] event in
-                if event.changed { self?.changed?() }
+                if event.changed { self?.changed?(event.changedIn) }
             }
         }
     }
@@ -126,8 +143,8 @@ final class RepositoryWatcher: GitWatcher {
 }
 
 /// The `repository` subscription of a folder in the Local Environment: one probe for the first event and the folders,
-/// then ADR 0072's FSEvents watcher on them, and one HEAD read once it watches. Each change it hears is an event at once, with HEAD as it was; HEAD is read
-/// again at most once a second, and an event follows when it moved. A folder in no repository is not watched: the
+/// then ADR 0072's FSEvents watcher on them, and one HEAD read once it watches. Each change it hears is an event at once, with HEAD as it was
+/// and where the change was (ADR 0122); HEAD is read again at most once a second, and an event follows when it moved. A folder in no repository is not watched: the
 /// header reads it again when its Window's folder changes.
 ///
 /// The folder itself is watched from the start, while the probe runs: the subscriber read the repository before it
@@ -155,8 +172,8 @@ final class LocalRepositoryWatch {
 
     func start() {
         let path = path
-        early.start(GitWatchedRepository(root: path, commonDirectory: "")) { [weak self] in
-            MainActor.assumeIsolated { self?.changedWhileStarting() }
+        early.start(GitWatchedRepository(root: path, commonDirectory: "")) { [weak self] place in
+            MainActor.assumeIsolated { self?.changedWhileStarting(place) }
         }
         Task { [weak self] in
             let probe = await Task.detached(priority: .userInitiated) { GitReader().probe(path) }.value
@@ -177,11 +194,12 @@ final class LocalRepositoryWatch {
         head = probe.head
         onEvent(RepositoryEvent(probe.head, changed: false))
         guard let root = probe.root else { return early.stop() }
-        files.start(GitWatchedRepository(root: root, commonDirectory: probe.commonDirectory ?? "")) { [weak self] in
-            MainActor.assumeIsolated { self?.filesChanged() }
+        files.start(GitWatchedRepository(root: root, commonDirectory: probe.commonDirectory ?? "")) { [weak self] place in
+            MainActor.assumeIsolated { self?.filesChanged(place) }
         }
         if changedEarly {
             changedEarly = false
+            // Heard before the probe named the git directories: it may have been anywhere.
             onEvent(RepositoryEvent(head, changed: true))
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
@@ -192,13 +210,13 @@ final class LocalRepositoryWatch {
     }
 
     /// A change `early` heard: held for after the first event while the probe runs, else reported as `files`' are.
-    private func changedWhileStarting() {
-        if hasStarted { filesChanged() } else { changedEarly = true }
+    private func changedWhileStarting(_ place: RepositoryEvent.Place?) {
+        if hasStarted { filesChanged(place) } else { changedEarly = true }
     }
 
-    private func filesChanged() {
+    private func filesChanged(_ place: RepositoryEvent.Place?) {
         guard !stopped else { return }
-        onEvent(RepositoryEvent(head, changed: true))
+        onEvent(RepositoryEvent(head, changed: true, changedIn: place))
         readHead()
     }
 
@@ -232,7 +250,7 @@ final class LocalRepositoryWatch {
         guard !stopped else { return }
         if read.isRepository != nil, read != head {
             head = read
-            onEvent(RepositoryEvent(read, changed: true))
+            onEvent(RepositoryEvent(read, changed: true, changedIn: .gitDirectory))
         }
         if headWanted { readHead() }
     }

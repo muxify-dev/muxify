@@ -7,7 +7,7 @@ import os
 /// The script writes `command.json` (with a fresh nonce) into the folder
 /// named by MUXIFY_TEST_DRIVER; a timer on the main run loop answers each new
 /// nonce in `result.json`. Commands: dump, press, set, focus, action, drag, hover, snapshot, responder, copy_selection, scroll, stall,
-/// idle_clock, card_rebuild, binding, keybind, counts, menus, menu, each with the option `reveal` that scrolls the target into view first, and `watch` that reads
+/// idle_clock, card_rebuild, git_delay, binding, keybind, counts, menus, menu, each with the option `reveal` that scrolls the target into view first, and `watch` that reads
 /// frames of elements in each drawn frame after it. None of
 /// them activates the app, opens a menu or moves the pointer, so a run never takes focus.
 enum TestDriver {
@@ -16,6 +16,9 @@ enum TestDriver {
     private static var lastNonce: String?
     /// True when a verify run drives this process.
     private(set) static var isRunning = false
+    /// How long the Local link holds a Git View read back before it runs, by the read's case name, as `git_delay` set
+    /// it: a slow read, for a check that the Git View shows the other parts without it.
+    private(set) static var gitDelays: [String: TimeInterval] = [:]
 
     /// Call before anything else at launch: it must see TMUX before
     /// AppEnvironment clears it, and must refuse before the first tmux call.
@@ -525,6 +528,13 @@ enum TestDriver {
         if name == "card_rebuild" {
             TestDriverCosts.shared.cardRebuildViews = max(0, command["views"] as? Int ?? 0)
             return ["rows": [], "pressed": true]
+        }
+        // Holds the Local link's Git View read named `text`, such as `history`, back for `seconds` before it runs; 0 lets
+        // it run at once again.
+        if name == "git_delay" {
+            let seconds = command["seconds"] as? Double ?? 0
+            gitDelays[text] = seconds > 0 ? seconds : nil
+            return ["rows": [], "pressed": !text.isEmpty]
         }
         // Performs a Ghostty keybind action, such as `quit`, on the first Terminal, as its key does.
         if name == "binding" {

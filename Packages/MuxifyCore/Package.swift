@@ -23,6 +23,8 @@ let package = Package(
                 ],
                 resources: [.copy("Environment/host-cli-install.sh")]),
         .target(name: "MuxifyTestSupport", dependencies: ["MuxifyCore"]),
+        // `make bench-git`: times the Git View's reads on real repositories, built in Release. Out of the app and the CLI.
+        .executableTarget(name: "GitBench", dependencies: ["MuxifyCore"]),
         .testTarget(name: "MuxifyCoreTests", dependencies: ["MuxifyCore", "MuxifyTestSupport"], resources: [.copy("Fixtures")]),
     ],
     swiftLanguageModes: [.v5]

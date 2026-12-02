@@ -125,8 +125,9 @@ final class HostEnvironmentLinkTests: XCTestCase {
 
         link.startServer()
         await eventually("the server's hello and first state did not give the link its features") { link.features.contains(.topics) }
-        XCTAssertEqual(link.features, [.topics, .git, .worktrees, .benchLine, .conversation, .approvals],
-                       "the Host's server keeps its Muxify Worktrees, declares bench-line, reads conversations and holds Approvals")
+        XCTAssertEqual(link.features, [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts],
+                       "the Host's server keeps its Muxify Worktrees, declares bench-line, reads conversations, holds Approvals "
+                       + "and reads the Git View in parts")
         XCTAssertTrue(link.publishesChanges, "the server's events replace the poll")
         XCTAssertEqual(Array(heard.prefix(2)), ["features", "topics"])
     }
@@ -183,6 +184,25 @@ final class HostEnvironmentLinkTests: XCTestCase {
         // absence: a report to a Window with no colours yet writes nothing.
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(sent.requests.count, 4, "a Window was written with no colours")
+    }
+
+    /// The Git View reads its parts only from a server that declared `git-parts` (ADR 0122): an older server's link has no
+    /// `gitParts`, so its Git View sends `status` alone.
+    func testTheLinkReadsTheGitViewInPartsOnlyFromAServerThatDeclaredTheCapability() async throws {
+        let paths = paths!, tmux = tmux!
+        for declared in [false, true] {
+            let capabilities = HostProtocol.capabilities.filter { declared || $0 != HostCapability.gitParts.rawValue }
+            let link = link(capabilities: capabilities, serve: { request, _ in
+                if case .subscribe(.environment)? = try? request.body(HostRequest.self) {
+                    _ = request.sendEvent(EnvironmentItem(changes: []), key: "environment")
+                }
+            }, context: { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) })
+            try link.connect()
+            link.startServer()
+            await eventually("the server's first state did not make the link serve") { link.features.contains(.topics) }
+            XCTAssertEqual(link.features.contains(.gitParts), declared, "the link's features do not follow the server's hello")
+            link.retire(flushing: [])
+        }
     }
 
     /// A server that did not declare `conversation` is never sent its subscription (ADR 0086): the link serves no Chat View, and a
@@ -401,6 +421,39 @@ final class HostEnvironmentLinkTests: XCTestCase {
         }
         XCTAssertEqual(stalled.runs, 1, "the commit was sent again")
     }
+
+    /// A Git View read that a new selection stops sends the protocol's `cancel` for its request: a diff, whose answer
+    /// streams, and a branch's history, which answers once. Neither answers.
+    func testACancelledGitReadSendsCancelForItsRequest() async throws {
+        let paths = paths!, tmux = tmux!
+        let reads = GitReadLog()
+        let link = link(serve: { request, _ in
+            switch try? request.body(HostRequest.self) {
+            case .subscribe(.environment)?:
+                _ = request.sendEvent(EnvironmentItem(changes: []), key: "environment")
+            case .git(let read)?:
+                reads.start(read.name)
+                request.onCancel { reads.cancel(read.name) }
+            default:
+                break
+            }
+        }, context: { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) })
+        try link.connect()
+        link.startServer()
+        await eventually("the server's first state did not make the link serve") { link.features.contains(.git) }
+
+        for read in [GitRead.commit(root: "/repo", sha: "abc1"), .log(root: "/repo", branch: "main")] {
+            let task = Task { try await link.git(read) }
+            await eventually("the \(read.name) read did not reach the server") { reads.started.contains(read.name) }
+            task.cancel()
+            await eventually("cancelling the \(read.name) read sent no cancel") { reads.cancelled.contains(read.name) }
+            do {
+                let answer = try await task.value
+                XCTFail("the cancelled \(read.name) read answered \(answer)")
+            } catch {}
+        }
+        link.retire(flushing: [])
+    }
 }
 
 /// Scripts that wait until the test releases them, so a write is still running when its channel ends.
@@ -605,6 +658,18 @@ private final class AskLog: @unchecked Sendable {
 
 /// The `colours` requests that a server got, in the order the link sent them: by id, as the server's handlers run
 /// at once.
+/// The `git` requests that a server got and the ones the link cancelled, by their case's name.
+private final class GitReadLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var startedNames: [String] = []
+    private var cancelledNames: [String] = []
+
+    func start(_ name: String) { lock.lock(); startedNames.append(name); lock.unlock() }
+    func cancel(_ name: String) { lock.lock(); cancelledNames.append(name); lock.unlock() }
+    var started: [String] { lock.lock(); defer { lock.unlock() }; return startedNames }
+    var cancelled: [String] { lock.lock(); defer { lock.unlock() }; return cancelledNames }
+}
+
 private final class ColoursLog: @unchecked Sendable {
     private let lock = NSLock()
     private var log: [(id: Int, request: ColoursRequest)] = []

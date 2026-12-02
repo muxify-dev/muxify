@@ -99,11 +99,15 @@ public final class CommandRunner: @unchecked Sendable {
         running.forEach(Self.terminate)
     }
 
+    /// Stops the process, and on macOS what it started: Process starts each command in a process group of its own, so
+    /// the signal also reaches the git that a script runs without `exec`, which would otherwise run on after its shell.
     private static func terminate(_ process: Process) {
         guard process.isRunning else { return }
-        process.terminate()
+        let pid = process.processIdentifier
+        let target = getpgid(pid) == pid ? -pid : pid
+        kill(target, SIGTERM)
         DispatchQueue.global().asyncAfter(deadline: .now() + 0.25) {
-            if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+            if process.isRunning { kill(target, SIGKILL) }
         }
     }
 

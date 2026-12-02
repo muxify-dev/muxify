@@ -123,29 +123,94 @@ final class GitView {
     /// A row of a list as shown.
     struct Row: Identifiable {
         /// Nil for a note, like "Working tree clean".
-        var item: Item?
+        let item: Item?
+        /// Its item's id, or the note's; made once, with the row.
+        let id: String
         /// A folder's name, `Sources/Muxify` for one holding one folder, or
         /// the note.
-        var text = ""
+        let text: String
         var depth = 0
         /// Everything in it staged: lazygit's green, else red.
-        var isStaged = false
+        let isStaged: Bool
         /// The History graph's row, unless filtering.
-        var graph: GitGraphRow?
+        let graph: GitGraphRow?
+        /// A file of the Diff files: its letter and counts.
+        let file: GitPatchFile?
 
-        var id: String { item?.id ?? "note:\(text)" }
+        init(item: Item? = nil, text: String = "", isStaged: Bool = false, graph: GitGraphRow? = nil, file: GitPatchFile? = nil) {
+            self.item = item
+            id = item?.id ?? "note:\(text)"
+            self.text = text
+            self.isStaged = isStaged
+            self.graph = graph
+            self.file = file
+        }
     }
 
     /// A list as the list pane shows it: what it was gone into from, what's
-    /// selected, and its filter.
-    struct Level: Equatable {
+    /// selected, and its filter. Each is watched on its own, so a key that
+    /// moves the selection redraws what shows the selection, not the list's
+    /// rows, its header or another list.
+    @MainActor @Observable
+    final class Level {
         let list: GitList
         /// The branch whose commits, or the commit or stash whose files,
         /// it lists.
         var owner: Item?
         /// An item's id. None in Diff files shows all of them.
-        var selection: String?
+        var selection: String? {
+            didSet {
+                guard selection != oldValue else { return }
+                markedSelection = selection
+                oldValue.flatMap { marks[$0] }?.isSelected = false
+                selection.flatMap { marks[$0] }?.isSelected = true
+            }
+        }
         var filter = ""
+        /// Its rows, built once per change of what they show (`GitView.listing(of:)`).
+        @ObservationIgnored fileprivate var listing: ObservedCache<Listing>?
+        /// Each row's mark, by row id, made when the row first shows, and the selection they show, kept outside what
+        /// views watch.
+        @ObservationIgnored private var marks: [String: RowMark] = [:]
+        @ObservationIgnored private var markedSelection: String?
+
+        init(list: GitList, owner: Item? = nil, selection: String? = nil) {
+            self.list = list
+            self.owner = owner
+            self.selection = selection
+            markedSelection = selection
+        }
+
+        /// A row's mark, which only that row's view reads. It reads nothing the views watch, so a row that first shows
+        /// takes no part in the selection's other changes.
+        func mark(_ id: String) -> RowMark {
+            if let mark = marks[id] { return mark }
+            let mark = RowMark(isSelected: id == markedSelection)
+            marks[id] = mark
+            return mark
+        }
+    }
+
+    /// Whether a list's row is the selection. Each row reads only its own, so moving the selection redraws the row it
+    /// leaves and the row it reaches.
+    @MainActor @Observable
+    final class RowMark {
+        fileprivate(set) var isSelected: Bool
+
+        fileprivate init(isSelected: Bool) {
+            self.isSelected = isSelected
+        }
+    }
+
+    /// A list as built for its level, which every reader shares: its rows, the items the selection moves through and
+    /// where each is, how many it lists, and the History graph's widest row.
+    struct Listing {
+        var rows: [Row] = []
+        var items: [Item] = []
+        var index: [String: Int] = [:]
+        /// Files, commits, branches or stashes, folded or not; with a filter, the matches.
+        var count = 0
+        var graphWidth = 0
     }
 
     enum Focus { case list, diff }
@@ -230,7 +295,8 @@ final class GitView {
         let id: String
         let header: Header
         let output: String
-        let patch: GitPatch
+        /// Highlighted a part at a time while it shows (`GitPatchStyler`).
+        var patch: GitPatch
         let theme: TerminalTheme?
         var error: String?
     }
@@ -283,6 +349,20 @@ final class GitView {
             }
         }
 
+        /// The row with its lines as `patch` has them now, highlighted further: the same lines, numbers and place.
+        func restyled(in patch: GitPatch) -> DiffRow {
+            guard let file, let hunk, let hunks = patch.file(file)?.hunks, hunks.indices.contains(hunk),
+                  let first = lines.first, let last = lines.last else { return self }
+            let shown = hunks[hunk].lines
+            switch kind {
+            case .line: return DiffRow(id: id, kind: .line(shown[first]), file: file, hunk: hunk, lines: lines)
+            case .pair(let old, let new):
+                return DiffRow(id: id, kind: .pair(old: old.map { _ in shown[first] }, new: new.map { _ in shown[last] }), file: file,
+                               hunk: hunk, lines: lines)
+            default: return self
+            }
+        }
+
         var isChange: Bool {
             switch kind {
             case .line(let line): line.kind == .added || line.kind == .removed
@@ -295,6 +375,80 @@ final class GitView {
             if case .hunk = kind { return true }
             return false
         }
+
+        /// Its line, on `side` of a split diff.
+        func line(on side: Side) -> GitDiffLine? {
+            switch kind {
+            case .line(let line): line
+            case .pair(let old, let new): side == .old ? old : new
+            default: nil
+            }
+        }
+    }
+
+    /// The diff pane's rows, a row's id being its index, with what the pane looks up in them found in the one pass that
+    /// builds them: a visible row or a scroll step looks up, and never scans every row.
+    struct DiffRows: RandomAccessCollection {
+        private var rows: [DiffRow] = []
+        /// The rows of the hunk headers, and of the files' bars, in order.
+        private(set) var hunkRows: [Int] = []
+        private(set) var fileRows: [Int] = []
+        /// The widest line number the rows show, which their line-number columns fit: each side's of a split row, and
+        /// both of a unified line.
+        private(set) var widestLineNumber = 0
+        /// A row shows the whole file, and so do the hunk headers' buttons.
+        private(set) var offersWholeFile = false
+
+        var startIndex: Int { rows.startIndex }
+        var endIndex: Int { rows.endIndex }
+        var indices: Range<Int> { rows.indices }
+        subscript(index: Int) -> DiffRow { rows[index] }
+
+        mutating func append(_ kind: DiffRow.Kind, file: Int? = nil, hunk: Int? = nil, lines: [Int] = []) {
+            switch kind {
+            case .hunk: hunkRows.append(rows.count)
+            case .file: fileRows.append(rows.count)
+            case .wholeFile: offersWholeFile = true
+            case .line(let line): widestLineNumber = Swift.max(widestLineNumber, line.old ?? 0, line.new ?? 0)
+            case .pair(let old, let new): widestLineNumber = Swift.max(widestLineNumber, old?.old ?? 0, new?.new ?? 0)
+            default: break
+            }
+            rows.append(DiffRow(id: rows.count, kind: kind, file: file, hunk: hunk, lines: lines))
+        }
+
+        /// The rows with their lines as `patch` has them now, highlighted further: the same lines, numbers and places.
+        mutating func restyle(in patch: GitPatch) {
+            rows = rows.map { $0.restyled(in: patch) }
+        }
+
+        /// How many of `marked`, rows in order, come before `row`: found by halving.
+        static func count(of marked: [Int], before row: Int) -> Int {
+            var low = 0, high = marked.count
+            while low < high {
+                let middle = (low + high) / 2
+                if marked[middle] < row { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+
+        /// The first of `marked` after `row`, and the last before it.
+        static func first(of marked: [Int], after row: Int) -> Int? {
+            let index = count(of: marked, before: row + 1)
+            return index < marked.count ? marked[index] : nil
+        }
+
+        static func last(of marked: [Int], before row: Int) -> Int? {
+            let index = count(of: marked, before: row)
+            return index > 0 ? marked[index - 1] : nil
+        }
+    }
+
+    /// A diff row's part of the selection, and the side of a split diff it is on. Each row reads only its own, so
+    /// moving the cursor, extending the selection or moving the focus redraws only the rows whose part changed.
+    @MainActor @Observable
+    final class RowSelection {
+        fileprivate(set) var part: LineSelection?
+        fileprivate(set) var side = Side.new
     }
 
     /// lazygit's keys where they fit. They aren't configurable; only
@@ -350,7 +504,22 @@ final class GitView {
     private(set) var isOpen = false
     /// The Window's folder, which may be anywhere in the repository.
     private(set) var folder = ""
+    /// The parts read so far as one snapshot, which the toolbar and the writes read: the Changes part with the other
+    /// parts read in it. Nil until the Changes part is read, which holds the root; each list reads its own part.
     private(set) var snapshot: GitSnapshot?
+    /// The four parts (ADR 0122), each from its own read, or all from `status` on a Host Server without `git-parts`.
+    private(set) var changesPart = PartRead<GitChangesPart>.waiting
+    private(set) var branchesPart = PartRead<GitBranchesPart>.waiting
+    /// HEAD's commits.
+    private(set) var historyPart = PartRead<GitLog>.waiting
+    private(set) var stashesPart = PartRead<GitStashesPart>.waiting
+    /// The two later reads' last answers (ADR 0122), which each Changes and Branches part read again shows until they
+    /// answer again: the untracked files' line counts and each branch's ahead and behind HEAD.
+    @ObservationIgnored private var untracked = GitUntrackedLines()
+    @ObservationIgnored private var divergence = GitDivergence()
+    /// A pane whose part has not arrived says "Reading…" once the open is 200 ms old; before then it is blank.
+    private(set) var saysReading = false
+    /// Every part failed, as for a folder in no repository: the Git View shows only why.
     private(set) var error: String?
     /// Reading on opening or after R, when the toolbar shows a spinner.
     private(set) var isReading = false
@@ -386,14 +555,16 @@ final class GitView {
     /// Each tab's lists: its own, then each one gone into; the last one
     /// is shown, and the rest keep where they were, as in lazygit.
     private(set) var levels = GitView.rootLevels
-    private(set) var focus = Focus.list
+    /// Each tab's Diff files of the commit or stash selected, while it stays selected, so that they are built once.
+    @ObservationIgnored private var previewFiles: [GitTab: Level] = [:]
+    private(set) var focus = Focus.list {
+        didSet { markSelection() }
+    }
     /// Folded folders of the Changes tree and of the Diff files.
     private(set) var collapsedFolders: [GitList: Set<String>] = [:]
     /// W: the commit, branch or stash that the commit, branch or stash
     /// selected is compared with, in every Git View tab.
     private(set) var base: Item?
-    /// The branches' histories read, with the commit each branch was at.
-    private(set) var branchLogs: [String: (sha: String, log: GitLog)] = [:]
     /// The filter field has keyboard focus; the view keeps it current.
     var isFiltering = false
     /// Asks the view to put keyboard focus in the filter field.
@@ -406,25 +577,39 @@ final class GitView {
         }
     }
     private(set) var content: Content?
-    private(set) var diffRows: [DiffRow] = [] {
-        didSet { widestLineNumber = Self.widestLineNumber(in: diffRows) }
+    private(set) var diffRows = DiffRows() {
+        didSet { markSelection() }
     }
-    /// The widest line number the diff shows, which its line-number columns fit.
-    private(set) var widestLineNumber = 0
     private(set) var fileHeader: FileHeader?
     /// The selection in the diff: where the keys or the mouse are, and the
     /// other end of a range.
-    private(set) var cursor: TextPoint?
-    private(set) var anchor: TextPoint?
-    private(set) var granularity = Granularity.line
-    private(set) var side = Side.new
+    private(set) var cursor: TextPoint? {
+        didSet { markSelection() }
+    }
+    private(set) var anchor: TextPoint? {
+        didSet { markSelection() }
+    }
+    private(set) var granularity = Granularity.line {
+        didSet { markSelection() }
+    }
+    private(set) var side = Side.new {
+        didSet { markSelection() }
+    }
+    /// The selection as the rows show it: its ends while the diff has the keys, how it grows and its side. Kept as
+    /// the cursor, anchor, granularity, side and focus change, outside what views watch, so that a row shown later
+    /// reads only its own part.
+    @ObservationIgnored private var shownSelection: (start: TextPoint, end: TextPoint, granularity: Granularity, side: Side)?
+    /// Each row's part of the selection, by row id, made when the row first shows. Rows keep their ids when the diff
+    /// changes, and so their parts.
+    @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
     /// The diff row at the top of the pane; the view scrolls to it.
     var scrollRow: Int?
     /// The diff's scroll view, for paging and for finding the lines on it.
     @ObservationIgnored var diffHeight: CGFloat = 600
-    @ObservationIgnored var diffWidth: CGFloat = 800
-    /// Where the diff lines on screen are, in the scroll view. Rows keep
-    /// their ids when the diff changes, and report only a frame that moved.
+    /// How far the diff's rows have scrolled up in the pane.
+    @ObservationIgnored var diffOffset: CGFloat = 0
+    /// Where the diff lines shown are among the rows, which a scroll does not move. Rows keep their ids when the
+    /// diff changes, and report only a frame that moved.
     @ObservationIgnored var lineFrames: [Int: CGRect] = [:]
     /// How the diff draws its code now.
     @ObservationIgnored var textMetrics = TextMetrics(fontSize: 12, layout: .unified, width: 800, widestNumber: 0)
@@ -434,30 +619,51 @@ final class GitView {
     @ObservationIgnored weak var store: WorkspaceStore?
     /// The commits copied with C: the store's, shared by every Window's Git View. A Git View with no store has its own.
     var copiedStore = CopiedCommits()
+    /// What the Git Views of its Environment last read, which it opens on and keeps its own reads in: the store's, shared
+    /// by every Window's and App Window's. A Git View with no store has its own.
+    @ObservationIgnored var sharedReads = GitReadCache() {
+        didSet { sharedReads.add(self) }
+    }
     /// Holds keyboard focus while the Git View has it (see `GitKeyCatcher`).
     @ObservationIgnored weak var keyView: NSView?
     /// The tmux Window it's of.
     let windowID: String
     @ObservationIgnored private var previousResponder: NSResponder?
     @ObservationIgnored private var wantsFocus = false
-    @ObservationIgnored private var snapshotGeneration = 0
-    @ObservationIgnored private var contentWork: DispatchWorkItem?
-    @ObservationIgnored private var loadingID: String?
-    @ObservationIgnored private var logWork: DispatchWorkItem?
+    /// Counts the refreshes: the toolbar's spinner stops when the latest one's reads end.
+    @ObservationIgnored private var refreshGeneration = 0
+    /// Counts each part's reads, so an answer shows only when no later read of its part started.
+    @ObservationIgnored private var partGenerations: [Part: Int] = [:]
+    /// The open that the Diagnostics log's `git_view` lines time, until it is done.
+    @ObservationIgnored private var opening: Opening?
+    /// The diff the Git View waits to show, and what its `git_view` line times it from, by system uptime.
+    @ObservationIgnored private var awaitedDiff: (id: String, since: GitViewRecord.Since, start: TimeInterval)?
+    @ObservationIgnored private var readingWork: DispatchWorkItem?
+    /// The read of the selection's diff, by its request's id, which a read for another diff stops.
+    @ObservationIgnored private var diffRead: (id: String, task: Task<Void, Never>?)?
     /// Git commands that change the repository, run one at a time.
     @ObservationIgnored private var writes: [Write] = []
+    /// The parts that the writes run since the last read after them can have changed.
+    @ObservationIgnored private var writtenParts = Set<Part>()
     /// The writes waiting or running, for tests, which have no store to run them.
     var queuedWrites: [WriteCommand] { writes.map(\.command) }
     /// The network commands started, for tests, which have no store to run them.
     private(set) var networkCommands: [GitNetwork] = []
-    /// The branch and commit whose history is being read.
-    @ObservationIgnored private var readingLog: String?
+    /// The read of the history of the branch selected or gone into, by the branch and its commit, which a read for
+    /// another branch stops.
+    @ObservationIgnored private var logRead: (branch: String, task: Task<Void, Never>?)?
     @ObservationIgnored private var shownScope = Scope.all
     /// v: moving the cursor extends the range, as in lazygit.
     @ObservationIgnored private var isRangeSelecting = false
     /// Lines were staged or discarded here: the diff's next read puts the
     /// cursor back, on what it shows, at this row with this one on top.
     @ObservationIgnored private var keptCursor: (item: String, row: Int, top: Int)?
+    /// The highlighting of the diff shown past its first screen, which stops when another selection's diff or a new read
+    /// replaces it.
+    @ObservationIgnored private var styling: Task<Void, Never>?
+    /// Awaited before each part of a diff past its first screen is highlighted: a test holds it to see the diff between
+    /// two parts.
+    @ObservationIgnored var beforeStyling: (@MainActor () async -> Void)?
     /// The repository the commit message was written in: the one read
     /// last.
     @ObservationIgnored private var messageRoot: String?
@@ -469,10 +675,10 @@ final class GitView {
     @ObservationIgnored private var wantsEditor = false
     /// Changes shown with all of their lines.
     @ObservationIgnored private var wholeFiles = Set<String>()
-    /// Commits and stashes don't change, so their output is kept.
-    @ObservationIgnored private var fixedOutputs: [String: String] = [:]
     @ObservationIgnored private var refreshTimer: Timer?
     @ObservationIgnored private var activationObserver: Any?
+    /// What the repository probe saw last, which the timer and app activation compare with the next one.
+    @ObservationIgnored private var lastProbe: RepositoryProbe?
     /// What reports that the repository changed, so the Git View reads it again at once, set by the store: the
     /// `repository` subscription through its link, fed by FSEvents in the Local Environment and by the Host Server's
     /// watch on a Host. Without one it reads only on the timer.
@@ -480,8 +686,8 @@ final class GitView {
     /// How long changes must stop before a read starts, and the least time between two reads' starts, so build
     /// output in an ignored folder cannot flood it.
     @ObservationIgnored var changeTiming = (settle: 0.25, spacing: 1.0)
-    /// Reads the repository after a change, then calls back: `refresh`, unless a test, which has no store, sets it.
-    @ObservationIgnored var readAfterChange: ((@escaping () -> Void) -> Void)?
+    /// Reads the parts a change can have changed, then calls back: `refresh`, unless a test, which has no store, sets it.
+    @ObservationIgnored var readAfterChange: ((Set<Part>, @escaping () -> Void) -> Void)?
     /// Between open or resume and close or suspend.
     @ObservationIgnored private var isWatching = false
     @ObservationIgnored private var watchedRepository: GitWatchedRepository?
@@ -489,6 +695,8 @@ final class GitView {
     @ObservationIgnored private var changeWork: DispatchWorkItem?
     /// When the first change not yet read came.
     @ObservationIgnored private var changedSince: TimeInterval?
+    /// The parts the changes not yet read can have changed.
+    @ObservationIgnored private var changedParts = Set<Part>()
     @ObservationIgnored private var isReadingChange = false
     @ObservationIgnored private var lastChangeRead: TimeInterval?
     /// Counts the stops, so a read that ends after one changes nothing.
@@ -516,16 +724,24 @@ final class GitView {
     /// are where they were left when that is the folder it last showed.
     func open() {
         guard !isOpen, isCurrent, let store, let window = store.selectedWindow else { return }
+        opening = Opening(start: Self.uptime)
         previousResponder = store.terminalHost.window?.firstResponder
         if folder != window.path {
             folder = window.path
             snapshot = nil
+            changesPart = .waiting
+            branchesPart = .waiting
+            historyPart = .waiting
+            stashesPart = .waiting
+            untracked = GitUntrackedLines()
+            divergence = GitDivergence()
             error = nil
+            stopStyling()
             content = nil
-            diffRows = []
+            diffRows = DiffRows()
             fileHeader = nil
             levels = Self.rootLevels
-            branchLogs = [:]
+            previewFiles = [:]
             collapsedFolders = [:]
             wholeFiles = []
             clearLineSelection()
@@ -534,10 +750,28 @@ final class GitView {
         store.terminalVisibilityChanged()
         tab = .changes
         focus = .list
+        showShared()
         if snapshot != nil { showSelection() }
         takeFocus()
         refresh(showingProgress: true)
+        sayReadingSoon()
         startRefreshing()
+    }
+
+    /// A part still waiting 200 ms after the open says "Reading…", so a fast part never flashes it.
+    private func sayReadingSoon() {
+        readingWork?.cancel()
+        saysReading = false
+        guard changesPart.isWaiting || branchesPart.isWaiting || historyPart.isWaiting || stashesPart.isWaiting else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.saysReading = true } }
+        readingWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    /// HEAD as the toolbar shows it: the Changes part's, or before it arrives, what the header's last HEAD read of the
+    /// folder showed.
+    var head: String? {
+        changesPart.value?.head ?? store?.head(of: folder)
     }
 
     /// Gives Focus back to the view that had it before the Git View opened, when the key view has it now. Else the
@@ -561,10 +795,12 @@ final class GitView {
         writeError = nil
         wantsFocus = false
         wantsEditor = false
-        contentWork?.cancel()
-        loadingID = nil
-        logWork?.cancel()
-        readingLog = nil
+        stopDiffRead()
+        stopStyling()
+        opening = nil
+        awaitedDiff = nil
+        logRead?.task?.cancel()
+        logRead = nil
         stopRefreshing()
         let responder = previousResponder
         previousResponder = nil
@@ -592,6 +828,7 @@ final class GitView {
     func resume() {
         guard isOpen else { return }
         takeFocus()
+        showShared()
         refresh()
         startRefreshing()
     }
@@ -607,12 +844,35 @@ final class GitView {
     private func startRefreshing() {
         stopRefreshing()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated { self?.readIfProbeChanged() }
         }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.readIfProbeChanged() } }
         startWatching()
+        // What the open's or the resume's read sees, for the timer to compare.
+        lastProbe = nil
+        probe { _ in }
+    }
+
+    /// The 10-second timer and app activation (ADR 0072): a fallback for a change the watcher missed. It runs the
+    /// repository probe and reads every part only when the probe differs from the last one (ADR 0122). A link that does
+    /// not probe, as a Host's, whose server's `repository` subscription probes every 2 s, sends nothing.
+    func readIfProbeChanged() {
+        probe { [weak self] changed in if changed { self?.refresh() } }
+    }
+
+    /// Probes its folder through the link while it watches, keeps the probe, and says whether it differs from the last.
+    private func probe(then changed: @escaping (Bool) -> Void) {
+        guard isWatching, let link = store?.link else { return }
+        let folder = folder, generation = watchGeneration
+        Task { [weak self] in
+            guard let probe = await link.probeRepository(folder), let self, self.watchGeneration == generation,
+                  self.folder == folder else { return }
+            let last = self.lastProbe
+            self.lastProbe = probe
+            changed(probe != last)
+        }
     }
 
     private func stopRefreshing() {
@@ -640,6 +900,7 @@ final class GitView {
         changeWork?.cancel()
         changeWork = nil
         changedSince = nil
+        changedParts = []
         isReadingChange = false
         watchGeneration += 1
         watcher?.stop()
@@ -651,13 +912,14 @@ final class GitView {
         let repository = GitWatchedRepository(snapshot)
         guard repository != watchedRepository else { return }
         watchedRepository = repository
-        watcher.start(repository) { [weak self] in MainActor.assumeIsolated { self?.repositoryChanged() } }
+        watcher.start(repository) { [weak self] place in MainActor.assumeIsolated { self?.repositoryChanged(place) } }
     }
 
     /// Waits for the changes to settle. A steady stream of them, such as a build's output, still reads once each
-    /// spacing.
-    private func repositoryChanged() {
+    /// spacing. A change only in the working tree reads Changes, any other every part (ADR 0122).
+    private func repositoryChanged(_ place: RepositoryEvent.Place?) {
         guard isWatching else { return }
+        changedParts.formUnion(place == .workingTree ? [.changes] : Part.every)
         let now = ProcessInfo.processInfo.systemUptime
         let since = changedSince ?? now
         changedSince = since
@@ -683,6 +945,8 @@ final class GitView {
         }
         lastChangeRead = now
         changedSince = nil
+        let parts = changedParts
+        changedParts = []
         isReadingChange = true
         let generation = watchGeneration
         let done = { [weak self] in
@@ -690,7 +954,7 @@ final class GitView {
             self.isReadingChange = false
             if self.changedSince != nil { self.readChange() }
         }
-        if let readAfterChange { readAfterChange(done) } else { refresh(then: done) }
+        if let readAfterChange { readAfterChange(parts, done) } else { refresh(parts, then: done) }
     }
 
     // MARK: Focus
@@ -746,8 +1010,13 @@ final class GitView {
         Dictionary(uniqueKeysWithValues: GitTab.allCases.map { ($0, [Level(list: $0.list)]) })
     }
 
-    /// The list shown: the tab's own, or the last one gone into.
-    var level: Level { levels[tab]?.last ?? Level(list: tab.list) }
+    /// The list a tab shows: its own, or the last one gone into.
+    func level(in tab: GitTab) -> Level {
+        levels[tab]?.last ?? Level(list: tab.list)
+    }
+
+    /// The list shown.
+    var level: Level { level(in: tab) }
     var list: GitList { level.list }
 
     /// The list the shown one was gone into from, which ⎋ goes back to.
@@ -756,20 +1025,29 @@ final class GitView {
         return stack[stack.count - 2]
     }
 
-    /// The list above the Diff files: the shown one, or the commits or
-    /// stashes the Diff files were gone into from.
-    var listLevel: Level {
-        list == .files ? parentLevel ?? level : level
+    /// The list above a tab's Diff files: the one it shows, or the commits or
+    /// stashes its Diff files were gone into from.
+    func listLevel(in tab: GitTab) -> Level {
+        guard let stack = levels[tab], stack.count > 1, stack[stack.count - 1].list == .files else { return level(in: tab) }
+        return stack[stack.count - 2]
     }
 
-    /// The Diff files under the History, a branch's commits and the
+    var listLevel: Level { listLevel(in: tab) }
+
+    /// A tab's Diff files under the History, a branch's commits and the
     /// Stashes, and under the Branches while comparing: the selection's,
-    /// or those gone into.
-    var filesLevel: Level? {
-        if list == .files { return level }
-        guard list != .changes, let item = selectedItem, hasFiles(item) else { return nil }
-        return Level(list: .files, owner: item)
+    /// or those gone into. The selection's are kept while it stays selected.
+    func filesLevel(in tab: GitTab) -> Level? {
+        let level = level(in: tab)
+        if level.list == .files { return level }
+        guard level.list != .changes, let item = selectedItem(for: level), hasFiles(item) else { return nil }
+        if let files = previewFiles[tab], files.owner == item { return files }
+        let files = Level(list: .files, owner: item)
+        previewFiles[tab] = files
+        return files
     }
+
+    var filesLevel: Level? { filesLevel(in: tab) }
 
     /// Whether an item has Diff files: a commit or stash, and while
     /// comparing, a branch; the base, which shows a note, has none.
@@ -794,15 +1072,9 @@ final class GitView {
         get { level.filter }
         set {
             guard newValue != level.filter else { return }
-            updateLevel { $0.filter = newValue }
+            level.filter = newValue
             keepSelectionVisible()
         }
-    }
-
-    private func updateLevel(_ update: (inout Level) -> Void) {
-        var stack = levels[tab] ?? [Level(list: tab.list)]
-        update(&stack[stack.count - 1])
-        levels[tab] = stack
     }
 
     /// Whether an item has every word of a filter.
@@ -813,17 +1085,82 @@ final class GitView {
 
     var rows: [Row] { rows(for: level) }
 
+    /// Whether the part a list shows is read: a branch's commits are gone into from Branches, and the Diff files say
+    /// "Reading…" while their owner's diff is read.
+    func isRead(_ list: GitList) -> Bool {
+        switch list {
+        case .changes: changesPart.value != nil
+        case .history: historyPart.value != nil
+        case .branches, .branch: branchesPart.value != nil
+        case .stashes: stashesPart.value != nil
+        case .files: true
+        }
+    }
+
+    /// Why the part a list shows failed, while it has not been read.
+    private func failure(of list: GitList) -> String? {
+        switch list {
+        case .changes: changesPart.failure
+        case .history: historyPart.failure
+        case .branches, .branch: branchesPart.failure
+        case .stashes: stashesPart.failure
+        case .files: nil
+        }
+    }
+
+    /// Each part's items, none while it is not read.
+    private var changes: [GitChange] { changesPart.value?.changes ?? [] }
+    var branches: [GitBranch] { branchesPart.value?.branches ?? [] }
+    var stashes: [GitStash] { stashesPart.value?.stashes ?? [] }
+
     /// A list's rows: the Changes and Diff files as trees, and commits with
     /// their graph. A filter shows the matches with their folders open.
+    /// While its part is not read, none, then "Reading…", or why its read failed.
     func rows(for level: Level) -> [Row] {
-        guard let snapshot else { return [] }
+        listing(of: level).rows
+    }
+
+    /// How many files, commits, branches or stashes a list has, folded or
+    /// not; with a filter, how many match.
+    func count(for level: Level) -> Int {
+        listing(of: level).count
+    }
+
+    /// A list as built: once per change of what it shows, which is its part, its filter, the folds and what it was gone
+    /// into from, and never its selection. Every reader of a key press shares it, and a key that moves the selection
+    /// builds none. Each build counts as `GitListRows` in `BodyCount`.
+    func listing(of level: Level) -> Listing {
+        if let listing = level.listing { return listing.value }
+        let listing = ObservedCache { [weak self, unowned level] in self?.buildListing(for: level) ?? Listing() }
+        level.listing = listing
+        return listing.value
+    }
+
+    private func buildListing(for level: Level) -> Listing {
+        BodyCount.tick("GitListRows")
+        var listing = Listing()
+        (listing.rows, listing.count) = buildRows(for: level)
+        for row in listing.rows {
+            guard let item = row.item else { continue }
+            listing.index[row.id] = listing.items.count
+            listing.items.append(item)
+            listing.graphWidth = max(listing.graphWidth, row.graph?.width ?? 0)
+        }
+        return listing
+    }
+
+    private func buildRows(for level: Level) -> (rows: [Row], count: Int) {
+        func note(_ text: String) -> (rows: [Row], count: Int) { ([Row(text: text)], 0) }
+        if !isRead(level.list) {
+            if let failure = failure(of: level.list) { return note(failure) }
+            return saysReading ? note("Reading…") : ([], 0)
+        }
         let matches = Self.matcher(level.filter)
         let isFiltered = !level.filter.isEmpty
-        func note(_ text: String) -> [Row] { [Row(text: text)] }
         switch level.list {
         case .changes:
-            let changes = snapshot.changes.filter { matches(.change($0)) }
-            guard !changes.isEmpty else { return note(snapshot.changes.isEmpty ? "Working tree clean" : "No matches") }
+            let changes = self.changes.filter { matches(.change($0)) }
+            guard !changes.isEmpty else { return note(self.changes.isEmpty ? "Working tree clean" : "No matches") }
             // A folder is green when everything in it is staged.
             var unstaged = Set<String>()
             for change in changes where !change.isStaged {
@@ -832,11 +1169,12 @@ final class GitView {
                     folder = (folder as NSString).deletingLastPathComponent
                 }
             }
-            return tree(changes.map(\.path), in: .changes, folding: !isFiltered, withRoot: true) { index in
+            let rows = tree(changes.map(\.path), in: .changes, folding: !isFiltered, withRoot: true) { index in
                 Row(item: .change(changes[index]), isStaged: changes[index].isStaged)
             } folder: { path in
                 path == GitTree.root ? changes.allSatisfy(\.isStaged) : !unstaged.contains(path)
             }
+            return (rows, changes.count)
         case .history, .branch:
             guard let log = log(for: level) else { return note("Reading…") }
             if let error = log.error { return note(error) }
@@ -845,36 +1183,24 @@ final class GitView {
                 guard matches(.commit(commit)) else { return nil }
                 return Row(item: .commit(commit), graph: !isFiltered && log.graph.indices.contains(index) ? log.graph[index] : nil)
             }
-            return rows.isEmpty ? note(log.commits.isEmpty ? "No commits yet" : "No matches") : rows
+            return rows.isEmpty ? note(log.commits.isEmpty ? "No commits yet" : "No matches") : (rows, rows.count)
         case .branches:
-            let rows = snapshot.branches.map(Item.branch).filter(matches).map { Row(item: $0) }
-            return rows.isEmpty ? note(snapshot.branches.isEmpty ? "No branches yet" : "No matches") : rows
+            let rows = branches.map(Item.branch).filter(matches).map { Row(item: $0) }
+            return rows.isEmpty ? note(branches.isEmpty ? "No branches yet" : "No matches") : (rows, rows.count)
         case .stashes:
-            let rows = snapshot.stashes.map(Item.stash).filter(matches).map { Row(item: $0) }
-            return rows.isEmpty ? note(snapshot.stashes.isEmpty ? "No stashes" : "No matches") : rows
+            let rows = stashes.map(Item.stash).filter(matches).map { Row(item: $0) }
+            return rows.isEmpty ? note(stashes.isEmpty ? "No stashes" : "No matches") : (rows, rows.count)
         case .files:
-            guard let owner = level.owner else { return [] }
-            if let content, content.id == request(for: owner)?.id, content.error != nil { return note("Could not read the files") }
-            guard let files = ownerFiles(for: level) else { return note("Reading…") }
+            guard let owner = level.owner else { return ([], 0) }
+            let request = request(for: owner)
+            if let content, content.id == request?.id, content.error != nil { return note("Could not read the files") }
+            guard let files = ownerFiles(of: request) else { return note("Reading…") }
             let shown = files.filter { matches(.file($0.path)) }
             guard !shown.isEmpty else { return note(files.isEmpty ? "No changes" : "No matches") }
-            return tree(shown.map(\.path), in: .files, folding: !isFiltered) { index in
-                Row(item: .file(shown[index].path))
+            let rows = tree(shown.map(\.path), in: .files, folding: !isFiltered) { index in
+                Row(item: .file(shown[index].path), file: shown[index])
             } folder: { _ in false }
-        }
-    }
-
-    /// How many files, commits, branches or stashes a list has, folded or
-    /// not; with a filter, how many match.
-    func count(for level: Level) -> Int {
-        guard let snapshot else { return 0 }
-        let matches = Self.matcher(level.filter)
-        switch level.list {
-        case .changes: return snapshot.changes.filter { matches(.change($0)) }.count
-        case .history, .branch: return log(for: level)?.commits.filter { matches(.commit($0)) }.count ?? 0
-        case .branches: return snapshot.branches.filter { matches(.branch($0)) }.count
-        case .stashes: return snapshot.stashes.filter { matches(.stash($0)) }.count
-        case .files: return ownerFiles(for: level)?.filter { matches(.file($0.path)) }.count ?? 0
+            return (rows, shown.count)
         }
     }
 
@@ -891,36 +1217,48 @@ final class GitView {
     /// was gone into from, once read.
     func log(for level: Level) -> GitLog? {
         if case .branch(let branch)? = level.owner { return log(of: branch) }
-        return snapshot?.log
+        return historyPart.value
     }
 
     /// The branch you're on has the History's.
     func log(of branch: GitBranch) -> GitLog? {
-        branch.isHead ? snapshot?.log : branchLogs[branch.name]?.log
+        branch.isHead ? historyPart.value : branchLog(of: branch)?.log
+    }
+
+    /// The branch's history kept for the repository, with the commit the branch was at.
+    private func branchLog(of branch: GitBranch) -> (sha: String, log: GitLog)? {
+        location.flatMap { sharedReads.branchLog(of: branch.name, in: $0.repository) }
     }
 
     /// The items the selection moves through, in order.
     func items(for level: Level) -> [Item] {
-        rows(for: level).compactMap(\.item)
+        listing(of: level).items
     }
 
     var items: [Item] { items(for: level) }
 
+    /// Where the shown list's selection is among its items, if they show it.
+    private var selectionIndex: Int? {
+        level.selection.flatMap { listing(of: level).index[$0] }
+    }
+
     /// A list's selection, also when a folded folder or the filter hides it.
     func selectedItem(for level: Level) -> Item? {
-        guard let id = level.selection, let snapshot else { return nil }
+        guard let id = level.selection else { return nil }
+        let listing = listing(of: level)
+        if let index = listing.index[id] { return listing.items[index] }
         switch level.list {
         case .changes:
-            if let change = snapshot.changes.first(where: { Item.change($0).id == id }) { return .change(change) }
+            if let change = changes.first(where: { Item.change($0).id == id }) { return .change(change) }
             let path = String(id.dropFirst("folder:changes:".count))
-            return id.hasPrefix("folder:changes:") && snapshot.changes.contains { GitTree.path($0.path, isIn: path) }
+            return id.hasPrefix("folder:changes:") && changes.contains { GitTree.path($0.path, isIn: path) }
                 ? .folder(.changes, path) : nil
         case .history, .branch:
             return log(for: level)?.commits.first { Item.commit($0).id == id }.map(Item.commit)
         case .branches:
-            return snapshot.branches.first { Item.branch($0).id == id }.map(Item.branch)
+            return branches.first { Item.branch($0).id == id }.map(Item.branch)
         case .stashes:
-            return snapshot.stashes.first { Item.stash($0).id == id }.map(Item.stash)
+            return stashes.first { Item.stash($0).id == id }.map(Item.stash)
         case .files:
             guard let files = ownerFiles(for: level) else { return nil }
             if let file = files.first(where: { Item.file($0.path).id == id }) { return .file(file.path) }
@@ -935,8 +1273,13 @@ final class GitView {
     var ownerFiles: [GitPatchFile]? { ownerFiles(for: level) }
 
     func ownerFiles(for level: Level) -> [GitPatchFile]? {
-        guard level.list == .files, let owner = level.owner, let content, content.error == nil,
-              content.id == request(for: owner)?.id else { return nil }
+        guard level.list == .files, let owner = level.owner else { return nil }
+        return ownerFiles(of: request(for: owner))
+    }
+
+    /// The files of the owner's diff, while the diff pane shows it read.
+    private func ownerFiles(of request: Request?) -> [GitPatchFile]? {
+        guard let content, content.error == nil, content.id == request?.id else { return nil }
         return content.patch.files
     }
 
@@ -972,10 +1315,12 @@ final class GitView {
     }
 
     /// Shows a tab as it was left, the first time on its first item. The
-    /// tab shown goes back to its own list.
+    /// tab shown goes back to its own list. Branches, once shown, reads
+    /// each branch against HEAD.
     func selectTab(_ tab: GitTab) {
         focus = .list
-        if tab == self.tab, let stack = levels[tab], stack.count > 1 {
+        let wasShown = tab == self.tab
+        if wasShown, let stack = levels[tab], stack.count > 1 {
             levels[tab] = [stack[0]]
             wantsFirstFile = false
         }
@@ -986,6 +1331,7 @@ final class GitView {
             showSelection()
         }
         focusKeyView()
+        if !wasShown { readDivergence() }
     }
 
     /// Goes into a branch's commits, or a commit's or stash's files, as ↩
@@ -1000,7 +1346,7 @@ final class GitView {
         }
         guard list != .files || hasFiles(item) else { return }
         focus = .list
-        updateLevel { $0.selection = item.id }
+        level.selection = item.id
         levels[tab, default: [Level(list: tab.list)]].append(Level(list: list, owner: item))
         // A branch's commits not read yet: the first once they are.
         let first = selecting ?? items.first { !$0.isFolder }
@@ -1033,14 +1379,14 @@ final class GitView {
     private func choose(_ item: Item?) {
         keptCursor = nil
         wantsEditor = false
-        updateLevel { $0.selection = item?.id }
+        level.selection = item?.id
         showSelection()
     }
 
     private func move(by delta: Int) {
         let items = items
         guard !items.isEmpty else { return }
-        let current = items.firstIndex { $0.id == level.selection } ?? (delta > 0 ? -1 : items.count)
+        let current = selectionIndex ?? (delta > 0 ? -1 : items.count)
         let next = min(max(current + delta, 0), items.count - 1)
         guard items[next].id != level.selection else { return }
         choose(items[next])
@@ -1062,8 +1408,7 @@ final class GitView {
         let paths = list == .changes ? snapshot?.changes.map(\.path) ?? [] : ownerFiles?.map(\.path) ?? []
         collapsedFolders[list] = Set(GitTree.nodes(paths, withRoot: list == .changes).filter { $0.file == nil }.map(\.path))
         // A file now folded away: select its top folder, or the root, which holds them all.
-        let items = items
-        if let id = level.selection, !items.contains(where: { $0.id == id }),
+        if let id = level.selection, selectionIndex == nil,
            let top = items.first(where: { item in
                guard case .folder(_, let path) = item else { return false }
                return path == GitTree.root || id.hasSuffix(":" + path) || id.contains(":\(path)/")
@@ -1076,7 +1421,7 @@ final class GitView {
     private func keepSelectionVisible() {
         guard !filter.isEmpty else { return }
         let items = items
-        guard !items.isEmpty, !items.contains(where: { $0.id == level.selection }) else { return }
+        guard !items.isEmpty, selectionIndex == nil else { return }
         choose(items.first { !$0.isFolder } ?? items[0])
     }
 
@@ -1193,8 +1538,8 @@ final class GitView {
             if focus == .diff { moveCursor(by: delta) } else { move(by: delta) }
         case .top, .bottom:
             if focus == .diff {
-                let lines = diffRows.indices.filter { diffRows[$0].isLine }
-                place(command == .top ? lines.first : lines.last)
+                let rows = diffRows
+                place(command == .top ? rows.indices.first { rows[$0].isLine } : rows.indices.last { rows[$0].isLine })
                 anchor = isRangeSelecting ? anchor : nil
                 scrollRow = command == .top ? diffRows.first?.id : diffRows.last?.id
             } else {
@@ -1381,20 +1726,20 @@ final class GitView {
     }
 
     /// Opens the file in the editor, unless it's gone from the working tree.
-    /// The selection's diff is read a moment after the selection moves, so
-    /// `e` right after `j` waits for it: the line comes from the diff. Leaving
-    /// the Window meanwhile still opens the editor, but doesn't come back to it.
+    /// The selection's diff can still be reading, so `e` right after `j`
+    /// waits for it: the line comes from the diff. Leaving the Window
+    /// meanwhile still opens the editor, but doesn't come back to it.
     func openInEditor() {
         guard let store, let root = snapshot?.root, let request = request() else { return }
         guard content?.id == request.id else {
             wantsEditor = true
-            if loadingID != request.id { loadContent(reload: true) }
+            if diffRead?.id != request.id { loadContent(reload: true) }
             return
         }
         guard let target = editorTarget else { return }
         writeError = nil
         let file = (root as NSString).appendingPathComponent(target.path)
-        store.readGit(.fileExists(path: file), \.text) { [weak self] result in
+        readGit(.fileExists(path: file), \.text) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let output) where output.contains("missing"):
@@ -1973,7 +2318,7 @@ final class GitView {
     func openPullRequest(of branch: GitBranch) {
         guard list == .branches, let store, let root = snapshot?.root else { return }
         writeError = nil
-        store.readGit(.upstream(root: root, branch: branch.name), \.remote) { [weak self] result in
+        readGit(.upstream(root: root, branch: branch.name), \.remote) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let remote):
@@ -1996,7 +2341,7 @@ final class GitView {
     func openCommitPage(_ commit: GitCommit) {
         guard let store, let root = snapshot?.root else { return }
         writeError = nil
-        store.readGit(.origin(root: root), \.remote) { [weak self] result in
+        readGit(.origin(root: root), \.remote) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let remote):
@@ -2631,6 +2976,25 @@ final class GitView {
         case git(GitWrite)
         /// Talks to a remote, such as a pull, on the repository's machine; the toolbar names it.
         case network(GitNetwork, activity: String, cancelled: String)
+
+        /// The parts it can change, which are read again after it (ADR 0122). Every write names them, so a new one
+        /// decides; one that can move HEAD, a branch or a ref reads every part.
+        var parts: Set<Part> {
+            switch self {
+            case .git(let write):
+                switch write {
+                case .stage, .unstage, .discard, .discardUnstaged, .applyPatch: [.changes]
+                case .commit, .amend: [.changes, .history, .branches]
+                case .stash, .stashEntry: [.changes, .stashes]
+                case .merge, .rebase, .operation, .cherryPick, .reset, .resetWorkingTree, .renameBranch, .deleteBranch, .checkout,
+                     .openEditor: Part.every
+                }
+            case .network(let network, _, _):
+                switch network {
+                case .fetch, .push, .pull, .deleteRemoteBranch: Part.every
+                }
+            }
+        }
     }
 
     private struct Write {
@@ -2643,7 +3007,8 @@ final class GitView {
     }
 
     /// Runs commands that change the repository one at a time, so they
-    /// don't race for its index, and reads it again after the last.
+    /// don't race for its index, and reads again after the last the parts
+    /// that they can have changed.
     private func write(_ change: GitWrite, completion: ((Result<String, Error>) -> Void)? = nil) {
         enqueue(Write(command: .git(change), completion: completion))
     }
@@ -2671,7 +3036,10 @@ final class GitView {
             } else if case .failure(let error) = result {
                 self.writeError = Self.message(for: error, cancelled: write.cancelled)
             }
-            if self.writes.isEmpty { self.refresh() } else { self.runNextWrite() }
+            self.writtenParts.formUnion(write.command.parts)
+            guard self.writes.isEmpty else { return self.runNextWrite() }
+            self.refresh(self.writtenParts)
+            self.writtenParts = []
         }
         switch write.command {
         case .git(let change):
@@ -2842,8 +3210,9 @@ final class GitView {
 
     // MARK: Diff pane
 
+    /// The row at the top of the pane: `scrollRow`, as a row's id is its index.
     private var topIndex: Int {
-        diffRows.firstIndex { $0.id == scrollRow } ?? 0
+        scrollRow.flatMap { diffRows.indices.contains($0) ? $0 : nil } ?? 0
     }
 
     private func scrollDiff(by rows: Int) {
@@ -2860,17 +3229,18 @@ final class GitView {
 
     /// Which of the hunks shown the cursor, or the top of the pane, is in.
     var hunkPosition: (current: Int, count: Int) {
-        let hunks = diffRows.indices.filter { diffRows[$0].isHunk }
+        let hunks = diffRows.hunkRows
         let reference = focus == .diff ? cursor?.row ?? topIndex : topIndex
-        return ((hunks.lastIndex { $0 <= reference } ?? 0) + 1, hunks.count)
+        return (max(1, DiffRows.count(of: hunks, before: reference + 1)), hunks.count)
     }
 
     /// With the keys in the diff, the cursor goes to the hunk's first change.
     func jumpToHunk(forward: Bool) {
-        let hunks = diffRows.indices.filter { diffRows[$0].isHunk }
+        let hunks = diffRows.hunkRows
         let reference = focus == .diff ? cursor?.row ?? topIndex : topIndex
-        let current = hunks.last { $0 <= reference }
-        let target = forward ? hunks.first { $0 > reference } : hunks.last { $0 < (focus == .diff ? current ?? reference : reference) }
+        let current = DiffRows.last(of: hunks, before: reference + 1)
+        let target = forward ? DiffRows.first(of: hunks, after: reference)
+            : DiffRows.last(of: hunks, before: focus == .diff ? current ?? reference : reference)
         guard let target else { return }
         scrollRow = diffRows[target].id
         if focus == .diff {
@@ -2888,20 +3258,17 @@ final class GitView {
             if let item = neighbor(forward: forward) { select(item) }
             return
         }
-        let top = topIndex
-        let files = diffRows.indices.filter { if case .file = diffRows[$0].kind { true } else { false } }
-        let target = forward ? files.first { $0 > top } : files.last { $0 < top }
+        let files = diffRows.fileRows
+        let target = forward ? DiffRows.first(of: files, after: topIndex) : DiffRows.last(of: files, before: topIndex)
         if let target { scrollRow = diffRows[target].id }
     }
 
     /// The file after or before the selected one in its list, for the
     /// end-of-file footer and `]`/`[`.
     func neighbor(forward: Bool) -> Item? {
-        guard list == .changes || list == .files else { return nil }
-        let files = items.filter { !$0.isFolder }
-        guard let index = files.firstIndex(where: { $0.id == level.selection }) else { return nil }
-        let next = index + (forward ? 1 : -1)
-        return files.indices.contains(next) ? files[next] : nil
+        let items = items
+        guard list == .changes || list == .files, let index = selectionIndex, !items[index].isFolder else { return nil }
+        return forward ? items[(index + 1)...].first { !$0.isFolder } : items[..<index].last { !$0.isFolder }
     }
 
     func showWholeFile() {
@@ -2928,24 +3295,46 @@ final class GitView {
     /// What of a row is selected: the whole line, as the keys select, or
     /// the characters dragged over.
     func selection(inRow row: Int) -> LineSelection? {
-        guard focus == .diff, let bounds = selectionBounds, bounds.start.row <= row, row <= bounds.end.row,
+        guard let shown = shownSelection, shown.start.row <= row, row <= shown.end.row,
               diffRows.indices.contains(row), diffRows[row].isLine else { return nil }
-        guard granularity == .character else { return .whole }
-        let length = line(at: row)?.shown.count ?? 0
-        let lower = row == bounds.start.row ? min(bounds.start.offset, length) : 0
+        guard shown.granularity == .character else { return .whole }
+        let length = diffRows[row].line(on: shown.side)?.shown.count ?? 0
+        let lower = row == shown.start.row ? min(shown.start.offset, length) : 0
         // A line the selection goes past takes its line break too.
-        let upper = row == bounds.end.row ? min(bounds.end.offset, length) : length + 1
+        let upper = row == shown.end.row ? min(shown.end.offset, length) : length + 1
         return .characters(lower..<max(lower, upper))
+    }
+
+    /// A row's part of the selection, which only that row's view reads. It reads nothing the views watch, so a row
+    /// that first shows takes no part in the other rows' changes.
+    func rowSelection(_ row: Int) -> RowSelection {
+        if let selection = rowSelections[row] { return selection }
+        let selection = RowSelection()
+        selection.part = self.selection(inRow: row)
+        selection.side = shownSelection?.side ?? .new
+        rowSelections[row] = selection
+        return selection
+    }
+
+    /// Keeps `shownSelection` current, and the parts of the rows it covered and covers now: a row is told only when
+    /// its own part changed.
+    private func markSelection() {
+        let old = shownSelection
+        shownSelection = focus == .diff ? selectionBounds.map { ($0.start, $0.end, granularity, side) } : nil
+        for shown in [old, shownSelection] {
+            guard let shown else { continue }
+            for row in shown.start.row...shown.end.row {
+                guard let selection = rowSelections[row] else { continue }
+                let part = self.selection(inRow: row)
+                if selection.part != part { selection.part = part }
+                if part != nil, selection.side != side { selection.side = side }
+            }
+        }
     }
 
     /// A row's line, on the selected side of a split diff.
     func line(at row: Int) -> GitDiffLine? {
-        guard diffRows.indices.contains(row) else { return nil }
-        switch diffRows[row].kind {
-        case .line(let line): return line
-        case .pair(let old, let new): return side == .old ? old : new
-        default: return nil
-        }
+        diffRows.indices.contains(row) ? diffRows[row].line(on: side) : nil
     }
 
     /// The mouse went down on a line. In the line numbers it selects lines;
@@ -3048,18 +3437,23 @@ final class GitView {
     }
 
     /// The cursor's row, unless scrolled out of sight; keys then start from
-    /// the top of the pane.
+    /// the top of the pane. A diff shown at once, from its Environment's
+    /// reads, can take a key before its rows report their frames: a row
+    /// without one is on screen within a screen of the top.
     private func visibleCursor() -> Int? {
-        guard let row = cursor?.row, diffRows.indices.contains(row), let frame = lineFrames[row],
-              frame.maxY > 0, frame.minY < diffHeight else { return nil }
-        return row
+        guard let row = cursor?.row, diffRows.indices.contains(row) else { return nil }
+        guard let frame = lineFrames[row] else { return (topIndex..<topIndex + rowsOnScreen).contains(row) ? row : nil }
+        return frame.maxY > diffOffset && frame.minY < diffOffset + diffHeight ? row : nil
     }
+
+    /// About how many rows the pane shows.
+    private var rowsOnScreen: Int { max(8, Int(diffHeight / textMetrics.lineHeight)) }
 
     /// The first change on screen, as lazygit starts on the first change.
     private func firstLine() -> Int? {
-        let lines = diffRows.indices.dropFirst(topIndex).filter { diffRows[$0].isLine }
-        let onScreen = lines.prefix(max(8, Int(diffHeight / textMetrics.lineHeight)))
-        return onScreen.first { diffRows[$0].isChange } ?? lines.first ?? diffRows.indices.last { diffRows[$0].isLine }
+        let rows = diffRows
+        let lines = rows.indices.dropFirst(topIndex).lazy.filter { rows[$0].isLine }
+        return lines.prefix(rowsOnScreen).first { rows[$0].isChange } ?? lines.first ?? rows.indices.last { rows[$0].isLine }
     }
 
     private func moveCursor(by delta: Int, extending: Bool = false) {
@@ -3135,7 +3529,7 @@ final class GitView {
         let scope = scope
         shownScope = scope
         guard let content else {
-            diffRows = []
+            diffRows = DiffRows()
             fileHeader = nil
             clearLineSelection()
             return
@@ -3172,21 +3566,10 @@ final class GitView {
         if focus == .diff, cursor == nil { place(firstLine()) }
     }
 
-    /// The widest line number of `rows`: each side's of a split row, and both of a unified line.
-    static func widestLineNumber(in rows: [DiffRow]) -> Int {
-        rows.reduce(0) { widest, row in
-            switch row.kind {
-            case .line(let line): max(widest, line.old ?? 0, line.new ?? 0)
-            case .pair(let old, let new): max(widest, old?.old ?? 0, new?.new ?? 0)
-            default: widest
-            }
-        }
-    }
-
-    static func diffRows(for content: Content, layout: Layout, wholeFile: Bool = false, scope: Scope = .all) -> [DiffRow] {
-        var rows: [DiffRow] = []
+    nonisolated static func diffRows(for content: Content, layout: Layout, wholeFile: Bool = false, scope: Scope = .all) -> DiffRows {
+        var rows = DiffRows()
         func add(_ kind: DiffRow.Kind, file: Int? = nil, hunk: Int? = nil, lines: [Int] = []) {
-            rows.append(DiffRow(id: rows.count, kind: kind, file: file, hunk: hunk, lines: lines))
+            rows.append(kind, file: file, hunk: hunk, lines: lines)
         }
         let isChange = if case .change = content.header { true } else { false }
         let isSingleFile = isChange || { if case .file = scope { true } else { false } }()
@@ -3231,64 +3614,225 @@ final class GitView {
 
     // MARK: Loading
 
-    /// Reads the repository again: on opening, with R, every 10 seconds,
-    /// when Muxify comes to the front and when the repository changes. Each
-    /// list keeps its selection. `done` runs when the read ends, or at once
-    /// when none starts.
-    func refresh(showingProgress: Bool = false, then done: (() -> Void)? = nil) {
-        guard isOpen, let store else { done?(); return }
-        snapshotGeneration += 1
-        let generation = snapshotGeneration
+    /// Reads `parts` of the repository again: every part on opening, with R,
+    /// and when the repository probe changed on the 10-second timer or when
+    /// Muxify comes to the front; after a write or a change, those it can
+    /// have changed (ADR 0122). The parts are read side by side, and each
+    /// shows as it arrives; the two later reads follow Changes and, while it
+    /// is shown, Branches. A Host Server without `git-parts` is sent `status`
+    /// alone, which holds them all. Each list keeps its selection. `done`
+    /// runs when the reads end, or at once when none starts.
+    func refresh(_ parts: Set<Part> = Part.every, showingProgress: Bool = false, then done: (() -> Void)? = nil) {
+        guard isOpen, let store, !parts.isEmpty else { done?(); return }
+        let inParts = store.link.features.contains(.gitParts)
+        let parts = inParts ? parts : Part.every
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        for part in parts { partGenerations[part, default: 0] += 1 }
+        let partGeneration = partGenerations
         if showingProgress { isReading = true }
-        store.readGit(.status(folder: folder), \.snapshot) { [weak self] result in
-            defer { done?() }
-            guard let self, self.isOpen, self.snapshotGeneration == generation else { return }
-            self.isReading = false
-            switch result {
-            case .success(let snapshot):
-                self.apply(snapshot)
-            case .failure(let error):
-                self.snapshot = nil
-                self.content = nil
-                self.diffRows = []
-                self.fileHeader = nil
-                self.error = Self.message(for: error)
+        var waiting = inParts ? parts.count : 1
+        // An answer shows only when no later read of its parts started, so a later read is never replaced by an earlier one.
+        func read<T>(_ shown: Set<Part>, _ read: GitRead, _ pick: @escaping (GitAnswer) -> T?,
+                     show: @escaping (GitView, PartRead<T>) -> Void) {
+            readGit(read, pick) { [weak self] result in
+                waiting -= 1
+                if let self, self.isOpen {
+                    if waiting == 0, self.refreshGeneration == generation { self.isReading = false }
+                    if shown.allSatisfy({ self.partGenerations[$0] == partGeneration[$0] }) { show(self, PartRead(result)) }
+                }
+                if waiting == 0 { done?() }
+            }
+        }
+        guard inParts else {
+            return read(parts, .status(folder: folder), \.snapshot) { gitView, status in
+                gitView.apply(changes: status.map(\.changesPart), branches: status.map(\.branchesPart), history: status.map(\.log),
+                              stashes: status.map(\.stashesPart))
+                gitView.share(.init(changes: gitView.changesPart.value, branches: gitView.branchesPart.value,
+                                    history: gitView.historyPart.value, stashes: gitView.stashesPart.value))
+                gitView.openingRead()
+            }
+        }
+        if parts.contains(.changes) {
+            read([.changes], .changes(folder: folder), \.changes) { gitView, changes in
+                gitView.apply(changes: changes.map { $0.counting(gitView.untracked) })
+                gitView.share(.init(changes: gitView.changesPart.value))
+                gitView.openingRead()
+                gitView.readUntracked()
+            }
+        }
+        if parts.contains(.branches) {
+            read([.branches], .branches(folder: folder), \.branches) { gitView, branches in
+                gitView.apply(branches: branches.map { $0.diverging(gitView.divergence) })
+                gitView.share(.init(branches: gitView.branchesPart.value))
+                gitView.readDivergence()
+            }
+        }
+        if parts.contains(.history) {
+            read([.history], .history(folder: folder), \.log) { gitView, history in
+                gitView.apply(history: history)
+                gitView.share(.init(history: gitView.historyPart.value))
+            }
+        }
+        if parts.contains(.stashes) {
+            read([.stashes], .stashes(folder: folder), \.stashes) { gitView, stashes in
+                gitView.apply(stashes: stashes)
+                gitView.share(.init(stashes: gitView.stashesPart.value))
             }
         }
     }
 
-    /// Shows a read of the repository. Each list keeps its selection, else
-    /// selects what's now where it was; a list whose branch or stash is
-    /// gone closes.
-    func apply(_ next: GitSnapshot) {
-        let previous = levels.mapValues { $0.map { items(for: $0).map(\.id) } }
-        error = nil
-        // A message written for one repository is never committed to
-        // another, as when the Window's folder is now in another one.
-        if let messageRoot, messageRoot != next.root {
-            commitSummary = ""
-            commitDescription = ""
+    /// The Worktree and repository it shows, by which its Environment's reads keep what it reads: its Changes part's, or
+    /// before that arrives, the last read from its folder.
+    var location: GitReadCache.Location? {
+        changesPart.value.map(GitReadCache.Location.init) ?? sharedReads.location(of: folder)
+    }
+
+    /// The App Window whose Git View this is, which its Environment's reads keep what it reads with.
+    var owner: ObjectIdentifier? {
+        store.map(ObjectIdentifier.init)
+    }
+
+    /// Keeps what it read in its Environment's reads, for every Git View of the repository, and shows it in those open on
+    /// its Worktree.
+    private func share(_ parts: GitReadCache.Parts) {
+        guard let location else { return }
+        sharedReads.keep(parts, at: location, for: folder, from: self)
+    }
+
+    /// Opening or resuming: draws at once what any Git View of the folder's repository last read, before its own reads
+    /// answer.
+    private func showShared() {
+        guard let location else { return }
+        show(shared: sharedReads.parts(at: location))
+    }
+
+    /// Shows what its Environment's reads keep for its Worktree: each part that differs from the one it shows.
+    func show(shared parts: GitReadCache.Parts) {
+        if let untracked = parts.untracked { self.untracked = untracked }
+        if let divergence = parts.divergence { self.divergence = divergence }
+        func changed<Value: Equatable>(_ value: Value?, from part: PartRead<Value>) -> PartRead<Value>? {
+            value.flatMap { $0 == part.value ? nil : .read($0) }
         }
-        messageRoot = next.root
+        let changes = changed(parts.changes, from: changesPart), branches = changed(parts.branches, from: branchesPart)
+        let history = changed(parts.history, from: historyPart), stashes = changed(parts.stashes, from: stashesPart)
+        guard changes != nil || branches != nil || history != nil || stashes != nil else { return }
+        apply(changes: changes, branches: branches, history: history, stashes: stashes)
+    }
+
+    /// Counts the untracked files' lines once the Changes part that lists them has drawn (ADR 0122): they read every
+    /// untracked file, so they never hold the list back.
+    private func readUntracked() {
+        guard store?.link.features.contains(.gitParts) == true, changes.contains(where: \.isUntracked) else { return }
+        readLater(.untracked(folder: folder), after: .changes, \.untracked) { gitView, untracked in
+            gitView.untracked = untracked
+            let changes = gitView.changesPart.map { $0.counting(untracked) }
+            if changes != gitView.changesPart { gitView.changesPart = changes }
+            gitView.share(.init(changes: gitView.changesPart.value, untracked: untracked))
+        }
+    }
+
+    /// Reads each branch against HEAD while Branches shows its part (ADR 0122): without a commit-graph it walks the whole
+    /// history, and no other tab shows it.
+    private func readDivergence() {
+        guard isOpen, tab == .branches, branchesPart.value != nil, store?.link.features.contains(.gitParts) == true else { return }
+        readLater(.divergence(folder: folder), after: .branches, \.divergence) { gitView, divergence in
+            gitView.divergence = divergence
+            // Unchanged, Branches is drawn as it was left.
+            let branches = gitView.branchesPart.map { $0.diverging(divergence) }
+            if branches != gitView.branchesPart { gitView.branchesPart = branches }
+            gitView.share(.init(branches: gitView.branchesPart.value, divergence: divergence))
+            // A branch's card says how it stands against HEAD.
+            if gitView.tab == .branches { gitView.loadContent(reload: true) }
+        }
+    }
+
+    /// A later read, shown when it answers before `part` is read again. One that failed leaves the part as it is.
+    private func readLater<T>(_ read: GitRead, after part: Part, _ pick: @escaping (GitAnswer) -> T?,
+                              show: @escaping (GitView, T) -> Void) {
+        let generation = partGenerations[part]
+        readGit(read, pick) { [weak self] result in
+            guard let self, self.isOpen, self.partGenerations[part] == generation, case .success(let value) = result else { return }
+            show(self, value)
+            let next = self.merged()
+            if self.snapshot != next { self.snapshot = next }
+        }
+    }
+
+    /// Shows a read of the repository whole, as `status` reads it.
+    func apply(_ next: GitSnapshot) {
+        apply(changes: .read(next.changesPart), branches: .read(next.branchesPart), history: .read(next.log),
+              stashes: .read(next.stashesPart))
+    }
+
+    /// Shows the parts that answered. Each list keeps its selection, else
+    /// selects what's now where it was; a list whose branch or stash is
+    /// gone closes. Once every part failed, the Git View shows only why.
+    private func apply(changes: PartRead<GitChangesPart>? = nil, branches: PartRead<GitBranchesPart>? = nil,
+                       history: PartRead<GitLog>? = nil, stashes: PartRead<GitStashesPart>? = nil) {
+        let previous = levels.mapValues { $0.map { items(for: $0).map(\.id) } }
+        let hadSnapshot = snapshot != nil
+        if let changes { changesPart = changes }
+        if let branches { branchesPart = branches }
+        if let history { historyPart = history }
+        if let stashes { stashesPart = stashes }
+        if let failure = changesPart.failure, branchesPart.failure != nil, historyPart.failure != nil, stashesPart.failure != nil {
+            snapshot = nil
+            stopStyling()
+            content = nil
+            diffRows = DiffRows()
+            fileHeader = nil
+            error = failure
+            opening = nil
+            return
+        }
+        error = nil
+        let next = merged()
         if snapshot != next { snapshot = next }
-        watch(next)
+        if let next {
+            // A message written for one repository is never committed to
+            // another, as when the Window's folder is now in another one.
+            if let messageRoot, messageRoot != next.root {
+                commitSummary = ""
+                commitDescription = ""
+            }
+            messageRoot = next.root
+            watch(next)
+        }
         // A branch moved: the comparison follows it. One gone is compared
         // at the commit it was at.
         if let base { self.base = refreshed(base) ?? base }
         for (tab, stack) in levels {
-            levels[tab] = refreshed(stack, previous: previous[tab] ?? [])
+            let kept = refreshed(stack, previous: previous[tab] ?? [])
+            if kept.count < stack.count { levels[tab] = kept }
         }
-        // Changes, where it opens, are on a file whenever there is one.
-        if let changes = levels[.changes]?.first, changes.selection == nil,
-           let change = items(for: changes).first(where: { !$0.isFolder }) {
-            levels[.changes]?[0].selection = change.id
+        // Changes, where it opens, and the tab shown, whose part can arrive after it showed, are on their first item
+        // whenever there is one.
+        for shown in Set([GitTab.changes, tab]) {
+            if let root = levels[shown]?.first, root.selection == nil, let first = items(for: root).first(where: { !$0.isFolder }) {
+                root.selection = first.id
+            }
         }
         readBranchLog()
-        loadContent(reload: true)
-        if asksToContinue, !isWriting {
+        // A change's diff is read again with the Changes part, any other diff with the other parts. A diff needs the root,
+        // which comes with the Changes part.
+        let others = branches != nil || history != nil || stashes != nil
+        if tab == .changes ? changes != nil : others || (!hadSnapshot && snapshot != nil) { loadContent(reload: true) }
+        // The Changes part shows whether conflicts are left.
+        if asksToContinue, !isWriting, changes != nil, let next {
             asksToContinue = false
             if menu == nil, prompt == nil, !next.changes.contains(where: \.isConflict) { askToContinue(next) }
         }
+    }
+
+    /// The parts read as one snapshot: the Changes part, with each other part read so far.
+    private func merged() -> GitSnapshot? {
+        guard let changes = changesPart.value else { return nil }
+        var snapshot = GitSnapshot(changes)
+        if let branches = branchesPart.value { snapshot.branchesPart = branches }
+        if let history = historyPart.value { snapshot.log = history }
+        if let stashes = stashesPart.value { snapshot.stashesPart = stashes }
+        return snapshot
     }
 
     /// A tab's lists after a read: those gone into on what was just read,
@@ -3300,7 +3844,7 @@ final class GitView {
                 stack.removeSubrange(index...)
                 break
             }
-            stack[index].owner = owner
+            if stack[index].owner != owner { stack[index].owner = owner }
         }
         // The Diff files are read with their owner's diff, not here.
         for index in stack.indices where stack[index].list != .files {
@@ -3317,59 +3861,52 @@ final class GitView {
         return items[min(old, items.count - 1)].id
     }
 
-    /// Reads the history of the branch selected in Branches or gone into,
-    /// unless it's read at the commit the branch is at.
+    /// Reads the history of the branch selected in Branches or gone into at
+    /// once, unless its Environment's reads keep it at the commit the branch
+    /// is at. A read for another branch stops: its history would not show.
     private func readBranchLog() {
         let item = list == .branch ? level.owner : list == .branches ? selectedItem : nil
-        guard case .branch(let branch)? = item, !branch.isHead, branchLogs[branch.name]?.sha != branch.sha,
-              readingLog != "\(branch.name) \(branch.sha)" else { return }
-        logWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.runLog(of: branch) }
-        }
-        logWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06, execute: work)
-    }
-
-    private func runLog(of branch: GitBranch) {
-        guard let store, let root = snapshot?.root else { return }
-        readingLog = "\(branch.name) \(branch.sha)"
-        store.readGit(.log(root: root, branch: branch.name), \.log) { [weak self] result in
+        var wanted: GitBranch?
+        if case .branch(let branch)? = item, !branch.isHead, branchLog(of: branch)?.sha != branch.sha { wanted = branch }
+        let key = wanted.map { "\($0.name) \($0.sha)" }
+        guard logRead?.branch != key else { return }
+        logRead?.task?.cancel()
+        logRead = nil
+        guard let branch = wanted, let key, store != nil, let root = snapshot?.root, let repository = location?.repository else { return }
+        logRead = (key, nil)
+        let task = readGit(.log(root: root, branch: branch.name), \.log) { [weak self] result in
             guard let self, self.isOpen else { return }
+            self.logRead = nil
             switch result {
-            case .success(let log): self.didRead(log, of: branch)
-            case .failure(let error): self.didRead(GitLog(error: Self.message(for: error)), of: branch)
+            case .success(let log): self.didRead(log, of: branch, in: repository)
+            case .failure(let error): self.didRead(GitLog(error: Self.message(for: error)), of: branch, in: repository)
             }
         }
+        logRead?.task = task
     }
 
     /// A branch's history was read: its card lists it, and its commits keep
     /// their selection, else select the commit now where it was, or the
     /// first.
-    private func didRead(_ log: GitLog, of branch: GitBranch) {
-        if readingLog == "\(branch.name) \(branch.sha)" { readingLog = nil }
+    private func didRead(_ log: GitLog, of branch: GitBranch, in repository: String) {
         let previous = levels[.branches].flatMap { $0.count > 1 ? items(for: $0[1]).map(\.id) : nil } ?? []
-        // Bounded, as the outputs are.
-        if branchLogs.count >= 50 { branchLogs.removeAll() }
-        branchLogs[branch.name] = (branch.sha, log)
-        if var stack = levels[.branches], stack.count > 1, case .branch(let owner)? = stack[1].owner, owner.name == branch.name {
+        sharedReads.keep(log, of: branch, in: repository, from: self)
+        if let stack = levels[.branches], stack.count > 1, case .branch(let owner)? = stack[1].owner, owner.name == branch.name {
             let items = items(for: stack[1])
             if let id = stack[1].selection, selectedItem(for: stack[1]) == nil {
                 stack[1].selection = Self.neighbor(of: id, previous: previous, items: items)
             }
             if stack[1].selection == nil { stack[1].selection = items.first?.id }
-            levels[.branches] = stack
         }
         if tab == .branches { showSelection() }
     }
 
     /// The owner as just read, or nil when it's gone.
     private func refreshed(_ item: Item) -> Item? {
-        guard let snapshot else { return nil }
         switch item {
-        case .commit(let commit): return snapshot.commits.first { $0.sha == commit.sha }.map(Item.commit) ?? item
-        case .stash(let stash): return snapshot.stashes.first { $0.sha == stash.sha }.map(Item.stash)
-        case .branch(let branch): return snapshot.branches.first { $0.name == branch.name }.map(Item.branch)
+        case .commit(let commit): return historyPart.value?.commits.first { $0.sha == commit.sha }.map(Item.commit) ?? item
+        case .stash(let stash): return stashes.first { $0.sha == stash.sha }.map(Item.stash)
+        case .branch(let branch): return branches.first { $0.name == branch.name }.map(Item.branch)
         default: return nil
         }
     }
@@ -3378,97 +3915,308 @@ final class GitView {
     /// one read.
     private func showSelection() {
         readBranchLog()
-        loadContent()
-        if let content, content.id == request()?.id, shownScope != scope {
+        let request = request()
+        loadContent(request)
+        if let content, content.id == request?.id, shownScope != scope {
             clearLineSelection()
             rebuildDiffRows(keepingPosition: false)
         }
     }
 
-    /// Reads the diff soon, so holding j doesn't start a git process per
-    /// row.
+    /// Shows the selection's diff: at once when its Environment's reads keep
+    /// it, else read now. A read for another diff stops: its answer would not
+    /// show, and holding j runs one git process at a time, as in lazygit.
     private func loadContent(reload: Bool = false) {
-        contentWork?.cancel()
-        guard let request = request() else {
-            loadingID = nil
+        loadContent(request(), reload: reload)
+    }
+
+    private func loadContent(_ request: Request?, reload: Bool = false) {
+        if diffRead?.id != request?.id { stopDiffRead() }
+        guard let request else {
+            awaitedDiff = nil
+            stopStyling()
             content = nil
-            diffRows = []
+            diffRows = DiffRows()
             fileHeader = nil
             clearLineSelection()
             return
         }
-        if !reload, content?.id == request.id { return }
-        if let output = fixedOutputs[request.id] ?? request.localOutput {
-            show(output, for: request)
+        if !reload, content?.id == request.id {
+            // Opened again on the diff it shows.
+            if opening?.diff == false {
+                awaitDiff(request.id, reload: false)
+                diffShown(request.id, from: .held)
+            }
             return
         }
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated { self?.run(request) }
+        awaitDiff(request.id, reload: reload)
+        // A diff that any Git View of the Environment read shows at once. Commits, stashes and comparisons don't change,
+        // so they show without git. A change is read again, and replaced only when git's output differs.
+        if let location, let kept = sharedReads.diff(diffKey(for: request, at: location)) {
+            show(kept: kept, for: request, from: .store)
+            if request.isFixed { return }
         }
-        contentWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (reload ? 0 : 0.06), execute: work)
+        if let output = request.localOutput {
+            show(output, for: request, from: .held)
+            return
+        }
+        // A refresh reads a change again: a read still running may have missed what changed.
+        if diffRead == nil || reload && !request.isFixed { run(request) }
     }
 
     private func run(_ request: Request) {
-        guard let store, let read = request.read else { return }
-        loadingID = request.id
-        store.readGit(read, \.text) { [weak self] result in
-            guard let self, self.isOpen, self.loadingID == request.id else { return }
-            self.loadingID = nil
+        stopDiffRead()
+        guard store != nil, let read = request.read else { return }
+        diffRead = (request.id, nil)
+        let task = readGit(read, \.text) { [weak self] result in
+            guard let self, self.isOpen else { return }
+            self.diffRead = nil
             switch result {
             case .success(let output):
-                if request.isFixed {
-                    // Bounded: a few big diffs shouldn't stay for the App Window's life.
-                    if self.fixedOutputs.count >= 100 { self.fixedOutputs.removeAll() }
-                    self.fixedOutputs[request.id] = output
-                }
-                self.show(output, for: request)
+                self.show(output, for: request, from: .git)
             case .failure(let error):
-                self.show(output: "", error: Self.message(for: error), for: request)
+                self.show(output: "", error: Self.message(for: error), for: request, from: .git)
+            }
+        }
+        diffRead?.task = task
+    }
+
+    private func stopDiffRead() {
+        diffRead?.task?.cancel()
+        diffRead = nil
+    }
+
+    private func show(_ output: String, for request: Request, from source: GitViewRecord.Source) {
+        show(output: output, error: nil, for: request, from: source)
+    }
+
+    /// What its Environment's reads keep the request's diff by: a commit's, stash's or comparison's id in its repository,
+    /// which every Worktree of it shares; a change's in its Worktree.
+    private func diffKey(for request: Request, at location: GitReadCache.Location) -> String {
+        "\(request.isFixed ? location.repository : location.root)\n\(request.id)"
+    }
+
+    /// Shows a diff its Environment's reads kept, with the selection's header and a commit's detail read with it. One
+    /// highlighted with another theme is parsed again.
+    private func show(kept: Content, for request: Request, from source: GitViewRecord.Source) {
+        guard kept.theme == store?.theme else { return show(kept.output, for: request, from: source) }
+        if let content, content.id == request.id, content.output == kept.output, content.theme == kept.theme, content.error == nil { return }
+        stopStyling()
+        var header = request.header
+        if case .commit(let commit, _) = header, case .commit(_, let detail) = kept.header { header = .commit(commit, detail) }
+        show(Content(id: request.id, header: header, output: kept.output, patch: kept.patch, theme: kept.theme), for: request,
+             from: source)
+    }
+
+    /// Parses off the main thread, and shows the diff once the rows of its first screen are highlighted; the rest is
+    /// highlighted after, a part at a time in order from the top, until another selection or read replaces it. Reading
+    /// the same output again keeps the pane where it is. A diff git answered is kept in its Environment's reads once it
+    /// is fully highlighted.
+    private func show(output: String, error: String?, for request: Request, from source: GitViewRecord.Source) {
+        let theme = store?.theme
+        if let content, content.id == request.id, content.output == output, content.theme == theme, content.error == error { return }
+        stopStyling()
+        let highlighter = GitHighlighter(colors: colors, fontSize: fontSize)
+        let keep = source == .git && error == nil ? location.map { (key: diffKey(for: request, at: $0), repository: $0.repository) } : nil
+        let reads = sharedReads, owner = owner
+        let screen = firstScreen(for: request)
+        let beforeStyling = beforeStyling
+        let task = Task { [weak self] in
+            var (content, styler) = await Task.detached(priority: .userInitiated) {
+                let content = GitView.parse(output, error: error, for: request, theme: theme)
+                var styler = GitPatchStyler(content.patch, highlighter)
+                styler.style(screen(content))
+                return (content, styler)
+            }.value
+            guard !Task.isCancelled else { return }
+            content.patch = styler.patch
+            if let keep, styler.isDone { reads.keep(content, as: keep.key, in: keep.repository, from: owner) }
+            self?.show(content, for: request, from: source)
+            guard !styler.isDone else { return }
+            repeat {
+                await beforeStyling?()
+                styler = await Task.detached(priority: .utility) { [styler] in
+                    var next = styler
+                    next.styleNext(GitPatchStyler.batch)
+                    return next
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.restyle(styler.patch, of: content)
+            } while !styler.isDone
+            content.patch = styler.patch
+            if let keep { reads.keep(content, as: keep.key, in: keep.repository, from: owner) }
+        }
+        styling = task
+    }
+
+    /// A diff as git printed it, parsed: a change's parts, a commit's detail and patch, or a patch.
+    private nonisolated static func parse(_ output: String, error: String?, for request: Request, theme: TerminalTheme?) -> Content {
+        var header = request.header
+        let patch: GitPatch
+        switch header {
+        case .change, .folder:
+            patch = GitPatch.joined(GitReads.parseParts(output).map { ($0.group, GitPatch.parse($0.patch)) })
+        case .commit(let commit, _):
+            let parsed = GitReads.parseCommitDetail(output)
+            header = .commit(commit, parsed.detail)
+            patch = GitPatch.parse(parsed.patch)
+        default:
+            patch = GitPatch.parse(output)
+        }
+        return Content(id: request.id, header: header, output: output, patch: patch, theme: theme, error: error)
+    }
+
+    /// The rows a diff highlights before it shows: a screen of them and a screen below, from its top, or from where
+    /// `rebuildDiffRows` keeps the top of a diff read again or after lines are staged. Made on the main thread, and
+    /// called with the parsed diff off it.
+    private func firstScreen(for request: Request) -> @Sendable (Content) -> Slice<DiffRows> {
+        let layout = layout, scope = scope, count = 2 * rowsOnScreen
+        let wholeFile = if case .change(let change) = request.header { wholeFiles.contains(change.path) } else { false }
+        let kept = content?.id == request.id ? position : nil
+        let keptTop = keptCursor.flatMap { $0.item == contentItem?.id ? $0.top : nil }
+        return { content in
+            let rows = GitView.diffRows(for: content, layout: layout, wholeFile: wholeFile, scope: scope)
+            let top = keptTop.map { min($0, max(rows.count - 1, 0)) }
+                ?? kept.flatMap { kept in rows.firstIndex { $0.file == kept.file && $0.hunk == kept.hunk } } ?? 0
+            return rows.dropFirst(top).prefix(count)
+        }
+    }
+
+    /// More of the diff shown is highlighted: its rows take the colors, and keep their place.
+    private func restyle(_ patch: GitPatch, of styled: Content) {
+        guard let content, content.id == styled.id, content.output == styled.output else { return }
+        self.content?.patch = patch
+        diffRows.restyle(in: patch)
+    }
+
+    private func stopStyling() {
+        styling?.cancel()
+        styling = nil
+    }
+
+    /// Shows a diff parsed and highlighted, while it is still the selection's.
+    private func show(_ content: Content, for request: Request, from source: GitViewRecord.Source) {
+        guard isOpen, self.request()?.id == request.id else { return }
+        let isSame = self.content?.id == content.id
+        self.content = content
+        if wantsFirstFile, list == .files, level.selection == nil {
+            level.selection = items.first { !$0.isFolder }?.id
+        }
+        wantsFirstFile = false
+        rebuildDiffRows(keepingPosition: isSame)
+        diffShown(request.id, from: source)
+        if wantsEditor {
+            wantsEditor = false
+            openInEditor()
+        }
+    }
+
+    /// One of the four parts of the Git View's read of a repository (ADR 0122), which each reason to read reads again
+    /// only when it can have changed.
+    enum Part: CaseIterable {
+        case changes, branches, history, stashes
+
+        static let every = Set(allCases)
+    }
+
+    /// A part of the Git View's read of a repository (ADR 0122): waiting for its first answer, read, or failed with what
+    /// the Git View says. A read again keeps what was read until it answers.
+    enum PartRead<Value: Equatable>: Equatable {
+        case waiting
+        case read(Value)
+        case failed(String)
+
+        init(_ result: Result<Value, Error>) {
+            switch result {
+            case .success(let value): self = .read(value)
+            case .failure(let error): self = .failed(GitReader.message(for: error))
+            }
+        }
+
+        var value: Value? { if case .read(let value) = self { value } else { nil } }
+        var failure: String? { if case .failed(let message) = self { message } else { nil } }
+        var isWaiting: Bool { self == .waiting }
+
+        func map<Other: Equatable>(_ transform: (Value) -> Other) -> PartRead<Other> {
+            switch self {
+            case .waiting: .waiting
+            case .read(let value): .read(transform(value))
+            case .failed(let message): .failed(message)
             }
         }
     }
 
-    private func show(_ output: String, for request: Request) {
-        show(output: output, error: nil, for: request)
+    // MARK: Timing
+
+    /// An open, as the Diagnostics log's `git_view` lines time it: its frame's line and its first diff's line are each
+    /// written once. It is done once both are and its read of the repository has answered, or when that read fails.
+    /// The reads that start before then are the open's: their lines say how long after the open they answered.
+    private struct Opening {
+        /// By system uptime.
+        let start: TimeInterval
+        var frame = false
+        var read = false
+        /// Its first diff showed, or it has none to show.
+        var diff = false
     }
 
-    /// Parses and highlights off the main thread; a big patch takes a
-    /// moment. Reading the same output again keeps the pane where it is.
-    private func show(output: String, error: String?, for request: Request) {
-        let theme = store?.theme
-        if let content, content.id == request.id, content.output == output, content.theme == theme, content.error == error { return }
-        let highlighter = GitHighlighter(colors: colors, fontSize: fontSize)
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var header = request.header
-            var patch: GitPatch
-            switch header {
-            case .change, .folder:
-                patch = GitPatch.joined(GitReads.parseParts(output).map { ($0.group, GitPatch.parse($0.patch)) })
-            case .commit(let commit, _):
-                let parsed = GitReads.parseCommitDetail(output)
-                header = .commit(commit, parsed.detail)
-                patch = GitPatch.parse(parsed.patch)
-            default:
-                patch = GitPatch.parse(output)
-            }
-            highlighter.highlight(&patch)
-            let content = Content(id: request.id, header: header, output: output, patch: patch, theme: theme, error: error)
-            DispatchQueue.main.async {
-                guard let self, self.isOpen, self.request()?.id == request.id else { return }
-                let isSame = self.content?.id == content.id
-                self.content = content
-                if self.wantsFirstFile, self.list == .files, self.level.selection == nil {
-                    let first = self.items.first { !$0.isFolder }
-                    self.updateLevel { $0.selection = first?.id }
-                }
-                self.wantsFirstFile = false
-                self.rebuildDiffRows(keepingPosition: isSame)
-                if self.wantsEditor {
-                    self.wantsEditor = false
-                    self.openInEditor()
-                }
-            }
+    private static var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Runs a read through the store, and writes its `git_view` line: its case, how long it took, whether it failed,
+    /// and how long after the open it answered when the open sent it. Cancelling the task it returns stops the read,
+    /// which then writes no line and never calls back.
+    @discardableResult
+    private func readGit<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?,
+                            completion: @escaping (Result<T, Error>) -> Void) -> Task<Void, Never>? {
+        let start = Self.uptime
+        let opened = opening?.start
+        return store?.readGit(read, { $0 }) { result in
+            let end = Self.uptime
+            Diagnostics.write(GitViewRecord.read(read, took: end - start, answer: try? result.get(),
+                                                 open: opened.map { end - $0 }).record)
+            completion(result.flatMap { answer in pick(answer).map { .success($0) } ?? .failure(WorkspaceStore.unaskedAnswer) })
+        }
+    }
+
+    /// The Git View's frame showed: the open's `git_view` line, once.
+    func frameShown() {
+        guard var opening, !opening.frame else { return }
+        Diagnostics.write(GitViewRecord.frame(open: Self.uptime - opening.start).record)
+        opening.frame = true
+        update(opening)
+    }
+
+    /// A read of the repository answered and applied: the open waits for no diff when there is none to show.
+    private func openingRead() {
+        guard var opening else { return }
+        opening.read = true
+        if request() == nil { opening.diff = true }
+        update(opening)
+    }
+
+    private func update(_ opening: Opening) {
+        self.opening = opening.frame && opening.read && opening.diff ? nil : opening
+    }
+
+    /// Times the diff the Git View now waits for: from the open while the open's first diff has not shown, else from
+    /// now, for the selection that asked for it. A read again after a refresh is not timed.
+    private func awaitDiff(_ id: String, reload: Bool) {
+        if let opening, !opening.diff {
+            awaitedDiff = (id, .open, opening.start)
+        } else if !reload {
+            awaitedDiff = (id, .selection, Self.uptime)
+        }
+    }
+
+    /// A diff showed: its `git_view` line, when the Git View waited for it.
+    private func diffShown(_ id: String, from source: GitViewRecord.Source) {
+        guard let awaited = awaitedDiff, awaited.id == id else { return }
+        awaitedDiff = nil
+        Diagnostics.write(GitViewRecord.diff(since: awaited.since, after: Self.uptime - awaited.start, from: source,
+                                             rows: diffRows.count).record)
+        if awaited.since == .open, var opening {
+            opening.diff = true
+            update(opening)
         }
     }
 

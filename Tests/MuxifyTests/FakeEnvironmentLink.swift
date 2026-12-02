@@ -95,12 +95,15 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return try await gitNetworkAnswer(network, ask)
     }
 
-    /// What `git` answers; nil throws `unsupported`, as a link without `.git` does.
-    var gitAnswer: ((GitRead) throws -> GitAnswer)?
+    /// What `git` answers, which may wait, as a slow read does; nil throws `unsupported`, as a link without `.git` does.
+    var gitAnswer: ((GitRead) async throws -> GitAnswer)?
+    /// Every read the store sent, in order.
+    private(set) var gitReads: [GitRead] = []
 
     func git(_ read: GitRead) async throws -> GitAnswer {
+        gitReads.append(read)
         guard let gitAnswer else { throw EnvironmentLinkError.unsupported("The Git View") }
-        return try gitAnswer(read)
+        return try await gitAnswer(read)
     }
 
     /// What `writeGit` answers; nil throws `unsupported`, as a link without `.git` does.
@@ -120,6 +123,16 @@ final class FakeEnvironmentLink: EnvironmentLink {
     func watchRepository(_ path: String, _ onEvent: @escaping (RepositoryEvent) -> Void) -> EnvironmentSubscription {
         watchedRepositories.append(path)
         return EnvironmentSubscription {}
+    }
+
+    /// What `probeRepository` answers; nil answers nil, as a Host's link, which does not probe.
+    var probeAnswer: ((String) -> RepositoryProbe?)?
+    /// The folders of every probe the store asked for.
+    private(set) var probedRepositories: [String] = []
+
+    func probeRepository(_ path: String) async -> RepositoryProbe? {
+        probedRepositories.append(path)
+        return probeAnswer?(path)
     }
 
     /// The targets of every `conversation` subscription the store made, with the `after` and `have` it sent.

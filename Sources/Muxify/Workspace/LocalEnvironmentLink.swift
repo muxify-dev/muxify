@@ -124,7 +124,10 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     }
 
     func git(_ read: GitRead) async throws -> GitAnswer {
-        try await EnvironmentLinks.readGit(read)
+        #if DEBUG
+        if let delay = TestDriver.gitDelays[read.name] { try await Task.sleep(for: .seconds(delay)) }
+        #endif
+        return try await EnvironmentLinks.readGit(read)
     }
 
     func writeGit(_ write: GitWrite) async throws -> String {
@@ -141,6 +144,10 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         let watch = LocalRepositoryWatch(path: path, onEvent: onEvent)
         watch.start()
         return EnvironmentSubscription { watch.stop() }
+    }
+
+    func probeRepository(_ path: String) async -> RepositoryProbe? {
+        await Task.detached(priority: .utility) { GitReader().probe(path) }.value
     }
 
     /// Each read of the server also tells the feed which Pane runs which conversation.

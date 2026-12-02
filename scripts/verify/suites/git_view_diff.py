@@ -10,6 +10,7 @@ Run from the repo root after `make build`:
 import json
 import re
 import shlex
+import sys
 import time
 
 from scripts.verify.git_view_fixture import GitViewFixture, MAIN_COMMITS, SHELL
@@ -52,6 +53,48 @@ class GitViewDiff(GitViewFixture):
         match = re.search(r' marks=(\S+)', line.get('accessibilityValue', ''))
         spans = re.findall(r'(\d+)\.\.<(\d+)', match.group(1)) if match else []
         return [line['accessibilityLabel'][int(start):int(end)] for start, end in spans]
+
+    def long_change(self, name):
+        """A new file of 300 lines, selected in Changes, with its diff shown, the keys in the diff and the cursor on its
+        first line."""
+        path = self.repo/name
+        path.write_text(''.join('%s line %d\n' % (name, n) for n in range(1, 301)))
+        self.addCleanup(path.unlink)
+        self.select_change(name)
+        self.key('enter')
+        self.s.wait_rows(lambda rs: self.s.row('git-line-1', rs).get('accessibilityLabel') == name + ' line 1',
+                         'the diff of %s does not show' % name)
+
+    def test_j_draws_no_diff_row_again_and_a_scroll_draws_only_the_rows_it_shows(self):
+        self.diagnostics_on()
+        self.long_change('drawn.txt')
+        # Let the rows that showed settle before the count starts.
+        time.sleep(1)
+        self.s.driver('counts', reset=True)
+        for _ in range(4):
+            self.key('j')
+        time.sleep(1)
+        counts = self.s.driver('counts', reset=True)['counts']
+        print('git_view_diff: drawn for 4 j: %s' % counts, file=sys.stderr)
+        self.assertEqual(counts.get('GitDiffRow', 0), 0, 'j drew diff rows again: %s' % counts)
+        # Each j draws the selection of the line it leaves and of the line it goes to.
+        self.assertLessEqual(counts.get('GitLineSelection', 0), 8, 'j drew the selection of lines it does not touch: %s' % counts)
+        self.s.act('scroll', 'git-line-1', by=600, steps=20)
+        time.sleep(1)
+        counts = self.s.driver('counts', reset=True)['counts']
+        print('git_view_diff: drawn for a scroll of 600 points in 20 steps: %s' % counts, file=sys.stderr)
+        # Each row that comes into view is made once; 600 points bring under 50 lines.
+        self.assertLess(counts.get('GitDiffRow', 0), 100, 'a scroll drew the rows on screen again: %s' % counts)
+
+    def test_j_after_the_cursor_scrolled_out_of_sight_starts_from_the_top_of_the_diff(self):
+        self.long_change('scrolled.txt')
+        # A swipe of a few lines takes the cursor's line above the top.
+        self.s.act('scroll', 'git-line-1', wheel=True, by=150, steps=3)
+        self.key('j')
+        new, file, line = self.press_e()
+        self.assertEqual(file, str(self.repo.resolve()/'scrolled.txt'), 'e opened another file')
+        self.assertGreater(line, 3, 'j went on from the cursor out of sight, not from the top of the diff')
+        self.leave(new)
 
     def test_two_shows_history_with_the_commits(self):
         self.key('2')

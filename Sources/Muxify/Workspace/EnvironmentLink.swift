@@ -20,8 +20,10 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     static let conversation = EnvironmentFeatures(rawValue: 1 << 4)
     /// The Approvals of a Pane's conversation, which a Chat View shows as cards and answers (ADR 0110).
     static let approvals = EnvironmentFeatures(rawValue: 1 << 5)
+    /// The Git View's reads in parts (ADR 0122). A Host Server without `git-parts` answers only the whole `status` read.
+    static let gitParts = EnvironmentFeatures(rawValue: 1 << 6)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals]
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces
@@ -273,8 +275,8 @@ protocol EnvironmentLink: AnyObject {
 
     // MARK: Git
 
-    /// Runs one of the Git View's reads on the repository's machine (ADR 0087). A link without `.git` throws
-    /// `unsupported`.
+    /// Runs one of the Git View's reads on the repository's machine (ADR 0087). Cancelling the task stops it: the Local
+    /// link stops its git, and a Host's link sends `cancel`. A link without `.git` throws `unsupported`.
     func git(_ read: GitRead) async throws -> GitAnswer
     /// Runs one of the Git View's writes that need no network on the repository's machine (ADR 0087), and answers
     /// what git printed. It is never sent again: one whose answer the link lost may or may not have happened. A link
@@ -283,6 +285,10 @@ protocol EnvironmentLink: AnyObject {
     /// The `repository` subscription of a folder: its first event is the whole state, then one comes whenever HEAD,
     /// the index or the working tree changed. Events come on the main thread. A link without `.git` sends none.
     func watchRepository(_ path: String, _ onEvent: @escaping (RepositoryEvent) -> Void) -> EnvironmentSubscription
+    /// The repository probe of a folder (ADR 0072): HEAD and a fingerprint of the index and the status, which the Git
+    /// View's 10-second read and its read on app activation compare (ADR 0122). Nil when the link does not probe, as a
+    /// Host's: its server's `repository` subscription already probes every 2 s.
+    func probeRepository(_ path: String) async -> RepositoryProbe?
     /// Runs one of the Git View's commands that talk to a remote on the repository's machine (ADR 0089), with git's
     /// and ssh's questions going to `ask` through askpass, and answers what git printed. A cancelled question ends it
     /// `TmuxError.cancelled`. It is never sent again. A link without `.git` throws `unsupported`.
@@ -363,6 +369,7 @@ extension EnvironmentLink {
     func reportColours(toWindow window: String) {}
     func hideStatusLine(_ hides: Bool) {}
     var hidesStatusLineWhenAsked: Bool { false }
+    func probeRepository(_ path: String) async -> RepositoryProbe? { nil }
 }
 
 /// What answers a Host Server's request for its App Window: a Browser command's reply, `done` for a `select`, or
@@ -384,10 +391,17 @@ enum EnvironmentLinks {
         return HostEnvironmentLink.overSSH(environment: environment, sshExecutable: sshExecutable)
     }
 
-    /// Runs a Git View read on this Mac, off the main thread.
+    /// Runs a Git View read on this Mac, off the main thread. Cancelling the task stops its git.
     static func readGit(_ read: GitRead) async throws -> GitAnswer {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try GitReader().run(read) }) }
+        let runner = CommandRunner()
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(with: Result { try GitReader(scripts: LocalScripts(runner: runner)).run(read) })
+                }
+            }
+        } onCancel: {
+            runner.cancel()
         }
     }
 

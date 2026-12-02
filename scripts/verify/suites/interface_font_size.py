@@ -451,7 +451,7 @@ class InterfaceFontSize(unittest.TestCase):
             rs = s.wait_rows(lambda rs: self.selected(rows[-1], rs) and in_view(rows[-1], rs),
                              lambda: '> does not scroll the last row into view at %s' % size)
             # A click in the middle of a row drawn there selects that row, once the list has stopped scrolling. A row takes
-            # the first click (`takesFirstClick` on the rows of `GitListView`), so the click reaches it in the background.
+            # the first click (`takesFirstClick` on `GitListRow`), so the click reaches it in the background.
             target = rows[-4]
             frames = []
 

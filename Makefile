@@ -29,7 +29,7 @@ XCODEBUILD_TEST = env TEST_RUNNER_MUXIFY_REQUIRE_TMUX="$$MUXIFY_REQUIRE_TMUX" TE
 STRESS_ITERATIONS ?= 5
 STRESS_ONLY ?=
 
-.PHONY: all setup tools project build test test-stress test-linux test-live-linux test-release test-update sparkle release-secrets verify verify-gate run install release host-cli host-cli-linux host-cli-darwin clean
+.PHONY: all setup tools project build test bench-git test-stress test-linux test-live-linux test-release test-update sparkle release-secrets verify verify-gate run install release host-cli host-cli-linux host-cli-darwin clean
 
 all: build
 
@@ -70,6 +70,14 @@ test: project
 	[ "$$status" -eq 0 ] || ./scripts/print-test-failures.py; \
 	[ "$$retries" -eq 0 ] || ./scripts/report-flaky-tests.py; \
 	exit $$status
+
+# Times the Git View's reads on each repository of REPOS="<path> <path> …": a Release build of MuxifyCore's GitBench
+# runs them through the app's GitReader with the app's PATH, and prints each read's minimum and median over 5 runs and
+# the sum of the reads sent on opening. It only reads, and starts no tmux.
+bench-git:
+	@[ -n "$(REPOS)" ] || { echo 'Name the repositories: make bench-git REPOS="<path> <path> …"' >&2; exit 2; }
+	swift build -c release --package-path Packages/MuxifyCore --scratch-path build/bench-git --product GitBench
+	build/bench-git/release/GitBench $(REPOS)
 
 # make test's xcodebuild test run, without the lints and the Python unittests, with the time scale 3, a CPU hog on every
 # core, twice the core count of test workers, and STRESS_ITERATIONS iterations that stop at the first failure. It never

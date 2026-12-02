@@ -8,9 +8,15 @@ public protocol ScriptRunning: Sendable {
 }
 
 public struct LocalScripts: ScriptRunning {
-    public init() {}
+    private let runner: CommandRunner
+
+    /// `runner`'s `cancel` stops the scripts these run.
+    public init(runner: CommandRunner = CommandRunner()) {
+        self.runner = runner
+    }
 
     public func runScript(_ script: String, arguments: [String], timeout: TimeInterval) throws -> String {
-        try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", script, "muxify"] + arguments), timeout: timeout)
+        try runner.run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", script, "muxify"] + arguments), timeout: timeout,
+                       environment: GitBinary.shared.environment())
     }
 }

@@ -7,6 +7,26 @@ public enum GitRead: Codable, Equatable, Sendable {
     /// The repository of the folder, answered as a `GitSnapshot`. A folder in no repository fails with the Git View's
     /// "Not a git repository" message.
     case status(folder: String)
+    /// The Changes part of the folder's repository (ADR 0122), answered as a `GitChangesPart`: what `status` answers for
+    /// it, read by the same git commands. A folder in no repository fails as it does for `status`. Needs `git-parts`.
+    case changes(folder: String)
+    /// The Branches part of the folder's repository (ADR 0122), answered as a `GitBranchesPart`: what `status` answers for
+    /// it. Fails as `changes` does. Needs `git-parts`.
+    case branches(folder: String)
+    /// The History part of the folder's repository (ADR 0122): HEAD's commits, answered as a `GitLog`, what `status`
+    /// answers for it. Fails as `changes` does. Needs `git-parts`.
+    case history(folder: String)
+    /// The Stashes part of the folder's repository (ADR 0122), answered as a `GitStashesPart`: what `status` answers for
+    /// it. Fails as `changes` does. Needs `git-parts`.
+    case stashes(folder: String)
+    /// The line counts of the untracked files of the folder's repository (ADR 0122), answered as a `GitUntrackedLines`:
+    /// what `status` counts for them. The Git View sends it once the Changes part has drawn. Fails as `changes` does.
+    /// Needs `git-parts`.
+    case untracked(folder: String)
+    /// Each local branch's ahead and behind HEAD in the folder's repository (ADR 0122), answered as a `GitDivergence`:
+    /// what `status` reads for them. The Git View sends it only while Branches is shown. Fails as `changes` does. Needs
+    /// `git-parts`.
+    case divergence(folder: String)
     /// A branch's history, answered as a `GitLog`.
     case log(root: String, branch: String)
     /// A change's or a folder's diff, `groups` in the order the diff pane shows them, each after a line `\n\x1E<group>`;
@@ -28,15 +48,42 @@ public enum GitRead: Codable, Equatable, Sendable {
 
     /// What the read answers.
     public enum Answer: Sendable {
-        case snapshot, log, text, remote
+        case snapshot, changes, branches, log, stashes, untracked, divergence, text, remote
     }
 
     public var answer: Answer {
         switch self {
         case .status: .snapshot
-        case .log: .log
+        case .changes: .changes
+        case .branches: .branches
+        case .history, .log: .log
+        case .stashes: .stashes
+        case .untracked: .untracked
+        case .divergence: .divergence
         case .change, .range, .commit, .stash, .fileExists: .text
         case .upstream, .origin: .remote
+        }
+    }
+
+    /// The case's name, as its JSON names it: `status`, `change`. The Diagnostics log's `git_view` lines name a read
+    /// by it, never by its paths.
+    public var name: String {
+        switch self {
+        case .status: "status"
+        case .changes: "changes"
+        case .branches: "branches"
+        case .history: "history"
+        case .stashes: "stashes"
+        case .untracked: "untracked"
+        case .divergence: "divergence"
+        case .log: "log"
+        case .change: "change"
+        case .range: "range"
+        case .commit: "commit"
+        case .stash: "stash"
+        case .upstream: "upstream"
+        case .origin: "origin"
+        case .fileExists: "fileExists"
         }
     }
 
@@ -44,7 +91,16 @@ public enum GitRead: Codable, Equatable, Sendable {
     public var timeout: TimeInterval {
         switch answer {
         case .remote: 10
-        case .snapshot, .log, .text: 30
+        case .snapshot, .changes, .branches, .log, .stashes, .untracked, .divergence, .text: 30
+        }
+    }
+
+    /// The capability that a `git` request of the read needs (ADR 0086): the Mac sends it only to a Host Server that
+    /// declared it, and the server serves it only to a client that did. Nil for the protocol's base.
+    public var capability: HostCapability? {
+        switch self {
+        case .changes, .branches, .history, .stashes, .untracked, .divergence: .gitParts
+        case .status, .log, .change, .range, .commit, .stash, .upstream, .origin, .fileExists: nil
         }
     }
 }
@@ -64,12 +120,22 @@ public struct GitRemote: Codable, Equatable, Sendable {
 /// What a `GitRead` answered.
 public enum GitAnswer: Equatable, Sendable {
     case snapshot(GitSnapshot)
+    case changes(GitChangesPart)
+    case branches(GitBranchesPart)
     case log(GitLog)
+    case stashes(GitStashesPart)
+    case untracked(GitUntrackedLines)
+    case divergence(GitDivergence)
     case text(String)
     case remote(GitRemote)
 
     public var snapshot: GitSnapshot? { if case .snapshot(let value) = self { value } else { nil } }
+    public var changes: GitChangesPart? { if case .changes(let value) = self { value } else { nil } }
+    public var branches: GitBranchesPart? { if case .branches(let value) = self { value } else { nil } }
     public var log: GitLog? { if case .log(let value) = self { value } else { nil } }
+    public var stashes: GitStashesPart? { if case .stashes(let value) = self { value } else { nil } }
+    public var untracked: GitUntrackedLines? { if case .untracked(let value) = self { value } else { nil } }
+    public var divergence: GitDivergence? { if case .divergence(let value) = self { value } else { nil } }
     public var text: String? { if case .text(let value) = self { value } else { nil } }
     public var remote: GitRemote? { if case .remote(let value) = self { value } else { nil } }
 }
@@ -88,6 +154,18 @@ public struct GitReader: Sendable {
         switch read {
         case .status(let folder):
             return .snapshot(try GitReads.parseSnapshot(script(GitReads.snapshotScript, [folder], read)).get())
+        case .changes(let folder):
+            return .changes(try GitReads.parseChanges(script(GitReads.changesScript, [folder], read)).get())
+        case .branches(let folder):
+            return .branches(try GitReads.parseBranchesPart(script(GitReads.branchesScript, [folder], read)).get())
+        case .history(let folder):
+            return .log(try GitReads.parseHistory(script(GitReads.historyScript, [folder], read)).get())
+        case .stashes(let folder):
+            return .stashes(try GitReads.parseStashesPart(script(GitReads.stashesScript, [folder], read)).get())
+        case .untracked(let folder):
+            return .untracked(try GitReads.parseUntracked(script(GitReads.untrackedScript, [folder], read)).get())
+        case .divergence(let folder):
+            return .divergence(try GitReads.parseDivergencePart(script(GitReads.divergenceScript, [folder], read)).get())
         case .log(let root, let branch):
             return .log(GitReads.parseLog(try script(GitReads.logScript, [root, branch], read)))
         case .change(let root, let path, let from, let context, let groups):
@@ -153,15 +231,31 @@ public struct RepositoryEvent: Codable, Equatable, Sendable {
     public var repository: Bool
     /// False on the first event, which is the whole state; true on each change after it.
     public var changed: Bool
+    /// Where a change was, so the Git View reads only what it can have changed (ADR 0122). An optional key that came after
+    /// the first servers (ADR 0086's rule 1): without it, as from a Host Server, the change may have been anywhere.
+    public var changedIn: Place?
 
-    public init(head: String?, repository: Bool, changed: Bool) {
+    /// Where a change was: only in the working tree, outside every git directory, or in a git directory too (HEAD, the
+    /// index, the refs, the common git directory).
+    public enum Place: String, Codable, Sendable {
+        case workingTree = "working_tree"
+        case gitDirectory = "git_directory"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case head, repository, changed
+        case changedIn = "changed_in"
+    }
+
+    public init(head: String?, repository: Bool, changed: Bool, changedIn: Place? = nil) {
         self.head = head
         self.repository = repository
         self.changed = changed
+        self.changedIn = changedIn
     }
 
-    public init(_ read: GitHeadRead, changed: Bool) {
-        self.init(head: read.head, repository: read.isRepository == true, changed: changed)
+    public init(_ read: GitHeadRead, changed: Bool, changedIn: Place? = nil) {
+        self.init(head: read.head, repository: read.isRepository == true, changed: changed, changedIn: changedIn)
     }
 
     /// The event as the header's HEAD read.

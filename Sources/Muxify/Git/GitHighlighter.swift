@@ -81,22 +81,36 @@ struct GitHighlighter: @unchecked Sendable {
     let colors: GitColors
     let fontSize: CGFloat
 
+    /// Highlights and word-diffs the whole patch.
     func highlight(_ patch: inout GitPatch) {
-        for file in patch.files.indices {
-            let language = SyntaxLanguage.forPath(patch.files[file].path)
-            for hunk in patch.files[file].hunks.indices {
-                var context = SyntaxState()
-                patch.files[file].hunks[hunk].styledContext = styled(patch.files[file].hunks[hunk].context, language, &context)
-                // Comments and strings carry over lines within a hunk only.
-                var state = SyntaxState()
-                for line in patch.files[file].hunks[hunk].lines.indices {
-                    let diffLine = patch.files[file].hunks[hunk].lines[line]
-                    var text = styled(diffLine.shown, language, &state)
-                    mark(&text, diffLine)
-                    patch.files[file].hunks[hunk].lines[line].styled = text
-                }
+        var styler = GitPatchStyler(patch, self)
+        styler.styleNext(.max)
+        patch = styler.patch
+    }
+
+    /// Highlights and word-diffs the lines of a hunk in `range` that are not yet, and its context. `state` is the
+    /// comment or string open where `range` starts, and where it ends after. Returns how many lines and contexts it
+    /// styled.
+    @discardableResult
+    func highlight(_ hunk: inout GitHunk, lines range: Range<Int>, _ language: SyntaxLanguage?, state: inout SyntaxState) -> Int {
+        var count = 0
+        if hunk.styledContext == nil {
+            var context = SyntaxState()
+            hunk.styledContext = styled(hunk.context, language, &context)
+            count += 1
+        }
+        if range.contains(where: { hunk.lines[$0].styled == nil }) { GitWordDiff.mark(&hunk.lines, in: range) }
+        for index in range {
+            if hunk.lines[index].styled == nil {
+                var text = styled(hunk.lines[index].shown, language, &state)
+                mark(&text, hunk.lines[index])
+                hunk.lines[index].styled = text
+                count += 1
+            } else if let language {
+                _ = language.tokens(in: Array(hunk.lines[index].shown.utf16), state: &state)
             }
         }
+        return count
     }
 
     func styled(_ text: String, _ language: SyntaxLanguage?, _ state: inout SyntaxState) -> AttributedString {
@@ -128,6 +142,75 @@ struct GitHighlighter: @unchecked Sendable {
             guard let lower = characters.index(characters.startIndex, offsetBy: columns.lowerBound, limitedBy: characters.endIndex),
                   let upper = characters.index(lower, offsetBy: columns.count, limitedBy: characters.endIndex) else { continue }
             text[lower..<upper].backgroundColor = color
+        }
+    }
+}
+
+/// A patch highlighted and word-diffed a part at a time, so a big diff shows once its first screen is: `style(_:)` does
+/// the rows of a screen, and `styleNext(_:)` the rest in order from the top. Only a line's colors arrive; its text, and
+/// so its numbers, width and wrapping, stay as parsed.
+struct GitPatchStyler {
+    /// How many lines the rest is styled by between two updates of the diff shown.
+    static let batch = 1_000
+
+    private(set) var patch: GitPatch
+    let highlighter: GitHighlighter
+    /// The lines and hunk contexts not yet styled.
+    private var remaining: Int
+    /// Where `styleNext` has reached, by index, and the comment or string open there: they carry over lines within a
+    /// hunk only.
+    private var next = (file: 0, hunk: 0, line: 0)
+    private var state = SyntaxState()
+
+    init(_ patch: GitPatch, _ highlighter: GitHighlighter) {
+        self.patch = patch
+        self.highlighter = highlighter
+        remaining = patch.files.reduce(0) { $0 + $1.hunks.reduce(0) { $0 + $1.lines.count + 1 } }
+    }
+
+    var isDone: Bool { remaining == 0 }
+
+    /// Styles the lines of `rows`, and the contexts of their hunks.
+    mutating func style(_ rows: some Sequence<GitView.DiffRow>) {
+        // The lines shown of each hunk, by file id and hunk index. A hunk's header row is above its first line.
+        var shown: [[Int]: Range<Int>] = [:]
+        for row in rows {
+            guard let file = row.file, let hunk = row.hunk else { continue }
+            let lines = (row.lines.min() ?? 0)..<(row.lines.max().map { $0 + 1 } ?? 0)
+            shown[[file, hunk]] = shown[[file, hunk]].map { min($0.lowerBound, lines.lowerBound)..<max($0.upperBound, lines.upperBound) } ?? lines
+        }
+        for (key, lines) in shown {
+            let file = key[0]
+            guard patch.file(file)?.hunks.indices.contains(key[1]) == true else { continue }
+            let language = SyntaxLanguage.forPath(patch.files[file].path)
+            // The comment or string open at the first line shown, from the hunk's start.
+            var state = SyntaxState()
+            if let language {
+                for line in patch.files[file].hunks[key[1]].lines[..<lines.lowerBound] {
+                    _ = language.tokens(in: Array(line.shown.utf16), state: &state)
+                }
+            }
+            remaining -= highlighter.highlight(&patch.files[file].hunks[key[1]], lines: lines, language, state: &state)
+        }
+    }
+
+    /// Styles up to `count` more lines in order from the top, past those already styled.
+    mutating func styleNext(_ count: Int) {
+        var styled = 0
+        while styled < count, !isDone, next.file < patch.files.count {
+            let (file, hunk, line) = next
+            guard hunk < patch.files[file].hunks.count else {
+                next = (file + 1, 0, 0)
+                continue
+            }
+            if line == 0 { state = SyntaxState() }
+            let lines = patch.files[file].hunks[hunk].lines.count
+            let end = line + min(lines - line, count - styled)
+            let language = SyntaxLanguage.forPath(patch.files[file].path)
+            let done = highlighter.highlight(&patch.files[file].hunks[hunk], lines: line..<end, language, state: &state)
+            styled += done
+            remaining -= done
+            next = end == lines ? (file, hunk + 1, 0) : (file, hunk, end)
         }
     }
 }

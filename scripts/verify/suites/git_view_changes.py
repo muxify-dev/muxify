@@ -1,5 +1,6 @@
 """The Git View in Changes: the Discard changes menu and its Agent guard, the reset options, stashing, popping a
-stash, amending with A, and reading the repository again by itself after a commit typed in a Pane.
+stash, amending with A, reading the repository again by itself after a commit typed in a Pane, Changes showing while
+History is still read, and what j and the tabs draw again.
 
 The Git View's keys and accessibility identifiers are in git_view_fixture.py.
 
@@ -8,9 +9,15 @@ Run from the repo root after `make build`:
 """
 
 import shlex
+import subprocess
+import sys
+import time
 
-from scripts.verify.git_view_fixture import GitViewFixture
+from scripts.verify.git_view_fixture import SHELL, GitViewFixture
 from scripts.verify.sandbox import wait
+
+# How long the check holds the History read back: under the Git View's 10-second read, which would start the reads again.
+HISTORY_DELAY = 6
 
 
 class GitViewChanges(GitViewFixture):
@@ -19,6 +26,92 @@ class GitViewChanges(GitViewFixture):
         itself, and waits for the change's row."""
         self.key('shift+r')
         return self.s.wait_rows(lambda rs: predicate(self.s.row('git-row-change:' + name, rs)), message, seconds=10)
+
+    def test_the_toolbar_tabs_and_changes_show_while_history_is_still_read(self):
+        # A repository of its own in a Window of its own, so its Git View opens with nothing read.
+        repo = self.s.root/'projects/held-history'
+        repo.mkdir()
+        def git(*args):
+            subprocess.run(['/usr/bin/git', '-C', str(repo), '-c', 'user.name=Verifier', '-c', 'user.email=verifier@example.invalid']
+                           + list(args), check=True, capture_output=True)
+        git('init', '-q', '-b', 'main')
+        (repo/'held.txt').write_text('one\n')
+        git('add', '.')
+        git('commit', '-q', '-m', 'held commit')
+        (repo/'held.txt').write_text('one\ntwo\n')
+        window = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'gv-held-history', '-c', str(repo), SHELL)
+        self.addCleanup(self.back_to_fixture_window)
+        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', 'gv-held-history')
+        self.close_git_view()
+        self.s.show(window)
+
+        # The Debug app's Local link holds the History read back; the other parts answer at once.
+        self.s.act('git_delay', text='history', seconds=HISTORY_DELAY)
+        self.addCleanup(self.s.act, 'git_delay', text='history', seconds=0)
+        held = time.monotonic()
+        self.s.press_menu_item('Show Git View')
+        rs = self.s.wait_rows(lambda rs: self.s.has('git-row-change:held.txt', rs), 'Changes did not show while History was read')
+        self.assertIn('Reading…', self.toolbar(rs), 'the toolbar does not say History is still read')
+        self.assertIn('held-history', self.toolbar(rs), 'the toolbar does not name the repository')
+        for tab in ['changes', 'history', 'branches', 'stashes']:
+            self.assertTrue(self.s.has('git-tab-' + tab, rs), 'no %s tab while History was read' % tab)
+        self.key('2')
+        rs = self.s.wait_rows(lambda rs: self.s.row('git-tab-history', rs).get('accessibilityValue') == 'selected', '2 did not show History')
+        self.assertEqual([], self.rows_with_prefix('git-row-commit:', rs), 'History showed before its read answered')
+        self.assertLess(time.monotonic() - held, HISTORY_DELAY, 'the check was too slow to see History held back')
+
+        rs = self.s.wait_rows(lambda rs: self.rows_with_prefix('git-row-commit:', rs), 'History did not show once its read answered')
+        self.assertEqual(['held commit'], [r.get('accessibilityLabel') for r in self.rows_with_prefix('git-row-commit:', rs)])
+        self.s.wait_rows(lambda rs: 'Reading…' not in self.toolbar(rs), 'the toolbar still says Reading… after every part answered')
+
+    def selected(self, key, rs):
+        return 'selected=1' in self.s.row(key, rs).get('accessibilityValue', '')
+
+    def test_j_draws_only_the_row_it_leaves_and_the_row_it_reaches(self):
+        self.diagnostics_on()
+        for name in ['drawn-a.txt', 'drawn-b.txt']:
+            path = self.repo/name
+            path.write_text('drawn\n')
+            self.addCleanup(path.unlink)
+        self.key('shift+r')
+        self.s.wait_rows(lambda rs: self.s.has('git-row-change:drawn-b.txt', rs), 'Changes did not list the new files', seconds=10)
+        # History, shown once, keeps its list built behind Changes.
+        self.key('2')
+        self.s.wait_rows(lambda rs: self.rows_with_prefix('git-row-commit:', rs), 'History did not show')
+        self.key('1')
+        self.select_change('drawn-a.txt')
+        # Let what the open and the read drew settle before the count starts.
+        time.sleep(1)
+        self.s.driver('counts', reset=True)
+        self.key('j')
+        self.s.wait_rows(lambda rs: self.selected('git-row-change:drawn-b.txt', rs), 'j did not select the next change')
+        time.sleep(1)
+        counts = self.s.driver('counts', reset=True)['counts']
+        print('git_view_changes: drawn for j: %s' % counts, file=sys.stderr)
+        for view in ['GitToolbar', 'GitFilterField', 'GitListHeader', 'GitListView', 'GitListRows']:
+            self.assertEqual(counts.get(view, 0), 0, 'j drew %s again: %s' % (view, counts))
+        self.assertLessEqual(counts.get('GitListRow', 0), 2, 'j drew rows it neither left nor reached: %s' % counts)
+
+    def test_a_tab_shown_again_is_as_it_was_left_and_another_tabs_rows_are_not_read_out(self):
+        self.diagnostics_on()
+        self.key('3')
+        self.s.wait_rows(lambda rs: self.s.has('git-row-branch:main', rs), 'Branches did not show')
+        self.key('1')
+        rs = self.s.wait_rows(lambda rs: self.s.row('git-tab-changes', rs).get('accessibilityValue') == 'selected', '1 did not show Changes')
+        # Branches stays built behind Changes, out of the accessibility tree.
+        self.assertEqual([], self.rows_with_prefix('git-row-branch:', rs), 'the rows of a tab not shown are read out')
+        self.assertFalse(self.s.has('git-list-branches', rs), 'the list of a tab not shown is read out')
+        time.sleep(1)
+        self.s.driver('counts', reset=True)
+        self.key('3')
+        self.s.wait_rows(lambda rs: self.s.has('git-row-branch:main', rs), 'Branches did not show again')
+        self.key('1')
+        self.s.wait_rows(lambda rs: self.s.has('git-list-changes', rs) and not self.s.has('git-list-branches', rs), '1 did not show Changes again')
+        time.sleep(1)
+        counts = self.s.driver('counts', reset=True)['counts']
+        print('git_view_changes: drawn for 3 then 1: %s' % counts, file=sys.stderr)
+        self.assertEqual(counts.get('GitListView', 0), 0, 'a tab shown again drew its list again: %s' % counts)
+        self.assertEqual(counts.get('GitListRows', 0), 0, 'a tab shown again built its rows again: %s' % counts)
 
     def test_a_commit_in_a_pane_takes_the_files_out_of_changes_without_r(self):
         # The Git View watches the repository, so it reads it again by itself well within the 10 seconds of its

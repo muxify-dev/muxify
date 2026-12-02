@@ -1337,6 +1337,8 @@ final class WorkspaceStore {
     @ObservationIgnored private var chatViewWasShown = false
     /// The Git Views' Copied commits, by repository: shared by every Window in any Worktree of it.
     @ObservationIgnored private let copiedCommits = CopiedCommits()
+    /// What the Git Views of each Environment last read, shared by every App Window: this one's use its Environment's.
+    @ObservationIgnored private let gitReads: GitReadCaches
     @ObservationIgnored private var persistWork: [String: DispatchWorkItem] = [:]
     /// Keep changes dirty until tmux confirms the write, including commands
     /// already submitted when a window closes. Never flush unchanged Browsers
@@ -1436,8 +1438,10 @@ final class WorkspaceStore {
 
     /// `link` makes the link to an Active Environment; a store test passes a fake.
     init(configStore: ConfigStore, environment: RemoteEnvironment? = nil, browserHistory: BrowserHistory = .shared,
-         defaults: UserDefaults = .standard, visitStore: VisitStore, link makeLink: @escaping (RemoteEnvironment?) -> EnvironmentLink = EnvironmentLinks.make) {
+         defaults: UserDefaults = .standard, visitStore: VisitStore, gitReads: GitReadCaches = GitReadCaches(),
+         link makeLink: @escaping (RemoteEnvironment?) -> EnvironmentLink = EnvironmentLinks.make) {
         self.configStore = configStore
+        self.gitReads = gitReads
         self.makeLink = makeLink
         link = makeLink(environment)
         self.browserHistory = browserHistory
@@ -1530,6 +1534,8 @@ final class WorkspaceStore {
                             newSession: RemoteSSH.NewSession? = nil, readsOnArrival: Bool = false) {
         guard !isShuttingDown else { return }
         receiveHintInput(.reset)
+        // The new link may reach another server: what this App Window's Git Views read through the old one goes.
+        gitReads.cache(for: activeEnvironment?.name).drop(readBy: ObjectIdentifier(self))
         if next != activeEnvironment {
             remoteConfig = nil
             remoteConfigPath = nil
@@ -1772,14 +1778,16 @@ final class WorkspaceStore {
     }
 
     /// Sends a command through the link. Its reply belongs to the link that sent it, never to whatever
-    /// Environment happens to be selected when it finishes: a reply from a retired link is dropped.
+    /// Environment happens to be selected when it finishes: a reply from a retired link is dropped, and so is one whose
+    /// task was cancelled.
+    @discardableResult
     private func send<T>(_ command: @escaping @MainActor (EnvironmentLink) async throws -> T,
-                         completion: @escaping (Result<T, Error>) -> Void) {
+                         completion: @escaping (Result<T, Error>) -> Void) -> Task<Void, Never> {
         let link = self.link, current = generation
-        Task { [weak self] in
+        return Task { [weak self] in
             let result: Result<T, Error>
             do { result = .success(try await command(link)) } catch { result = .failure(error) }
-            guard let self, self.generation == current else { return }
+            guard let self, self.generation == current, !Task.isCancelled else { return }
             completion(result)
         }
     }
@@ -2917,6 +2925,7 @@ final class WorkspaceStore {
         let gitView = GitView(windowID: windowID)
         gitView.store = self
         gitView.copiedStore = copiedCommits
+        gitView.sharedReads = gitReads.cache(for: activeEnvironment?.name)
         gitView.watcher = RepositoryWatcher { [weak self] path, onEvent in
             self?.watchRepository(path, onEvent) ?? EnvironmentSubscription {}
         }
@@ -2942,19 +2951,24 @@ final class WorkspaceStore {
         gitView(for: id).toggle()
     }
 
-    /// Whether each folder of this Environment is in a git repository, as the header's HEAD read last told it.
-    /// A folder no read has told is unknown, and a read that could not tell changes nothing, so a Window switch
+    /// Whether each folder of this Environment is in a git repository, and its HEAD, as the header's HEAD read last told
+    /// it. A folder no read has told is unknown, and a read that could not tell changes nothing, so a Window switch
     /// keeps what its folder showed. Cleared with the server state, so each Environment has its own.
-    private(set) var repositoryFacts: [String: Bool] = [:]
+    private(set) var repositoryFacts: [String: GitHeadRead] = [:]
 
     /// True or false once a HEAD read told it; nil while unknown.
     func isRepository(_ folder: String) -> Bool? {
-        repositoryFacts[folder]
+        repositoryFacts[folder]?.isRepository
+    }
+
+    /// The branch, or the short commit of a detached HEAD, that the header's last HEAD read of the folder showed.
+    func head(of folder: String) -> String? {
+        repositoryFacts[folder]?.head
     }
 
     func recordHeadRead(_ read: GitHeadRead, of folder: String) {
-        guard let fact = read.isRepository, repositoryFacts[folder] != fact else { return }
-        repositoryFacts[folder] = fact
+        guard read.isRepository != nil, repositoryFacts[folder] != read else { return }
+        repositoryFacts[folder] = read
     }
 
     /// The folder, home shown as `~`, when a Git View may not open on it because it is in no repository. Nil while
@@ -3014,19 +3028,25 @@ final class WorkspaceStore {
         return "The Git View is unavailable on \(environmentName): \(reason)."
     }
 
+    /// What a Git View read fails with when `pick` finds nothing in its answer.
+    nonisolated static let unaskedAnswer = GitViewError(message: "Muxify read an answer it did not ask for.")
+
     /// Runs one of the Git View's reads on the repository's machine through the link, and calls back with what `pick`
-    /// takes of its answer. Its reply belongs to the link that sent it.
-    func readGit<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?, completion: @escaping (Result<T, Error>) -> Void) {
+    /// takes of its answer. Its reply belongs to the link that sent it. Cancelling the task it returns stops the read,
+    /// which then never calls back; nil when it called back at once.
+    @discardableResult
+    func readGit<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?,
+                    completion: @escaping (Result<T, Error>) -> Void) -> Task<Void, Never>? {
         if let message = gitViewUnavailableMessage {
             completion(.failure(GitViewError(message: message)))
-            return
+            return nil
         }
         guard isLinked, !isTransitioning, link.isOnThisMac || isConnected else {
             completion(.failure(GitViewError(message: "Not connected to \(environmentName).")))
-            return
+            return nil
         }
-        send({ link in
-            guard let value = pick(try await link.git(read)) else { throw GitViewError(message: "Muxify read an answer it did not ask for.") }
+        return send({ link in
+            guard let value = pick(try await link.git(read)) else { throw Self.unaskedAnswer }
             return value
         }, completion: completion)
     }

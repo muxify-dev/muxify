@@ -13,6 +13,11 @@ struct GitPatch: Equatable {
     var additions: Int { files.reduce(0) { $0 + $1.additions } }
     var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
 
+    /// A file by its id, which is its place in `files`.
+    func file(_ id: Int) -> GitPatchFile? {
+        files.indices.contains(id) && files[id].id == id ? files[id] : nil
+    }
+
     /// A change's patches one after another, each file marked with its
     /// group.
     static func joined(_ parts: [(group: GitChange.Group, patch: GitPatch)]) -> GitPatch {
@@ -39,10 +44,7 @@ struct GitPatch: Equatable {
         var new = 0
         var lineCount = 0
         func finish() {
-            if var file {
-                for hunk in file.hunks.indices { GitWordDiff.mark(&file.hunks[hunk].lines) }
-                patch.files.append(file)
-            }
+            if let file { patch.files.append(file) }
             file = nil
         }
         for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -321,7 +323,7 @@ struct GitDiffLine: Equatable {
     /// `GitHighlighter`.
     var styled: AttributedString?
     /// The columns of `shown` that changed from the line it pairs with, from
-    /// `GitWordDiff`.
+    /// `GitWordDiff`, which `GitHighlighter` runs with the colors.
     var marks: [Range<Int>] = []
 
     init(kind: Kind, old: Int?, new: Int?, text: String) {

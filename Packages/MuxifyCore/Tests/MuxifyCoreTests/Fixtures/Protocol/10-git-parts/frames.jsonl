@@ -1,0 +1,23 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["git-parts"],"protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"git":{"changes":{"folder":"/home/me/app/Sources"}}}}
+{"end":{"ok":{"ahead":1,"behind":0,"changes":[{"path":"Sources/App.swift","status":"UU"},{"additions":3,"deletions":1,"path":"README.md","status":"M "},{"additions":0,"deletions":0,"original_path":"Sources/Old.swift","path":"Sources/New.swift","status":"R "},{"deletions":0,"path":"notes.txt","status":"??"}],"common_directory":"/home/me/app/.git","detached":false,"head":"main","merge_message":"Merge branch 'feature'","operation":{"kind":"merge","shas":["9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"]},"repository_folder":"/home/me/app","repository_name":"app","root":"/home/me/app","upstream":"origin/main"}},"id":1,"kind":"end"}
+{"id":2,"kind":"request","request":{"git":{"changes":{"folder":"/home/me"}}}}
+{"end":{"error":{"code":"failed","message":"Not a git repository: /home/me"}},"id":2,"kind":"end"}
+{"id":3,"kind":"request","request":{"git":{"changes":{"folder":"/home/me/app"}}}}
+{"end":{"error":{"code":"unsupported","message":"this client did not declare the capability git-parts"}},"id":3,"kind":"end"}
+{"id":4,"kind":"request","request":{"git":{"branches":{"folder":"/home/me/app/Sources"}}}}
+{"end":{"ok":{"branches":[{"ahead":0,"behind":0,"date":784792800,"head":true,"name":"main","sha":"1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d","track":"ahead 1","upstream":"origin/main","worktree_path":"/home/me/app"},{"ahead":0,"behind":0,"date":784792800,"head":false,"name":"feature","sha":"9f8e7d6c5b4a39281706f5e4d3c2b1a098765432","track":"gone","upstream":"origin/feature","worktree_path":"/home/me/app-feature"}],"comparison":{"ahead":1,"base":"origin/main","behind":0},"main_branch":"main","previous_branch":"feature","remote_branches":["origin/main"]}},"id":4,"kind":"end"}
+{"id":5,"kind":"request","request":{"git":{"history":{"folder":"/home/me/app/Sources"}}}}
+{"end":{"ok":{"commits":[{"author":"Me","date":784792800,"parents":["0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c"],"refs":["main"],"remotes":[],"sha":"1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d","status":"unpushed","subject":"Not pushed","tags":[]},{"author":"Me","date":784792800,"parents":[],"refs":[],"remotes":["origin/main"],"sha":"0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c","status":"merged","subject":"First","tags":["v1"]}],"graph":[{"color":0,"edges":[{"color":0,"kind":"out","lane":0}],"lane":0},{"color":0,"edges":[{"color":0,"kind":"into","lane":0}],"lane":0}]}},"id":5,"kind":"end"}
+{"id":6,"kind":"request","request":{"git":{"stashes":{"folder":"/home/me/app/Sources"}}}}
+{"end":{"ok":{"stashes":[{"date":784792800,"message":"On main: wip","ref":"stash@{0}","sha":"7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b"}]}},"id":6,"kind":"end"}
+{"id":7,"kind":"request","request":{"git":{"untracked":{"folder":"/home/me/app/Sources"}}}}
+{"end":{"ok":{"lines":{"notes.txt":12}}},"id":7,"kind":"end"}
+{"id":8,"kind":"request","request":{"git":{"divergence":{"folder":"/home/me/app/Sources"}}}}
+{"end":{"ok":{"branches":{"feature":{"ahead":2,"behind":1},"main":{"ahead":0,"behind":0}}}},"id":8,"kind":"end"}
+{"id":9,"kind":"request","request":{"subscribe":{"repository":{"path":"/home/me/app"}}}}
+{"id":9,"item":{"changed":false,"head":"main","repository":true},"kind":"item"}
+{"id":9,"item":{"changed":true,"changed_in":"working_tree","head":"main","repository":true},"kind":"item"}
+{"id":9,"item":{"changed":true,"changed_in":"git_directory","head":"main","repository":true},"kind":"item"}
+{"id":9,"item":{"changed":true,"head":"main","repository":true},"kind":"item"}

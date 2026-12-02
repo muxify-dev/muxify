@@ -166,6 +166,70 @@ final class ProtocolWireTests: XCTestCase {
         ] + (try codexApprovalFrames())
     }
 
+    /// The Git View's reads in parts (`git-parts`), pinned in `10-git-parts`. A client that declared it reads a folder's
+    /// Changes part with `changes`: the Worktree's root, HEAD, the merge in progress with its message, and the changed files
+    /// with their line counts, one of them in conflict, one renamed, and one untracked, whose lines it does not count. A
+    /// folder in no repository ends `failed` with the Git View's message, as `status` does, and a client that did not
+    /// declare it is answered `unsupported`. The other parts: `branches`, with an upstream ahead, a gone one, another
+    /// Worktree's branch and the toolbar's comparison; `history`, HEAD's commits with which are unpushed and unmerged, and
+    /// their graph; and `stashes`. Then the later reads: `untracked`, the untracked file's lines, and `divergence`, each
+    /// branch ahead of and behind HEAD. Last, the `repository` subscription's optional `changed_in`, which needs no
+    /// capability: a change only in the working tree, one in a git directory, and one that does not say, as a Host Server's.
+    private func gitPartsFrames() throws -> [Data] {
+        let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals", "git-parts"]
+        let changes = GitChangesPart(
+            root: "/home/me/app", repositoryName: "app", repositoryFolder: "/home/me/app", commonDirectory: "/home/me/app/.git",
+            head: "main", upstream: "origin/main", ahead: 1,
+            changes: [GitChange(index: "U", worktree: "U", path: "Sources/App.swift"),
+                      GitChange(index: "M", worktree: " ", path: "README.md", additions: 3, deletions: 1),
+                      GitChange(index: "R", worktree: " ", path: "Sources/New.swift", originalPath: "Sources/Old.swift", additions: 0, deletions: 0),
+                      GitChange(index: "?", worktree: "?", path: "notes.txt", deletions: 0)],
+            operation: .merge(["9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"]), mergeMessage: "Merge branch 'feature'")
+        let date = Date(timeIntervalSince1970: 1_763_100_000)
+        let branches = GitBranchesPart(
+            branches: [GitBranch(name: "main", sha: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", isHead: true, upstream: "origin/main",
+                                 track: "ahead 1", date: date, worktreePath: "/home/me/app"),
+                       GitBranch(name: "feature", sha: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", isHead: false, upstream: "origin/feature",
+                                 track: "gone", date: date, worktreePath: "/home/me/app-feature")],
+            remoteBranches: ["origin/main"], previousBranch: "feature", mainBranch: "main",
+            comparison: GitComparison(base: "origin/main", ahead: 1, behind: 0))
+        let commits = [GitCommit(sha: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", author: "Me", date: date, tags: [], refs: ["main"],
+                                 parents: ["0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c"], subject: "Not pushed", status: .unpushed),
+                       GitCommit(sha: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", author: "Me", date: date, tags: ["v1"],
+                                 remotes: ["origin/main"], subject: "First")]
+        let history = GitLog(commits: commits, graph: GitGraphRow.layout(commits))
+        let stashes = GitStashesPart(stashes: [GitStash(ref: "stash@{0}", sha: "7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b", date: date,
+                                                        message: "On main: wip")])
+        let untracked = GitUntrackedLines(lines: ["notes.txt": 12])
+        let divergence = GitDivergence(branches: ["main": GitDivergence.Counts(ahead: 0, behind: 0),
+                                                  "feature": GitDivergence.Counts(ahead: 2, behind: 1)])
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["git-parts"])),
+            try ProtocolLine.request(id: 1, HostRequest.git(.changes(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 1, changes),
+            try ProtocolLine.request(id: 2, HostRequest.git(.changes(folder: "/home/me"))),
+            ProtocolLine.error(id: 2, ProtocolError(.failed, "Not a git repository: /home/me")),
+            try ProtocolLine.request(id: 3, HostRequest.git(.changes(folder: "/home/me/app"))),
+            ProtocolLine.error(id: 3, ProtocolError(.unsupported, "this client did not declare the capability git-parts")),
+            try ProtocolLine.request(id: 4, HostRequest.git(.branches(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 4, branches),
+            try ProtocolLine.request(id: 5, HostRequest.git(.history(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 5, history),
+            try ProtocolLine.request(id: 6, HostRequest.git(.stashes(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 6, stashes),
+            try ProtocolLine.request(id: 7, HostRequest.git(.untracked(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 7, untracked),
+            try ProtocolLine.request(id: 8, HostRequest.git(.divergence(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 8, divergence),
+            try ProtocolLine.request(id: 9, HostRequest.subscribe(.repository(RepositorySubscription(path: "/home/me/app")))),
+            try ProtocolLine.item(id: 9, RepositoryEvent(head: "main", repository: true, changed: false)),
+            try ProtocolLine.item(id: 9, RepositoryEvent(head: "main", repository: true, changed: true, changedIn: .workingTree)),
+            try ProtocolLine.item(id: 9, RepositoryEvent(head: "main", repository: true, changed: true, changedIn: .gitDirectory)),
+            try ProtocolLine.item(id: 9, RepositoryEvent(head: "main", repository: true, changed: true)),
+        ]
+    }
+
     /// A Codex Pane's Approvals: the command one, made from a `PermissionRequest` payload, and the read-only question, made
     /// from a `request_user_input` call in the Transcript.
     private func codexApprovalFrames() throws -> [Data] {
@@ -701,7 +765,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line", "conversation", "approvals"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -754,6 +818,7 @@ final class ProtocolWireTests: XCTestCase {
         do { _ = try frame.payload(TopicDetailItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentShown.self); return true } catch {}
+        do { _ = try frame.payload(RepositoryEvent.self); return true } catch {}
         // The old form only encodes, so the readers of the fixtures that hold it are the test's.
         do { _ = try frame.payload(OlderShownRead.self); return true } catch { return false }
     }
@@ -816,7 +881,8 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals"], "the Mac declares it, so the server serves it")
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts"],
+                       "the Mac declares it, so the server serves it")
     }
 
     func testTheBenchLineRequestsAndFailureKindsArePinned() throws {
@@ -975,8 +1041,9 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(9), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
-                                                                     "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals"])
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(10), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+                                                                      "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
+                                                                      "10-git-parts"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -993,7 +1060,10 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try gitPartsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "9-approvals" {
+                XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the Approvals' messages still encode as pinned")
             }
             if folder.lastPathComponent == "8-conversation" {
                 XCTAssertEqual(lines, try conversationFrames().map { $0.dropLast() }, "the Conversation Feed's messages still encode as pinned")

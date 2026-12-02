@@ -46,8 +46,19 @@ enum GitWordDiff {
 
     /// Sets `marks` on the paired lines of each block in a hunk's lines.
     static func mark(_ lines: inout [GitDiffLine]) {
-        var index = 0
-        while index < lines.count {
+        mark(&lines, in: lines.indices)
+    }
+
+    /// Sets `marks` on the paired lines of the blocks that hold or start in `range` of a hunk's lines, so a part of a
+    /// big diff is marked on its own.
+    static func mark(_ lines: inout [GitDiffLine], in range: Range<Int>) {
+        // Back to the start of the block the range starts in: its removed run, then its added run.
+        var index = range.lowerBound
+        while index > 0, index < lines.count, lines[index].kind == .added || lines[index].kind == .removed,
+              lines[index - 1].kind == .removed || lines[index - 1].kind == lines[index].kind {
+            index -= 1
+        }
+        while index < min(range.upperBound, lines.count) {
             guard lines[index].kind == .removed else {
                 index += 1
                 continue
