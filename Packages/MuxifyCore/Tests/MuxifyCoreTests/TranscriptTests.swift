@@ -237,6 +237,24 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(read.entries.map(\.turn), [0, 1])
     }
 
+    /// Real-shaped records, scrubbed: Claude Code 2.1.316 and later write the text that a person pasted, or that a Chat
+    /// View sent as a paste, inside a tag whose closing line repeats the id.
+    func testAClaudePromptShowsThePastedTextWithNoPastedContentTag() {
+        let read = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"\n\n<pasted_content id=\"b5d6\">\nCheck the pane next to you\nand tell me\n</pasted_content id=\"b5d6\">\n"}}"#,
+            #"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"why? \n\n<pasted_content id=\"9237\">\nerror: the secret did not resolve\n</pasted_content id=\"9237\">\n\nand this\n\n<pasted_content id=\"82b9\">\nserver v1.12.0 starting\n</pasted_content id=\"82b9\">\n"}}"#,
+            #"{"type":"user","origin":{"kind":"human"},"message":{"role":"user","content":"What is <pasted_content id=\"1\"> for?"}}"#,
+            #"{"type":"attachment","attachment":{"type":"queued_command","prompt":"\n\n<pasted_content id=\"f2fe\">\n15 rows in set\n</pasted_content id=\"f2fe\">\n","commandMode":"prompt","origin":{"kind":"human"}}}"#,
+        ]), kind: .claude)
+        XCTAssertEqual(read.entries.map(Row.init), [
+            Row(0, .user, "Check the pane next to you\nand tell me"),
+            Row(1, .user, "why? \n\nerror: the secret did not resolve\n\nand this\n\nserver v1.12.0 starting"),
+            Row(2, .user, #"What is <pasted_content id="1"> for?"#),
+            Row(3, .user, "15 rows in set"),
+        ])
+        XCTAssertEqual(read.entries.map(\.turn), [1, 2, 3, 4])
+    }
+
     func testAClaudePromptQueuedWhileTheAgentWorksOpensATurnAndAQueuedNotificationIsANotice() {
         let read = TranscriptReader.conversation(in: jsonLines([
             #"{"type":"user","message":{"role":"user","content":"first"}}"#,
