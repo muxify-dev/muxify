@@ -40,6 +40,22 @@ public enum GitRead: Codable, Equatable, Sendable {
         }
     }
 
+    /// The case's name, as its JSON names it: `status`, `change`. The Diagnostics log's `git_view` lines name a read
+    /// by it, never by its paths.
+    public var name: String {
+        switch self {
+        case .status: "status"
+        case .log: "log"
+        case .change: "change"
+        case .range: "range"
+        case .commit: "commit"
+        case .stash: "stash"
+        case .upstream: "upstream"
+        case .origin: "origin"
+        case .fileExists: "fileExists"
+        }
+    }
+
     /// How long the read may take, as each script had it.
     public var timeout: TimeInterval {
         switch answer {

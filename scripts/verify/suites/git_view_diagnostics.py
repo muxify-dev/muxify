@@ -1,0 +1,67 @@
+"""The Git View's `git_view` lines in the Diagnostics log (docs/development.md, "Diagnostics"): an open writes the time to
+the Git View's frame, to each read and to its first diff, and a move to another change writes the time to that change's
+diff. The lines name no path, branch or repository. With Diagnostics off, nothing is written.
+
+The Git View's keys and accessibility identifiers are in git_view_fixture.py.
+
+Run from the repo root after `make build`:
+    python3 -m unittest -v scripts.verify.suites.git_view_diagnostics
+"""
+
+import re
+
+from scripts.verify.git_view_fixture import SHELL, GitViewFixture
+from scripts.verify.sandbox import wait
+
+ON = 'diagnostics:\n  enabled: true\n'
+
+
+class GitViewDiagnostics(GitViewFixture):
+    def log_text(self):
+        return ''.join(path.read_text(errors='replace') for path in sorted((self.s.root/'logs').glob('muxify-*.log')))
+
+    def git_view_lines(self):
+        """Each `git_view` line, without its timestamp, with its fields."""
+        return [(line.split(' ', 2)[2], dict(word.split('=', 1) for word in line.split(' ')[3:]))
+                for line in self.log_text().splitlines() if re.match(r'\S+ \S+ git_view ', line)]
+
+    def wait_diff(self):
+        self.s.wait_rows(lambda rs: bool(self.rows_with_prefix('git-line-', rs)), 'the Git View shows no diff')
+
+    def test_an_open_and_a_move_write_their_times_only_while_diagnostics_is_on(self):
+        # setUp opened the Git View with Diagnostics off: its diff shows, and nothing is written.
+        self.wait_diff()
+        self.assertEqual([], self.git_view_lines(), 'Diagnostics off wrote git_view lines')
+
+        config = self.s.root/'config/muxify/config.yaml'
+        original = config.read_text()
+        self.addCleanup(config.write_text, original)
+        config.write_text(original + ON)
+        wait(lambda: 'on: pid %d' % self.s.pid in self.log_text(), 'Diagnostics did not turn on', 10)
+
+        # A Window of its own, so its Git View opens for the first time and reads the repository and a diff.
+        window = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', self.session + ':', '-c', str(self.repo), SHELL)
+        self.addCleanup(self.s.wait_shown, self.window)
+        self.addCleanup(self.s.tmux, 'kill-window', '-t', window)
+        self.s.show(window)
+        self.open_git_view()
+
+        def has(event, since):
+            return lambda lines: any(fields['event'] == event and since in fields for _, fields in lines)
+        wanted = [has('frame', 'open_ms'), has('read', 'open_ms'), has('diff', 'open_ms')]
+        lines = wait(lambda: (lambda lines: all(found(lines) for found in wanted) and lines)(self.git_view_lines()),
+                     'the open wrote no frame, read and diff line with its time from the open', 10)
+        reads = [fields for _, fields in lines if fields['event'] == 'read' and 'open_ms' in fields]
+        self.assertTrue(any(fields['read'] == 'status' and 'commits' in fields and 'files' in fields for fields in reads),
+                        'the status read gives no counts: %s' % lines)
+
+        self.select_change('tracked.txt')
+        lines = wait(lambda: (lambda lines: has('diff', 'selection_ms')(lines) and lines)(self.git_view_lines()),
+                     'the move wrote no diff line with its time from the selection', 10)
+        self.assertTrue(any(fields.get('from') == 'git' for _, fields in lines if 'selection_ms' in fields),
+                        'no diff of a move came from git: %s' % lines)
+
+        for text, fields in lines:
+            self.assertRegex(fields['event'], r'^(frame|read|diff)$', text)
+            for secret in ['/', 'fixture', 'tracked', 'staged', 'new.txt', 'main', 'feature', 'Verifier']:
+                self.assertNotIn(secret, text, 'a git_view line names a path, file, branch or repository')

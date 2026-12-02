@@ -2996,6 +2996,9 @@ final class WorkspaceStore {
         return "The Git View is unavailable on \(environmentName): \(reason)."
     }
 
+    /// What a Git View read fails with when `pick` finds nothing in its answer.
+    nonisolated static let unaskedAnswer = GitViewError(message: "Muxify read an answer it did not ask for.")
+
     /// Runs one of the Git View's reads on the repository's machine through the link, and calls back with what `pick`
     /// takes of its answer. Its reply belongs to the link that sent it.
     func readGit<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?, completion: @escaping (Result<T, Error>) -> Void) {
@@ -3008,7 +3011,7 @@ final class WorkspaceStore {
             return
         }
         send({ link in
-            guard let value = pick(try await link.git(read)) else { throw GitViewError(message: "Muxify read an answer it did not ask for.") }
+            guard let value = pick(try await link.git(read)) else { throw Self.unaskedAnswer }
             return value
         }, completion: completion)
     }

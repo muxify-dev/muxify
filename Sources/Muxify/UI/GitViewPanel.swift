@@ -108,6 +108,8 @@ private struct GitNavigator: View {
             VStack(spacing: 0) {
                 if let snapshot = gitView.snapshot {
                     GitToolbar(gitView: gitView, snapshot: snapshot, palette: palette, isCompact: proxy.size.width < fontSize(900))
+                        // On the next turn of the run loop, after this pass has drawn.
+                        .onAppear { DispatchQueue.main.async { gitView.frameShown() } }
                     HStack(spacing: 0) {
                         GitListPane(gitView: gitView, palette: palette)
                             .frame(width: GitListMetrics.paneWidth(in: proxy.size.width, size: fontSize))

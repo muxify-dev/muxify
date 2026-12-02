@@ -441,6 +441,10 @@ final class GitView {
     @ObservationIgnored private var previousResponder: NSResponder?
     @ObservationIgnored private var wantsFocus = false
     @ObservationIgnored private var snapshotGeneration = 0
+    /// The open that the Diagnostics log's `git_view` lines time, until it is done.
+    @ObservationIgnored private var opening: Opening?
+    /// The diff the Git View waits to show, and what its `git_view` line times it from, by system uptime.
+    @ObservationIgnored private var awaitedDiff: (id: String, since: GitViewRecord.Since, start: TimeInterval)?
     @ObservationIgnored private var contentWork: DispatchWorkItem?
     @ObservationIgnored private var loadingID: String?
     @ObservationIgnored private var logWork: DispatchWorkItem?
@@ -516,6 +520,7 @@ final class GitView {
     /// are where they were left when that is the folder it last showed.
     func open() {
         guard !isOpen, isCurrent, let store, let window = store.selectedWindow else { return }
+        opening = Opening(start: Self.uptime)
         previousResponder = store.terminalHost.window?.firstResponder
         if folder != window.path {
             folder = window.path
@@ -563,6 +568,8 @@ final class GitView {
         wantsEditor = false
         contentWork?.cancel()
         loadingID = nil
+        opening = nil
+        awaitedDiff = nil
         logWork?.cancel()
         readingLog = nil
         stopRefreshing()
@@ -1394,7 +1401,7 @@ final class GitView {
         guard let target = editorTarget else { return }
         writeError = nil
         let file = (root as NSString).appendingPathComponent(target.path)
-        store.readGit(.fileExists(path: file), \.text) { [weak self] result in
+        readGit(.fileExists(path: file), \.text) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let output) where output.contains("missing"):
@@ -1973,7 +1980,7 @@ final class GitView {
     func openPullRequest(of branch: GitBranch) {
         guard list == .branches, let store, let root = snapshot?.root else { return }
         writeError = nil
-        store.readGit(.upstream(root: root, branch: branch.name), \.remote) { [weak self] result in
+        readGit(.upstream(root: root, branch: branch.name), \.remote) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let remote):
@@ -1996,7 +2003,7 @@ final class GitView {
     func openCommitPage(_ commit: GitCommit) {
         guard let store, let root = snapshot?.root else { return }
         writeError = nil
-        store.readGit(.origin(root: root), \.remote) { [weak self] result in
+        readGit(.origin(root: root), \.remote) { [weak self] result in
             guard let self else { return }
             switch result {
             case .success(let remote):
@@ -3240,19 +3247,21 @@ final class GitView {
         snapshotGeneration += 1
         let generation = snapshotGeneration
         if showingProgress { isReading = true }
-        store.readGit(.status(folder: folder), \.snapshot) { [weak self] result in
+        readGit(.status(folder: folder), \.snapshot) { [weak self] result in
             defer { done?() }
             guard let self, self.isOpen, self.snapshotGeneration == generation else { return }
             self.isReading = false
             switch result {
             case .success(let snapshot):
                 self.apply(snapshot)
+                self.openingRead()
             case .failure(let error):
                 self.snapshot = nil
                 self.content = nil
                 self.diffRows = []
                 self.fileHeader = nil
                 self.error = Self.message(for: error)
+                self.opening = nil
             }
         }
     }
@@ -3332,9 +3341,9 @@ final class GitView {
     }
 
     private func runLog(of branch: GitBranch) {
-        guard let store, let root = snapshot?.root else { return }
+        guard store != nil, let root = snapshot?.root else { return }
         readingLog = "\(branch.name) \(branch.sha)"
-        store.readGit(.log(root: root, branch: branch.name), \.log) { [weak self] result in
+        readGit(.log(root: root, branch: branch.name), \.log) { [weak self] result in
             guard let self, self.isOpen else { return }
             switch result {
             case .success(let log): self.didRead(log, of: branch)
@@ -3391,15 +3400,24 @@ final class GitView {
         contentWork?.cancel()
         guard let request = request() else {
             loadingID = nil
+            awaitedDiff = nil
             content = nil
             diffRows = []
             fileHeader = nil
             clearLineSelection()
             return
         }
-        if !reload, content?.id == request.id { return }
+        if !reload, content?.id == request.id {
+            // Opened again on the diff it shows.
+            if opening?.diff == false {
+                awaitDiff(request.id, reload: false)
+                diffShown(request.id, from: .held)
+            }
+            return
+        }
+        awaitDiff(request.id, reload: reload)
         if let output = fixedOutputs[request.id] ?? request.localOutput {
-            show(output, for: request)
+            show(output, for: request, from: .held)
             return
         }
         let work = DispatchWorkItem { [weak self] in
@@ -3410,9 +3428,9 @@ final class GitView {
     }
 
     private func run(_ request: Request) {
-        guard let store, let read = request.read else { return }
+        guard store != nil, let read = request.read else { return }
         loadingID = request.id
-        store.readGit(read, \.text) { [weak self] result in
+        readGit(read, \.text) { [weak self] result in
             guard let self, self.isOpen, self.loadingID == request.id else { return }
             self.loadingID = nil
             switch result {
@@ -3422,20 +3440,20 @@ final class GitView {
                     if self.fixedOutputs.count >= 100 { self.fixedOutputs.removeAll() }
                     self.fixedOutputs[request.id] = output
                 }
-                self.show(output, for: request)
+                self.show(output, for: request, from: .git)
             case .failure(let error):
-                self.show(output: "", error: Self.message(for: error), for: request)
+                self.show(output: "", error: Self.message(for: error), for: request, from: .git)
             }
         }
     }
 
-    private func show(_ output: String, for request: Request) {
-        show(output: output, error: nil, for: request)
+    private func show(_ output: String, for request: Request, from source: GitViewRecord.Source) {
+        show(output: output, error: nil, for: request, from: source)
     }
 
     /// Parses and highlights off the main thread; a big patch takes a
     /// moment. Reading the same output again keeps the pane where it is.
-    private func show(output: String, error: String?, for request: Request) {
+    private func show(output: String, error: String?, for request: Request, from source: GitViewRecord.Source) {
         let theme = store?.theme
         if let content, content.id == request.id, content.output == output, content.theme == theme, content.error == error { return }
         let highlighter = GitHighlighter(colors: colors, fontSize: fontSize)
@@ -3464,11 +3482,84 @@ final class GitView {
                 }
                 self.wantsFirstFile = false
                 self.rebuildDiffRows(keepingPosition: isSame)
+                self.diffShown(request.id, from: source)
                 if self.wantsEditor {
                     self.wantsEditor = false
                     self.openInEditor()
                 }
             }
+        }
+    }
+
+    // MARK: Timing
+
+    /// An open, as the Diagnostics log's `git_view` lines time it: its frame's line and its first diff's line are each
+    /// written once. It is done once both are and its read of the repository has answered, or when that read fails.
+    /// The reads that start before then are the open's: their lines say how long after the open they answered.
+    private struct Opening {
+        /// By system uptime.
+        let start: TimeInterval
+        var frame = false
+        var read = false
+        /// Its first diff showed, or it has none to show.
+        var diff = false
+    }
+
+    private static var uptime: TimeInterval { ProcessInfo.processInfo.systemUptime }
+
+    /// Runs a read through the store, and writes its `git_view` line: its case, how long it took, whether it failed,
+    /// and how long after the open it answered when the open sent it.
+    private func readGit<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?,
+                            completion: @escaping (Result<T, Error>) -> Void) {
+        let start = Self.uptime
+        let opened = opening?.start
+        store?.readGit(read, { $0 }) { result in
+            let end = Self.uptime
+            Diagnostics.write(GitViewRecord.read(read, took: end - start, answer: try? result.get(),
+                                                 open: opened.map { end - $0 }).record)
+            completion(result.flatMap { answer in pick(answer).map { .success($0) } ?? .failure(WorkspaceStore.unaskedAnswer) })
+        }
+    }
+
+    /// The Git View's frame showed: the open's `git_view` line, once.
+    func frameShown() {
+        guard var opening, !opening.frame else { return }
+        Diagnostics.write(GitViewRecord.frame(open: Self.uptime - opening.start).record)
+        opening.frame = true
+        update(opening)
+    }
+
+    /// A read of the repository answered and applied: the open waits for no diff when there is none to show.
+    private func openingRead() {
+        guard var opening else { return }
+        opening.read = true
+        if request() == nil { opening.diff = true }
+        update(opening)
+    }
+
+    private func update(_ opening: Opening) {
+        self.opening = opening.frame && opening.read && opening.diff ? nil : opening
+    }
+
+    /// Times the diff the Git View now waits for: from the open while the open's first diff has not shown, else from
+    /// now, for the selection that asked for it. A read again after a refresh is not timed.
+    private func awaitDiff(_ id: String, reload: Bool) {
+        if let opening, !opening.diff {
+            awaitedDiff = (id, .open, opening.start)
+        } else if !reload {
+            awaitedDiff = (id, .selection, Self.uptime)
+        }
+    }
+
+    /// A diff showed: its `git_view` line, when the Git View waited for it.
+    private func diffShown(_ id: String, from source: GitViewRecord.Source) {
+        guard let awaited = awaitedDiff, awaited.id == id else { return }
+        awaitedDiff = nil
+        Diagnostics.write(GitViewRecord.diff(since: awaited.since, after: Self.uptime - awaited.start, from: source,
+                                             rows: diffRows.count).record)
+        if awaited.since == .open, var opening {
+            opening.diff = true
+            update(opening)
         }
     }
 

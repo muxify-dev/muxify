@@ -175,4 +175,41 @@ final class DiagnosticsRecordTests: XCTestCase {
             XCTAssertTrue(words.allSatisfy { Double($0) != nil || fixed.contains($0) }, "\(field.key)=\(field.value)")
         }
     }
+
+    // MARK: Git View
+
+    func testGitViewLinesGiveTheReadsCaseAndMillisecondsAndNameNoPathBranchOrRepository() throws {
+        let root = "/Users/me/secret-repo"
+        var snapshot = GitSnapshot(root: root, repositoryName: "secret-repo", head: "private-branch")
+        snapshot.changes = [GitChange(index: "M", worktree: " ", path: "Sources/secret.swift"),
+                            GitChange(index: "?", worktree: "?", path: "private.txt")]
+        snapshot.commits = (1...3).map { GitCommit(sha: "abc\($0)", author: "Me", date: date, tags: [], subject: "secret \($0)") }
+        let records: [GitViewRecord] = [
+            .frame(open: 0.0124),
+            .read(.status(folder: root + "/Sources"), took: 0.3906, answer: .snapshot(snapshot), open: 0.3921),
+            .read(.change(root: root, path: "Sources/secret.swift", from: nil, context: 3, groups: [.staged]), took: 0.021,
+                  answer: .text("diff --git a/Sources/secret.swift"), open: 0.42),
+            .read(.log(root: root, branch: "private-branch"), took: 0.0504, answer: .log(GitLog(commits: snapshot.commits)),
+                  open: nil),
+            .read(.commit(root: root, sha: "abc1"), took: 0.15, answer: nil, open: nil),
+            .diff(since: .open, after: 0.5204, from: .git, rows: 42),
+            .diff(since: .selection, after: 0.081, from: .held, rows: 7),
+        ]
+        let lines = records.map { $0.record.line(at: date) }
+        XCTAssertEqual(lines, [
+            "2026-11-11 17:07:34.120 git_view event=frame open_ms=12",
+            "2026-11-11 17:07:34.120 git_view event=read read=status ms=391 open_ms=392 commits=3 files=2",
+            "2026-11-11 17:07:34.120 git_view event=read read=change ms=21 open_ms=420",
+            "2026-11-11 17:07:34.120 git_view event=read read=log ms=50 commits=3",
+            "2026-11-11 17:07:34.120 git_view event=read read=commit ms=150 failed=true",
+            "2026-11-11 17:07:34.120 git_view event=diff open_ms=520 from=git rows=42",
+            "2026-11-11 17:07:34.120 git_view event=diff selection_ms=81 from=held rows=7",
+        ])
+        for (line, record) in zip(lines, records) {
+            for secret in ["secret", "private", "Me", "/"] { XCTAssertFalse(line.contains(secret), "\(line) holds \(secret)") }
+            let parsed = try XCTUnwrap(DiagnosticsRecord.parse(line), line)
+            XCTAssertEqual(parsed.record, record.record)
+            XCTAssertEqual(parsed.record.kind, .gitView)
+        }
+    }
 }

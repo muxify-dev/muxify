@@ -36,11 +36,7 @@ enum AppEnvironment {
         if getenv("LANG") == nil { setenv("LANG", "en_US.UTF-8", 1) }
 
         // Finder-launched apps get a minimal PATH; make Homebrew tools visible.
-        var path = (ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin")
-            .split(separator: ":").map(String.init)
-        for dir in ["/usr/local/bin", "/opt/homebrew/sbin", "/opt/homebrew/bin"] where !path.contains(dir) {
-            path.insert(dir, at: 0)
-        }
+        var path = AppPath.folders(inherited: ProcessInfo.processInfo.environment["PATH"])
         if let resources = Bundle.main.resourceURL {
             let bin = resources.appendingPathComponent("bin").path
             if let executableDirectory = Bundle.main.executableURL?.deletingLastPathComponent().path {

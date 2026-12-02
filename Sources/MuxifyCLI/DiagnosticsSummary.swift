@@ -113,7 +113,7 @@ struct DiagnosticsDay {
                 case .minute: if let minute = MinuteRecord(record) { minutes.append(Minute(date: date, record: minute)) }
                 case .burst: if let burst = BurstRecord(record) { bursts.append(burst) }
                 case .digest: if let sample = record["sample"] { digests[sample, default: Digest()].add(record) }
-                case .freeze, .limit: break
+                case .freeze, .limit, .gitView: break
                 }
                 continue
             }
