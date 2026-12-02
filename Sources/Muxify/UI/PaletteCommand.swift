@@ -196,6 +196,43 @@ enum PaletteCommand: String, CaseIterable {
         }
     }
 
+    /// The name of the case, which a new title does not change: the key of its runs in the state database.
+    var storedName: String { String(describing: self) }
+
+    /// The Command that the state shows in this one's place, such as Unpin for Pin. While the state hides the partner,
+    /// this Command also matches the partner's title, so "bench" finds Unbench on a Benched Topic.
+    var partner: PaletteCommand? {
+        switch self {
+        case .pinTopic: .unpinTopic
+        case .unpinTopic: .pinTopic
+        case .bench: .unbench
+        case .unbench: .bench
+        case .markRead: .markUnread
+        case .markUnread: .markRead
+        case .showBench: .hideBench
+        case .hideBench: .showBench
+        case .showSidebar: .hideSidebar
+        case .hideSidebar: .showSidebar
+        case .showTerminal: .hideTerminal
+        case .hideTerminal: .showTerminal
+        case .showBrowser: .hideBrowser
+        case .hideBrowser: .showBrowser
+        case .maximize: .restore
+        case .restore: .maximize
+        case .switchToSessions: .switchToBoard
+        case .switchToBoard: .switchToSessions
+        case .newTopic, .markAllRead, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .settleTopic,
+             .removeSessionFromTopic, .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .clearTopicNote,
+             .renameWindow, .editTags, .moveTopicUp, .moveTopicDown, .maximizeTerminal, .maximizeBrowser, .focusTerminal,
+             .focusBrowser, .zoomPane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight,
+             .splitWindowDown, .equalizePanes, .chooseUnbenched, .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove,
+             .moveBenchLineBelow, .replaceFromBench, .nextSession, .previousSession, .nextTopic, .previousTopic, .newAppWindow,
+             .newWindow, .newSession, .newWorktree, .removeWorktree, .settings, .permissions, .openConfig, .reloadConfig,
+             .installExtensions, .installCLI, .checkForUpdates, .newTab, .closeTab, .reopenClosedTab, .openLocation, .nextTab,
+             .previousTab, .back, .forward, .reloadPage, .copyURL, .developerTools, .clearBrowserHistory: nil
+        }
+    }
+
     /// What ⌘↩ on the row does in place of ↩, for a Command whose stronger form stops processes (ADR 0014).
     var commandReturnTitle: String? {
         switch self {
@@ -305,6 +342,7 @@ extension CommandPalette {
 
     func run(_ command: PaletteCommand) {
         guard let store, commands.contains(command) else { return }
+        store.recordRun(of: command)
         if command.isLayout, let action = command.keybinding {
             close()
             // close() gives Focus back in a main-queue block; this one runs after it.
@@ -392,6 +430,7 @@ extension CommandPalette {
     /// ⌘↩ on a Command row: its `commandReturnTitle` form.
     func runCommandReturn(_ command: PaletteCommand) {
         guard let store, commands.contains(command) else { return }
+        store.recordRun(of: command)
         switch command {
         case .removeSessionFromTopic:
             if let window = store.selectedWindow { begin(.confirm(PaletteConfirmation(.removeAndKill(window))), keepingHistory: true) }
