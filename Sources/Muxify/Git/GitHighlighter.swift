@@ -180,7 +180,8 @@ struct GitPatchStyler {
             shown[[file, hunk]] = shown[[file, hunk]].map { min($0.lowerBound, lines.lowerBound)..<max($0.upperBound, lines.upperBound) } ?? lines
         }
         for (key, lines) in shown {
-            guard let file = patch.files.firstIndex(where: { $0.id == key[0] }), patch.files[file].hunks.indices.contains(key[1]) else { continue }
+            let file = key[0]
+            guard patch.file(file)?.hunks.indices.contains(key[1]) == true else { continue }
             let language = SyntaxLanguage.forPath(patch.files[file].path)
             // The comment or string open at the first line shown, from the hunk's start.
             var state = SyntaxState()

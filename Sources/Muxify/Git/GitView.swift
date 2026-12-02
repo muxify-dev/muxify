@@ -349,11 +349,11 @@ final class GitView {
             }
         }
 
-        /// The row with its lines as `files` has them now, highlighted further: the same lines, numbers and place.
-        func restyled(in files: [GitPatchFile]) -> DiffRow {
-            guard let file, let hunk, files.indices.contains(file), files[file].id == file, files[file].hunks.indices.contains(hunk),
+        /// The row with its lines as `patch` has them now, highlighted further: the same lines, numbers and place.
+        func restyled(in patch: GitPatch) -> DiffRow {
+            guard let file, let hunk, let hunks = patch.file(file)?.hunks, hunks.indices.contains(hunk),
                   let first = lines.first, let last = lines.last else { return self }
-            let shown = files[file].hunks[hunk].lines
+            let shown = hunks[hunk].lines
             switch kind {
             case .line: return DiffRow(id: id, kind: .line(shown[first]), file: file, hunk: hunk, lines: lines)
             case .pair(let old, let new):
@@ -416,9 +416,9 @@ final class GitView {
             rows.append(DiffRow(id: rows.count, kind: kind, file: file, hunk: hunk, lines: lines))
         }
 
-        /// The rows with their lines as `files` has them now, highlighted further: the same lines, numbers and places.
-        mutating func restyle(in files: [GitPatchFile]) {
-            rows = rows.map { $0.restyled(in: files) }
+        /// The rows with their lines as `patch` has them now, highlighted further: the same lines, numbers and places.
+        mutating func restyle(in patch: GitPatch) {
+            rows = rows.map { $0.restyled(in: patch) }
         }
 
         /// How many of `marked`, rows in order, come before `row`: found by halving.
@@ -4086,7 +4086,7 @@ final class GitView {
     private func restyle(_ patch: GitPatch, of styled: Content) {
         guard let content, content.id == styled.id, content.output == styled.output else { return }
         self.content?.patch = patch
-        diffRows.restyle(in: patch.files)
+        diffRows.restyle(in: patch)
     }
 
     private func stopStyling() {
