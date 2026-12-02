@@ -88,7 +88,7 @@ class SessionPathsPalette(unittest.TestCase):
         self.s.wait_shown('saved-repo')
         path = self.s.tmux('display-message', '-p', '-t', '=saved-repo:', '#{session_path}')
         self.assertEqual(os.path.realpath(path), os.path.realpath(self.saved))
-        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=saved-repo', '@muxify_topic'), '', 'the Session has a Topic')
+        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=saved-repo:', '@muxify_topic'), '', 'the Session has a Topic')
         self.assertNotIn('main', self.sessions())
 
     def test_start_a_session_makes_a_new_folder_in_a_root_and_starts_a_session_there(self):
