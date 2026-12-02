@@ -110,6 +110,18 @@ final class WorktreeStartDraft {
     }
 }
 
+/// New Folder: the name the user typed, and where the Session goes once the folder is made. Its step lists the parents.
+struct NewFolderDraft: Equatable {
+    enum Purpose: Equatable {
+        /// A Session of this Topic.
+        case addSession(TopicRecord)
+        /// A No Topic Session.
+        case startSession
+    }
+    let name: String
+    let purpose: Purpose
+}
+
 enum PaletteFlow {
     case move(MoveDraft)
     case addSession(TopicRecord)
@@ -121,6 +133,8 @@ enum PaletteFlow {
     case removeWorktree(RemoveWorktreeDraft)
     /// Start a Session…: the folder of the first Session, when the server has none of the user's.
     case startSession
+    /// New Folder: the folder of a `sessions.paths` root where it is made. Its name comes from the step before.
+    case newFolder(NewFolderDraft)
     /// Check cards of the Board, then go on with them.
     case check(CheckDraft)
     /// Choose Unbenched: the card for one position above the Bench line.
@@ -144,6 +158,7 @@ enum PaletteFlow {
         case .newWorktree: "Repository or Worktree to start from"
         case .removeWorktree: "Muxify Worktree"
         case .startSession: "Folder to start a Session in"
+        case .newFolder: "Where?"
         case .text(.worktreeName): "Worktree name"
         case .text(.renameWindow): "Window name"
         case .text(.renameSession): "Session name"
@@ -180,6 +195,10 @@ enum PaletteChoice: Equatable {
     /// A card of the Board, in a step that chooses one.
     case card(TopicGroupID)
     case clearHistory(ClearRange)
+    /// The ＋ New Folder row: the typed name, before its parent is chosen.
+    case newFolder(name: String)
+    /// A row of the New Folder step: where the folder is made.
+    case newFolderParent(SessionPathParent)
     case accept
 }
 
@@ -198,6 +217,11 @@ extension CommandPalette {
         case .newWorktree: return "New Worktree"
         case .removeWorktree: return "Remove Worktree"
         case .startSession: return "Start a Session"
+        case .newFolder(let draft):
+            switch draft.purpose {
+            case .addSession(let topic): return "\(topicTitle(topic)) › Add a Session › New Folder “\(draft.name)”"
+            case .startSession: return "Start a Session › New Folder “\(draft.name)”"
+            }
         case .text(.worktreeName(let choice)): return "New Worktree › \(choice.displayName)"
         case .check(let draft): return "\(draft.action.title) › Check"
         case .order(let draft): return "Choose Unbenched › Position \(draft.position)"
@@ -254,6 +278,9 @@ extension CommandPalette {
         case .newWorktree: return "Its project's .worktree.json copies files in, and postCreate runs in its new Session."
         case .text(.worktreeName): return "It names the branch, the folder and the Session."
         case .startSession: return "tmux has no Session. ↩ starts one in No Topic, named after its folder."
+        case .newFolder:
+            if store.isMakingFolder { return "Making the folder…" }
+            return store.newFolderFailure ?? "↩ makes the folder here, then starts its Session."
         case .removeWorktree(let draft):
             switch draft.rows {
             case .loading: return "Reading the Muxify Worktrees…"
@@ -302,6 +329,7 @@ extension CommandPalette {
 
     var canAccept: Bool {
         guard store?.changingTopic != true else { return false }
+        if case .newFolder = flow, store?.isMakingFolder == true { return false }
         if case .move(let draft) = flow, draft.resolution == .loading { return false }
         if case .confirm(let draft) = flow {
             if case .ready = draft.choices { return true }
@@ -363,6 +391,8 @@ extension CommandPalette {
         case .newWorktree: return newWorktreeRows(query: query, rules: store.config.rules(for: .newWorktree))
         case .removeWorktree(let draft): return removeWorktreeRows(draft, query: query, rules: store.config.rules(for: .removeWorktree))
         case .startSession: return catalog?.startSessionList(query: query, rules: store.config.rules(for: .startSession)) ?? .empty
+        case .newFolder(let draft):
+            return catalog?.newFolderParentList(draft.name, query: query, rules: store.config.rules(for: .newFolder)) ?? .empty
         case .text(.tags(let field)): return tagRows(field, rules: store.config.rules(for: .tags))
         case .text(.forgetSettledDays): return FuzzyRanker.fixed([forgetSettledRow()])
         case .text: return .empty
@@ -639,6 +669,12 @@ extension CommandPalette {
             } else {
                 store.addSession(sessionPath, toTopic: topic.id, newWorktree: nil)
             }
+        case (.addSession(let topic), .newFolder(let name)):
+            begin(.newFolder(NewFolderDraft(name: name, purpose: .addSession(topic))), keepingHistory: true)
+        case (.startSession, .newFolder(let name)):
+            begin(.newFolder(NewFolderDraft(name: name, purpose: .startSession)), keepingHistory: true)
+        case (.newFolder(let draft), .newFolderParent(let parent)):
+            store.makeFolder(named: draft.name, in: parent, purpose: draft.purpose)
         case (.worktreeStart(let draft), .worktreeStart(let start)):
             switch draft.purpose {
             case .addSession(let topic): store.addSession(draft.choice, toTopic: topic.id, newWorktree: start)
