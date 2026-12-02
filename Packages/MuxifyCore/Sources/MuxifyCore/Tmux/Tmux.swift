@@ -187,6 +187,16 @@ public struct TmuxPane: Hashable {
     /// `PaneCommandLines.resumeCommand(of:)` uses it only while that pid leads the Pane's foreground.
     public var resumeCommand = ""
     public var resumePID = ""
+    /// `@muxify_agent_adapter`: the Agent's Chat Adapter command as a JSON array, empty when it names none (ADR 0121).
+    public var agentAdapter = ""
+
+    /// The command and arguments of the Chat Adapter that the Agent names, or nil when the option is not a JSON array of
+    /// non-empty strings. Muxify runs it with no shell and adds the conversation id as the last argument.
+    public var adapterCommand: [String]? {
+        guard !agentAdapter.isEmpty, let words = try? JSONDecoder().decode([String].self, from: Data(agentAdapter.utf8)),
+              !words.isEmpty, !words.contains(where: \.isEmpty) else { return nil }
+        return words
+    }
 
     /// What the Sidebar calls this Pane.
     public var label: String {
@@ -307,6 +317,7 @@ public enum Tmux {
     public static let agentConversationOption = "@muxify_agent_conversation"
     public static let agentTranscriptOption = "@muxify_agent_transcript"
     public static let agentLauncherOption = "@muxify_agent_launcher"
+    public static let agentAdapterOption = "@muxify_agent_adapter"
     // Pane options any program writes, so Reopen starts it again (ADR 0116).
     public static let resumeCommandOption = "@muxify_resume_command"
     public static let resumePIDOption = "@muxify_resume_pid"
@@ -397,7 +408,7 @@ public enum Tmux {
             "P", "#{pane_id}", "#{window_id}", "#{pane_current_command}",
             "#{\(agentOption)}", "#{\(agentStatusOption)}", "#{\(agentUnreadOption)}", "#{\(agentConversationOption)}",
             "#{pane_index}", "#{pane_active}", "#{pane_current_path}", "#{pane_title}", "#{pane_tty}", "#{\(agentTranscriptOption)}",
-            "#{\(agentLauncherOption)}", "#{\(resumeCommandOption)}", "#{\(resumePIDOption)}",
+            "#{\(agentLauncherOption)}", "#{\(resumeCommandOption)}", "#{\(resumePIDOption)}", "#{\(agentAdapterOption)}",
         ].joined(separator: s)
 
         return [
@@ -449,7 +460,8 @@ public enum Tmux {
                     id: f[1], windowID: f[2], index: Int(field(8)) ?? 0, isActive: field(9) == "1",
                     title: field(11), path: field(10), command: f[3],
                     agent: f[4], agentStatus: f[5], unread: f[6] == "1", agentConversation: field(7), agentTranscript: field(13), tty: field(12),
-                    agentLauncher: field(14), resumeCommand: field(15), resumePID: field(16).trimmingCharacters(in: .whitespaces)
+                    agentLauncher: field(14), resumeCommand: field(15), resumePID: field(16).trimmingCharacters(in: .whitespaces),
+                    agentAdapter: field(17)
                 ))
             } else if f.first == "S", f.count >= 2 {
                 serverID = f[1]

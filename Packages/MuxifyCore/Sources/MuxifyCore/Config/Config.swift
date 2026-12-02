@@ -84,27 +84,18 @@ public struct Config: Equatable {
 
     public var chatView = ChatView()
 
-    /// The `agents` section: what an Agent that the Pane names brings (ADR 0120). It is not an app section, since the
-    /// Chat Adapter runs on the machine that runs the Agent: a Host Server reads its own Config's.
+    /// The `agents` section: what the user calls an Agent that the Pane names (ADR 0120). The Agent names its own Chat
+    /// Adapter in its Pane (ADR 0121).
     public struct AgentConfig: Equatable, Sendable {
         /// `agents.<name>.name`: what the sidebar calls the Agent, in place of the name the Pane wrote.
         public var name: String?
-        /// `agents.<name>.adapter`: the command and arguments of the Agent's Chat Adapter, run with no shell.
-        public var adapter: [String]?
 
-        public init(name: String? = nil, adapter: [String]? = nil) {
+        public init(name: String? = nil) {
             self.name = name
-            self.adapter = adapter
         }
     }
 
     public var agents: [String: AgentConfig] = [:]
-
-    /// The Chat Adapter command that `agents` gives a named Agent. A built-in Agent has none.
-    public func adapterCommand(for kind: AgentKind) -> [String]? {
-        guard case .named(let name) = kind else { return nil }
-        return agents[name]?.adapter
-    }
 
     /// What the sidebar and the palette call the Agent: its `name` in `agents`, else its own name.
     public func displayName(of kind: AgentKind) -> String {
@@ -605,14 +596,11 @@ public struct Config: Equatable {
         # agents:
         #   # An Agent whose Extension writes another name than claude,
         #   # codex, opencode or pi into the Pane is an Agent with a Status
-        #   # and a Terminal View. Its `adapter` gives it the Chat View too:
-        #   # the command and arguments of a program that sends its
-        #   # conversation as newline JSON. Muxify adds the conversation id
-        #   # as the last argument, and runs the program on the machine that
-        #   # runs the Agent. `name` is what the sidebar shows.
+        #   # and a Terminal View. The Agent gives itself the Chat View when
+        #   # it names its Chat Adapter in the Pane. `name` is what the
+        #   # sidebar shows.
         #   membr:
         #     name: Membr
-        #     adapter: [membr, adapter]
         #
         # update:
         #   # Checks for a newer Muxify at launch and every 24 hours, and
@@ -1163,7 +1151,6 @@ private struct ConfigReader {
                 problem(at: agentKey, "agents.\(agent): a name is 1 to 32 letters, digits, _ or -")
                 continue
             }
-            let builtIn = AgentKind.builtIn.map(\.rawValue).contains(agent)
             var made = config.agents[agent] ?? Config.AgentConfig()
             for (name, key, value) in entries(of: body, "agents.\(agent)") {
                 switch name {
@@ -1173,17 +1160,6 @@ private struct ConfigReader {
                         continue
                     }
                     made.name = text
-                case "adapter":
-                    guard !builtIn else {
-                        problem(at: key, "agents.\(agent).adapter: \(agent) is a built-in Agent and reads its own Transcript")
-                        continue
-                    }
-                    let words = value.sequence?.compactMap { $0.tag == Yams.Tag(.str) ? $0.string : nil }
-                    guard let words, !words.isEmpty, words.count == value.sequence?.count else {
-                        problem(at: value, "agents.\(agent).adapter: expected a list of the command and its arguments, as strings")
-                        continue
-                    }
-                    made.adapter = words
                 default:
                     problem(at: key, "unknown key \"agents.\(agent).\(name)\"")
                 }

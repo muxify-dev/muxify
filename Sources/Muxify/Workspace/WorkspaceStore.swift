@@ -2700,7 +2700,6 @@ final class WorkspaceStore {
     /// remote one.
     func reloadConfig() {
         configStore.reload()
-        link.useChatAdapters(configStore.config.agents.compactMapValues(\.adapter))
         reloadEnvironmentConfig()
     }
 
@@ -2811,14 +2810,14 @@ final class WorkspaceStore {
     var chatOfferedPane: TmuxPane? {
         guard !showsPage, let window = selectedWindow,
               let pane = panes.first(where: { $0.id == window.activePaneID && $0.windowID == window.id }),
-              PaneViews.offersChat(pane, features: link.features, config: config) else { return nil }
+              PaneViews.offersChat(pane, features: link.features) else { return nil }
         return pane
     }
 
     /// The Pane that the Chat View shows in the Terminal's place now: the Location's active Pane, while it offers the Chat View and
     /// is switched to it.
     var chatPane: TmuxPane? {
-        chatOfferedPane.flatMap { paneViews.view(of: $0, features: link.features, config: config, opening: openingView) == .chat ? $0 : nil }
+        chatOfferedPane.flatMap { paneViews.view(of: $0, features: link.features, opening: openingView) == .chat ? $0 : nil }
     }
 
     /// The view that an Agent's Pane opens in, until the user switches it. The setting is this Mac's, so a Remote App Window
@@ -2879,7 +2878,6 @@ final class WorkspaceStore {
     private func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                                    _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         let current = generation
-        link.useChatAdapters(configStore.config.agents.compactMapValues(\.adapter))
         return link.watchConversation(target, after: after, have: have, watch: watch) { [weak self] items in
             guard let self, self.generation == current else { return }
             onItems(items)

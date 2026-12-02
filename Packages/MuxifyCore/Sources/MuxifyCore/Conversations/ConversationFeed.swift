@@ -118,8 +118,6 @@ public final class ConversationFeed: @unchecked Sendable {
     private let adapterTiming: ChatAdapterProcess.Timing
     private let adapterEnvironment: [String: String]
     // `lock` guards these too.
-    /// The Chat Adapter command of each named Agent, by name.
-    private var adapterCommands: [String: [String]] = [:]
     /// One process for each Agent and conversation that a subscriber or a request uses (ADR 0120).
     private var adapterPool: [String: ChatAdapterProcess] = [:]
     /// What each adapter-backed subscription follows, so a request for its conversation reaches the same process.
@@ -176,18 +174,6 @@ public final class ConversationFeed: @unchecked Sendable {
         lock.unlock()
         subscription.queue.async { subscription.refresh() }
         return subscription
-    }
-
-    /// The Chat Adapter command of each named Agent, from the Config (`agents.<name>.adapter`). A follow that waits for its
-    /// Agent's command starts when it comes; a process that runs a command that is gone stays until its subscribers leave.
-    public func setAdapters(_ commands: [String: [String]]) {
-        lock.lock()
-        let changed = adapterCommands != commands
-        adapterCommands = commands
-        let all = Array(subscriptions.values)
-        lock.unlock()
-        guard changed else { return }
-        for subscription in all { subscription.queue.async { subscription.refresh() } }
     }
 
     /// The Panes of the Host as they are now. Each subscriber follows its Pane's Agent from them: a new conversation id
@@ -382,21 +368,29 @@ public final class ConversationFeed: @unchecked Sendable {
 
     // MARK: - Chat Adapters
 
-    fileprivate func hasAdapter(_ kind: AgentKind) -> Bool {
+    /// The conversation has a Chat Adapter: a process of it runs, or a Pane that runs it names one.
+    fileprivate func hasAdapter(_ kind: AgentKind, conversation: String) -> Bool {
         guard case .named(let name) = kind else { return false }
         lock.lock()
         defer { lock.unlock() }
-        return adapterCommands[name] != nil
+        return adapterPool[name + "\u{0}" + conversation] != nil || adapterCommand(of: name, conversation: conversation) != nil
     }
 
-    /// The process of the Agent's conversation: the one that runs, else a new one. Nil when the Config has no command.
+    /// The command that a live Pane of the Agent's conversation names in `@muxify_agent_adapter`. The first such Pane wins
+    /// when two name different ones. The caller holds `lock`.
+    private func adapterCommand(of name: String, conversation: String) -> [String]? {
+        snapshot?.panes.lazy.filter { $0.agent == name && $0.agentConversation == conversation && Agent.runs(in: $0) }
+            .compactMap(\.adapterCommand).first
+    }
+
+    /// The process of the Agent's conversation: the one that runs, else a new one. Nil when no Pane names a command.
     fileprivate func adapterProcess(kind: AgentKind, conversation: String) -> ChatAdapterProcess? {
         guard case .named(let name) = kind else { return nil }
         lock.lock()
         defer { lock.unlock() }
-        guard let argv = adapterCommands[name] else { return nil }
         let key = name + "\u{0}" + conversation
         if let process = adapterPool[key] { return process }
+        guard let argv = adapterCommand(of: name, conversation: conversation) else { return nil }
         let process = ChatAdapterProcess(kind: kind, conversation: conversation, argv: argv, timing: adapterTiming,
                                          environment: adapterEnvironment) { [weak self] retired in self?.dropAdapter(retired, key: key) }
         adapterPool[key] = process
@@ -417,7 +411,7 @@ public final class ConversationFeed: @unchecked Sendable {
     }
 
     /// Where a request for `conversation` goes: the process of a subscriber that follows it, else the one of the Pane that
-    /// runs it now, when its Agent has a command in the Config.
+    /// runs it now, when its Agent names a Chat Adapter.
     private func adapterRoute(of conversation: String) -> AdapterRoute? {
         lock.lock()
         let followed = adapterRoutes.values.first { $0.conversation == conversation }
@@ -661,7 +655,9 @@ public final class ConversationFeed: @unchecked Sendable {
                 }
                 return
             }
-            if let kind = wanted.agent, wanted.id != nil, feed.hasAdapter(kind) { return open(first: false) }
+            if let kind = wanted.agent, let id = wanted.id, feed.hasAdapter(kind, conversation: adapterConversation(of: id)) {
+                return open(first: false)
+            }
             if tail == nil {
                 // The file of a new conversation may come later, or a walk of the folder may find it.
                 if wanted.id != nil, let file = file(of: wanted) { return open(first: false, knownFile: file) }
@@ -738,15 +734,21 @@ public final class ConversationFeed: @unchecked Sendable {
 
         // MARK: A Chat Adapter
 
-        /// Follows the conversation through its Adapter's process, when the Config has one for the Agent. The process sends the
-        /// head and the Entries, and the Approvals and activity as they come.
-        private func openAdapter(kind: AgentKind, id: String, resumed: (after: Int, have: String)?) -> Bool {
-            guard feed.hasAdapter(kind) else { return false }
-            let process: String, thread: String?
+        /// The conversation whose Adapter process serves `id`: the Pane's own, or the parent of a sub-agent Thread.
+        private func adapterConversation(of id: String) -> String {
             switch target {
-            case .pane: (process, thread) = (id, nil)
-            case .thread(_, _, let parent): (process, thread) = (parent, id)
+            case .pane: id
+            case .thread(_, _, let parent): parent
             }
+        }
+
+        /// Follows the conversation through its Adapter's process, when the Agent names one. The process sends the head and
+        /// the Entries, and the Approvals and activity as they come.
+        private func openAdapter(kind: AgentKind, id: String, resumed: (after: Int, have: String)?) -> Bool {
+            let process = adapterConversation(of: id)
+            guard feed.hasAdapter(kind, conversation: process) else { return false }
+            let thread: String?
+            if case .thread = target { thread = id } else { thread = nil }
             let after = resumed.flatMap { $0.have == id ? $0.after : nil }
             let generation = generation
             // A process that was let go between the lookup and the follow is replaced once.
