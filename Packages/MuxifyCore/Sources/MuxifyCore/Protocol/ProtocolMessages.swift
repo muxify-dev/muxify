@@ -26,7 +26,8 @@ public enum HostProtocol {
     public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
                                                    HostCapability.conversation.rawValue,
                                                    HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
-                                                   HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue]
+                                                   HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
+                                                   HostCapability.newSessionPath.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -90,6 +91,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// and say nothing, so the Mac and the phone send the key only to a server that declared it, and the server answers
     /// `unsupported` to a client that sends it without declaring it.
     case topicWindows = "topic-windows"
+    /// `make_session_path`: a new folder in one of the `sessions.paths` roots on the Host (`NewSessionPath`). A Mac that
+    /// finds it missing offers no New Folder row for this Host.
+    case newSessionPath = "new-session-path"
 }
 
 /// The `kind` of a frame.
@@ -252,6 +256,10 @@ public enum HostRequest: Codable, Equatable, Sendable {
     case sessionPaths(SessionPathsRequest)
     /// Records a visit to a folder, as `muxify session-paths visit` does. Answers `{}`. It needs `ranked-session-paths`.
     case visitSessionPath(VisitSessionPath)
+    /// Makes a new folder that one of the Mac's `sessions.paths` roots makes a Session Path of, on the Host, as `muxify
+    /// session-paths new` does, answered as `MadeSessionPath`. A refusal or a failure ends `failed` with
+    /// `NewFolderRefusal`'s words. An empty folder that is there already counts as made. Needs `new-session-path`.
+    case makeSessionPath(MakeSessionPath)
     /// The Go to… list of the Mac app for the Host's state now, answered as `GoToAnswer`: the Topics, the Sessions and
     /// the Session Paths, ranked by the Go to… palette's rules, as `muxify go-to --json` prints them. Needs `go-to`.
     case goTo(GoToRequest)
@@ -300,6 +308,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .environment(let request): return request.request == nil ? nil : .request
         case .sessionPaths(let request): return request.ask.capability
         case .visitSessionPath: return .rankedSessionPaths
+        case .makeSessionPath: return .newSessionPath
         case .goTo, .visitSession: return .goTo
         case .subscribe(let subscription): return subscription.capability
         case .browserTabs: return .browserTabs
@@ -327,6 +336,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case gitNetwork = "git_network"
         case sessionPaths = "session_paths"
         case visitSessionPath = "visit_session_path"
+        case makeSessionPath = "make_session_path"
         case goTo = "go_to"
         case visitSession = "visit_session"
         case upload
@@ -361,6 +371,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .gitNetwork: self = .gitNetwork(try values.decode(GitNetworkRequest.self, forKey: key))
         case .sessionPaths: self = .sessionPaths(try values.decode(SessionPathsRequest.self, forKey: key))
         case .visitSessionPath: self = .visitSessionPath(try values.decode(VisitSessionPath.self, forKey: key))
+        case .makeSessionPath: self = .makeSessionPath(try values.decode(MakeSessionPath.self, forKey: key))
         case .goTo: self = .goTo(try values.decode(GoToRequest.self, forKey: key))
         case .visitSession: self = .visitSession(try values.decode(VisitSession.self, forKey: key))
         case .upload: self = .upload(try values.decode(UploadChunk.self, forKey: key))
@@ -392,6 +403,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .gitNetwork(let network): try values.encode(network, forKey: .gitNetwork)
         case .sessionPaths(let request): try values.encode(request, forKey: .sessionPaths)
         case .visitSessionPath(let visit): try values.encode(visit, forKey: .visitSessionPath)
+        case .makeSessionPath(let make): try values.encode(make, forKey: .makeSessionPath)
         case .goTo(let request): try values.encode(request, forKey: .goTo)
         case .visitSession(let visit): try values.encode(visit, forKey: .visitSession)
         case .upload(let chunk): try values.encode(chunk, forKey: .upload)
@@ -1195,6 +1207,45 @@ public struct VisitSessionPath: Codable, Equatable, Sendable {
     public var folder: String
 
     public init(folder: String) { self.folder = folder }
+}
+
+/// `make_session_path`: the folder `path` on the Host, made if one of `roots` makes a Session Path of it. `roots` are
+/// the Mac's `sessions.paths`, `~` being the Host's home, as for `session_paths`; here each also carries its
+/// `display_depth`, which names the Session that the folder gets.
+public struct MakeSessionPath: Codable, Equatable, Sendable {
+    public struct Root: Codable, Equatable, Sendable {
+        public var path: String
+        public var depth: Int
+        public var displayDepth: Int
+
+        public init(_ root: SessionPathRoot) {
+            path = root.path
+            depth = root.depth
+            displayDepth = root.displayDepth
+        }
+
+        public var root: SessionPathRoot { SessionPathRoot(path: path, depth: depth, displayDepth: displayDepth) }
+
+        private enum CodingKeys: String, CodingKey {
+            case path, depth
+            case displayDepth = "display_depth"
+        }
+    }
+
+    public var path: String
+    public var roots: [Root]
+
+    public init(path: String, roots: [SessionPathRoot]) {
+        self.path = path
+        self.roots = roots.map(Root.init)
+    }
+}
+
+/// The answer to `make_session_path`: the made folder, as the Host spells it.
+public struct MadeSessionPath: Codable, Equatable, Sendable {
+    public var path: String
+
+    public init(path: String) { self.path = path }
 }
 
 /// `go_to`: the Go to… list for `query`, with every row for "". `current_session` names the Session that the client

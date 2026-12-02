@@ -119,12 +119,15 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    private static let topicWindowsCapabilities = goToCapabilities + ["bench-line", "conversation", "approvals", "git-parts", "turn-spans",
+                                                                      "topic-windows"]
+
     /// The `directory` of `new_window` (ADR 0128), pinned in `13-topic-windows`: it needs `topic-windows`. A client that
     /// declared it gets the Window; one that did not is answered `unsupported`, and the Window does not open.
     private func topicWindowsFrames() throws -> [Data] {
         let request = HostRequest.environment(EnvironmentRequest(.newWindow(command: nil, directory: "/work/client"), target: .topic(.id("fix"))))
         return [
-            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: HostProtocol.capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: Self.topicWindowsCapabilities)),
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["topic-windows"])),
             try ProtocolLine.request(id: 1, request),
             try ProtocolLine.error(id: 1, ProtocolError(.unsupported, "this client did not declare the capability topic-windows")),
@@ -189,6 +192,23 @@ final class ProtocolWireTests: XCTestCase {
         XCTAssertTrue(encoded.contains(#""browser_tabs":[]"#), encoded)
         let fromOlder = try JSONDecoder().decode(TopicDetail.Window.self, from: Data(encoded.replacingOccurrences(of: #","browser_tabs":[]"#, with: "").utf8))
         XCTAssertNil(fromOlder.browserTabs)
+    }
+
+    /// `make_session_path` (`new-session-path`), pinned in `14-new-session-path`: the Host makes the folder and answers
+    /// it as it spells it; a second make of the same folder, now not empty, is refused `failed` with the refusal's words.
+    private func newSessionPathFrames() throws -> [Data] {
+        let capabilities = Self.topicWindowsCapabilities + ["new-session-path"]
+        let make = HostRequest.makeSessionPath(MakeSessionPath(path: "/home/u/Dev/work/slots-proto",
+                                                               roots: [SessionPathRoot(path: "~/Dev/*/*", depth: 0, displayDepth: 1),
+                                                                       SessionPathRoot(path: "~/vaults/*", depth: 0, displayDepth: 2)]))
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["new-session-path"])),
+            try ProtocolLine.request(id: 1, make),
+            try ProtocolLine.ok(id: 1, MadeSessionPath(path: "/home/u/Dev/work/slots-proto")),
+            try ProtocolLine.request(id: 2, make),
+            try ProtocolLine.error(id: 2, ProtocolError(.failed, "/home/u/Dev/work/slots-proto exists and is not empty.")),
+        ]
     }
 
     /// The Approvals (`approvals`), pinned in `9-approvals`. The phone copies these frames. A Chat View subscribes with
@@ -861,7 +881,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -1000,7 +1020,7 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows"],
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path"],
                        "the Mac declares it, so the server serves it")
     }
 
@@ -1160,9 +1180,9 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(13), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(14), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
-                                                                      "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows"])
+                                                                      "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1179,7 +1199,10 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try topicWindowsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try newSessionPathFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "13-topic-windows" {
+                XCTAssertEqual(lines, try topicWindowsFrames().map { $0.dropLast() }, "the topic Windows' messages still encode as pinned")
             }
             if folder.lastPathComponent == "12-browser-tabs-in-push" {
                 XCTAssertEqual(lines, try browserTabsPushFrames().map { $0.dropLast() }, "the Browser Tabs' messages still encode as pinned")

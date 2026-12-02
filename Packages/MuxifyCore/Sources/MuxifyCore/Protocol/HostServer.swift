@@ -205,6 +205,8 @@ public enum HostServer {
                 host.sessionPaths(sessionPaths, for: request)
             case .visitSessionPath(let visit):
                 host.visit(visit, for: request)
+            case .makeSessionPath(let make):
+                host.makeSessionPath(make, for: request)
             case .goTo(let goTo):
                 host.goTo(goTo, for: request)
             case .visitSession(let visit):
@@ -1007,6 +1009,21 @@ final class HostEnvironment: @unchecked Sendable {
             switch result {
             case .success: request.finish()
             case .failure(let failure): request.fail(ProtocolError(.failed, failure.message, topicFailure: failure))
+            }
+        }
+    }
+
+    /// Makes the folder on the Host's disk by `NewSessionPath`, as `muxify session-paths new` does. The Mac's roots decide,
+    /// so the Host's own discovery cache, which the Host's Config's roots fill, is left as it is.
+    func makeSessionPath(_ make: MakeSessionPath, for request: ProtocolIncomingRequest) {
+        guard request.startMutation() else { return }
+        Task {
+            let roots = make.roots.map(\.root)
+            do {
+                let made = try await Self.background { try NewSessionPath.make(path: make.path, roots: roots, aliases: [:], cache: nil) }
+                request.finish(MadeSessionPath(path: made.folder.path))
+            } catch {
+                request.fail(ProtocolError(.failed, Self.message(error)))
             }
         }
     }

@@ -85,6 +85,11 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         try await run(SessionPathDiscovery.script, arguments: arguments, timeout: 20)
     }
 
+    /// The Mac never makes a folder on a machine that has no server of its own: its link has no `.newFolder`.
+    func makeSessionPath(_ path: String, roots: [SessionPathRoot]) async throws -> String {
+        throw EnvironmentLinkError.unsupported("New Folder")
+    }
+
     /// Runs one of this link's own /bin/sh reads on the Remote Environment, off the main thread.
     private func run(_ script: String, arguments: [String], timeout: TimeInterval) async throws -> String {
         guard let connection else { throw TmuxError.notReady }
