@@ -11,6 +11,9 @@ public struct SearchField: Equatable {
         case label
         /// Shown in the detail line only when it matched: a joined Session name.
         case hidden
+        /// Matched, never shown: another name the row answers to, such as the title of the Command that the state hides
+        /// in its place. A word that matches only here leaves the row with no marks.
+        case alias
         /// A Tag, such as "#backend". Only a word that starts with `#` matches it, and such a word matches nothing
         /// else. Always shown, as a chip after the title, so a row shows which Tags its Topic has.
         case tag
@@ -31,6 +34,7 @@ public struct SearchField: Equatable {
     public static func typeWord(_ text: String) -> SearchField { SearchField(text: text, place: .typeWord) }
     public static func detail(_ text: String) -> SearchField { SearchField(text: text, place: .detail) }
     public static func hidden(_ text: String) -> SearchField { SearchField(text: text, place: .hidden) }
+    public static func alias(_ text: String) -> SearchField { SearchField(text: text, place: .alias) }
     public static func label(_ text: String) -> SearchField { SearchField(text: text, place: .label) }
     public static func tag(_ definition: TagDefinition) -> SearchField {
         SearchField(text: definition.tag.description, place: .tag, color: definition.color)

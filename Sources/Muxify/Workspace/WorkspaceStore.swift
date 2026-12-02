@@ -32,8 +32,11 @@ final class WorkspaceStore {
     /// by it. The state database keeps it, and for this Mac the Host CLI writes there too.
     private(set) var visits: VisitLog
     @ObservationIgnored private let visitStore: VisitStore
-    /// Saves the visits in order, off the main thread: a write can wait for another process's transaction.
+    /// Saves the visits and the Command runs in order, off the main thread: a write can wait for another process's transaction.
     @ObservationIgnored private let visitWrites = DispatchQueue(label: "muxify.visits", qos: .utility)
+    /// When each Command last ran, read again each time the palette opens.
+    private(set) var commandRuns: [PaletteCommand: Date] = [:]
+    @ObservationIgnored private let commandRunStore: CommandRunStore
     /// The SessionPaths on this App Window's Environment, as `refreshSessionPaths` found them last.
     private(set) var sessionPaths: [SessionPath] = []
     private(set) var sessionPathWarnings: [String] = []
@@ -1035,6 +1038,20 @@ final class WorkspaceStore {
         if log != visits { visits = log }
     }
 
+    /// Takes the runs that another App Window saved since the last read.
+    func reloadCommandRuns() {
+        let stored = (try? commandRunStore.times()) ?? [:]
+        let runs = Dictionary(PaletteCommand.allCases.compactMap { command in stored[command.storedName].map { (command, $0) } },
+                              uniquingKeysWith: max)
+        if runs != commandRuns { commandRuns = runs }
+    }
+
+    func recordRun(of command: PaletteCommand) {
+        let now = Date()
+        commandRuns[command] = now
+        visitWrites.async { [commandRunStore] in try? commandRunStore.add(command.storedName, at: now) }
+    }
+
     /// A Remote Environment's visits are the ones its App Windows on this Mac recorded, kept under its name.
     private func storedVisits(of environment: RemoteEnvironment?) -> [VisitKey: Date] {
         (try? visitStore.times(environment: environment?.name)) ?? [:]
@@ -1426,6 +1443,7 @@ final class WorkspaceStore {
         self.browserHistory = browserHistory
         self.defaults = defaults
         self.visitStore = visitStore
+        commandRunStore = CommandRunStore(paths: visitStore.paths)
         LegacyVisits.move(from: defaults, to: visitStore)
         visits = VisitLog(times: (try? visitStore.times(environment: environment?.name)) ?? [:])
         sidebarMode = SidebarMode(rawValue: defaults.string(forKey: "sidebarWorkView") ?? "") ?? .board

@@ -429,6 +429,10 @@ _Avoid_: update dialog, update alert, update sheet
 An entry in the Commands Source that starts an app operation or an Action on the current Pane, Window, Session, Topic or Tab. It uses the current item without requiring a search result first.
 _Avoid_: Action (when nothing is acted on), menu item, operation
 
+**Partner**:
+The other Command of a pair that the state switches between, such as Bench and Unbench, Pin and Unpin, Show Bench and Hide Bench, or Maximize and Restore. Only one of them applies at a time. While the palette hides one, the other also matches the hidden one's title, so the user finds the Command by either word.
+_Avoid_: opposite, toggle, alias (when you mean the Command)
+
 ### Command Palette
 
 **Command Palette**:

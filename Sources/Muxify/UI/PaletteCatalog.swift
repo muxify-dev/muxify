@@ -61,6 +61,8 @@ struct PaletteCatalog {
     var commands: [PaletteCommand] = []
     var commandShortcuts: [PaletteCommand: String] = [:]
     var commandSummaries: [PaletteCommand: String] = [:]
+    /// When each Command last ran, for the `visit` tiebreak.
+    var commandRuns: [PaletteCommand: Date] = [:]
     /// The Agent mark of each Agent, by Pane ID.
     var agentMarks: [String: AgentMark] = [:]
     /// Gives each Agent the name that the Config gives it.
@@ -89,10 +91,13 @@ struct PaletteCatalog {
     private func otherSections(_ source: PaletteSource, among sources: [PaletteSource]) -> [PickSectionInput<PaletteItem>] {
         switch source {
         case .commands:
+            let shown = Set(commands)
             return [PickSectionInput(id: "commands", title: "Commands", rule: .ranked(showsWhenEmpty: true),
-                                     candidates: commands.map {
-                PickCandidate(id: "command-" + $0.rawValue, kind: .command, title: $0.rawValue, note: commandSummaries[$0], trailing: commandShortcuts[$0] ?? "",
-                              pick: .available(PaletteItem(ref: .command($0))))
+                                     candidates: commands.map { command in
+                let aliases = command.partner.flatMap { shown.contains($0) ? nil : [SearchField.alias($0.rawValue)] } ?? []
+                return PickCandidate(id: "command-" + command.rawValue, kind: .command, title: command.rawValue, fields: aliases,
+                                     note: commandSummaries[command], trailing: commandShortcuts[command] ?? "", lastVisit: commandRuns[command],
+                                     pick: .available(PaletteItem(ref: .command(command))))
             }, shorterTitleFirst: false)]
         case .windows:
             let hidden = sources.contains(.agents) ? Set(agents.map(\.windowID)) : []

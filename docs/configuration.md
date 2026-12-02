@@ -1339,7 +1339,10 @@ Without `command_palettes`, Muxify has two palettes. **Commands** opens on
 - `agents`: those that need you (blocked, failed or unread), then working ones,
   then the rest.
 - `commands`: Commands such as New Topic, New Muxify Window, Reload Config
-  and Browser commands. A Command acts on no result.
+  and Browser commands. A Command acts on no result. The palette lists only the
+  Commands that apply now. When it hides one Command of a pair, such as Bench
+  and Unbench or Show Bench and Hide Bench, the other one also matches the
+  hidden one's title: on a Benched Topic, `bench` finds Unbench first.
 
 They aren't a hard limit: every palette has a Source button for each source, its own
 first and on, and ⌘1–⌘5 or a click turn any Source button on or off. The last
@@ -1368,7 +1371,8 @@ rule that differs decides:
 - `open`: a row that is not a Settled Topic first.
 - `running`: a row with something running first, not a Dormant or Empty Topic or
   a Session Path with no Session.
-- `visit`: the most recently visited first.
+- `visit`: the most recently visited first. For a Command, the most recently
+  run first, as the `command_runs` table of this Mac's `muxify.db` keeps it.
 - `activity`: the most recent tmux activity first.
 - `length`: the shorter name first, as fzf's default `--tiebreak=length`.
   Commands and Tags skip it and keep their Config order.

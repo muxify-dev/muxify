@@ -53,7 +53,7 @@ final class StateDatabaseTests: XCTestCase {
         try stepSix.execute(#"INSERT INTO board_sessions (id, "order", guest, session) VALUES (?, ?, ?, ?)"#, "s2", 2.0, false, "{}")
 
         let connection = try StateDatabase.open(paths)
-        XCTAssertEqual(try StateDatabase.userVersion(connection), 8)
+        XCTAssertEqual(try StateDatabase.userVersion(connection), StateDatabase.migrations.count)
         XCTAssertEqual(try TopicTable.contents(connection).boardSessions, [
             BoardSession(id: "s1", order: 1, isPinned: false, session: .object(["name": .string("notes")])),
             BoardSession(id: "s2", order: 2, isPinned: false),

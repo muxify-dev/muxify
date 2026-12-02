@@ -34,6 +34,7 @@ public enum StateDatabase {
         TopicTable.boardSessionsMigration,
         TopicTable.boardSessionPinsMigration,
         TopicTable.benchLineMigration,
+        CommandRunTable.migration,
     ]
 
     /// The one-time imports, run after `migrations` on every open.
