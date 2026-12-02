@@ -10,7 +10,9 @@ import Observation
 final class PermissionsModel {
     /// The helper's grants at the last check. Nil before one, outside an app bundle, and when the helper did not answer.
     private(set) var helper: GrantReport?
-    private(set) var muxify = PermissionsModel.muxifyGrants()
+    /// Muxify's own grants at the last check. Empty before one, so a launch asks macOS nothing: each ask writes to the
+    /// TCC database, and in a verify run, where no check runs, those writes took the run's Accessibility grant away.
+    private(set) var muxify = GrantReport(states: [:])
     private(set) var isChecking = false
 
     @ObservationIgnored private let defaults: UserDefaults
