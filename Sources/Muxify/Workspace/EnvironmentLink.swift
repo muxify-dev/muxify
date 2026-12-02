@@ -285,6 +285,10 @@ protocol EnvironmentLink: AnyObject {
     /// The `repository` subscription of a folder: its first event is the whole state, then one comes whenever HEAD,
     /// the index or the working tree changed. Events come on the main thread. A link without `.git` sends none.
     func watchRepository(_ path: String, _ onEvent: @escaping (RepositoryEvent) -> Void) -> EnvironmentSubscription
+    /// The repository probe of a folder (ADR 0072): HEAD and a fingerprint of the index and the status, which the Git
+    /// View's 10-second read and its read on app activation compare (ADR 0122). Nil when the link does not probe, as a
+    /// Host's: its server's `repository` subscription already probes every 2 s.
+    func probeRepository(_ path: String) async -> RepositoryProbe?
     /// Runs one of the Git View's commands that talk to a remote on the repository's machine (ADR 0089), with git's
     /// and ssh's questions going to `ask` through askpass, and answers what git printed. A cancelled question ends it
     /// `TmuxError.cancelled`. It is never sent again. A link without `.git` throws `unsupported`.
@@ -365,6 +369,7 @@ extension EnvironmentLink {
     func reportColours(toWindow window: String) {}
     func hideStatusLine(_ hides: Bool) {}
     var hidesStatusLineWhenAsked: Bool { false }
+    func probeRepository(_ path: String) async -> RepositoryProbe? { nil }
 }
 
 /// What answers a Host Server's request for its App Window: a Browser command's reply, `done` for a `select`, or

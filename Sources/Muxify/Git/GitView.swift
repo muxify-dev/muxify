@@ -458,7 +458,10 @@ final class GitView {
     let windowID: String
     @ObservationIgnored private var previousResponder: NSResponder?
     @ObservationIgnored private var wantsFocus = false
-    @ObservationIgnored private var snapshotGeneration = 0
+    /// Counts the refreshes: the toolbar's spinner stops when the latest one's reads end.
+    @ObservationIgnored private var refreshGeneration = 0
+    /// Counts each part's reads, so an answer shows only when no later read of its part started.
+    @ObservationIgnored private var partGenerations: [Part: Int] = [:]
     /// The open that the Diagnostics log's `git_view` lines time, until it is done.
     @ObservationIgnored private var opening: Opening?
     /// The diff the Git View waits to show, and what its `git_view` line times it from, by system uptime.
@@ -469,6 +472,8 @@ final class GitView {
     @ObservationIgnored private var logWork: DispatchWorkItem?
     /// Git commands that change the repository, run one at a time.
     @ObservationIgnored private var writes: [Write] = []
+    /// The parts that the writes run since the last read after them can have changed.
+    @ObservationIgnored private var writtenParts = Set<Part>()
     /// The writes waiting or running, for tests, which have no store to run them.
     var queuedWrites: [WriteCommand] { writes.map(\.command) }
     /// The network commands started, for tests, which have no store to run them.
@@ -494,6 +499,8 @@ final class GitView {
     @ObservationIgnored private var wholeFiles = Set<String>()
     @ObservationIgnored private var refreshTimer: Timer?
     @ObservationIgnored private var activationObserver: Any?
+    /// What the repository probe saw last, which the timer and app activation compare with the next one.
+    @ObservationIgnored private var lastProbe: RepositoryProbe?
     /// What reports that the repository changed, so the Git View reads it again at once, set by the store: the
     /// `repository` subscription through its link, fed by FSEvents in the Local Environment and by the Host Server's
     /// watch on a Host. Without one it reads only on the timer.
@@ -501,8 +508,8 @@ final class GitView {
     /// How long changes must stop before a read starts, and the least time between two reads' starts, so build
     /// output in an ignored folder cannot flood it.
     @ObservationIgnored var changeTiming = (settle: 0.25, spacing: 1.0)
-    /// Reads the repository after a change, then calls back: `refresh`, unless a test, which has no store, sets it.
-    @ObservationIgnored var readAfterChange: ((@escaping () -> Void) -> Void)?
+    /// Reads the parts a change can have changed, then calls back: `refresh`, unless a test, which has no store, sets it.
+    @ObservationIgnored var readAfterChange: ((Set<Part>, @escaping () -> Void) -> Void)?
     /// Between open or resume and close or suspend.
     @ObservationIgnored private var isWatching = false
     @ObservationIgnored private var watchedRepository: GitWatchedRepository?
@@ -510,6 +517,8 @@ final class GitView {
     @ObservationIgnored private var changeWork: DispatchWorkItem?
     /// When the first change not yet read came.
     @ObservationIgnored private var changedSince: TimeInterval?
+    /// The parts the changes not yet read can have changed.
+    @ObservationIgnored private var changedParts = Set<Part>()
     @ObservationIgnored private var isReadingChange = false
     @ObservationIgnored private var lastChangeRead: TimeInterval?
     /// Counts the stops, so a read that ends after one changes nothing.
@@ -655,12 +664,35 @@ final class GitView {
     private func startRefreshing() {
         stopRefreshing()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
+            MainActor.assumeIsolated { self?.readIfProbeChanged() }
         }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
-        ) { [weak self] _ in MainActor.assumeIsolated { self?.refresh() } }
+        ) { [weak self] _ in MainActor.assumeIsolated { self?.readIfProbeChanged() } }
         startWatching()
+        // What the open's or the resume's read sees, for the timer to compare.
+        lastProbe = nil
+        probe { _ in }
+    }
+
+    /// The 10-second timer and app activation (ADR 0072): a fallback for a change the watcher missed. It runs the
+    /// repository probe and reads every part only when the probe differs from the last one (ADR 0122). A link that does
+    /// not probe, as a Host's, whose server's `repository` subscription probes every 2 s, sends nothing.
+    func readIfProbeChanged() {
+        probe { [weak self] changed in if changed { self?.refresh() } }
+    }
+
+    /// Probes its folder through the link while it watches, keeps the probe, and says whether it differs from the last.
+    private func probe(then changed: @escaping (Bool) -> Void) {
+        guard isWatching, let link = store?.link else { return }
+        let folder = folder, generation = watchGeneration
+        Task { [weak self] in
+            guard let probe = await link.probeRepository(folder), let self, self.watchGeneration == generation,
+                  self.folder == folder else { return }
+            let last = self.lastProbe
+            self.lastProbe = probe
+            changed(probe != last)
+        }
     }
 
     private func stopRefreshing() {
@@ -688,6 +720,7 @@ final class GitView {
         changeWork?.cancel()
         changeWork = nil
         changedSince = nil
+        changedParts = []
         isReadingChange = false
         watchGeneration += 1
         watcher?.stop()
@@ -699,13 +732,14 @@ final class GitView {
         let repository = GitWatchedRepository(snapshot)
         guard repository != watchedRepository else { return }
         watchedRepository = repository
-        watcher.start(repository) { [weak self] in MainActor.assumeIsolated { self?.repositoryChanged() } }
+        watcher.start(repository) { [weak self] place in MainActor.assumeIsolated { self?.repositoryChanged(place) } }
     }
 
     /// Waits for the changes to settle. A steady stream of them, such as a build's output, still reads once each
-    /// spacing.
-    private func repositoryChanged() {
+    /// spacing. A change only in the working tree reads Changes, any other every part (ADR 0122).
+    private func repositoryChanged(_ place: RepositoryEvent.Place?) {
         guard isWatching else { return }
+        changedParts.formUnion(place == .workingTree ? [.changes] : Part.every)
         let now = ProcessInfo.processInfo.systemUptime
         let since = changedSince ?? now
         changedSince = since
@@ -731,6 +765,8 @@ final class GitView {
         }
         lastChangeRead = now
         changedSince = nil
+        let parts = changedParts
+        changedParts = []
         isReadingChange = true
         let generation = watchGeneration
         let done = { [weak self] in
@@ -738,7 +774,7 @@ final class GitView {
             self.isReadingChange = false
             if self.changedSince != nil { self.readChange() }
         }
-        if let readAfterChange { readAfterChange(done) } else { refresh(then: done) }
+        if let readAfterChange { readAfterChange(parts, done) } else { refresh(parts, then: done) }
     }
 
     // MARK: Focus
@@ -2718,6 +2754,25 @@ final class GitView {
         case git(GitWrite)
         /// Talks to a remote, such as a pull, on the repository's machine; the toolbar names it.
         case network(GitNetwork, activity: String, cancelled: String)
+
+        /// The parts it can change, which are read again after it (ADR 0122). Every write names them, so a new one
+        /// decides; one that can move HEAD, a branch or a ref reads every part.
+        var parts: Set<Part> {
+            switch self {
+            case .git(let write):
+                switch write {
+                case .stage, .unstage, .discard, .discardUnstaged, .applyPatch: [.changes]
+                case .commit, .amend: [.changes, .history, .branches]
+                case .stash, .stashEntry: [.changes, .stashes]
+                case .merge, .rebase, .operation, .cherryPick, .reset, .resetWorkingTree, .renameBranch, .deleteBranch, .checkout,
+                     .openEditor: Part.every
+                }
+            case .network(let network, _, _):
+                switch network {
+                case .fetch, .push, .pull, .deleteRemoteBranch: Part.every
+                }
+            }
+        }
     }
 
     private struct Write {
@@ -2730,7 +2785,8 @@ final class GitView {
     }
 
     /// Runs commands that change the repository one at a time, so they
-    /// don't race for its index, and reads it again after the last.
+    /// don't race for its index, and reads again after the last the parts
+    /// that they can have changed.
     private func write(_ change: GitWrite, completion: ((Result<String, Error>) -> Void)? = nil) {
         enqueue(Write(command: .git(change), completion: completion))
     }
@@ -2758,7 +2814,10 @@ final class GitView {
             } else if case .failure(let error) = result {
                 self.writeError = Self.message(for: error, cancelled: write.cancelled)
             }
-            if self.writes.isEmpty { self.refresh() } else { self.runNextWrite() }
+            self.writtenParts.formUnion(write.command.parts)
+            guard self.writes.isEmpty else { return self.runNextWrite() }
+            self.refresh(self.writtenParts)
+            self.writtenParts = []
         }
         switch write.command {
         case .git(let change):
@@ -3318,33 +3377,38 @@ final class GitView {
 
     // MARK: Loading
 
-    /// Reads the repository again: on opening, with R, every 10 seconds,
-    /// when Muxify comes to the front and when the repository changes. The
-    /// four parts are read side by side, and each shows as it arrives; the
-    /// two later reads follow Changes and, while it is shown, Branches. A
-    /// Host Server without `git-parts` is sent `status` alone, which holds
-    /// them all (ADR 0122). Each list keeps its selection. `done` runs when
-    /// the parts' reads end, or at once when none starts.
-    func refresh(showingProgress: Bool = false, then done: (() -> Void)? = nil) {
-        guard isOpen, let store else { done?(); return }
-        snapshotGeneration += 1
-        let generation = snapshotGeneration
-        if showingProgress { isReading = true }
+    /// Reads `parts` of the repository again: every part on opening, with R,
+    /// and when the repository probe changed on the 10-second timer or when
+    /// Muxify comes to the front; after a write or a change, those it can
+    /// have changed (ADR 0122). The parts are read side by side, and each
+    /// shows as it arrives; the two later reads follow Changes and, while it
+    /// is shown, Branches. A Host Server without `git-parts` is sent `status`
+    /// alone, which holds them all. Each list keeps its selection. `done`
+    /// runs when the reads end, or at once when none starts.
+    func refresh(_ parts: Set<Part> = Part.every, showingProgress: Bool = false, then done: (() -> Void)? = nil) {
+        guard isOpen, let store, !parts.isEmpty else { done?(); return }
         let inParts = store.link.features.contains(.gitParts)
-        var waiting = inParts ? 4 : 1
-        // An answer of an older refresh shows nothing, so a later read is never replaced by an earlier one.
-        func read<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?, show: @escaping (GitView, PartRead<T>) -> Void) {
+        let parts = inParts ? parts : Part.every
+        refreshGeneration += 1
+        let generation = refreshGeneration
+        for part in parts { partGenerations[part, default: 0] += 1 }
+        let partGeneration = partGenerations
+        if showingProgress { isReading = true }
+        var waiting = inParts ? parts.count : 1
+        // An answer shows only when no later read of its parts started, so a later read is never replaced by an earlier one.
+        func read<T>(_ shown: Set<Part>, _ read: GitRead, _ pick: @escaping (GitAnswer) -> T?,
+                     show: @escaping (GitView, PartRead<T>) -> Void) {
             readGit(read, pick) { [weak self] result in
                 waiting -= 1
-                if let self, self.isOpen, self.snapshotGeneration == generation {
-                    if waiting == 0 { self.isReading = false }
-                    show(self, PartRead(result))
+                if let self, self.isOpen {
+                    if waiting == 0, self.refreshGeneration == generation { self.isReading = false }
+                    if shown.allSatisfy({ self.partGenerations[$0] == partGeneration[$0] }) { show(self, PartRead(result)) }
                 }
                 if waiting == 0 { done?() }
             }
         }
         guard inParts else {
-            return read(.status(folder: folder), \.snapshot) { gitView, status in
+            return read(parts, .status(folder: folder), \.snapshot) { gitView, status in
                 gitView.apply(changes: status.map(\.changesPart), branches: status.map(\.branchesPart), history: status.map(\.log),
                               stashes: status.map(\.stashesPart))
                 gitView.share(.init(changes: gitView.changesPart.value, branches: gitView.branchesPart.value,
@@ -3352,24 +3416,32 @@ final class GitView {
                 gitView.openingRead()
             }
         }
-        read(.changes(folder: folder), \.changes) { gitView, changes in
-            gitView.apply(changes: changes.map { $0.counting(gitView.untracked) })
-            gitView.share(.init(changes: gitView.changesPart.value))
-            gitView.openingRead()
-            gitView.readUntracked()
+        if parts.contains(.changes) {
+            read([.changes], .changes(folder: folder), \.changes) { gitView, changes in
+                gitView.apply(changes: changes.map { $0.counting(gitView.untracked) })
+                gitView.share(.init(changes: gitView.changesPart.value))
+                gitView.openingRead()
+                gitView.readUntracked()
+            }
         }
-        read(.branches(folder: folder), \.branches) { gitView, branches in
-            gitView.apply(branches: branches.map { $0.diverging(gitView.divergence) })
-            gitView.share(.init(branches: gitView.branchesPart.value))
-            gitView.readDivergence()
+        if parts.contains(.branches) {
+            read([.branches], .branches(folder: folder), \.branches) { gitView, branches in
+                gitView.apply(branches: branches.map { $0.diverging(gitView.divergence) })
+                gitView.share(.init(branches: gitView.branchesPart.value))
+                gitView.readDivergence()
+            }
         }
-        read(.history(folder: folder), \.log) { gitView, history in
-            gitView.apply(history: history)
-            gitView.share(.init(history: gitView.historyPart.value))
+        if parts.contains(.history) {
+            read([.history], .history(folder: folder), \.log) { gitView, history in
+                gitView.apply(history: history)
+                gitView.share(.init(history: gitView.historyPart.value))
+            }
         }
-        read(.stashes(folder: folder), \.stashes) { gitView, stashes in
-            gitView.apply(stashes: stashes)
-            gitView.share(.init(stashes: gitView.stashesPart.value))
+        if parts.contains(.stashes) {
+            read([.stashes], .stashes(folder: folder), \.stashes) { gitView, stashes in
+                gitView.apply(stashes: stashes)
+                gitView.share(.init(stashes: gitView.stashesPart.value))
+            }
         }
     }
 
@@ -3415,7 +3487,7 @@ final class GitView {
     /// untracked file, so they never hold the list back.
     private func readUntracked() {
         guard store?.link.features.contains(.gitParts) == true, changes.contains(where: \.isUntracked) else { return }
-        readLater(.untracked(folder: folder), \.untracked) { gitView, untracked in
+        readLater(.untracked(folder: folder), after: .changes, \.untracked) { gitView, untracked in
             gitView.untracked = untracked
             gitView.changesPart = gitView.changesPart.map { $0.counting(untracked) }
             gitView.share(.init(changes: gitView.changesPart.value, untracked: untracked))
@@ -3426,7 +3498,7 @@ final class GitView {
     /// history, and no other tab shows it.
     private func readDivergence() {
         guard isOpen, tab == .branches, branchesPart.value != nil, store?.link.features.contains(.gitParts) == true else { return }
-        readLater(.divergence(folder: folder), \.divergence) { gitView, divergence in
+        readLater(.divergence(folder: folder), after: .branches, \.divergence) { gitView, divergence in
             gitView.divergence = divergence
             gitView.branchesPart = gitView.branchesPart.map { $0.diverging(divergence) }
             gitView.share(.init(branches: gitView.branchesPart.value, divergence: divergence))
@@ -3435,11 +3507,12 @@ final class GitView {
         }
     }
 
-    /// A later read, shown when it answers before the next refresh starts. One that failed leaves the part as it is.
-    private func readLater<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?, show: @escaping (GitView, T) -> Void) {
-        let generation = snapshotGeneration
+    /// A later read, shown when it answers before `part` is read again. One that failed leaves the part as it is.
+    private func readLater<T>(_ read: GitRead, after part: Part, _ pick: @escaping (GitAnswer) -> T?,
+                              show: @escaping (GitView, T) -> Void) {
+        let generation = partGenerations[part]
         readGit(read, pick) { [weak self] result in
-            guard let self, self.isOpen, self.snapshotGeneration == generation, case .success(let value) = result else { return }
+            guard let self, self.isOpen, self.partGenerations[part] == generation, case .success(let value) = result else { return }
             show(self, value)
             let next = self.merged()
             if self.snapshot != next { self.snapshot = next }
@@ -3732,6 +3805,14 @@ final class GitView {
             wantsEditor = false
             openInEditor()
         }
+    }
+
+    /// One of the four parts of the Git View's read of a repository (ADR 0122), which each reason to read reads again
+    /// only when it can have changed.
+    enum Part: CaseIterable {
+        case changes, branches, history, stashes
+
+        static let every = Set(allCases)
     }
 
     /// A part of the Git View's read of a repository (ADR 0122): waiting for its first answer, read, or failed with what

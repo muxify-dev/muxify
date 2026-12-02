@@ -125,6 +125,16 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return EnvironmentSubscription {}
     }
 
+    /// What `probeRepository` answers; nil answers nil, as a Host's link, which does not probe.
+    var probeAnswer: ((String) -> RepositoryProbe?)?
+    /// The folders of every probe the store asked for.
+    private(set) var probedRepositories: [String] = []
+
+    func probeRepository(_ path: String) async -> RepositoryProbe? {
+        probedRepositories.append(path)
+        return probeAnswer?(path)
+    }
+
     /// The targets of every `conversation` subscription the store made, with the `after` and `have` it sent.
     private(set) var watchedConversations: [(target: ConversationTarget, after: Int?, have: String?, watch: Bool)] = []
     private var conversationHandlers: [([ConversationItem]) -> Void] = []

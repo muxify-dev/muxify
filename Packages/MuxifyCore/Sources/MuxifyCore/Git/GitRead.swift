@@ -231,15 +231,31 @@ public struct RepositoryEvent: Codable, Equatable, Sendable {
     public var repository: Bool
     /// False on the first event, which is the whole state; true on each change after it.
     public var changed: Bool
+    /// Where a change was, so the Git View reads only what it can have changed (ADR 0122). An optional key that came after
+    /// the first servers (ADR 0086's rule 1): without it, as from a Host Server, the change may have been anywhere.
+    public var changedIn: Place?
 
-    public init(head: String?, repository: Bool, changed: Bool) {
+    /// Where a change was: only in the working tree, outside every git directory, or in a git directory too (HEAD, the
+    /// index, the refs, the common git directory).
+    public enum Place: String, Codable, Sendable {
+        case workingTree = "working_tree"
+        case gitDirectory = "git_directory"
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case head, repository, changed
+        case changedIn = "changed_in"
+    }
+
+    public init(head: String?, repository: Bool, changed: Bool, changedIn: Place? = nil) {
         self.head = head
         self.repository = repository
         self.changed = changed
+        self.changedIn = changedIn
     }
 
-    public init(_ read: GitHeadRead, changed: Bool) {
-        self.init(head: read.head, repository: read.isRepository == true, changed: changed)
+    public init(_ read: GitHeadRead, changed: Bool, changedIn: Place? = nil) {
+        self.init(head: read.head, repository: read.isRepository == true, changed: changed, changedIn: changedIn)
     }
 
     /// The event as the header's HEAD read.

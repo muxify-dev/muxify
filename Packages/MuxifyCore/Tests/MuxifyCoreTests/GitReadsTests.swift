@@ -333,6 +333,11 @@ final class GitReadsTests: XCTestCase {
                        #"{"id":5,"kind":"request","request":{"subscribe":{"repository":{"path":"/r"}}}}"# + "\n")
         XCTAssertEqual(text(try ProtocolLine.item(id: 5, RepositoryEvent(head: "main", repository: true, changed: true))),
                        #"{"id":5,"item":{"changed":true,"head":"main","repository":true},"kind":"item"}"# + "\n")
+        // Where the change was is an optional key (ADR 0086's rule 1): an older Mac ignores it, and an event without it, as
+        // a Host Server's, may have been anywhere.
+        XCTAssertEqual(text(try ProtocolLine.item(id: 5, RepositoryEvent(head: "main", repository: true, changed: true, changedIn: .workingTree))),
+                       #"{"id":5,"item":{"changed":true,"changed_in":"working_tree","head":"main","repository":true},"kind":"item"}"# + "\n")
+        XCTAssertNil(try JSONDecoder().decode(RepositoryEvent.self, from: Data(#"{"changed":true,"head":"main","repository":true}"#.utf8)).changedIn)
         XCTAssertEqual(text(try ProtocolLine.ok(id: 4, GitRemote(url: "u", branch: "b"))), #"{"end":{"ok":{"branch":"b","url":"u"}},"id":4,"kind":"end"}"# + "\n")
         let change = GitChange(index: "R", worktree: " ", path: "new", originalPath: "old", additions: 1, deletions: 0)
         XCTAssertEqual(text(try JSONEncoder.sorted.encode(change)),

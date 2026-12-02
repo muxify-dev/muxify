@@ -16,3 +16,8 @@
 {"end":{"ok":{"lines":{"notes.txt":12}}},"id":7,"kind":"end"}
 {"id":8,"kind":"request","request":{"git":{"divergence":{"folder":"/home/me/app/Sources"}}}}
 {"end":{"ok":{"branches":{"feature":{"ahead":2,"behind":1},"main":{"ahead":0,"behind":0}}}},"id":8,"kind":"end"}
+{"id":9,"kind":"request","request":{"subscribe":{"repository":{"path":"/home/me/app"}}}}
+{"id":9,"item":{"changed":false,"head":"main","repository":true},"kind":"item"}
+{"id":9,"item":{"changed":true,"changed_in":"working_tree","head":"main","repository":true},"kind":"item"}
+{"id":9,"item":{"changed":true,"changed_in":"git_directory","head":"main","repository":true},"kind":"item"}
+{"id":9,"item":{"changed":true,"head":"main","repository":true},"kind":"item"}

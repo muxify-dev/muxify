@@ -2818,10 +2818,10 @@ final class GitViewWatchingTests: XCTestCase {
     private final class FakeWatcher: GitWatcher {
         private(set) var watched: GitWatchedRepository?
         /// What the Git View gave it to call, kept after a stop to report late.
-        private(set) var report: (() -> Void)?
+        private(set) var report: ((RepositoryEvent.Place?) -> Void)?
         private(set) var isRunning = false
 
-        func start(_ repository: GitWatchedRepository, changed: @escaping () -> Void) {
+        func start(_ repository: GitWatchedRepository, changed: @escaping (RepositoryEvent.Place?) -> Void) {
             watched = repository
             report = changed
             isRunning = true
@@ -2832,11 +2832,13 @@ final class GitViewWatchingTests: XCTestCase {
             isRunning = false
         }
 
-        func change() { if isRunning { report?() } }
+        func change(_ place: RepositoryEvent.Place? = nil) { if isRunning { report?(place) } }
     }
 
     private let watcher = FakeWatcher()
     private var reads = 0
+    /// The parts each read read.
+    private var readParts: [Set<GitView.Part>] = []
     /// When each read started, by system uptime.
     private var readStarts: [TimeInterval] = []
     /// The read running, ended by calling it.
@@ -2855,8 +2857,9 @@ final class GitViewWatchingTests: XCTestCase {
         let gitView = GitView(windowID: "@1")
         gitView.watcher = watcher
         gitView.changeTiming = (settle: 0.05, spacing: 0.3)
-        gitView.readAfterChange = { [unowned self] done in
+        gitView.readAfterChange = { [unowned self] parts, done in
             reads += 1
+            readParts.append(parts)
             readStarts.append(ProcessInfo.processInfo.systemUptime)
             finishRead = done
         }
@@ -2922,7 +2925,7 @@ final class GitViewWatchingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let fileWatcher = GitFileWatcher()
         var changes = 0
-        fileWatcher.start(GitWatchedRepository(root: folder.path, commonDirectory: folder.path + "/.git")) { changes += 1 }
+        fileWatcher.start(GitWatchedRepository(root: folder.path, commonDirectory: folder.path + "/.git")) { _ in changes += 1 }
         try "one\n".write(to: folder.appendingPathComponent("a.txt"), atomically: false, encoding: .utf8)
         eventually("FSEvents reported no change") { changes > 0 }
         // Events come on the main queue, where the stop runs, so none comes after it.
@@ -2962,6 +2965,70 @@ final class GitViewWatchingTests: XCTestCase {
         }
     }
 
+    /// FSEvents gives the folders whose entries changed: a change is only in the working tree when each folder is in the
+    /// top folder and outside every git directory.
+    func testAChangeIsOnlyInTheWorkingTreeWhenEachFolderIsOutsideEveryGitDirectory() {
+        let main = GitWatchedRepository(root: "/repo", commonDirectory: "/repo/.git")
+        XCTAssertEqual(main.place(of: ["/repo/", "/repo/src/"]), .workingTree)
+        XCTAssertEqual(main.place(of: ["/repo/src/", "/repo/.git/"]), .gitDirectory, "the index or HEAD")
+        XCTAssertEqual(main.place(of: ["/repo/.git/refs/heads/"]), .gitDirectory)
+        XCTAssertEqual(main.place(of: ["/repo/vendor/lib/.git/"]), .gitDirectory, "a nested repository's git directory")
+        let linked = GitWatchedRepository(root: "/work/linked", commonDirectory: "/repo/bare.git")
+        XCTAssertEqual(linked.place(of: ["/work/linked/src"]), .workingTree)
+        XCTAssertEqual(linked.place(of: ["/repo/bare.git/worktrees/linked/"]), .gitDirectory, "a Worktree's own git directory")
+        XCTAssertEqual(linked.place(of: ["/elsewhere/"]), .gitDirectory, "a folder outside the top folder")
+    }
+
+    /// A change only in the working tree reads Changes (ADR 0122). One in a git directory, or one that does not say where,
+    /// as a Host's, reads every part, and changes not yet read add up.
+    func testAChangeOnlyInTheWorkingTreeReadsChangesAndAnyOtherEveryPart() {
+        _ = watchingGitView()
+        watcher.change(.workingTree)
+        eventually("a change in the working tree started no read") { reads == 1 }
+        XCTAssertEqual(readParts, [[.changes]])
+        finishRead?()
+        watcher.change(.workingTree)
+        watcher.change(.gitDirectory)
+        eventually("the changes started no read") { reads == 2 }
+        XCTAssertEqual(readParts.last, GitView.Part.every, "a change in a git directory read only Changes")
+        finishRead?()
+        watcher.change(nil)
+        eventually("a change that does not say where started no read") { reads == 3 }
+        XCTAssertEqual(readParts.last, GitView.Part.every)
+    }
+
+    /// The Local subscription says where a change was, from the folders FSEvents gives: a file written in the working
+    /// tree only there, and `git add`, which writes the index, in the git directory.
+    func testTheLocalSubscriptionSaysWhetherAChangeWasOnlyInTheWorkingTree() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-watch-" + UUID().uuidString)
+            .resolvingSymlinksInPath()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func git(_ arguments: String...) throws {
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["-C", folder.path] + arguments
+            try git.run()
+            git.waitUntilExit()
+            XCTAssertEqual(git.terminationStatus, 0, arguments.joined(separator: " "))
+        }
+        try git("init", "-q")
+        var events: [RepositoryEvent] = []
+        let watch = LocalRepositoryWatch(path: folder.path) { events.append($0) }
+        watch.start()
+        defer { watch.stop() }
+        eventually("the subscription sent no first event") { !events.isEmpty }
+        try "new\n".write(to: folder.appendingPathComponent("a.txt"), atomically: false, encoding: .utf8)
+        eventually("a file written in the working tree came as no change only there: \(events)") {
+            events.contains { $0.changed && $0.changedIn == .workingTree }
+        }
+        let seen = events.count
+        try git("add", "a.txt")
+        eventually("git add came as no change in the git directory: \(events)") {
+            events.dropFirst(seen).contains { $0.changed && $0.changedIn == .gitDirectory }
+        }
+    }
+
     func testASuspendedOrClosedGitViewWatchesNothingAndIgnoresChanges() {
         let gitView = watchingGitView()
         let report = try? XCTUnwrap(watcher.report)
@@ -2969,7 +3036,7 @@ final class GitViewWatchingTests: XCTestCase {
         gitView.suspend()
         XCTAssertFalse(watcher.isRunning, "a suspended Git View still watches")
         // A report that comes late, after the stop, reads nothing either.
-        report?()
+        report?(nil)
         // absence: a change, and a late report after the suspend, start no read.
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertEqual(reads, 0, "a change read after the suspend")
@@ -2978,7 +3045,7 @@ final class GitViewWatchingTests: XCTestCase {
         XCTAssertTrue(watcher.isRunning)
         gitView.stopWatching()
         XCTAssertFalse(watcher.isRunning)
-        report?()
+        report?(nil)
         // absence: a late report after the stop starts no read.
         RunLoop.main.run(until: Date().addingTimeInterval(0.2))
         XCTAssertEqual(reads, 0)
@@ -3010,6 +3077,8 @@ final class RepositoryWatcherTests: XCTestCase {
     private var subscriptions: [Subscription] = []
     private var changes = 0
     private var reads = 0
+    /// The parts each read read.
+    private var readParts: [Set<GitView.Part>] = []
     private var gitView: GitView?
 
     private func makeWatcher() -> RepositoryWatcher {
@@ -3022,9 +3091,37 @@ final class RepositoryWatcherTests: XCTestCase {
 
     private let repository = GitWatchedRepository(root: "/repo", commonDirectory: "/repo/.git")
 
+    /// A Host's events do not say where a change was, so each reads every part; an event only in the working tree, as the
+    /// Local subscription sends, reads Changes.
+    func testAnEventThatDoesNotSayWhereReadsEveryPartAndOneOnlyInTheWorkingTreeReadsChanges() {
+        let gitView = GitView(windowID: "@1")
+        self.gitView = gitView
+        gitView.watcher = makeWatcher()
+        gitView.changeTiming = (settle: 0.01, spacing: 0.01)
+        gitView.readAfterChange = { [unowned self] parts, done in
+            reads += 1
+            readParts.append(parts)
+            done()
+        }
+        var snapshot = GitSnapshot(root: "/repo", repositoryName: "repo", head: "main")
+        snapshot.commonDirectory = "/repo/.git"
+        gitView.apply(snapshot)
+        gitView.startWatching()
+        subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: false))
+        subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: true))
+        eventually("a Host's change started no read") { reads == 1 }
+        XCTAssertEqual(readParts, [GitView.Part.every])
+        subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: true, changedIn: .workingTree))
+        eventually("a change in the working tree started no read") { reads == 2 }
+        XCTAssertEqual(readParts.last, [.changes])
+        subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: true, changedIn: .gitDirectory))
+        eventually("a change in the git directory started no read") { reads == 3 }
+        XCTAssertEqual(readParts.last, GitView.Part.every)
+    }
+
     func testTheFirstEventReportsNothingAndEachChangeReports() {
         let watcher = makeWatcher()
-        watcher.start(repository) { self.changes += 1 }
+        watcher.start(repository) { _ in self.changes += 1 }
         XCTAssertEqual(subscriptions.map(\.path), ["/repo"], "it does not subscribe to the repository's top folder")
         subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: false))
         XCTAssertEqual(changes, 0, "the first event, the whole state, reported a change")
@@ -3032,9 +3129,9 @@ final class RepositoryWatcherTests: XCTestCase {
         subscriptions[0].onEvent(RepositoryEvent(head: "feature", repository: true, changed: true))
         XCTAssertEqual(changes, 2)
         // The same repository again keeps its subscription; another one replaces it.
-        watcher.start(repository) { self.changes += 1 }
+        watcher.start(repository) { _ in self.changes += 1 }
         XCTAssertEqual(subscriptions.count, 1)
-        watcher.start(GitWatchedRepository(root: "/other", commonDirectory: "/other/.git")) { self.changes += 1 }
+        watcher.start(GitWatchedRepository(root: "/other", commonDirectory: "/other/.git")) { _ in self.changes += 1 }
         XCTAssertEqual(subscriptions.map(\.path), ["/repo", "/other"])
         XCTAssertTrue(subscriptions[0].cancelled)
         watcher.stop()
@@ -3048,8 +3145,9 @@ final class RepositoryWatcherTests: XCTestCase {
         self.gitView = gitView
         gitView.watcher = makeWatcher()
         gitView.changeTiming = (settle: 0.01, spacing: 0.01)
-        gitView.readAfterChange = { [unowned self] done in
+        gitView.readAfterChange = { [unowned self] parts, done in
             reads += 1
+            readParts.append(parts)
             done()
         }
         // Closed, it subscribes to nothing.
@@ -3112,6 +3210,8 @@ final class GitViewPartsTests: XCTestCase {
     private var held: [String: CheckedContinuation<GitAnswer, Error>] = [:]
     /// When the Git View opened, by system uptime.
     private var opened: TimeInterval = 0
+    /// What the link's repository probe answers; nil, as a Host's link, which does not probe.
+    private var probe: RepositoryProbe?
 
     private let changes = GitChangesPart(root: "/repo", repositoryName: "repo", commonDirectory: "/repo/.git", head: "feature",
                                          changes: [GitChange(index: " ", worktree: "M", path: "a.txt", additions: 1, deletions: 0)])
@@ -3146,6 +3246,7 @@ final class GitViewPartsTests: XCTestCase {
         link.gitAnswer = { [unowned self] read in
             try await withCheckedThrowingContinuation { self.held[read.name] = $0 }
         }
+        link.probeAnswer = { [unowned self] _ in self.probe }
         let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(),
                                    visitStore: isolatedVisits()) { _ in link }
         store.startLinkForTesting()
@@ -3361,6 +3462,110 @@ final class GitViewPartsTests: XCTestCase {
 
     /// Each branch's ahead and behind HEAD is a later read, sent only while Branches is shown: when it is selected, and
     /// when its part is read again while it shows. A Branches part read again keeps the last ones until it answers.
+    /// Each write in the Git View's command set names the parts it reads again (ADR 0122).
+    func testEachWriteNamesThePartsItReadsAgain() {
+        let changes: Set<GitView.Part> = [.changes], committed: Set<GitView.Part> = [.changes, .history, .branches]
+        let stashed: Set<GitView.Part> = [.changes, .stashes], every = GitView.Part.every
+        let writes: [(GitWrite, Set<GitView.Part>)] = [
+            (.stage(root: "/r", paths: ["a"]), changes), (.unstage(root: "/r", paths: ["a"]), changes),
+            (.discard(root: "/r", paths: ["a"]), changes), (.discardUnstaged(root: "/r", paths: ["a"]), changes),
+            (.applyPatch(root: "/r", mode: .discard, patch: "", newFiles: []), changes),
+            (.commit(root: "/r", message: "m"), committed), (.amend(root: "/r"), committed),
+            (.stash(root: "/r", kind: .all, message: ""), stashed),
+            (.stashEntry(root: "/r", action: .pop, ref: "stash@{0}", sha: "s"), stashed),
+            (.merge(root: "/r", branch: "b", kind: .fastForward, into: "main"), every), (.rebase(root: "/r", onto: "b", head: "main"), every),
+            (.operation(root: "/r", command: .merge, step: .abort), every), (.cherryPick(root: "/r", commits: ["c"]), every),
+            (.reset(root: "/r", kind: .hard, target: "c"), every), (.resetWorkingTree(root: "/r", option: .nuke), every),
+            (.renameBranch(root: "/r", branch: "b", name: "n"), every), (.deleteBranch(root: "/r", branch: "b", force: false), every),
+            (.checkout(root: "/r", kind: .branch, target: "b", autostash: false, base: nil), every),
+            (.openEditor(root: "/r", command: "vi"), every),
+        ]
+        for (write, parts) in writes { XCTAssertEqual(GitView.WriteCommand.git(write).parts, parts, write.action) }
+        for network in [GitNetwork.fetch(root: "/r"), .push(root: "/r", mode: .plain, remote: "", branch: ""),
+                        .pull(root: "/r", mode: .plain, remote: "", branch: ""), .deleteRemoteBranch(root: "/r", branch: "b")] {
+            XCTAssertEqual(GitView.WriteCommand.network(network, activity: "", cancelled: "").parts, every, network.action)
+        }
+    }
+
+    /// After a write, the Git View reads again only the parts it can change: unstaging Changes; amending Changes, History
+    /// and Branches; applying a stash Changes and Stashes; a checkout every part.
+    func testAWriteReadsAgainOnlyThePartsItCanChange() async {
+        let (store, link, gitView) = openGitView()
+        defer { withExtendedLifetime(store) {} }
+        var staged = changes
+        staged.changes = [GitChange(index: "M", worktree: " ", path: "a.txt", additions: 1, deletions: 0)]
+        let answers = self.answers.merging(["changes": .changes(staged)]) { $1 }
+        for name in ["changes", "branches", "history", "stashes"] { await answer(name, with: .success(answers[name]!)) }
+        await answer("change", with: .success(.text("")))
+        link.gitAnswer = { read in answers[read.name] ?? .text("") }
+        link.gitWriteAnswer = { _ in "" }
+        func partsRead(after write: () -> Void) async -> [String] {
+            let before = link.gitReads.count
+            write()
+            let reads = await settled("the reads after the write did not settle") { link.gitReads }
+            return reads.dropFirst(before).map(\.name).filter { self.lists.keys.contains($0) }.sorted()
+        }
+        // Space on a staged file unstages it.
+        let unstaged = await partsRead { gitView.perform(.toggle) }
+        XCTAssertEqual(link.gitWrites, [.unstage(root: "/repo", paths: ["a.txt"])])
+        XCTAssertEqual(unstaged, ["changes"])
+        let amended = await partsRead {
+            gitView.perform(.amend)
+            XCTAssertTrue(gitView.chooseMenu(key: "y"))
+        }
+        XCTAssertEqual(link.gitWrites.last, .amend(root: "/repo"))
+        XCTAssertEqual(amended, ["branches", "changes", "history"])
+        let applied = await partsRead {
+            gitView.perform(.tab(.stashes))
+            gitView.perform(.toggle)
+            XCTAssertTrue(gitView.chooseMenu(key: "y"))
+        }
+        XCTAssertEqual(link.gitWrites.last, .stashEntry(root: "/repo", action: .apply, ref: "stash@{0}", sha: "s1s1s1s1"))
+        XCTAssertEqual(applied, ["changes", "stashes"])
+        let checkedOut = await partsRead {
+            gitView.perform(.tab(.branches))
+            gitView.perform(.down)
+            gitView.perform(.toggle)
+        }
+        XCTAssertEqual(link.gitWrites.last, .checkout(root: "/repo", kind: .branch, target: "main", autostash: false, base: nil))
+        XCTAssertEqual(checkedOut, ["branches", "changes", "history", "stashes"])
+    }
+
+    /// The 10-second timer and app activation run the repository probe, and read every part only when it differs from the
+    /// last probe, which ran beside the open's read (ADR 0122).
+    func testTheTimerReadsAgainOnlyWhenTheRepositoryProbeChanged() async {
+        probe = RepositoryProbe(head: .repository(head: "feature"), fingerprint: "1")
+        let (store, link, gitView) = openGitView()
+        defer { withExtendedLifetime(store) {} }
+        for name in ["changes", "branches", "history", "stashes", "change"] {
+            await answer(name, with: .success(answers[name] ?? .text("")))
+        }
+        await eventually("the open did not probe its folder") { link.probedRepositories == ["/repo"] }
+        let read = await settled("the open's reads did not settle") { link.gitReads }.count
+        gitView.readIfProbeChanged()
+        await eventually("the timer did not probe") { link.probedRepositories.count == 2 }
+        let unchanged = await settled("the reads did not settle") { link.gitReads }
+        XCTAssertEqual(unchanged.count, read, "an unchanged repository was read again: \(unchanged.dropFirst(read))")
+        probe?.fingerprint = "2"
+        gitView.readIfProbeChanged()
+        await eventually("a changed repository was not read again") {
+            self.held.keys.sorted() == ["branches", "changes", "history", "stashes"]
+        }
+    }
+
+    /// On a Host the server's `repository` subscription probes every 2 s, so the timer and app activation send nothing.
+    func testOnAHostTheTimerSendsNothing() async {
+        let (store, link, gitView) = openGitView()
+        defer { withExtendedLifetime(store) {} }
+        for name in ["changes", "branches", "history", "stashes", "change"] {
+            await answer(name, with: .success(answers[name] ?? .text("")))
+        }
+        let read = await settled("the open's reads did not settle") { link.gitReads }.count
+        gitView.readIfProbeChanged()
+        let after = await settled("the reads did not settle") { link.gitReads }
+        XCTAssertEqual(after.count, read, "the timer read a Host's repository: \(after.dropFirst(read))")
+    }
+
     func testEachBranchAgainstHEADIsReadOnlyWhileBranchesIsShown() async {
         let (store, link, gitView) = openGitView()
         defer { withExtendedLifetime(store) {} }

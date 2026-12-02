@@ -173,7 +173,8 @@ final class ProtocolWireTests: XCTestCase {
     /// declare it is answered `unsupported`. The other parts: `branches`, with an upstream ahead, a gone one, another
     /// Worktree's branch and the toolbar's comparison; `history`, HEAD's commits with which are unpushed and unmerged, and
     /// their graph; and `stashes`. Then the later reads: `untracked`, the untracked file's lines, and `divergence`, each
-    /// branch ahead of and behind HEAD.
+    /// branch ahead of and behind HEAD. Last, the `repository` subscription's optional `changed_in`, which needs no
+    /// capability: a change only in the working tree, one in a git directory, and one that does not say, as a Host Server's.
     private func gitPartsFrames() throws -> [Data] {
         let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals", "git-parts"]
         let changes = GitChangesPart(
@@ -221,6 +222,11 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 7, untracked),
             try ProtocolLine.request(id: 8, HostRequest.git(.divergence(folder: "/home/me/app/Sources"))),
             try ProtocolLine.ok(id: 8, divergence),
+            try ProtocolLine.request(id: 9, HostRequest.subscribe(.repository(RepositorySubscription(path: "/home/me/app")))),
+            try ProtocolLine.item(id: 9, RepositoryEvent(head: "main", repository: true, changed: false)),
+            try ProtocolLine.item(id: 9, RepositoryEvent(head: "main", repository: true, changed: true, changedIn: .workingTree)),
+            try ProtocolLine.item(id: 9, RepositoryEvent(head: "main", repository: true, changed: true, changedIn: .gitDirectory)),
+            try ProtocolLine.item(id: 9, RepositoryEvent(head: "main", repository: true, changed: true)),
         ]
     }
 
@@ -812,6 +818,7 @@ final class ProtocolWireTests: XCTestCase {
         do { _ = try frame.payload(TopicDetailItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentShown.self); return true } catch {}
+        do { _ = try frame.payload(RepositoryEvent.self); return true } catch {}
         // The old form only encodes, so the readers of the fixtures that hold it are the test's.
         do { _ = try frame.payload(OlderShownRead.self); return true } catch { return false }
     }

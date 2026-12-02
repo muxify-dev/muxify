@@ -146,6 +146,10 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         return EnvironmentSubscription { watch.stop() }
     }
 
+    func probeRepository(_ path: String) async -> RepositoryProbe? {
+        await Task.detached(priority: .utility) { GitReader().probe(path) }.value
+    }
+
     /// Each read of the server also tells the feed which Pane runs which conversation.
     override func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
         let snapshot = try await super.snapshot(updating: commandLines)
