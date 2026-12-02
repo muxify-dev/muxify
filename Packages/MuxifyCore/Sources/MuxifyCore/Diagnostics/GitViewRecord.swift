@@ -16,7 +16,8 @@ public enum GitViewRecord: Equatable, Sendable {
     /// The frame first showed, `open` seconds after the open.
     case frame(open: TimeInterval)
     /// A read answered, `took` seconds after it started. `open` is the seconds from the open, for a read sent while
-    /// the open was timed. `commits` and `files` are the commits and changed files its answer holds, when it holds them.
+    /// the open was timed. `commits` and `files` are the commits and changed files its answer holds, when it holds them:
+    /// for `untracked`, the files it counted.
     case read(name: String, took: TimeInterval, failed: Bool, open: TimeInterval?, commits: Int?, files: Int?)
     /// A diff of `rows` rows showed, `after` seconds after what asked for it.
     case diff(since: Since, after: TimeInterval, from: Source, rows: Int)
@@ -31,7 +32,9 @@ public enum GitViewRecord: Equatable, Sendable {
             .read(name: read.name, took: took, failed: false, open: open, commits: nil, files: changes.changes.count)
         case .log(let log)?:
             .read(name: read.name, took: took, failed: false, open: open, commits: log.commits.count, files: nil)
-        case .branches?, .stashes?, .text?, .remote?:
+        case .untracked(let untracked)?:
+            .read(name: read.name, took: took, failed: false, open: open, commits: nil, files: untracked.lines.count)
+        case .branches?, .stashes?, .divergence?, .text?, .remote?:
             .read(name: read.name, took: took, failed: false, open: open, commits: nil, files: nil)
         case nil:
             .read(name: read.name, took: took, failed: true, open: open, commits: nil, files: nil)

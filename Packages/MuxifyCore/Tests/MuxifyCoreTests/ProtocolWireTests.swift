@@ -168,10 +168,12 @@ final class ProtocolWireTests: XCTestCase {
 
     /// The Git View's reads in parts (`git-parts`), pinned in `10-git-parts`. A client that declared it reads a folder's
     /// Changes part with `changes`: the Worktree's root, HEAD, the merge in progress with its message, and the changed files
-    /// with their line counts, one of them in conflict, one renamed and one untracked. A folder in no repository ends `failed`
-    /// with the Git View's message, as `status` does, and a client that did not declare it is answered `unsupported`. The
-    /// other parts: `branches`, with an upstream ahead, a gone one, another Worktree's branch and the toolbar's comparison;
-    /// `history`, HEAD's commits with which are unpushed and unmerged, and their graph; and `stashes`.
+    /// with their line counts, one of them in conflict, one renamed, and one untracked, whose lines it does not count. A
+    /// folder in no repository ends `failed` with the Git View's message, as `status` does, and a client that did not
+    /// declare it is answered `unsupported`. The other parts: `branches`, with an upstream ahead, a gone one, another
+    /// Worktree's branch and the toolbar's comparison; `history`, HEAD's commits with which are unpushed and unmerged, and
+    /// their graph; and `stashes`. Then the later reads: `untracked`, the untracked file's lines, and `divergence`, each
+    /// branch ahead of and behind HEAD.
     private func gitPartsFrames() throws -> [Data] {
         let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals", "git-parts"]
         let changes = GitChangesPart(
@@ -180,14 +182,14 @@ final class ProtocolWireTests: XCTestCase {
             changes: [GitChange(index: "U", worktree: "U", path: "Sources/App.swift"),
                       GitChange(index: "M", worktree: " ", path: "README.md", additions: 3, deletions: 1),
                       GitChange(index: "R", worktree: " ", path: "Sources/New.swift", originalPath: "Sources/Old.swift", additions: 0, deletions: 0),
-                      GitChange(index: "?", worktree: "?", path: "notes.txt", additions: 12, deletions: 0)],
+                      GitChange(index: "?", worktree: "?", path: "notes.txt", deletions: 0)],
             operation: .merge(["9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"]), mergeMessage: "Merge branch 'feature'")
         let date = Date(timeIntervalSince1970: 1_763_100_000)
         let branches = GitBranchesPart(
             branches: [GitBranch(name: "main", sha: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", isHead: true, upstream: "origin/main",
                                  track: "ahead 1", date: date, worktreePath: "/home/me/app"),
                        GitBranch(name: "feature", sha: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", isHead: false, upstream: "origin/feature",
-                                 track: "gone", date: date, worktreePath: "/home/me/app-feature", ahead: 2, behind: 1)],
+                                 track: "gone", date: date, worktreePath: "/home/me/app-feature")],
             remoteBranches: ["origin/main"], previousBranch: "feature", mainBranch: "main",
             comparison: GitComparison(base: "origin/main", ahead: 1, behind: 0))
         let commits = [GitCommit(sha: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", author: "Me", date: date, tags: [], refs: ["main"],
@@ -197,6 +199,9 @@ final class ProtocolWireTests: XCTestCase {
         let history = GitLog(commits: commits, graph: GitGraphRow.layout(commits))
         let stashes = GitStashesPart(stashes: [GitStash(ref: "stash@{0}", sha: "7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b", date: date,
                                                         message: "On main: wip")])
+        let untracked = GitUntrackedLines(lines: ["notes.txt": 12])
+        let divergence = GitDivergence(branches: ["main": GitDivergence.Counts(ahead: 0, behind: 0),
+                                                  "feature": GitDivergence.Counts(ahead: 2, behind: 1)])
         return [
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["git-parts"])),
@@ -212,6 +217,10 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 5, history),
             try ProtocolLine.request(id: 6, HostRequest.git(.stashes(folder: "/home/me/app/Sources"))),
             try ProtocolLine.ok(id: 6, stashes),
+            try ProtocolLine.request(id: 7, HostRequest.git(.untracked(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 7, untracked),
+            try ProtocolLine.request(id: 8, HostRequest.git(.divergence(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 8, divergence),
         ]
     }
 

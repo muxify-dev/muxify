@@ -5,14 +5,14 @@ import MuxifyCore
 // them on this Mac: through `GitReader` and its `/bin/sh` scripts, with the PATH the app gives its child processes. It
 // prints each read's minimum and median over `runs` runs, in milliseconds; the sum of the reads that the open waits on
 // in turn for Changes and its first diff; and the sum of the four parts and the slowest of them, beside the `status` read
-// that an older Host Server answers in their place.
+// that an older Host Server answers in their place. The two later reads are timed on their own rows, in neither sum.
 // It only reads: the reads write nothing to a repository (`GIT_OPTIONAL_LOCKS=0`), and it starts no tmux.
 
 /// How many times each read runs.
 let runs = 5
 
-/// A read the bench times, and when the Git View sends it: `open`, as a `part` beside the open's reads, in their place
-/// to an `older` Host Server, or the tab that sends it.
+/// A read the bench times, and when the Git View sends it: `open`, as a `part` beside the open's reads, `later` once
+/// Changes has drawn, in their place to an `older` Host Server, or the tab that sends it.
 struct Timed {
     let read: GitRead
     let when: String
@@ -24,12 +24,13 @@ struct Timed {
 }
 
 /// The reads the Git View sends for the repository that `snapshot` read: on opening, the four parts at once and then the
-/// first change's diff, or `status` alone to an older Host Server; then the HEAD commit's diff in History, and a branch's
-/// log in Branches.
+/// first change's diff, or `status` alone to an older Host Server; the untracked files' line counts once Changes has
+/// drawn; then the HEAD commit's diff in History, and each branch against HEAD and a branch's log in Branches.
 func reads(_ folder: String, _ snapshot: GitSnapshot) -> [Timed] {
     var reads = [Timed(read: .changes(folder: folder), when: "open"), Timed(read: .branches(folder: folder), when: "part"),
                  Timed(read: .history(folder: folder), when: "part"), Timed(read: .stashes(folder: folder), when: "part"),
-                 Timed(read: .status(folder: folder), when: "older")]
+                 Timed(read: .status(folder: folder), when: "older"), Timed(read: .untracked(folder: folder), when: "later"),
+                 Timed(read: .divergence(folder: folder), when: "Branches")]
     if let change = snapshot.changes.first {
         reads.append(Timed(read: .change(root: snapshot.root, path: change.path, from: change.originalPath, context: 3,
                                          groups: change.groups), when: "open"))

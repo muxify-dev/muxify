@@ -75,8 +75,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// none of them, and its subscription never holds a hook.
     case approvals
     /// The Git View's reads in parts (ADR 0122): the `changes`, `branches`, `history` and `stashes` cases of a `git`
-    /// request, which answer the Changes, Branches, History and Stashes parts. The Mac sends them only to a server that
-    /// declared it; an older server's Git View reads `status` alone and takes the four parts from that.
+    /// request, which answer the Changes, Branches, History and Stashes parts, and the later `untracked` and `divergence`
+    /// cases, which answer the untracked files' line counts and each branch's ahead and behind HEAD. The Mac sends them
+    /// only to a server that declared it; an older server's Git View reads `status` alone and takes all of them from that.
     case gitParts = "git-parts"
 }
 

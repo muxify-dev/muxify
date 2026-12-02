@@ -359,6 +359,10 @@ final class GitView {
     /// HEAD's commits.
     private(set) var historyPart = PartRead<GitLog>.waiting
     private(set) var stashesPart = PartRead<GitStashesPart>.waiting
+    /// The two later reads' last answers (ADR 0122), which each Changes and Branches part read again shows until they
+    /// answer again: the untracked files' line counts and each branch's ahead and behind HEAD.
+    @ObservationIgnored private var untracked = GitUntrackedLines()
+    @ObservationIgnored private var divergence = GitDivergence()
     /// A pane whose part has not arrived says "Reading…" once the open is 200 ms old; before then it is blank.
     private(set) var saysReading = false
     /// Every part failed, as for a folder in no repository: the Git View shows only why.
@@ -541,6 +545,8 @@ final class GitView {
             branchesPart = .waiting
             historyPart = .waiting
             stashesPart = .waiting
+            untracked = GitUntrackedLines()
+            divergence = GitDivergence()
             error = nil
             content = nil
             diffRows = []
@@ -1043,10 +1049,12 @@ final class GitView {
     }
 
     /// Shows a tab as it was left, the first time on its first item. The
-    /// tab shown goes back to its own list.
+    /// tab shown goes back to its own list. Branches, once shown, reads
+    /// each branch against HEAD.
     func selectTab(_ tab: GitTab) {
         focus = .list
-        if tab == self.tab, let stack = levels[tab], stack.count > 1 {
+        let wasShown = tab == self.tab
+        if wasShown, let stack = levels[tab], stack.count > 1 {
             levels[tab] = [stack[0]]
             wantsFirstFile = false
         }
@@ -1057,6 +1065,7 @@ final class GitView {
             showSelection()
         }
         focusKeyView()
+        if !wasShown { readDivergence() }
     }
 
     /// Goes into a branch's commits, or a commit's or stash's files, as ↩
@@ -3304,10 +3313,11 @@ final class GitView {
 
     /// Reads the repository again: on opening, with R, every 10 seconds,
     /// when Muxify comes to the front and when the repository changes. The
-    /// four parts are read side by side, and each shows as it arrives; a
+    /// four parts are read side by side, and each shows as it arrives; the
+    /// two later reads follow Changes and, while it is shown, Branches. A
     /// Host Server without `git-parts` is sent `status` alone, which holds
     /// them all (ADR 0122). Each list keeps its selection. `done` runs when
-    /// the reads end, or at once when none starts.
+    /// the parts' reads end, or at once when none starts.
     func refresh(showingProgress: Bool = false, then done: (() -> Void)? = nil) {
         guard isOpen, let store else { done?(); return }
         snapshotGeneration += 1
@@ -3334,12 +3344,49 @@ final class GitView {
             }
         }
         read(.changes(folder: folder), \.changes) { gitView, changes in
-            gitView.apply(changes: changes)
+            gitView.apply(changes: changes.map { $0.counting(gitView.untracked) })
             gitView.openingRead()
+            gitView.readUntracked()
         }
-        read(.branches(folder: folder), \.branches) { $0.apply(branches: $1) }
+        read(.branches(folder: folder), \.branches) { gitView, branches in
+            gitView.apply(branches: branches.map { $0.diverging(gitView.divergence) })
+            gitView.readDivergence()
+        }
         read(.history(folder: folder), \.log) { $0.apply(history: $1) }
         read(.stashes(folder: folder), \.stashes) { $0.apply(stashes: $1) }
+    }
+
+    /// Counts the untracked files' lines once the Changes part that lists them has drawn (ADR 0122): they read every
+    /// untracked file, so they never hold the list back.
+    private func readUntracked() {
+        guard store?.link.features.contains(.gitParts) == true, changes.contains(where: \.isUntracked) else { return }
+        readLater(.untracked(folder: folder), \.untracked) { gitView, untracked in
+            gitView.untracked = untracked
+            gitView.changesPart = gitView.changesPart.map { $0.counting(untracked) }
+        }
+    }
+
+    /// Reads each branch against HEAD while Branches shows its part (ADR 0122): without a commit-graph it walks the whole
+    /// history, and no other tab shows it.
+    private func readDivergence() {
+        guard isOpen, tab == .branches, branchesPart.value != nil, store?.link.features.contains(.gitParts) == true else { return }
+        readLater(.divergence(folder: folder), \.divergence) { gitView, divergence in
+            gitView.divergence = divergence
+            gitView.branchesPart = gitView.branchesPart.map { $0.diverging(divergence) }
+            // A branch's card says how it stands against HEAD.
+            if gitView.tab == .branches { gitView.loadContent(reload: true) }
+        }
+    }
+
+    /// A later read, shown when it answers before the next refresh starts. One that failed leaves the part as it is.
+    private func readLater<T>(_ read: GitRead, _ pick: @escaping (GitAnswer) -> T?, show: @escaping (GitView, T) -> Void) {
+        let generation = snapshotGeneration
+        readGit(read, pick) { [weak self] result in
+            guard let self, self.isOpen, self.snapshotGeneration == generation, case .success(let value) = result else { return }
+            show(self, value)
+            let next = self.merged()
+            if self.snapshot != next { self.snapshot = next }
+        }
     }
 
     /// Shows a read of the repository whole, as `status` reads it.

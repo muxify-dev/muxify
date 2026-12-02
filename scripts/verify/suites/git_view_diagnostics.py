@@ -1,6 +1,7 @@
 """The Git View's `git_view` lines in the Diagnostics log (docs/development.md, "Diagnostics"): an open writes the time to
 the Git View's frame, to each read and to its first diff, and a move to another change writes the time to that change's
-diff. The lines name no path, branch or repository. With Diagnostics off, nothing is written.
+diff. The later reads have lines of their own: the untracked files' line counts after Changes, and each branch against
+HEAD only once Branches shows. The lines name no path, branch or repository. With Diagnostics off, nothing is written.
 
 The Git View's keys and accessibility identifiers are in git_view_fixture.py.
 
@@ -60,6 +61,10 @@ class GitViewDiagnostics(GitViewFixture):
                         'the History part gives no count: %s' % lines)
         self.assertTrue(any(fields['read'] == 'changes' and 'files' in fields for fields in reads),
                         'the Changes part gives no count: %s' % lines)
+        # Changes lists new.txt untracked: its lines are counted by a later read once Changes has drawn.
+        lines = wait(lambda: (lambda lines: any(fields['event'] == 'read' and fields['read'] == 'untracked' and 'files' in fields
+                                                 for _, fields in lines) and lines)(self.git_view_lines()),
+                     'no untracked read counted the untracked files after Changes', 10)
 
         self.select_change('tracked.txt')
         lines = wait(lambda: (lambda lines: has('diff', 'selection_ms')(lines) and lines)(self.git_view_lines()),
@@ -67,7 +72,15 @@ class GitViewDiagnostics(GitViewFixture):
         self.assertTrue(any(fields.get('from') == 'git' for _, fields in lines if 'selection_ms' in fields),
                         'no diff of a move came from git: %s' % lines)
 
+        # Each branch against HEAD is read only while Branches shows.
+        self.assertFalse(any(fields.get('read') == 'divergence' for _, fields in lines),
+                         'each branch against HEAD was read before Branches showed: %s' % lines)
+        self.go_to('3')
+        lines = wait(lambda: (lambda lines: any(fields.get('read') == 'divergence' for _, fields in lines) and lines)(self.git_view_lines()),
+                     'showing Branches did not read each branch against HEAD', 10)
+
         for text, fields in lines:
             self.assertRegex(fields['event'], r'^(frame|read|diff)$', text)
-            for secret in ['/', 'fixture', 'tracked', 'staged', 'new.txt', 'main', 'feature', 'Verifier']:
+            # The file tracked.txt, as the read name untracked holds the word tracked.
+            for secret in ['/', 'fixture', 'tracked.txt', 'staged', 'new.txt', 'main', 'feature', 'Verifier']:
                 self.assertNotIn(secret, text, 'a git_view line names a path, file, branch or repository')

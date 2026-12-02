@@ -115,7 +115,8 @@ final class GitReadsTests: XCTestCase {
 
     func testAFolderInNoRepositoryFailsWithTheGitViewsMessage() throws {
         func reads(_ folder: String) -> [GitRead] {
-            [.status(folder: folder), .changes(folder: folder), .branches(folder: folder), .history(folder: folder), .stashes(folder: folder)]
+            [.status(folder: folder), .changes(folder: folder), .branches(folder: folder), .history(folder: folder), .stashes(folder: folder),
+             .untracked(folder: folder), .divergence(folder: folder)]
         }
         for read in reads(repository.directory.path) {
             XCTAssertThrowsError(try self.read(read), read.name) { error in
@@ -129,20 +130,26 @@ final class GitReadsTests: XCTestCase {
         }
     }
 
-    /// The Changes part answers what `status` answers for it: in the repository, with its branches, a stash, and staged,
-    /// unstaged and untracked files, from a subfolder, from a linked Worktree on a detached HEAD, and during a merge.
-    func testChangesAnswersWhatStatusAnswersForTheChangesPart() throws {
+    /// The Changes part, with the untracked files' line counts that the later `untracked` read answers, answers what
+    /// `status` answers for it: in the repository, with its branches, a stash, and staged, unstaged and untracked files,
+    /// from a subfolder, from a linked Worktree on a detached HEAD, and during a merge.
+    func testChangesAndTheUntrackedLinesAnswerWhatStatusAnswersForTheChangesPart() throws {
         func assertSame(_ folder: String, _ message: String) throws {
             let status = try XCTUnwrap(read(.status(folder: folder)).snapshot, message)
-            XCTAssertEqual(try read(.changes(folder: folder)), .changes(status.changesPart), message)
+            let changes = try XCTUnwrap(read(.changes(folder: folder)).changes, message)
+            let untracked = try XCTUnwrap(read(.untracked(folder: folder)).untracked, message)
+            XCTAssertEqual(changes.counting(untracked), status.changesPart, message)
         }
         try assertSame(repository.path, "the repository")
         let changes = try XCTUnwrap(read(.changes(folder: repository.path)).changes)
         XCTAssertEqual(changes.changes.map(\.status), ["MM", "??"])
-        XCTAssertEqual(changes.changes.map(\.additions), [2, 2], "the staged and unstaged lines together, and the untracked file's")
+        XCTAssertEqual(changes.changes.map(\.additions), [2, nil], "the staged and unstaged lines together, and no untracked file's")
         XCTAssertEqual(changes.head, "master")
-        // The part crosses the wire whole.
+        let untracked = try XCTUnwrap(read(.untracked(folder: repository.path)).untracked)
+        XCTAssertEqual(untracked.lines, ["c.txt": 2], "the untracked file's lines")
+        // The part and the counts cross the wire whole.
         XCTAssertEqual(try JSONDecoder().decode(GitChangesPart.self, from: JSONEncoder().encode(changes)), changes)
+        XCTAssertEqual(try JSONDecoder().decode(GitUntrackedLines.self, from: JSONEncoder().encode(untracked)), untracked)
 
         try repository.run("cd \"$1\" && mkdir -p sub && printf 'x\\n' > sub/x.txt")
         try assertSame(repository.path + "/sub", "a subfolder")
@@ -163,10 +170,10 @@ final class GitReadsTests: XCTestCase {
         guard case .merge? = merging.operation else { return XCTFail("no merge in progress: \(String(describing: merging.operation))") }
     }
 
-    /// The four parts together answer what `status` answers, field by field: on a repository whose branches have
-    /// upstreams, one ahead of it and one gone, with a linked Worktree, a stash, and commits unpushed and unmerged; from
-    /// the repository and from the Worktree.
-    func testTheFourPartsTogetherAnswerWhatStatusAnswers() throws {
+    /// The four parts and the two later reads together answer what `status` answers, field by field: on a repository
+    /// whose branches have upstreams, one ahead of it and one gone, with a linked Worktree, a stash, and commits unpushed
+    /// and unmerged; from the repository and from the Worktree.
+    func testTheFourPartsAndTheTwoLaterReadsTogetherAnswerWhatStatusAnswers() throws {
         let linked = repository.directory.appendingPathComponent("linked").path
         try repository.run("""
         cd "$1"
@@ -186,18 +193,22 @@ final class GitReadsTests: XCTestCase {
             let branches = try XCTUnwrap(read(.branches(folder: folder)).branches, folder)
             let history = try XCTUnwrap(read(.history(folder: folder)).log, folder)
             let stashes = try XCTUnwrap(read(.stashes(folder: folder)).stashes, folder)
-            XCTAssertEqual(changes, status.changesPart, folder)
-            XCTAssertEqual(branches, status.branchesPart, folder)
+            let untracked = try XCTUnwrap(read(.untracked(folder: folder)).untracked, folder)
+            let divergence = try XCTUnwrap(read(.divergence(folder: folder)).divergence, folder)
+            XCTAssertEqual(changes.counting(untracked), status.changesPart, folder)
+            XCTAssertEqual(branches.diverging(divergence), status.branchesPart, folder)
             XCTAssertEqual(history, status.log, folder)
             XCTAssertEqual(stashes, status.stashesPart, folder)
-            var parts = GitSnapshot(changes)
-            parts.branchesPart = branches
+            XCTAssertFalse(branches.branches.contains { $0.ahead != 0 || $0.behind != 0 }, "the Branches part read branches against HEAD")
+            var parts = GitSnapshot(changes.counting(untracked))
+            parts.branchesPart = branches.diverging(divergence)
             parts.log = history
             parts.stashesPart = stashes
             XCTAssertEqual(parts, status, "the parts leave out a field of status, from \(folder)")
             // The parts cross the wire whole.
             XCTAssertEqual(try JSONDecoder().decode(GitBranchesPart.self, from: JSONEncoder().encode(branches)), branches)
             XCTAssertEqual(try JSONDecoder().decode(GitStashesPart.self, from: JSONEncoder().encode(stashes)), stashes)
+            XCTAssertEqual(try JSONDecoder().decode(GitDivergence.self, from: JSONEncoder().encode(divergence)), divergence)
         }
 
         // What they read is the repository's: upstreams, a Worktree, a stash, and unpushed and unmerged commits.
@@ -209,7 +220,8 @@ final class GitReadsTests: XCTestCase {
         XCTAssertEqual(byName["master"]?.track, "ahead 1")
         XCTAssertEqual(byName["gone"]?.track, "gone")
         XCTAssertEqual(byName["feature"]?.worktreePath, linked)
-        XCTAssertEqual(byName["feature"].map { ($0.ahead, $0.behind) }?.0, 2, "feature has Add b and Ahead of origin")
+        let divergence = try XCTUnwrap(read(.divergence(folder: repository.path)).divergence)
+        XCTAssertEqual(divergence.branches["feature"], GitDivergence.Counts(ahead: 2, behind: 1), "feature has Add b and Ahead of origin, master Not pushed")
         XCTAssertEqual(try read(.stashes(folder: repository.path)).stashes?.stashes.map(\.message), ["On master: wip"])
         let history = try XCTUnwrap(read(.history(folder: linked)).log)
         XCTAssertEqual(history.commits.map(\.subject), ["Ahead of origin", "Add b", "First"])
@@ -552,6 +564,14 @@ final class HostServerGitTests: XCTestCase {
         let stashesPart = try await client.call(HostRequest.git(stashes), as: GitStashesPart.self)
         XCTAssertEqual(stashesPart, try repository.reader.run(stashes).stashes)
         XCTAssertEqual(stashesPart.stashes.count, 1, "the wire answered no stash")
+        let untracked = GitRead.untracked(folder: repository.path)
+        let lines = try await client.call(HostRequest.git(untracked), as: GitUntrackedLines.self)
+        XCTAssertEqual(lines, try repository.reader.run(untracked).untracked)
+        XCTAssertEqual(lines.lines, ["c.txt": 2], "the wire answered no untracked lines")
+        let divergence = GitRead.divergence(folder: repository.path)
+        let againstHead = try await client.call(HostRequest.git(divergence), as: GitDivergence.self)
+        XCTAssertEqual(againstHead, try repository.reader.run(divergence).divergence)
+        XCTAssertEqual(againstHead.branches["feature"], GitDivergence.Counts(ahead: 1, behind: 0), "the wire answered no divergence")
         let log = GitRead.log(root: repository.path, branch: "feature")
         let history = try await client.call(HostRequest.git(log), as: GitLog.self)
         XCTAssertEqual(history, try repository.reader.run(log).log)
@@ -563,7 +583,7 @@ final class HostServerGitTests: XCTestCase {
         }
         // A client that did not declare `git-parts` is served none of the parts.
         let older = try await connect(capabilities: [])
-        for read in [changes, branches, head, stashes] {
+        for read in [changes, branches, head, stashes, untracked, divergence] {
             do {
                 _ = try await older.call(HostRequest.git(read), as: ProtocolEmpty.self)
                 XCTFail("a client without git-parts was served \(read.name)")

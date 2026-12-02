@@ -60,11 +60,27 @@ public enum GitReads {
     exit 0
     """
 
+    /// Takes the folder. Prints the untracked files' line counts, a later read than the Changes part's, or only `error` as
+    /// `changesScript` does.
+    public static let untrackedScript = """
+    \(preamble)
+    \(untrackedSection)
+    exit 0
+    """
+
     /// Takes the folder. Prints the Branches part's sections, or only `error` as `changesScript` does.
     public static let branchesScript = """
     \(preamble)
     \(mainRefs)
     \(branchesSections)
+    exit 0
+    """
+
+    /// Takes the folder. Prints each branch against HEAD, a later read than the Branches part's, or only `error` as
+    /// `changesScript` does.
+    public static let divergenceScript = """
+    \(preamble)
+    \(divergenceSection)
     exit 0
     """
 
@@ -84,12 +100,15 @@ public enum GitReads {
     exit 0
     """
 
-    /// Takes the folder. Prints the sections of the four parts' scripts, for a client that reads them as one.
+    /// Takes the folder. Prints the sections of the four parts' scripts and of the two later reads', for a client that
+    /// reads them as one.
     public static let snapshotScript = """
     \(preamble)
     \(changesSections)
+    \(untrackedSection)
     \(mainRefs)
     \(branchesSections)
+    \(divergenceSection)
     \(historySections)
     \(stashesSection)
     exit 0
@@ -108,8 +127,8 @@ public enum GitReads {
     g() { git -c core.quotepath=off -c color.ui=never "$@"; }
     """
 
-    /// The Changes part: the root, the common git directory, HEAD, the status, the staged, unstaged and untracked line
-    /// counts, and what git is in the middle of.
+    /// The Changes part: the root, the common git directory, HEAD, the status, the staged and unstaged line counts, and
+    /// what git is in the middle of.
     private static let changesSections = """
     section root; printf '%s\\n' "$top"
     section common; (cd "$(g rev-parse --git-common-dir)" && pwd -P)
@@ -117,7 +136,6 @@ public enum GitReads {
     section status; g status --porcelain=v1 --branch -z --untracked-files=all
     section unstaged; g diff --numstat -z --no-color --no-ext-diff 2>/dev/null
     section staged; g diff --cached --numstat -z -M --no-color --no-ext-diff 2>/dev/null
-    section untracked; g ls-files -z --others --exclude-standard | xargs -0 wc -l 2>/dev/null
     # What git is in the middle of, from the files it keeps for it.
     section operation
     dir=$(g rev-parse --absolute-git-dir)
@@ -137,6 +155,11 @@ public enum GitReads {
     elif [ -f "$dir/BISECT_LOG" ]; then
         printf 'bisect\\n'
     fi
+    """
+
+    /// The untracked files' line counts, which read every untracked file: 0.13 s on a repository of 16,000 files.
+    private static let untrackedSection = """
+    section untracked; g ls-files -z --others --exclude-standard | xargs -0 wc -l 2>/dev/null
     """
 
     /// Takes the folder, then git's arguments.
@@ -207,7 +230,7 @@ public enum GitReads {
     """
 
     /// The Branches part: the local branches, the bare repository's branch, the remote branches, the previous branch,
-    /// main or master, the toolbar's comparison, and each branch against HEAD. Needs `mainRefs`.
+    /// main or master, and the toolbar's comparison. Needs `mainRefs`.
     private static let branchesSections = """
     section branches
     g for-each-ref --sort=-committerdate \\
@@ -223,7 +246,11 @@ public enum GitReads {
     elif [ -n "$main" ] && [ "$main" != "$(g symbolic-ref -q --short HEAD)" ]; then
         printf '%s ' "$main"; g rev-list --left-right --count "HEAD...$main" -- 2>/dev/null
     fi
-    # Each branch against HEAD; git before 2.41 has no ahead-behind atom.
+    """
+
+    /// Each branch against HEAD; git before 2.41 has no ahead-behind atom. Without a commit-graph it walks the whole
+    /// history: 0.48 s on rails.
+    private static let divergenceSection = """
     section divergence
     g for-each-ref --format='%(refname:short) %(ahead-behind:HEAD)' refs/heads 2>/dev/null ||
         for branch in $(g for-each-ref --format='%(refname:short)' refs/heads); do
@@ -319,6 +346,18 @@ public enum GitReads {
     /// `stashesScript`'s output: the Stashes part, or what the Git View says instead of one.
     public static func parseStashesPart(_ output: String) -> Result<GitStashesPart, GitViewError> {
         part(output, stashes)
+    }
+
+    /// `untrackedScript`'s output: the untracked files' line counts, or what the Git View says instead.
+    public static func parseUntracked(_ output: String) -> Result<GitUntrackedLines, GitViewError> {
+        part(output) { GitUntrackedLines(lines: parseLineCounts($0["untracked"] ?? "")) }
+    }
+
+    /// `divergenceScript`'s output: each branch against HEAD, or what the Git View says instead.
+    public static func parseDivergencePart(_ output: String) -> Result<GitDivergence, GitViewError> {
+        part(output) { sections in
+            GitDivergence(branches: parseDivergence(sections["divergence"] ?? "").mapValues { GitDivergence.Counts(ahead: $0.0, behind: $0.1) })
+        }
     }
 
     /// A part's sections, or the error the preamble printed for a folder in no repository.

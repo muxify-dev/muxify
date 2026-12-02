@@ -3286,16 +3286,109 @@ final class GitViewPartsTests: XCTestCase {
     func testAHostServerWithoutGitPartsIsSentStatusAloneAndEveryPartComesFromIt() async {
         let (store, link, gitView) = openGitView(features: [.topics, .git, .worktrees])
         defer { withExtendedLifetime(store) {} }
-        await answer("status", with: .success(.snapshot(status)))
+        var read = status
+        read.branches[1].behind = 2
+        await answer("status", with: .success(.snapshot(read)))
         await eventually("Changes did not show status's changes") { self.texts(gitView, .changes).contains("change:b.txt") }
         XCTAssertEqual(texts(gitView, .branches), ["branch:feature", "branch:main"])
         XCTAssertEqual(texts(gitView, .history), ["commit:f1f1f1f1"])
         XCTAssertEqual(texts(gitView, .stashes), ["stash:s1s1s1s1"])
         XCTAssertEqual(link.gitReads.first, .status(folder: "/repo"))
-        XCTAssertFalse(link.gitReads.contains { $0.capability == .gitParts }, "a server without git-parts was sent a part")
         XCTAssertEqual(gitView.head, "feature")
-        XCTAssertEqual(gitView.snapshot, status)
+        XCTAssertEqual(gitView.snapshot, read)
         XCTAssertFalse(gitView.isReading)
+        // status answers the later reads too: the untracked file's lines, and in Branches each branch against HEAD.
+        XCTAssertEqual(lineCounts(gitView), ["b.txt": "2"])
+        gitView.perform(.tab(.branches))
+        XCTAssertEqual(aheadBehind(gitView), ["feature": "0 0", "main": "0 2"])
+        let reads = await settled("the reads did not settle") { link.gitReads }
+        XCTAssertFalse(reads.contains { $0.capability == .gitParts }, "a server without git-parts was sent a part or a later read")
+    }
+
+    /// The line counts of each file the list shows, `-` for none.
+    private func lineCounts(_ gitView: GitView) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: gitView.rows(for: GitView.Level(list: .changes)).compactMap { row in
+            guard case .change(let change)? = row.item else { return nil }
+            return (change.path, change.additions.map(String.init) ?? "-")
+        })
+    }
+
+    /// Each branch's ahead and behind HEAD as Branches lists it: `0 2`.
+    private func aheadBehind(_ gitView: GitView) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: gitView.rows(for: GitView.Level(list: .branches)).compactMap { row in
+            guard case .branch(let branch)? = row.item else { return nil }
+            return (branch.name, "\(branch.ahead) \(branch.behind)")
+        })
+    }
+
+    /// Untracked files list at once without their line counts, which a later read sent once Changes has drawn answers.
+    /// A Changes part read again keeps the last counts of the untracked files it still lists until the next counts answer;
+    /// a tracked file's counts are always its Changes part's.
+    func testUntrackedLineCountsFollowChangesAndAReadAgainKeepsTheLastOnesOfTheFilesStillListed() async {
+        let (store, link, gitView) = openGitView()
+        defer { withExtendedLifetime(store) {} }
+        func untracked(_ path: String) -> GitChange { GitChange(index: "?", worktree: "?", path: path, deletions: 0) }
+        var listed = changes
+        listed.changes += [untracked("b.txt"), untracked("c.txt")]
+        await eventually("the parts were not read") { self.held.keys.sorted() == ["branches", "changes", "history", "stashes"] }
+        await answer("changes", with: .success(.changes(listed)))
+        await eventually("Changes did not draw its untracked files at once") {
+            self.lineCounts(gitView) == ["a.txt": "1", "b.txt": "-", "c.txt": "-"]
+        }
+        await eventually("the counts were not read once Changes drew") { self.held["untracked"] != nil }
+        XCTAssertEqual(link.gitReads.filter { $0.name == "untracked" }, [.untracked(folder: "/repo")])
+        XCTAssertEqual(lineCounts(gitView), ["a.txt": "1", "b.txt": "-", "c.txt": "-"], "counts showed before their read answered")
+        await answer("untracked", with: .success(.untracked(GitUntrackedLines(lines: ["b.txt": 3, "c.txt": 5]))))
+        await eventually("the counts did not show") { self.lineCounts(gitView) == ["a.txt": "1", "b.txt": "3", "c.txt": "5"] }
+        XCTAssertEqual(gitView.snapshot?.changes.map(\.additions), [1, 3, 5], "the snapshot does not hold the counts")
+
+        // Read again: c.txt is gone, d.txt is new, and a.txt has another count, from its Changes part.
+        for name in ["branches", "history", "stashes", "change"] {
+            await answer(name, with: .success(answers[name] ?? .text("")))
+        }
+        gitView.refresh()
+        var again = listed
+        again.changes = [GitChange(index: " ", worktree: "M", path: "a.txt", additions: 4, deletions: 0), untracked("b.txt"),
+                         untracked("d.txt")]
+        await answer("changes", with: .success(.changes(again)))
+        await eventually("Changes read again did not keep b.txt's last count") {
+            self.lineCounts(gitView) == ["a.txt": "4", "b.txt": "3", "d.txt": "-"]
+        }
+        await answer("untracked", with: .success(.untracked(GitUntrackedLines(lines: ["b.txt": 6, "d.txt": 2]))))
+        await eventually("the next counts did not show") { self.lineCounts(gitView) == ["a.txt": "4", "b.txt": "6", "d.txt": "2"] }
+        XCTAssertEqual(link.gitReads.filter { $0.name == "untracked" }.count, 2)
+    }
+
+    /// Each branch's ahead and behind HEAD is a later read, sent only while Branches is shown: when it is selected, and
+    /// when its part is read again while it shows. A Branches part read again keeps the last ones until it answers.
+    func testEachBranchAgainstHEADIsReadOnlyWhileBranchesIsShown() async {
+        let (store, link, gitView) = openGitView()
+        defer { withExtendedLifetime(store) {} }
+        for name in ["changes", "branches", "history", "stashes", "change"] {
+            await answer(name, with: .success(answers[name] ?? .text("")))
+        }
+        // Branches read again while Changes is shown.
+        gitView.refresh()
+        for name in ["changes", "branches", "history", "stashes"] { await answer(name, with: .success(answers[name]!)) }
+        await eventually("Branches did not show its part") { self.aheadBehind(gitView) == ["feature": "0 0", "main": "0 0"] }
+        let whileChanges = await settled("the reads did not settle") { link.gitReads.filter { $0.name == "divergence" } }
+        XCTAssertEqual(whileChanges, [], "each branch against HEAD was read while Changes was shown")
+
+        gitView.perform(.tab(.branches))
+        await eventually("selecting Branches did not read each branch against HEAD") { self.held["divergence"] != nil }
+        XCTAssertEqual(aheadBehind(gitView), ["feature": "0 0", "main": "0 0"])
+        await answer("divergence", with: .success(.divergence(GitDivergence(branches: ["main": .init(ahead: 0, behind: 2)]))))
+        await eventually("the ↑↓ tags did not show") { self.aheadBehind(gitView) == ["feature": "0 0", "main": "0 2"] }
+
+        gitView.refresh()
+        await answer("branches", with: .success(.branches(branches)))
+        await eventually("the Branches part read again while shown did not read each branch against HEAD") {
+            self.held["divergence"] != nil
+        }
+        XCTAssertEqual(aheadBehind(gitView), ["feature": "0 0", "main": "0 2"], "the tags went while they were read again")
+        await answer("divergence", with: .success(.divergence(GitDivergence(branches: ["main": .init(ahead: 1, behind: 2)]))))
+        await eventually("the next tags did not show") { self.aheadBehind(gitView) == ["feature": "0 0", "main": "1 2"] }
+        XCTAssertEqual(link.gitReads.filter { $0.name == "divergence" }, [.divergence(folder: "/repo"), .divergence(folder: "/repo")])
     }
 }
 

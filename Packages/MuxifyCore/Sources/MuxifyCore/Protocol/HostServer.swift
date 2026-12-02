@@ -429,6 +429,8 @@ final class HostEnvironment: @unchecked Sendable {
             case .changes(let changes): request.finish(changes)
             case .branches(let branches): request.finish(branches)
             case .stashes(let stashes): request.finish(stashes)
+            case .untracked(let untracked): request.finish(untracked)
+            case .divergence(let divergence): request.finish(divergence)
             case .log(let log): request.finish(log)
             case .remote(let remote): request.finish(remote)
             case .text(let text):

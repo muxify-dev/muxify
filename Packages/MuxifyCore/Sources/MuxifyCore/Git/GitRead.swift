@@ -19,6 +19,14 @@ public enum GitRead: Codable, Equatable, Sendable {
     /// The Stashes part of the folder's repository (ADR 0122), answered as a `GitStashesPart`: what `status` answers for
     /// it. Fails as `changes` does. Needs `git-parts`.
     case stashes(folder: String)
+    /// The line counts of the untracked files of the folder's repository (ADR 0122), answered as a `GitUntrackedLines`:
+    /// what `status` counts for them. The Git View sends it once the Changes part has drawn. Fails as `changes` does.
+    /// Needs `git-parts`.
+    case untracked(folder: String)
+    /// Each local branch's ahead and behind HEAD in the folder's repository (ADR 0122), answered as a `GitDivergence`:
+    /// what `status` reads for them. The Git View sends it only while Branches is shown. Fails as `changes` does. Needs
+    /// `git-parts`.
+    case divergence(folder: String)
     /// A branch's history, answered as a `GitLog`.
     case log(root: String, branch: String)
     /// A change's or a folder's diff, `groups` in the order the diff pane shows them, each after a line `\n\x1E<group>`;
@@ -40,7 +48,7 @@ public enum GitRead: Codable, Equatable, Sendable {
 
     /// What the read answers.
     public enum Answer: Sendable {
-        case snapshot, changes, branches, log, stashes, text, remote
+        case snapshot, changes, branches, log, stashes, untracked, divergence, text, remote
     }
 
     public var answer: Answer {
@@ -50,6 +58,8 @@ public enum GitRead: Codable, Equatable, Sendable {
         case .branches: .branches
         case .history, .log: .log
         case .stashes: .stashes
+        case .untracked: .untracked
+        case .divergence: .divergence
         case .change, .range, .commit, .stash, .fileExists: .text
         case .upstream, .origin: .remote
         }
@@ -64,6 +74,8 @@ public enum GitRead: Codable, Equatable, Sendable {
         case .branches: "branches"
         case .history: "history"
         case .stashes: "stashes"
+        case .untracked: "untracked"
+        case .divergence: "divergence"
         case .log: "log"
         case .change: "change"
         case .range: "range"
@@ -79,7 +91,7 @@ public enum GitRead: Codable, Equatable, Sendable {
     public var timeout: TimeInterval {
         switch answer {
         case .remote: 10
-        case .snapshot, .changes, .branches, .log, .stashes, .text: 30
+        case .snapshot, .changes, .branches, .log, .stashes, .untracked, .divergence, .text: 30
         }
     }
 
@@ -87,7 +99,7 @@ public enum GitRead: Codable, Equatable, Sendable {
     /// declared it, and the server serves it only to a client that did. Nil for the protocol's base.
     public var capability: HostCapability? {
         switch self {
-        case .changes, .branches, .history, .stashes: .gitParts
+        case .changes, .branches, .history, .stashes, .untracked, .divergence: .gitParts
         case .status, .log, .change, .range, .commit, .stash, .upstream, .origin, .fileExists: nil
         }
     }
@@ -112,6 +124,8 @@ public enum GitAnswer: Equatable, Sendable {
     case branches(GitBranchesPart)
     case log(GitLog)
     case stashes(GitStashesPart)
+    case untracked(GitUntrackedLines)
+    case divergence(GitDivergence)
     case text(String)
     case remote(GitRemote)
 
@@ -120,6 +134,8 @@ public enum GitAnswer: Equatable, Sendable {
     public var branches: GitBranchesPart? { if case .branches(let value) = self { value } else { nil } }
     public var log: GitLog? { if case .log(let value) = self { value } else { nil } }
     public var stashes: GitStashesPart? { if case .stashes(let value) = self { value } else { nil } }
+    public var untracked: GitUntrackedLines? { if case .untracked(let value) = self { value } else { nil } }
+    public var divergence: GitDivergence? { if case .divergence(let value) = self { value } else { nil } }
     public var text: String? { if case .text(let value) = self { value } else { nil } }
     public var remote: GitRemote? { if case .remote(let value) = self { value } else { nil } }
 }
@@ -146,6 +162,10 @@ public struct GitReader: Sendable {
             return .log(try GitReads.parseHistory(script(GitReads.historyScript, [folder], read)).get())
         case .stashes(let folder):
             return .stashes(try GitReads.parseStashesPart(script(GitReads.stashesScript, [folder], read)).get())
+        case .untracked(let folder):
+            return .untracked(try GitReads.parseUntracked(script(GitReads.untrackedScript, [folder], read)).get())
+        case .divergence(let folder):
+            return .divergence(try GitReads.parseDivergencePart(script(GitReads.divergenceScript, [folder], read)).get())
         case .log(let root, let branch):
             return .log(GitReads.parseLog(try script(GitReads.logScript, [root, branch], read)))
         case .change(let root, let path, let from, let context, let groups):

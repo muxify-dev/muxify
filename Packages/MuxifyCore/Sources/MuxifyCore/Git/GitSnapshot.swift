@@ -153,7 +153,8 @@ public struct GitSnapshot: Codable, Equatable, Sendable {
 }
 
 /// The Changes part of a repository (ADR 0122), which the `changes` read answers: the Worktree's root, HEAD, what git is
-/// in the middle of, and the changed files with their line counts. Its fields are `GitSnapshot`'s, named as they are there.
+/// in the middle of, and the changed files with their line counts, but for the untracked files', which the `untracked`
+/// read answers. Its fields are `GitSnapshot`'s, named as they are there.
 public struct GitChangesPart: Codable, Equatable, Sendable {
     public var root: String
     public var repositoryName: String
@@ -200,9 +201,9 @@ public struct GitChangesPart: Codable, Equatable, Sendable {
     }
 }
 
-/// The Branches part of a repository (ADR 0122), which the `branches` read answers: the local branches, the remote
-/// branches, the previous branch, main or master, and the toolbar's comparison. Its fields are `GitSnapshot`'s, named as
-/// they are there.
+/// The Branches part of a repository (ADR 0122), which the `branches` read answers: the local branches with their
+/// upstream's ahead and behind, the remote branches, the previous branch, main or master, and the toolbar's comparison.
+/// Each branch's ahead and behind HEAD is the `divergence` read's. Its fields are `GitSnapshot`'s, named as they are there.
 public struct GitBranchesPart: Codable, Equatable, Sendable {
     public var branches: [GitBranch] = []
     public var remoteBranches: [String] = []
@@ -234,6 +235,65 @@ public struct GitStashesPart: Codable, Equatable, Sendable {
 
     public init(stashes: [GitStash] = []) {
         self.stashes = stashes
+    }
+}
+
+/// The line counts of a repository's untracked files (ADR 0122), which the `untracked` read answers after the Changes
+/// part, by the path `git status` lists.
+public struct GitUntrackedLines: Codable, Equatable, Sendable {
+    public var lines: [String: Int] = [:]
+
+    public init(lines: [String: Int] = [:]) {
+        self.lines = lines
+    }
+}
+
+/// Each local branch's commits ahead of and behind HEAD (ADR 0122), which the `divergence` read answers after the
+/// Branches part, by the branch's name.
+public struct GitDivergence: Codable, Equatable, Sendable {
+    public struct Counts: Codable, Equatable, Sendable {
+        public var ahead: Int
+        public var behind: Int
+
+        public init(ahead: Int, behind: Int) {
+            self.ahead = ahead
+            self.behind = behind
+        }
+    }
+
+    public var branches: [String: Counts] = [:]
+
+    public init(branches: [String: Counts] = [:]) {
+        self.branches = branches
+    }
+}
+
+extension GitChangesPart {
+    /// The part with the untracked files' line counts that `untracked` holds; a file it does not name has none.
+    public func counting(_ untracked: GitUntrackedLines) -> GitChangesPart {
+        var part = self
+        part.changes = changes.map { change in
+            guard change.isUntracked else { return change }
+            var change = change
+            change.additions = untracked.lines[change.path]
+            return change
+        }
+        return part
+    }
+}
+
+extension GitBranchesPart {
+    /// The part with each branch's ahead and behind HEAD that `divergence` holds; a branch it does not name has none.
+    public func diverging(_ divergence: GitDivergence) -> GitBranchesPart {
+        var part = self
+        part.branches = branches.map { branch in
+            var branch = branch
+            let counts = divergence.branches[branch.name]
+            branch.ahead = counts?.ahead ?? 0
+            branch.behind = counts?.behind ?? 0
+            return branch
+        }
+        return part
     }
 }
 
