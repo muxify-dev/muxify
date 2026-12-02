@@ -939,6 +939,33 @@ final class CLIWindowAndSessionIntegrationTests: CLIIntegrationTestCase {
                        ["main", "game", "tools"])
     }
 
+    func testSessionPathsNewMakesAFolderInARootAndParentsListWhereItCanGo() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        try Data("sessions:\n  paths:\n    - path: \(sandbox.root.path)/work/proj-*\n".utf8).write(to: sandbox.config)
+        let environment = sandbox.cliEnvironment(pane: nil)
+        let work = sandbox.root.path + "/work"
+
+        let parents = try await run(cli, arguments: ["session-paths", "parents", "--json"], environment: environment)
+        XCTAssertEqual(parents.status, 0, parents.output)
+        let rows = try XCTUnwrap(try jsonLine(parents.stdout)["parents"] as? [[String: Any]])
+        XCTAssertEqual(rows.map { $0["name_pattern"] as? String }, ["proj-*"])
+        XCTAssertTrue((rows.first?["directory"] as? String)?.hasSuffix("/work") == true, parents.stdout)
+
+        let made = try await run(cli, arguments: ["session-paths", "new", work + "/proj-slots", "--json"], environment: environment)
+        XCTAssertEqual(made.status, 0, made.output)
+        let row = try XCTUnwrap((try jsonLine(made.stdout)["rows"] as? [[String: Any]])?.first)
+        XCTAssertEqual(row["name"] as? String, "proj-slots")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: work + "/proj-slots"))
+        let again = try await run(cli, arguments: ["session-paths", "new", work + "/proj-slots"], environment: environment)
+        XCTAssertEqual(again.status, 0, "an empty folder that is there already counts as made: " + again.output)
+
+        let refused = try await run(cli, arguments: ["session-paths", "new", work + "/slots"], environment: environment)
+        XCTAssertEqual(refused.status, 1, refused.output)
+        XCTAssertTrue(refused.stderr.contains("Must match proj-*."), refused.stderr)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: work + "/slots"))
+    }
+
     func testSessionRemoveFromTopicWithKillRemovesTheWorktreeThatTheTopicMadeAndKeepsTheBranch() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
