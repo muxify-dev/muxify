@@ -1,0 +1,37 @@
+# Git View
+
+The Git View shows the git state of the shown Pane's checkout in the Terminal's place. The user reads Changes and diffs, History and Branches, and runs git operations with single keys: checkout, stash, discard, merge, rebase, reset, cherry-pick, fetch, push and pull.
+
+Suites: `git_view_diff` `git_view_changes` `git_view_branches` `git_view_merge_rebase` `git_view_reset_cherry_pick` `git_view_remotes` `git_view_diagnostics`
+Guards: `Sources/Muxify/Git/*` `Sources/Muxify/UI/Git*` `Sources/Muxify/UI/HeaderGitButton.swift` `Sources/MuxifyCLI/TopicGit.swift` `scripts/verify/git_view_fixture.py`
+
+## Sub-features
+
+- `open-diff` opens the Git View, shows Changes with their letters, a file's diff, History, and a comparison with a marked base (`git_view_diff`).
+- `changes` discards, resets, stashes and pops, with the Agent guard (`git_view_changes`).
+- `branches` checks out a branch or a commit, renames a branch, and goes to another Worktree (`git_view_branches`).
+- `merge-rebase` merges, fast-forwards and rebases, and continues or aborts after a conflict (`git_view_merge_rebase`).
+- `reset-cherry-pick` runs soft, mixed and hard resets, and pastes copied commits (`git_view_reset_cherry_pick`).
+- `remotes` fetches, pushes and pulls, and asks for a passphrase hidden (`git_view_remotes`).
+
+## How to get to it (user POV)
+
+- Press the Git icon in the header, or its keybind.
+- Press `1` for Changes and `2` for History. Use the single-key operations that the Git View lists.
+
+## Driving it with the verify harness
+
+Preconditions:
+
+- The baseline in `README.md` holds.
+- `scripts/verify/git_view_fixture.py` makes the repositories and remotes inside the Sandbox. Fixture commits do not use the user's signer (`harness` checks this).
+
+- **Run the diff suite.** Run `make verify SUITE=git_view_diff`. It takes about 42 seconds (measured). The last lines say `all passed`.
+- **Send a key to the Git View in a check.** Call `self.key('<key>')` from the fixture in `git_view_fixture.py`. It runs `sandbox.act('action', 'git-view', '<key>')`, with no real key press. Answer a prompt with `act('set', 'git-prompt-field', text)` and `act('action', 'git-prompt', 'enter')`.
+- **Prove a git operation.** Read the repository state with `git` in the fixture's directory, and assert it beside the rows that the Git View shows.
+
+## Gotchas
+
+- All six suites share `git_view_fixture.py`. A change there runs all six.
+- `git_view_remotes` serves its remote from the Sandbox. It needs no network.
+- A Git View change that also changes text sizes can break `interface_font_size`, which measures Git View rows at size 18.
