@@ -106,8 +106,11 @@ private struct GitNavigator: View {
         let palette = Palette(colors: colors)
         GeometryReader { proxy in
             VStack(spacing: 0) {
-                if let snapshot = gitView.snapshot {
-                    GitToolbar(gitView: gitView, snapshot: snapshot, palette: palette, isCompact: proxy.size.width < fontSize(900))
+                // The frame draws in the open's own frame; each pane fills as its part arrives (ADR 0122).
+                if let error = gitView.error {
+                    placeholder(error, palette)
+                } else {
+                    GitToolbar(gitView: gitView, snapshot: gitView.snapshot, palette: palette, isCompact: proxy.size.width < fontSize(900))
                         // On the next turn of the run loop, after this pass has drawn.
                         .onAppear { DispatchQueue.main.async { gitView.frameShown() } }
                     HStack(spacing: 0) {
@@ -119,8 +122,6 @@ private struct GitNavigator: View {
                             .overlay(alignment: .trailing) { palette.separator.frame(width: 1) }
                         GitDiffPane(gitView: gitView, palette: palette)
                     }
-                } else {
-                    placeholder(palette)
                 }
             }
         }
@@ -161,26 +162,19 @@ private struct GitNavigator: View {
         }
     }
 
-    private func placeholder(_ palette: Palette) -> some View {
+    private func placeholder(_ error: String, _ palette: Palette) -> some View {
         VStack(spacing: 10) {
-            if let error = gitView.error {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(fontSize.font(28, weight: .light))
-                    .foregroundStyle(.tertiary)
-                Text(error)
-                    .font(fontSize.font(13))
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .textSelection(.enabled)
-                Button("Close") { gitView.close() }
-                    .keyboardShortcut(.cancelAction)
-                    .controlSize(fontSize.systemControlSize)
-            } else {
-                ProgressView().controlSize(.small)
-                Text("Reading \(Paths.tildify(gitView.folder, home: gitView.store?.homeDirectory ?? Paths.home))…")
-                    .font(fontSize.font(13))
-                    .foregroundStyle(.secondary)
-            }
+            Image(systemName: "exclamationmark.triangle")
+                .font(fontSize.font(28, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(error)
+                .font(fontSize.font(13))
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .textSelection(.enabled)
+            Button("Close") { gitView.close() }
+                .keyboardShortcut(.cancelAction)
+                .controlSize(fontSize.systemControlSize)
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -194,7 +188,8 @@ private struct GitNavigator: View {
 
 private struct GitToolbar: View {
     @Bindable var gitView: GitView
-    let snapshot: GitSnapshot
+    /// Nil until a part arrives: the toolbar then shows HEAD alone.
+    let snapshot: GitSnapshot?
     let palette: Palette
     let isCompact: Bool
     @FocusState private var filterFocused: Bool
@@ -202,24 +197,35 @@ private struct GitToolbar: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: "folder").font(fontSize.font(13)).foregroundStyle(.secondary)
-                Text(snapshot.repositoryName).font(fontSize.font(13, weight: .semibold))
-            }
-            .lineLimit(1)
-            if !isCompact {
-                if snapshot.worktreeName != nil {
-                    GitTag(text: "linked worktree", symbol: "rectangle.split.2x1", style: .tint(palette.colors.cyan), palette: palette)
+            if let snapshot {
+                HStack(spacing: 6) {
+                    Image(systemName: "folder").font(fontSize.font(13)).foregroundStyle(.secondary)
+                    Text(snapshot.repositoryName).font(fontSize.font(13, weight: .semibold))
                 }
-                if snapshot.upstream == nil, !snapshot.isDetached {
-                    GitTag(text: "no upstream", symbol: "cloud", style: .gray, palette: palette)
+                .lineLimit(1)
+            }
+            if let head = gitView.head {
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.branch").font(fontSize.font(12)).foregroundStyle(.secondary)
+                    Text(head).font(fontSize.font(13)).truncationMode(.middle)
                 }
+                .lineLimit(1)
             }
-            if let title = snapshot.operationTitle {
-                GitTag(text: title, symbol: Self.symbol(for: snapshot.operation), style: .tint(palette.colors.yellow), palette: palette)
-                    .help(snapshot.operation?.commitBlock ?? "\(title): m continues or aborts it.")
+            if let snapshot {
+                if !isCompact {
+                    if snapshot.worktreeName != nil {
+                        GitTag(text: "linked worktree", symbol: "rectangle.split.2x1", style: .tint(palette.colors.cyan), palette: palette)
+                    }
+                    if snapshot.upstream == nil, !snapshot.isDetached {
+                        GitTag(text: "no upstream", symbol: "cloud", style: .gray, palette: palette)
+                    }
+                }
+                if let title = snapshot.operationTitle {
+                    GitTag(text: title, symbol: Self.symbol(for: snapshot.operation), style: .tint(palette.colors.yellow), palette: palette)
+                        .help(snapshot.operation?.commitBlock ?? "\(title): m continues or aborts it.")
+                }
+                if let comparison = snapshot.comparison { aheadBehind(comparison) }
             }
-            if let comparison = snapshot.comparison { aheadBehind(comparison) }
             if let text = comparingText {
                 GitTag(text: text, symbol: "arrow.left.arrow.right", style: .tint(palette.colors.magenta), palette: palette)
                     .help("W on the base, or ⎋, ends the comparison")
@@ -263,16 +269,19 @@ private struct GitToolbar: View {
         .accessibilityLabel(shownText)
     }
 
-    /// The text the toolbar shows, for the accessibility label.
+    /// The text the toolbar shows, for the accessibility label, with "Reading…" while its spinner turns for a read.
     private var shownText: String {
-        var parts = [snapshot.repositoryName]
-        if snapshot.worktreeName != nil { parts.append("linked worktree") }
-        if snapshot.upstream == nil, !snapshot.isDetached { parts.append("no upstream") }
-        if let title = snapshot.operationTitle { parts.append(title) }
-        if let comparison = snapshot.comparison { parts.append("↑\(comparison.ahead) ↓\(comparison.behind) vs \(comparison.base)") }
+        var parts = [snapshot?.repositoryName, gitView.head].compactMap { $0 }
+        if let snapshot {
+            if snapshot.worktreeName != nil { parts.append("linked worktree") }
+            if snapshot.upstream == nil, !snapshot.isDetached { parts.append("no upstream") }
+            if let title = snapshot.operationTitle { parts.append(title) }
+            if let comparison = snapshot.comparison { parts.append("↑\(comparison.ahead) ↓\(comparison.behind) vs \(comparison.base)") }
+        }
         if let text = comparingText { parts.append(text) }
         if let text = copiedText { parts.append(text) }
         parts += gitView.networkActivity
+        if gitView.isReading { parts.append("Reading…") }
         return parts.joined(separator: " · ")
     }
 
@@ -442,12 +451,14 @@ private struct GitListHeader: View {
                     .padding(.leading, 6)
             }
             Spacer(minLength: 4)
-            Text(verbatim: "\(gitView.count(for: level))")
-                .font(fontSize.font(11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 7)
-                .frame(height: fontSize(18))
-                .background(Capsule().fill(palette.fill2))
+            if gitView.isRead(level.list) {
+                Text(verbatim: "\(gitView.count(for: level))")
+                    .font(fontSize.font(11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 7)
+                    .frame(height: fontSize(18))
+                    .background(Capsule().fill(palette.fill2))
+            }
         }
         .padding(.leading, 6)
         .padding(.trailing, 10)
@@ -1022,7 +1033,7 @@ private struct GitDiffPane: View {
 
     private var emptyState: some View {
         VStack(spacing: 8) {
-            if gitView.list == .changes, gitView.snapshot?.changes.isEmpty == true {
+            if gitView.list == .changes, gitView.isRead(.changes), gitView.snapshot?.changes.isEmpty == true {
                 Image(systemName: "checkmark.circle").font(interfaceFontSize.font(28, weight: .light)).foregroundStyle(.tertiary)
                 Text("Working tree clean").font(interfaceFontSize.font(13)).foregroundStyle(.secondary)
             }

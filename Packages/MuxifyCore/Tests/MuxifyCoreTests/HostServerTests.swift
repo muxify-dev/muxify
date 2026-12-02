@@ -178,7 +178,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let client = try await connect()
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
-                                                  "status-line", "board", "go-to", "bench-line", "conversation", "approvals"])
+                                                  "status-line", "board", "go-to", "bench-line", "conversation", "approvals", "git-parts"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")

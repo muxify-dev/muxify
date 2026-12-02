@@ -350,7 +350,16 @@ final class GitView {
     private(set) var isOpen = false
     /// The Window's folder, which may be anywhere in the repository.
     private(set) var folder = ""
+    /// The parts read so far as one snapshot, which the lists, the toolbar and the writes read: the `status` read with the
+    /// Changes part in it. Its changes are empty until the Changes part is read.
     private(set) var snapshot: GitSnapshot?
+    /// The Changes part (ADR 0122): from the `changes` read, or from `status` on a Host Server without `git-parts`.
+    private(set) var changesPart = PartRead<GitChangesPart>.waiting
+    /// Branches, History and Stashes, from the `status` read.
+    private(set) var statusPart = PartRead<GitSnapshot>.waiting
+    /// A pane whose part has not arrived says "Reading…" once the open is 200 ms old; before then it is blank.
+    private(set) var saysReading = false
+    /// Every part failed, as for a folder in no repository: the Git View shows only why.
     private(set) var error: String?
     /// Reading on opening or after R, when the toolbar shows a spinner.
     private(set) var isReading = false
@@ -445,6 +454,7 @@ final class GitView {
     @ObservationIgnored private var opening: Opening?
     /// The diff the Git View waits to show, and what its `git_view` line times it from, by system uptime.
     @ObservationIgnored private var awaitedDiff: (id: String, since: GitViewRecord.Since, start: TimeInterval)?
+    @ObservationIgnored private var readingWork: DispatchWorkItem?
     @ObservationIgnored private var contentWork: DispatchWorkItem?
     @ObservationIgnored private var loadingID: String?
     @ObservationIgnored private var logWork: DispatchWorkItem?
@@ -525,6 +535,8 @@ final class GitView {
         if folder != window.path {
             folder = window.path
             snapshot = nil
+            changesPart = .waiting
+            statusPart = .waiting
             error = nil
             content = nil
             diffRows = []
@@ -542,7 +554,24 @@ final class GitView {
         if snapshot != nil { showSelection() }
         takeFocus()
         refresh(showingProgress: true)
+        sayReadingSoon()
         startRefreshing()
+    }
+
+    /// A part still waiting 200 ms after the open says "Reading…", so a fast part never flashes it.
+    private func sayReadingSoon() {
+        readingWork?.cancel()
+        saysReading = false
+        guard changesPart.isWaiting || statusPart.isWaiting else { return }
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.saysReading = true } }
+        readingWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    /// HEAD as the toolbar shows it: the Changes part's, or before it arrives, what the header's last HEAD read of the
+    /// folder showed.
+    var head: String? {
+        changesPart.value?.head ?? store?.head(of: folder)
     }
 
     /// Gives Focus back to the view that had it before the Git View opened, when the key view has it now. Else the
@@ -820,13 +849,23 @@ final class GitView {
 
     var rows: [Row] { rows(for: level) }
 
+    /// Whether the part a list shows is read: Changes the Changes part, every other list `status`.
+    func isRead(_ list: GitList) -> Bool {
+        list == .changes ? changesPart.value != nil : statusPart.value != nil
+    }
+
     /// A list's rows: the Changes and Diff files as trees, and commits with
     /// their graph. A filter shows the matches with their folders open.
+    /// While its part is not read, none, then "Reading…", or why its read failed.
     func rows(for level: Level) -> [Row] {
+        func note(_ text: String) -> [Row] { [Row(text: text)] }
+        if !isRead(level.list) {
+            if let failure = level.list == .changes ? changesPart.failure : statusPart.failure { return note(failure) }
+            return saysReading ? note("Reading…") : []
+        }
         guard let snapshot else { return [] }
         let matches = Self.matcher(level.filter)
         let isFiltered = !level.filter.isEmpty
-        func note(_ text: String) -> [Row] { [Row(text: text)] }
         switch level.list {
         case .changes:
             let changes = snapshot.changes.filter { matches(.change($0)) }
@@ -3239,38 +3278,67 @@ final class GitView {
     // MARK: Loading
 
     /// Reads the repository again: on opening, with R, every 10 seconds,
-    /// when Muxify comes to the front and when the repository changes. Each
-    /// list keeps its selection. `done` runs when the read ends, or at once
-    /// when none starts.
+    /// when Muxify comes to the front and when the repository changes. The
+    /// Changes part and `status` are read side by side, and each shows as it
+    /// arrives; a Host Server without `git-parts` is sent `status` alone,
+    /// which holds the Changes part too (ADR 0122). Each list keeps its
+    /// selection. `done` runs when the reads end, or at once when none starts.
     func refresh(showingProgress: Bool = false, then done: (() -> Void)? = nil) {
         guard isOpen, let store else { done?(); return }
         snapshotGeneration += 1
         let generation = snapshotGeneration
         if showingProgress { isReading = true }
+        let inParts = store.link.features.contains(.gitParts)
+        var waiting = inParts ? 2 : 1
+        // An answer of an older refresh shows nothing, so a later read is never replaced by an earlier one.
+        let answered = { (gitView: GitView?, show: (GitView) -> Void) in
+            waiting -= 1
+            if let gitView, gitView.isOpen, gitView.snapshotGeneration == generation {
+                if waiting == 0 { gitView.isReading = false }
+                show(gitView)
+            }
+            if waiting == 0 { done?() }
+        }
+        if inParts {
+            readGit(.changes(folder: folder), \.changes) { [weak self] result in
+                answered(self) { gitView in
+                    gitView.apply(changes: PartRead(result))
+                    gitView.openingRead()
+                }
+            }
+        }
         readGit(.status(folder: folder), \.snapshot) { [weak self] result in
-            defer { done?() }
-            guard let self, self.isOpen, self.snapshotGeneration == generation else { return }
-            self.isReading = false
-            switch result {
-            case .success(let snapshot):
-                self.apply(snapshot)
-                self.openingRead()
-            case .failure(let error):
-                self.snapshot = nil
-                self.content = nil
-                self.diffRows = []
-                self.fileHeader = nil
-                self.error = Self.message(for: error)
-                self.opening = nil
+            answered(self) { gitView in
+                let status = PartRead(result)
+                gitView.apply(changes: inParts ? nil : status.map(\.changesPart), status: status)
+                if !inParts { gitView.openingRead() }
             }
         }
     }
 
-    /// Shows a read of the repository. Each list keeps its selection, else
-    /// selects what's now where it was; a list whose branch or stash is
-    /// gone closes.
+    /// Shows a read of the repository whole, as `status` reads it.
     func apply(_ next: GitSnapshot) {
+        apply(changes: .read(next.changesPart), status: .read(next))
+    }
+
+    /// Shows the parts that answered. Each list keeps its selection, else
+    /// selects what's now where it was; a list whose branch or stash is
+    /// gone closes. Once every part failed, the Git View shows only why.
+    private func apply(changes: PartRead<GitChangesPart>? = nil, status: PartRead<GitSnapshot>? = nil) {
         let previous = levels.mapValues { $0.map { items(for: $0).map(\.id) } }
+        if let changes { changesPart = changes }
+        if let status { statusPart = status }
+        guard let next = Self.merged(changesPart, statusPart) else {
+            snapshot = nil
+            if let failure = changesPart.failure, statusPart.failure != nil {
+                content = nil
+                diffRows = []
+                fileHeader = nil
+                error = failure
+                opening = nil
+            }
+            return
+        }
         error = nil
         // A message written for one repository is never committed to
         // another, as when the Window's folder is now in another one.
@@ -3293,10 +3361,28 @@ final class GitView {
             levels[.changes]?[0].selection = change.id
         }
         readBranchLog()
-        loadContent(reload: true)
+        // A change's diff is read again with the Changes part, any other diff with `status`.
+        if tab == .changes ? changes != nil : status != nil { loadContent(reload: true) }
         if asksToContinue, !isWriting {
             asksToContinue = false
             if menu == nil, prompt == nil, !next.changes.contains(where: \.isConflict) { askToContinue(next) }
+        }
+    }
+
+    /// The parts read as one snapshot: `status` with the Changes part in it. Changes lists nothing until its own part
+    /// is read.
+    private static func merged(_ changes: PartRead<GitChangesPart>, _ status: PartRead<GitSnapshot>) -> GitSnapshot? {
+        switch (changes.value, status.value) {
+        case (let changes?, var status?):
+            status.changesPart = changes
+            return status
+        case (let changes?, nil):
+            return GitSnapshot(changes)
+        case (nil, var status?):
+            status.changes = []
+            return status
+        case (nil, nil):
+            return nil
         }
     }
 
@@ -3487,6 +3573,33 @@ final class GitView {
                     self.wantsEditor = false
                     self.openInEditor()
                 }
+            }
+        }
+    }
+
+    /// A part of the Git View's read of a repository (ADR 0122): waiting for its first answer, read, or failed with what
+    /// the Git View says. A read again keeps what was read until it answers.
+    enum PartRead<Value: Equatable>: Equatable {
+        case waiting
+        case read(Value)
+        case failed(String)
+
+        init(_ result: Result<Value, Error>) {
+            switch result {
+            case .success(let value): self = .read(value)
+            case .failure(let error): self = .failed(GitReader.message(for: error))
+            }
+        }
+
+        var value: Value? { if case .read(let value) = self { value } else { nil } }
+        var failure: String? { if case .failed(let message) = self { message } else { nil } }
+        var isWaiting: Bool { self == .waiting }
+
+        func map<Other: Equatable>(_ transform: (Value) -> Other) -> PartRead<Other> {
+            switch self {
+            case .waiting: .waiting
+            case .read(let value): .read(transform(value))
+            case .failed(let message): .failed(message)
             }
         }
     }

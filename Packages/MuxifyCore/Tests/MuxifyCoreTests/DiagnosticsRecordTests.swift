@@ -186,6 +186,7 @@ final class DiagnosticsRecordTests: XCTestCase {
         snapshot.commits = (1...3).map { GitCommit(sha: "abc\($0)", author: "Me", date: date, tags: [], subject: "secret \($0)") }
         let records: [GitViewRecord] = [
             .frame(open: 0.0124),
+            .read(.changes(folder: root + "/Sources"), took: 0.0817, answer: .changes(snapshot.changesPart), open: 0.083),
             .read(.status(folder: root + "/Sources"), took: 0.3906, answer: .snapshot(snapshot), open: 0.3921),
             .read(.change(root: root, path: "Sources/secret.swift", from: nil, context: 3, groups: [.staged]), took: 0.021,
                   answer: .text("diff --git a/Sources/secret.swift"), open: 0.42),
@@ -198,6 +199,7 @@ final class DiagnosticsRecordTests: XCTestCase {
         let lines = records.map { $0.record.line(at: date) }
         XCTAssertEqual(lines, [
             "2026-11-11 17:07:34.120 git_view event=frame open_ms=12",
+            "2026-11-11 17:07:34.120 git_view event=read read=changes ms=82 open_ms=83 files=2",
             "2026-11-11 17:07:34.120 git_view event=read read=status ms=391 open_ms=392 commits=3 files=2",
             "2026-11-11 17:07:34.120 git_view event=read read=change ms=21 open_ms=420",
             "2026-11-11 17:07:34.120 git_view event=read read=log ms=50 commits=3",

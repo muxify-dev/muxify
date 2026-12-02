@@ -3,13 +3,14 @@ import MuxifyCore
 
 // `make bench-git REPOS="<path> <path> …"`: times the reads the Git View sends for each repository, as the app runs
 // them on this Mac: through `GitReader` and its `/bin/sh` scripts, with the PATH the app gives its child processes. It
-// prints each read's minimum and median over `runs` runs, in milliseconds, and the sum of the reads sent on opening.
+// prints each read's minimum and median over `runs` runs, in milliseconds, and the sum of the reads that the open waits on
+// in turn for Changes and its first diff.
 // It only reads: the reads write nothing to a repository (`GIT_OPTIONAL_LOCKS=0`), and it starts no tmux.
 
 /// How many times each read runs.
 let runs = 5
 
-/// A read the bench times, and when the Git View sends it: `open`, or the tab that sends it.
+/// A read the bench times, and when the Git View sends it: `open`, `beside` the open's reads, or the tab that sends it.
 struct Timed {
     let read: GitRead
     let when: String
@@ -19,10 +20,11 @@ struct Timed {
     var isOnOpen: Bool { when == "open" }
 }
 
-/// The reads the Git View sends for the repository that `snapshot` read: on opening, `status` and the first change's
-/// diff; then the HEAD commit's diff in History, and a branch's log in Branches.
+/// The reads the Git View sends for the repository that `snapshot` read: on opening, `changes` and then the first
+/// change's diff, with `status` beside them for the other tabs; then the HEAD commit's diff in History, and a branch's log
+/// in Branches.
 func reads(_ folder: String, _ snapshot: GitSnapshot) -> [Timed] {
-    var reads = [Timed(read: .status(folder: folder), when: "open")]
+    var reads = [Timed(read: .changes(folder: folder), when: "open"), Timed(read: .status(folder: folder), when: "beside")]
     if let change = snapshot.changes.first {
         reads.append(Timed(read: .change(root: snapshot.root, path: change.path, from: change.originalPath, context: 3,
                                          groups: change.groups), when: "open"))

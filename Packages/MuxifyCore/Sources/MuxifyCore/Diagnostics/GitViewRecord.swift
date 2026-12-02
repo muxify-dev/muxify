@@ -27,6 +27,8 @@ public enum GitViewRecord: Equatable, Sendable {
         case .snapshot(let snapshot)?:
             .read(name: read.name, took: took, failed: false, open: open, commits: snapshot.commits.count,
                   files: snapshot.changes.count)
+        case .changes(let changes)?:
+            .read(name: read.name, took: took, failed: false, open: open, commits: nil, files: changes.changes.count)
         case .log(let log)?:
             .read(name: read.name, took: took, failed: false, open: open, commits: log.commits.count, files: nil)
         case .text?, .remote?:

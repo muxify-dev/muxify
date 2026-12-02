@@ -52,24 +52,17 @@ public enum GitReads {
     /// How many commits the History, or a branch's commits, list.
     public static let commitLimit = 300
 
-    /// Takes the folder. Prints sections, each a line `\x1E<name>` and then
-    /// its output; only `error` when the folder isn't in a repository.
+    /// Takes the folder. Prints the Changes part's sections, each a line `\x1E<name>` and then its output; only `error`
+    /// when the folder isn't in a repository.
+    public static let changesScript = """
+    \(changesSections)
+    exit 0
+    """
+
+    /// Takes the folder. Prints the sections of `changesScript`, then those of the branches, the history and the
+    /// stashes.
     public static let snapshotScript = """
-    section() { printf '\\036%s\\n' "$1"; }
-    cd "$1" 2>/dev/null || { section error; printf 'No such folder: %s\\n' "$1"; exit 0; }
-    top=$(git rev-parse --show-toplevel 2>/dev/null) || { section error; printf 'Not a git repository: %s\\n' "$1"; exit 0; }
-    cd "$top" || exit 1
-    # Physical, like the common directory below, so a symlink isn't a worktree.
-    top=$(pwd -P)
-    export GIT_OPTIONAL_LOCKS=0
-    g() { git -c core.quotepath=off -c color.ui=never "$@"; }
-    section root; printf '%s\\n' "$top"
-    section common; (cd "$(g rev-parse --git-common-dir)" && pwd -P)
-    section head; g symbolic-ref -q --short HEAD || { printf 'detached '; g rev-parse -q --short HEAD; }
-    section status; g status --porcelain=v1 --branch -z --untracked-files=all
-    section unstaged; g diff --numstat -z --no-color --no-ext-diff 2>/dev/null
-    section staged; g diff --cached --numstat -z -M --no-color --no-ext-diff 2>/dev/null
-    section untracked; g ls-files -z --others --exclude-standard | xargs -0 wc -l 2>/dev/null
+    \(changesSections)
     section branches
     g for-each-ref --sort=-committerdate \\
         --format='%(HEAD)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(worktreepath)%00%(objectname)' refs/heads
@@ -94,6 +87,27 @@ public enum GitReads {
             printf '%s ' "$branch"; g rev-list --left-right --count "$branch...HEAD" -- 2>/dev/null || printf '\\n'
         done
     section stashes; g stash list --no-color --format='%gd%x00%H%x00%ct%x00%gs' 2>/dev/null
+    exit 0
+    """
+
+    /// The Changes part: the root, the common git directory, HEAD, the status, the staged, unstaged and untracked line
+    /// counts, and what git is in the middle of. It defines `section` and `g`, and leaves the folder at the root.
+    private static let changesSections = """
+    section() { printf '\\036%s\\n' "$1"; }
+    cd "$1" 2>/dev/null || { section error; printf 'No such folder: %s\\n' "$1"; exit 0; }
+    top=$(git rev-parse --show-toplevel 2>/dev/null) || { section error; printf 'Not a git repository: %s\\n' "$1"; exit 0; }
+    cd "$top" || exit 1
+    # Physical, like the common directory below, so a symlink isn't a worktree.
+    top=$(pwd -P)
+    export GIT_OPTIONAL_LOCKS=0
+    g() { git -c core.quotepath=off -c color.ui=never "$@"; }
+    section root; printf '%s\\n' "$top"
+    section common; (cd "$(g rev-parse --git-common-dir)" && pwd -P)
+    section head; g symbolic-ref -q --short HEAD || { printf 'detached '; g rev-parse -q --short HEAD; }
+    section status; g status --porcelain=v1 --branch -z --untracked-files=all
+    section unstaged; g diff --numstat -z --no-color --no-ext-diff 2>/dev/null
+    section staged; g diff --cached --numstat -z -M --no-color --no-ext-diff 2>/dev/null
+    section untracked; g ls-files -z --others --exclude-standard | xargs -0 wc -l 2>/dev/null
     # What git is in the middle of, from the files it keeps for it.
     section operation
     dir=$(g rev-parse --absolute-git-dir)
@@ -113,7 +127,6 @@ public enum GitReads {
     elif [ -f "$dir/BISECT_LOG" ]; then
         printf 'bisect\\n'
     fi
-    exit 0
     """
 
     /// Takes the folder, then git's arguments.
@@ -231,6 +244,36 @@ public enum GitReads {
     /// The snapshot, or what the Git View says instead of one.
     public static func parseSnapshot(_ output: String) -> Result<GitSnapshot, GitViewError> {
         let sections = sections(output)
+        return changes(sections).map { changes in
+            var snapshot = GitSnapshot(changes)
+            // The current branch first, as lazygit lists it.
+            let divergence = parseDivergence(sections["divergence"] ?? "")
+            let branches = parseBranches(sections["branches"] ?? "", bareRepository: trimmed(sections["bare"] ?? "")).map { branch in
+                var branch = branch
+                (branch.ahead, branch.behind) = divergence[branch.name] ?? (0, 0)
+                return branch
+            }
+            snapshot.branches = branches.filter(\.isHead) + branches.filter { !$0.isHead }
+            snapshot.remoteBranches = parseRemoteBranches(sections["remotebranches"] ?? "")
+            let previous = trimmed(sections["previous"] ?? "")
+            snapshot.previousBranch = branches.contains { $0.name == previous } ? previous : nil
+            snapshot.comparison = parseComparison(sections["comparison"] ?? "")
+            let main = trimmed(sections["main"] ?? "")
+            snapshot.mainBranch = main.isEmpty ? nil : main
+            let log = log(sections)
+            snapshot.commits = log.commits
+            snapshot.graph = log.graph
+            snapshot.stashes = parseStashes(sections["stashes"] ?? "")
+            return snapshot
+        }
+    }
+
+    /// `changesScript`'s output: the Changes part, or what the Git View says instead of one.
+    public static func parseChanges(_ output: String) -> Result<GitChangesPart, GitViewError> {
+        changes(sections(output))
+    }
+
+    private static func changes(_ sections: [String: String]) -> Result<GitChangesPart, GitViewError> {
         if let error = sections["error"] {
             return .failure(GitViewError(message: error.trimmingCharacters(in: .whitespacesAndNewlines)))
         }
@@ -240,45 +283,27 @@ public enum GitReads {
         let common = trimmed(sections["common"] ?? "")
         let headLine = trimmed(sections["head"] ?? "")
         let isDetached = headLine.hasPrefix("detached ")
-        var snapshot = GitSnapshot(
+        var changes = GitChangesPart(
             root: root,
             repositoryName: repositoryName(root: root, commonDirectory: common),
             worktreeName: worktreeName(root: root, commonDirectory: common),
+            commonDirectory: common,
             head: isDetached ? String(headLine.dropFirst("detached ".count)) : headLine,
             isDetached: isDetached
         )
-        snapshot.commonDirectory = common
         if !common.isEmpty {
-            snapshot.repositoryFolder = (common as NSString).lastPathComponent == ".git" ? (common as NSString).deletingLastPathComponent : common
+            changes.repositoryFolder = (common as NSString).lastPathComponent == ".git" ? (common as NSString).deletingLastPathComponent : common
         }
         let status = parseStatus(sections["status"] ?? "")
-        snapshot.changes = counted(status.changes, staged: parseNumstat(sections["staged"] ?? ""),
-                                   unstaged: parseNumstat(sections["unstaged"] ?? ""),
-                                   untracked: parseLineCounts(sections["untracked"] ?? ""))
-        snapshot.upstream = status.upstream
-        snapshot.ahead = status.ahead
-        snapshot.behind = status.behind
-        // The current branch first, as lazygit lists it.
-        let divergence = parseDivergence(sections["divergence"] ?? "")
-        let branches = parseBranches(sections["branches"] ?? "", bareRepository: trimmed(sections["bare"] ?? "")).map { branch in
-            var branch = branch
-            (branch.ahead, branch.behind) = divergence[branch.name] ?? (0, 0)
-            return branch
-        }
-        snapshot.branches = branches.filter(\.isHead) + branches.filter { !$0.isHead }
-        snapshot.remoteBranches = parseRemoteBranches(sections["remotebranches"] ?? "")
-        let previous = trimmed(sections["previous"] ?? "")
-        snapshot.previousBranch = branches.contains { $0.name == previous } ? previous : nil
-        snapshot.comparison = parseComparison(sections["comparison"] ?? "")
-        let main = trimmed(sections["main"] ?? "")
-        snapshot.mainBranch = main.isEmpty ? nil : main
-        let log = log(sections)
-        snapshot.commits = log.commits
-        snapshot.graph = log.graph
-        snapshot.stashes = parseStashes(sections["stashes"] ?? "")
-        snapshot.operation = parseOperation(sections["operation"] ?? "")
-        snapshot.mergeMessage = sections["merge_message"].map(parseMergeMessage)
-        return .success(snapshot)
+        changes.changes = counted(status.changes, staged: parseNumstat(sections["staged"] ?? ""),
+                                  unstaged: parseNumstat(sections["unstaged"] ?? ""),
+                                  untracked: parseLineCounts(sections["untracked"] ?? ""))
+        changes.upstream = status.upstream
+        changes.ahead = status.ahead
+        changes.behind = status.behind
+        changes.operation = parseOperation(sections["operation"] ?? "")
+        changes.mergeMessage = sections["merge_message"].map(parseMergeMessage)
+        return .success(changes)
     }
 
     /// `logScript`'s output.

@@ -1,0 +1,8 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["git-parts"],"protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"git":{"changes":{"folder":"/home/me/app/Sources"}}}}
+{"end":{"ok":{"ahead":1,"behind":0,"changes":[{"path":"Sources/App.swift","status":"UU"},{"additions":3,"deletions":1,"path":"README.md","status":"M "},{"additions":0,"deletions":0,"original_path":"Sources/Old.swift","path":"Sources/New.swift","status":"R "},{"additions":12,"deletions":0,"path":"notes.txt","status":"??"}],"common_directory":"/home/me/app/.git","detached":false,"head":"main","merge_message":"Merge branch 'feature'","operation":{"kind":"merge","shas":["9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"]},"repository_folder":"/home/me/app","repository_name":"app","root":"/home/me/app","upstream":"origin/main"}},"id":1,"kind":"end"}
+{"id":2,"kind":"request","request":{"git":{"changes":{"folder":"/home/me"}}}}
+{"end":{"error":{"code":"failed","message":"Not a git repository: /home/me"}},"id":2,"kind":"end"}
+{"id":3,"kind":"request","request":{"git":{"changes":{"folder":"/home/me/app"}}}}
+{"end":{"error":{"code":"unsupported","message":"this client did not declare the capability git-parts"}},"id":3,"kind":"end"}

@@ -95,12 +95,15 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return try await gitNetworkAnswer(network, ask)
     }
 
-    /// What `git` answers; nil throws `unsupported`, as a link without `.git` does.
-    var gitAnswer: ((GitRead) throws -> GitAnswer)?
+    /// What `git` answers, which may wait, as a slow read does; nil throws `unsupported`, as a link without `.git` does.
+    var gitAnswer: ((GitRead) async throws -> GitAnswer)?
+    /// Every read the store sent, in order.
+    private(set) var gitReads: [GitRead] = []
 
     func git(_ read: GitRead) async throws -> GitAnswer {
+        gitReads.append(read)
         guard let gitAnswer else { throw EnvironmentLinkError.unsupported("The Git View") }
-        return try gitAnswer(read)
+        return try await gitAnswer(read)
     }
 
     /// What `writeGit` answers; nil throws `unsupported`, as a link without `.git` does.

@@ -25,7 +25,7 @@ public enum HostProtocol {
     /// What the Mac uses of a Host Server's capabilities.
     public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
                                                    HostCapability.conversation.rawValue,
-                                                   HostCapability.approvals.rawValue]
+                                                   HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -74,6 +74,10 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// `head.approvals`, the `approval` and `approval_closed` items, and `answer`. A client that did not declare it gets
     /// none of them, and its subscription never holds a hook.
     case approvals
+    /// The Git View's reads in parts (ADR 0122): the `changes` case of a `git` request, which answers the Changes part as
+    /// a `GitChangesPart`. The Mac sends it only to a server that declared it; an older server's Git View reads `status`
+    /// alone and takes its Changes part from that.
+    case gitParts = "git-parts"
 }
 
 /// The `kind` of a frame.
@@ -276,7 +280,8 @@ public enum HostRequest: Codable, Equatable, Sendable {
         case .statusLine: return .statusLine
         case .conversationEntries, .say: return .conversation
         case .answer: return .approvals
-        case .ping, .shutdown, .markRead, .view, .topicChoices, .worktreeStarts, .adoptWorktrees, .claimOpen, .releaseOpen, .git, .gitWrite,
+        case .git(let read): return read.capability
+        case .ping, .shutdown, .markRead, .view, .topicChoices, .worktreeStarts, .adoptWorktrees, .claimOpen, .releaseOpen, .gitWrite,
              .gitNetwork, .upload, .colours:
             return nil
         }

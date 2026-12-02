@@ -7,6 +7,9 @@ public enum GitRead: Codable, Equatable, Sendable {
     /// The repository of the folder, answered as a `GitSnapshot`. A folder in no repository fails with the Git View's
     /// "Not a git repository" message.
     case status(folder: String)
+    /// The Changes part of the folder's repository (ADR 0122), answered as a `GitChangesPart`: what `status` answers for
+    /// it, read by the same git commands. A folder in no repository fails as it does for `status`. Needs `git-parts`.
+    case changes(folder: String)
     /// A branch's history, answered as a `GitLog`.
     case log(root: String, branch: String)
     /// A change's or a folder's diff, `groups` in the order the diff pane shows them, each after a line `\n\x1E<group>`;
@@ -28,12 +31,13 @@ public enum GitRead: Codable, Equatable, Sendable {
 
     /// What the read answers.
     public enum Answer: Sendable {
-        case snapshot, log, text, remote
+        case snapshot, changes, log, text, remote
     }
 
     public var answer: Answer {
         switch self {
         case .status: .snapshot
+        case .changes: .changes
         case .log: .log
         case .change, .range, .commit, .stash, .fileExists: .text
         case .upstream, .origin: .remote
@@ -45,6 +49,7 @@ public enum GitRead: Codable, Equatable, Sendable {
     public var name: String {
         switch self {
         case .status: "status"
+        case .changes: "changes"
         case .log: "log"
         case .change: "change"
         case .range: "range"
@@ -60,7 +65,16 @@ public enum GitRead: Codable, Equatable, Sendable {
     public var timeout: TimeInterval {
         switch answer {
         case .remote: 10
-        case .snapshot, .log, .text: 30
+        case .snapshot, .changes, .log, .text: 30
+        }
+    }
+
+    /// The capability that a `git` request of the read needs (ADR 0086): the Mac sends it only to a Host Server that
+    /// declared it, and the server serves it only to a client that did. Nil for the protocol's base.
+    public var capability: HostCapability? {
+        switch self {
+        case .changes: .gitParts
+        case .status, .log, .change, .range, .commit, .stash, .upstream, .origin, .fileExists: nil
         }
     }
 }
@@ -80,11 +94,13 @@ public struct GitRemote: Codable, Equatable, Sendable {
 /// What a `GitRead` answered.
 public enum GitAnswer: Equatable, Sendable {
     case snapshot(GitSnapshot)
+    case changes(GitChangesPart)
     case log(GitLog)
     case text(String)
     case remote(GitRemote)
 
     public var snapshot: GitSnapshot? { if case .snapshot(let value) = self { value } else { nil } }
+    public var changes: GitChangesPart? { if case .changes(let value) = self { value } else { nil } }
     public var log: GitLog? { if case .log(let value) = self { value } else { nil } }
     public var text: String? { if case .text(let value) = self { value } else { nil } }
     public var remote: GitRemote? { if case .remote(let value) = self { value } else { nil } }
@@ -104,6 +120,8 @@ public struct GitReader: Sendable {
         switch read {
         case .status(let folder):
             return .snapshot(try GitReads.parseSnapshot(script(GitReads.snapshotScript, [folder], read)).get())
+        case .changes(let folder):
+            return .changes(try GitReads.parseChanges(script(GitReads.changesScript, [folder], read)).get())
         case .log(let root, let branch):
             return .log(GitReads.parseLog(try script(GitReads.logScript, [root, branch], read)))
         case .change(let root, let path, let from, let context, let groups):

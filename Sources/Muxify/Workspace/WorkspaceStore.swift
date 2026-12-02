@@ -2924,19 +2924,24 @@ final class WorkspaceStore {
         gitView(for: id).toggle()
     }
 
-    /// Whether each folder of this Environment is in a git repository, as the header's HEAD read last told it.
-    /// A folder no read has told is unknown, and a read that could not tell changes nothing, so a Window switch
+    /// Whether each folder of this Environment is in a git repository, and its HEAD, as the header's HEAD read last told
+    /// it. A folder no read has told is unknown, and a read that could not tell changes nothing, so a Window switch
     /// keeps what its folder showed. Cleared with the server state, so each Environment has its own.
-    private(set) var repositoryFacts: [String: Bool] = [:]
+    private(set) var repositoryFacts: [String: GitHeadRead] = [:]
 
     /// True or false once a HEAD read told it; nil while unknown.
     func isRepository(_ folder: String) -> Bool? {
-        repositoryFacts[folder]
+        repositoryFacts[folder]?.isRepository
+    }
+
+    /// The branch, or the short commit of a detached HEAD, that the header's last HEAD read of the folder showed.
+    func head(of folder: String) -> String? {
+        repositoryFacts[folder]?.head
     }
 
     func recordHeadRead(_ read: GitHeadRead, of folder: String) {
-        guard let fact = read.isRepository, repositoryFacts[folder] != fact else { return }
-        repositoryFacts[folder] = fact
+        guard read.isRepository != nil, repositoryFacts[folder] != read else { return }
+        repositoryFacts[folder] = read
     }
 
     /// The folder, home shown as `~`, when a Git View may not open on it because it is in no repository. Nil while

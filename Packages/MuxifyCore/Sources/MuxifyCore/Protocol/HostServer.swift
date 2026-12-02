@@ -426,6 +426,7 @@ final class HostEnvironment: @unchecked Sendable {
             }
             switch answer {
             case .snapshot(let snapshot): request.finish(snapshot)
+            case .changes(let changes): request.finish(changes)
             case .log(let log): request.finish(log)
             case .remote(let remote): request.finish(remote)
             case .text(let text):

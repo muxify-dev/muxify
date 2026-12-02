@@ -67,6 +67,36 @@ public struct GitSnapshot: Codable, Equatable, Sendable {
         case mergeMessage = "merge_message"
     }
 
+    /// A snapshot of the Changes part alone, with no branch, commit or stash read yet.
+    public init(_ changes: GitChangesPart) {
+        self.init(root: changes.root, repositoryName: changes.repositoryName, head: changes.head)
+        changesPart = changes
+    }
+
+    /// The fields that the `changes` read answers (ADR 0122).
+    public var changesPart: GitChangesPart {
+        get {
+            GitChangesPart(root: root, repositoryName: repositoryName, worktreeName: worktreeName, repositoryFolder: repositoryFolder,
+                           commonDirectory: commonDirectory, head: head, isDetached: isDetached, upstream: upstream, ahead: ahead,
+                           behind: behind, changes: changes, operation: operation, mergeMessage: mergeMessage)
+        }
+        set {
+            root = newValue.root
+            repositoryName = newValue.repositoryName
+            worktreeName = newValue.worktreeName
+            repositoryFolder = newValue.repositoryFolder
+            commonDirectory = newValue.commonDirectory
+            head = newValue.head
+            isDetached = newValue.isDetached
+            upstream = newValue.upstream
+            ahead = newValue.ahead
+            behind = newValue.behind
+            changes = newValue.changes
+            operation = newValue.operation
+            mergeMessage = newValue.mergeMessage
+        }
+    }
+
     /// The current branch's history.
     public var log: GitLog { GitLog(commits: commits, graph: graph) }
 
@@ -92,6 +122,54 @@ public struct GitSnapshot: Codable, Equatable, Sendable {
         case .bisect?: return "Bisecting"
         case nil: return nil
         }
+    }
+}
+
+/// The Changes part of a repository (ADR 0122), which the `changes` read answers: the Worktree's root, HEAD, what git is
+/// in the middle of, and the changed files with their line counts. Its fields are `GitSnapshot`'s, named as they are there.
+public struct GitChangesPart: Codable, Equatable, Sendable {
+    public var root: String
+    public var repositoryName: String
+    public var worktreeName: String?
+    public var repositoryFolder = ""
+    public var commonDirectory = ""
+    public var head: String
+    public var isDetached = false
+    public var upstream: String?
+    public var ahead = 0
+    public var behind = 0
+    public var changes: [GitChange] = []
+    public var operation: GitOperation?
+    public var mergeMessage: String?
+
+    public init(root: String, repositoryName: String, worktreeName: String? = nil, repositoryFolder: String = "",
+                commonDirectory: String = "", head: String, isDetached: Bool = false, upstream: String? = nil, ahead: Int = 0,
+                behind: Int = 0, changes: [GitChange] = [], operation: GitOperation? = nil, mergeMessage: String? = nil) {
+        self.root = root
+        self.repositoryName = repositoryName
+        self.worktreeName = worktreeName
+        self.repositoryFolder = repositoryFolder
+        self.commonDirectory = commonDirectory
+        self.head = head
+        self.isDetached = isDetached
+        self.upstream = upstream
+        self.ahead = ahead
+        self.behind = behind
+        self.changes = changes
+        self.operation = operation
+        self.mergeMessage = mergeMessage
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case root
+        case repositoryName = "repository_name"
+        case worktreeName = "worktree_name"
+        case repositoryFolder = "repository_folder"
+        case commonDirectory = "common_directory"
+        case head
+        case isDetached = "detached"
+        case upstream, ahead, behind, changes, operation
+        case mergeMessage = "merge_message"
     }
 }
 

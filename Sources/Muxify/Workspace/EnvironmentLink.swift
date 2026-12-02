@@ -20,8 +20,10 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     static let conversation = EnvironmentFeatures(rawValue: 1 << 4)
     /// The Approvals of a Pane's conversation, which a Chat View shows as cards and answers (ADR 0110).
     static let approvals = EnvironmentFeatures(rawValue: 1 << 5)
+    /// The Git View's reads in parts (ADR 0122). A Host Server without `git-parts` answers only the whole `status` read.
+    static let gitParts = EnvironmentFeatures(rawValue: 1 << 6)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals]
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces

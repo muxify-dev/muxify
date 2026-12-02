@@ -166,6 +166,32 @@ final class ProtocolWireTests: XCTestCase {
         ] + (try codexApprovalFrames())
     }
 
+    /// The Git View's reads in parts (`git-parts`), pinned in `10-git-parts`. A client that declared it reads a folder's
+    /// Changes part with `changes`: the Worktree's root, HEAD, the merge in progress with its message, and the changed files
+    /// with their line counts, one of them in conflict, one renamed and one untracked. A folder in no repository ends `failed`
+    /// with the Git View's message, as `status` does, and a client that did not declare it is answered `unsupported`.
+    private func gitPartsFrames() throws -> [Data] {
+        let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals", "git-parts"]
+        let changes = GitChangesPart(
+            root: "/home/me/app", repositoryName: "app", repositoryFolder: "/home/me/app", commonDirectory: "/home/me/app/.git",
+            head: "main", upstream: "origin/main", ahead: 1,
+            changes: [GitChange(index: "U", worktree: "U", path: "Sources/App.swift"),
+                      GitChange(index: "M", worktree: " ", path: "README.md", additions: 3, deletions: 1),
+                      GitChange(index: "R", worktree: " ", path: "Sources/New.swift", originalPath: "Sources/Old.swift", additions: 0, deletions: 0),
+                      GitChange(index: "?", worktree: "?", path: "notes.txt", additions: 12, deletions: 0)],
+            operation: .merge(["9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"]), mergeMessage: "Merge branch 'feature'")
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["git-parts"])),
+            try ProtocolLine.request(id: 1, HostRequest.git(.changes(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 1, changes),
+            try ProtocolLine.request(id: 2, HostRequest.git(.changes(folder: "/home/me"))),
+            ProtocolLine.error(id: 2, ProtocolError(.failed, "Not a git repository: /home/me")),
+            try ProtocolLine.request(id: 3, HostRequest.git(.changes(folder: "/home/me/app"))),
+            ProtocolLine.error(id: 3, ProtocolError(.unsupported, "this client did not declare the capability git-parts")),
+        ]
+    }
+
     /// A Codex Pane's Approvals: the command one, made from a `PermissionRequest` payload, and the read-only question, made
     /// from a `request_user_input` call in the Transcript.
     private func codexApprovalFrames() throws -> [Data] {
@@ -701,7 +727,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line", "conversation", "approvals"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -816,7 +842,8 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals"], "the Mac declares it, so the server serves it")
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts"],
+                       "the Mac declares it, so the server serves it")
     }
 
     func testTheBenchLineRequestsAndFailureKindsArePinned() throws {
@@ -975,8 +1002,9 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(9), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
-                                                                     "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals"])
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(10), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+                                                                      "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
+                                                                      "10-git-parts"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -993,7 +1021,10 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try gitPartsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "9-approvals" {
+                XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the Approvals' messages still encode as pinned")
             }
             if folder.lastPathComponent == "8-conversation" {
                 XCTAssertEqual(lines, try conversationFrames().map { $0.dropLast() }, "the Conversation Feed's messages still encode as pinned")

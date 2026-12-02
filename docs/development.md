@@ -305,11 +305,11 @@ The app then writes to `~/Library/Logs/Muxify/`:
   - `event=frame`: `open_ms`, from the open (its key, menu item or button)
     to the Git View's frame first drawn.
   - `event=read`, for each read the Git View sends: `read`, its `GitRead`
-    case, such as `status` or `change`; `ms`, how long it took; `open_ms`,
-    from the open to its answer, for a read sent while the open is timed;
-    `failed=true` only when it failed; and `commits` and `files`, the
+    case, such as `changes`, `status` or `change`; `ms`, how long it took;
+    `open_ms`, from the open to its answer, for a read sent while the open is
+    timed; `failed=true` only when it failed; and `commits` and `files`, the
     commits and changed files its answer holds, only for an answer that
-    holds them (`status`, and `commits` for `log`).
+    holds them (`status`, `files` for `changes`, and `commits` for `log`).
   - `event=diff`, when a diff that the Git View waited for shows:
     `open_ms`, from the open to its first diff, or `selection_ms`, from the
     selection that asked for it; `from`, `git` when git was read for it or
@@ -317,9 +317,11 @@ The app then writes to `~/Library/Logs/Muxify/`:
     diff's rows.
 
   An open is timed until its frame and its first diff have shown and its
-  read of the repository has answered; an open with nothing to show in the
-  diff pane waits for no diff. A diff read again after a refresh writes no
-  `diff` record. The records name no path, branch or repository.
+  Changes part has answered; an open with nothing to show in the diff pane
+  waits for no diff. The open reads `changes` and `status` side by side, or
+  `status` alone from a Host Server without the `git-parts` capability. A
+  diff read again after a refresh writes no `diff` record. The records name
+  no path, branch or repository.
 - When a day's file opens, every Diagnostics log file last written over 7 days
   ago is deleted, the older `muxify.log` and `muxify.1.log` too.
 - Once a day's file passes 50 MB, it writes one `limit` line, and for the rest
@@ -360,13 +362,15 @@ A verify run writes these files into its sandbox's `logs/`, never into yours.
 To time the Git View's reads on real repositories, run
 `make bench-git REPOS="<path> <path> …"`. It builds MuxifyCore's `GitBench`
 in Release and, for each repository, runs the reads the Git View sends:
-`status` and the first change's diff on opening, the HEAD commit's diff in
-History and a branch's log in Branches. They run through the app's
-`GitReader` and `/bin/sh` scripts, with the PATH the app gives its child
-processes when the Finder starts it; the first line names the git that PATH
-finds. It prints each read's minimum and median over 5 runs, in
-milliseconds, and the sum of the reads sent on opening. Its timings are for
-a Release build, as the Git View's targets are, while `make build` is Debug.
+`changes` and the first change's diff on opening, `status` beside them, the
+HEAD commit's diff in History and a branch's log in Branches. They run
+through the app's `GitReader` and `/bin/sh` scripts, with the PATH the app
+gives its child processes when the Finder starts it; the first line names
+the git that PATH finds. It prints each read's minimum and median over 5
+runs, in milliseconds, and the open sum: `changes` and then the first
+change's diff, which the open waits on in turn before Changes and its diff
+show. Its timings are for a Release build, as the Git View's targets are,
+while `make build` is Debug.
 It only reads: it writes nothing to a repository and starts no tmux.
 
 ## Releases and Tip Builds

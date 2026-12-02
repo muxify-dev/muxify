@@ -12,7 +12,10 @@ nothing. The Git View opens through its View menu item, "Show Git View".
 Accessibility identifiers of the Git View:
     git-view                 the Git View; its actions are the keys
     git-toolbar              the toolbar; its label is the text it shows, joined by " · ": the repository,
-                             its tags, and "↑<ahead> ↓<behind> vs <base>"
+                             HEAD, its tags, and "↑<ahead> ↓<behind> vs <base>", then "Reading…" while the
+                             reads of the open or of R run. The toolbar, tabs and panes draw before any read
+                             answers; a list whose part is not read yet is blank, then says "Reading…" after
+                             200 ms
     git-tab-<tab>            a tab, for changes, history, branches and stashes; its value is "selected" or ""
     git-row-<item id>        a list row, for change:<path>, folder:<list>:<path>, commit:<sha>, stash:<sha>,
                              branch:<name> and file:<path>; its label is its name (a change's file name, a
@@ -187,7 +190,8 @@ class GitViewFixture(unittest.TestCase):
     def open_git_view(self):
         self.s.press_menu_item('Show Git View')
         self.s.wait_rows(self.is_open, 'the Git View did not open')
-        self.s.wait_rows(lambda rs: self.s.has('git-toolbar', rs), 'the Git View did not read the repository')
+        self.s.wait_rows(lambda rs: self.s.has('git-toolbar', rs) and 'Reading…' not in self.toolbar(rs),
+                         'the Git View did not read the repository')
 
     def close_palette(self):
         if self.s.has('palette-search'):

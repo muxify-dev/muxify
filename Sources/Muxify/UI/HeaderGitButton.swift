@@ -4,18 +4,18 @@ import MuxifyCore
 /// HEAD of the Window's folder, from the `repository` subscription through the store's link, independent of opening the
 /// much larger Git View snapshot: it runs on the repository's machine, so remote paths never read local repositories,
 /// and its events come when HEAD changes, with nothing polled (ADR 0087).
-/// Each event also tells the store whether the folder is in a repository; the button hides when it is not, unless this
-/// Window's Git View is open, and the subscription goes on while it is hidden, so a `cd` into a repository brings it
-/// back.
+/// Each event goes to the store, which keeps HEAD and whether the folder is in a repository; the button hides when it is
+/// not, unless this Window's Git View is open, and the subscription goes on while it is hidden, so a `cd` into a
+/// repository brings it back.
 struct HeaderGitButton: View {
     let store: WorkspaceStore
     let window: TmuxWindow
     let help: String
-    @State private var head: String?
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
         let isOpen = store.currentGitView?.isOpen == true
+        let head = store.head(of: window.path)
         HStack(spacing: 0) {
             if store.gitViewRefusal(in: window.path, open: isOpen) == nil {
                 HeaderTextButton(isOn: isOpen, action: store.toggleGitView) {
@@ -40,7 +40,6 @@ struct HeaderGitButton: View {
                 .task(id: "\(window.path) \(store.repositoryLink)") {
                     let path = window.path
                     for await event in store.repositoryEvents(path) {
-                        head = event.head
                         store.recordHeadRead(event.headRead, of: path)
                     }
                 }

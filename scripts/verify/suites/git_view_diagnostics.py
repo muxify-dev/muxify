@@ -54,6 +54,8 @@ class GitViewDiagnostics(GitViewFixture):
         reads = [fields for _, fields in lines if fields['event'] == 'read' and 'open_ms' in fields]
         self.assertTrue(any(fields['read'] == 'status' and 'commits' in fields and 'files' in fields for fields in reads),
                         'the status read gives no counts: %s' % lines)
+        self.assertTrue(any(fields['read'] == 'changes' and 'files' in fields for fields in reads),
+                        'the open read no Changes part, or its line gives no count: %s' % lines)
 
         self.select_change('tracked.txt')
         lines = wait(lambda: (lambda lines: has('diff', 'selection_ms')(lines) and lines)(self.git_view_lines()),

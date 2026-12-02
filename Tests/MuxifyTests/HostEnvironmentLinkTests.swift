@@ -125,8 +125,9 @@ final class HostEnvironmentLinkTests: XCTestCase {
 
         link.startServer()
         await eventually("the server's hello and first state did not give the link its features") { link.features.contains(.topics) }
-        XCTAssertEqual(link.features, [.topics, .git, .worktrees, .benchLine, .conversation, .approvals],
-                       "the Host's server keeps its Muxify Worktrees, declares bench-line, reads conversations and holds Approvals")
+        XCTAssertEqual(link.features, [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts],
+                       "the Host's server keeps its Muxify Worktrees, declares bench-line, reads conversations, holds Approvals "
+                       + "and reads the Git View in parts")
         XCTAssertTrue(link.publishesChanges, "the server's events replace the poll")
         XCTAssertEqual(Array(heard.prefix(2)), ["features", "topics"])
     }
@@ -183,6 +184,25 @@ final class HostEnvironmentLinkTests: XCTestCase {
         // absence: a report to a Window with no colours yet writes nothing.
         try await Task.sleep(nanoseconds: 300_000_000)
         XCTAssertEqual(sent.requests.count, 4, "a Window was written with no colours")
+    }
+
+    /// The Git View reads its parts only from a server that declared `git-parts` (ADR 0122): an older server's link has no
+    /// `gitParts`, so its Git View sends `status` alone.
+    func testTheLinkReadsTheGitViewInPartsOnlyFromAServerThatDeclaredTheCapability() async throws {
+        let paths = paths!, tmux = tmux!
+        for declared in [false, true] {
+            let capabilities = HostProtocol.capabilities.filter { declared || $0 != HostCapability.gitParts.rawValue }
+            let link = link(capabilities: capabilities, serve: { request, _ in
+                if case .subscribe(.environment)? = try? request.body(HostRequest.self) {
+                    _ = request.sendEvent(EnvironmentItem(changes: []), key: "environment")
+                }
+            }, context: { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) })
+            try link.connect()
+            link.startServer()
+            await eventually("the server's first state did not make the link serve") { link.features.contains(.topics) }
+            XCTAssertEqual(link.features.contains(.gitParts), declared, "the link's features do not follow the server's hello")
+            link.retire(flushing: [])
+        }
     }
 
     /// A server that did not declare `conversation` is never sent its subscription (ADR 0086): the link serves no Chat View, and a

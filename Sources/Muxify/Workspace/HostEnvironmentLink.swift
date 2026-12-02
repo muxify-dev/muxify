@@ -138,6 +138,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         if session?.supports(HostCapability.benchLine.rawValue) == true { features.insert(.benchLine) }
         if session?.supports(HostCapability.conversation.rawValue) == true { features.insert(.conversation) }
         if features.contains(.conversation), session?.supports(HostCapability.approvals.rawValue) == true { features.insert(.approvals) }
+        if session?.supports(HostCapability.gitParts.rawValue) == true { features.insert(.gitParts) }
         return features
     }
     var publishesChanges: Bool { serving }
@@ -717,6 +718,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         do {
             switch read.answer {
             case .snapshot: return .snapshot(try await client.call(HostRequest.git(read), as: GitSnapshot.self))
+            case .changes: return .changes(try await client.call(HostRequest.git(read), as: GitChangesPart.self))
             case .log: return .log(try await client.call(HostRequest.git(read), as: GitLog.self))
             case .remote: return .remote(try await client.call(HostRequest.git(read), as: GitRemote.self))
             case .text:
