@@ -9,6 +9,10 @@ public enum SessionPathDiscovery {
     /// lines after `W`. Missing roots and hidden folders are skipped. With wanted folders, a folder that is not one
     /// of them or a parent of one is skipped before git runs in it.
     ///
+    /// With no wanted folders it also prints the parent folders of each root, after the root's `R` line: `P`, the
+    /// folder, its real path and the name pattern a new child must match, which is empty unless the root's last
+    /// path part is a glob (`depth` 0). They are the folders where a new child folder is a SessionPath.
+    ///
     /// The git work runs in `width` background workers, each in every `width`th folder, and then the folders print
     /// in order. It stays POSIX `sh`, without `xargs -P`, because it also runs on Remote Environments (ADR 0050).
     public static let script = """
@@ -23,6 +27,38 @@ public enum SessionPathDiscovery {
     # dash runs the EXIT trap only on a normal exit.
     trap 'exit 1' HUP INT TERM
     printf 'H%s%s\\n' "$s" "$HOME"
+    parent() {
+        printf 'P%s%s%s%s%s%s\\n' "$s" "$1" "$s" "$(cd "$1" && pwd -P)" "$s" "$2"
+    }
+    parents() {
+        if [ "$depth" -eq 0 ]; then
+            case ${pattern##*/} in
+                *[*?[]*)
+                    base=${pattern%/*}
+                    [ -n "$base" ] || base=/
+                    old=$IFS
+                    IFS=$nl
+                    for dir in $base; do
+                        IFS=$old
+                        [ -d "$dir" ] && parent "${dir%/}" "${pattern##*/}"
+                    done
+                    IFS=$old
+                    ;;
+            esac
+            return
+        fi
+        old=$IFS
+        IFS=$nl
+        for dir in $pattern; do
+            IFS=$old
+            [ "$dir" = / ] || dir=${dir%/}
+            [ -d "$dir" ] || continue
+            parent "$dir" ""
+            [ "$depth" -gt 1 ] && find "$dir" -mindepth 1 -maxdepth $((depth - 1)) -name '.*' -prune -o -type d -print 2>/dev/null |
+                while IFS= read -r below; do parent "$below" ""; done
+        done
+        IFS=$old
+    }
     index=0
     while [ "$#" -ge 2 ]; do
         pattern=$1
@@ -34,6 +70,7 @@ public enum SessionPathDiscovery {
         esac
         printf 'R%s\\n' "$index"
         index=$((index + 1))
+        [ -n "$wanted" ] || parents
         old=$IFS
         IFS=$nl
         for root in $pattern; do
@@ -89,6 +126,7 @@ public enum SessionPathDiscovery {
         n=$((n + 1))
         case $entry in
             R*) printf 'R%s%s\\n' "$s" "${entry#R}" ;;
+            P*) printf '%s\\n' "$entry" ;;
             D*) cat "$tmp/$n" ;;
         esac
     done < "$tmp/list"
@@ -140,6 +178,29 @@ public enum SessionPathDiscovery {
             sessionPaths.append(SessionPath(folder: entry.folder, name: name, alias: folderAliases[entry.folder], layout: layout))
         }
         return sessionPaths
+    }
+
+    /// The folders of the output where a new child folder becomes a SessionPath, in root order, then by path. A
+    /// folder that is, or is inside, a repository the same run found is left out: discovery reads a new folder
+    /// there as that repository's subfolder. The first root to find a folder names it.
+    public static func parents(in output: String, roots: [SessionPathRoot]) -> [SessionPathParent] {
+        let repositoryFolders = sessionPaths(in: output, roots: roots, aliases: [:]).filter { $0.layout != .directory }
+            .flatMap { [$0.folder] + $0.layout.worktrees.map(\.folder) }
+        var root = 0
+        var parents: [SessionPathParent] = []
+        for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
+            let fields = line.components(separatedBy: Tmux.separator)
+            switch fields.first {
+            case "R" where fields.count == 2: root = Int(fields[1]) ?? root
+            case "P" where fields.count == 4:
+                let folder = Folder(path: fields[1], real: fields[2])
+                guard roots.indices.contains(root), !parents.contains(where: { $0.folder == folder }),
+                      !repositoryFolders.contains(where: { $0.contains(folder) }) else { continue }
+                parents.append(SessionPathParent(folder: folder, rootIndex: root, namePattern: fields[3].isEmpty ? nil : fields[3]))
+            default: continue
+            }
+        }
+        return parents.sorted { ($0.rootIndex, $0.folder.path) < ($1.rootIndex, $1.folder.path) }
     }
 
     /// Runs the script on this Mac. With `within`, the output gives only the SessionPaths that hold one of those
