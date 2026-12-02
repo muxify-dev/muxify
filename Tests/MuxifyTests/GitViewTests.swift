@@ -1496,6 +1496,58 @@ final class GitViewKeysTests: XCTestCase {
         XCTAssertEqual(gitView.level.selection, "change:Sources/b.swift")
     }
 
+    @MainActor private final class Told { var readers: Set<String> = [] }
+
+    /// A list's rows are built once per change of what they show, never for a key that moves the selection: every
+    /// reader of the key press shares them, and only the rows the selection leaves and reaches are told of it, not the
+    /// filter, the list shown, nor another tab's list.
+    func testJAndKBuildNoRowsAndTellOnlyTheRowsTheSelectionLeavesAndReaches() {
+        let counted = BodyCount.isOn
+        BodyCount.isOn = true
+        defer { BodyCount.isOn = counted }
+        let gitView = GitView(windowID: "@1")
+        var changed = snapshot
+        changed.changes = ["a", "b", "c"].map { GitChange(index: " ", worktree: "M", path: "\($0).swift") }
+        gitView.apply(changed)
+        let history = gitView.level(in: .history)
+        // The root folder, then a.swift, selected, b.swift and c.swift.
+        let marks = gitView.rows.map { gitView.level.mark($0.id) }
+        XCTAssertEqual(marks.map(\.isSelected), [false, true, false, false])
+        let told = Told()
+
+        /// The readers told of the key's change, as views that read them are; and the rows built for what the key
+        /// press reads.
+        func pressed(_ key: GitView.Command) -> (told: Set<String>, built: Int) {
+            told.readers = []
+            func watch(_ name: String, _ read: @escaping () -> Void) {
+                withObservationTracking(read) { MainActor.assumeIsolated { _ = told.readers.insert(name) } }
+            }
+            for (index, mark) in marks.enumerated() { watch("row \(index)") { _ = mark.isSelected } }
+            watch("rows") { _ = gitView.rows(for: gitView.level) }
+            watch("filter") { _ = (gitView.filter, gitView.list) }
+            watch("history") { _ = (gitView.rows(for: history), gitView.count(for: history)) }
+            BodyCount.reset()
+            gitView.perform(key)
+            // What a key press reads: the rows, the selection and the files beside it, its Diff files and its diff.
+            _ = (gitView.rows, gitView.items, gitView.selectedItem, gitView.count(for: gitView.level), gitView.filesLevel,
+                 gitView.neighbor(forward: true), gitView.neighbor(forward: false), gitView.request())
+            return (told.readers, BodyCount.counts["GitListRows", default: 0])
+        }
+
+        XCTAssertTrue(pressed(.down) == (["row 1", "row 2"], 0), "j told other readers or built rows")
+        XCTAssertTrue(pressed(.down) == (["row 2", "row 3"], 0))
+        XCTAssertTrue(pressed(.up) == (["row 2", "row 3"], 0))
+        XCTAssertEqual(marks.map(\.isSelected), [false, false, true, false])
+        // In History, j builds at most the newly selected commit's Diff files.
+        gitView.perform(.tab(.history))
+        _ = gitView.filesLevel.map(gitView.rows(for:))
+        BodyCount.reset()
+        gitView.perform(.down)
+        XCTAssertEqual(gitView.filesLevel?.owner?.id, "commit:c1")
+        _ = (gitView.rows, gitView.selectedItem, gitView.filesLevel.map(gitView.rows(for:)), gitView.filesLevel.map(gitView.count(for:)))
+        XCTAssertEqual(BodyCount.counts["GitListRows", default: 0], 1, "j in History built more than the commit's Diff files")
+    }
+
     func testSpaceStagesUntilAllOfItIsStaged() {
         let unstaged = GitChange(index: " ", worktree: "M", path: "src/a.swift")
         let staged = GitChange(index: "M", worktree: " ", path: "src/b.swift")

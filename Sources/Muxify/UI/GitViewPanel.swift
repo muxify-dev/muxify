@@ -96,15 +96,40 @@ private struct Palette {
 }
 
 /// Xcode's source control navigator, in the Ghostty theme: a toolbar, the
-/// list pane with its Git View tabs, and the selection's diff.
+/// list pane with its Git View tabs, and the selection's diff. Its body reads
+/// nothing that a key or a read changes, so it builds the key catcher and the
+/// accessibility actions, one a key, once.
 private struct GitNavigator: View {
-    @Bindable var gitView: GitView
+    let gitView: GitView
+    let colors: GitColors
+
+    var body: some View {
+        GitNavigatorPanes(gitView: gitView, colors: colors)
+            .background(GitKeyCatcher(gitView: gitView))
+            .environment(\.colorScheme, colors.isDark ? .dark : .light)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("git-view")
+            // Each key, named by its Config spelling, so scripts/verify can press it without typing.
+            .accessibilityActions {
+                ForEach(Self.keyNames, id: \.self) { name in
+                    Button { gitView.performKey(named: name) } label: { Text(verbatim: name) }
+                }
+            }
+    }
+
+    private static let keyNames = GitView.keyMap.map(\.0)
+}
+
+/// The toolbar, the list pane and the diff, and the commit box, menu and prompt over them.
+private struct GitNavigatorPanes: View {
+    let gitView: GitView
     let colors: GitColors
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
         let palette = Palette(colors: colors)
         GeometryReader { proxy in
+            let paneWidth = GitListMetrics.paneWidth(in: proxy.size.width, size: fontSize)
             VStack(spacing: 0) {
                 // The frame draws in the open's own frame; each pane fills as its part arrives (ADR 0122).
                 if let error = gitView.error {
@@ -114,13 +139,13 @@ private struct GitNavigator: View {
                         // On the next turn of the run loop, after this pass has drawn.
                         .onAppear { DispatchQueue.main.async { gitView.frameShown() } }
                     HStack(spacing: 0) {
-                        GitListPane(gitView: gitView, palette: palette)
-                            .frame(width: GitListMetrics.paneWidth(in: proxy.size.width, size: fontSize))
+                        GitListPane(gitView: gitView, palette: palette, width: paneWidth)
+                            .frame(width: paneWidth)
                             .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("git-list-pane")
                             .background(palette.chrome)
                             .overlay(alignment: .trailing) { palette.separator.frame(width: 1) }
-                        GitDiffPane(gitView: gitView, palette: palette)
+                        GitDiffPane(gitView: gitView, palette: palette, width: proxy.size.width - paneWidth)
                     }
                 }
             }
@@ -150,16 +175,6 @@ private struct GitNavigator: View {
             .animation(.easeOut(duration: 0.15), value: gitView.menu != nil)
             .animation(.easeOut(duration: 0.15), value: gitView.prompt != nil)
         }
-        .background(GitKeyCatcher(gitView: gitView))
-        .environment(\.colorScheme, colors.isDark ? .dark : .light)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("git-view")
-        // Each key, named by its Config spelling, so scripts/verify can press it without typing.
-        .accessibilityActions {
-            ForEach(GitView.keyMap.map(\.0), id: \.self) { name in
-                Button { gitView.performKey(named: name) } label: { Text(verbatim: name) }
-            }
-        }
     }
 
     private func placeholder(_ error: String, _ palette: Palette) -> some View {
@@ -186,16 +201,18 @@ private struct GitNavigator: View {
 
 // MARK: - Toolbar
 
+/// The toolbar: what the Git View shows and its controls. It reads no list's selection or filter, so a key that moves
+/// the selection does not draw it again; it counts as `GitToolbar` in `BodyCount`.
 private struct GitToolbar: View {
     @Bindable var gitView: GitView
     /// Nil until the Changes part arrives: the toolbar then shows HEAD alone.
     let snapshot: GitSnapshot?
     let palette: Palette
     let isCompact: Bool
-    @FocusState private var filterFocused: Bool
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
+        let _ = BodyCount.tick("GitToolbar")
         HStack(spacing: 10) {
             if let snapshot {
                 HStack(spacing: 6) {
@@ -235,7 +252,7 @@ private struct GitToolbar: View {
                     .help("V cherry-picks the copied commits onto the branch you're on; ⌃R forgets them")
             }
             Spacer(minLength: 8)
-            filterField
+            GitFilterField(gitView: gitView, palette: palette)
             Picker("Diff layout", selection: $gitView.layout) {
                 Text("Unified").tag(GitView.Layout.unified)
                 Text("Split").tag(GitView.Layout.split)
@@ -331,18 +348,18 @@ private struct GitToolbar: View {
         .background(Capsule().fill(palette.fill2))
         .help("Commits ahead of and behind \(comparison.base)")
     }
+}
 
-    private var filterPrompt: String {
-        switch gitView.list {
-        case .changes: "Filter changes"
-        case .history, .branch: "Filter commits"
-        case .branches: "Filter branches"
-        case .stashes: "Filter stashes"
-        case .files: "Filter files"
-        }
-    }
+/// The shown list's filter field. Its own view, so that only it reads the shown list and its filter; it counts as
+/// `GitFilterField` in `BodyCount`.
+private struct GitFilterField: View {
+    @Bindable var gitView: GitView
+    let palette: Palette
+    @FocusState private var filterFocused: Bool
+    @Environment(\.interfaceFontSize) private var fontSize
 
-    private var filterField: some View {
+    var body: some View {
+        let _ = BodyCount.tick("GitFilterField")
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(fontSize.font(13)).foregroundStyle(.tertiary)
             TextField("", text: $gitView.filter, prompt: Text(filterPrompt).foregroundColor(.secondary))
@@ -375,62 +392,106 @@ private struct GitToolbar: View {
             if !filtering { filterFocused = false }
         }
     }
+
+    private var filterPrompt: String {
+        switch gitView.list {
+        case .changes: "Filter changes"
+        case .history, .branch: "Filter commits"
+        case .branches: "Filter branches"
+        case .stashes: "Filter stashes"
+        case .files: "Filter files"
+        }
+    }
 }
 
 // MARK: - List pane
 
 /// One tab at a time: its list, the Diff files of the selected commit or
-/// stash under it, and the tabs along the bottom.
+/// stash under it, and the tabs along the bottom. Each tab shown keeps its
+/// list built, with its scroll position, while another shows.
 private struct GitListPane: View {
     let gitView: GitView
+    let palette: Palette
+    let width: CGFloat
+    /// The tabs shown since the Git View opened.
+    @State private var builtTabs: Set<GitTab> = []
+
+    var body: some View {
+        let shown = gitView.tab
+        VStack(spacing: 0) {
+            ZStack {
+                ForEach(GitTab.allCases) { tab in
+                    if tab == shown || builtTabs.contains(tab) {
+                        let isShown = tab == shown
+                        GitTabLists(gitView: gitView, tab: tab, isShown: isShown, palette: palette)
+                            .opacity(isShown ? 1 : 0)
+                            .allowsHitTesting(isShown)
+                            .accessibilityHidden(!isShown)
+                    }
+                }
+            }
+            GitTabBar(gitView: gitView, palette: palette, width: width)
+        }
+        .onChange(of: shown, initial: true) { _, tab in builtTabs.insert(tab) }
+    }
+}
+
+/// A tab's list, and the Diff files under it while the tab shows; another
+/// tab's keep their room, so its list is as it was left when it shows again.
+private struct GitTabLists: View {
+    let gitView: GitView
+    let tab: GitTab
+    let isShown: Bool
     let palette: Palette
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
-        let listLevel = gitView.listLevel
-        let filesLevel = gitView.filesLevel
+        let listLevel = gitView.listLevel(in: tab)
+        let filesLevel = gitView.filesLevel(in: tab)
         // The list above the Diff files takes what its rows need, up to
         // half; neither resizes when the keys move between them or through
         // the commits.
         let listNeeds = GitListMetrics.listHeight(rows: gitView.rows(for: listLevel).count, size: fontSize)
-        VStack(spacing: 0) {
-            GeometryReader { proxy in
+        GeometryReader { proxy in
+            VStack(spacing: 0) {
                 VStack(spacing: 0) {
+                    GitListHeader(gitView: gitView, tab: tab, level: listLevel, palette: palette)
+                    GitListView(gitView: gitView, level: listLevel, palette: palette)
+                        // Another list starts at its top, on its selection.
+                        .id("\(listLevel.list.rawValue) \(listLevel.owner?.id ?? "")")
+                }
+                .frame(height: filesLevel == nil ? proxy.size.height : min(listNeeds, (proxy.size.height / 2).rounded()))
+                if let filesLevel {
                     VStack(spacing: 0) {
-                        GitListHeader(gitView: gitView, level: listLevel, palette: palette)
-                        GitListView(gitView: gitView, level: listLevel, palette: palette)
-                            // Another list starts at its top, on its selection.
-                            .id("\(gitView.tab.rawValue) \(listLevel.list.rawValue) \(listLevel.owner?.id ?? "")")
-                    }
-                    .frame(height: filesLevel == nil ? proxy.size.height : min(listNeeds, (proxy.size.height / 2).rounded()))
-                    if let filesLevel {
-                        VStack(spacing: 0) {
-                            GitListHeader(gitView: gitView, level: filesLevel, palette: palette)
+                        if isShown {
+                            GitListHeader(gitView: gitView, tab: tab, level: filesLevel, palette: palette)
                             GitListView(gitView: gitView, level: filesLevel, palette: palette)
                                 .id("files \(filesLevel.owner?.id ?? "")")
                         }
-                        .frame(maxHeight: .infinity)
-                        .overlay(alignment: .top) { palette.separator.frame(height: 1) }
                     }
+                    .frame(maxHeight: .infinity)
+                    .overlay(alignment: .top) { palette.separator.frame(height: 1) }
                 }
             }
-            GitTabBar(gitView: gitView, palette: palette)
         }
     }
 }
 
 /// Above a list: its tab's name, the way back out of a branch and its
 /// name, or the Diff files and whose they are; and how many items it has.
+/// It counts as `GitListHeader` in `BodyCount`.
 private struct GitListHeader: View {
     let gitView: GitView
+    let tab: GitTab
     let level: GitView.Level
     let palette: Palette
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
-        let hasKeys = level.list == gitView.list
+        let _ = BodyCount.tick("GitListHeader")
         HStack(spacing: 6) {
             if level.list == .files {
+                let hasKeys = level.list == gitView.list
                 Image(systemName: "doc.on.doc")
                     .font(fontSize.font(11, weight: .semibold))
                     .foregroundStyle(hasKeys ? Color.accentColor : Color.secondary)
@@ -451,7 +512,7 @@ private struct GitListHeader: View {
                 .help("Back to Branches (⎋)")
                 if let owner = level.owner { ownerLabel(owner) }
             } else {
-                Text(gitView.tab.title)
+                Text(tab.title)
                     .font(fontSize.font(12, weight: .bold))
                     .padding(.leading, 6)
             }
@@ -494,35 +555,34 @@ private struct GitListHeader: View {
 }
 
 /// The Git View tabs along the list pane's bottom, with their keys. A
-/// click on the tab shown goes back to its own list.
+/// click on the tab shown goes back to its own list. Titles go first when
+/// the list pane is narrow, then symbols: the bar is laid out once, in the
+/// first style that its parts' widths fit, not once in each style.
 private struct GitTabBar: View {
     let gitView: GitView
     let palette: Palette
+    /// The list pane's width.
+    let width: CGFloat
     @Environment(\.interfaceFontSize) private var fontSize
 
-    private enum Style { case full, titles, symbols }
+    private enum Style: CaseIterable { case full, titles, symbols }
 
     var body: some View {
-        // Titles go first when the list pane is narrow, then symbols.
-        ViewThatFits(in: .horizontal) {
-            bar(.full)
-            bar(.titles)
-            bar(.symbols)
+        let badges = Dictionary(uniqueKeysWithValues: GitTab.allCases.compactMap { tab in badge(tab).map { (tab, $0) } })
+        // The bar's padding, outside and in, and the room AppKit's widths may be short of SwiftUI's, a point a symbol.
+        let room = width - 16 - 4 - 4
+        let style = Style.allCases.first { needs($0, badges: badges) <= room } ?? .symbols
+        HStack(spacing: 2) {
+            ForEach(GitTab.allCases) { tab in button(tab, style: style, badge: badges[tab]) }
         }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.fill2))
         .padding(8)
         .frame(maxWidth: .infinity)
         .overlay(alignment: .top) { palette.separator.frame(height: 1) }
     }
 
-    private func bar(_ style: Style) -> some View {
-        HStack(spacing: 2) {
-            ForEach(GitTab.allCases) { tab in button(tab, style: style) }
-        }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.fill2))
-    }
-
-    private func button(_ tab: GitTab, style: Style) -> some View {
+    private func button(_ tab: GitTab, style: Style, badge: Int?) -> some View {
         let isSelected = gitView.tab == tab
         return Button { gitView.selectTab(tab) } label: {
             HStack(spacing: 5) {
@@ -534,7 +594,7 @@ private struct GitTabBar: View {
                 if style != .symbols {
                     Text(tab.title).font(fontSize.font(11.5, weight: isSelected ? .semibold : .medium))
                 }
-                if let badge = badge(tab) {
+                if let badge {
                     Text(verbatim: "\(badge)")
                         .font(fontSize.font(10, weight: .bold))
                         .monospacedDigit()
@@ -574,49 +634,120 @@ private struct GitTabBar: View {
         }
         return count > 0 ? count : nil
     }
+
+    /// The width of the bar's buttons in a style: each one's symbol, title and badge, 5 apart, and its padding, 2
+    /// apart.
+    private func needs(_ style: Style, badges: [GitTab: Int]) -> CGFloat {
+        GitTab.allCases.reduce(CGFloat(2 * (GitTab.allCases.count - 1))) { total, tab in
+            var parts: [CGFloat] = []
+            if style != .titles { parts.append(Self.symbolWidth(tab.symbol, size: fontSize(11))) }
+            if style != .symbols {
+                parts.append(Self.textWidth(tab.title, size: fontSize(11.5), weight: gitView.tab == tab ? .semibold : .medium))
+            }
+            if let badge = badges[tab] { parts.append(Self.badgeWidth(digits: String(badge).count, size: fontSize(10)) + 10) }
+            return total + parts.reduce(0, +) + CGFloat(max(0, parts.count - 1)) * 5 + 12
+        }
+    }
+
+    /// Each title's and symbol's width, and a digit's, by size, measured once.
+    private static var widths: [String: CGFloat] = [:]
+
+    private static func measured(_ key: String, _ measure: () -> CGFloat) -> CGFloat {
+        if let width = widths[key] { return width }
+        let width = measure()
+        widths[key] = width
+        return width
+    }
+
+    private static func textWidth(_ text: String, size: CGFloat, weight: NSFont.Weight) -> CGFloat {
+        measured("\(text) \(size) \(weight.rawValue)") {
+            (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).width.rounded(.up)
+        }
+    }
+
+    private static func symbolWidth(_ name: String, size: CGFloat) -> CGFloat {
+        measured("symbol \(name) \(size)") {
+            let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: size, weight: .semibold))
+            return (symbol?.size.width ?? size).rounded(.up)
+        }
+    }
+
+    private static func badgeWidth(digits: Int, size: CGFloat) -> CGFloat {
+        let digit = measured("digit \(size)") {
+            ("0" as NSString).size(withAttributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .bold)]).width
+        }
+        return (CGFloat(digits) * digit).rounded(.up)
+    }
 }
 
-/// A list's rows; the History's and a branch's with their graph.
+/// A list's rows; the History's and a branch's with their graph. It reads
+/// the rows as built and not the selection, so a key that moves the
+/// selection draws only the rows it leaves and reaches. It counts as
+/// `GitListView` in `BodyCount`, and each row as `GitListRow`.
 private struct GitListView: View {
     let gitView: GitView
     let level: GitView.Level
     let palette: Palette
     @Environment(\.interfaceFontSize) private var fontSize
 
-    private var lane: CGFloat { fontSize(GitListMetrics.designLane) }
-
     var body: some View {
-        let rows = gitView.rows(for: level)
-        let selection = level.selection
-        let hasKeys = gitView.focus == .list && level.list == gitView.list
-        let lanes = min(8, rows.compactMap { $0.graph?.width }.max() ?? 0)
+        let _ = BodyCount.tick("GitListView")
+        let listing = gitView.listing(of: level)
+        let graphWidth = CGFloat(min(8, listing.graphWidth)) * fontSize(GitListMetrics.designLane)
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(rows) { row in
-                        rowView(row, isSelected: row.item != nil && row.item?.id == selection, hasKeys: hasKeys,
-                                graphWidth: CGFloat(lanes) * lane)
+                    ForEach(listing.rows) { row in
+                        GitListRow(gitView: gitView, level: level, row: row, palette: palette, graphWidth: graphWidth)
                     }
                 }
                 .padding(6)
             }
             .scrollIndicators(.automatic)
             .accessibilityIdentifier("git-list-\(level.list.rawValue)")
-            .onChange(of: selection) { _, id in
-                if let id { withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id) } }
-            }
-            .onAppear {
-                if let selection { proxy.scrollTo(selection, anchor: .center) }
-            }
+            .background { GitListFollower(level: level, proxy: proxy) }
         }
         .frame(maxHeight: .infinity)
     }
+}
 
-    @ViewBuilder
-    private func rowView(_ row: GitView.Row, isSelected: Bool, hasKeys: Bool, graphWidth: CGFloat) -> some View {
+/// The selection moved: the list scrolls just enough to show it, with no
+/// animation, as in lazygit. A list that first shows centres it. Its own
+/// view, so that only it reads the selection.
+private struct GitListFollower: View {
+    let level: GitView.Level
+    let proxy: ScrollViewProxy
+
+    var body: some View {
+        Color.clear
+            .onChange(of: level.selection) { _, id in
+                if let id { proxy.scrollTo(id) }
+            }
+            .onAppear {
+                if let id = level.selection { proxy.scrollTo(id, anchor: .center) }
+            }
+    }
+}
+
+/// A row of a list. It reads its own mark of the selection, and only while
+/// selected whether the list has the keys.
+private struct GitListRow: View {
+    let gitView: GitView
+    let level: GitView.Level
+    let row: GitView.Row
+    let palette: Palette
+    let graphWidth: CGFloat
+    @Environment(\.interfaceFontSize) private var fontSize
+
+    private var lane: CGFloat { fontSize(GitListMetrics.designLane) }
+
+    var body: some View {
+        let _ = BodyCount.tick("GitListRow")
         if let item = row.item {
-            let onAccent = isSelected && hasKeys
-            itemRow(item, row: row, onAccent: onAccent, graphWidth: graphWidth)
+            let isSelected = level.mark(row.id).isSelected
+            let onAccent = isSelected && gitView.focus == .list && level.list == gitView.list
+            itemRow(item, onAccent: onAccent)
                 .padding(.leading, 6 + CGFloat(row.depth) * 14)
                 .padding(.trailing, 8)
                 .frame(height: GitListMetrics.rowHeight(fontSize))
@@ -636,8 +767,8 @@ private struct GitListView: View {
                 // An element with a role carries its value into the accessibility tree, where a check reads it.
                 .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("git-row-\(item.id)")
-                .accessibilityLabel(accessibilityName(item, row: row))
-                .accessibilityValue(accessibilityValue(item, isSelected: isSelected, level: level))
+                .accessibilityLabel(accessibilityName(item))
+                .accessibilityValue(accessibilityValue(item, isSelected: isSelected))
                 .id(row.id)
         } else {
             Text(row.text)
@@ -649,7 +780,7 @@ private struct GitListView: View {
         }
     }
 
-    private func accessibilityName(_ item: GitView.Item, row: GitView.Row) -> String {
+    private func accessibilityName(_ item: GitView.Item) -> String {
         switch item {
         case .change(let change): change.name
         case .folder: row.text
@@ -662,10 +793,10 @@ private struct GitListView: View {
 
     /// `selected=1 status="M "`: whether the row is the selection, and a
     /// change's or file's two status letters; ` base=1` on the base, ` copied=1` on a copied commit.
-    private func accessibilityValue(_ item: GitView.Item, isSelected: Bool, level: GitView.Level) -> String {
+    private func accessibilityValue(_ item: GitView.Item, isSelected: Bool) -> String {
         let status: String? = switch item {
         case .change(let change): String(change.index) + String(change.worktree)
-        case .file(let path): Self.letter(gitView.ownerFiles(for: level)?.first { $0.path == path }?.change).text
+        case .file: Self.letter(row.file?.change).text
         case .folder, .commit, .stash, .branch: nil
         }
         let copied: Bool = if case .commit(let commit) = item { gitView.isCopied(commit) } else { false }
@@ -675,13 +806,13 @@ private struct GitListView: View {
     }
 
     @ViewBuilder
-    private func itemRow(_ item: GitView.Item, row: GitView.Row, onAccent: Bool, graphWidth: CGFloat) -> some View {
+    private func itemRow(_ item: GitView.Item, onAccent: Bool) -> some View {
         let secondary = onAccent ? AnyShapeStyle(Color.white.opacity(0.85)) : AnyShapeStyle(.tertiary)
         let mono = fontSize.font(11, design: .monospaced)
         HStack(spacing: 6) {
             switch item {
             case .folder(let tree, let path):
-                let isOpen = gitView.collapsedFolders[tree]?.contains(path) != true || !gitView.filter.isEmpty
+                let isOpen = gitView.collapsedFolders[tree]?.contains(path) != true || !level.filter.isEmpty
                 Image(systemName: "chevron.right")
                     .font(fontSize.font(9, weight: .bold))
                     .foregroundStyle(secondary)
@@ -706,7 +837,7 @@ private struct GitListView: View {
                 Spacer(minLength: 4)
                 counts(change.additions, change.deletions, onAccent: onAccent)
             case .file(let path):
-                let file = gitView.ownerFiles(for: level)?.first { $0.path == path }
+                let file = row.file
                 let letter = Self.letter(file?.change)
                 Color.clear.frame(width: fontSize(12))
                 Text(letter.text)
@@ -947,10 +1078,14 @@ enum GitNavigatorText {
     }
 
     static func relative(_ date: Date) -> String {
+        relativeFormatter.localizedString(for: date, relativeTo: Date())
+    }
+
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .full
-        return formatter.localizedString(for: date, relativeTo: Date())
-    }
+        return formatter
+    }()
 }
 
 // MARK: - Diff pane
@@ -958,9 +1093,11 @@ enum GitNavigatorText {
 private struct GitDiffPane: View {
     @Bindable var gitView: GitView
     let palette: Palette
+    /// The pane's width, which the rows take unless a scroller takes room from them.
+    let width: CGFloat
     @State private var isDragging = false
-    /// The rows' width, which sets where long lines wrap.
-    @State private var contentWidth: CGFloat = 0
+    /// The rows' width as laid out, which sets where long lines wrap.
+    @State private var contentWidth: CGFloat?
 
     private static let space = "gitDiff"
     /// The rows' own space, in which a line's frame and the mouse stay where they are while the pane scrolls.
@@ -973,7 +1110,7 @@ private struct GitDiffPane: View {
     /// Code wraps every `columns` characters, so a character's place on
     /// screen follows from its offset.
     private var metrics: GitView.TextMetrics {
-        GitView.TextMetrics(fontSize: fontSize, layout: gitView.layout, width: contentWidth > 0 ? contentWidth : gitView.diffWidth,
+        GitView.TextMetrics(fontSize: fontSize, layout: gitView.layout, width: contentWidth ?? width - Self.scrollerWidth,
                             widestNumber: gitView.diffRows.widestLineNumber)
     }
 
@@ -1032,7 +1169,11 @@ private struct GitDiffPane: View {
 
     private func measure(_ size: CGSize) {
         gitView.diffHeight = size.height
-        gitView.diffWidth = size.width
+    }
+
+    /// The room a scroller that always shows takes beside the rows; an overlay scroller takes none.
+    private static var scrollerWidth: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) : 0
     }
 
     private var emptyState: some View {

@@ -65,15 +65,6 @@ class GitViewDiff(GitViewFixture):
         self.s.wait_rows(lambda rs: self.s.row('git-line-1', rs).get('accessibilityLabel') == name + ' line 1',
                          'the diff of %s does not show' % name)
 
-    def diagnostics_on(self):
-        """Turns Diagnostics on until the check ends, so the driver counts the bodies drawn."""
-        config = self.s.root/'config/muxify/config.yaml'
-        original = config.read_text()
-        self.addCleanup(config.write_text, original)
-        config.write_text(original + 'diagnostics:\n  enabled: true\n')
-        log = lambda: ''.join(path.read_text(errors='replace') for path in (self.s.root/'logs').glob('muxify-*.log'))
-        wait(lambda: 'on: pid %d' % self.s.pid in log(), 'Diagnostics did not turn on', 10)
-
     def test_j_draws_no_diff_row_again_and_a_scroll_draws_only_the_rows_it_shows(self):
         self.diagnostics_on()
         self.long_change('drawn.txt')

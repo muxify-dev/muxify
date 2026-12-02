@@ -123,29 +123,94 @@ final class GitView {
     /// A row of a list as shown.
     struct Row: Identifiable {
         /// Nil for a note, like "Working tree clean".
-        var item: Item?
+        let item: Item?
+        /// Its item's id, or the note's; made once, with the row.
+        let id: String
         /// A folder's name, `Sources/Muxify` for one holding one folder, or
         /// the note.
-        var text = ""
+        let text: String
         var depth = 0
         /// Everything in it staged: lazygit's green, else red.
-        var isStaged = false
+        let isStaged: Bool
         /// The History graph's row, unless filtering.
-        var graph: GitGraphRow?
+        let graph: GitGraphRow?
+        /// A file of the Diff files: its letter and counts.
+        let file: GitPatchFile?
 
-        var id: String { item?.id ?? "note:\(text)" }
+        init(item: Item? = nil, text: String = "", isStaged: Bool = false, graph: GitGraphRow? = nil, file: GitPatchFile? = nil) {
+            self.item = item
+            id = item?.id ?? "note:\(text)"
+            self.text = text
+            self.isStaged = isStaged
+            self.graph = graph
+            self.file = file
+        }
     }
 
     /// A list as the list pane shows it: what it was gone into from, what's
-    /// selected, and its filter.
-    struct Level: Equatable {
+    /// selected, and its filter. Each is watched on its own, so a key that
+    /// moves the selection redraws what shows the selection, not the list's
+    /// rows, its header or another list.
+    @MainActor @Observable
+    final class Level {
         let list: GitList
         /// The branch whose commits, or the commit or stash whose files,
         /// it lists.
         var owner: Item?
         /// An item's id. None in Diff files shows all of them.
-        var selection: String?
+        var selection: String? {
+            didSet {
+                guard selection != oldValue else { return }
+                markedSelection = selection
+                oldValue.flatMap { marks[$0] }?.isSelected = false
+                selection.flatMap { marks[$0] }?.isSelected = true
+            }
+        }
         var filter = ""
+        /// Its rows, built once per change of what they show (`GitView.listing(of:)`).
+        @ObservationIgnored fileprivate var listing: ObservedCache<Listing>?
+        /// Each row's mark, by row id, made when the row first shows, and the selection they show, kept outside what
+        /// views watch.
+        @ObservationIgnored private var marks: [String: RowMark] = [:]
+        @ObservationIgnored private var markedSelection: String?
+
+        init(list: GitList, owner: Item? = nil, selection: String? = nil) {
+            self.list = list
+            self.owner = owner
+            self.selection = selection
+            markedSelection = selection
+        }
+
+        /// A row's mark, which only that row's view reads. It reads nothing the views watch, so a row that first shows
+        /// takes no part in the selection's other changes.
+        func mark(_ id: String) -> RowMark {
+            if let mark = marks[id] { return mark }
+            let mark = RowMark(isSelected: id == markedSelection)
+            marks[id] = mark
+            return mark
+        }
+    }
+
+    /// Whether a list's row is the selection. Each row reads only its own, so moving the selection redraws the row it
+    /// leaves and the row it reaches.
+    @MainActor @Observable
+    final class RowMark {
+        fileprivate(set) var isSelected: Bool
+
+        fileprivate init(isSelected: Bool) {
+            self.isSelected = isSelected
+        }
+    }
+
+    /// A list as built for its level, which every reader shares: its rows, the items the selection moves through and
+    /// where each is, how many it lists, and the History graph's widest row.
+    struct Listing {
+        var rows: [Row] = []
+        var items: [Item] = []
+        var index: [String: Int] = [:]
+        /// Files, commits, branches or stashes, folded or not; with a filter, the matches.
+        var count = 0
+        var graphWidth = 0
     }
 
     enum Focus { case list, diff }
@@ -490,6 +555,8 @@ final class GitView {
     /// Each tab's lists: its own, then each one gone into; the last one
     /// is shown, and the rest keep where they were, as in lazygit.
     private(set) var levels = GitView.rootLevels
+    /// Each tab's Diff files of the commit or stash selected, while it stays selected, so that they are built once.
+    @ObservationIgnored private var previewFiles: [GitTab: Level] = [:]
     private(set) var focus = Focus.list {
         didSet { markSelection() }
     }
@@ -539,7 +606,6 @@ final class GitView {
     var scrollRow: Int?
     /// The diff's scroll view, for paging and for finding the lines on it.
     @ObservationIgnored var diffHeight: CGFloat = 600
-    @ObservationIgnored var diffWidth: CGFloat = 800
     /// How far the diff's rows have scrolled up in the pane.
     @ObservationIgnored var diffOffset: CGFloat = 0
     /// Where the diff lines shown are among the rows, which a scroll does not move. Rows keep their ids when the
@@ -675,6 +741,7 @@ final class GitView {
             diffRows = DiffRows()
             fileHeader = nil
             levels = Self.rootLevels
+            previewFiles = [:]
             collapsedFolders = [:]
             wholeFiles = []
             clearLineSelection()
@@ -943,8 +1010,13 @@ final class GitView {
         Dictionary(uniqueKeysWithValues: GitTab.allCases.map { ($0, [Level(list: $0.list)]) })
     }
 
-    /// The list shown: the tab's own, or the last one gone into.
-    var level: Level { levels[tab]?.last ?? Level(list: tab.list) }
+    /// The list a tab shows: its own, or the last one gone into.
+    func level(in tab: GitTab) -> Level {
+        levels[tab]?.last ?? Level(list: tab.list)
+    }
+
+    /// The list shown.
+    var level: Level { level(in: tab) }
     var list: GitList { level.list }
 
     /// The list the shown one was gone into from, which ⎋ goes back to.
@@ -953,20 +1025,29 @@ final class GitView {
         return stack[stack.count - 2]
     }
 
-    /// The list above the Diff files: the shown one, or the commits or
-    /// stashes the Diff files were gone into from.
-    var listLevel: Level {
-        list == .files ? parentLevel ?? level : level
+    /// The list above a tab's Diff files: the one it shows, or the commits or
+    /// stashes its Diff files were gone into from.
+    func listLevel(in tab: GitTab) -> Level {
+        guard let stack = levels[tab], stack.count > 1, stack[stack.count - 1].list == .files else { return level(in: tab) }
+        return stack[stack.count - 2]
     }
 
-    /// The Diff files under the History, a branch's commits and the
+    var listLevel: Level { listLevel(in: tab) }
+
+    /// A tab's Diff files under the History, a branch's commits and the
     /// Stashes, and under the Branches while comparing: the selection's,
-    /// or those gone into.
-    var filesLevel: Level? {
-        if list == .files { return level }
-        guard list != .changes, let item = selectedItem, hasFiles(item) else { return nil }
-        return Level(list: .files, owner: item)
+    /// or those gone into. The selection's are kept while it stays selected.
+    func filesLevel(in tab: GitTab) -> Level? {
+        let level = level(in: tab)
+        if level.list == .files { return level }
+        guard level.list != .changes, let item = selectedItem(for: level), hasFiles(item) else { return nil }
+        if let files = previewFiles[tab], files.owner == item { return files }
+        let files = Level(list: .files, owner: item)
+        previewFiles[tab] = files
+        return files
     }
+
+    var filesLevel: Level? { filesLevel(in: tab) }
 
     /// Whether an item has Diff files: a commit or stash, and while
     /// comparing, a branch; the base, which shows a note, has none.
@@ -991,15 +1072,9 @@ final class GitView {
         get { level.filter }
         set {
             guard newValue != level.filter else { return }
-            updateLevel { $0.filter = newValue }
+            level.filter = newValue
             keepSelectionVisible()
         }
-    }
-
-    private func updateLevel(_ update: (inout Level) -> Void) {
-        var stack = levels[tab] ?? [Level(list: tab.list)]
-        update(&stack[stack.count - 1])
-        levels[tab] = stack
     }
 
     /// Whether an item has every word of a filter.
@@ -1042,10 +1117,43 @@ final class GitView {
     /// their graph. A filter shows the matches with their folders open.
     /// While its part is not read, none, then "Reading…", or why its read failed.
     func rows(for level: Level) -> [Row] {
-        func note(_ text: String) -> [Row] { [Row(text: text)] }
+        listing(of: level).rows
+    }
+
+    /// How many files, commits, branches or stashes a list has, folded or
+    /// not; with a filter, how many match.
+    func count(for level: Level) -> Int {
+        listing(of: level).count
+    }
+
+    /// A list as built: once per change of what it shows, which is its part, its filter, the folds and what it was gone
+    /// into from, and never its selection. Every reader of a key press shares it, and a key that moves the selection
+    /// builds none. Each build counts as `GitListRows` in `BodyCount`.
+    func listing(of level: Level) -> Listing {
+        if let listing = level.listing { return listing.value }
+        let listing = ObservedCache { [weak self, unowned level] in self?.buildListing(for: level) ?? Listing() }
+        level.listing = listing
+        return listing.value
+    }
+
+    private func buildListing(for level: Level) -> Listing {
+        BodyCount.tick("GitListRows")
+        var listing = Listing()
+        (listing.rows, listing.count) = buildRows(for: level)
+        for row in listing.rows {
+            guard let item = row.item else { continue }
+            listing.index[row.id] = listing.items.count
+            listing.items.append(item)
+            listing.graphWidth = max(listing.graphWidth, row.graph?.width ?? 0)
+        }
+        return listing
+    }
+
+    private func buildRows(for level: Level) -> (rows: [Row], count: Int) {
+        func note(_ text: String) -> (rows: [Row], count: Int) { ([Row(text: text)], 0) }
         if !isRead(level.list) {
             if let failure = failure(of: level.list) { return note(failure) }
-            return saysReading ? note("Reading…") : []
+            return saysReading ? note("Reading…") : ([], 0)
         }
         let matches = Self.matcher(level.filter)
         let isFiltered = !level.filter.isEmpty
@@ -1061,11 +1169,12 @@ final class GitView {
                     folder = (folder as NSString).deletingLastPathComponent
                 }
             }
-            return tree(changes.map(\.path), in: .changes, folding: !isFiltered, withRoot: true) { index in
+            let rows = tree(changes.map(\.path), in: .changes, folding: !isFiltered, withRoot: true) { index in
                 Row(item: .change(changes[index]), isStaged: changes[index].isStaged)
             } folder: { path in
                 path == GitTree.root ? changes.allSatisfy(\.isStaged) : !unstaged.contains(path)
             }
+            return (rows, changes.count)
         case .history, .branch:
             guard let log = log(for: level) else { return note("Reading…") }
             if let error = log.error { return note(error) }
@@ -1074,35 +1183,24 @@ final class GitView {
                 guard matches(.commit(commit)) else { return nil }
                 return Row(item: .commit(commit), graph: !isFiltered && log.graph.indices.contains(index) ? log.graph[index] : nil)
             }
-            return rows.isEmpty ? note(log.commits.isEmpty ? "No commits yet" : "No matches") : rows
+            return rows.isEmpty ? note(log.commits.isEmpty ? "No commits yet" : "No matches") : (rows, rows.count)
         case .branches:
             let rows = branches.map(Item.branch).filter(matches).map { Row(item: $0) }
-            return rows.isEmpty ? note(branches.isEmpty ? "No branches yet" : "No matches") : rows
+            return rows.isEmpty ? note(branches.isEmpty ? "No branches yet" : "No matches") : (rows, rows.count)
         case .stashes:
             let rows = stashes.map(Item.stash).filter(matches).map { Row(item: $0) }
-            return rows.isEmpty ? note(stashes.isEmpty ? "No stashes" : "No matches") : rows
+            return rows.isEmpty ? note(stashes.isEmpty ? "No stashes" : "No matches") : (rows, rows.count)
         case .files:
-            guard let owner = level.owner else { return [] }
-            if let content, content.id == request(for: owner)?.id, content.error != nil { return note("Could not read the files") }
-            guard let files = ownerFiles(for: level) else { return note("Reading…") }
+            guard let owner = level.owner else { return ([], 0) }
+            let request = request(for: owner)
+            if let content, content.id == request?.id, content.error != nil { return note("Could not read the files") }
+            guard let files = ownerFiles(of: request) else { return note("Reading…") }
             let shown = files.filter { matches(.file($0.path)) }
             guard !shown.isEmpty else { return note(files.isEmpty ? "No changes" : "No matches") }
-            return tree(shown.map(\.path), in: .files, folding: !isFiltered) { index in
-                Row(item: .file(shown[index].path))
+            let rows = tree(shown.map(\.path), in: .files, folding: !isFiltered) { index in
+                Row(item: .file(shown[index].path), file: shown[index])
             } folder: { _ in false }
-        }
-    }
-
-    /// How many files, commits, branches or stashes a list has, folded or
-    /// not; with a filter, how many match.
-    func count(for level: Level) -> Int {
-        let matches = Self.matcher(level.filter)
-        switch level.list {
-        case .changes: return changes.filter { matches(.change($0)) }.count
-        case .history, .branch: return log(for: level)?.commits.filter { matches(.commit($0)) }.count ?? 0
-        case .branches: return branches.filter { matches(.branch($0)) }.count
-        case .stashes: return stashes.filter { matches(.stash($0)) }.count
-        case .files: return ownerFiles(for: level)?.filter { matches(.file($0.path)) }.count ?? 0
+            return (rows, shown.count)
         }
     }
 
@@ -1134,14 +1232,21 @@ final class GitView {
 
     /// The items the selection moves through, in order.
     func items(for level: Level) -> [Item] {
-        rows(for: level).compactMap(\.item)
+        listing(of: level).items
     }
 
     var items: [Item] { items(for: level) }
 
+    /// Where the shown list's selection is among its items, if they show it.
+    private var selectionIndex: Int? {
+        level.selection.flatMap { listing(of: level).index[$0] }
+    }
+
     /// A list's selection, also when a folded folder or the filter hides it.
     func selectedItem(for level: Level) -> Item? {
         guard let id = level.selection else { return nil }
+        let listing = listing(of: level)
+        if let index = listing.index[id] { return listing.items[index] }
         switch level.list {
         case .changes:
             if let change = changes.first(where: { Item.change($0).id == id }) { return .change(change) }
@@ -1168,8 +1273,13 @@ final class GitView {
     var ownerFiles: [GitPatchFile]? { ownerFiles(for: level) }
 
     func ownerFiles(for level: Level) -> [GitPatchFile]? {
-        guard level.list == .files, let owner = level.owner, let content, content.error == nil,
-              content.id == request(for: owner)?.id else { return nil }
+        guard level.list == .files, let owner = level.owner else { return nil }
+        return ownerFiles(of: request(for: owner))
+    }
+
+    /// The files of the owner's diff, while the diff pane shows it read.
+    private func ownerFiles(of request: Request?) -> [GitPatchFile]? {
+        guard let content, content.error == nil, content.id == request?.id else { return nil }
         return content.patch.files
     }
 
@@ -1236,7 +1346,7 @@ final class GitView {
         }
         guard list != .files || hasFiles(item) else { return }
         focus = .list
-        updateLevel { $0.selection = item.id }
+        level.selection = item.id
         levels[tab, default: [Level(list: tab.list)]].append(Level(list: list, owner: item))
         // A branch's commits not read yet: the first once they are.
         let first = selecting ?? items.first { !$0.isFolder }
@@ -1269,14 +1379,14 @@ final class GitView {
     private func choose(_ item: Item?) {
         keptCursor = nil
         wantsEditor = false
-        updateLevel { $0.selection = item?.id }
+        level.selection = item?.id
         showSelection()
     }
 
     private func move(by delta: Int) {
         let items = items
         guard !items.isEmpty else { return }
-        let current = items.firstIndex { $0.id == level.selection } ?? (delta > 0 ? -1 : items.count)
+        let current = selectionIndex ?? (delta > 0 ? -1 : items.count)
         let next = min(max(current + delta, 0), items.count - 1)
         guard items[next].id != level.selection else { return }
         choose(items[next])
@@ -1298,8 +1408,7 @@ final class GitView {
         let paths = list == .changes ? snapshot?.changes.map(\.path) ?? [] : ownerFiles?.map(\.path) ?? []
         collapsedFolders[list] = Set(GitTree.nodes(paths, withRoot: list == .changes).filter { $0.file == nil }.map(\.path))
         // A file now folded away: select its top folder, or the root, which holds them all.
-        let items = items
-        if let id = level.selection, !items.contains(where: { $0.id == id }),
+        if let id = level.selection, selectionIndex == nil,
            let top = items.first(where: { item in
                guard case .folder(_, let path) = item else { return false }
                return path == GitTree.root || id.hasSuffix(":" + path) || id.contains(":\(path)/")
@@ -1312,7 +1421,7 @@ final class GitView {
     private func keepSelectionVisible() {
         guard !filter.isEmpty else { return }
         let items = items
-        guard !items.isEmpty, !items.contains(where: { $0.id == level.selection }) else { return }
+        guard !items.isEmpty, selectionIndex == nil else { return }
         choose(items.first { !$0.isFolder } ?? items[0])
     }
 
@@ -3157,11 +3266,9 @@ final class GitView {
     /// The file after or before the selected one in its list, for the
     /// end-of-file footer and `]`/`[`.
     func neighbor(forward: Bool) -> Item? {
-        guard list == .changes || list == .files else { return nil }
-        let files = items.filter { !$0.isFolder }
-        guard let index = files.firstIndex(where: { $0.id == level.selection }) else { return nil }
-        let next = index + (forward ? 1 : -1)
-        return files.indices.contains(next) ? files[next] : nil
+        let items = items
+        guard list == .changes || list == .files, let index = selectionIndex, !items[index].isFolder else { return nil }
+        return forward ? items[(index + 1)...].first { !$0.isFolder } : items[..<index].last { !$0.isFolder }
     }
 
     func showWholeFile() {
@@ -3619,7 +3726,8 @@ final class GitView {
         guard store?.link.features.contains(.gitParts) == true, changes.contains(where: \.isUntracked) else { return }
         readLater(.untracked(folder: folder), after: .changes, \.untracked) { gitView, untracked in
             gitView.untracked = untracked
-            gitView.changesPart = gitView.changesPart.map { $0.counting(untracked) }
+            let changes = gitView.changesPart.map { $0.counting(untracked) }
+            if changes != gitView.changesPart { gitView.changesPart = changes }
             gitView.share(.init(changes: gitView.changesPart.value, untracked: untracked))
         }
     }
@@ -3630,7 +3738,9 @@ final class GitView {
         guard isOpen, tab == .branches, branchesPart.value != nil, store?.link.features.contains(.gitParts) == true else { return }
         readLater(.divergence(folder: folder), after: .branches, \.divergence) { gitView, divergence in
             gitView.divergence = divergence
-            gitView.branchesPart = gitView.branchesPart.map { $0.diverging(divergence) }
+            // Unchanged, Branches is drawn as it was left.
+            let branches = gitView.branchesPart.map { $0.diverging(divergence) }
+            if branches != gitView.branchesPart { gitView.branchesPart = branches }
             gitView.share(.init(branches: gitView.branchesPart.value, divergence: divergence))
             // A branch's card says how it stands against HEAD.
             if gitView.tab == .branches { gitView.loadContent(reload: true) }
@@ -3693,13 +3803,14 @@ final class GitView {
         // at the commit it was at.
         if let base { self.base = refreshed(base) ?? base }
         for (tab, stack) in levels {
-            levels[tab] = refreshed(stack, previous: previous[tab] ?? [])
+            let kept = refreshed(stack, previous: previous[tab] ?? [])
+            if kept.count < stack.count { levels[tab] = kept }
         }
         // Changes, where it opens, and the tab shown, whose part can arrive after it showed, are on their first item
         // whenever there is one.
         for shown in Set([GitTab.changes, tab]) {
             if let root = levels[shown]?.first, root.selection == nil, let first = items(for: root).first(where: { !$0.isFolder }) {
-                levels[shown]?[0].selection = first.id
+                root.selection = first.id
             }
         }
         readBranchLog()
@@ -3733,7 +3844,7 @@ final class GitView {
                 stack.removeSubrange(index...)
                 break
             }
-            stack[index].owner = owner
+            if stack[index].owner != owner { stack[index].owner = owner }
         }
         // The Diff files are read with their owner's diff, not here.
         for index in stack.indices where stack[index].list != .files {
@@ -3780,13 +3891,12 @@ final class GitView {
     private func didRead(_ log: GitLog, of branch: GitBranch, in repository: String) {
         let previous = levels[.branches].flatMap { $0.count > 1 ? items(for: $0[1]).map(\.id) : nil } ?? []
         sharedReads.keep(log, of: branch, in: repository, from: self)
-        if var stack = levels[.branches], stack.count > 1, case .branch(let owner)? = stack[1].owner, owner.name == branch.name {
+        if let stack = levels[.branches], stack.count > 1, case .branch(let owner)? = stack[1].owner, owner.name == branch.name {
             let items = items(for: stack[1])
             if let id = stack[1].selection, selectedItem(for: stack[1]) == nil {
                 stack[1].selection = Self.neighbor(of: id, previous: previous, items: items)
             }
             if stack[1].selection == nil { stack[1].selection = items.first?.id }
-            levels[.branches] = stack
         }
         if tab == .branches { showSelection() }
     }
@@ -3805,8 +3915,9 @@ final class GitView {
     /// one read.
     private func showSelection() {
         readBranchLog()
-        loadContent()
-        if let content, content.id == request()?.id, shownScope != scope {
+        let request = request()
+        loadContent(request)
+        if let content, content.id == request?.id, shownScope != scope {
             clearLineSelection()
             rebuildDiffRows(keepingPosition: false)
         }
@@ -3816,7 +3927,10 @@ final class GitView {
     /// it, else read now. A read for another diff stops: its answer would not
     /// show, and holding j runs one git process at a time, as in lazygit.
     private func loadContent(reload: Bool = false) {
-        let request = request()
+        loadContent(request(), reload: reload)
+    }
+
+    private func loadContent(_ request: Request?, reload: Bool = false) {
         if diffRead?.id != request?.id { stopDiffRead() }
         guard let request else {
             awaitedDiff = nil
@@ -3986,8 +4100,7 @@ final class GitView {
         let isSame = self.content?.id == content.id
         self.content = content
         if wantsFirstFile, list == .files, level.selection == nil {
-            let first = items.first { !$0.isFolder }
-            updateLevel { $0.selection = first?.id }
+            level.selection = items.first { !$0.isFolder }?.id
         }
         wantsFirstFile = false
         rebuildDiffRows(keepingPosition: isSame)

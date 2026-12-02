@@ -234,6 +234,19 @@ class GitViewFixture(unittest.TestCase):
             self.key('j')
         self.fail('could not select ' + key)
 
+    def diagnostics_on(self):
+        """Turns Diagnostics on until the check ends, so the driver counts the bodies drawn."""
+        config = self.s.root/'config/muxify/config.yaml'
+        original = config.read_text()
+        self.addCleanup(config.write_text, original)
+        log = lambda: ''.join(path.read_text(errors='replace') for path in (self.s.root/'logs').glob('muxify-*.log'))
+        # An earlier check may have turned it on already: wait for this Config's own line, or its reload would come
+        # during the count.
+        turned_on = lambda: log().count('on: pid %d' % self.s.pid)
+        before = turned_on()
+        config.write_text(original + 'diagnostics:\n  enabled: true\n')
+        wait(lambda: turned_on() > before, 'Diagnostics did not turn on', 10)
+
     def toolbar(self, rs=None):
         return self.s.row('git-toolbar', rs).get('accessibilityLabel', '')
 

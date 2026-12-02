@@ -241,8 +241,13 @@ The app then writes to `~/Library/Logs/Muxify/`:
     while Diagnostics is on. The counted views are `SidebarCard`,
     `TopicCard`, `Board` and `BoardPart`, the Sidebar page roots
     `BoardSection` and `SessionsSection`, the Working-mark views
-    `AgentMarkView` and `AgentMarkSpine`, and the Git View's diff rows
-    `GitDiffRow` and their selections `GitLineSelection`. Diagnostics
+    `AgentMarkView` and `AgentMarkSpine`, the Git View's diff rows
+    `GitDiffRow` and their selections `GitLineSelection`, and its
+    `GitToolbar`, `GitFilterField`, list headers `GitListHeader`, lists
+    `GitListView` and their rows `GitListRow`. `GitListRows` counts the
+    builds of a Git View list's rows, which are not a view's body: once per
+    change of what the list shows, and none for a key that moves its
+    selection. Diagnostics
     never resets the counter; a count that fell, after the TestDriver's
     `counts reset=True`, counts again from zero, so a figure is never
     negative.
