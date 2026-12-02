@@ -51,11 +51,15 @@ class GitViewDiagnostics(GitViewFixture):
         wanted = [has('frame', 'open_ms'), has('read', 'open_ms'), has('diff', 'open_ms')]
         lines = wait(lambda: (lambda lines: all(found(lines) for found in wanted) and lines)(self.git_view_lines()),
                      'the open wrote no frame, read and diff line with its time from the open', 10)
+        # The open reads the four parts, each with its own line; History and Changes give their counts.
+        lines = wait(lambda: (lambda lines: {'changes', 'branches', 'history', 'stashes'} <= {
+            fields['read'] for _, fields in lines if fields['event'] == 'read' and 'open_ms' in fields} and lines)(self.git_view_lines()),
+                     'the open did not write a read line for each of its four parts', 10)
         reads = [fields for _, fields in lines if fields['event'] == 'read' and 'open_ms' in fields]
-        self.assertTrue(any(fields['read'] == 'status' and 'commits' in fields and 'files' in fields for fields in reads),
-                        'the status read gives no counts: %s' % lines)
+        self.assertTrue(any(fields['read'] == 'history' and 'commits' in fields for fields in reads),
+                        'the History part gives no count: %s' % lines)
         self.assertTrue(any(fields['read'] == 'changes' and 'files' in fields for fields in reads),
-                        'the open read no Changes part, or its line gives no count: %s' % lines)
+                        'the Changes part gives no count: %s' % lines)
 
         self.select_change('tracked.txt')
         lines = wait(lambda: (lambda lines: has('diff', 'selection_ms')(lines) and lines)(self.git_view_lines()),

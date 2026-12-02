@@ -55,44 +55,49 @@ public enum GitReads {
     /// Takes the folder. Prints the Changes part's sections, each a line `\x1E<name>` and then its output; only `error`
     /// when the folder isn't in a repository.
     public static let changesScript = """
+    \(preamble)
     \(changesSections)
     exit 0
     """
 
-    /// Takes the folder. Prints the sections of `changesScript`, then those of the branches, the history and the
-    /// stashes.
-    public static let snapshotScript = """
-    \(changesSections)
-    section branches
-    g for-each-ref --sort=-committerdate \\
-        --format='%(HEAD)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(worktreepath)%00%(objectname)' refs/heads
-    # The bare repository, which %(worktreepath) names for the branch its HEAD names, though it has no files.
-    section bare; g worktree list --porcelain | awk 'NR == 1 { path = substr($0, 10) } NR == 2 { if ($0 == "bare") print path; exit }'
-    section remotebranches; g for-each-ref --format='%(refname)' refs/remotes
-    section previous; g rev-parse --abbrev-ref '@{-1}' 2>/dev/null
+    /// Takes the folder. Prints the Branches part's sections, or only `error` as `changesScript` does.
+    public static let branchesScript = """
+    \(preamble)
     \(mainRefs)
-    rev=HEAD upstream='HEAD@{upstream}'
-    \(logSections)
-    section main; printf '%s\\n' "$main"
-    section comparison
-    if g rev-parse -q --verify '@{upstream}' >/dev/null 2>&1; then
-        printf '%s ' "$(g rev-parse --abbrev-ref '@{upstream}')"; g rev-list --left-right --count 'HEAD...@{upstream}' --
-    elif [ -n "$main" ] && [ "$main" != "$(g symbolic-ref -q --short HEAD)" ]; then
-        printf '%s ' "$main"; g rev-list --left-right --count "HEAD...$main" -- 2>/dev/null
-    fi
-    # Each branch against HEAD; git before 2.41 has no ahead-behind atom.
-    section divergence
-    g for-each-ref --format='%(refname:short) %(ahead-behind:HEAD)' refs/heads 2>/dev/null ||
-        for branch in $(g for-each-ref --format='%(refname:short)' refs/heads); do
-            printf '%s ' "$branch"; g rev-list --left-right --count "$branch...HEAD" -- 2>/dev/null || printf '\\n'
-        done
-    section stashes; g stash list --no-color --format='%gd%x00%H%x00%ct%x00%gs' 2>/dev/null
+    \(branchesSections)
     exit 0
     """
 
-    /// The Changes part: the root, the common git directory, HEAD, the status, the staged, unstaged and untracked line
-    /// counts, and what git is in the middle of. It defines `section` and `g`, and leaves the folder at the root.
-    private static let changesSections = """
+    /// Takes the folder. Prints the History part's sections: HEAD's commits, as `logScript` prints a branch's. Or only
+    /// `error` as `changesScript` does.
+    public static let historyScript = """
+    \(preamble)
+    \(mainRefs)
+    \(historySections)
+    exit 0
+    """
+
+    /// Takes the folder. Prints the Stashes part's section, or only `error` as `changesScript` does.
+    public static let stashesScript = """
+    \(preamble)
+    \(stashesSection)
+    exit 0
+    """
+
+    /// Takes the folder. Prints the sections of the four parts' scripts, for a client that reads them as one.
+    public static let snapshotScript = """
+    \(preamble)
+    \(changesSections)
+    \(mainRefs)
+    \(branchesSections)
+    \(historySections)
+    \(stashesSection)
+    exit 0
+    """
+
+    /// What every part's script starts with: it defines `section` and `g`, and goes to the root, or prints only `error`
+    /// when the folder isn't in a repository.
+    private static let preamble = """
     section() { printf '\\036%s\\n' "$1"; }
     cd "$1" 2>/dev/null || { section error; printf 'No such folder: %s\\n' "$1"; exit 0; }
     top=$(git rev-parse --show-toplevel 2>/dev/null) || { section error; printf 'Not a git repository: %s\\n' "$1"; exit 0; }
@@ -101,6 +106,11 @@ public enum GitReads {
     top=$(pwd -P)
     export GIT_OPTIONAL_LOCKS=0
     g() { git -c core.quotepath=off -c color.ui=never "$@"; }
+    """
+
+    /// The Changes part: the root, the common git directory, HEAD, the status, the staged, unstaged and untracked line
+    /// counts, and what git is in the middle of.
+    private static let changesSections = """
     section root; printf '%s\\n' "$top"
     section common; (cd "$(g rev-parse --git-common-dir)" && pwd -P)
     section head; g symbolic-ref -q --short HEAD || { printf 'detached '; g rev-parse -q --short HEAD; }
@@ -181,17 +191,55 @@ public enum GitReads {
     exit 0
     """
 
-    /// Sets `main` to `main` or `master`, and `refs` to the refs a commit
-    /// is merged once it's in.
+    /// Sets `main` to `main` or `master`, and `refs` to the refs a commit is merged once it's in, from one
+    /// `for-each-ref`. Its patterns also match the refs under them, such as `refs/heads/main/old`, which are skipped.
     private static let mainRefs = """
-    main=
-    refs=
-    for name in main master; do
-        if [ -z "$main" ] && g show-ref -q --verify "refs/heads/$name"; then main=$name; fi
+    main= refs=
+    for ref in $(g for-each-ref --format='%(refname)' refs/heads/main refs/heads/master refs/remotes/origin/main refs/remotes/origin/master); do
+        case $ref in
+            refs/heads/main) main=main ;;
+            refs/heads/master) main=${main:-master} ;;
+            refs/remotes/origin/main | refs/remotes/origin/master) ;;
+            *) continue ;;
+        esac
+        refs="$refs $ref"
     done
-    for ref in refs/remotes/origin/main refs/remotes/origin/master refs/heads/main refs/heads/master; do
-        if g show-ref -q --verify "$ref"; then refs="$refs $ref"; fi
-    done
+    """
+
+    /// The Branches part: the local branches, the bare repository's branch, the remote branches, the previous branch,
+    /// main or master, the toolbar's comparison, and each branch against HEAD. Needs `mainRefs`.
+    private static let branchesSections = """
+    section branches
+    g for-each-ref --sort=-committerdate \\
+        --format='%(HEAD)%00%(refname:short)%00%(upstream:short)%00%(upstream:track,nobracket)%00%(committerdate:unix)%00%(worktreepath)%00%(objectname)' refs/heads
+    # The bare repository, which %(worktreepath) names for the branch its HEAD names, though it has no files.
+    section bare; g worktree list --porcelain | awk 'NR == 1 { path = substr($0, 10) } NR == 2 { if ($0 == "bare") print path; exit }'
+    section remotebranches; g for-each-ref --format='%(refname)' refs/remotes
+    section previous; g rev-parse --abbrev-ref '@{-1}' 2>/dev/null
+    section main; printf '%s\\n' "$main"
+    section comparison
+    if g rev-parse -q --verify '@{upstream}' >/dev/null 2>&1; then
+        printf '%s ' "$(g rev-parse --abbrev-ref '@{upstream}')"; g rev-list --left-right --count 'HEAD...@{upstream}' --
+    elif [ -n "$main" ] && [ "$main" != "$(g symbolic-ref -q --short HEAD)" ]; then
+        printf '%s ' "$main"; g rev-list --left-right --count "HEAD...$main" -- 2>/dev/null
+    fi
+    # Each branch against HEAD; git before 2.41 has no ahead-behind atom.
+    section divergence
+    g for-each-ref --format='%(refname:short) %(ahead-behind:HEAD)' refs/heads 2>/dev/null ||
+        for branch in $(g for-each-ref --format='%(refname:short)' refs/heads); do
+            printf '%s ' "$branch"; g rev-list --left-right --count "$branch...HEAD" -- 2>/dev/null || printf '\\n'
+        done
+    """
+
+    /// The History part: HEAD's commits. Needs `mainRefs`.
+    private static let historySections = """
+    rev=HEAD upstream='HEAD@{upstream}'
+    \(logSections)
+    """
+
+    /// The Stashes part.
+    private static let stashesSection = """
+    section stashes; g stash list --no-color --format='%gd%x00%H%x00%ct%x00%gs' 2>/dev/null
     """
 
     /// `$rev`'s commits, and which of them aren't in `$upstream` or merged
@@ -241,29 +289,14 @@ public enum GitReads {
 
     // MARK: Parsing
 
-    /// The snapshot, or what the Git View says instead of one.
+    /// The snapshot, or what the Git View says instead of one: the four parts read as one.
     public static func parseSnapshot(_ output: String) -> Result<GitSnapshot, GitViewError> {
         let sections = sections(output)
         return changes(sections).map { changes in
             var snapshot = GitSnapshot(changes)
-            // The current branch first, as lazygit lists it.
-            let divergence = parseDivergence(sections["divergence"] ?? "")
-            let branches = parseBranches(sections["branches"] ?? "", bareRepository: trimmed(sections["bare"] ?? "")).map { branch in
-                var branch = branch
-                (branch.ahead, branch.behind) = divergence[branch.name] ?? (0, 0)
-                return branch
-            }
-            snapshot.branches = branches.filter(\.isHead) + branches.filter { !$0.isHead }
-            snapshot.remoteBranches = parseRemoteBranches(sections["remotebranches"] ?? "")
-            let previous = trimmed(sections["previous"] ?? "")
-            snapshot.previousBranch = branches.contains { $0.name == previous } ? previous : nil
-            snapshot.comparison = parseComparison(sections["comparison"] ?? "")
-            let main = trimmed(sections["main"] ?? "")
-            snapshot.mainBranch = main.isEmpty ? nil : main
-            let log = log(sections)
-            snapshot.commits = log.commits
-            snapshot.graph = log.graph
-            snapshot.stashes = parseStashes(sections["stashes"] ?? "")
+            snapshot.branchesPart = branches(sections)
+            snapshot.log = log(sections)
+            snapshot.stashesPart = stashes(sections)
             return snapshot
         }
     }
@@ -271,6 +304,49 @@ public enum GitReads {
     /// `changesScript`'s output: the Changes part, or what the Git View says instead of one.
     public static func parseChanges(_ output: String) -> Result<GitChangesPart, GitViewError> {
         changes(sections(output))
+    }
+
+    /// `branchesScript`'s output: the Branches part, or what the Git View says instead of one.
+    public static func parseBranchesPart(_ output: String) -> Result<GitBranchesPart, GitViewError> {
+        part(output, branches)
+    }
+
+    /// `historyScript`'s output: the History part, or what the Git View says instead of one.
+    public static func parseHistory(_ output: String) -> Result<GitLog, GitViewError> {
+        part(output, log)
+    }
+
+    /// `stashesScript`'s output: the Stashes part, or what the Git View says instead of one.
+    public static func parseStashesPart(_ output: String) -> Result<GitStashesPart, GitViewError> {
+        part(output, stashes)
+    }
+
+    /// A part's sections, or the error the preamble printed for a folder in no repository.
+    private static func part<Part>(_ output: String, _ parse: ([String: String]) -> Part) -> Result<Part, GitViewError> {
+        let sections = sections(output)
+        if let error = sections["error"] { return .failure(GitViewError(message: trimmed(error))) }
+        return .success(parse(sections))
+    }
+
+    private static func branches(_ sections: [String: String]) -> GitBranchesPart {
+        // The current branch first, as lazygit lists it.
+        let divergence = parseDivergence(sections["divergence"] ?? "")
+        let branches = parseBranches(sections["branches"] ?? "", bareRepository: trimmed(sections["bare"] ?? "")).map { branch in
+            var branch = branch
+            (branch.ahead, branch.behind) = divergence[branch.name] ?? (0, 0)
+            return branch
+        }
+        let previous = trimmed(sections["previous"] ?? "")
+        let main = trimmed(sections["main"] ?? "")
+        return GitBranchesPart(branches: branches.filter(\.isHead) + branches.filter { !$0.isHead },
+                               remoteBranches: parseRemoteBranches(sections["remotebranches"] ?? ""),
+                               previousBranch: branches.contains { $0.name == previous } ? previous : nil,
+                               mainBranch: main.isEmpty ? nil : main,
+                               comparison: parseComparison(sections["comparison"] ?? ""))
+    }
+
+    private static func stashes(_ sections: [String: String]) -> GitStashesPart {
+        GitStashesPart(stashes: parseStashes(sections["stashes"] ?? ""))
     }
 
     private static func changes(_ sections: [String: String]) -> Result<GitChangesPart, GitViewError> {

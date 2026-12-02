@@ -3098,10 +3098,14 @@ final class GitViewPartsTests: XCTestCase {
     }
 
     override func tearDown() {
-        // A read the test left waiting ends, as the link's would when its App Window closes.
+        endHeldReads()
+        super.tearDown()
+    }
+
+    /// A read the test left waiting ends, as the link's would when its App Window closes.
+    private func endHeldReads() {
         held.values.forEach { $0.resume(throwing: TmuxError.notReady) }
         held = [:]
-        super.tearDown()
     }
 
     /// The reads waiting for an answer, by their case's name.
@@ -3111,15 +3115,29 @@ final class GitViewPartsTests: XCTestCase {
 
     private let changes = GitChangesPart(root: "/repo", repositoryName: "repo", commonDirectory: "/repo/.git", head: "feature",
                                          changes: [GitChange(index: " ", worktree: "M", path: "a.txt", additions: 1, deletions: 0)])
+    private let branches = GitBranchesPart(
+        branches: [GitBranch(name: "feature", sha: "f1", isHead: true, upstream: "origin/feature", track: "ahead 1", date: nil, worktreePath: nil),
+                   GitBranch(name: "main", sha: "m1", isHead: false, upstream: nil, track: "", date: nil, worktreePath: nil)],
+        mainBranch: "main", comparison: GitComparison(base: "origin/feature", ahead: 1, behind: 0))
+    private let history = GitLog(commits: [GitCommit(sha: "f1f1f1f1", author: "Me", date: Date(timeIntervalSince1970: 0), tags: [],
+                                                     subject: "Feature")])
+    private let stashes = GitStashesPart(stashes: [GitStash(ref: "stash@{0}", sha: "s1s1s1s1", date: Date(timeIntervalSince1970: 0),
+                                                            message: "On feature: wip")])
 
-    /// What `status` reads: other changes than the Changes part's, as a read of another moment would, and two branches.
+    /// What `status` reads, for a server without `git-parts`: the four parts, with another change than the Changes part's,
+    /// as a read of another moment would have.
     private var status: GitSnapshot {
-        var snapshot = GitSnapshot(root: "/repo", repositoryName: "repo", head: "feature")
-        snapshot.commonDirectory = "/repo/.git"
+        var snapshot = GitSnapshot(changes)
         snapshot.changes = [GitChange(index: "?", worktree: "?", path: "b.txt", additions: 2, deletions: 0)]
-        snapshot.branches = [GitBranch(name: "feature", sha: "f1", isHead: true, upstream: nil, track: "", date: nil, worktreePath: nil),
-                             GitBranch(name: "main", sha: "m1", isHead: false, upstream: nil, track: "", date: nil, worktreePath: nil)]
+        snapshot.branchesPart = branches
+        snapshot.log = history
+        snapshot.stashesPart = stashes
         return snapshot
+    }
+
+    /// The answer of each part's read, by the read's case name.
+    private var answers: [String: GitAnswer] {
+        ["changes": .changes(changes), "branches": .branches(branches), "history": .log(history), "stashes": .stashes(stashes)]
     }
 
     /// A Git View opened on `/repo`, whose header last read HEAD `main`, with its reads held.
@@ -3150,6 +3168,11 @@ final class GitViewPartsTests: XCTestCase {
         gitView.rows(for: GitView.Level(list: list)).map(\.id)
     }
 
+    /// The rows each tab shows once its part is read.
+    private let shown: [GitList: [String]] = [.changes: ["change:a.txt"], .branches: ["branch:feature", "branch:main"],
+                                              .history: ["commit:f1f1f1f1"], .stashes: ["stash:s1s1s1s1"]]
+    private let lists: [String: GitList] = ["changes": .changes, "branches": .branches, "history": .history, "stashes": .stashes]
+
     func testTheFrameDrawsBeforeAnyReadAnswersAndAWaitingPaneSaysReadingOnlyAfter200ms() async {
         let (store, link, gitView) = openGitView()
         defer { withExtendedLifetime(store) {} }
@@ -3163,42 +3186,75 @@ final class GitViewPartsTests: XCTestCase {
         await eventually("a waiting pane never said Reading…") { self.texts(gitView, .changes) == ["note:Reading…"] }
         XCTAssertGreaterThanOrEqual(ProcessInfo.processInfo.systemUptime - opened, 0.2, "Reading… showed before 200 ms")
         XCTAssertEqual(texts(gitView, .branches), ["note:Reading…"])
-        await eventually("the parts were not read side by side") { self.held.keys.sorted() == ["changes", "status"] }
-        XCTAssertEqual(link.gitReads, [.changes(folder: "/repo"), .status(folder: "/repo")])
+        await eventually("the parts were not read side by side") { self.held.keys.sorted() == ["branches", "changes", "history", "stashes"] }
+        XCTAssertEqual(link.gitReads, [.changes(folder: "/repo"), .branches(folder: "/repo"), .history(folder: "/repo"), .stashes(folder: "/repo")])
+        XCTAssertFalse(link.gitReads.contains(.status(folder: "/repo")), "a server with git-parts was sent status")
 
         // Changes arrives first: its pane, and HEAD, are the Changes part's; the other panes still wait.
         await answer("changes", with: .success(.changes(changes)))
         await eventually("Changes did not show its part") { self.texts(gitView, .changes).contains("change:a.txt") }
         XCTAssertEqual(gitView.head, "feature")
         XCTAssertEqual(texts(gitView, .branches), ["note:Reading…"])
-        await answer("status", with: .success(.snapshot(status)))
-        await eventually("Branches did not show status") { self.texts(gitView, .branches) == ["branch:feature", "branch:main"] }
+        XCTAssertTrue(gitView.isReading, "the toolbar stopped saying Reading… while parts still read")
+        for name in ["branches", "history", "stashes"] { await answer(name, with: .success(answers[name]!)) }
+        await eventually("Branches did not show its part") { self.texts(gitView, .branches) == ["branch:feature", "branch:main"] }
+        XCTAssertFalse(gitView.isReading)
+    }
+
+    /// Each tab draws from its own part as it arrives, in whatever order the parts answer, and the snapshot that the
+    /// toolbar and the writes read holds every part once all are read.
+    func testThePartsArriveInAnyOrderAndEachTabDrawsFromItsOwn() async {
+        for order in [["stashes", "history", "branches", "changes"], ["history", "changes", "stashes", "branches"],
+                      ["branches", "stashes", "changes", "history"]] {
+            let (store, _, gitView) = openGitView()
+            defer { withExtendedLifetime(store) {} }
+            var arrived: [String] = []
+            for name in order {
+                await answer(name, with: .success(answers[name]!))
+                arrived.append(name)
+                let list = lists[name]!
+                await eventually("\(name) did not draw after \(arrived)") { self.texts(gitView, list) == self.shown[list] }
+                for (other, otherList) in lists where !arrived.contains(other) {
+                    XCTAssertFalse(gitView.isRead(otherList), "\(other) shows before its part arrived, after \(arrived)")
+                    XCTAssertFalse(texts(gitView, otherList).contains { $0.hasPrefix("change:") || $0.hasPrefix("branch:") ||
+                                       $0.hasPrefix("commit:") || $0.hasPrefix("stash:") }, "\(other) after \(arrived)")
+                }
+                XCTAssertEqual(gitView.branchesPart.value?.comparison != nil, arrived.contains("branches"),
+                               "the toolbar's comparison does not follow the Branches part, after \(arrived)")
+                XCTAssertEqual(gitView.snapshot != nil, arrived.contains("changes"), "the snapshot waits for the Changes part's root")
+            }
+            XCTAssertEqual(gitView.snapshot, status.withChanges(changes.changes), "the snapshot does not hold every part, in \(order)")
+            XCTAssertNil(gitView.error)
+            gitView.close()
+            endHeldReads()
+        }
     }
 
     func testAFailedPartSaysWhyInItsOwnPaneAndTheOthersStillShow() async {
         let (store, _, gitView) = openGitView()
         defer { withExtendedLifetime(store) {} }
         await answer("changes", with: .failure(TmuxError.timedOut))
-        await answer("status", with: .success(.snapshot(status)))
-        await eventually("Branches did not show status") { self.texts(gitView, .branches) == ["branch:feature", "branch:main"] }
+        for name in ["branches", "history", "stashes"] { await answer(name, with: .success(answers[name]!)) }
+        await eventually("Branches did not show its part") { self.texts(gitView, .branches) == ["branch:feature", "branch:main"] }
+        XCTAssertEqual(texts(gitView, .history), ["commit:f1f1f1f1"])
         XCTAssertEqual(texts(gitView, .changes), ["note:git took too long to answer."])
         XCTAssertNil(gitView.error, "one part failed, yet the Git View shows only the failure")
         XCTAssertFalse(gitView.isRead(.changes))
-        XCTAssertEqual(gitView.snapshot?.changes, [], "Changes holds no change that status read")
+        XCTAssertNil(gitView.snapshot, "a snapshot without the Changes part's root")
     }
 
     func testAFolderInNoRepositorySaysSoAsItDidBefore() async {
         let (store, _, gitView) = openGitView()
         defer { withExtendedLifetime(store) {} }
         let message = "Not a git repository: /repo"
-        await answer("changes", with: .failure(GitViewError(message: message)))
+        for name in ["changes", "branches", "history"] { await answer(name, with: .failure(GitViewError(message: message))) }
         await eventually("Changes did not say why") { self.texts(gitView, .changes) == ["note:" + message] }
-        XCTAssertNil(gitView.error, "the Git View gave up while status still read")
-        await answer("status", with: .failure(GitViewError(message: message)))
+        XCTAssertNil(gitView.error, "the Git View gave up while Stashes still read")
+        await answer("stashes", with: .failure(GitViewError(message: message)))
         await eventually("the Git View did not say the folder is in no repository") { gitView.error == message }
     }
 
-    func testChangesAndItsDiffComeFromTheChangesReadAndALaterStatusNeverReplacesThem() async {
+    func testChangesAndItsDiffComeFromTheChangesReadAndTheOtherPartsNeverReadItAgain() async {
         let (store, link, gitView) = openGitView()
         defer { withExtendedLifetime(store) {} }
         await answer("changes", with: .success(.changes(changes)))
@@ -3206,23 +3262,47 @@ final class GitViewPartsTests: XCTestCase {
         await eventually("the first diff did not show") { gitView.content?.id == gitView.request()?.id && gitView.content != nil }
         XCTAssertEqual(gitView.level.selection, "change:a.txt", "Changes opens on the Changes part's first change")
 
-        await answer("status", with: .success(.snapshot(status)))
-        await eventually("Branches did not show status") { self.texts(gitView, .branches) == ["branch:feature", "branch:main"] }
-        XCTAssertEqual(texts(gitView, .changes).filter { $0.hasPrefix("change:") }, ["change:a.txt"],
-                       "status replaced the Changes part")
+        for name in ["branches", "history", "stashes"] { await answer(name, with: .success(answers[name]!)) }
+        await eventually("Branches did not show its part") { self.texts(gitView, .branches) == ["branch:feature", "branch:main"] }
+        XCTAssertEqual(texts(gitView, .changes).filter { $0.hasPrefix("change:") }, ["change:a.txt"])
         XCTAssertEqual(gitView.snapshot?.changes.map(\.path), ["a.txt"])
         XCTAssertEqual(gitView.snapshot?.branches.map(\.name), ["feature", "main"])
         let diffs = await settled("the diff's reads did not settle") { link.gitReads.filter { $0.name == "change" } }
-        XCTAssertEqual(diffs.count, 1, "status read the diff again")
+        XCTAssertEqual(diffs.count, 1, "another part read the diff again")
     }
 
-    func testAHostServerWithoutGitPartsIsSentStatusAloneAndChangesComesFromIt() async {
+    /// History can arrive before the Changes part's root: its commit's diff is read once the root is known.
+    func testACommitsDiffWaitsForTheRootThatTheChangesPartReads() async {
+        let (store, link, gitView) = openGitView()
+        defer { withExtendedLifetime(store) {} }
+        gitView.perform(.tab(.history))
+        await answer("history", with: .success(.log(history)))
+        await eventually("History did not draw") { self.texts(gitView, .history) == ["commit:f1f1f1f1"] }
+        XCTAssertNil(gitView.request(), "a diff read before the root is known")
+        await answer("changes", with: .success(.changes(changes)))
+        await eventually("the commit's diff was not read once the root was known") { link.gitReads.contains(.commit(root: "/repo", sha: "f1f1f1f1")) }
+    }
+
+    func testAHostServerWithoutGitPartsIsSentStatusAloneAndEveryPartComesFromIt() async {
         let (store, link, gitView) = openGitView(features: [.topics, .git, .worktrees])
         defer { withExtendedLifetime(store) {} }
         await answer("status", with: .success(.snapshot(status)))
         await eventually("Changes did not show status's changes") { self.texts(gitView, .changes).contains("change:b.txt") }
+        XCTAssertEqual(texts(gitView, .branches), ["branch:feature", "branch:main"])
+        XCTAssertEqual(texts(gitView, .history), ["commit:f1f1f1f1"])
+        XCTAssertEqual(texts(gitView, .stashes), ["stash:s1s1s1s1"])
         XCTAssertEqual(link.gitReads.first, .status(folder: "/repo"))
-        XCTAssertFalse(link.gitReads.contains(.changes(folder: "/repo")), "a server without git-parts was sent changes")
+        XCTAssertFalse(link.gitReads.contains { $0.capability == .gitParts }, "a server without git-parts was sent a part")
         XCTAssertEqual(gitView.head, "feature")
+        XCTAssertEqual(gitView.snapshot, status)
+        XCTAssertFalse(gitView.isReading)
+    }
+}
+
+private extension GitSnapshot {
+    func withChanges(_ changes: [GitChange]) -> GitSnapshot {
+        var snapshot = self
+        snapshot.changes = changes
+        return snapshot
     }
 }

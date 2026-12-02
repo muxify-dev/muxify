@@ -10,6 +10,15 @@ public enum GitRead: Codable, Equatable, Sendable {
     /// The Changes part of the folder's repository (ADR 0122), answered as a `GitChangesPart`: what `status` answers for
     /// it, read by the same git commands. A folder in no repository fails as it does for `status`. Needs `git-parts`.
     case changes(folder: String)
+    /// The Branches part of the folder's repository (ADR 0122), answered as a `GitBranchesPart`: what `status` answers for
+    /// it. Fails as `changes` does. Needs `git-parts`.
+    case branches(folder: String)
+    /// The History part of the folder's repository (ADR 0122): HEAD's commits, answered as a `GitLog`, what `status`
+    /// answers for it. Fails as `changes` does. Needs `git-parts`.
+    case history(folder: String)
+    /// The Stashes part of the folder's repository (ADR 0122), answered as a `GitStashesPart`: what `status` answers for
+    /// it. Fails as `changes` does. Needs `git-parts`.
+    case stashes(folder: String)
     /// A branch's history, answered as a `GitLog`.
     case log(root: String, branch: String)
     /// A change's or a folder's diff, `groups` in the order the diff pane shows them, each after a line `\n\x1E<group>`;
@@ -31,14 +40,16 @@ public enum GitRead: Codable, Equatable, Sendable {
 
     /// What the read answers.
     public enum Answer: Sendable {
-        case snapshot, changes, log, text, remote
+        case snapshot, changes, branches, log, stashes, text, remote
     }
 
     public var answer: Answer {
         switch self {
         case .status: .snapshot
         case .changes: .changes
-        case .log: .log
+        case .branches: .branches
+        case .history, .log: .log
+        case .stashes: .stashes
         case .change, .range, .commit, .stash, .fileExists: .text
         case .upstream, .origin: .remote
         }
@@ -50,6 +61,9 @@ public enum GitRead: Codable, Equatable, Sendable {
         switch self {
         case .status: "status"
         case .changes: "changes"
+        case .branches: "branches"
+        case .history: "history"
+        case .stashes: "stashes"
         case .log: "log"
         case .change: "change"
         case .range: "range"
@@ -65,7 +79,7 @@ public enum GitRead: Codable, Equatable, Sendable {
     public var timeout: TimeInterval {
         switch answer {
         case .remote: 10
-        case .snapshot, .changes, .log, .text: 30
+        case .snapshot, .changes, .branches, .log, .stashes, .text: 30
         }
     }
 
@@ -73,7 +87,7 @@ public enum GitRead: Codable, Equatable, Sendable {
     /// declared it, and the server serves it only to a client that did. Nil for the protocol's base.
     public var capability: HostCapability? {
         switch self {
-        case .changes: .gitParts
+        case .changes, .branches, .history, .stashes: .gitParts
         case .status, .log, .change, .range, .commit, .stash, .upstream, .origin, .fileExists: nil
         }
     }
@@ -95,13 +109,17 @@ public struct GitRemote: Codable, Equatable, Sendable {
 public enum GitAnswer: Equatable, Sendable {
     case snapshot(GitSnapshot)
     case changes(GitChangesPart)
+    case branches(GitBranchesPart)
     case log(GitLog)
+    case stashes(GitStashesPart)
     case text(String)
     case remote(GitRemote)
 
     public var snapshot: GitSnapshot? { if case .snapshot(let value) = self { value } else { nil } }
     public var changes: GitChangesPart? { if case .changes(let value) = self { value } else { nil } }
+    public var branches: GitBranchesPart? { if case .branches(let value) = self { value } else { nil } }
     public var log: GitLog? { if case .log(let value) = self { value } else { nil } }
+    public var stashes: GitStashesPart? { if case .stashes(let value) = self { value } else { nil } }
     public var text: String? { if case .text(let value) = self { value } else { nil } }
     public var remote: GitRemote? { if case .remote(let value) = self { value } else { nil } }
 }
@@ -122,6 +140,12 @@ public struct GitReader: Sendable {
             return .snapshot(try GitReads.parseSnapshot(script(GitReads.snapshotScript, [folder], read)).get())
         case .changes(let folder):
             return .changes(try GitReads.parseChanges(script(GitReads.changesScript, [folder], read)).get())
+        case .branches(let folder):
+            return .branches(try GitReads.parseBranchesPart(script(GitReads.branchesScript, [folder], read)).get())
+        case .history(let folder):
+            return .log(try GitReads.parseHistory(script(GitReads.historyScript, [folder], read)).get())
+        case .stashes(let folder):
+            return .stashes(try GitReads.parseStashesPart(script(GitReads.stashesScript, [folder], read)).get())
         case .log(let root, let branch):
             return .log(GitReads.parseLog(try script(GitReads.logScript, [root, branch], read)))
         case .change(let root, let path, let from, let context, let groups):

@@ -3,14 +3,16 @@ import MuxifyCore
 
 // `make bench-git REPOS="<path> <path> …"`: times the reads the Git View sends for each repository, as the app runs
 // them on this Mac: through `GitReader` and its `/bin/sh` scripts, with the PATH the app gives its child processes. It
-// prints each read's minimum and median over `runs` runs, in milliseconds, and the sum of the reads that the open waits on
-// in turn for Changes and its first diff.
+// prints each read's minimum and median over `runs` runs, in milliseconds; the sum of the reads that the open waits on
+// in turn for Changes and its first diff; and the sum of the four parts and the slowest of them, beside the `status` read
+// that an older Host Server answers in their place.
 // It only reads: the reads write nothing to a repository (`GIT_OPTIONAL_LOCKS=0`), and it starts no tmux.
 
 /// How many times each read runs.
 let runs = 5
 
-/// A read the bench times, and when the Git View sends it: `open`, `beside` the open's reads, or the tab that sends it.
+/// A read the bench times, and when the Git View sends it: `open`, as a `part` beside the open's reads, in their place
+/// to an `older` Host Server, or the tab that sends it.
 struct Timed {
     let read: GitRead
     let when: String
@@ -18,13 +20,16 @@ struct Timed {
     var failure: String?
 
     var isOnOpen: Bool { when == "open" }
+    var isPart: Bool { ["changes", "branches", "history", "stashes"].contains(read.name) }
 }
 
-/// The reads the Git View sends for the repository that `snapshot` read: on opening, `changes` and then the first
-/// change's diff, with `status` beside them for the other tabs; then the HEAD commit's diff in History, and a branch's log
-/// in Branches.
+/// The reads the Git View sends for the repository that `snapshot` read: on opening, the four parts at once and then the
+/// first change's diff, or `status` alone to an older Host Server; then the HEAD commit's diff in History, and a branch's
+/// log in Branches.
 func reads(_ folder: String, _ snapshot: GitSnapshot) -> [Timed] {
-    var reads = [Timed(read: .changes(folder: folder), when: "open"), Timed(read: .status(folder: folder), when: "beside")]
+    var reads = [Timed(read: .changes(folder: folder), when: "open"), Timed(read: .branches(folder: folder), when: "part"),
+                 Timed(read: .history(folder: folder), when: "part"), Timed(read: .stashes(folder: folder), when: "part"),
+                 Timed(read: .status(folder: folder), when: "older")]
     if let change = snapshot.changes.first {
         reads.append(Timed(read: .change(root: snapshot.root, path: change.path, from: change.originalPath, context: 3,
                                          groups: change.groups), when: "open"))
@@ -45,6 +50,17 @@ func milliseconds(_ seconds: TimeInterval) -> String {
 func median(_ times: [TimeInterval]) -> TimeInterval {
     let sorted = times.sorted()
     return sorted.count % 2 == 1 ? sorted[sorted.count / 2] : (sorted[sorted.count / 2 - 1] + sorted[sorted.count / 2]) / 2
+}
+
+/// The read's row: its minimum and median, or why it failed.
+func row(_ name: String, _ when: String, _ read: Timed) -> String {
+    guard read.failure == nil else { return row([name, when, "-", "-"]) + "  failed: \(read.failure ?? "")" }
+    return row([name, when, milliseconds(read.times.min() ?? 0), milliseconds(median(read.times))])
+}
+
+/// A row of the reads' sums: the sum of their minimums, and of their medians.
+func sum(_ name: String, _ reads: [Timed]) -> String {
+    row([name, "", milliseconds(reads.map { $0.times.min() ?? 0 }.reduce(0, +)), milliseconds(reads.map { median($0.times) }.reduce(0, +))])
 }
 
 func row(_ cells: [String]) -> String {
@@ -88,16 +104,16 @@ for folder in folders {
         }
     }
     print(row(["read", "when", "min", "median"]))
-    for read in timed {
-        if let failure = read.failure {
-            print(row([read.read.name, read.when, "-", "-"]) + "  failed: \(failure)")
-            failed = true
-        } else {
-            print(row([read.read.name, read.when, milliseconds(read.times.min() ?? 0), milliseconds(median(read.times))]))
-        }
+    let status = timed.filter { $0.read.name == "status" }
+    for read in timed where read.read.name != "status" {
+        print(row(read.read.name, read.when, read))
     }
-    let open = timed.filter(\.isOnOpen)
-    print(row(["open sum", "", milliseconds(open.map { $0.times.min() ?? 0 }.reduce(0, +)),
-               milliseconds(open.map { median($0.times) }.reduce(0, +))]))
+    failed = failed || timed.contains { $0.failure != nil }
+    print(sum("open sum", timed.filter(\.isOnOpen)))
+    // The parts, sent at once, against the one `status` read that an older Host Server answers.
+    let parts = timed.filter(\.isPart)
+    print(sum("parts sum", parts))
+    if let slowest = parts.max(by: { median($0.times) < median($1.times) }) { print(row("slowest part", slowest.read.name, slowest)) }
+    status.forEach { print(row("status", $0.when, $0)) }
 }
 exit(failed ? 1 : 0)

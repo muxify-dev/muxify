@@ -97,8 +97,35 @@ public struct GitSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    /// The current branch's history.
-    public var log: GitLog { GitLog(commits: commits, graph: graph) }
+    /// The fields that the `branches` read answers (ADR 0122).
+    public var branchesPart: GitBranchesPart {
+        get {
+            GitBranchesPart(branches: branches, remoteBranches: remoteBranches, previousBranch: previousBranch, mainBranch: mainBranch,
+                            comparison: comparison)
+        }
+        set {
+            branches = newValue.branches
+            remoteBranches = newValue.remoteBranches
+            previousBranch = newValue.previousBranch
+            mainBranch = newValue.mainBranch
+            comparison = newValue.comparison
+        }
+    }
+
+    /// The current branch's history: what the `history` read answers (ADR 0122).
+    public var log: GitLog {
+        get { GitLog(commits: commits, graph: graph) }
+        set {
+            commits = newValue.commits
+            graph = newValue.graph
+        }
+    }
+
+    /// What the `stashes` read answers (ADR 0122).
+    public var stashesPart: GitStashesPart {
+        get { GitStashesPart(stashes: stashes) }
+        set { stashes = newValue.stashes }
+    }
 
     /// A commit now concludes a merge.
     public var isMerging: Bool {
@@ -170,6 +197,43 @@ public struct GitChangesPart: Codable, Equatable, Sendable {
         case isDetached = "detached"
         case upstream, ahead, behind, changes, operation
         case mergeMessage = "merge_message"
+    }
+}
+
+/// The Branches part of a repository (ADR 0122), which the `branches` read answers: the local branches, the remote
+/// branches, the previous branch, main or master, and the toolbar's comparison. Its fields are `GitSnapshot`'s, named as
+/// they are there.
+public struct GitBranchesPart: Codable, Equatable, Sendable {
+    public var branches: [GitBranch] = []
+    public var remoteBranches: [String] = []
+    public var previousBranch: String?
+    public var mainBranch: String?
+    public var comparison: GitComparison?
+
+    public init(branches: [GitBranch] = [], remoteBranches: [String] = [], previousBranch: String? = nil, mainBranch: String? = nil,
+                comparison: GitComparison? = nil) {
+        self.branches = branches
+        self.remoteBranches = remoteBranches
+        self.previousBranch = previousBranch
+        self.mainBranch = mainBranch
+        self.comparison = comparison
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case branches
+        case remoteBranches = "remote_branches"
+        case previousBranch = "previous_branch"
+        case mainBranch = "main_branch"
+        case comparison
+    }
+}
+
+/// The Stashes part of a repository (ADR 0122), which the `stashes` read answers.
+public struct GitStashesPart: Codable, Equatable, Sendable {
+    public var stashes: [GitStash] = []
+
+    public init(stashes: [GitStash] = []) {
+        self.stashes = stashes
     }
 }
 

@@ -187,6 +187,9 @@ final class DiagnosticsRecordTests: XCTestCase {
         let records: [GitViewRecord] = [
             .frame(open: 0.0124),
             .read(.changes(folder: root + "/Sources"), took: 0.0817, answer: .changes(snapshot.changesPart), open: 0.083),
+            .read(.branches(folder: root + "/Sources"), took: 0.1204, answer: .branches(snapshot.branchesPart), open: 0.122),
+            .read(.history(folder: root + "/Sources"), took: 0.4816, answer: .log(snapshot.log), open: 0.483),
+            .read(.stashes(folder: root + "/Sources"), took: 0.0123, answer: .stashes(snapshot.stashesPart), open: 0.013),
             .read(.status(folder: root + "/Sources"), took: 0.3906, answer: .snapshot(snapshot), open: 0.3921),
             .read(.change(root: root, path: "Sources/secret.swift", from: nil, context: 3, groups: [.staged]), took: 0.021,
                   answer: .text("diff --git a/Sources/secret.swift"), open: 0.42),
@@ -200,6 +203,9 @@ final class DiagnosticsRecordTests: XCTestCase {
         XCTAssertEqual(lines, [
             "2026-11-11 17:07:34.120 git_view event=frame open_ms=12",
             "2026-11-11 17:07:34.120 git_view event=read read=changes ms=82 open_ms=83 files=2",
+            "2026-11-11 17:07:34.120 git_view event=read read=branches ms=120 open_ms=122",
+            "2026-11-11 17:07:34.120 git_view event=read read=history ms=482 open_ms=483 commits=3",
+            "2026-11-11 17:07:34.120 git_view event=read read=stashes ms=12 open_ms=13",
             "2026-11-11 17:07:34.120 git_view event=read read=status ms=391 open_ms=392 commits=3 files=2",
             "2026-11-11 17:07:34.120 git_view event=read read=change ms=21 open_ms=420",
             "2026-11-11 17:07:34.120 git_view event=read read=log ms=50 commits=3",

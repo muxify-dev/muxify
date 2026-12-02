@@ -169,7 +169,9 @@ final class ProtocolWireTests: XCTestCase {
     /// The Git View's reads in parts (`git-parts`), pinned in `10-git-parts`. A client that declared it reads a folder's
     /// Changes part with `changes`: the Worktree's root, HEAD, the merge in progress with its message, and the changed files
     /// with their line counts, one of them in conflict, one renamed and one untracked. A folder in no repository ends `failed`
-    /// with the Git View's message, as `status` does, and a client that did not declare it is answered `unsupported`.
+    /// with the Git View's message, as `status` does, and a client that did not declare it is answered `unsupported`. The
+    /// other parts: `branches`, with an upstream ahead, a gone one, another Worktree's branch and the toolbar's comparison;
+    /// `history`, HEAD's commits with which are unpushed and unmerged, and their graph; and `stashes`.
     private func gitPartsFrames() throws -> [Data] {
         let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals", "git-parts"]
         let changes = GitChangesPart(
@@ -180,6 +182,21 @@ final class ProtocolWireTests: XCTestCase {
                       GitChange(index: "R", worktree: " ", path: "Sources/New.swift", originalPath: "Sources/Old.swift", additions: 0, deletions: 0),
                       GitChange(index: "?", worktree: "?", path: "notes.txt", additions: 12, deletions: 0)],
             operation: .merge(["9f8e7d6c5b4a39281706f5e4d3c2b1a098765432"]), mergeMessage: "Merge branch 'feature'")
+        let date = Date(timeIntervalSince1970: 1_763_100_000)
+        let branches = GitBranchesPart(
+            branches: [GitBranch(name: "main", sha: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", isHead: true, upstream: "origin/main",
+                                 track: "ahead 1", date: date, worktreePath: "/home/me/app"),
+                       GitBranch(name: "feature", sha: "9f8e7d6c5b4a39281706f5e4d3c2b1a098765432", isHead: false, upstream: "origin/feature",
+                                 track: "gone", date: date, worktreePath: "/home/me/app-feature", ahead: 2, behind: 1)],
+            remoteBranches: ["origin/main"], previousBranch: "feature", mainBranch: "main",
+            comparison: GitComparison(base: "origin/main", ahead: 1, behind: 0))
+        let commits = [GitCommit(sha: "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d", author: "Me", date: date, tags: [], refs: ["main"],
+                                 parents: ["0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c"], subject: "Not pushed", status: .unpushed),
+                       GitCommit(sha: "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c", author: "Me", date: date, tags: ["v1"],
+                                 remotes: ["origin/main"], subject: "First")]
+        let history = GitLog(commits: commits, graph: GitGraphRow.layout(commits))
+        let stashes = GitStashesPart(stashes: [GitStash(ref: "stash@{0}", sha: "7e6d5c4b3a291807f6e5d4c3b2a1908f7e6d5c4b", date: date,
+                                                        message: "On main: wip")])
         return [
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["git-parts"])),
@@ -189,6 +206,12 @@ final class ProtocolWireTests: XCTestCase {
             ProtocolLine.error(id: 2, ProtocolError(.failed, "Not a git repository: /home/me")),
             try ProtocolLine.request(id: 3, HostRequest.git(.changes(folder: "/home/me/app"))),
             ProtocolLine.error(id: 3, ProtocolError(.unsupported, "this client did not declare the capability git-parts")),
+            try ProtocolLine.request(id: 4, HostRequest.git(.branches(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 4, branches),
+            try ProtocolLine.request(id: 5, HostRequest.git(.history(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 5, history),
+            try ProtocolLine.request(id: 6, HostRequest.git(.stashes(folder: "/home/me/app/Sources"))),
+            try ProtocolLine.ok(id: 6, stashes),
         ]
     }
 

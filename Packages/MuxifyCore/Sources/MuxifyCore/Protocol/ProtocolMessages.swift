@@ -74,9 +74,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// `head.approvals`, the `approval` and `approval_closed` items, and `answer`. A client that did not declare it gets
     /// none of them, and its subscription never holds a hook.
     case approvals
-    /// The Git View's reads in parts (ADR 0122): the `changes` case of a `git` request, which answers the Changes part as
-    /// a `GitChangesPart`. The Mac sends it only to a server that declared it; an older server's Git View reads `status`
-    /// alone and takes its Changes part from that.
+    /// The Git View's reads in parts (ADR 0122): the `changes`, `branches`, `history` and `stashes` cases of a `git`
+    /// request, which answer the Changes, Branches, History and Stashes parts. The Mac sends them only to a server that
+    /// declared it; an older server's Git View reads `status` alone and takes the four parts from that.
     case gitParts = "git-parts"
 }
 

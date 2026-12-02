@@ -124,7 +124,10 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     }
 
     func git(_ read: GitRead) async throws -> GitAnswer {
-        try await EnvironmentLinks.readGit(read)
+        #if DEBUG
+        if let delay = TestDriver.gitDelays[read.name] { try await Task.sleep(for: .seconds(delay)) }
+        #endif
+        return try await EnvironmentLinks.readGit(read)
     }
 
     func writeGit(_ write: GitWrite) async throws -> String {

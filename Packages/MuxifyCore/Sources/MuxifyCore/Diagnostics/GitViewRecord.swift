@@ -31,7 +31,7 @@ public enum GitViewRecord: Equatable, Sendable {
             .read(name: read.name, took: took, failed: false, open: open, commits: nil, files: changes.changes.count)
         case .log(let log)?:
             .read(name: read.name, took: took, failed: false, open: open, commits: log.commits.count, files: nil)
-        case .text?, .remote?:
+        case .branches?, .stashes?, .text?, .remote?:
             .read(name: read.name, took: took, failed: false, open: open, commits: nil, files: nil)
         case nil:
             .read(name: read.name, took: took, failed: true, open: open, commits: nil, files: nil)

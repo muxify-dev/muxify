@@ -188,7 +188,7 @@ private struct GitNavigator: View {
 
 private struct GitToolbar: View {
     @Bindable var gitView: GitView
-    /// Nil until a part arrives: the toolbar then shows HEAD alone.
+    /// Nil until the Changes part arrives: the toolbar then shows HEAD alone.
     let snapshot: GitSnapshot?
     let palette: Palette
     let isCompact: Bool
@@ -224,8 +224,8 @@ private struct GitToolbar: View {
                     GitTag(text: title, symbol: Self.symbol(for: snapshot.operation), style: .tint(palette.colors.yellow), palette: palette)
                         .help(snapshot.operation?.commitBlock ?? "\(title): m continues or aborts it.")
                 }
-                if let comparison = snapshot.comparison { aheadBehind(comparison) }
             }
+            if let comparison { aheadBehind(comparison) }
             if let text = comparingText {
                 GitTag(text: text, symbol: "arrow.left.arrow.right", style: .tint(palette.colors.magenta), palette: palette)
                     .help("W on the base, or ⎋, ends the comparison")
@@ -276,13 +276,18 @@ private struct GitToolbar: View {
             if snapshot.worktreeName != nil { parts.append("linked worktree") }
             if snapshot.upstream == nil, !snapshot.isDetached { parts.append("no upstream") }
             if let title = snapshot.operationTitle { parts.append(title) }
-            if let comparison = snapshot.comparison { parts.append("↑\(comparison.ahead) ↓\(comparison.behind) vs \(comparison.base)") }
         }
+        if let comparison { parts.append("↑\(comparison.ahead) ↓\(comparison.behind) vs \(comparison.base)") }
         if let text = comparingText { parts.append(text) }
         if let text = copiedText { parts.append(text) }
         parts += gitView.networkActivity
         if gitView.isReading { parts.append("Reading…") }
         return parts.joined(separator: " · ")
+    }
+
+    /// What the ↑/↓ count against, which draws when the Branches part arrives.
+    private var comparison: GitComparison? {
+        gitView.branchesPart.value?.comparison
     }
 
     /// W: "Comparing main", and "main → 1a2b3c4" while something else is
@@ -564,7 +569,7 @@ private struct GitTabBar: View {
     private func badge(_ tab: GitTab) -> Int? {
         let count = switch tab {
         case .changes: gitView.snapshot?.changes.count ?? 0
-        case .stashes: gitView.snapshot?.stashes.count ?? 0
+        case .stashes: gitView.stashes.count
         case .history, .branches: 0
         }
         return count > 0 ? count : nil

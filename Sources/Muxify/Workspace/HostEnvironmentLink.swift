@@ -719,6 +719,8 @@ final class HostEnvironmentLink: EnvironmentLink {
             switch read.answer {
             case .snapshot: return .snapshot(try await client.call(HostRequest.git(read), as: GitSnapshot.self))
             case .changes: return .changes(try await client.call(HostRequest.git(read), as: GitChangesPart.self))
+            case .branches: return .branches(try await client.call(HostRequest.git(read), as: GitBranchesPart.self))
+            case .stashes: return .stashes(try await client.call(HostRequest.git(read), as: GitStashesPart.self))
             case .log: return .log(try await client.call(HostRequest.git(read), as: GitLog.self))
             case .remote: return .remote(try await client.call(HostRequest.git(read), as: GitRemote.self))
             case .text:

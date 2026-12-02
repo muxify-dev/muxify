@@ -12,10 +12,11 @@ nothing. The Git View opens through its View menu item, "Show Git View".
 Accessibility identifiers of the Git View:
     git-view                 the Git View; its actions are the keys
     git-toolbar              the toolbar; its label is the text it shows, joined by " · ": the repository,
-                             HEAD, its tags, and "↑<ahead> ↓<behind> vs <base>", then "Reading…" while the
-                             reads of the open or of R run. The toolbar, tabs and panes draw before any read
-                             answers; a list whose part is not read yet is blank, then says "Reading…" after
-                             200 ms
+                             HEAD, its tags, and "↑<ahead> ↓<behind> vs <base>" once the Branches part is
+                             read, then "Reading…" while the reads of the open or of R run. The toolbar, tabs
+                             and panes draw before any read answers; each tab's list draws when its own part
+                             (Changes, History, Branches or Stashes) is read, and is blank before, then says
+                             "Reading…" after 200 ms. The driver's `git_delay` holds one part's read back (verify README)
     git-tab-<tab>            a tab, for changes, history, branches and stashes; its value is "selected" or ""
     git-row-<item id>        a list row, for change:<path>, folder:<list>:<path>, commit:<sha>, stash:<sha>,
                              branch:<name> and file:<path>; its label is its name (a change's file name, a
