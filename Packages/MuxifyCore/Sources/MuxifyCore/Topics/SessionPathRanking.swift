@@ -22,6 +22,11 @@ extension PickCandidate {
 public struct RankedSessionPath: Equatable, Sendable {
     public let row: SessionPathRow
     public let lastVisit: Date?
+
+    public init(row: SessionPathRow, lastVisit: Date?) {
+        self.row = row
+        self.lastVisit = lastVisit
+    }
 }
 
 public enum SessionPathRanking {
