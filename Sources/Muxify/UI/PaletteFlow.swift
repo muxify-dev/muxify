@@ -429,7 +429,7 @@ extension CommandPalette {
             // Kill is the default, so the user sees each working Agent it stops before ⌘↩.
             guard session.disposition == .kill else { return [row] }
             return [row] + working.map { agent in
-                PickCandidate(id: "agent-" + agent.id, kind: .agent, title: agent.kind.displayName, pick: .blocked(reason: "Working · will stop"))
+                PickCandidate(id: "agent-" + agent.id, kind: .agent, title: store?.config.displayName(of: agent.kind) ?? agent.kind.displayName, pick: .blocked(reason: "Working · will stop"))
             }
         }
         for session in sessions where session.worktree != nil && session.disposition == .kill {
@@ -444,7 +444,7 @@ extension CommandPalette {
             rows.append(choiceRow("kill-session", "Kill \(window.sessionName)",
                                   detail: "\(windows.count) Windows · \(windows.reduce(0) { $0 + $1.paneCount }) Panes", choice: .accept))
             for agent in store?.agents.filter({ $0.sessionID == window.sessionID }) ?? [] {
-                rows.append(PickCandidate(id: "agent-" + agent.id, kind: .agent, title: agent.kind.displayName, pick: .blocked(reason: "Will stop")))
+                rows.append(PickCandidate(id: "agent-" + agent.id, kind: .agent, title: store?.config.displayName(of: agent.kind) ?? agent.kind.displayName, pick: .blocked(reason: "Will stop")))
             }
         }
         for tree in worktrees {
@@ -457,7 +457,7 @@ extension CommandPalette {
         if case .killWindow(let window) = draft.target {
             rows.append(choiceRow("kill-window", "Kill \(window.displayTitle)", detail: "\(window.paneCount) Panes", choice: .accept))
             for agent in store?.agents.filter({ $0.windowID == window.id }) ?? [] {
-                rows.append(PickCandidate(id: "agent-" + agent.id, kind: .agent, title: agent.kind.displayName, pick: .blocked(reason: "Will stop")))
+                rows.append(PickCandidate(id: "agent-" + agent.id, kind: .agent, title: store?.config.displayName(of: agent.kind) ?? agent.kind.displayName, pick: .blocked(reason: "Will stop")))
             }
         }
         if case .killSession(let window) = draft.target {
@@ -465,7 +465,7 @@ extension CommandPalette {
             rows.append(choiceRow("kill-session", "Kill \(window.sessionName)",
                                   detail: "\(windows.count) Windows · \(draft.reviewedPaneIDs?.count ?? 0) Panes", choice: .accept))
             for agent in store?.agents.filter({ $0.sessionID == window.sessionID }) ?? [] {
-                rows.append(PickCandidate(id: "agent-" + agent.id, kind: .agent, title: agent.kind.displayName, pick: .blocked(reason: "Will stop")))
+                rows.append(PickCandidate(id: "agent-" + agent.id, kind: .agent, title: store?.config.displayName(of: agent.kind) ?? agent.kind.displayName, pick: .blocked(reason: "Will stop")))
             }
         }
         return FuzzyRanker.fixed(rows)

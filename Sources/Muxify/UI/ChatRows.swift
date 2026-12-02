@@ -43,7 +43,7 @@ struct ChatRowItem: Equatable {
         let shown = markers.filter { $0.before >= first && $0.before <= last + 1 }
         var rows: [ChatRowItem] = []
         rows.reserveCapacity(entries.count + shown.count)
-        var callRows: [String: Int] = [:]
+        var callRows: [String: [Int]] = [:]
         var next = 0
         func marker(_ marker: Marker) -> ChatRowItem {
             ChatRowItem(id: "chat-marker-\(marker.before)-\(marker.kind.rawValue)", index: marker.before, row: .marker(marker.kind, entry: nil))
@@ -76,19 +76,27 @@ struct ChatRowItem: Equatable {
             case .notice:
                 rows.append(ChatRowItem(id: id, index: body.index, row: .notice(entry)))
             case .toolCall:
-                if let call = body.call { callRows[call] = rows.count }
-                let row: ChatRow = body.thread.map { .thread($0, call: entry, result: nil) } ?? .tool(call: entry, result: nil)
-                rows.append(ChatRowItem(id: id, index: body.index, row: row))
+                if let call = body.call { callRows[call] = Array(rows.count..<rows.count + max(1, body.threads.count)) }
+                // A call that started several sub-agents draws a thread row for each, which share its result.
+                if body.threads.isEmpty {
+                    rows.append(ChatRowItem(id: id, index: body.index, row: .tool(call: entry, result: nil)))
+                }
+                for (position, thread) in body.threads.enumerated() {
+                    rows.append(ChatRowItem(id: position == 0 ? id : "\(id)-thread-\(position)", index: body.index,
+                                            row: .thread(thread, call: entry, result: nil)))
+                }
             case .toolResult:
-                guard let call = body.call, let at = callRows.removeValue(forKey: call) else {
+                guard let call = body.call, let joinedRows = callRows.removeValue(forKey: call) else {
                     rows.append(ChatRowItem(id: id, index: body.index, row: .tool(call: nil, result: entry)))
                     continue
                 }
-                let joined = rows[at]
-                switch joined.row {
-                case .tool(let callEntry, _): rows[at] = ChatRowItem(id: joined.id, index: joined.index, row: .tool(call: callEntry, result: entry))
-                case .thread(let ref, let callEntry, _, _): rows[at] = ChatRowItem(id: joined.id, index: joined.index, row: .thread(ref, call: callEntry, result: entry))
-                default: break
+                for at in joinedRows {
+                    let joined = rows[at]
+                    switch joined.row {
+                    case .tool(let callEntry, _): rows[at] = ChatRowItem(id: joined.id, index: joined.index, row: .tool(call: callEntry, result: entry))
+                    case .thread(let ref, let callEntry, _, _): rows[at] = ChatRowItem(id: joined.id, index: joined.index, row: .thread(ref, call: callEntry, result: entry))
+                    default: break
+                    }
                 }
             }
         }

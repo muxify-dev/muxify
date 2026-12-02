@@ -174,6 +174,8 @@ public enum HostServer {
                 host.answer(answer, for: request)
             case .conversationEntries(let entries):
                 host.conversationEntries(entries, for: request)
+            case .say(let say):
+                host.say(say, for: request)
             case .environment(let environmentRequest):
                 host.run(environmentRequest, for: request, nonce: nonce, form: form)
             case .markRead(let mark):
@@ -354,6 +356,8 @@ final class HostEnvironment: @unchecked Sendable {
     /// The `conversation` subscriptions: the Agents' Entries, one tail for each Transcript. It follows the Panes of the
     /// publisher's state, so a subscription costs no read of tmux.
     private let conversations: ConversationFeed
+    /// On `delivery`: the feed gets the Config's Chat Adapter commands.
+    private var observesAdapters = false
 
     init(context: HostServerContext, socket: HostServerSocket, asks: GitAskpassRoutes, config: HostConfigFeed,
          log: @escaping (String) -> Void) {
@@ -581,6 +585,7 @@ final class HostEnvironment: @unchecked Sendable {
             delivery.async { [self] in
                 guard !request.isCancelled else { return }
                 if hasState, let snapshot = state.snapshot { conversations.update(snapshot) }
+                observeAdapters()
                 let subscription = conversations.subscribe(conversation.target, after: conversation.after, have: conversation.have,
                                                            approvals: approvals, watch: approvals && conversation.watch) { items in
                     for item in items where !request.send(item) { return }
@@ -591,6 +596,20 @@ final class HostEnvironment: @unchecked Sendable {
         }
     }
 
+    /// Gives the feed the Chat Adapter commands of the Host's Config, now and each time it changes. A Config that does not
+    /// parse leaves the last commands.
+    private func observeAdapters() {
+        guard !observesAdapters else { return }
+        observesAdapters = true
+        let conversations = conversations
+        config.observe { hostConfig in
+            switch hostConfig.load(host: Tmux.hostName) ?? .success(Config()) {
+            case .success(let config): conversations.setAdapters(config.agents.compactMapValues(\.adapter))
+            case .failure: break
+            }
+        }
+    }
+
     /// `answer`: the first answer to an Approval wins; a refusal is an answer too, not a failure.
     func answer(_ answer: ApprovalAnswer, for request: ProtocolIncomingRequest) {
         let conversations = conversations
@@ -598,10 +617,37 @@ final class HostEnvironment: @unchecked Sendable {
             do {
                 request.finish(try await conversations.answer(answer))
             } catch let error as ConversationFeedError {
-                request.fail(ProtocolError(.invalid, error.localizedDescription))
+                request.fail(Self.protocolError(error, default: .invalid))
             } catch {
                 request.fail(ProtocolError(.failed, "\(error)"))
             }
+        }
+    }
+
+    /// `say`: text for the Agent, through its Chat Adapter.
+    func say(_ say: ConversationSay, for request: ProtocolIncomingRequest) {
+        let conversations = conversations
+        Task {
+            do {
+                request.finish(ConversationSaid(index: try await conversations.say(conversation: say.conversation, text: say.text)))
+            } catch let error as ConversationFeedError {
+                request.fail(Self.protocolError(error, default: .failed))
+            } catch {
+                request.fail(ProtocolError(.failed, "\(error)"))
+            }
+        }
+    }
+
+    /// A failure of the feed as the wire's: an Adapter that cannot serve is `unavailable`, and one that does not take the
+    /// request, `unsupported`.
+    private static func protocolError(_ error: ConversationFeedError, default code: ProtocolErrorCode) -> ProtocolError {
+        switch error {
+        case .adapter(.unavailable), .adapter(.retired): return ProtocolError(.unavailable, error.localizedDescription)
+        case .adapter(.unsupported): return ProtocolError(.unsupported, error.localizedDescription)
+        case .adapter(.invalid): return ProtocolError(.invalid, error.localizedDescription)
+        case .adapter(.failed): return ProtocolError(.failed, error.localizedDescription)
+        case .invalidRange: return ProtocolError(.invalid, error.localizedDescription)
+        case .unknownConversation, .noEntry, .invalidAnswer: return ProtocolError(code, error.localizedDescription)
         }
     }
 
@@ -610,20 +656,14 @@ final class HostEnvironment: @unchecked Sendable {
         let conversations = conversations
         Task {
             do {
-                let answer = try await Self.background { () throws -> ConversationEntries in
-                    switch entries.selection {
-                    case .range(let from, let to):
-                        return ConversationEntries(entries: try conversations.entries(of: entries.conversation, from: from, to: to))
-                    case .whole(let index):
-                        return ConversationEntries(entries: [try conversations.entry(of: entries.conversation, at: index)])
-                    }
+                switch entries.selection {
+                case .range(let from, let to):
+                    request.finish(ConversationEntries(entries: try await conversations.entries(of: entries.conversation, from: from, to: to)))
+                case .whole(let index):
+                    request.finish(ConversationEntries(entries: [try await conversations.entry(of: entries.conversation, at: index)]))
                 }
-                request.finish(answer)
             } catch let error as ConversationFeedError {
-                switch error {
-                case .invalidRange: request.fail(ProtocolError(.invalid, error.localizedDescription))
-                case .unknownConversation, .noEntry, .invalidAnswer: request.fail(ProtocolError(.failed, error.localizedDescription))
-                }
+                request.fail(Self.protocolError(error, default: .failed))
             } catch {
                 request.fail(ProtocolError(.failed, "\(error)"))
             }

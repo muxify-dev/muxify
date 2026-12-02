@@ -165,15 +165,21 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         return EnvironmentSubscription { subscription.cancel() }
     }
 
-    /// Reads the Transcript off the main thread, from the tail that a subscription holds when one does.
+    /// Reads the Transcript off the main thread (the feed does), from the tail that a subscription holds when one does.
     func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
-        let conversations = conversations
-        return try await Task.detached(priority: .userInitiated) {
-            switch request.selection {
-            case .range(let from, let to): return try conversations.entries(of: request.conversation, from: from, to: to)
-            case .whole(let index): return [try conversations.entry(of: request.conversation, at: index)]
-            }
-        }.value
+        switch request.selection {
+        case .range(let from, let to): return try await conversations.entries(of: request.conversation, from: from, to: to)
+        case .whole(let index): return [try await conversations.entry(of: request.conversation, at: index)]
+        }
+    }
+
+    func say(_ say: ConversationSay) async throws -> Int? {
+        try await conversations.say(conversation: say.conversation, text: say.text)
+    }
+
+    /// This Mac's Agents with a Chat Adapter run their processes here.
+    func useChatAdapters(_ commands: [String: [String]]) {
+        conversations.setAdapters(commands)
     }
 
     /// The answer goes to the hook's socket off the main thread.

@@ -58,7 +58,7 @@ public enum SubagentRun {
 
     /// The threads that `entries` started and that still run, in the order they started.
     static func running(in entries: [Entry]) -> [ThreadRef] {
-        let calls = entries.compactMap { entry in entry.role == .toolCall && entry.thread != nil ? entry : nil }
+        let calls = entries.compactMap { entry in entry.role == .toolCall && !entry.threads.isEmpty ? entry : nil }
         guard !calls.isEmpty else { return [] }
         let started = Set(calls.compactMap(\.call))
         var results: [String: Entry] = [:]
@@ -66,9 +66,8 @@ public enum SubagentRun {
             if let call = entry.call, started.contains(call) { results[call] = entry }
         }
         let ended = endedTasks(in: entries)
-        return calls.compactMap { call in
-            guard let thread = call.thread, isRunning(result: call.call.flatMap { results[$0] }, ended: ended.contains(thread.id)) else { return nil }
-            return thread
+        return calls.flatMap { call in
+            call.threads.filter { isRunning(result: call.call.flatMap { results[$0] }, ended: ended.contains($0.id)) }
         }
     }
 }

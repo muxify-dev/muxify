@@ -706,6 +706,29 @@ The Terminal and the Browser each pick the value for their own appearance.
 Changes apply live. An invalid value uses the default and appears in the Config
 problems banner.
 
+## Agents that bring their own Chat View
+
+Any name in the Pane's `@muxify_agent` option is an Agent with a Status and a
+Terminal View. `claude`, `codex`, `opencode` and `pi` are the built-in Agents.
+A name is 1 to 32 letters, digits, `_` or `-`. The `agents` section gives any
+other Agent a Chat View and a name:
+
+```yaml
+agents:
+  membr:
+    name: Membr                  # optional; the sidebar shows "membr" without it
+    adapter: [membr, adapter]    # the command and its arguments, run with no shell
+```
+
+`adapter` is a Chat Adapter: a program that talks newline JSON on its standard
+input and output. Muxify adds the conversation id as the last argument, so this
+one runs as `membr adapter default`. The Adapter runs on the machine that runs
+the Agent, so a Remote Environment's own Config names its Adapter. The Chat View
+is there for the Pane when the Pane has a conversation id
+(`@muxify_agent_conversation`) and its Environment's Config names the Adapter.
+A built-in Agent takes no `adapter`. `name` shows in the sidebar and the Command
+Palette, with the Agent's logo when Muxify has one of that name.
+
 ## Interface font size
 
 ```yaml

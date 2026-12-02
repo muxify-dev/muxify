@@ -104,7 +104,7 @@ final class SidebarRenderingTests: XCTestCase {
             CardHeader(title: window.sessionName, isOpen: false, mark: nil, summary: "1 Window") { EmptyView() }
             WindowRow(window: window, isSelected: false, tabCount: 12)
             WindowRow(window: window, isSelected: true, tabCount: 12)
-            AgentRow(agent: agent, text: .init(title: agent.label, summary: window.sessionName), mark: .failed)
+            AgentRow(agent: agent, text: .init(title: agent.label, summary: window.sessionName), mark: .failed, name: agent.kind.displayName)
         }
     }
 

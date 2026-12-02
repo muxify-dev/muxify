@@ -103,8 +103,8 @@ final class ConversationTail: @unchecked Sendable {
         if hearFile() { readNewBytes() }
         var change = Change(restarted: restarted)
         change.grew = decoder.entries.count > announcedEntries || decoder.markers.count > announcedMarkers
-        for (index, thread) in threads.find(startedBy: decoder.entries) {
-            decoder.attach(thread, toEntryAt: index)
+        for (index, found) in threads.find(startedBy: decoder.entries) {
+            decoder.attach(found, toEntryAt: index)
             if index < announcedEntries && !restarted { change.rewritten.append(index) }
         }
         change.rewritten.sort()

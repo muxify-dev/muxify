@@ -21,7 +21,7 @@ public struct TranscriptRoots: Equatable, Sendable {
         case .claude: return claude
         case .codex: return codex
         case .pi: return pi
-        case .opencode: return nil
+        case .opencode, .named: return nil
         }
     }
 
@@ -54,14 +54,14 @@ public struct TranscriptRoots: Equatable, Sendable {
         case .claude: return { $0 == id + ".jsonl" }
         case .codex: return { $0.hasSuffix("-\(id).jsonl") }
         case .pi: return { $0.hasSuffix("_\(id).jsonl") }
-        case .opencode: return nil
+        case .opencode, .named: return nil
         }
     }
 
     /// The kind whose folder holds `file`, through symlinks too.
     public func kind(ofTranscriptAt file: URL) -> AgentKind? {
         let transcript = Folder.local(file.path)
-        return AgentKind.allCases.first { kind in
+        return AgentKind.builtIn.first { kind in
             folder(for: kind).map { Folder.local($0.path).contains(transcript) } ?? false
         }
     }
@@ -81,7 +81,7 @@ public enum TranscriptReader {
         while let chunk = try handle.read(upToCount: 1 << 16), !chunk.isEmpty { decoder.append(chunk) }
         decoder.append(Data(), endOfInput: true)
         var threads = SubagentThreads(kind: kind, transcript: file)
-        for (index, thread) in threads.find(startedBy: decoder.entries) { decoder.attach(thread, toEntryAt: index) }
+        for (index, found) in threads.find(startedBy: decoder.entries) { decoder.attach(found, toEntryAt: index) }
         return Conversation(entries: decoder.entries, markers: decoder.markers)
     }
 

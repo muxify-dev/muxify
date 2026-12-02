@@ -102,7 +102,7 @@ final class ConfigSettingTests: XCTestCase {
             "override", "ghostty.config_file", "ghostty.theme.light", "ghostty.theme.dark", "git_view.editor", "sessions.paths", "sessions.aliases", "worktrees.root_path",
             "command_palettes", "pick_lists", "remote_environments", "sidebar.agents", "sidebar.panes",
             "sidebar.formats.topic.summary", "sidebar.formats.window.summary", "sidebar.formats.window.left",
-            "sidebar.formats.window.right", "sidebar.formats.agent.title", "update.channel", "topics.tags",
+            "sidebar.formats.window.right", "sidebar.formats.agent.title", "agents", "update.channel", "topics.tags",
         ])
     }
 

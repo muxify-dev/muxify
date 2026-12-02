@@ -46,9 +46,9 @@ struct TranscriptDecoder {
         }
     }
 
-    /// Gives the Entry at `index` the sub-agent thread that was found for it after it was decoded.
-    mutating func attach(_ thread: ThreadRef, toEntryAt index: Int) {
-        entries[index] = entries[index].starting(thread)
+    /// Gives the Entry at `index` the sub-agent threads that were found for it after it was decoded.
+    mutating func attach(_ threads: [ThreadRef], toEntryAt index: Int) {
+        entries[index] = entries[index].starting(threads)
     }
 
     /// Whether `line` was a JSON object, which a decoder then read.

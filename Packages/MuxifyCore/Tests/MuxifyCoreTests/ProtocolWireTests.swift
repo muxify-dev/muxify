@@ -17,7 +17,9 @@ final class ProtocolWireTests: XCTestCase {
     /// and one that starts a sub-agent; a Marker comes before the Entry it names. A slash command, its output and two task notices follow as `command`, `command_output`
     /// and `notice` Entries. It subscribes to the sub-agent by its
     /// thread, from the Entry that it holds. A `/clear` gives a `head` with a new id, and Entries from 0. Older Entries and
-    /// a whole Entry come as `conversation_entries`. A client that did not declare it is answered `unsupported`.
+    /// a whole Entry come as `conversation_entries`. A client that did not declare it is answered `unsupported`. An Agent
+    /// with a Chat Adapter has `verbs` in its head; `say` answers the index of the Entry that its text made, or `unavailable`
+    /// while the Adapter cannot run.
     private func conversationFrames() throws -> [Data] {
         let capabilities = Self.goToCapabilities + ["bench-line", "conversation"]
         let parent = "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90", cleared = "c41d90aa-62b7-4f0e-8a15-7e3d9b20f6c4", thread = "a7c3e9d2b14f"
@@ -36,7 +38,7 @@ final class ProtocolWireTests: XCTestCase {
             cut,
             ConversationEntry(entry: Entry(index: 4, at: at("2026-11-28T09:14:12.560Z"), role: .toolCall, tool: "Agent",
                                            text: #"{"description":"Find callers of Parse","prompt":"List every caller of Parse"}"#,
-                                           call: "toolu_01HGFknBnTTa2hkvQmqjTndF", thread: started, turn: 1)),
+                                           call: "toolu_01HGFknBnTTa2hkvQmqjTndF", threads: [started], turn: 1)),
         ]
         let aborted = Marker(before: 5, kind: .aborted)
         // What the harness wrote after the abort: a command opens turn 2, its output and the notices open none.
@@ -82,6 +84,14 @@ final class ProtocolWireTests: XCTestCase {
             // that does not know the item drops it.
             try item(1, .threadActivity(ThreadActivity(thread: "a1b2c3", tools: 12, now: ThreadActivity.Now(tool: "Bash", summary: "make test")))),
             try item(1, .threadActivity(ThreadActivity(thread: "a1b2c3", tools: 13))),
+            // An Agent that brings its own Chat Adapter (`membr`): its head lists the optional requests of the Adapter, `say`
+            // gives it text, and a head with `adapter_failure` says why it cannot serve, and that a new process starts.
+            try item(1, .head(ConversationHead(agent: .named("membr"), id: "m-1", count: 4, status: .working, verbs: [.answer, .say],
+                                               adapterFailure: "The Adapter exited with status 1: boom", adapterRestarts: true))),
+            try ProtocolLine.request(id: 6, HostRequest.say(ConversationSay(conversation: "m-1", text: "go on"))),
+            try ProtocolLine.ok(id: 6, ConversationSaid(index: 4)),
+            try ProtocolLine.request(id: 7, HostRequest.say(ConversationSay(conversation: "m-1", text: "and then"))),
+            try ProtocolLine.error(id: 7, ProtocolError(.unavailable, "The Adapter exited with status 1: boom")),
         ]
     }
 
@@ -864,6 +874,7 @@ final class ProtocolWireTests: XCTestCase {
              #"{"conversation_entries":{"conversation":"c-1","from":10,"to":59}}"#),
             (.conversationEntries(ConversationEntriesRequest(conversation: "c-1", .whole(index: 7))),
              #"{"conversation_entries":{"conversation":"c-1","index":7,"whole":true}}"#),
+            (.say(ConversationSay(conversation: "c-1", text: "go on")), #"{"say":{"conversation":"c-1","text":"go on"}}"#),
         ] {
             let line = try ProtocolLine.request(id: 3, request)
             XCTAssertEqual(text(line), #"{"id":3,"kind":"request","request":"# + pinned + "}\n")
@@ -882,10 +893,17 @@ final class ProtocolWireTests: XCTestCase {
         for (item, pinned) in [
             (ConversationItem.head(ConversationHead(agent: .claude, id: "c-1", count: 214, status: .blocked)),
              #"{"head":{"agent":"claude","approvals":[],"count":214,"id":"c-1","status":"blocked"}}"#),
+            (.head(ConversationHead(agent: .named("membr"), id: "m-1", count: 4, status: nil, verbs: [.answer, .say])),
+             #"{"head":{"agent":"membr","approvals":[],"count":4,"id":"m-1","status":null,"verbs":["answer","say"]}}"#),
+            (.head(ConversationHead(agent: .named("membr"), id: "m-1", count: 4, status: nil, adapterFailure: "gone", adapterRestarts: true)),
+             #"{"head":{"adapter_failure":"gone","adapter_restarts":true,"agent":"membr","approvals":[],"count":4,"id":"m-1","status":null}}"#),
             (.head(ConversationHead(agent: nil, id: nil, count: 0, status: nil)),
              #"{"head":{"agent":null,"approvals":[],"count":0,"id":null,"status":null}}"#),
-            (.entry(ConversationEntry(entry: Entry(index: 5, at: at, role: .toolCall, tool: "Agent", text: "{}", call: "t1", thread: thread, turn: 2))),
-             #"{"entry":{"at":"2025-11-28T09:10:00.250Z","call":"t1","index":5,"role":"tool_call","text":"{}","thread":{"id":"a1","kind":"claude","title":"Find callers"},"tool":"Agent","turn":2}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 5, at: at, role: .toolCall, tool: "Agent", text: "{}", call: "t1", threads: [thread], turn: 2))),
+             #"{"entry":{"at":"2025-11-28T09:10:00.250Z","call":"t1","index":5,"role":"tool_call","text":"{}","thread":{"id":"a1","kind":"claude","title":"Find callers"},"threads":[{"id":"a1","kind":"claude","title":"Find callers"}],"tool":"Agent","turn":2}}"#),
+            (.entry(ConversationEntry(entry: Entry(index: 12, at: nil, role: .toolCall, tool: "spawn", text: "{}", call: "t2",
+                                                   threads: [thread, ThreadRef(id: "a2", kind: .named("membr"), title: "")], turn: 2))),
+             #"{"entry":{"call":"t2","index":12,"role":"tool_call","text":"{}","thread":{"id":"a1","kind":"claude","title":"Find callers"},"threads":[{"id":"a1","kind":"claude","title":"Find callers"},{"id":"a2","kind":"membr","title":""}],"tool":"spawn","turn":2}}"#),
             (.entry(ConversationEntry(entry: Entry(index: 6, at: nil, role: .user, text: "[summary]", meta: .compactSummary, turn: 1), clipped: 9000)),
              #"{"entry":{"clipped":9000,"index":6,"meta":"compact_summary","role":"user","text":"[summary]","turn":1}}"#),
             (.entry(ConversationEntry(entry: Entry(index: 7, at: nil, role: .command, text: "! git status -sb", turn: 3))),
@@ -907,6 +925,8 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(text(line), #"{"id":4,"item":"# + pinned + #","kind":"item"}"# + "\n")
             XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(line.dropLast())).payload(ConversationItem.self), item)
         }
+        let old = try JSONDecoder().decode(ConversationEntry.self, from: Data(#"{"index":5,"role":"tool_call","text":"{}","thread":{"id":"a1","kind":"claude","title":"x"},"turn":2}"#.utf8))
+        XCTAssertEqual(old.entry.threads, [ThreadRef(id: "a1", kind: .claude, title: "x")], "a Host from before threads sends only thread")
         XCTAssertTrue(HostProtocol.capabilities.contains("conversation"), "the server declares it")
         XCTAssertTrue(HostProtocol.macCapabilities.contains("conversation"), "the Mac declares it, as the Chat View reads conversations")
     }

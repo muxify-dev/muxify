@@ -167,6 +167,15 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return try approvalAnswerResult.get()
     }
 
+    /// Every `say` the store sent, and what each gets.
+    private(set) var says: [ConversationSay] = []
+    var sayResult: Result<Int?, Error> = .success(nil)
+
+    func say(_ say: ConversationSay) async throws -> Int? {
+        says.append(say)
+        return try sayResult.get()
+    }
+
     /// The link a Host link hands over when its Host Server cannot run.
     var fallback: FakeEnvironmentLink?
     /// How many times the store started the Host Server again.

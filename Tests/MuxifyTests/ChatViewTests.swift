@@ -179,7 +179,7 @@ final class ChatViewTests: XCTestCase {
 
     private func made(_ index: Int, _ role: Entry.Role, _ text: String = "text", tool: String? = nil, call: String? = nil,
                       thread: ThreadRef? = nil, meta: Entry.Meta? = nil) -> ConversationEntry {
-        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, thread: thread, meta: meta, turn: 1))
+        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, threads: thread.map { [$0] } ?? [], meta: meta, turn: 1))
     }
 
     func testACallAndItsResultMakeOneRowAResultWithNoCallItsOwnAndAMarkerSitsBeforeTheEntryItNames() {
@@ -747,6 +747,80 @@ final class ChatViewTests: XCTestCase {
         link.sendConversation([head("a", count: 0, status: .working)])
         XCTAssertNil(chat.sendBlock)
         XCTAssertTrue(chat.canSend)
+    }
+
+    // MARK: An Agent with a Chat Adapter
+
+    private func adapterHead(_ id: String, count: Int, verbs: [AdapterVerb] = [.say], failure: String? = nil, restarts: Bool = false) -> ConversationItem {
+        .head(ConversationHead(agent: .named("membr"), id: id, count: count, status: .working, verbs: verbs, adapterFailure: failure,
+                               adapterRestarts: restarts))
+    }
+
+    func testANamedAgentOffersTheChatViewOnlyWhenTheConfigHasItsAdapter() {
+        let named = pane("%1", agent: "membr")
+        var config = Config()
+        XCTAssertEqual(PaneViews().view(of: named, features: .all, config: config, opening: .chat), .terminal)
+        config.agents["membr"] = Config.AgentConfig(adapter: ["membr", "adapter", "membr"])
+        XCTAssertEqual(PaneViews().view(of: named, features: .all, config: config, opening: .chat), .chat)
+        XCTAssertEqual(PaneViews().view(of: pane("%1", agent: "other"), features: .all, config: config, opening: .chat), .terminal)
+    }
+
+    func testASayReplacesThePasteAndTheEntryWithItsIndexTakesThePendingMessage() async {
+        let link = FakeEnvironmentLink()
+        link.sayResult = .success(7)
+        let chat = chatView(on: link)
+        chat.sayer = { say in try await link.say(say) }
+        chat.makeRunner = { { try await link.view($0) } }
+        chat.follow("%1")
+        link.sendConversation([adapterHead("m-1", count: 7)])
+        chat.edit("go on")
+        chat.send()
+        await eventually("the Say did not go") { !chat.isSending }
+        XCTAssertEqual(link.says, [ConversationSay(conversation: "m-1", text: "go on")])
+        XCTAssertEqual(link.commands, [], "a Say pastes nothing into the Pane")
+        XCTAssertEqual(chat.pending.map(\.text), ["go on"])
+        XCTAssertEqual(chat.pending.first?.index, 7)
+        XCTAssertEqual(chat.draft, "")
+        // An Entry of another turn with another index does not take it, the one with its index does.
+        link.sendConversation([adapterHead("m-1", count: 8), entry(7, .user, "go on, with a change", turn: 4)])
+        XCTAssertEqual(chat.pending, [])
+    }
+
+    func testAnAdapterWithoutSayGetsAPasteAndAFailedSayKeepsTheText() async {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.sayer = { say in try await link.say(say) }
+        chat.makeRunner = { { try await link.view($0) } }
+        chat.follow("%1")
+        link.sendConversation([adapterHead("m-1", count: 0, verbs: [])])
+        chat.edit("hello")
+        chat.send()
+        await eventually("the send did not end") { !chat.isSending }
+        XCTAssertEqual(link.commands, sent("hello", to: "%1"))
+        XCTAssertEqual(link.says, [])
+        link.sayResult = .failure(ConversationFeedError.adapter(.unavailable("gone")))
+        link.sendConversation([adapterHead("m-1", count: 0)])
+        chat.edit("again")
+        chat.send()
+        await eventually("the failure did not show") { chat.sendFailure != nil }
+        XCTAssertEqual(chat.sendFailure, "Not sent: gone")
+        XCTAssertEqual(chat.draft, "again")
+        XCTAssertEqual(chat.pending.map(\.text), ["hello"], "the failed Say left a pending message")
+    }
+
+    func testAnAdapterFailureBlocksSendAndShowsInPlaceOfAnEmptyChat() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        link.sendConversation([adapterHead("m-1", count: 0, failure: "The Adapter exited with status 1: boom", restarts: true)])
+        XCTAssertEqual(chat.sendBlock, .adapterFailure("The Adapter exited with status 1: boom"))
+        XCTAssertEqual(chat.sendBlock?.reason, "The Adapter exited with status 1: boom")
+        XCTAssertEqual(chat.emptyState, "The Adapter exited with status 1: boom\nRestarting…")
+        link.sendConversation([adapterHead("m-1", count: 0, failure: "The Adapter cannot start", restarts: false)])
+        XCTAssertEqual(chat.emptyState, "The Adapter cannot start")
+        link.sendConversation([adapterHead("m-1", count: 0)])
+        XCTAssertNil(chat.sendBlock)
+        XCTAssertEqual(chat.emptyState, "No turn yet")
     }
 
     func testAFailedSendKeepsTheTextAndSaysWhyUntilTheTextChanges() async {

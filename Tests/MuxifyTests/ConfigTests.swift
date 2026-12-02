@@ -68,6 +68,43 @@ final class ConfigTests: XCTestCase {
         }
     }
 
+    func testANamedAgentTakesANameAndAnAdapterCommand() throws {
+        let config = try load("agents:\n  membr:\n    name: Membr\n    adapter: [membr, adapter]\n  other:\n    name: Other")
+        XCTAssertEqual(config.problems, [])
+        XCTAssertEqual(config.agents, ["membr": .init(name: "Membr", adapter: ["membr", "adapter"]), "other": .init(name: "Other", adapter: nil)])
+        XCTAssertEqual(config.adapterCommand(for: .named("membr")), ["membr", "adapter"])
+        XCTAssertNil(config.adapterCommand(for: .named("other")))
+        XCTAssertNil(config.adapterCommand(for: .claude))
+        XCTAssertEqual(config.displayName(of: .named("membr")), "Membr")
+        XCTAssertEqual(config.displayName(of: .named("unlisted")), "unlisted")
+        XCTAssertEqual(config.displayName(of: .claude), "Claude Code")
+    }
+
+    func testTheAgentsSectionReportsEachMistakeAndKeepsTheRest() throws {
+        let cases: [(text: String, message: String)] = [
+            ("agents:\n  bad name:\n    adapter: [x]", "agents.bad name: a name is 1 to 32 letters, digits, _ or -"),
+            ("agents:\n  membr:\n    colour: red", "unknown key \"agents.membr.colour\""),
+            ("agents:\n  membr:\n    adapter: membr adapter", "agents.membr.adapter: expected a list of the command and its arguments, as strings"),
+            ("agents:\n  membr:\n    adapter: [membr, 3]", "agents.membr.adapter: expected a list of the command and its arguments, as strings"),
+            ("agents:\n  membr:\n    adapter: []", "agents.membr.adapter: expected a list of the command and its arguments, as strings"),
+            ("agents:\n  membr:\n    name: [a]", "agents.membr.name: expected a name"),
+            ("agents:\n  claude:\n    adapter: [claude-adapter]", "agents.claude.adapter: claude is a built-in Agent and reads its own Transcript"),
+            ("agents: membr", "agents: expected a mapping"),
+        ]
+        for (text, message) in cases {
+            let config = try load(text)
+            XCTAssertEqual(config.problems.map(\.message), [message], text)
+            XCTAssertNil(config.agents.values.compactMap(\.adapter).first, text)
+        }
+        XCTAssertEqual(try load("agents:\n  claude:\n    name: Claude").agents["claude"]?.name, "Claude")
+    }
+
+    func testARemoteConfigAndAHostReadTheAgentsSection() throws {
+        let remote = try Config.load(path: root, isRemote: true, fontFamilies: { [] }) { [root] in $0 == root ? "agents:\n  membr:\n    adapter: [membr, adapter]" : nil }.get()
+        XCTAssertEqual(remote.adapterCommand(for: .named("membr")), ["membr", "adapter"])
+        XCTAssertEqual(remote.problems, [])
+    }
+
     func testBackgroundUpdateChecksAreOnByDefaultOnTheBuildsOwnChannel() throws {
         XCTAssertEqual(try load("").update, Config.Update(check: true, channel: nil))
         let set = try load("update:\n  check: false\n  channel: tip")

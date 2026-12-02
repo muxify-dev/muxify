@@ -814,6 +814,12 @@ final class HostEnvironmentLink: EnvironmentLink {
         return try await call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
     }
 
+    /// The server's `say`, a Host Read like `conversation_entries`: the server's Chat Adapter takes the text.
+    func say(_ say: ConversationSay) async throws -> Int? {
+        guard features.contains(.conversation) else { throw EnvironmentLinkError.unsupported("The Chat View") }
+        return try await call(HostRequest.say(say), as: ConversationSaid.self).index
+    }
+
     // MARK: Retiring
 
     /// Ends the channel, so every waiting request fails at once, then retires the master.

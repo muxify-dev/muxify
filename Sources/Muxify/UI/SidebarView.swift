@@ -1635,7 +1635,7 @@ private struct AgentsSection: View {
                         ForEach(model.visibleAgents) { agent in
                             AgentRow(agent: agent,
                                      text: store.sidebarText(.agent, context: store.sidebarFormatContexts.panes[agent.paneID]),
-                                     mark: model.agentMarks[agent.paneID])
+                                     mark: model.agentMarks[agent.paneID], name: store.config.displayName(of: agent.kind))
                                 .onTapGesture { store.select(agent) }
                                 .accessibilityIdentifier("agent-" + agent.paneID)
                                 .contextMenu {
@@ -1658,9 +1658,11 @@ struct AgentRow: View {
     let agent: Agent
     let text: SidebarFormats.Text
     let mark: AgentMark?
+    /// What the Config calls the Agent.
+    let name: String
 
     private var detail: String {
-        "\(agent.kind.displayName) — \(agent.status?.rawValue ?? "no status yet")\(agent.unread ? ", unread" : "")"
+        "\(name) — \(agent.status?.rawValue ?? "no status yet")\(agent.unread ? ", unread" : "")"
     }
     @Environment(\.sidebarTypography) private var typography
 
