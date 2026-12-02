@@ -50,6 +50,11 @@ final class FakeEnvironmentLink: EnvironmentLink {
     func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot { throw TmuxError.notReady }
     func snapshotNow() throws -> TmuxSnapshot { throw TmuxError.notReady }
     func sessionPathOutput(roots: [SessionPathRoot], arguments: [String]) async throws -> String? { nil }
+    var madeFolders: [String] = []
+    func makeSessionPath(_ path: String, roots: [SessionPathRoot]) async throws -> String {
+        madeFolders.append(path)
+        return path
+    }
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String { throw TmuxError.notReady }
 
     func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,

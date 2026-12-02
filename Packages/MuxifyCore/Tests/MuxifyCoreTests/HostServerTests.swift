@@ -178,7 +178,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let client = try await connect()
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
-                                                  "status-line", "board", "go-to", "bench-line", "conversation", "approvals"])
+                                                  "status-line", "board", "go-to", "bench-line", "conversation", "approvals", "new-session-path"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -933,6 +933,38 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(shallow, ["alpha", "beta"].map { projects.appendingPathComponent($0).path }, "a hidden folder is skipped")
         let deep = try await folders(depth: 2)
         XCTAssertEqual(deep, ["alpha", "beta", "beta/inner"].map { projects.appendingPathComponent($0).path })
+    }
+
+    func testMakeSessionPathMakesTheFolderOnTheServersDiskAndNeedsItsCapability() async throws {
+        let projects = directory.appendingPathComponent("make-projects")
+        try FileManager.default.createDirectory(at: projects.appendingPathComponent("alpha"), withIntermediateDirectories: true)
+        let roots = [SessionPathRoot(path: projects.path + "/*", displayDepth: 1)]
+        let request = HostRequest.makeSessionPath(MakeSessionPath(path: projects.appendingPathComponent("beta").path, roots: roots))
+        let undeclared = try await connect()
+        do {
+            _ = try await undeclared.call(request, as: MadeSessionPath.self)
+            XCTFail("make_session_path ran for a client that did not declare new-session-path")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .unsupported)
+            XCTAssertTrue(error.message.contains("new-session-path"), error.message)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: projects.appendingPathComponent("beta").path))
+
+        let client = try await connect(capabilities: ["new-session-path"])
+        let made = try await client.call(request, as: MadeSessionPath.self)
+        XCTAssertEqual(made.path, projects.appendingPathComponent("beta").path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: made.path))
+        let again = try await client.call(request, as: MadeSessionPath.self)
+        XCTAssertEqual(again, made, "an empty folder that is there already counts as made")
+
+        let outside = HostRequest.makeSessionPath(MakeSessionPath(path: directory.appendingPathComponent("elsewhere").path, roots: roots))
+        do {
+            _ = try await client.call(outside, as: MadeSessionPath.self)
+            XCTFail("a folder that no root makes a Session Path of was made")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .failed)
+            XCTAssertTrue(error.message.contains("No sessions.paths root"), error.message)
+        }
     }
 
     // MARK: - tmux's status line (ADR 0099)

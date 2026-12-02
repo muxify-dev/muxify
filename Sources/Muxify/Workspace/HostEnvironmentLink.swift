@@ -136,6 +136,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         guard serving else { return [] }
         var features: EnvironmentFeatures = [.topics, .git, .worktrees]
         if session?.supports(HostCapability.benchLine.rawValue) == true { features.insert(.benchLine) }
+        if session?.supports(HostCapability.newSessionPath.rawValue) == true { features.insert(.newFolder) }
         if session?.supports(HostCapability.conversation.rawValue) == true { features.insert(.conversation) }
         if features.contains(.conversation), session?.supports(HostCapability.approvals.rawValue) == true { features.insert(.approvals) }
         return features
@@ -572,6 +573,17 @@ final class HostEnvironmentLink: EnvironmentLink {
         guard let client, session != nil else { throw TmuxError.notReady }
         lastSent = Date()
         return try await client.call(HostRequest.sessionPaths(SessionPathsRequest(roots: roots)), as: SessionPathsOutput.self).output
+    }
+
+    /// The folder is made by the Host Server, on the Host's disk: the Mac's roots decide what it makes a Session Path of.
+    func makeSessionPath(_ path: String, roots: [SessionPathRoot]) async throws -> String {
+        guard let client, session != nil, features.contains(.newFolder) else { throw EnvironmentLinkError.unsupported("New Folder") }
+        lastSent = Date()
+        do {
+            return try await client.call(HostRequest.makeSessionPath(MakeSessionPath(path: path, roots: roots)), as: MadeSessionPath.self).path
+        } catch let error as ProtocolError {
+            throw EnvironmentLinkError.refused(error.message)
+        }
     }
 
     /// Finds the Client's Pane first, so a later switch does not move the paste, uploads each file through `upload`,
