@@ -356,8 +356,6 @@ final class HostEnvironment: @unchecked Sendable {
     /// The `conversation` subscriptions: the Agents' Entries, one tail for each Transcript. It follows the Panes of the
     /// publisher's state, so a subscription costs no read of tmux.
     private let conversations: ConversationFeed
-    /// On `delivery`: the feed gets the Config's Chat Adapter commands.
-    private var observesAdapters = false
 
     init(context: HostServerContext, socket: HostServerSocket, asks: GitAskpassRoutes, config: HostConfigFeed,
          log: @escaping (String) -> Void) {
@@ -585,7 +583,6 @@ final class HostEnvironment: @unchecked Sendable {
             delivery.async { [self] in
                 guard !request.isCancelled else { return }
                 if hasState, let snapshot = state.snapshot { conversations.update(snapshot) }
-                observeAdapters()
                 let subscription = conversations.subscribe(conversation.target, after: conversation.after, have: conversation.have,
                                                            approvals: approvals, watch: approvals && conversation.watch) { items in
                     for item in items where !request.send(item) { return }
@@ -593,20 +590,6 @@ final class HostEnvironment: @unchecked Sendable {
                 request.onCancel { subscription.cancel() }
             }
             start(publisher)
-        }
-    }
-
-    /// Gives the feed the Chat Adapter commands of the Host's Config, now and each time it changes. A Config that does not
-    /// parse leaves the last commands.
-    private func observeAdapters() {
-        guard !observesAdapters else { return }
-        observesAdapters = true
-        let conversations = conversations
-        config.observe { hostConfig in
-            switch hostConfig.load(host: Tmux.hostName) ?? .success(Config()) {
-            case .success(let config): conversations.setAdapters(config.agents.compactMapValues(\.adapter))
-            case .failure: break
-            }
         }
     }
 

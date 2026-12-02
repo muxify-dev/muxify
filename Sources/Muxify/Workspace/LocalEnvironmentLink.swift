@@ -177,11 +177,6 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         try await conversations.say(conversation: say.conversation, text: say.text)
     }
 
-    /// This Mac's Agents with a Chat Adapter run their processes here.
-    func useChatAdapters(_ commands: [String: [String]]) {
-        conversations.setAdapters(commands)
-    }
-
     /// The answer goes to the hook's socket off the main thread.
     func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
         try await conversations.answer(answer)

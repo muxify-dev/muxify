@@ -1,5 +1,7 @@
 # An Agent brings its own Chat Adapter as a process that speaks newline JSON on stdio
 
+> **Partly superseded by [ADR-0121](0121-an-agent-names-its-chat-adapter-in-its-pane-not-in-the-config.md):** the Agent names its Adapter in the Pane option `@muxify_agent_adapter`, and the Config's `agents` section keeps only `name`. The protocol and the lifecycle stay.
+
 Decided on 2026-12-02, at Gleb's request, from the proposal "Membr chats in Muxify's Chat View" (route C, decisions D1 to D7).
 
 [ADR-0109](0109-the-host-server-reads-each-agent-through-a-chat-adapter-and-sends-a-conversation-feed.md) planned tier 3: "a chat to answer", an Adapter process that the Config names. This ADR is its contract. Membr is the first Agent that uses it. Membr ships the Adapter as `membr adapter <agent>`, and Muxify knows only this protocol, so a change on Membr's side needs no Muxify release.

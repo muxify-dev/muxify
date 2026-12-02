@@ -165,13 +165,22 @@ final class ChatAdapterTests: XCTestCase {
 
     private func feed(_ options: [String] = []) throws -> ConversationFeed {
         let feed = ConversationFeed(roots: TranscriptRoots(environment: [:], home: state), adapterTiming: timing)
-        feed.setAdapters(["fakeagent": try command(options)])
+        let adapter = String(decoding: try JSONEncoder().encode(try command(options)), as: UTF8.self)
         feed.update(TmuxSnapshot(windows: [], clients: [], panes: [
             TmuxPane(id: "%1", windowID: "@1", command: "fakeagent", agent: "fakeagent", agentStatus: "working", unread: false,
-                     agentConversation: "c-1", agentTranscript: ""),
+                     agentConversation: "c-1", agentTranscript: "", agentAdapter: adapter),
         ], serverRunning: true))
         addTeardownBlock { feed.stop() }
         return feed
+    }
+
+    func testAPaneNamesItsAdapterAsAJSONArrayOfWords() {
+        var pane = TmuxPane(id: "%1", windowID: "@1", command: "membr", agent: "membr", agentStatus: "", unread: false)
+        for (option, command) in [("[\"/opt/bin/membr\",\"adapter\"]", ["/opt/bin/membr", "adapter"]), ("", nil), ("membr adapter", nil),
+                                  ("[]", nil), ("[\"membr\",3]", nil), ("[\"membr\",\"\"]", nil)] as [(String, [String]?)] {
+            pane.agentAdapter = option
+            XCTAssertEqual(pane.adapterCommand, command, option)
+        }
     }
 
     func testAPaneOfANamedAgentFollowsThroughItsAdapter() throws {

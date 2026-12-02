@@ -1,5 +1,5 @@
-"""An Agent that brings its own Chat Adapter in the Chat View (ADR 0120): a Pane whose `@muxify_agent` names an Agent that
-the Config's `agents` gives an `adapter` shows that Adapter's Entries, and the input's text goes to the Adapter as a Say, not
+"""An Agent that brings its own Chat Adapter in the Chat View (ADR 0120, 0121): a Pane whose `@muxify_agent` names an Agent and
+whose `@muxify_agent_adapter` names its Adapter shows that Adapter's Entries, and the input's text goes to the Adapter as a Say, not
 as a paste, and the Entry that the Adapter makes of it takes the pending message's place.
 
 The fixture is one Pane, `sleep 600`, with the options of an Agent named `fakeagent` and a conversation id. No Agent CLI
@@ -34,11 +34,11 @@ class ChatViewAdapter(unittest.TestCase):
         state.mkdir()
         adapter = [sys.executable, '-I', str(ADAPTER), '--state', str(state), '--log', str(cls.requests)]
         (s.root/'config/muxify/config.yaml').write_text(
-            'chat_view:\n  open_agents: true\nagents:\n  fakeagent:\n    name: Fake Agent\n    adapter: %s\n' % json.dumps(adapter))
+            'chat_view:\n  open_agents: true\nagents:\n  fakeagent:\n    name: Fake Agent\n')
         cls.agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'adapter', '-x', '160', '-y', '40', 'sleep 600')
         cls.window = s.tmux('display-message', '-p', '-t', cls.agent, '#{window_id}')
         for option, value in [('@muxify_agent', 'fakeagent'), ('@muxify_agent_status', 'working'),
-                              ('@muxify_agent_conversation', CONVERSATION)]:
+                              ('@muxify_agent_conversation', CONVERSATION), ('@muxify_agent_adapter', json.dumps(adapter))]:
             s.tmux('set-option', '-p', '-t', cls.agent, option, value)
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
         wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')

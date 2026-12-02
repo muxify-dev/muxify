@@ -756,13 +756,13 @@ final class ChatViewTests: XCTestCase {
                                adapterRestarts: restarts))
     }
 
-    func testANamedAgentOffersTheChatViewOnlyWhenTheConfigHasItsAdapter() {
-        let named = pane("%1", agent: "membr")
-        var config = Config()
-        XCTAssertEqual(PaneViews().view(of: named, features: .all, config: config, opening: .chat), .terminal)
-        config.agents["membr"] = Config.AgentConfig(adapter: ["membr", "adapter", "membr"])
-        XCTAssertEqual(PaneViews().view(of: named, features: .all, config: config, opening: .chat), .chat)
-        XCTAssertEqual(PaneViews().view(of: pane("%1", agent: "other"), features: .all, config: config, opening: .chat), .terminal)
+    func testANamedAgentOffersTheChatViewOnlyWhenItsPaneNamesItsAdapter() {
+        var named = pane("%1", agent: "membr")
+        XCTAssertEqual(PaneViews().view(of: named, features: .all, opening: .chat), .terminal)
+        named.agentAdapter = #"["membr","adapter"]"#
+        XCTAssertEqual(PaneViews().view(of: named, features: .all, opening: .chat), .chat)
+        named.agentAdapter = "membr adapter"
+        XCTAssertEqual(PaneViews().view(of: named, features: .all, opening: .chat), .terminal, "an option that is not a JSON array")
     }
 
     func testASayReplacesThePasteAndTheEntryWithItsIndexTakesThePendingMessage() async {
