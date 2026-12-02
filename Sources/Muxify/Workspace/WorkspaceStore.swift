@@ -1320,6 +1320,8 @@ final class WorkspaceStore {
     @ObservationIgnored private var chatViewWasShown = false
     /// The Git Views' Copied commits, by repository: shared by every Window in any Worktree of it.
     @ObservationIgnored private let copiedCommits = CopiedCommits()
+    /// What the Git Views of each Environment last read, shared by every App Window: this one's use its Environment's.
+    @ObservationIgnored private let gitReads: GitReadCaches
     @ObservationIgnored private var persistWork: [String: DispatchWorkItem] = [:]
     /// Keep changes dirty until tmux confirms the write, including commands
     /// already submitted when a window closes. Never flush unchanged Browsers
@@ -1419,8 +1421,10 @@ final class WorkspaceStore {
 
     /// `link` makes the link to an Active Environment; a store test passes a fake.
     init(configStore: ConfigStore, environment: RemoteEnvironment? = nil, browserHistory: BrowserHistory = .shared,
-         defaults: UserDefaults = .standard, visitStore: VisitStore, link makeLink: @escaping (RemoteEnvironment?) -> EnvironmentLink = EnvironmentLinks.make) {
+         defaults: UserDefaults = .standard, visitStore: VisitStore, gitReads: GitReadCaches = GitReadCaches(),
+         link makeLink: @escaping (RemoteEnvironment?) -> EnvironmentLink = EnvironmentLinks.make) {
         self.configStore = configStore
+        self.gitReads = gitReads
         self.makeLink = makeLink
         link = makeLink(environment)
         self.browserHistory = browserHistory
@@ -1512,6 +1516,8 @@ final class WorkspaceStore {
                             newSession: RemoteSSH.NewSession? = nil, readsOnArrival: Bool = false) {
         guard !isShuttingDown else { return }
         receiveHintInput(.reset)
+        // The new link may reach another server: what this App Window's Git Views read through the old one goes.
+        gitReads.cache(for: activeEnvironment?.name).drop(readBy: ObjectIdentifier(self))
         if next != activeEnvironment {
             remoteConfig = nil
             remoteConfigPath = nil
@@ -2899,6 +2905,7 @@ final class WorkspaceStore {
         let gitView = GitView(windowID: windowID)
         gitView.store = self
         gitView.copiedStore = copiedCommits
+        gitView.sharedReads = gitReads.cache(for: activeEnvironment?.name)
         gitView.watcher = RepositoryWatcher { [weak self] path, onEvent in
             self?.watchRepository(path, onEvent) ?? EnvironmentSubscription {}
         }

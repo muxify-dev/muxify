@@ -407,8 +407,6 @@ final class GitView {
     /// W: the commit, branch or stash that the commit, branch or stash
     /// selected is compared with, in every Git View tab.
     private(set) var base: Item?
-    /// The branches' histories read, with the commit each branch was at.
-    private(set) var branchLogs: [String: (sha: String, log: GitLog)] = [:]
     /// The filter field has keyboard focus; the view keeps it current.
     var isFiltering = false
     /// Asks the view to put keyboard focus in the filter field.
@@ -449,6 +447,11 @@ final class GitView {
     @ObservationIgnored weak var store: WorkspaceStore?
     /// The commits copied with C: the store's, shared by every Window's Git View. A Git View with no store has its own.
     var copiedStore = CopiedCommits()
+    /// What the Git Views of its Environment last read, which it opens on and keeps its own reads in: the store's, shared
+    /// by every Window's and App Window's. A Git View with no store has its own.
+    @ObservationIgnored var sharedReads = GitReadCache() {
+        didSet { sharedReads.add(self) }
+    }
     /// Holds keyboard focus while the Git View has it (see `GitKeyCatcher`).
     @ObservationIgnored weak var keyView: NSView?
     /// The tmux Window it's of.
@@ -489,8 +492,6 @@ final class GitView {
     @ObservationIgnored private var wantsEditor = false
     /// Changes shown with all of their lines.
     @ObservationIgnored private var wholeFiles = Set<String>()
-    /// Commits and stashes don't change, so their output is kept.
-    @ObservationIgnored private var fixedOutputs: [String: String] = [:]
     @ObservationIgnored private var refreshTimer: Timer?
     @ObservationIgnored private var activationObserver: Any?
     /// What reports that the repository changed, so the Git View reads it again at once, set by the store: the
@@ -552,7 +553,6 @@ final class GitView {
             diffRows = []
             fileHeader = nil
             levels = Self.rootLevels
-            branchLogs = [:]
             collapsedFolders = [:]
             wholeFiles = []
             clearLineSelection()
@@ -561,6 +561,7 @@ final class GitView {
         store.terminalVisibilityChanged()
         tab = .changes
         focus = .list
+        showShared()
         if snapshot != nil { showSelection() }
         takeFocus()
         refresh(showingProgress: true)
@@ -638,6 +639,7 @@ final class GitView {
     func resume() {
         guard isOpen else { return }
         takeFocus()
+        showShared()
         refresh()
         startRefreshing()
     }
@@ -973,7 +975,12 @@ final class GitView {
 
     /// The branch you're on has the History's.
     func log(of branch: GitBranch) -> GitLog? {
-        branch.isHead ? historyPart.value : branchLogs[branch.name]?.log
+        branch.isHead ? historyPart.value : branchLog(of: branch)?.log
+    }
+
+    /// The branch's history kept for the repository, with the commit the branch was at.
+    private func branchLog(of branch: GitBranch) -> (sha: String, log: GitLog)? {
+        location.flatMap { sharedReads.branchLog(of: branch.name, in: $0.repository) }
     }
 
     /// The items the selection moves through, in order.
@@ -3340,20 +3347,68 @@ final class GitView {
             return read(.status(folder: folder), \.snapshot) { gitView, status in
                 gitView.apply(changes: status.map(\.changesPart), branches: status.map(\.branchesPart), history: status.map(\.log),
                               stashes: status.map(\.stashesPart))
+                gitView.share(.init(changes: gitView.changesPart.value, branches: gitView.branchesPart.value,
+                                    history: gitView.historyPart.value, stashes: gitView.stashesPart.value))
                 gitView.openingRead()
             }
         }
         read(.changes(folder: folder), \.changes) { gitView, changes in
             gitView.apply(changes: changes.map { $0.counting(gitView.untracked) })
+            gitView.share(.init(changes: gitView.changesPart.value))
             gitView.openingRead()
             gitView.readUntracked()
         }
         read(.branches(folder: folder), \.branches) { gitView, branches in
             gitView.apply(branches: branches.map { $0.diverging(gitView.divergence) })
+            gitView.share(.init(branches: gitView.branchesPart.value))
             gitView.readDivergence()
         }
-        read(.history(folder: folder), \.log) { $0.apply(history: $1) }
-        read(.stashes(folder: folder), \.stashes) { $0.apply(stashes: $1) }
+        read(.history(folder: folder), \.log) { gitView, history in
+            gitView.apply(history: history)
+            gitView.share(.init(history: gitView.historyPart.value))
+        }
+        read(.stashes(folder: folder), \.stashes) { gitView, stashes in
+            gitView.apply(stashes: stashes)
+            gitView.share(.init(stashes: gitView.stashesPart.value))
+        }
+    }
+
+    /// The Worktree and repository it shows, by which its Environment's reads keep what it reads: its Changes part's, or
+    /// before that arrives, the last read from its folder.
+    var location: GitReadCache.Location? {
+        changesPart.value.map(GitReadCache.Location.init) ?? sharedReads.location(of: folder)
+    }
+
+    /// The App Window whose Git View this is, which its Environment's reads keep what it reads with.
+    var owner: ObjectIdentifier? {
+        store.map(ObjectIdentifier.init)
+    }
+
+    /// Keeps what it read in its Environment's reads, for every Git View of the repository, and shows it in those open on
+    /// its Worktree.
+    private func share(_ parts: GitReadCache.Parts) {
+        guard let location else { return }
+        sharedReads.keep(parts, at: location, for: folder, from: self)
+    }
+
+    /// Opening or resuming: draws at once what any Git View of the folder's repository last read, before its own reads
+    /// answer.
+    private func showShared() {
+        guard let location else { return }
+        show(shared: sharedReads.parts(at: location))
+    }
+
+    /// Shows what its Environment's reads keep for its Worktree: each part that differs from the one it shows.
+    func show(shared parts: GitReadCache.Parts) {
+        if let untracked = parts.untracked { self.untracked = untracked }
+        if let divergence = parts.divergence { self.divergence = divergence }
+        func changed<Value: Equatable>(_ value: Value?, from part: PartRead<Value>) -> PartRead<Value>? {
+            value.flatMap { $0 == part.value ? nil : .read($0) }
+        }
+        let changes = changed(parts.changes, from: changesPart), branches = changed(parts.branches, from: branchesPart)
+        let history = changed(parts.history, from: historyPart), stashes = changed(parts.stashes, from: stashesPart)
+        guard changes != nil || branches != nil || history != nil || stashes != nil else { return }
+        apply(changes: changes, branches: branches, history: history, stashes: stashes)
     }
 
     /// Counts the untracked files' lines once the Changes part that lists them has drawn (ADR 0122): they read every
@@ -3363,6 +3418,7 @@ final class GitView {
         readLater(.untracked(folder: folder), \.untracked) { gitView, untracked in
             gitView.untracked = untracked
             gitView.changesPart = gitView.changesPart.map { $0.counting(untracked) }
+            gitView.share(.init(changes: gitView.changesPart.value, untracked: untracked))
         }
     }
 
@@ -3373,6 +3429,7 @@ final class GitView {
         readLater(.divergence(folder: folder), \.divergence) { gitView, divergence in
             gitView.divergence = divergence
             gitView.branchesPart = gitView.branchesPart.map { $0.diverging(divergence) }
+            gitView.share(.init(branches: gitView.branchesPart.value, divergence: divergence))
             // A branch's card says how it stands against HEAD.
             if gitView.tab == .branches { gitView.loadContent(reload: true) }
         }
@@ -3493,7 +3550,7 @@ final class GitView {
     /// unless it's read at the commit the branch is at.
     private func readBranchLog() {
         let item = list == .branch ? level.owner : list == .branches ? selectedItem : nil
-        guard case .branch(let branch)? = item, !branch.isHead, branchLogs[branch.name]?.sha != branch.sha,
+        guard case .branch(let branch)? = item, !branch.isHead, branchLog(of: branch)?.sha != branch.sha,
               readingLog != "\(branch.name) \(branch.sha)" else { return }
         logWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -3504,13 +3561,13 @@ final class GitView {
     }
 
     private func runLog(of branch: GitBranch) {
-        guard store != nil, let root = snapshot?.root else { return }
+        guard store != nil, let root = snapshot?.root, let repository = location?.repository else { return }
         readingLog = "\(branch.name) \(branch.sha)"
         readGit(.log(root: root, branch: branch.name), \.log) { [weak self] result in
             guard let self, self.isOpen else { return }
             switch result {
-            case .success(let log): self.didRead(log, of: branch)
-            case .failure(let error): self.didRead(GitLog(error: Self.message(for: error)), of: branch)
+            case .success(let log): self.didRead(log, of: branch, in: repository)
+            case .failure(let error): self.didRead(GitLog(error: Self.message(for: error)), of: branch, in: repository)
             }
         }
     }
@@ -3518,12 +3575,10 @@ final class GitView {
     /// A branch's history was read: its card lists it, and its commits keep
     /// their selection, else select the commit now where it was, or the
     /// first.
-    private func didRead(_ log: GitLog, of branch: GitBranch) {
+    private func didRead(_ log: GitLog, of branch: GitBranch, in repository: String) {
         if readingLog == "\(branch.name) \(branch.sha)" { readingLog = nil }
         let previous = levels[.branches].flatMap { $0.count > 1 ? items(for: $0[1]).map(\.id) : nil } ?? []
-        // Bounded, as the outputs are.
-        if branchLogs.count >= 50 { branchLogs.removeAll() }
-        branchLogs[branch.name] = (branch.sha, log)
+        sharedReads.keep(log, of: branch, in: repository, from: self)
         if var stack = levels[.branches], stack.count > 1, case .branch(let owner)? = stack[1].owner, owner.name == branch.name {
             let items = items(for: stack[1])
             if let id = stack[1].selection, selectedItem(for: stack[1]) == nil {
@@ -3578,7 +3633,12 @@ final class GitView {
             return
         }
         awaitDiff(request.id, reload: reload)
-        if let output = fixedOutputs[request.id] ?? request.localOutput {
+        // Commits, stashes and comparisons don't change: one read by any Git View of the repository shows without git.
+        if request.isFixed, let location, let kept = sharedReads.diff(diffKey(for: request, at: location)) {
+            show(kept: kept, for: request, from: .held)
+            return
+        }
+        if let output = request.localOutput {
             show(output, for: request, from: .held)
             return
         }
@@ -3597,11 +3657,6 @@ final class GitView {
             self.loadingID = nil
             switch result {
             case .success(let output):
-                if request.isFixed {
-                    // Bounded: a few big diffs shouldn't stay for the App Window's life.
-                    if self.fixedOutputs.count >= 100 { self.fixedOutputs.removeAll() }
-                    self.fixedOutputs[request.id] = output
-                }
                 self.show(output, for: request, from: .git)
             case .failure(let error):
                 self.show(output: "", error: Self.message(for: error), for: request, from: .git)
@@ -3613,12 +3668,32 @@ final class GitView {
         show(output: output, error: nil, for: request, from: source)
     }
 
+    /// What its Environment's reads keep the request's diff by: a commit's, stash's or comparison's id in its repository,
+    /// which every Worktree of it shares; a change's in its Worktree.
+    private func diffKey(for request: Request, at location: GitReadCache.Location) -> String {
+        "\(request.isFixed ? location.repository : location.root)\n\(request.id)"
+    }
+
+    /// Shows a diff its Environment's reads kept, with the selection's header and a commit's detail read with it. One
+    /// highlighted with another theme is parsed again.
+    private func show(kept: Content, for request: Request, from source: GitViewRecord.Source) {
+        guard kept.theme == store?.theme else { return show(kept.output, for: request, from: source) }
+        if let content, content.id == request.id, content.output == kept.output, content.theme == kept.theme, content.error == nil { return }
+        var header = request.header
+        if case .commit(let commit, _) = header, case .commit(_, let detail) = kept.header { header = .commit(commit, detail) }
+        show(Content(id: request.id, header: header, output: kept.output, patch: kept.patch, theme: kept.theme), for: request,
+             from: source)
+    }
+
     /// Parses and highlights off the main thread; a big patch takes a
     /// moment. Reading the same output again keeps the pane where it is.
+    /// A diff git answered is kept in its Environment's reads.
     private func show(output: String, error: String?, for request: Request, from source: GitViewRecord.Source) {
         let theme = store?.theme
         if let content, content.id == request.id, content.output == output, content.theme == theme, content.error == error { return }
         let highlighter = GitHighlighter(colors: colors, fontSize: fontSize)
+        let keep = source == .git && error == nil ? location.map { (key: diffKey(for: request, at: $0), repository: $0.repository) } : nil
+        let reads = sharedReads, owner = owner
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             var header = request.header
             var patch: GitPatch
@@ -3635,21 +3710,27 @@ final class GitView {
             highlighter.highlight(&patch)
             let content = Content(id: request.id, header: header, output: output, patch: patch, theme: theme, error: error)
             DispatchQueue.main.async {
-                guard let self, self.isOpen, self.request()?.id == request.id else { return }
-                let isSame = self.content?.id == content.id
-                self.content = content
-                if self.wantsFirstFile, self.list == .files, self.level.selection == nil {
-                    let first = self.items.first { !$0.isFolder }
-                    self.updateLevel { $0.selection = first?.id }
-                }
-                self.wantsFirstFile = false
-                self.rebuildDiffRows(keepingPosition: isSame)
-                self.diffShown(request.id, from: source)
-                if self.wantsEditor {
-                    self.wantsEditor = false
-                    self.openInEditor()
-                }
+                if let keep { reads.keep(content, as: keep.key, in: keep.repository, from: owner) }
+                self?.show(content, for: request, from: source)
             }
+        }
+    }
+
+    /// Shows a diff parsed and highlighted, while it is still the selection's.
+    private func show(_ content: Content, for request: Request, from source: GitViewRecord.Source) {
+        guard isOpen, self.request()?.id == request.id else { return }
+        let isSame = self.content?.id == content.id
+        self.content = content
+        if wantsFirstFile, list == .files, level.selection == nil {
+            let first = items.first { !$0.isFolder }
+            updateLevel { $0.selection = first?.id }
+        }
+        wantsFirstFile = false
+        rebuildDiffRows(keepingPosition: isSame)
+        diffShown(request.id, from: source)
+        if wantsEditor {
+            wantsEditor = false
+            openInEditor()
         }
     }
 

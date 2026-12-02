@@ -13,6 +13,8 @@ final class AppWindows {
     @ObservationIgnored private let defaults: UserDefaults
     /// The visit times of every App Window, in the state database. A test passes one in a state folder of its own.
     @ObservationIgnored private let visitStore: VisitStore
+    /// What the Git Views of each Environment last read, shared by every App Window's (ADR 0122).
+    @ObservationIgnored private let gitReads = GitReadCaches()
     @ObservationIgnored private let initialEnvironmentName: String?
     private(set) var focusedID: UUID?
     /// Opens the App Window of a request in a window controller of its own. A test replaces it to see what would open.
@@ -117,7 +119,8 @@ final class AppWindows {
     func store(for request: AppWindowRequest) -> WorkspaceStore {
         if let store = stores[request.id] { return store }
         let environment = configStore.config.remoteEnvironments.first { $0.name == request.environmentName }
-        let store = WorkspaceStore(configStore: configStore, environment: environment, defaults: defaults, visitStore: visitStore)
+        let store = WorkspaceStore(configStore: configStore, environment: environment, defaults: defaults, visitStore: visitStore,
+                                   gitReads: gitReads)
         stores[request.id] = store
         catalog.register(request)
         catalog.updateEnvironment(request.id, name: environment?.name)

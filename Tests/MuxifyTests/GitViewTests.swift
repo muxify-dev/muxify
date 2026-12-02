@@ -3392,6 +3392,244 @@ final class GitViewPartsTests: XCTestCase {
     }
 }
 
+/// The Git Views of one Environment share what they read (ADR 0122): one opens on what any Git View of its repository last
+/// read, in another Window or App Window, then reads every part again. Driven through stores that share the app's reads,
+/// each with a fake Host link that answers at once, or holds its reads while `holds` is set.
+@MainActor
+final class GitViewSharedReadsTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        // A read the store applies asks whether the app is active.
+        _ = NSApplication.shared
+    }
+
+    override func tearDown() {
+        holds = false
+        release()
+        super.tearDown()
+    }
+
+    /// What every App Window's Git Views read, as the app makes it once.
+    private let caches = GitReadCaches()
+    /// Reads wait for `release` while set; else they answer at once.
+    private var holds = false
+    private var held: [(link: FakeEnvironmentLink, read: GitRead, continuation: CheckedContinuation<GitAnswer, Error>)] = []
+
+    private static func changes(_ root: String, _ path: String) -> GitChangesPart {
+        GitChangesPart(root: root, repositoryName: "repo", commonDirectory: "/repo/.git", head: "feature",
+                       changes: [GitChange(index: " ", worktree: "M", path: path, additions: 1, deletions: 0)])
+    }
+
+    /// Two Worktrees of one repository, `/repo` and `/wt`, with a change each; `/other` is another repository.
+    private var changesByFolder = ["/repo": changes("/repo", "a.txt"), "/wt": changes("/wt", "b.txt"),
+                                   "/other": GitChangesPart(root: "/other", repositoryName: "other", commonDirectory: "/other/.git",
+                                                            head: "main")]
+    private var branches = GitBranchesPart(branches: [
+        GitBranch(name: "feature", sha: "f1", isHead: true, upstream: nil, track: "", date: nil, worktreePath: nil),
+        GitBranch(name: "main", sha: "m1", isHead: false, upstream: nil, track: "", date: nil, worktreePath: nil),
+    ], mainBranch: "main")
+    private let history = GitLog(commits: [GitCommit(sha: "f1f1f1f1", author: "Me", date: Date(timeIntervalSince1970: 0), tags: [],
+                                                     subject: "Feature")])
+    private let stashes = GitStashesPart(stashes: [GitStash(ref: "stash@{0}", sha: "s1s1s1s1", date: Date(timeIntervalSince1970: 0),
+                                                            message: "On feature: wip")])
+
+    private func answer(_ read: GitRead) -> GitAnswer {
+        switch read {
+        case .changes(let folder): .changes(changesByFolder[folder]!)
+        case .branches: .branches(branches)
+        case .history: .log(history)
+        case .stashes: .stashes(stashes)
+        default: .text("")
+        }
+    }
+
+    /// Answers the reads held, every link's or one link's, with what the test now answers.
+    private func release(_ link: FakeEnvironmentLink? = nil) {
+        let waiting = held.filter { link == nil || $0.link === link }
+        held.removeAll { link == nil || $0.link === link }
+        for (_, read, continuation) in waiting { continuation.resume(returning: answer(read)) }
+    }
+
+    /// A branch the first reads lack.
+    private let fix = GitBranch(name: "fix", sha: "x1", isHead: false, upstream: nil, track: "", date: nil, worktreePath: nil)
+
+    private let windows: [TmuxWindow] = [.fixture(id: "@1", path: "/repo"), .fixture(id: "@2", index: 1, path: "/repo"),
+                                         .fixture(id: "@3", index: 2, path: "/wt"), .fixture(id: "@4", index: 3, path: "/other")]
+
+    /// An App Window on the Window, whose Git Views use the app's reads.
+    private func appWindow(on window: String) -> (WorkspaceStore, FakeEnvironmentLink) {
+        let link = FakeEnvironmentLink(isOnThisMac: false)
+        link.gitAnswer = { [unowned self, unowned link] read in
+            guard self.holds else { return self.answer(read) }
+            return try await withCheckedThrowingContinuation { self.held.append((link, read, $0)) }
+        }
+        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(),
+                                   visitStore: isolatedVisits(), gitReads: caches) { _ in link }
+        store.startLinkForTesting()
+        sendClient(on: window, link)
+        return (store, link)
+    }
+
+    /// The link's snapshot, with the App Window's client on the Window.
+    private func sendClient(on window: String, _ link: FakeEnvironmentLink) {
+        let tty = "/dev/ttys042"
+        link.send(.snapshot(TmuxSnapshot(windows: windows, clients: [TmuxClient(tty: tty, sessionID: "$1", windowID: window)],
+                                         panes: [], serverRunning: true, serverID: "test", ownClientTTY: tty)))
+    }
+
+    private func select(_ window: String, in store: WorkspaceStore, _ link: FakeEnvironmentLink) async {
+        sendClient(on: window, link)
+        await eventually("\(window) did not become the Location") { store.selectedWindowID == window }
+    }
+
+    private func texts(_ gitView: GitView, _ list: GitList) -> [String] {
+        gitView.rows(for: GitView.Level(list: list)).map(\.id)
+    }
+
+    /// A Git View opened, and every part it read shown.
+    private func openRead(_ window: String, in store: WorkspaceStore) async -> GitView {
+        let gitView = store.gitView(for: window)
+        gitView.open()
+        await eventually("\(window)'s Git View did not read its parts") {
+            gitView.changesPart.value != nil && gitView.branchesPart.value != nil && gitView.historyPart.value != nil
+                && gitView.stashesPart.value != nil
+        }
+        return gitView
+    }
+
+    private func partReads(_ link: FakeEnvironmentLink) -> [String] {
+        link.gitReads.map(\.name).filter { ["changes", "branches", "history", "stashes"].contains($0) }
+    }
+
+    func testASecondGitViewOfTheRepositoryOpensOnTheFirstOnesPartsThenReadsEveryPartAgain() async {
+        let (store, link) = appWindow(on: "@1")
+        _ = await openRead("@1", in: store)
+
+        // Another Window of the same repository: its parts show before any of its reads answers.
+        holds = true
+        await select("@2", in: store, link)
+        let readsBefore = partReads(link).count
+        let second = store.gitView(for: "@2")
+        second.open()
+        XCTAssertEqual(texts(second, .changes), ["change:a.txt"], "Changes did not show the first Git View's part at once")
+        XCTAssertEqual(texts(second, .branches), ["branch:feature", "branch:main"])
+        XCTAssertEqual(texts(second, .history), ["commit:f1f1f1f1"])
+        XCTAssertEqual(texts(second, .stashes), ["stash:s1s1s1s1"])
+        XCTAssertEqual(second.head, "feature")
+        await eventually("the second Git View did not read every part again") { self.partReads(link).count == readsBefore + 4 }
+        XCTAssertEqual(Set(partReads(link).suffix(4)), ["changes", "branches", "history", "stashes"])
+
+        // Another App Window of the same Environment, on the same repository.
+        let (otherStore, otherLink) = appWindow(on: "@1")
+        let third = otherStore.gitView(for: "@1")
+        third.open()
+        XCTAssertEqual(texts(third, .changes), ["change:a.txt"], "another App Window did not open on the shared parts")
+        XCTAssertEqual(texts(third, .branches), ["branch:feature", "branch:main"])
+        XCTAssertEqual(texts(third, .stashes), ["stash:s1s1s1s1"])
+        await eventually("the other App Window did not read every part again") { self.partReads(otherLink).count == 4 }
+
+        // A newer read replaces the part, and the other Git View open on the Worktree shows it while its own read waits.
+        branches.branches.insert(fix, at: 1)
+        release(link)
+        await eventually("the newer Branches did not show in the Git View open on the Worktree") {
+            self.texts(third, .branches) == ["branch:feature", "branch:fix", "branch:main"]
+        }
+        withExtendedLifetime((store, otherStore)) {}
+    }
+
+    func testTheWorktreesOfARepositoryShareBranchesAndEachKeepsItsOwnChanges() async {
+        let (store, link) = appWindow(on: "@1")
+        let first = await openRead("@1", in: store)
+        await select("@3", in: store, link)
+        let second = await openRead("@3", in: store)
+        XCTAssertEqual(texts(second, .changes), ["change:b.txt"])
+
+        // The first Worktree reads a new branch.
+        holds = true
+        await select("@1", in: store, link)
+        XCTAssertEqual(texts(first, .changes), ["change:a.txt"], "a Worktree showed another one's Changes")
+        await eventually("the first Worktree did not read again") { self.held.filter { $0.read.name == "branches" }.count == 1 }
+        branches.branches.insert(fix, at: 1)
+        release()
+        await eventually("the first Worktree did not read the new branch") {
+            self.texts(first, .branches) == ["branch:feature", "branch:fix", "branch:main"]
+        }
+
+        // The second shows it before its own reads answer, with its own Changes.
+        await select("@3", in: store, link)
+        XCTAssertEqual(texts(second, .branches), ["branch:feature", "branch:fix", "branch:main"], "Branches is not shared by the Worktrees")
+        XCTAssertEqual(texts(second, .changes), ["change:b.txt"], "a Worktree showed another one's Changes")
+        XCTAssertEqual(second.snapshot?.root, "/wt")
+        withExtendedLifetime(store) {}
+    }
+
+    func testAnAppWindowsReadsGoWhenItsLinkIsMadeAgainAndAnotherOnesStay() async {
+        let (store, _) = appWindow(on: "@1")
+        let gitView = await openRead("@1", in: store)
+        await eventually("the first diff was not kept") { gitView.content != nil }
+        let (otherStore, _) = appWindow(on: "@4")
+        _ = await openRead("@4", in: otherStore)
+        let reads = caches.cache(for: nil)
+        let repository = GitReadCache.Location(changesByFolder["/repo"]!), other = GitReadCache.Location(changesByFolder["/other"]!)
+        let diff = "/repo\n\(gitView.request()?.id ?? "")"
+        XCTAssertEqual(reads.location(of: "/repo"), repository)
+        XCTAssertNotNil(reads.parts(at: repository).branches)
+        XCTAssertNotNil(reads.diff(diff), "the change's diff was not kept")
+
+        store.reattach()
+        XCTAssertNil(reads.location(of: "/repo"), "the App Window's reads stayed when its link was made again")
+        let parts = reads.parts(at: repository)
+        XCTAssertNil(parts.changes)
+        XCTAssertNil(parts.branches)
+        XCTAssertNil(parts.history)
+        XCTAssertNil(parts.stashes)
+        XCTAssertNil(reads.diff(diff))
+        XCTAssertEqual(reads.location(of: "/other"), other, "another App Window's reads went")
+        XCTAssertEqual(reads.parts(at: other).changes?.root, "/other")
+        withExtendedLifetime((store, otherStore)) {}
+    }
+
+    func testTheReadsKeepEightRepositoriesAndAboutAHundredDiffsTheLeastRecentlyUsedGoingFirst() {
+        let reads = GitReadCache(), gitView = GitView(windowID: "@1")
+        func location(_ index: Int) -> GitReadCache.Location {
+            GitReadCache.Location(GitChangesPart(root: "/r\(index)", repositoryName: "r\(index)", commonDirectory: "/r\(index)/.git",
+                                                 head: "main"))
+        }
+        func keep(_ index: Int) {
+            reads.keep(.init(changes: GitChangesPart(root: "/r\(index)", repositoryName: "r\(index)", head: "main"),
+                             branches: GitBranchesPart()), at: location(index), for: "/r\(index)", from: gitView)
+        }
+        func content(_ id: String) -> GitView.Content {
+            GitView.Content(id: id, header: .stash(stashes.stashes[0]), output: "", patch: GitPatch.parse(""), theme: nil)
+        }
+        for index in 1...8 { keep(index) }
+        reads.keep(content("stash:s1"), as: "r1 diff", in: "/r1/.git", from: nil)
+        reads.keep(GitLog(commits: []), of: branches.branches[1], in: "/r1/.git", from: gitView)
+        XCTAssertNotNil(reads.parts(at: location(1)).changes, "used: the second repository is now the least recently used")
+        keep(9)
+        XCTAssertNil(reads.parts(at: location(2)).changes, "nine repositories were kept")
+        XCTAssertNil(reads.location(of: "/r2"))
+        for index in [1] + Array(3...9) {
+            XCTAssertNotNil(reads.location(of: "/r\(index)"), "repository \(index) went before the least recently used")
+        }
+        keep(10)
+        XCTAssertNil(reads.location(of: "/r3"))
+        for index in 4...8 { _ = reads.parts(at: location(index)) }
+        keep(11)
+        XCTAssertNil(reads.parts(at: location(1)).changes, "the least recently used repository stayed")
+        XCTAssertNil(reads.diff("r1 diff"), "a repository's diffs stayed after it went")
+        XCTAssertNil(reads.branchLog(of: "main", in: "/r1/.git"), "a repository's branches' histories stayed after it went")
+
+        for index in 0..<GitReadCache.diffLimit { reads.keep(content("commit:\(index)"), as: "diff \(index)", in: "/r9/.git", from: nil) }
+        XCTAssertNotNil(reads.diff("diff 0"), "used: the second diff is now the least recently used")
+        reads.keep(content("commit:new"), as: "diff new", in: "/r9/.git", from: nil)
+        XCTAssertNil(reads.diff("diff 1"), "more diffs were kept than the limit")
+        XCTAssertEqual(reads.diff("diff 0")?.id, "commit:0")
+        XCTAssertEqual(reads.diff("diff new")?.id, "commit:new")
+        for index in 2..<GitReadCache.diffLimit { XCTAssertNotNil(reads.diff("diff \(index)"), "diff \(index) went first") }
+    }
+}
+
 private extension GitSnapshot {
     func withChanges(_ changes: [GitChange]) -> GitSnapshot {
         var snapshot = self
