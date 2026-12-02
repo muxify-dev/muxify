@@ -11,6 +11,7 @@ public struct LocalScripts: ScriptRunning {
     public init() {}
 
     public func runScript(_ script: String, arguments: [String], timeout: TimeInterval) throws -> String {
-        try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", script, "muxify"] + arguments), timeout: timeout)
+        try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", script, "muxify"] + arguments), timeout: timeout,
+                                environment: GitBinary.shared.environment())
     }
 }

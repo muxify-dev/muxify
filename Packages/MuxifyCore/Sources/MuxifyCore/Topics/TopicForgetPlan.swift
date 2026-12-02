@@ -33,7 +33,7 @@ public struct TopicForgetChoices: Sendable {
             let folder = Folder.local(path)
             guard TopicWorktrees.isInside(folder, paths: paths), FileManager.default.fileExists(atPath: path),
                   seen.insert(folder).inserted else { return nil }
-            let status = try? Shell.run("/usr/bin/git", ["status", "--porcelain", "--untracked-files=normal"], directory: path)
+            let status = try? Shell.run(GitBinary.shared.executable, ["status", "--porcelain", "--untracked-files=normal"], directory: path)
             return Worktree(spec: .init(repositoryPath: sessionPath, path: path, branch: branch),
                             isClean: status?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true,
                             sessionIDs: Set(windows.filter { $0.folders.contains(where: folder.contains) }.map(\.sessionID)))

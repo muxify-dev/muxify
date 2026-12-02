@@ -290,7 +290,7 @@ public struct GitNetworkRunner: Sendable {
         try ("#!/bin/sh\nexec " + Tmux.shellQuote(helper) + " askpass \"$@\"\n").write(to: script, atomically: true, encoding: .utf8)
         guard chmod(script.path, 0o700) == 0 else { throw CocoaError(.fileWriteNoPermission) }
 
-        var variables = environment.merging(Self.locale) { $1 }
+        var variables = (GitBinary.shared.environment(environment) ?? environment).merging(Self.locale) { $1 }
         variables[GitAskpass.socketVariable] = socket
         variables[GitAskpass.operationVariable] = operation
         variables["GIT_ASKPASS"] = script.path

@@ -146,7 +146,7 @@ public enum SessionPathDiscovery {
     /// folders, as the full run names them. Nil when there is no root or no wanted folder, or when the script fails.
     public static func output(for roots: [SessionPathRoot], within folders: [String]? = nil) -> String? {
         guard !roots.isEmpty, folders?.isEmpty != true else { return nil }
-        return try? Shell.run("/bin/sh", ["-c", script, "muxify"] + arguments(for: roots, within: folders))
+        return try? LocalScripts().runScript(script, arguments: arguments(for: roots, within: folders), timeout: 120)
     }
 
     public static func warnings(in paths: [SessionPath]) -> [String] {

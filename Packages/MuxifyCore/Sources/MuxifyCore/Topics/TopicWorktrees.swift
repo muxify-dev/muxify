@@ -39,7 +39,7 @@ enum TopicWorktrees {
     /// Worktree started.
     public static func commit(_ ref: String?, in base: Worktree) throws -> String {
         do {
-            return try Shell.run("/usr/bin/git", ["rev-parse", "--verify", "--quiet", "--end-of-options", (ref ?? "HEAD") + "^{commit}"],
+            return try Shell.run(GitBinary.shared.executable, ["rev-parse", "--verify", "--quiet", "--end-of-options", (ref ?? "HEAD") + "^{commit}"],
                                  directory: base.folder.path).trimmingCharacters(in: .whitespacesAndNewlines)
         } catch is ShellError {
             throw TopicRequestError.baseUnavailable(ref: ref ?? "HEAD", worktree: base.folder.path)
@@ -55,13 +55,13 @@ enum TopicWorktrees {
         case .newBranch: worktree.arguments + [new.commit]
         case .existingBranch: ["worktree", "add", worktree.path, worktree.branch]
         }
-        _ = try Shell.run("/usr/bin/git", arguments, directory: worktree.repositoryPath)
+        _ = try Shell.run(GitBinary.shared.executable, arguments, directory: worktree.repositoryPath)
     }
 
     /// The commit of the local branch `branch`, which a new Worktree can check out. The service asks before it
     /// changes anything, so git does not refuse halfway through a run.
     public static func branchStart(_ branch: String, in base: Worktree) throws -> String {
-        guard let commit = try? Shell.run("/usr/bin/git", ["rev-parse", "--verify", "--quiet", "refs/heads/" + branch + "^{commit}"],
+        guard let commit = try? Shell.run(GitBinary.shared.executable, ["rev-parse", "--verify", "--quiet", "refs/heads/" + branch + "^{commit}"],
                                           directory: base.folder.path).trimmingCharacters(in: .whitespacesAndNewlines) else {
             throw TopicRequestError.branchUnavailable(branch: branch, worktree: base.folder.path)
         }
@@ -72,7 +72,7 @@ enum TopicWorktrees {
     /// The local branches of the repository of `base`, each with the Worktree that has it checked out.
     public static func branches(in base: Worktree) throws -> [WorktreeStartChoice] {
         let checkouts = try checkouts(in: base)
-        return try Shell.run("/usr/bin/git", ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"],
+        return try Shell.run(GitBinary.shared.executable, ["for-each-ref", "--sort=-committerdate", "--format=%(refname:short)", "refs/heads"],
                              directory: base.folder.path)
             .split(separator: "\n").map { WorktreeStartChoice(branch: String($0), checkedOutAt: checkouts[String($0)]) }
     }
@@ -81,7 +81,7 @@ enum TopicWorktrees {
     private static func checkouts(in base: Worktree) throws -> [String: String] {
         var checkouts: [String: String] = [:]
         var path: String?
-        for line in try Shell.run("/usr/bin/git", ["worktree", "list", "--porcelain"], directory: base.folder.path).split(separator: "\n") {
+        for line in try Shell.run(GitBinary.shared.executable, ["worktree", "list", "--porcelain"], directory: base.folder.path).split(separator: "\n") {
             if line.hasPrefix("worktree ") { path = String(line.dropFirst("worktree ".count)) }
             if line.hasPrefix("branch refs/heads/"), let path { checkouts[String(line.dropFirst("branch refs/heads/".count))] = path }
         }
@@ -89,9 +89,9 @@ enum TopicWorktrees {
     }
 
     public static func isMerged(_ worktree: TopicPlan.WorktreeSpec) -> Bool {
-        guard let branch = try? Shell.run("/usr/bin/git", ["symbolic-ref", "--short", "HEAD"], directory: worktree.path),
+        guard let branch = try? Shell.run(GitBinary.shared.executable, ["symbolic-ref", "--short", "HEAD"], directory: worktree.path),
               branch.trimmingCharacters(in: .whitespacesAndNewlines) == worktree.branch else { return false }
-        return (try? Shell.run("/usr/bin/git", ["merge-base", "--is-ancestor", "refs/heads/" + worktree.branch, "HEAD"],
+        return (try? Shell.run(GitBinary.shared.executable, ["merge-base", "--is-ancestor", "refs/heads/" + worktree.branch, "HEAD"],
                                directory: worktree.repositoryPath)) != nil
     }
 
@@ -100,22 +100,22 @@ enum TopicWorktrees {
     /// of the SessionPath.
     public static func restore(_ worktree: TopicPlan.WorktreeSpec, base: String?) throws {
         guard !FileManager.default.fileExists(atPath: worktree.path) else { return }
-        let listed = try Shell.run("/usr/bin/git", ["worktree", "list", "--porcelain"], directory: worktree.repositoryPath)
+        let listed = try Shell.run(GitBinary.shared.executable, ["worktree", "list", "--porcelain"], directory: worktree.repositoryPath)
         let folder = Folder.local(worktree.path)
         // git lists real paths, and a stale entry is removed by the path that git knows it by.
         if let stale = listed.components(separatedBy: "\n").filter({ $0.hasPrefix("worktree ") }).map({ String($0.dropFirst(9)) })
             .first(where: { Folder(path: $0, real: $0) == folder }) {
-            _ = try Shell.run("/usr/bin/git", ["worktree", "remove", stale], directory: worktree.repositoryPath)
+            _ = try Shell.run(GitBinary.shared.executable, ["worktree", "remove", stale], directory: worktree.repositoryPath)
         }
         try FileManager.default.createDirectory(at: URL(fileURLWithPath: worktree.path).deletingLastPathComponent(),
                                                 withIntermediateDirectories: true)
         let arguments = branchExists(worktree) ? ["worktree", "add", worktree.path, worktree.branch]
                                                : worktree.arguments + (base.map { [$0] } ?? [])
-        _ = try Shell.run("/usr/bin/git", arguments, directory: worktree.repositoryPath)
+        _ = try Shell.run(GitBinary.shared.executable, arguments, directory: worktree.repositoryPath)
     }
 
     private static func branchExists(_ worktree: TopicPlan.WorktreeSpec) -> Bool {
-        (try? Shell.run("/usr/bin/git", ["show-ref", "--verify", "--quiet", "refs/heads/" + worktree.branch],
+        (try? Shell.run(GitBinary.shared.executable, ["show-ref", "--verify", "--quiet", "refs/heads/" + worktree.branch],
                         directory: worktree.repositoryPath)) != nil
     }
 
@@ -126,14 +126,14 @@ enum TopicWorktrees {
             switch command {
             case .restoreWorktree(let worktree, let base?):
                 guard !FileManager.default.fileExists(atPath: worktree.path), !branchExists(worktree) else { continue }
-                guard (try? Shell.run("/usr/bin/git", ["rev-parse", "--verify", "--quiet", "--end-of-options", base + "^{commit}"],
+                guard (try? Shell.run(GitBinary.shared.executable, ["rev-parse", "--verify", "--quiet", "--end-of-options", base + "^{commit}"],
                                       directory: worktree.repositoryPath)) != nil else {
                     throw TopicRequestError.worktreeBaseMissing(base: base, worktree: worktree.path)
                 }
             case .removeMergedWorktree(let worktree), .removeCleanWorktree(let worktree):
                 // An explicit mode, so that a status.showUntrackedFiles=no setting does not hide the untracked files
                 // that make git worktree remove refuse.
-                let status = try Shell.run("/usr/bin/git", ["status", "--porcelain", "--untracked-files=normal"], directory: worktree.path)
+                let status = try Shell.run(GitBinary.shared.executable, ["status", "--porcelain", "--untracked-files=normal"], directory: worktree.path)
                 guard status.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw TopicRequestError.worktreeHasChanges(worktree.path)
                 }
@@ -152,7 +152,7 @@ enum TopicWorktrees {
         guard !windows.contains(where: { $0.folders.contains(where: folder.contains) }),
               !panes.contains(where: { folder.contains(.local($0.path)) }) else { throw Failure.inUse }
         try check([.removeMergedWorktree(worktree)])
-        _ = try Shell.run("/usr/bin/git", ["worktree", "remove", worktree.path], directory: worktree.repositoryPath)
+        _ = try Shell.run(GitBinary.shared.executable, ["worktree", "remove", worktree.path], directory: worktree.repositoryPath)
     }
 
     public static func removeClean(_ worktree: TopicPlan.WorktreeSpec, paths: MuxifyPaths, windows: [TmuxWindow], panes: [TmuxPane] = []) throws {
@@ -161,7 +161,7 @@ enum TopicWorktrees {
         guard !windows.contains(where: { $0.folders.contains(where: folder.contains) }),
               !panes.contains(where: { folder.contains(.local($0.path)) }) else { throw Failure.inUse }
         try check([.removeCleanWorktree(worktree)])
-        _ = try Shell.run("/usr/bin/git", ["worktree", "remove", worktree.path], directory: worktree.repositoryPath)
+        _ = try Shell.run(GitBinary.shared.executable, ["worktree", "remove", worktree.path], directory: worktree.repositoryPath)
     }
 
     private enum Failure: Error, CustomStringConvertible {

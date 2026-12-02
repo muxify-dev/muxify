@@ -59,8 +59,10 @@ guard !folders.isEmpty else {
     exit(2)
 }
 setenv("PATH", AppPath.folders(inherited: AppPath.launchd).joined(separator: ":"), 1)
+// The app looks git's real binary up in the background on its first git command; the bench waits for it.
+GitBinary.shared.lookUp()
 let reader = GitReader()
-let git = (try? LocalScripts().runScript("command -v git", arguments: [], timeout: 5))?
+let git = GitBinary.shared.binary ?? (try? LocalScripts().runScript("command -v git", arguments: [], timeout: 5))?
     .trimmingCharacters(in: .whitespacesAndNewlines)
 print("git: \(git ?? "not found"), \(runs) runs, milliseconds")
 var failed = false
