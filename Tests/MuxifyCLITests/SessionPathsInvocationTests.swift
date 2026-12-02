@@ -17,7 +17,13 @@ final class SessionPathsInvocationTests: XCTestCase {
         XCTAssertEqual(query.action, .list(query: "mob app"))
         guard case .sessionPaths(let refresh) = try command(["session-paths", "refresh"]) else { return XCTFail("Wrong command") }
         XCTAssertEqual(refresh.action, .refresh)
-        for arguments in [["session-paths", "extra"], ["session-paths", "--topic", "fix"], ["session-paths", "visit"],
+        guard case .sessionPaths(let new) = try command(["session-paths", "new", "/work/app", "--json"]) else { return XCTFail("Wrong command") }
+        XCTAssertEqual(new.action, .new(directory: "/work/app"))
+        XCTAssertEqual(new.output, .json)
+        guard case .sessionPaths(let parents) = try command(["session-paths", "parents"]) else { return XCTFail("Wrong command") }
+        XCTAssertEqual(parents.action, .parents)
+        for arguments in [["session-paths", "new"], ["session-paths", "new", "/a", "/b"], ["session-paths", "parents", "/a"],
+                          ["session-paths", "new", "/a", "--topic", "fix"], ["session-paths", "extra"], ["session-paths", "--topic", "fix"], ["session-paths", "visit"],
                           ["session-paths", "visit", "/a", "/b"], ["session-paths", "refresh", "now"]] {
             XCTAssertThrowsError(try command(arguments), "\(arguments)") { XCTAssertEqual(($0 as? CLIError)?.exitCode, 2) }
         }

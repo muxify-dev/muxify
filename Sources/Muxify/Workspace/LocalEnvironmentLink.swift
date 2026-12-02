@@ -85,6 +85,12 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         await Task.detached(priority: .userInitiated) { SessionPathDiscovery.output(for: roots) }.value
     }
 
+    func makeSessionPath(_ path: String, roots: [SessionPathRoot]) async throws -> String {
+        try await Task.detached(priority: .userInitiated) {
+            try NewSessionPath.make(path: path, roots: roots, aliases: [:], cache: nil).folder.path
+        }.value
+    }
+
     override func reloadTopics() {
         publisher.readTopics()
     }

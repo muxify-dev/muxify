@@ -35,6 +35,8 @@ public enum ActionList: String, CaseIterable {
     /// Start a Session…: the folder of the first Session when the server has none of the user's. Its home folder row is
     /// fixed, so `show` never hides it.
     case startSession = "start_session"
+    /// New Folder: the folder where it is made. Its rows are all Session Paths' folders.
+    case newFolder = "new_folder"
 
     /// The kinds its ranked rows can be: `show` may name only these.
     public var kinds: Set<RowKind> {
@@ -47,6 +49,7 @@ public enum ActionList: String, CaseIterable {
         case .newWorktree: [.sessionPath, .worktree]
         case .removeWorktree: [.muxifyWorktree]
         case .startSession: [.sessionPath, .worktree]
+        case .newFolder: [.sessionPath]
         }
     }
 }

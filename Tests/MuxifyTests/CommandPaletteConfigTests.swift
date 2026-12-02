@@ -179,7 +179,7 @@ final class CommandPaletteConfigTests: XCTestCase {
         """)
         XCTAssertEqual(config.problems, [
             ConfigProblem(path: root, line: 2, message: "unknown pick list \"add_sesion\": expected add_session, move, move_session, "
-                          + "tags, worktree_start, new_worktree, remove_worktree or start_session"),
+                          + "tags, worktree_start, new_worktree, remove_worktree, start_session or new_folder"),
             ConfigProblem(path: root, line: 5, message: "pick_lists.add_session.show: expected session, topic-session, session-path or worktree"),
             ConfigProblem(path: root, line: 8, message: "unknown key \"pick_lists.move.order\""),
             ConfigProblem(path: root, line: 10, message: "pick_lists.tags.show: expected a list of tag"),

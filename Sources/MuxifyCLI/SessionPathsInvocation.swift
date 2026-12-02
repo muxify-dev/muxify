@@ -15,6 +15,10 @@ struct SessionPathsInvocation: Equatable {
         case list(query: String)
         /// Finds the Session Paths again and saves them in the discovery cache.
         case refresh
+        /// Makes the folder `directory`, which is a new Session Path of a root, and prints it.
+        case new(directory: String)
+        /// Prints the folders where `new` can make one, found anew.
+        case parents
     }
 
     var action: Action
@@ -51,6 +55,19 @@ struct SessionPathsInvocation: Equatable {
             if fromCache { Self.startRefresh(executable, environment: environment) }
         case .refresh:
             cache.refresh(try ConfigSessions.read(paths.configFile))
+        case .new(let directory):
+            let config = try ConfigSessions.read(paths.configFile)
+            let made: SessionPath
+            do {
+                made = try NewSessionPath.make(path: URL(fileURLWithPath: (directory as NSString).expandingTildeInPath).path,
+                                               roots: config.sessionRoots, aliases: config.sessionAliases, cache: cache)
+            } catch let refusal as NewFolderRefusal { throw CLIError(refusal.message) }
+            let row = SessionPathRow(choice: SessionChoice.choices(of: made)[0], alsoIn: [])
+            print(try Self.render([RankedSessionPath(row: row, lastVisit: nil)], output: output))
+        case .parents:
+            let roots = try ConfigSessions.read(paths.configFile).sessionRoots
+            let found = SessionPathDiscovery.output(for: roots).map { SessionPathDiscovery.parents(in: $0, roots: roots) } ?? []
+            print(try Self.render(found, output: output))
         }
     }
 
@@ -65,6 +82,37 @@ struct SessionPathsInvocation: Equatable {
             return answer.rows.map { [$0.name, $0.kind, $0.directory, $0.lastVisit ?? ""].map(\.oneLineField).joined(separator: "\t") }
                 .joined(separator: "\n")
         }
+    }
+
+    /// One parent per line as `directory<TAB>name pattern` (empty without one), or JSON for a script.
+    static func render(_ parents: [SessionPathParent], output: RequestInvocation.Output) throws -> String {
+        switch output {
+        case .json:
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+            return String(decoding: try encoder.encode(ParentsAnswer(parents: parents.map {
+                ParentsAnswer.Parent(directory: $0.folder.path, namePattern: $0.namePattern)
+            })), as: UTF8.self)
+        case .text:
+            return parents.map { [$0.folder.path, $0.namePattern ?? ""].map(\.oneLineField).joined(separator: "\t") }.joined(separator: "\n")
+        }
+    }
+
+    private struct ParentsAnswer: Encodable {
+        struct Parent: Encodable {
+            let directory: String
+            let namePattern: String?
+
+            private enum CodingKeys: String, CodingKey { case directory, namePattern = "name_pattern" }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(directory, forKey: .directory)
+                try container.encode(namePattern, forKey: .namePattern)
+            }
+        }
+
+        let parents: [Parent]
     }
 
     #if canImport(Darwin)

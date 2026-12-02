@@ -611,6 +611,29 @@ enum CLIVerbs {
             guard parsed.operands.count == 1 else { throw CLIError.usage }
             return .request(try RequestInvocation(.visitSession(name: parsed.operands[0], at: parsed.now), parsed: parsed))
         },
+        CLIVerb(path: .sessionPathsNew, synopsis: "<dir> [--json]", options: [.flag("--json")],
+                help: """
+                Makes the folder <dir>, which must be a new folder in one of the
+                sessions.paths roots, such as a folder in ~/Dev/* when sessions.paths has
+                ~/Dev/*/*. It starts no Session: use topic add-session <dir> or session
+                new <dir> for that. An empty folder that is there already counts as made.
+                Prints the new Session Path as session-paths does. See session-paths
+                parents for the folders that a new folder can go in.
+                """) { parsed in
+            guard parsed.operands.count == 1 else { throw CLIError.usage }
+            return .sessionPaths(SessionPathsInvocation(.new(directory: parsed.operands[0]), parsed: parsed))
+        },
+        CLIVerb(path: .sessionPathsParents, synopsis: "[--json]", options: [.flag("--json")],
+                help: """
+                Prints the folders where session-paths new can make a folder: each folder
+                where a new child is a Session Path by the rules of the sessions.paths
+                roots. A parent under a root whose last path part is a glob, such as proj-*,
+                also gives the pattern that the new folder's name must match. It finds the
+                folders anew, not from the last discovery.
+                """) { parsed in
+            guard parsed.operands.isEmpty else { throw CLIError.usage }
+            return .sessionPaths(SessionPathsInvocation(.parents, parsed: parsed))
+        },
         CLIVerb(path: .sessionPathsRefresh, synopsis: "", options: [],
                 help: """
                 Finds the Session Paths again and saves them for session-paths, which

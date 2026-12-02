@@ -65,6 +65,10 @@ struct PaletteCatalog {
     var agentMarks: [String: AgentMark] = [:]
     /// Gives each Agent the name that the Config gives it.
     var config = Config()
+    /// The folders where a new folder becomes a SessionPath, in Config order.
+    var sessionPathParents: [SessionPathParent] = []
+    /// Whether the Environment makes folders. Without it the ＋ New Folder row is not offered.
+    var makesFolders = false
 
     /// Whether the topics Source has rows: Topics are on, in a Local App Window.
     var offersTopics: Bool { board?.topicsEnabled == true }
@@ -165,8 +169,43 @@ struct PaletteCatalog {
                 lastVisit: visits.last(.directory(row.choice.directory.real)),
                 pick: .available(PaletteItem(ref: .choice(.sessionPath(row.choice)))))
         }
-        return FuzzyRanker.list([PickSectionInput(id: "add-session", rule: .ranked(showsWhenEmpty: true), candidates: sessions + paths)],
-                                query: FuzzyQuery(query), rules: rules)
+        return FuzzyRanker.list([PickSectionInput(id: "add-session", rule: .ranked(showsWhenEmpty: true), candidates: sessions + paths)]
+                                + newFolderSections(query: query), query: FuzzyQuery(query), rules: rules)
+    }
+
+    /// The ＋ New Folder row of Add a Session and Start a Session…: last, whatever the query matches, so ↩ on a match
+    /// never makes a folder. It needs a typed name, a place to make it and an Environment that makes folders.
+    private func newFolderSections(query: String) -> [PickSectionInput<PaletteItem>] {
+        let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard makesFolders, !sessionPathParents.isEmpty, !name.isEmpty else { return [] }
+        let pick: Pick<PaletteItem> = NewSessionPath.refusal(name: name).map { .blocked(reason: $0.message) }
+            ?? .available(PaletteItem(ref: .choice(.newFolder(name: name))))
+        return [PickSectionInput(id: "new-folder", rule: .fixed, candidates: [
+            PickCandidate(id: "new-folder", kind: .sessionPath, symbol: "＋", title: "New Folder", note: "“" + name + "”", pick: pick)])]
+    }
+
+    /// The parents of the New Folder step. The newest visit to a SessionPath inside a parent ranks it first, then
+    /// Config order, which the sort keeps. A parent where the name cannot be made is blocked with the reason.
+    func newFolderParentList(_ name: String, query: String, rules: PickRules) -> PickList<PaletteItem> {
+        let roots = config.sessionRoots
+        let rows = sessionPathParents.map { parent in
+            let inside = sessionPaths.filter { parent.folder.contains($0.folder) && $0.folder != parent.folder }
+            let lastVisit = inside.compactMap { visits.last(.directory($0.folder.real)) }.max()
+            let path = Paths.tildify(parent.folder.path + "/" + name, home: homeDirectory)
+            let title = (parent.folder.path as NSString).lastPathComponent
+            switch NewSessionPath.plan(name: name, in: parent, roots: roots, sessionPaths: sessionPaths) {
+            case .failure(let refusal):
+                return PickCandidate<PaletteItem>(id: "parent:" + parent.folder.path, kind: .sessionPath, symbol: "□", title: title,
+                                                  fields: [.detail(path)], lastVisit: lastVisit, pick: .blocked(reason: refusal.message))
+            case .success(let plan):
+                let note = plan.existing != nil ? "Exists" : plan.name == name ? nil : "Session " + plan.name
+                return PickCandidate(id: "parent:" + parent.folder.path, kind: .sessionPath, symbol: "□", title: title,
+                                     fields: [.detail(path)], note: note, lastVisit: lastVisit,
+                                     pick: .available(PaletteItem(ref: .choice(.newFolderParent(parent)), path: parent.folder.path)))
+            }
+        }
+        return FuzzyRanker.list([PickSectionInput(id: "new-folder-parents", rule: .ranked(showsWhenEmpty: true), candidates: rows,
+                                                  shorterTitleFirst: false)], query: FuzzyQuery(query), rules: rules)
     }
 
     /// Start a Session…: each Session Path and Worktree, and the home folder. A row starts a No Topic Session in its
@@ -186,8 +225,9 @@ struct PaletteCatalog {
         let homeSection = PickSectionInput(id: "home", rule: .fixed, candidates: [homeRow])
         let pathSection = PickSectionInput(id: "session-paths", rule: .ranked(showsWhenEmpty: true),
                                            candidates: paths.map { pathCandidate($0, shadowedBy: running[$0.name]) })
-        let query = FuzzyQuery(query)
-        return FuzzyRanker.list(query.isEmpty ? [homeSection, pathSection] : [pathSection, homeSection], query: query, rules: rules)
+        let fuzzy = FuzzyQuery(query)
+        return FuzzyRanker.list((fuzzy.isEmpty ? [homeSection, pathSection] : [pathSection, homeSection]) + newFolderSections(query: query),
+                                query: fuzzy, rules: rules)
     }
 
     func destinationList(_ source: TmuxWindow, topic: String?, query: String, rules: PickRules) -> PickList<PaletteItem> {

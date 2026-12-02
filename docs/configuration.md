@@ -238,6 +238,23 @@ Session of yours: the palette lists the remote home folder and the remote
 machine's Session Paths and Worktrees, as Muxify last found them there while
 connected, and ↩ connects again and starts the Session on that machine.
 
+### New Folder
+
+Add a Session and Start a Session… end in a **＋ New Folder “name”** row once
+you type a name. ↩ on it opens a **Where?** step that lists the folders where a
+new folder becomes a Session Path by your `sessions.paths` roots: the parents of
+a `dev/*/*` root, the levels above a `depth`, and so on. The parent with the
+newest visit inside it comes first, then `sessions.paths` order. ↩ on a parent
+makes the folder there and adds its Session to the Topic, or starts a No Topic
+Session. A name that a root does not accept, such as one that does not match
+`proj-*`, or a Session name that another folder has, blocks the row and says
+why. No `git init` runs. The `new_folder` entry of [`pick_lists`](#pick-lists)
+sets which rows the step lists.
+
+The same works in a terminal: `muxify session-paths parents` lists the parents
+and `muxify session-paths new <dir>` makes the folder. A Host makes the folder
+on its own disk.
+
 ## Reopen Dormant Topics at launch
 
 ```yaml
@@ -1472,6 +1489,7 @@ pick_lists:
 | `new_worktree` | New Worktree, the checkout it starts from | `session-path`, `worktree` |
 | `remove_worktree` | Remove Worktree | `muxify-worktree` |
 | `start_session` | [Start a Session](#start-a-session), when tmux has no Session of yours | `session-path`, `worktree` |
+| `new_folder` | The folder where New Folder makes the typed name, from Add a Session or Start a Session… | `session-path` |
 
 A pick list without an entry lists every kind, with the default `tiebreak`. The
 rows that a pick list always shows, such as New Topic in Move to… or the home

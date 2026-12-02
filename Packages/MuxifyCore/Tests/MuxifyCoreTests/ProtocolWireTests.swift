@@ -102,6 +102,22 @@ final class ProtocolWireTests: XCTestCase {
     /// plan, answered with "Change the plan…" and its text, and two questions, answered with picks and typed answers. Then a
     /// Codex Pane: its command Approval holds a blocked terminal and is allowed, and its question is read-only, answered in
     /// the terminal, and closed `by: terminal` when its result comes.
+    private func newSessionPathFrames() throws -> [Data] {
+        let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals", "new-session-path"]
+        let make = HostRequest.makeSessionPath(MakeSessionPath(path: "/home/u/Dev/work/slots-proto",
+                                                               roots: [SessionPathRoot(path: "~/Dev/*/*", depth: 0, displayDepth: 1),
+                                                                       SessionPathRoot(path: "~/vaults/*", depth: 0, displayDepth: 2)]))
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["new-session-path"])),
+            try ProtocolLine.request(id: 1, make),
+            try ProtocolLine.ok(id: 1, MadeSessionPath(path: "/home/u/Dev/work/slots-proto")),
+            try ProtocolLine.request(id: 2, make),
+            try ProtocolLine.error(id: 2, ProtocolError(.failed, "/home/u/Dev/work/slots-proto exists and is not empty.")),
+        ]
+    }
+
+    /// The Approvals' release, pinned in `9-approvals`.
     private func approvalFrames() throws -> [Data] {
         let capabilities = Self.goToCapabilities + ["bench-line", "conversation", "approvals"]
         let conversation = "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90", id = "0a1b2c3d"
@@ -701,7 +717,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line", "conversation", "approvals"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals", "new-session-path"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -816,7 +832,8 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals"], "the Mac declares it, so the server serves it")
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "new-session-path"],
+                       "the Mac declares it, so the server serves it")
     }
 
     func testTheBenchLineRequestsAndFailureKindsArePinned() throws {
@@ -975,8 +992,8 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(9), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
-                                                                     "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals"])
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(10), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line", "5-board", "6-go-to",
+                                                                      "7-bench-line", "8-conversation", "9-approvals", "10-new-session-path"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -993,7 +1010,10 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try newSessionPathFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "9-approvals" {
+                XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the Approvals' messages still encode as pinned")
             }
             if folder.lastPathComponent == "8-conversation" {
                 XCTAssertEqual(lines, try conversationFrames().map { $0.dropLast() }, "the Conversation Feed's messages still encode as pinned")

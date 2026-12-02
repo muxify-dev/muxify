@@ -36,6 +36,8 @@ final class WorkspaceStore {
     @ObservationIgnored private let visitWrites = DispatchQueue(label: "muxify.visits", qos: .utility)
     /// The SessionPaths on this App Window's Environment, as `refreshSessionPaths` found them last.
     private(set) var sessionPaths: [SessionPath] = []
+    /// The folders where a new folder becomes a SessionPath, from the same look. Empty from a server that does not print them.
+    private(set) var sessionPathParents: [SessionPathParent] = []
     private(set) var sessionPathWarnings: [String] = []
     var sessionPathWarningsDismissed = false
     /// Resolves a path on this App Window's Environment: with `realpath` on this Mac, else through the SessionPaths found there.
@@ -46,11 +48,13 @@ final class WorkspaceStore {
     /// or palette opens at once, and a folder made since the last look joins it a moment later. Until the first
     /// look finishes, the output of the last saved look shows. Topics read
     /// the Local SessionPaths from the Config, so a Local App Window hands them over.
-    func refreshSessionPaths() {
+    /// `then` runs after the look on the Environment's machine has finished, whatever it found.
+    func refreshSessionPaths(then done: (() -> Void)? = nil) {
         let config = self.config
-        let found = { [weak self] (sessionPaths: [SessionPath]) in
+        let found = { [weak self] (sessionPaths: [SessionPath], parents: [SessionPathParent]) in
             guard let self, self.config.sessionRoots == config.sessionRoots, self.config.sessionAliases == config.sessionAliases else { return }
             if self.sessionPaths != sessionPaths { self.sessionPaths = sessionPaths }
+            if self.sessionPathParents != parents { self.sessionPathParents = parents }
             let warnings = SessionPathDiscovery.warnings(in: sessionPaths)
             if self.sessionPathWarnings != warnings {
                 self.sessionPathWarnings = warnings
@@ -59,22 +63,25 @@ final class WorkspaceStore {
             if self.link.isOnThisMac { self.configStore.updateSessionPaths(sessionPaths, foundFor: config) }
         }
         let roots = config.sessionRoots, aliases = config.sessionAliases
-        guard !roots.isEmpty else { return found([]) }
+        guard !roots.isEmpty else { found([], []); done?(); return }
         let arguments = SessionPathDiscovery.arguments(for: roots)
         let cache = SessionPathCache(file: MuxifyPaths().sessionPathCache(remote: activeEnvironment?.name))
         if sessionPaths.isEmpty, let output = cache.output(for: arguments) {
-            found(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases))
+            found(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases),
+                  SessionPathDiscovery.parents(in: output, roots: roots))
         }
         // A closed remote master cannot run the look; the last saved one shows.
-        guard link.isOnThisMac || (isLinked && surface != nil) else { return }
+        guard link.isOnThisMac || (isLinked && surface != nil) else { done?(); return }
         send({ try await $0.sessionPathOutput(roots: roots, arguments: arguments) }) { result in
             switch result {
             case .success(let output?):
                 DispatchQueue.global(qos: .utility).async { cache.save(output, for: arguments) }
-                found(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases))
+                found(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases),
+                      SessionPathDiscovery.parents(in: output, roots: roots))
             case .success(nil): break
             case .failure(let error): Diagnostics.report("SessionPaths: \(error)")
             }
+            done?()
         }
     }
 
@@ -649,6 +656,55 @@ final class WorkspaceStore {
         perform(EnvironmentRequest(.addSession(sessionPath: choice.sessionPath.folder.path,
                                                workingCopy: choice.workingCopy(newWorktree: newWorktree != nil, start: newWorktree ?? .head), name: choice.name),
                              target: .topic(.id(id))))
+    }
+
+    /// Why the last New Folder failed, which the parent step shows until the next try.
+    private(set) var newFolderFailure: String?
+    @ObservationIgnored private var makingFolderGeneration: UUID?
+    /// Whether a New Folder waits for its Environment. A second ↩ does nothing meanwhile.
+    var isMakingFolder: Bool { makingFolderGeneration == generation }
+
+    /// New Folder: makes the folder `name` in `parent` on the Environment's machine, finds it as a SessionPath, and
+    /// goes on as `purpose` says: adds its Session to a Topic, or starts a No Topic Session. A folder that is a
+    /// SessionPath already is used as it is. The palette must still show the step that asked for it.
+    func makeFolder(named name: String, in parent: SessionPathParent, purpose: NewFolderDraft.Purpose) {
+        guard link.features.contains(.newFolder), !isMakingFolder else { return }
+        let roots = config.sessionRoots
+        let plan: NewSessionPath.Plan
+        switch NewSessionPath.plan(name: name, in: parent, roots: roots, sessionPaths: sessionPaths) {
+        case .failure(let refusal): newFolderFailure = refusal.message; return
+        case .success(let made): plan = made
+        }
+        newFolderFailure = nil
+        let token = palette.invocation
+        let environment = generation
+        let proceed = { [weak self] (sessionPath: SessionPath) in
+            guard let self, self.generation == environment, self.palette.invocation == token,
+                  let choice = SessionChoice.choices(of: sessionPath).first else { return }
+            switch purpose {
+            case .addSession(let topic): self.addSession(choice, toTopic: topic.id, newWorktree: nil)
+            case .startSession:
+                self.palette.close()
+                self.openDirectory(OpenDirectory(directory: choice.directory, name: choice.name))
+            }
+        }
+        if let existing = plan.existing { return proceed(existing) }
+        makingFolderGeneration = generation
+        send({ try await $0.makeSessionPath(plan.folder.path, roots: roots) }) { [weak self] result in
+            guard let self else { return }
+            self.makingFolderGeneration = nil
+            if case .failure(let error) = result {
+                self.newFolderFailure = (error as? LocalizedError)?.errorDescription ?? String(describing: error)
+                return
+            }
+            self.refreshSessionPaths {
+                guard let found = self.sessionPaths.first(where: { $0.folder.path == plan.folder.path }) else {
+                    self.newFolderFailure = "\(plan.folder.path) is made, but the Session Paths do not list it."
+                    return
+                }
+                proceed(found)
+            }
+        }
     }
 
     /// Moves a Pane into a new Untitled Topic: the Pane that the terminal shows, or the Window's or Pane's id.

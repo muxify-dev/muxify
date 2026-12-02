@@ -17,6 +17,7 @@ import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.topic_records import TopicRecords
 
 LAUNCH_ARGS = ['-sidebarVisible', 'YES', '-sessionsVisible', 'YES']
 
@@ -87,8 +88,79 @@ class SessionPathsPalette(unittest.TestCase):
         self.s.wait_shown('saved-repo')
         path = self.s.tmux('display-message', '-p', '-t', '=saved-repo:', '#{session_path}')
         self.assertEqual(os.path.realpath(path), os.path.realpath(self.saved))
-        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=saved-repo', '@muxify_topic'), '', 'the Session has a Topic')
+        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=saved-repo:', '@muxify_topic'), '', 'the Session has a Topic')
         self.assertNotIn('main', self.sessions())
+
+    def test_start_a_session_makes_a_new_folder_in_a_root_and_starts_a_session_there(self):
+        """A typed name that no row matches ends in the ＋ New Folder row. ↩ on it opens the Where? step with the folder
+        that the `projects/*` root makes Session Paths in; its row makes the folder and starts a No Topic Session there,
+        named after it. Every step is a press, so the check takes no focus."""
+        self.addCleanup(self.restore_base)
+        self.addCleanup(lambda: self.s.tmux_ok('kill-session', '-t', '=brand-new'))
+        self.addCleanup(lambda: shutil.rmtree(self.projects/'brand-new', ignore_errors=True))
+        self.s.tmux_ok('kill-server')
+        self.s.restart_app(LAUNCH_ARGS)
+        wait(lambda: self.s.has('palette-row-home-folder'), 'the palette did not open on Start a Session at launch', seconds=20)
+
+        def offered():
+            self.search('brand-new')
+            return self.s.has('palette-row-new-folder')
+        wait(offered, 'a typed name has no New Folder row', seconds=20)
+        self.s.act('press', 'palette-row-new-folder')
+        parent = 'palette-row-parent:' + str(self.projects)
+        wait(lambda: self.s.has(parent), 'the Where? step does not list %s' % self.projects)
+        self.assertFalse((self.projects/'brand-new').exists(), 'the folder was made before a parent was chosen')
+        self.s.act('press', parent)
+        wait(lambda: 'brand-new' in self.sessions(), 'no Session named after the new folder: %s' % self.sessions())
+        self.assertTrue((self.projects/'brand-new').is_dir(), 'the folder is not there')
+        path = self.s.tmux('display-message', '-p', '-t', '=brand-new:', '#{session_path}')
+        self.assertEqual(os.path.realpath(path), os.path.realpath(self.projects/'brand-new'))
+        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=brand-new:', '@muxify_topic'), '', 'the Session has a Topic')
+        self.assertEqual(list((self.projects/'brand-new').iterdir()), [], 'something made the folder a repository')
+
+    def test_add_a_session_makes_a_new_folder_in_a_root_and_adds_its_session_to_the_topic(self):
+        """In Add a Session, the ＋ New Folder row of a typed name opens the Where? step; its `projects` row makes the
+        folder and starts a Session of the Topic there, named after the folder and the Topic. Every step is a press, so the
+        check takes no focus."""
+        topics = TopicRecords(self.s.root/'state/muxify')
+        topics.put(dict(id='nf-topic', title='New folder proof', slug='nf-topic'))
+        self.addCleanup(topics.remove, 'nf-topic')
+        folder = self.projects/'nf-added'
+        self.addCleanup(lambda: shutil.rmtree(folder, ignore_errors=True))
+        self.addCleanup(lambda: [self.s.tmux_ok('kill-session', '-t', '=' + name) for name in self.sessions() if name != 'base'])
+        self.addCleanup(lambda: self.s.has('palette-search') and self.s.act('press', 'palette-cancel'))
+        self.restore_base()
+        home = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'nf-topic-home', '-c', str(self.s.root),
+                           '/bin/zsh -f', ';', 'set-option', '@muxify_topic', 'nf-topic')
+        self.s.show(home)
+        self.s.press_menu_item('Add a Session to Topic…')
+        def breadcrumb():
+            row = self.s.row('palette-breadcrumb')
+            return '%s | %s' % (row.get('accessibilityLabel', ''), row.get('accessibilityValue', ''))
+        wait(lambda: 'New folder proof › Add a Session' in breadcrumb(),
+             lambda: 'Add a Session did not open for the Topic: %s' % breadcrumb(), seconds=15)
+
+        def offered():
+            self.search('nf-added')
+            return self.s.has('palette-row-new-folder')
+        wait(offered, 'a typed name has no New Folder row in Add a Session', seconds=20)
+        self.s.act('press', 'palette-row-new-folder')
+        parent = 'palette-row-parent:' + str(self.projects)
+        wait(lambda: self.s.has(parent), 'the Where? step does not list %s' % self.projects)
+        self.assertFalse(folder.exists(), 'the folder was made before a parent was chosen')
+        self.s.act('press', parent)
+
+        def started():
+            for name in self.sessions():
+                path = self.s.tmux('display-message', '-p', '-t', '=' + name + ':', '#{session_path}')
+                if os.path.realpath(path) == os.path.realpath(folder):
+                    return name
+        name = wait(started, lambda: 'no Session runs in the new folder: %s' % self.sessions(), seconds=15)
+        self.assertTrue(folder.is_dir(), 'the folder is not there')
+        self.assertEqual(list(folder.iterdir()), [], 'something made the folder a repository')
+        self.assertEqual(name, 'nf-added/nf-topic', 'the Session is not named after its folder and its Topic')
+        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=' + name + ':', '@muxify_topic'), 'nf-topic',
+                         'the Session is not in the Topic')
 
     def test_the_last_found_session_paths_show_right_after_a_restart_until_discovery_finishes(self):
         wait(self.cache.exists, 'the first discovery saved no output at %s' % self.cache, seconds=20)

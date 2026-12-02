@@ -119,7 +119,8 @@ final class CommandPalette {
                                   shortcut(for: command).map { (command, $0) }
                               }), commandSummaries: Dictionary(uniqueKeysWithValues: [PaletteCommand.markRead, .markUnread].compactMap { command in
                                   store.currentReadSummary.map { (command, $0) }
-                              }), agentMarks: store.board.agentMarks, config: store.config)
+                              }), agentMarks: store.board.agentMarks, config: store.config,
+                              sessionPathParents: store.sessionPathParents, makesFolders: store.link.features.contains(.newFolder))
     }
 
     @ObservationIgnored private lazy var resultsCache = ObservedCache(expiry: { $0.expiresAt }) { [unowned self] in
