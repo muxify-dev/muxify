@@ -1204,7 +1204,8 @@ Hooks and signing run as they do in a terminal; when one fails, the box shows
 what it said.
 
 Diffs have line numbers, syntax highlighting, and the enclosing function in each
-hunk's header. The toolbar switches them between Unified and Split (side by
+hunk's header. A big diff shows once its first screen is highlighted; the lines
+below it take their colors a moment later, top first. The toolbar switches them between Unified and Split (side by
 side); the choice is remembered. In a changed line, the words that changed are
 marked with a stronger band than the line's, on both the removed line and the
 added line it pairs with, as GitHub and delta do: a run of removed lines pairs

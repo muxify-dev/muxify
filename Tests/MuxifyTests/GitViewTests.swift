@@ -700,7 +700,21 @@ final class GitHighlighterTests: XCTestCase {
 
 final class GitWordDiffTests: XCTestCase {
     private func hunk(_ body: String) throws -> GitHunk {
-        try XCTUnwrap(GitPatch.parse("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,9 +1,9 @@\n" + body).files.first?.hunks.first)
+        var hunk = try XCTUnwrap(GitPatch.parse("diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,9 +1,9 @@\n" + body).files.first?.hunks.first)
+        GitWordDiff.mark(&hunk.lines)
+        return hunk
+    }
+
+    func testAPartOfAHunkMarksTheBlocksItHoldsWholeAsTheWholeHunkDoes() throws {
+        let whole = try hunk(" one\n-let a = 1\n-let b = 2\n+let a = 10\n+let b = 20\n two\n-x = old\n+x = new\n")
+        var parsed = try XCTUnwrap(GitPatch.parse("diff --git a/a.txt b/a.txt\n@@ -1,9 +1,9 @@\n one\n-let a = 1\n-let b = 2\n+let a = 10\n+let b = 20\n two\n-x = old\n+x = new\n").files.first?.hunks.first)
+        // A part that starts in the added run of the first block marks that block whole, and the next one it reaches.
+        GitWordDiff.mark(&parsed.lines, in: 4..<7)
+        XCTAssertEqual(parsed.lines.map(\.marks), whole.lines.map(\.marks))
+        // A part of context lines only marks nothing.
+        var context = try XCTUnwrap(GitPatch.parse("diff --git a/a.txt b/a.txt\n@@ -1,9 +1,9 @@\n one\n-let a = 1\n+let a = 10\n").files.first?.hunks.first)
+        GitWordDiff.mark(&context.lines, in: 0..<1)
+        XCTAssertEqual(context.lines.map(\.marks), [[], [], []])
     }
 
     func testTokensAreWordsSpacesAndSingleCharacters() {
@@ -3876,6 +3890,8 @@ final class GitViewNavigationTests: XCTestCase {
         // A read the test left waiting ends, as the link's would when its App Window closes.
         for waiting in held { waiting.continuation.resume(throwing: TmuxError.notReady) }
         held = []
+        for part in styling { part.resume() }
+        styling = []
         super.tearDown()
     }
 
@@ -3883,6 +3899,10 @@ final class GitViewNavigationTests: XCTestCase {
     private var held: [(read: GitRead, continuation: CheckedContinuation<GitAnswer, Error>)] = []
     /// The reads whose task was cancelled, in order.
     private var stopped: [GitRead] = []
+    /// The parts of a diff past its first screen waiting to be highlighted, after `holdStyling`.
+    private var styling: [CheckedContinuation<Void, Never>] = []
+    /// How many times the highlighting of a diff was stopped while a part waited.
+    private var stylingStops = 0
 
     private let changes = GitChangesPart(root: "/repo", repositoryName: "repo", commonDirectory: "/repo/.git", head: "feature",
                                          changes: [GitChange(index: " ", worktree: "M", path: "a.txt", additions: 1, deletions: 0),
@@ -3944,6 +3964,131 @@ final class GitViewNavigationTests: XCTestCase {
     /// Runs what waits for the main actor, and no timer: a read sent in the same turn as a key is sent by then.
     private func yields(until done: () -> Bool) async {
         for _ in 0..<50 where !done() { await Task.yield() }
+    }
+
+    /// What git prints for a change's diff of `hunks` hunks, each of a line `one` and 50 added lines, with `extra` added
+    /// to the last.
+    private func bigPatch(_ path: String, hunks: Int, extra: [String] = []) -> String {
+        "\n\u{1E}unstaged\ndiff --git a/\(path) b/\(path)\n--- a/\(path)\n+++ b/\(path)\n" + (0..<hunks).map { hunk in
+            let lines = (0..<50).map { "line \(hunk).\($0)" } + (hunk == hunks - 1 ? extra : [])
+            return "@@ -\(hunk * 100 + 1) +\(hunk * 100 + 1),\(lines.count + 1) @@\n one\n" + lines.map { "+\($0)\n" }.joined()
+        }.joined()
+    }
+
+    /// Whether each line of the diff shown is highlighted, from the top; `hunk` picks one hunk's.
+    private func styledLines(_ gitView: GitView, hunk: Int? = nil) -> [Bool] {
+        gitView.diffRows.compactMap { row in
+            guard hunk == nil || row.hunk == hunk, case .line(let line) = row.kind else { return nil }
+            return line.styled != nil
+        }
+    }
+
+    /// Each row of the diff shown: its id, and its line's numbers and text as shown, which set its height and wrapping.
+    private func rowsShown(_ gitView: GitView) -> [String] {
+        gitView.diffRows.map { row in
+            guard case .line(let line) = row.kind else { return "\(row.id)" }
+            return "\(row.id) \(line.old ?? 0) \(line.new ?? 0) \(line.shown)"
+        }
+    }
+
+    /// Holds each part of a diff past its first screen until `styleNextPart`, and counts the stops of one held.
+    private func holdStyling(_ gitView: GitView) {
+        gitView.beforeStyling = { [unowned self] in
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { self.styling.append($0) }
+            } onCancel: { [unowned self] in
+                // The Git View stops it on the main thread.
+                MainActor.assumeIsolated { self.stylingStops += 1 }
+            }
+        }
+    }
+
+    /// Lets the next part of the diff be highlighted, once it waits.
+    private func styleNextPart() async {
+        await eventually("no part of the diff waits to be highlighted") { !self.styling.isEmpty }
+        styling.removeFirst().resume()
+    }
+
+    func testABigDiffShowsOnceItsFirstScreenIsHighlightedThenTheRestInOrderAndTheStoreKeepsItWhole() async throws {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        holdStyling(gitView)
+        let big = bigPatch("a.txt", hunks: 60)
+        await answer(diff(of: "a.txt"), with: .text(big))
+        await eventually("the big diff did not show") { gitView.content?.output == big }
+        let key = "/repo\n" + (gitView.request()?.id ?? "")
+
+        // The rows of the first screen, and of a screen below, are highlighted; the rest show plain.
+        var styled = styledLines(gitView)
+        XCTAssertEqual(styled.count, 60 * 51)
+        let first = styled.prefix { $0 }.count
+        XCTAssertGreaterThan(first, 0, "the first screen was not highlighted before the diff showed")
+        XCTAssertLessThan(first, 200, "more than the first screen was highlighted before the diff showed")
+        XCTAssertFalse(styled.dropFirst(first).contains(true), "a line past the first screen was highlighted before the diff showed")
+        XCTAssertNil(gitView.sharedReads.diff(key), "the store kept a diff not yet fully highlighted")
+        let plain = rowsShown(gitView)
+
+        // Each part highlights the next lines from the top.
+        var parts = 0
+        while styled.contains(false) {
+            await styleNextPart()
+            let before = styled.prefix { $0 }.count
+            await eventually("the next part was not highlighted") { self.styledLines(gitView).prefix { $0 }.count > before }
+            styled = styledLines(gitView)
+            XCTAssertFalse(styled.drop { $0 }.contains(true), "a part was highlighted out of order")
+            parts += 1
+        }
+        XCTAssertGreaterThan(parts, 1, "the rest was highlighted in one part")
+        XCTAssertEqual(rowsShown(gitView), plain, "a row's id, numbers or text changed when its colors arrived")
+        let kept = try XCTUnwrap(gitView.sharedReads.diff(key), "the store did not keep the fully highlighted diff")
+        XCTAssertTrue(kept.patch.files.allSatisfy { $0.hunks.allSatisfy { $0.styledContext != nil && $0.lines.allSatisfy { $0.styled != nil } } },
+                      "the store kept a diff not fully highlighted")
+    }
+
+    func testADiffReadAgainHighlightsFirstTheScreenWhereItKeptItsPlace() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        let big = bigPatch("a.txt", hunks: 60)
+        await answer(diff(of: "a.txt"), with: .text(big))
+        await eventually("the big diff was not highlighted") { gitView.content?.output == big && !self.styledLines(gitView).contains(false) }
+
+        // Down at the 41st hunk, the change is read again, and git prints one more line.
+        let place = gitView.diffRows.first { $0.isHunk && $0.hunk == 40 }?.id
+        gitView.scrollRow = place
+        holdStyling(gitView)
+        gitView.refresh([.changes])
+        await answer(.changes(folder: "/repo"), with: .changes(changes))
+        let newer = bigPatch("a.txt", hunks: 60, extra: ["more"])
+        await answer(diff(of: "a.txt"), with: .text(newer))
+        await eventually("the diff read again did not show") { gitView.content?.output == newer }
+        XCTAssertEqual(gitView.scrollRow, place, "the diff read again did not keep its place")
+        XCTAssertTrue(styledLines(gitView, hunk: 40).prefix(10).allSatisfy { $0 }, "the screen at the kept place was not highlighted first")
+        XCTAssertFalse(styledLines(gitView, hunk: 0).contains(true), "the top of the diff was highlighted before the kept place")
+    }
+
+    func testANewReadOrAnotherSelectionsDiffStopsTheHighlightingOfTheDiffItReplaces() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        holdStyling(gitView)
+        let big = bigPatch("a.txt", hunks: 60)
+        await answer(diff(of: "a.txt"), with: .text(big))
+        await eventually("the rest of the diff did not wait to be highlighted") { gitView.content?.output == big && !self.styling.isEmpty }
+
+        // git prints another diff for the change: the first one's highlighting stops.
+        gitView.refresh([.changes])
+        await answer(.changes(folder: "/repo"), with: .changes(changes))
+        let newer = bigPatch("a.txt", hunks: 60, extra: ["more"])
+        await answer(diff(of: "a.txt"), with: .text(newer))
+        await eventually("the new read did not stop the highlighting of the diff it replaced") { self.stylingStops == 1 }
+        await eventually("the new diff's rest did not wait to be highlighted") { gitView.content?.output == newer && self.styling.count == 2 }
+
+        // Another selection's diff stops the new diff's.
+        gitView.perform(.down)
+        let small = patch("b.txt", adding: ["two"])
+        await answer(diff(of: "b.txt"), with: .text(small))
+        await eventually("another selection's diff did not stop the highlighting of the diff it replaced") { self.stylingStops == 2 }
+        await eventually("b.txt's diff did not show") { gitView.content?.output == small }
+        XCTAssertTrue(styledLines(gitView).allSatisfy { $0 }, "b.txt's diff was not highlighted")
     }
 
     func testAMoveReadsItsDiffAtOnceAndStopsTheReadOfTheLastOneWhoseAnswerNeverShows() async {

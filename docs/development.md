@@ -311,9 +311,10 @@ The app then writes to `~/Library/Logs/Muxify/`:
     commits and changed files its answer holds, only for an answer that
     holds them (`status`, `files` for `changes`, `files` for `untracked`, the
     files it counted, and `commits` for `history` and `log`).
-  - `event=diff`, when a diff that the Git View waited for shows:
-    `open_ms`, from the open to its first diff, or `selection_ms`, from the
-    selection that asked for it; `from`, `git` when git was read for it,
+  - `event=diff`, when a diff that the Git View waited for shows, which is
+    once the rows of its first screen are highlighted (the rest takes its
+    colors after): `open_ms`, from the open to its first diff, or
+    `selection_ms`, from the selection that asked for it; `from`, `git` when git was read for it,
     `store` when it came from the diffs its Environment's Git Views share,
     or `held` when it is what the Git View already held; and `rows`, the
     diff's rows. A change's diff that came from the store is then read

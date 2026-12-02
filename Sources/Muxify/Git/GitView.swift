@@ -230,7 +230,8 @@ final class GitView {
         let id: String
         let header: Header
         let output: String
-        let patch: GitPatch
+        /// Highlighted a part at a time while it shows (`GitPatchStyler`).
+        var patch: GitPatch
         let theme: TerminalTheme?
         var error: String?
     }
@@ -280,6 +281,20 @@ final class GitView {
             case .line(let line): line.kind != .note
             case .pair(let old, let new): (old ?? new).map { $0.kind != .note } ?? false
             default: false
+            }
+        }
+
+        /// The row with its lines as `files` has them now, highlighted further: the same lines, numbers and place.
+        func restyled(in files: [GitPatchFile]) -> DiffRow {
+            guard let file, let hunk, files.indices.contains(file), files[file].id == file, files[file].hunks.indices.contains(hunk),
+                  let first = lines.first, let last = lines.last else { return self }
+            let shown = files[file].hunks[hunk].lines
+            switch kind {
+            case .line: return DiffRow(id: id, kind: .line(shown[first]), file: file, hunk: hunk, lines: lines)
+            case .pair(let old, let new):
+                return DiffRow(id: id, kind: .pair(old: old.map { _ in shown[first] }, new: new.map { _ in shown[last] }), file: file,
+                               hunk: hunk, lines: lines)
+            default: return self
             }
         }
 
@@ -486,6 +501,12 @@ final class GitView {
     /// Lines were staged or discarded here: the diff's next read puts the
     /// cursor back, on what it shows, at this row with this one on top.
     @ObservationIgnored private var keptCursor: (item: String, row: Int, top: Int)?
+    /// The highlighting of the diff shown past its first screen, which stops when another selection's diff or a new read
+    /// replaces it.
+    @ObservationIgnored private var styling: Task<Void, Never>?
+    /// Awaited before each part of a diff past its first screen is highlighted: a test holds it to see the diff between
+    /// two parts.
+    @ObservationIgnored var beforeStyling: (@MainActor () async -> Void)?
     /// The repository the commit message was written in: the one read
     /// last.
     @ObservationIgnored private var messageRoot: String?
@@ -558,6 +579,7 @@ final class GitView {
             untracked = GitUntrackedLines()
             divergence = GitDivergence()
             error = nil
+            stopStyling()
             content = nil
             diffRows = []
             fileHeader = nil
@@ -616,6 +638,7 @@ final class GitView {
         wantsFocus = false
         wantsEditor = false
         stopDiffRead()
+        stopStyling()
         opening = nil
         awaitedDiff = nil
         logRead?.task?.cancel()
@@ -3333,7 +3356,7 @@ final class GitView {
         }
     }
 
-    static func diffRows(for content: Content, layout: Layout, wholeFile: Bool = false, scope: Scope = .all) -> [DiffRow] {
+    nonisolated static func diffRows(for content: Content, layout: Layout, wholeFile: Bool = false, scope: Scope = .all) -> [DiffRow] {
         var rows: [DiffRow] = []
         func add(_ kind: DiffRow.Kind, file: Int? = nil, hunk: Int? = nil, lines: [Int] = []) {
             rows.append(DiffRow(id: rows.count, kind: kind, file: file, hunk: hunk, lines: lines))
@@ -3542,6 +3565,7 @@ final class GitView {
         if let stashes { stashesPart = stashes }
         if let failure = changesPart.failure, branchesPart.failure != nil, historyPart.failure != nil, stashesPart.failure != nil {
             snapshot = nil
+            stopStyling()
             content = nil
             diffRows = []
             fileHeader = nil
@@ -3693,6 +3717,7 @@ final class GitView {
         if diffRead?.id != request?.id { stopDiffRead() }
         guard let request else {
             awaitedDiff = nil
+            stopStyling()
             content = nil
             diffRows = []
             fileHeader = nil
@@ -3759,41 +3784,97 @@ final class GitView {
     private func show(kept: Content, for request: Request, from source: GitViewRecord.Source) {
         guard kept.theme == store?.theme else { return show(kept.output, for: request, from: source) }
         if let content, content.id == request.id, content.output == kept.output, content.theme == kept.theme, content.error == nil { return }
+        stopStyling()
         var header = request.header
         if case .commit(let commit, _) = header, case .commit(_, let detail) = kept.header { header = .commit(commit, detail) }
         show(Content(id: request.id, header: header, output: kept.output, patch: kept.patch, theme: kept.theme), for: request,
              from: source)
     }
 
-    /// Parses and highlights off the main thread; a big patch takes a
-    /// moment. Reading the same output again keeps the pane where it is.
-    /// A diff git answered is kept in its Environment's reads.
+    /// Parses off the main thread, and shows the diff once the rows of its first screen are highlighted; the rest is
+    /// highlighted after, a part at a time in order from the top, until another selection or read replaces it. Reading
+    /// the same output again keeps the pane where it is. A diff git answered is kept in its Environment's reads once it
+    /// is fully highlighted.
     private func show(output: String, error: String?, for request: Request, from source: GitViewRecord.Source) {
         let theme = store?.theme
         if let content, content.id == request.id, content.output == output, content.theme == theme, content.error == error { return }
+        stopStyling()
         let highlighter = GitHighlighter(colors: colors, fontSize: fontSize)
         let keep = source == .git && error == nil ? location.map { (key: diffKey(for: request, at: $0), repository: $0.repository) } : nil
         let reads = sharedReads, owner = owner
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            var header = request.header
-            var patch: GitPatch
-            switch header {
-            case .change, .folder:
-                patch = GitPatch.joined(GitReads.parseParts(output).map { ($0.group, GitPatch.parse($0.patch)) })
-            case .commit(let commit, _):
-                let parsed = GitReads.parseCommitDetail(output)
-                header = .commit(commit, parsed.detail)
-                patch = GitPatch.parse(parsed.patch)
-            default:
-                patch = GitPatch.parse(output)
-            }
-            highlighter.highlight(&patch)
-            let content = Content(id: request.id, header: header, output: output, patch: patch, theme: theme, error: error)
-            DispatchQueue.main.async {
-                if let keep { reads.keep(content, as: keep.key, in: keep.repository, from: owner) }
-                self?.show(content, for: request, from: source)
-            }
+        let screen = firstScreen(for: request)
+        let beforeStyling = beforeStyling
+        let task = Task { [weak self] in
+            var (content, styler) = await Task.detached(priority: .userInitiated) {
+                let content = GitView.parse(output, error: error, for: request, theme: theme)
+                var styler = GitPatchStyler(content.patch, highlighter)
+                styler.style(screen(content))
+                return (content, styler)
+            }.value
+            guard !Task.isCancelled else { return }
+            content.patch = styler.patch
+            if let keep, styler.isDone { reads.keep(content, as: keep.key, in: keep.repository, from: owner) }
+            self?.show(content, for: request, from: source)
+            guard !styler.isDone else { return }
+            repeat {
+                await beforeStyling?()
+                styler = await Task.detached(priority: .utility) { [styler] in
+                    var next = styler
+                    next.styleNext(GitPatchStyler.batch)
+                    return next
+                }.value
+                guard !Task.isCancelled else { return }
+                self?.restyle(styler.patch, of: content)
+            } while !styler.isDone
+            content.patch = styler.patch
+            if let keep { reads.keep(content, as: keep.key, in: keep.repository, from: owner) }
         }
+        styling = task
+    }
+
+    /// A diff as git printed it, parsed: a change's parts, a commit's detail and patch, or a patch.
+    private nonisolated static func parse(_ output: String, error: String?, for request: Request, theme: TerminalTheme?) -> Content {
+        var header = request.header
+        let patch: GitPatch
+        switch header {
+        case .change, .folder:
+            patch = GitPatch.joined(GitReads.parseParts(output).map { ($0.group, GitPatch.parse($0.patch)) })
+        case .commit(let commit, _):
+            let parsed = GitReads.parseCommitDetail(output)
+            header = .commit(commit, parsed.detail)
+            patch = GitPatch.parse(parsed.patch)
+        default:
+            patch = GitPatch.parse(output)
+        }
+        return Content(id: request.id, header: header, output: output, patch: patch, theme: theme, error: error)
+    }
+
+    /// The rows a diff highlights before it shows: a screen of them and a screen below, from its top, or from where
+    /// `rebuildDiffRows` keeps the top of a diff read again or after lines are staged. Made on the main thread, and
+    /// called with the parsed diff off it.
+    private func firstScreen(for request: Request) -> @Sendable (Content) -> ArraySlice<DiffRow> {
+        let layout = layout, scope = scope, count = 2 * rowsOnScreen
+        let wholeFile = if case .change(let change) = request.header { wholeFiles.contains(change.path) } else { false }
+        let kept = content?.id == request.id ? position : nil
+        let keptTop = keptCursor.flatMap { $0.item == contentItem?.id ? $0.top : nil }
+        return { content in
+            let rows = GitView.diffRows(for: content, layout: layout, wholeFile: wholeFile, scope: scope)
+            let top = keptTop.map { min($0, max(rows.count - 1, 0)) }
+                ?? kept.flatMap { kept in rows.firstIndex { $0.file == kept.file && $0.hunk == kept.hunk } } ?? 0
+            return rows.dropFirst(top).prefix(count)
+        }
+    }
+
+    /// More of the diff shown is highlighted: its rows take the colors, and keep their place.
+    private func restyle(_ patch: GitPatch, of styled: Content) {
+        guard let content, content.id == styled.id, content.output == styled.output else { return }
+        self.content?.patch = patch
+        diffRows = diffRows.map { $0.restyled(in: patch.files) }
+    }
+
+    private func stopStyling() {
+        styling?.cancel()
+        styling = nil
     }
 
     /// Shows a diff parsed and highlighted, while it is still the selection's.
