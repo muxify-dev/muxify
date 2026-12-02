@@ -252,9 +252,62 @@ final class PaletteCatalogTests: XCTestCase {
                 assertShowsOnlyItsKinds(list) { catalog.destinationList(windows[0], topic: nil, query: "", rules: $0) }
             // CommandPalette builds these from the WorkspaceStore: testEachPaletteActionList… checks them.
             case .startSession: assertShowsOnlyItsKinds(list) { catalog.startSessionList(query: "", rules: $0) }
+            case .newFolder:
+                var folders = catalog
+                folders.sessionPathParents = [parent("/other", root: 0), parent("/work", root: 1)]
+                assertShowsOnlyItsKinds(list) { folders.newFolderParentList("fresh", query: "", rules: $0) }
             case .tags, .worktreeStart, .newWorktree, .removeWorktree: break
             }
         }
+    }
+
+    private func parent(_ path: String, root: Int, pattern: String? = nil) -> SessionPathParent {
+        SessionPathParent(folder: Folder(path: path, real: path), rootIndex: root, namePattern: pattern)
+    }
+
+    func testTheNewFolderRowComesLastOnceANameIsTypedAndAParentExists() throws {
+        var catalog = catalog(records: [topic("a", "Alpha")], windows: [])
+        let rows = SessionPathRows.build(sessionPaths: [game, notes], windows: [], records: [])
+        catalog.sessionPathParents = [parent("/work", root: 0)]
+        catalog.makesFolders = true
+        func newFolder(_ list: PickList<PaletteItem>) -> PickRow<PaletteItem>? { list.rows.first { $0.id == "new-folder" } }
+
+        for list in [{ catalog.addSessionList(topic: "a", query: $0, rows: rows, rules: .standard) },
+                     { catalog.startSessionList(query: $0, rules: .standard) }] as [(String) -> PickList<PaletteItem>] {
+            XCTAssertNil(newFolder(list("")), "no name, no row")
+            let typed = list("  fresh ")
+            XCTAssertEqual(typed.rows.last?.id, "new-folder", "after every match, so ↩ on a match never makes a folder")
+            XCTAssertEqual(newFolder(typed)?.pick.payload?.ref, .choice(.newFolder(name: "fresh")))
+            XCTAssertEqual(newFolder(typed)?.symbol, "＋")
+            XCTAssertEqual(newFolder(typed)?.detail.text, "“fresh”")
+            XCTAssertEqual(newFolder(list("not/ok"))?.pick.reason, NewFolderRefusal.nested.message)
+            XCTAssertEqual(newFolder(list("  "))?.id, nil)
+            XCTAssertEqual(list("notes").rows.first?.id.hasSuffix("notes"), true)
+        }
+        var cannot = catalog
+        cannot.makesFolders = false
+        XCTAssertNil(newFolder(cannot.addSessionList(topic: "a", query: "fresh", rows: rows, rules: .standard)), "an Environment that cannot make folders")
+        cannot.makesFolders = true
+        cannot.sessionPathParents = []
+        XCTAssertNil(newFolder(cannot.startSessionList(query: "fresh", rules: .standard)), "no root makes a Session Path of a new folder")
+        XCTAssertNotNil(newFolder(catalog.addSessionList(topic: "a", query: "fresh", rows: rows, rules: PickRules(show: [.session]))),
+                        "show never hides it, as it never hides the home folder")
+    }
+
+    func testTheParentStepRanksByTheNewestVisitInsideThenConfigOrderAndBlocksWhatCannotBeMade() throws {
+        var catalog = catalog(records: [], windows: [], visits: visits([(.directory("/work/notes"), 500)]))
+        catalog.sessionPathParents = [parent("/other", root: 0), parent("/work", root: 1), parent("/proj", root: 2, pattern: "proj-*")]
+        func list(_ name: String, query: String = "") -> PickList<PaletteItem> {
+            catalog.newFolderParentList(name, query: query, rules: .standard)
+        }
+        XCTAssertEqual(ids(list("fresh")), ["parent:/work", "parent:/other", "parent:/proj"], "a visit inside leads, then Config order")
+        XCTAssertEqual(list("fresh").rows.first?.pick.payload?.ref, .choice(.newFolderParent(parent("/work", root: 1))))
+        XCTAssertEqual(list("fresh").rows.map(\.detail.text).first, "/work/fresh")
+        XCTAssertEqual(list("fresh").rows.last?.pick.reason, NewFolderRefusal.notMatching("proj-*").message)
+        XCTAssertEqual(list("notes").rows.first { $0.id == "parent:/other" }?.pick.reason,
+                       NewFolderRefusal.nameTaken(name: "notes", folder: Folder(path: "/work/notes", real: "/work/notes")).message)
+        XCTAssertEqual(ids(list("fresh", query: "oth")), ["parent:/other"])
+        XCTAssertEqual(list("notes").rows.first { $0.id == "parent:/work" }?.pick.payload != nil, true, "a folder that is a Session Path already is not refused")
     }
 
     @MainActor func testEachPaletteActionListMakesOnlyTheKindsItsShowCanName() throws {
