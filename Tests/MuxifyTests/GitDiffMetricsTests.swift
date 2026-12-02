@@ -101,12 +101,14 @@ final class GitDiffMetricsTests: XCTestCase {
         let lines = [GitDiffLine(kind: .context, old: 9998, new: 10_001, text: "a"),
                      GitDiffLine(kind: .removed, old: 9999, new: nil, text: "b"),
                      GitDiffLine(kind: .added, old: nil, new: 10_002, text: "c")]
-        let unified = lines.enumerated().map { GitView.DiffRow(id: $0.offset, kind: .line($0.element), file: 0, hunk: 0, lines: []) }
-        XCTAssertEqual(GitView.widestLineNumber(in: unified), 10_002)
+        var unified = GitView.DiffRows()
+        for line in lines { unified.append(.line(line), file: 0, hunk: 0) }
+        XCTAssertEqual(unified.widestLineNumber, 10_002)
         // A split diff's old side shows old numbers, and its new side new ones.
-        let split = [GitView.DiffRow(id: 0, kind: .pair(old: lines[1], new: lines[2]), file: 0, hunk: 0, lines: []),
-                     GitView.DiffRow(id: 1, kind: .hunk(file: 0, hunk: 0), file: 0, hunk: 0, lines: [])]
-        XCTAssertEqual(GitView.widestLineNumber(in: split), 10_002)
-        XCTAssertEqual(GitView.widestLineNumber(in: []), 0)
+        var split = GitView.DiffRows()
+        split.append(.pair(old: lines[1], new: lines[2]), file: 0, hunk: 0)
+        split.append(.hunk(file: 0, hunk: 0), file: 0, hunk: 0)
+        XCTAssertEqual(split.widestLineNumber, 10_002)
+        XCTAssertEqual(GitView.DiffRows().widestLineNumber, 0)
     }
 }

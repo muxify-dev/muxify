@@ -310,6 +310,80 @@ final class GitView {
             if case .hunk = kind { return true }
             return false
         }
+
+        /// Its line, on `side` of a split diff.
+        func line(on side: Side) -> GitDiffLine? {
+            switch kind {
+            case .line(let line): line
+            case .pair(let old, let new): side == .old ? old : new
+            default: nil
+            }
+        }
+    }
+
+    /// The diff pane's rows, a row's id being its index, with what the pane looks up in them found in the one pass that
+    /// builds them: a visible row or a scroll step looks up, and never scans every row.
+    struct DiffRows: RandomAccessCollection {
+        private var rows: [DiffRow] = []
+        /// The rows of the hunk headers, and of the files' bars, in order.
+        private(set) var hunkRows: [Int] = []
+        private(set) var fileRows: [Int] = []
+        /// The widest line number the rows show, which their line-number columns fit: each side's of a split row, and
+        /// both of a unified line.
+        private(set) var widestLineNumber = 0
+        /// A row shows the whole file, and so do the hunk headers' buttons.
+        private(set) var offersWholeFile = false
+
+        var startIndex: Int { rows.startIndex }
+        var endIndex: Int { rows.endIndex }
+        var indices: Range<Int> { rows.indices }
+        subscript(index: Int) -> DiffRow { rows[index] }
+
+        mutating func append(_ kind: DiffRow.Kind, file: Int? = nil, hunk: Int? = nil, lines: [Int] = []) {
+            switch kind {
+            case .hunk: hunkRows.append(rows.count)
+            case .file: fileRows.append(rows.count)
+            case .wholeFile: offersWholeFile = true
+            case .line(let line): widestLineNumber = Swift.max(widestLineNumber, line.old ?? 0, line.new ?? 0)
+            case .pair(let old, let new): widestLineNumber = Swift.max(widestLineNumber, old?.old ?? 0, new?.new ?? 0)
+            default: break
+            }
+            rows.append(DiffRow(id: rows.count, kind: kind, file: file, hunk: hunk, lines: lines))
+        }
+
+        /// The rows with their lines as `files` has them now, highlighted further: the same lines, numbers and places.
+        mutating func restyle(in files: [GitPatchFile]) {
+            rows = rows.map { $0.restyled(in: files) }
+        }
+
+        /// How many of `marked`, rows in order, come before `row`: found by halving.
+        static func count(of marked: [Int], before row: Int) -> Int {
+            var low = 0, high = marked.count
+            while low < high {
+                let middle = (low + high) / 2
+                if marked[middle] < row { low = middle + 1 } else { high = middle }
+            }
+            return low
+        }
+
+        /// The first of `marked` after `row`, and the last before it.
+        static func first(of marked: [Int], after row: Int) -> Int? {
+            let index = count(of: marked, before: row + 1)
+            return index < marked.count ? marked[index] : nil
+        }
+
+        static func last(of marked: [Int], before row: Int) -> Int? {
+            let index = count(of: marked, before: row)
+            return index > 0 ? marked[index - 1] : nil
+        }
+    }
+
+    /// A diff row's part of the selection, and the side of a split diff it is on. Each row reads only its own, so
+    /// moving the cursor, extending the selection or moving the focus redraws only the rows whose part changed.
+    @MainActor @Observable
+    final class RowSelection {
+        fileprivate(set) var part: LineSelection?
+        fileprivate(set) var side = Side.new
     }
 
     /// lazygit's keys where they fit. They aren't configurable; only
@@ -416,7 +490,9 @@ final class GitView {
     /// Each tab's lists: its own, then each one gone into; the last one
     /// is shown, and the rest keep where they were, as in lazygit.
     private(set) var levels = GitView.rootLevels
-    private(set) var focus = Focus.list
+    private(set) var focus = Focus.list {
+        didSet { markSelection() }
+    }
     /// Folded folders of the Changes tree and of the Diff files.
     private(set) var collapsedFolders: [GitList: Set<String>] = [:]
     /// W: the commit, branch or stash that the commit, branch or stash
@@ -434,25 +510,40 @@ final class GitView {
         }
     }
     private(set) var content: Content?
-    private(set) var diffRows: [DiffRow] = [] {
-        didSet { widestLineNumber = Self.widestLineNumber(in: diffRows) }
+    private(set) var diffRows = DiffRows() {
+        didSet { markSelection() }
     }
-    /// The widest line number the diff shows, which its line-number columns fit.
-    private(set) var widestLineNumber = 0
     private(set) var fileHeader: FileHeader?
     /// The selection in the diff: where the keys or the mouse are, and the
     /// other end of a range.
-    private(set) var cursor: TextPoint?
-    private(set) var anchor: TextPoint?
-    private(set) var granularity = Granularity.line
-    private(set) var side = Side.new
+    private(set) var cursor: TextPoint? {
+        didSet { markSelection() }
+    }
+    private(set) var anchor: TextPoint? {
+        didSet { markSelection() }
+    }
+    private(set) var granularity = Granularity.line {
+        didSet { markSelection() }
+    }
+    private(set) var side = Side.new {
+        didSet { markSelection() }
+    }
+    /// The selection as the rows show it: its ends while the diff has the keys, how it grows and its side. Kept as
+    /// the cursor, anchor, granularity, side and focus change, outside what views watch, so that a row shown later
+    /// reads only its own part.
+    @ObservationIgnored private var shownSelection: (start: TextPoint, end: TextPoint, granularity: Granularity, side: Side)?
+    /// Each row's part of the selection, by row id, made when the row first shows. Rows keep their ids when the diff
+    /// changes, and so their parts.
+    @ObservationIgnored private var rowSelections: [Int: RowSelection] = [:]
     /// The diff row at the top of the pane; the view scrolls to it.
     var scrollRow: Int?
     /// The diff's scroll view, for paging and for finding the lines on it.
     @ObservationIgnored var diffHeight: CGFloat = 600
     @ObservationIgnored var diffWidth: CGFloat = 800
-    /// Where the diff lines on screen are, in the scroll view. Rows keep
-    /// their ids when the diff changes, and report only a frame that moved.
+    /// How far the diff's rows have scrolled up in the pane.
+    @ObservationIgnored var diffOffset: CGFloat = 0
+    /// Where the diff lines shown are among the rows, which a scroll does not move. Rows keep their ids when the
+    /// diff changes, and report only a frame that moved.
     @ObservationIgnored var lineFrames: [Int: CGRect] = [:]
     /// How the diff draws its code now.
     @ObservationIgnored var textMetrics = TextMetrics(fontSize: 12, layout: .unified, width: 800, widestNumber: 0)
@@ -581,7 +672,7 @@ final class GitView {
             error = nil
             stopStyling()
             content = nil
-            diffRows = []
+            diffRows = DiffRows()
             fileHeader = nil
             levels = Self.rootLevels
             collapsedFolders = [:]
@@ -1338,8 +1429,8 @@ final class GitView {
             if focus == .diff { moveCursor(by: delta) } else { move(by: delta) }
         case .top, .bottom:
             if focus == .diff {
-                let lines = diffRows.indices.filter { diffRows[$0].isLine }
-                place(command == .top ? lines.first : lines.last)
+                let rows = diffRows
+                place(command == .top ? rows.indices.first { rows[$0].isLine } : rows.indices.last { rows[$0].isLine })
                 anchor = isRangeSelecting ? anchor : nil
                 scrollRow = command == .top ? diffRows.first?.id : diffRows.last?.id
             } else {
@@ -3010,8 +3101,9 @@ final class GitView {
 
     // MARK: Diff pane
 
+    /// The row at the top of the pane: `scrollRow`, as a row's id is its index.
     private var topIndex: Int {
-        diffRows.firstIndex { $0.id == scrollRow } ?? 0
+        scrollRow.flatMap { diffRows.indices.contains($0) ? $0 : nil } ?? 0
     }
 
     private func scrollDiff(by rows: Int) {
@@ -3028,17 +3120,18 @@ final class GitView {
 
     /// Which of the hunks shown the cursor, or the top of the pane, is in.
     var hunkPosition: (current: Int, count: Int) {
-        let hunks = diffRows.indices.filter { diffRows[$0].isHunk }
+        let hunks = diffRows.hunkRows
         let reference = focus == .diff ? cursor?.row ?? topIndex : topIndex
-        return ((hunks.lastIndex { $0 <= reference } ?? 0) + 1, hunks.count)
+        return (max(1, DiffRows.count(of: hunks, before: reference + 1)), hunks.count)
     }
 
     /// With the keys in the diff, the cursor goes to the hunk's first change.
     func jumpToHunk(forward: Bool) {
-        let hunks = diffRows.indices.filter { diffRows[$0].isHunk }
+        let hunks = diffRows.hunkRows
         let reference = focus == .diff ? cursor?.row ?? topIndex : topIndex
-        let current = hunks.last { $0 <= reference }
-        let target = forward ? hunks.first { $0 > reference } : hunks.last { $0 < (focus == .diff ? current ?? reference : reference) }
+        let current = DiffRows.last(of: hunks, before: reference + 1)
+        let target = forward ? DiffRows.first(of: hunks, after: reference)
+            : DiffRows.last(of: hunks, before: focus == .diff ? current ?? reference : reference)
         guard let target else { return }
         scrollRow = diffRows[target].id
         if focus == .diff {
@@ -3056,9 +3149,8 @@ final class GitView {
             if let item = neighbor(forward: forward) { select(item) }
             return
         }
-        let top = topIndex
-        let files = diffRows.indices.filter { if case .file = diffRows[$0].kind { true } else { false } }
-        let target = forward ? files.first { $0 > top } : files.last { $0 < top }
+        let files = diffRows.fileRows
+        let target = forward ? DiffRows.first(of: files, after: topIndex) : DiffRows.last(of: files, before: topIndex)
         if let target { scrollRow = diffRows[target].id }
     }
 
@@ -3096,24 +3188,46 @@ final class GitView {
     /// What of a row is selected: the whole line, as the keys select, or
     /// the characters dragged over.
     func selection(inRow row: Int) -> LineSelection? {
-        guard focus == .diff, let bounds = selectionBounds, bounds.start.row <= row, row <= bounds.end.row,
+        guard let shown = shownSelection, shown.start.row <= row, row <= shown.end.row,
               diffRows.indices.contains(row), diffRows[row].isLine else { return nil }
-        guard granularity == .character else { return .whole }
-        let length = line(at: row)?.shown.count ?? 0
-        let lower = row == bounds.start.row ? min(bounds.start.offset, length) : 0
+        guard shown.granularity == .character else { return .whole }
+        let length = diffRows[row].line(on: shown.side)?.shown.count ?? 0
+        let lower = row == shown.start.row ? min(shown.start.offset, length) : 0
         // A line the selection goes past takes its line break too.
-        let upper = row == bounds.end.row ? min(bounds.end.offset, length) : length + 1
+        let upper = row == shown.end.row ? min(shown.end.offset, length) : length + 1
         return .characters(lower..<max(lower, upper))
+    }
+
+    /// A row's part of the selection, which only that row's view reads. It reads nothing the views watch, so a row
+    /// that first shows takes no part in the other rows' changes.
+    func rowSelection(_ row: Int) -> RowSelection {
+        if let selection = rowSelections[row] { return selection }
+        let selection = RowSelection()
+        selection.part = self.selection(inRow: row)
+        selection.side = shownSelection?.side ?? .new
+        rowSelections[row] = selection
+        return selection
+    }
+
+    /// Keeps `shownSelection` current, and the parts of the rows it covered and covers now: a row is told only when
+    /// its own part changed.
+    private func markSelection() {
+        let old = shownSelection
+        shownSelection = focus == .diff ? selectionBounds.map { ($0.start, $0.end, granularity, side) } : nil
+        for shown in [old, shownSelection] {
+            guard let shown else { continue }
+            for row in shown.start.row...shown.end.row {
+                guard let selection = rowSelections[row] else { continue }
+                let part = self.selection(inRow: row)
+                if selection.part != part { selection.part = part }
+                if part != nil, selection.side != side { selection.side = side }
+            }
+        }
     }
 
     /// A row's line, on the selected side of a split diff.
     func line(at row: Int) -> GitDiffLine? {
-        guard diffRows.indices.contains(row) else { return nil }
-        switch diffRows[row].kind {
-        case .line(let line): return line
-        case .pair(let old, let new): return side == .old ? old : new
-        default: return nil
-        }
+        diffRows.indices.contains(row) ? diffRows[row].line(on: side) : nil
     }
 
     /// The mouse went down on a line. In the line numbers it selects lines;
@@ -3222,7 +3336,7 @@ final class GitView {
     private func visibleCursor() -> Int? {
         guard let row = cursor?.row, diffRows.indices.contains(row) else { return nil }
         guard let frame = lineFrames[row] else { return (topIndex..<topIndex + rowsOnScreen).contains(row) ? row : nil }
-        return frame.maxY > 0 && frame.minY < diffHeight ? row : nil
+        return frame.maxY > diffOffset && frame.minY < diffOffset + diffHeight ? row : nil
     }
 
     /// About how many rows the pane shows.
@@ -3230,9 +3344,9 @@ final class GitView {
 
     /// The first change on screen, as lazygit starts on the first change.
     private func firstLine() -> Int? {
-        let lines = diffRows.indices.dropFirst(topIndex).filter { diffRows[$0].isLine }
-        let onScreen = lines.prefix(rowsOnScreen)
-        return onScreen.first { diffRows[$0].isChange } ?? lines.first ?? diffRows.indices.last { diffRows[$0].isLine }
+        let rows = diffRows
+        let lines = rows.indices.dropFirst(topIndex).lazy.filter { rows[$0].isLine }
+        return lines.prefix(rowsOnScreen).first { rows[$0].isChange } ?? lines.first ?? rows.indices.last { rows[$0].isLine }
     }
 
     private func moveCursor(by delta: Int, extending: Bool = false) {
@@ -3308,7 +3422,7 @@ final class GitView {
         let scope = scope
         shownScope = scope
         guard let content else {
-            diffRows = []
+            diffRows = DiffRows()
             fileHeader = nil
             clearLineSelection()
             return
@@ -3345,21 +3459,10 @@ final class GitView {
         if focus == .diff, cursor == nil { place(firstLine()) }
     }
 
-    /// The widest line number of `rows`: each side's of a split row, and both of a unified line.
-    static func widestLineNumber(in rows: [DiffRow]) -> Int {
-        rows.reduce(0) { widest, row in
-            switch row.kind {
-            case .line(let line): max(widest, line.old ?? 0, line.new ?? 0)
-            case .pair(let old, let new): max(widest, old?.old ?? 0, new?.new ?? 0)
-            default: widest
-            }
-        }
-    }
-
-    nonisolated static func diffRows(for content: Content, layout: Layout, wholeFile: Bool = false, scope: Scope = .all) -> [DiffRow] {
-        var rows: [DiffRow] = []
+    nonisolated static func diffRows(for content: Content, layout: Layout, wholeFile: Bool = false, scope: Scope = .all) -> DiffRows {
+        var rows = DiffRows()
         func add(_ kind: DiffRow.Kind, file: Int? = nil, hunk: Int? = nil, lines: [Int] = []) {
-            rows.append(DiffRow(id: rows.count, kind: kind, file: file, hunk: hunk, lines: lines))
+            rows.append(kind, file: file, hunk: hunk, lines: lines)
         }
         let isChange = if case .change = content.header { true } else { false }
         let isSingleFile = isChange || { if case .file = scope { true } else { false } }()
@@ -3567,7 +3670,7 @@ final class GitView {
             snapshot = nil
             stopStyling()
             content = nil
-            diffRows = []
+            diffRows = DiffRows()
             fileHeader = nil
             error = failure
             opening = nil
@@ -3719,7 +3822,7 @@ final class GitView {
             awaitedDiff = nil
             stopStyling()
             content = nil
-            diffRows = []
+            diffRows = DiffRows()
             fileHeader = nil
             clearLineSelection()
             return
@@ -3852,7 +3955,7 @@ final class GitView {
     /// The rows a diff highlights before it shows: a screen of them and a screen below, from its top, or from where
     /// `rebuildDiffRows` keeps the top of a diff read again or after lines are staged. Made on the main thread, and
     /// called with the parsed diff off it.
-    private func firstScreen(for request: Request) -> @Sendable (Content) -> ArraySlice<DiffRow> {
+    private func firstScreen(for request: Request) -> @Sendable (Content) -> Slice<DiffRows> {
         let layout = layout, scope = scope, count = 2 * rowsOnScreen
         let wholeFile = if case .change(let change) = request.header { wholeFiles.contains(change.path) } else { false }
         let kept = content?.id == request.id ? position : nil
@@ -3869,7 +3972,7 @@ final class GitView {
     private func restyle(_ patch: GitPatch, of styled: Content) {
         guard let content, content.id == styled.id, content.output == styled.output else { return }
         self.content?.patch = patch
-        diffRows = diffRows.map { $0.restyled(in: patch.files) }
+        diffRows.restyle(in: patch.files)
     }
 
     private func stopStyling() {

@@ -240,10 +240,12 @@ The app then writes to `~/Library/Logs/Muxify/`:
     (`BodyCount` in `App/BodyCount.swift`) is in every build and counts only
     while Diagnostics is on. The counted views are `SidebarCard`,
     `TopicCard`, `Board` and `BoardPart`, the Sidebar page roots
-    `BoardSection` and `SessionsSection`, and the Working-mark views
-    `AgentMarkView` and `AgentMarkSpine`. Diagnostics never resets the
-    counter; a count that fell, after the TestDriver's `counts reset=True`,
-    counts again from zero, so a figure is never negative.
+    `BoardSection` and `SessionsSection`, the Working-mark views
+    `AgentMarkView` and `AgentMarkSpine`, and the Git View's diff rows
+    `GitDiffRow` and their selections `GitLineSelection`. Diagnostics
+    never resets the counter; a count that fell, after the TestDriver's
+    `counts reset=True`, counts again from zero, so a figure is never
+    negative.
   - `window`: the App Window, `visible` or `occluded` and `active` or
     `inactive`, as `visible,active`; `none` with no App Window.
   - `working_marks`: the Working marks of the Active Environment's Agents;

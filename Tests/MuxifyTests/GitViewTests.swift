@@ -4187,6 +4187,141 @@ final class GitViewNavigationTests: XCTestCase {
         XCTAssertEqual(gitView.cursor, cursor, "the newer output moved the cursor")
         XCTAssertEqual(gitView.scrollRow, top, "the newer output scrolled the diff")
     }
+
+    @MainActor private final class Told { var rows: Set<Int> = [] }
+
+    func testMovingTheCursorTellsOnlyTheRowsWhoseSelectionChanged() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        let output = patch("a.txt", adding: ["two", "three", "four", "five"])
+        await answer(diff(of: "a.txt"), with: .text(output))
+        await eventually("the diff did not show") { gitView.content?.output == output }
+        // Rows: the hunk header, ` one`, `+two` … `+five`, then the whole-file and end-of-file bars.
+        let rows = gitView.diffRows.map { gitView.rowSelection($0.id) }
+        let told = Told()
+
+        /// The rows told that their part of the selection changed, as their views are; each one's part did change.
+        func rowsTold(by change: () -> Void) -> Set<Int> {
+            told.rows = []
+            for (row, selection) in rows.enumerated() {
+                withObservationTracking { _ = (selection.part, selection.side) } onChange: {
+                    MainActor.assumeIsolated { _ = told.rows.insert(row) }
+                }
+            }
+            let before = rows.map(\.part)
+            change()
+            let after = rows.map(\.part)
+            XCTAssertEqual(told.rows, Set(rows.indices.filter { before[$0] != after[$0] }), "a row was told of no change")
+            return told.rows
+        }
+
+        XCTAssertEqual(rowsTold { gitView.perform(.focusDiff) }, [2], "the cursor did not go to the first change alone")
+        XCTAssertEqual(rowsTold { gitView.perform(.down) }, [2, 3])
+        XCTAssertEqual(rowsTold { gitView.perform(.extend(1)) }, [4], "extending told the rows already selected")
+        XCTAssertEqual(rows.map(\.part), [nil, nil, nil, .whole, .whole, nil, nil, nil])
+        XCTAssertEqual(rowsTold { gitView.perform(.focusList) }, [3, 4])
+        XCTAssertEqual(rowsTold { gitView.perform(.focusDiff) }, [3, 4])
+        XCTAssertEqual(rowsTold { gitView.perform(.bottom) }, [3, 4, 5])
+        XCTAssertEqual(rows.map(\.part), [nil, nil, nil, nil, nil, .whole, nil, nil])
+    }
+
+    func testHunkKeysMoveTheTopOrTheCursorBetweenHunksAndTheHeaderCountsThem() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        // Three hunks of 51 lines: their headers are rows 0, 52 and 104, and each one's first change is two rows down.
+        let output = bigPatch("a.txt", hunks: 3)
+        await answer(diff(of: "a.txt"), with: .text(output))
+        await eventually("the diff did not show") { gitView.content?.output == output }
+        func position() -> [Int] { [gitView.hunkPosition.current, gitView.hunkPosition.count] }
+
+        XCTAssertEqual(position(), [1, 3])
+        var tops: [Int?] = []
+        for command in [GitView.Command.nextHunk, .nextHunk, .nextHunk, .previousHunk, .previousHunk, .previousHunk] {
+            gitView.perform(command)
+            tops.append(gitView.scrollRow)
+        }
+        XCTAssertEqual(tops, [52, 104, 104, 52, 0, 0], "the hunk keys did not move the top between the hunks")
+
+        gitView.perform(.focusDiff)
+        XCTAssertEqual(gitView.cursor?.row, 2)
+        var places: [[Int?]] = []
+        for command in [GitView.Command.nextHunk, .nextHunk, .previousHunk] {
+            gitView.perform(command)
+            places.append([gitView.scrollRow, gitView.cursor?.row] + position())
+        }
+        XCTAssertEqual(places, [[52, 54, 2, 3], [104, 106, 3, 3], [52, 54, 2, 3]],
+                       "the hunk keys did not take the cursor to a hunk's first change")
+    }
+
+    func testFileKeysMoveTheTopBetweenTheFilesOfACommit() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        let output = ["a.txt", "b.txt"].map { "diff --git a/\($0) b/\($0)\n--- a/\($0)\n+++ b/\($0)\n@@ -1 +1,2 @@\n one\n+two\n" }
+            .joined()
+        gitView.perform(.tab(.history))
+        await answer(.commit(root: "/repo", sha: "f1f1f1f1"), with: .text(output))
+        await eventually("the commit's diff did not show") { gitView.content?.output == output }
+        // The card, then each file's bar, hunk header and two lines: the bars are rows 1 and 5.
+        var tops: [Int?] = []
+        for command in [GitView.Command.nextFile, .nextFile, .nextFile, .previousFile, .previousFile] {
+            gitView.perform(command)
+            tops.append(gitView.scrollRow)
+        }
+        XCTAssertEqual(tops, [1, 5, 5, 1, 1])
+    }
+
+    func testTheMouseSelectsLinesFromTheNumbersAndCharactersFromTheCode() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        let output = patch("a.txt", adding: ["two", "three"])
+        await answer(diff(of: "a.txt"), with: .text(output))
+        await eventually("the diff did not show") { gitView.content?.output == output }
+        // The lines report their frames as the view does: one line high each, among the rows.
+        let metrics = gitView.textMetrics
+        for row in gitView.diffRows where row.isLine {
+            gitView.lineFrames[row.id] = CGRect(x: 0, y: CGFloat(row.id) * metrics.lineHeight, width: 800, height: metrics.lineHeight)
+        }
+        func point(row: Int, column: Double) -> CGPoint {
+            CGPoint(x: metrics.codeX + CGFloat(column) * metrics.charWidth, y: (CGFloat(row) + 0.5) * metrics.lineHeight)
+        }
+
+        gitView.mouseDown(at: point(row: 2, column: 1.3), row: 2, clicks: 1, extending: false)
+        gitView.mouseDragged(to: point(row: 3, column: 3.3))
+        gitView.mouseUp()
+        XCTAssertEqual(gitView.selectedText, "wo\nthr", "a drag over the code did not select its characters")
+        XCTAssertEqual(gitView.rowSelection(3).part, .characters(0..<3))
+
+        gitView.mouseDown(at: CGPoint(x: 4, y: point(row: 2, column: 0).y), row: 2, clicks: 1, extending: false)
+        gitView.mouseDragged(to: CGPoint(x: 4, y: point(row: 3, column: 0).y))
+        gitView.mouseUp()
+        XCTAssertEqual(gitView.selectedText, "two\nthree", "a drag over the line numbers did not select the lines")
+        XCTAssertEqual(gitView.rowSelection(3).part, .whole)
+
+        gitView.mouseDown(at: point(row: 3, column: 2.5), row: 3, clicks: 2, extending: false)
+        gitView.mouseUp()
+        XCTAssertEqual(gitView.selectedText, "three", "a double click did not select the word")
+    }
+
+    func testACursorLineScrolledOutOfThePaneIsLeftAndOneInItIsMovedFrom() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        let output = bigPatch("a.txt", hunks: 3)
+        await answer(diff(of: "a.txt"), with: .text(output))
+        await eventually("the diff did not show") { gitView.content?.output == output }
+        gitView.perform(.focusDiff)
+        XCTAssertEqual(gitView.cursor?.row, 2)
+        // The frames are among the rows, which have scrolled up past the cursor's line: the top is the second hunk.
+        let height = gitView.textMetrics.lineHeight
+        gitView.lineFrames[2] = CGRect(x: 0, y: 2 * height, width: 800, height: height)
+        gitView.scrollRow = 52
+        gitView.diffOffset = 52 * height
+        gitView.perform(.down)
+        XCTAssertEqual(gitView.cursor?.row, 54, "j went on from a cursor out of sight")
+        // In sight: j goes on from it.
+        gitView.lineFrames[54] = CGRect(x: 0, y: 54 * height, width: 800, height: height)
+        gitView.perform(.down)
+        XCTAssertEqual(gitView.cursor?.row, 55, "j did not go on from the cursor in sight")
+    }
 }
 
 private extension GitSnapshot {

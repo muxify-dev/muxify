@@ -963,6 +963,8 @@ private struct GitDiffPane: View {
     @State private var contentWidth: CGFloat = 0
 
     private static let space = "gitDiff"
+    /// The rows' own space, in which a line's frame and the mouse stay where they are while the pane scrolls.
+    private static let rowsSpace = "gitDiffRows"
     /// The code's size, which follows the Terminal; so do its gutters and hunk headers (`GitDiffMetrics.swift`).
     private var fontSize: CGFloat { gitView.fontSize }
     /// The Interface font size, for the diff's own text that is not code: its empty state, notes and bars.
@@ -972,7 +974,7 @@ private struct GitDiffPane: View {
     /// screen follows from its offset.
     private var metrics: GitView.TextMetrics {
         GitView.TextMetrics(fontSize: fontSize, layout: gitView.layout, width: contentWidth > 0 ? contentWidth : gitView.diffWidth,
-                            widestNumber: gitView.widestLineNumber)
+                            widestNumber: gitView.diffRows.widestLineNumber)
     }
 
     var body: some View {
@@ -992,11 +994,16 @@ private struct GitDiffPane: View {
                             }
                         }
                         .scrollTargetLayout()
+                        .coordinateSpace(.named(Self.rowsSpace))
                         .background(GeometryReader { geometry in
                             Color.clear
                                 .onAppear { contentWidth = geometry.size.width }
                                 .onChange(of: geometry.size.width) { _, width in contentWidth = width }
                         })
+                        // How far the rows scrolled, one value a step: the lines' frames among the rows stay put.
+                        .onGeometryChange(for: CGFloat.self) { -$0.frame(in: .named(Self.space)).minY } action: {
+                            gitView.diffOffset = $0
+                        }
                     }
                     .scrollPosition(id: $gitView.scrollRow, anchor: .top)
                     .scrollIndicators(.automatic)
@@ -1011,13 +1018,8 @@ private struct GitDiffPane: View {
                         // Its Window selected again: where it was left.
                         if let row = gitView.scrollRow { proxy.scrollTo(row, anchor: .top) }
                     }
-                    // Keys moved the cursor out of sight: scroll just enough.
                     .onChange(of: metrics) { _, metrics in gitView.textMetrics = metrics }
-                    .onChange(of: gitView.cursor?.row) { _, row in
-                        guard let row, !isDragging else { return }
-                        if let frame = gitView.lineFrames[row], frame.minY >= 0, frame.maxY <= gitView.diffHeight { return }
-                        proxy.scrollTo(row)
-                    }
+                    .background { GitDiffCursorFollower(gitView: gitView, proxy: proxy, isDragging: $isDragging) }
                 }
                 .background(palette.background)
                 .simultaneousGesture(TapGesture().onEnded {
@@ -1025,10 +1027,7 @@ private struct GitDiffPane: View {
                 })
             }
         }
-        .overlay(alignment: .top) {
-            // The diff has the keys: a hairline of accent under the header.
-            if gitView.focus == .diff { Color.accentColor.frame(height: 2).opacity(0.7) }
-        }
+        .overlay(alignment: .top) { GitDiffFocusLine(gitView: gitView) }
     }
 
     private func measure(_ size: CGSize) {
@@ -1047,20 +1046,23 @@ private struct GitDiffPane: View {
         .background(palette.background)
     }
 
+    /// A row. It counts as `GitDiffRow` in `BodyCount` each time it is made, so a check proves that a cursor move or a
+    /// scroll leaves the rows on screen alone.
     @ViewBuilder
     private func rowView(_ row: GitView.DiffRow, metrics: GitView.TextMetrics) -> some View {
+        let _ = BodyCount.tick("GitDiffRow")
         switch row.kind {
         case .card:
             if let content = gitView.content { GitCard(gitView: gitView, content: content, palette: palette) }
         case .file(let index):
-            if let file = gitView.content?.patch.files.first(where: { $0.id == index }) {
+            if let file = gitView.content?.patch.file(index) {
                 GitFileBar(file: file, palette: palette)
                     .padding(.top, row.id <= 1 ? 0 : 14)
             }
         case .part(let group):
             partBar(group)
         case .hunk(let fileIndex, let hunkIndex):
-            if let hunk = gitView.content?.patch.files.first(where: { $0.id == fileIndex })?.hunks[hunkIndex] {
+            if let hunk = gitView.content?.patch.file(fileIndex)?.hunks[hunkIndex] {
                 hunkHeader(hunk, metrics: metrics)
             }
         case .line(let line):
@@ -1100,16 +1102,19 @@ private struct GitDiffPane: View {
     private func selectable<Line: View>(_ row: GitView.DiffRow, metrics: GitView.TextMetrics,
                                         @ViewBuilder line: () -> Line) -> some View {
         line()
-            .overlay(alignment: .topLeading) { selection(row, metrics: metrics) }
+            .overlay(alignment: .topLeading) {
+                GitLineSelection(selection: gitView.rowSelection(row.id), row: row, metrics: metrics)
+            }
             .contentShape(Rectangle())
+            // Among the rows, a frame a scroll does not change: it is reported when the layout moves it.
             .onGeometryChange(for: CGRect.self) { geometry in
-                geometry.frame(in: .named(Self.space))
+                geometry.frame(in: .named(Self.rowsSpace))
             } action: { frame in
                 gitView.lineFrames[row.id] = frame
             }
             .onDisappear { gitView.lineFrames[row.id] = nil }
             .gesture(
-                DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.space))
+                DragGesture(minimumDistance: 0, coordinateSpace: .named(Self.rowsSpace))
                     .onChanged { value in
                         if !isDragging {
                             isDragging = true
@@ -1130,50 +1135,6 @@ private struct GitDiffPane: View {
     private static func clicks() -> Int {
         guard let event = NSApp.currentEvent, [.leftMouseDown, .leftMouseDragged, .leftMouseUp].contains(event.type) else { return 1 }
         return event.clickCount
-    }
-
-    @ViewBuilder
-    private func selection(_ row: GitView.DiffRow, metrics: GitView.TextMetrics) -> some View {
-        if let selection = gitView.selection(inRow: row.id) {
-            GeometryReader { geometry in
-                let isSplit = gitView.layout == .split
-                let width = isSplit ? (geometry.size.width - 1) / 2 : geometry.size.width
-                let left = isSplit && gitView.side == .new ? width + 1 : 0
-                switch selection {
-                case .whole:
-                    Color.accentColor.opacity(0.2)
-                        .overlay(alignment: .leading) { Color.accentColor.frame(width: 2) }
-                        .frame(width: width)
-                        .offset(x: left)
-                case .characters(let range):
-                    let length = gitView.line(at: row.id)?.shown.count ?? 0
-                    Path { path in
-                        for rect in Self.rects(for: range, length: length, metrics: metrics) {
-                            path.addRect(rect.offsetBy(dx: left + metrics.codeX, dy: 0))
-                        }
-                    }
-                    .fill(Color.accentColor.opacity(0.38))
-                }
-            }
-            .allowsHitTesting(false)
-        }
-    }
-
-    /// The characters' boxes, a box per wrapped line; past the end, half a
-    /// character for the line break.
-    static func rects(for range: Range<Int>, length: Int, metrics: GitView.TextMetrics) -> [CGRect] {
-        var rects: [CGRect] = []
-        let wraps = max(0, (length - 1) / metrics.columns)
-        var start = range.lowerBound
-        while start < range.upperBound {
-            let wrap = min(start / metrics.columns, wraps)
-            let end = min(range.upperBound, (wrap + 1) * metrics.columns, max(length, start + 1))
-            let width = start >= length ? 0.5 : CGFloat(end - start)
-            rects.append(CGRect(x: CGFloat(start - wrap * metrics.columns) * metrics.charWidth, y: CGFloat(wrap) * metrics.lineHeight,
-                                width: width * metrics.charWidth, height: metrics.lineHeight))
-            start = max(end, start + 1)
-        }
-        return rects
     }
 
     // MARK: Lines
@@ -1295,7 +1256,7 @@ private struct GitDiffPane: View {
     /// `@@ −16,6 +16,7 @@ enum ConfigAction {`; its button shows the
     /// whole file. Its text and its height follow the code; its button is as wide as a unified line's line numbers.
     private func hunkHeader(_ hunk: GitHunk, metrics: GitView.TextMetrics) -> some View {
-        let canExpand = gitView.diffRows.contains { if case .wholeFile = $0.kind { true } else { false } }
+        let canExpand = gitView.diffRows.offersWholeFile
         let font = Font.system(size: GitView.TextMetrics.hunkSize(metrics.fontSize), design: .monospaced)
         return HStack(spacing: 10) {
             Button { gitView.showWholeFile() } label: {
@@ -1395,6 +1356,83 @@ private struct GitDiffPane: View {
         case .file(let path): (path as NSString).lastPathComponent
         default: ""
         }
+    }
+}
+
+/// A line's part of the selection: the whole line, or the characters dragged over. Its own view, which reads only its
+/// row's part, so that a cursor move redraws only the rows it touches; it counts as `GitLineSelection` in `BodyCount`.
+private struct GitLineSelection: View {
+    let selection: GitView.RowSelection
+    let row: GitView.DiffRow
+    let metrics: GitView.TextMetrics
+
+    var body: some View {
+        let _ = BodyCount.tick("GitLineSelection")
+        if let part = selection.part {
+            GeometryReader { geometry in
+                let isSplit = if case .pair = row.kind { true } else { false }
+                let width = isSplit ? (geometry.size.width - 1) / 2 : geometry.size.width
+                let left = isSplit && selection.side == .new ? width + 1 : 0
+                switch part {
+                case .whole:
+                    Color.accentColor.opacity(0.2)
+                        .overlay(alignment: .leading) { Color.accentColor.frame(width: 2) }
+                        .frame(width: width)
+                        .offset(x: left)
+                case .characters(let range):
+                    let length = row.line(on: selection.side)?.shown.count ?? 0
+                    Path { path in
+                        for rect in Self.rects(for: range, length: length, metrics: metrics) {
+                            path.addRect(rect.offsetBy(dx: left + metrics.codeX, dy: 0))
+                        }
+                    }
+                    .fill(Color.accentColor.opacity(0.38))
+                }
+            }
+            .allowsHitTesting(false)
+        }
+    }
+
+    /// The characters' boxes, a box per wrapped line; past the end, half a
+    /// character for the line break.
+    static func rects(for range: Range<Int>, length: Int, metrics: GitView.TextMetrics) -> [CGRect] {
+        var rects: [CGRect] = []
+        let wraps = max(0, (length - 1) / metrics.columns)
+        var start = range.lowerBound
+        while start < range.upperBound {
+            let wrap = min(start / metrics.columns, wraps)
+            let end = min(range.upperBound, (wrap + 1) * metrics.columns, max(length, start + 1))
+            let width = start >= length ? 0.5 : CGFloat(end - start)
+            rects.append(CGRect(x: CGFloat(start - wrap * metrics.columns) * metrics.charWidth, y: CGFloat(wrap) * metrics.lineHeight,
+                                width: width * metrics.charWidth, height: metrics.lineHeight))
+            start = max(end, start + 1)
+        }
+        return rects
+    }
+}
+
+/// Keys moved the cursor out of sight: the pane scrolls just enough. Its own view, so that only it reads the cursor.
+private struct GitDiffCursorFollower: View {
+    let gitView: GitView
+    let proxy: ScrollViewProxy
+    @Binding var isDragging: Bool
+
+    var body: some View {
+        Color.clear.onChange(of: gitView.cursor?.row) { _, row in
+            guard let row, !isDragging else { return }
+            if let frame = gitView.lineFrames[row], frame.minY >= gitView.diffOffset,
+               frame.maxY <= gitView.diffOffset + gitView.diffHeight { return }
+            proxy.scrollTo(row)
+        }
+    }
+}
+
+/// The diff has the keys: a hairline of accent under the header. Its own view, so that only it reads the focus.
+private struct GitDiffFocusLine: View {
+    let gitView: GitView
+
+    var body: some View {
+        if gitView.focus == .diff { Color.accentColor.frame(height: 2).opacity(0.7) }
     }
 }
 

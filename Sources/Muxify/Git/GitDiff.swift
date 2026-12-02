@@ -13,6 +13,11 @@ struct GitPatch: Equatable {
     var additions: Int { files.reduce(0) { $0 + $1.additions } }
     var deletions: Int { files.reduce(0) { $0 + $1.deletions } }
 
+    /// A file by its id, which is its place in `files`.
+    func file(_ id: Int) -> GitPatchFile? {
+        files.indices.contains(id) && files[id].id == id ? files[id] : nil
+    }
+
     /// A change's patches one after another, each file marked with its
     /// group.
     static func joined(_ parts: [(group: GitChange.Group, patch: GitPatch)]) -> GitPatch {
