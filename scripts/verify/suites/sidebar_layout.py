@@ -77,8 +77,9 @@ class SidebarLayout(unittest.TestCase):
         first, second = ['session-' + sid for sid in self.sessions]
         def expanded(key, rs):
             return self.s.row(key, rs).get('accessibilityValue', '').startswith('expanded')
-        # The default `any` keeps every card the Location went to open.
-        self.wait_shown(self.sessions[0])
+        # The default `any` keeps every card the Location went to open. The check starts on the first Session itself:
+        # the checks before it can leave the client on either one.
+        self.move_client(self.sessions[0])
         self.move_client(self.sessions[1])
         self.move_client(self.sessions[0])
         self.s.wait_rows(lambda rs: expanded(first, rs) and expanded(second, rs),
