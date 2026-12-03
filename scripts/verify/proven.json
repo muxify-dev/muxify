@@ -805,6 +805,12 @@
     ],
     "asserts": "on a real tmux server, resizePane(.zoom) sets window_zoomed_flag to 1 and a second one sets it back to 0"
   },
+  "permissions_window.PermissionsWindow.test_the_helper_check_prints_one_line_for_each_grant": {
+    "swift": [
+      "SessionHelperTests.testCheckPrintsOneLineForEachGrant"
+    ],
+    "asserts": "the built Session Helper's --check prints one '<grant> allowed|missing' line for each Grant, in Grant.allCases order; it runs the same bundled helper binary the e2e check ran, with no app"
+  },
   "quick_switch_hints.QuickSwitchHints.test_hidden_browser_tab_shortcut_selects_and_shows_browser": {
     "swift": [
       "HintTests.testATabJumpWritesTheChosenTabAndTheShownBrowserToItsTmuxWindow",

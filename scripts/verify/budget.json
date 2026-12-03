@@ -1,5 +1,5 @@
 {
-  "checks": 289,
+  "checks": 284,
   "unreasoned": [
     "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change",
     "agents_unread.AgentsUnread.test_git_view_visit_preserves_unread",
@@ -185,7 +185,6 @@
     "seam:conversation": 3,
     "seam:git": 3,
     "seam:host": 5,
-    "seam:macos": 7,
     "seam:sparkle": 3,
     "seam:status-line": 3,
     "seam:terminal": 6,
@@ -197,7 +196,6 @@
     "scripts/verify/run.py": 2,
     "scripts/verify/sandbox.py": 5,
     "scripts/verify/suites/agents_unread.py": 2,
-    "scripts/verify/suites/app_window.py": 1,
     "scripts/verify/suites/browser.py": 6,
     "scripts/verify/suites/browser_history.py": 1,
     "scripts/verify/suites/chat_view.py": 4,

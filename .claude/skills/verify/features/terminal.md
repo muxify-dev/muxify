@@ -2,7 +2,7 @@
 
 The Terminal is a Ghostty surface with a tmux Client of the shown Session. The user searches a Pane's history with Find in Pane, pastes images, and quits with Ghostty's `quit` keybind. Programs in a Session get Muxify's colours through a Colour Report.
 
-Suites: `client_terminal` `attachments_terminal` `colour_report_terminal` `find_in_pane_terminal` `terminal_theme` `quit_terminal`
+Suites: `client_terminal` `attachments_terminal` `colour_report_terminal` `find_in_pane_terminal` `terminal_theme` `app_window`
 Guards: `Sources/Muxify/Ghostty/*` `Sources/Muxify/UI/FindBar.swift` `Sources/Muxify/UI/ClientVerification.swift` `scripts/verify/fixtures/colour_probe.py`
 
 ## Sub-features
@@ -12,7 +12,7 @@ Guards: `Sources/Muxify/Ghostty/*` `Sources/Muxify/UI/FindBar.swift` `Sources/Mu
 - `colour-report` answers with Muxify's colours on a switch that Muxify starts and after the Terminal takes a Window back from another screen (`colour_report_terminal`).
 - `find-in-pane` searches the active Pane through tmux copy mode (`find_in_pane_terminal`).
 - `theme` uses Muxify's default theme under a Ghostty config theme (`terminal_theme`).
-- `quit` quits the app on Ghostty's `quit` keybind with no hang (`quit_terminal`).
+- `quit` quits the app on Ghostty's `quit` keybind with no hang (`app_window`).
 
 ## How to get to it (user POV)
 
@@ -26,7 +26,7 @@ Preconditions:
 
 - The baseline in `README.md` holds.
 
-- **Run the short suite.** Run `make verify SUITE=quit_terminal`. It takes about 7 seconds (measured). The last lines say `all passed`.
+- **Run the short suite.** Run `make verify SUITE=attachments_terminal`. It takes about 10 seconds (measured). The last lines say `all passed`.
 - **Find in a Pane.** Call `sandbox.act('set', 'terminal-find-field', '<text>')`, then `sandbox.act('press', 'terminal-find-next')`. Close with `sandbox.act('press', 'terminal-find-done')`.
 - **Run a Ghostty action.** Call `sandbox.act('binding', text='quit')`. It performs the keybind action with no key.
 - **Read a Colour Report.** Start a control Client with `sandbox.tmux_control(session)` and write command lines to its `stdin`, as `colour_report_terminal.py` does.

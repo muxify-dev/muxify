@@ -41,6 +41,8 @@ MODIFIERS = [('function', 'fn'), ('control', '⌃'), ('option', '⌥'), ('shift'
 SYSTEM_ITEMS = [('Edit', 'Writing Tools'), ('Edit', 'Start Dictation')]
 # Items of the app whose enabled state AppKit sets from other apps: Show All is enabled only while an app is hidden.
 SYSTEM_STATE = [('Muxify', 'Show All')]
+# The grants that macOS checks for the Session Helper (ADR 0108), each a row of the Permissions window.
+GRANTS = ['local-network', 'accessibility', 'full-disk']
 
 
 def shortcut(item):
@@ -203,31 +205,82 @@ exec /bin/sh -c "$command"
             '%s: recorded %s, shown %s' % (key, recorded[key], shown.get(key, 'nothing')) for key in differences()), seconds=10)
 
     @e2e('seam:macos')
-    def test_new_muxify_window_opens_a_second_app_window(self):
+    def test_each_menu_item_that_opens_a_window_opens_its_window_once(self):
+        for name, row in [
+            ('File › New Muxify Window opens a second App Window', self.new_muxify_window_opens_an_app_window),
+            ('Muxify › Settings… opens one Settings window on two presses', self.settings_opens_one_window),
+            ('Muxify › Permissions… opens a row for each grant', self.permissions_opens_a_row_for_each_grant),
+        ]:
+            with self.subTest(name):
+                row()
+
+    def new_muxify_window_opens_an_app_window(self):
+        before = len(self.app_windows())
         self.s.act('menu', path=['File', 'New Muxify Window'])
-        wait(lambda: len(self.app_windows()) == 2,
-             lambda: 'New Muxify Window left %d App Windows' % len(self.app_windows()))
 
-    @e2e('seam:macos')
-    def test_settings_opens_one_settings_window_on_two_presses(self):
-        others = lambda: [window[0].get('accessibilityTitle') for window in self.windows()
-                          if not self.s.has('header-bar', window)]
+        def close_new():
+            # The new App Window is in front, so a click on its close button reaches it and no window under it.
+            for window in self.app_windows()[before:]:
+                x, y, width, height = rect(self.s.row('traffic-light-close', window))
+                self.s.act('click', at=[x + width / 2, y + height / 2])
+            wait(lambda: len(self.app_windows()) == before, 'the new App Window did not close')
+        self.addCleanup(close_new)
+        wait(lambda: len(self.app_windows()) == before + 1,
+             lambda: 'New Muxify Window left %d App Windows, not %d' % (len(self.app_windows()), before + 1))
+
+    def settings_windows(self):
+        return [window[0].get('accessibilityTitle') for window in self.windows()
+                if not self.s.has('header-bar', window) and not self.s.has('permissions-header', window)]
+
+    def settings_opens_one_window(self):
+        # The row counts the Settings windows from none, so a Settings window that is open already starts the app again.
+        if self.settings_windows():
+            self.relaunch()
         self.s.act('menu', path=['Muxify', 'Settings…'])
-        wait(lambda: len(others()) == 1, lambda: 'Settings… opened %s' % others())
+        wait(lambda: len(self.settings_windows()) == 1, lambda: 'Settings… opened %s' % self.settings_windows())
         self.s.act('menu', path=['Muxify', 'Settings…'])
+        # absence: the second Settings… opens no second window.
         time.sleep(2)
-        self.assertEqual(len(others()), 1, 'a second Settings… opened another window: %s' % others())
+        self.assertEqual(len(self.settings_windows()), 1, 'a second Settings… opened another window: %s' % self.settings_windows())
+
+    def permissions_opens_a_row_for_each_grant(self):
+        # A verify run never checks the grants itself, which would prompt for the Session Helper's own grant: the row
+        # reads the window only. SessionHelperTests.testCheckPrintsOneLineForEachGrant proves the helper's check.
+        self.s.act('menu', path=['Muxify', 'Permissions…'])
+        rows = self.s.wait_rows(lambda rs: self.s.has('permissions-header', rs), 'Permissions… opened no window')
+        missing = [grant for grant in GRANTS if not self.s.has('permissions-row-' + grant, rows)
+                   or not self.s.has('permissions-open-settings-' + grant, rows)]
+        self.assertEqual(missing, [], 'no row or no Open System Settings button for these grants')
+        for key in ['permissions-request-accessibility', 'permissions-check-again', 'permissions-on-first-use']:
+            self.assertTrue(self.s.has(key, rows), key + ' is missing')
 
     @e2e('seam:macos')
-    def test_closing_the_last_app_window_quits_the_app(self):
+    def test_each_way_to_quit_ends_the_app_and_a_quit_keeps_the_app_windows_for_the_relaunch(self):
+        for name, row in [
+            ('closing the last App Window quits the app', self.closing_the_last_app_window_quits),
+            ('the quit keybind in the Terminal quits the app and detaches its Client', self.quit_keybind_quits),
+            ('a quit keeps the App Windows and their frames for the relaunch', self.quit_keeps_the_app_windows),
+        ]:
+            with self.subTest(name):
+                self.setUp()
+                row()
+
+    def closing_the_last_app_window_quits(self):
         app = self.s.pid
         self.s.act('press', 'traffic-light-close')
         wait(lambda: not alive(app), 'the app still runs after its last App Window closed', 20)
 
-    @e2e('seam:macos')
-    def test_app_windows_and_their_frames_come_back_after_a_relaunch(self):
+    def quit_keybind_quits(self):
+        wait(lambda: self.s.tmux('list-clients').strip(), 'the app did not attach its Terminal')
+        # The driver performs the keybind on the Terminal itself, as its key does, so libghostty calls back inside it.
+        self.s.act('binding', text='quit')
+        wait(lambda: not alive(self.s.pid), 'the app did not quit in 15 s; see driver/stall-*.txt for its main thread', 15)
+        self.assertEqual(self.s.tmux('list-clients').strip(), '', 'the quit left the Terminal\'s Client attached')
+
+    def quit_keeps_the_app_windows(self):
         subprocess.run(['defaults', 'write', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows', '-bool', 'YES'], check=True)
         self.addCleanup(subprocess.run, ['defaults', 'delete', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows'], capture_output=True)
+        # The app reads the setting when it starts.
         self.relaunch()
         frames = lambda: sorted(window[0]['accessibilityFrame'] for window in self.app_windows())
         self.s.act('menu', path=['File', 'New Muxify Window'])
