@@ -199,4 +199,47 @@ final class NotificationsTests: XCTestCase {
                                 agents: [agent(.done), agent(.working, id: "%2"), agent(.failed, id: "%3")])
         XCTAssertEqual(model.visibleAgents.map(\.paneID), ["%3", "%2", "%1"])
     }
+
+    @MainActor func testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts() async {
+        let windows: [TmuxWindow] = [.fixture(id: "@1", sessionID: "$1", sessionName: "app/topic", topicID: "a", activePaneID: "%1"),
+                                     .fixture(id: "@2", sessionID: "$2", sessionName: "loose", activePaneID: "%2")]
+        func snapshot(unread: Bool) -> TmuxSnapshot {
+            let panes = [("%1", "@1"), ("%2", "@2")].map { pane, window in
+                TmuxPane(id: pane, windowID: window, command: "sleep", agent: "claude", agentStatus: "done", unread: unread)
+            }
+            return TmuxSnapshot(windows: windows, clients: [], panes: panes, serverRunning: true, serverID: "test")
+        }
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [TopicRecord(id: "a", title: "A")])), .snapshot(snapshot(unread: true))]
+        let store = store(on: link)
+        XCTAssertEqual(store.palette.shortcut(for: PaletteCommand.markRead), "⇧⌘R")
+        XCTAssertEqual(store.palette.shortcut(for: PaletteCommand.markUnread), "⇧⌘U")
+        let agent = store.agents.first { $0.paneID == "%1" }!
+        let rows: [(PaletteItem, EnvironmentTarget, ReadScope)] = [
+            (PaletteItem(ref: .agent(agent)), .pane(PaneID(rawValue: "%1")!), .pane),
+            (PaletteItem(ref: .window(windows[0])), .window(WindowID(rawValue: "@1")!), .window),
+            (PaletteItem(ref: .session(SessionGroup(id: "$2", name: "loose", windows: [windows[1]]))), .session(SessionID(rawValue: "$2")!), .session),
+            (PaletteItem(ref: .topic(id: "a", window: windows[0])), .topic(.id("a")), .topic),
+        ]
+        for (change, action) in [(ReadChange.read, PaletteAction.markRead), (.unread, .markUnread)] {
+            link.send(.snapshot(snapshot(unread: change == .read)))
+            for (item, target, scope) in rows {
+                let sent = link.requests.count
+                store.palette.performRowAction(action, item: item)
+                await eventually("\(action) of a \(scope) row sent nothing") { link.requests.count == sent + 1 && !store.changingTopic }
+                XCTAssertEqual(link.requests.last, EnvironmentRequest(.markRead(change, scope: scope), target: target))
+                // The next Read change waits for a read of tmux after this one.
+                link.send(.snapshot(snapshot(unread: change == .read)))
+            }
+        }
+    }
+
+    func testMarkReadOfAZoomedPaneSaysInItsPillWhatTheZoomHides() throws {
+        let refused = try XCTUnwrap(Pill(readRefusal: .onlyHiddenByZoom(hiddenPanes: 1), in: .pane("%1")))
+        XCTAssertEqual([refused.kind.rawValue, refused.title, refused.value],
+                       ["explanation", "Not marked Read", "Zoomed Pane has nothing Unread · 1 hidden Pane is Unread"])
+        let leaving = Pill(readOfZoomedPaneLeaving: 1)
+        XCTAssertEqual([leaving.kind.rawValue, leaving.title, leaving.value],
+                       ["explanation", "Marked Read", "Zoomed Pane · 1 hidden Pane is still Unread"])
+    }
 }

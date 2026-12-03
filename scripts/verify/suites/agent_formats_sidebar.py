@@ -43,28 +43,6 @@ class AgentFormatsSidebar(unittest.TestCase):
         self.assertEqual(self.text(rows), expected)
         return rows
 
-    def test_custom_formats_keep_summary_in_scoped_sections(self):
-        self.config.write_text("""sidebar:
-  agents_scope: window
-  formats:
-    agent:
-      title:
-        board: '#{topic_title}'
-        sessions: '#{window_name}'
-      summary: '#{session_name} / #{agent_status}'
-""")
-        for mode, title in [('board', 'Format Topic'), ('sessions', 'stable-window')]:
-            self.s.show_sidebar_mode(mode)
-            self.wait_text(title + ', format-session / working')
-        self.config.write_text("""sidebar:
-  agents_scope: window
-  formats:
-    agent:
-      title: '#{window_name}'
-      summary: ''
-""")
-        self.wait_text('stable-window')
-
     def test_agent_context_stays_with_its_pane_when_selection_and_title_change(self):
         """The Window-scoped Agents header keeps the formatted Window name while the Pane and its title change."""
         self.config.write_text("""sidebar:

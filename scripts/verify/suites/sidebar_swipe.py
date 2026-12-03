@@ -33,88 +33,6 @@ class SwipeSteps:
     def sample(self, name):
         self.s.act('action', 'sidebar-swipe-input', name)
 
-    def position(self, rs=None):
-        """Where the pages show: the end of the Debug element's label, which AppKit answers from the layers."""
-        return self.s.row('sidebar-swipe-input', rs).get('accessibilityLabel', '').rsplit(' ', 1)[-1]
-
-    def positions(self, seconds):
-        """The position, read again and again for `seconds`."""
-        found = []
-        end = time.time() + seconds
-        while time.time() < end:
-            found.append(self.position())
-            time.sleep(0.05)
-        return found
-
-
-# A Sidebar full enough that a SwiftUI update of the pages container on every frame would cost the app a lot.
-BURST_SESSIONS = 15
-BURST_SWIPES = 10
-# SwiftUI updates of the pages container, and modes handed to the slide, a swipe may cause. A swipe that drove SwiftUI
-# each frame updated it about once a frame, tens of times a swipe. The committed mode, the pages' environment that
-# changes with it (the Quick Switch Hints move to the shown page) and a tmux read that lands mid-swipe come to about 3:
-# 28-34 over 10 swipes.
-UPDATES_PER_SWIPE = 4
-# Card bodies a burst may run. A swipe moves only layers, its mode gives no page a new root, and a card reads the Hints
-# that move with the mode in a view of its own, so a burst runs none. The allowance is for a tmux read that lands
-# mid-burst and draws a card again. Before, each swipe ran every card's body on both pages: 300 SidebarCard bodies
-# over 10 swipes of 15 Sessions.
-CARD_BODIES_PER_BURST = 30
-
-
-class SidebarSwipeBurst(SwipeSteps, unittest.TestCase):
-    """A burst of swipes over a full Sidebar moves the pages as Core Animation layers, not through SwiftUI each frame
-    (docs/adr/0074-motion-that-runs-every-frame-goes-through-core-animation.md)."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
-        cls.addClassCleanup(s.teardown)
-        project = s.root/'project'
-        project.mkdir()
-        # BodyCount counts only while Diagnostics is on, which it is not by default.
-        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\n'
-                                                        'sidebar:\n  agents: false\n  animate_switching: true\n')
-        store = TopicRecords(s.root/'state/muxify')
-        cls.topics = ['burst-%02d' % number for number in range(BURST_SESSIONS)]
-        for topic in cls.topics:
-            store.put(dict(id=topic, title='Burst ' + topic[-2:], slug=topic))
-            session = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', topic,
-                             '-c', str(project), '/bin/zsh -f')
-            s.tmux('set-option', '-t', session, '@muxify_topic', topic)
-        s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-sidebarWorkView', 'Topics'])
-
-    def updates(self):
-        """How many times SwiftUI has updated the pages container or handed the slide its mode or motion: the Debug
-        element's value, "<n> updates"."""
-        return int(self.s.row('sidebar-swipe-input').get('accessibilityValue', '').split(' ', 1)[0])
-
-    # bf1fc3a turned In Play always on, and TopicsModel cuts its list and Move steps only in Topics mode: each swipe runs the Topic cards.
-    @unittest.expectedFailure
-    def test_a_burst_of_swipes_rebuilds_no_page_and_drives_no_swiftui_frame(self):
-        self.s.wait_rows(lambda rs: any(self.s.has('topic-' + topic, rs) for topic in self.topics),
-                         'the Sidebar shows none of the %d Topics' % BURST_SESSIONS)
-        self.wait_mode('board')
-        self.require_motion()
-        updates = self.updates()
-        self.s.driver('counts', reset=True)
-        for number in range(BURST_SWIPES):
-            if number % 2:
-                self.sample('Swipe right')
-                self.wait_mode('board')
-            else:
-                self.sample('Swipe left')
-                self.wait_mode('sessions')
-        updates = self.updates() - updates
-        counts = self.s.driver('counts')['counts']
-        cards = sum(counts.get(name, 0) for name in ('SidebarCard', 'TopicCard'))
-        print('burst: %d updates, bodies %s' % (updates, counts))
-        self.assertLessEqual(updates, UPDATES_PER_SWIPE * BURST_SWIPES,
-                             '%d swipes updated the pages container through SwiftUI %d times' % (BURST_SWIPES, updates))
-        self.assertLessEqual(cards, CARD_BODIES_PER_BURST,
-                             '%d swipes ran the cards\' bodies %d times, so a swipe rebuilt the pages: %s'
-                             % (BURST_SWIPES, cards, counts))
-
 
 class SidebarSwipe(SwipeSteps, unittest.TestCase):
     @classmethod
@@ -186,42 +104,6 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         rs = self.wait_mode('sessions')
         self.assertTrue(self.s.has('agents-header', rs), 'Sessions did not keep the Agents section')
 
-    def test_animation_can_be_disabled_and_reenabled_live_without_disabling_switching(self):
-        self.require_motion()
-        self.addCleanup(self.config.write_text, 'sidebar:\n  agents: false\n')
-        self.addCleanup(lambda: self.sample('Cancel current swipe'))
-        # The pages move as layers, which leave every row's accessibility frame where it rests. The Debug position is
-        # where the pages show, mid-settle included, so it ends in 0.000 only once the Topics page is back at rest.
-        self.wait_mode('board')
-        self.sample('Begin swipe left')
-        rs = self.s.wait_rows(lambda rs: self.position(rs) == '0.400', 'the enabled animation did not preview the swipe')
-        self.assertEqual(self.s.row('sidebar-view-board', rs).get('accessibilityValue'), 'selected',
-                         'a partial swipe committed Sessions')
-        self.config.write_text('sidebar:\n  agents: false\n  animate_switching: false\n')
-        self.s.wait_rows(lambda rs: self.s.row('sidebar-swipe-input', rs).get('accessibilityLabel', '').startswith('Sidebar swipe input instant '),
-                         'the animation setting did not reload')
-        self.wait_mode('board')
-        self.sample('Cancel current swipe')
-        self.sample('Begin swipe left')
-        positions = self.positions(seconds=0.5)
-        self.assertEqual(set(positions), {'0.000'}, 'a swipe moved the pages with animation disabled: %s' % positions)
-        self.sample('Cancel current swipe')
-        self.sample('Short swipe left')
-        self.wait_mode('board')
-        self.sample('Swipe left')
-        rs = self.wait_mode('sessions')
-        self.assertTrue(self.s.has('session-' + self.session, rs), 'the instant swipe did not show Sessions')
-        self.s.act('press', 'sidebar-view-board')
-        self.wait_mode('board')
-        self.config.write_text('sidebar:\n  agents: false\n  animate_switching: true\n')
-        self.s.wait_rows(lambda rs: self.s.row('sidebar-swipe-input', rs).get('accessibilityLabel', '').startswith('Sidebar swipe input animated '),
-                         'the animation did not turn back on')
-        self.sample('Begin swipe left')
-        self.s.wait_rows(lambda rs: self.s.row('sidebar-swipe-input', rs).get('accessibilityLabel', '').endswith(' 0.400'),
-                         'reenabling animation did not restore the swipe preview')
-        self.sample('Cancel current swipe')
-        self.wait_mode('board')
-
     def test_short_and_cancelled_swipes_spring_back(self):
         for name in ['Short swipe left', 'Cancel swipe left']:
             with self.subTest(sample=name):
@@ -245,14 +127,6 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
             with self.subTest(sample=name):
                 self.sample(name)
                 self.wait_mode('board')
-
-    def test_swiping_past_either_end_stays_on_that_view(self):
-        self.sample('Swipe right')
-        self.wait_mode('board')
-        self.sample('Swipe left')
-        self.wait_mode('sessions')
-        self.sample('Swipe left')
-        self.wait_mode('sessions')
 
     def test_the_view_menu_item_switches_modes_without_changing_the_window_or_focus(self):
         before = self.s.tmux('list-clients', '-F', '#{client_tty}|#{window_id}')

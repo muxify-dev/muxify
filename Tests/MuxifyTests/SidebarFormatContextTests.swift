@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import MuxifyCore
 import MuxifyTestSupport
@@ -120,5 +121,132 @@ final class SidebarFormatContextTests: XCTestCase {
         let model = BoardModel(records: [], windows: windows, config: config, selection: TopicSelection(), agents: agents)
         XCTAssertEqual(model.agentsScope, .everyAgent)
         XCTAssertEqual(Set(model.visibleAgents.map(\.paneID)), ["%1", "%2"])
+    }
+
+    func testTopicTagsGiveAnAgentTheTagsOfItsTopicInTheConfigsOrder() throws {
+        let config = try Config.load(path: "/config") { _ in """
+        topics:
+          tags:
+            work: {color: blue}
+            personal: {}
+        sidebar:
+          agents_scope: all
+          formats:
+            agent:
+              title: '#{topic_tags}'
+        """ }.get()
+        XCTAssertEqual(config.problems, [])
+        var record = TopicRecord(id: "topic", title: "Task", slug: "task")
+        record.tags = [try XCTUnwrap(Tag(name: "personal")), try XCTUnwrap(Tag(name: "work"))]
+        let window = window()
+        let pane = TmuxPane(id: "%1", windowID: window.id, title: "Agent task", command: "sleep", agent: "claude", agentStatus: "working", unread: false)
+        let agents = Agent.list(panes: [pane], windows: [window])
+        let model = BoardModel(records: [record], windows: [window], config: config, selection: TopicSelection(), agents: agents)
+        let contexts = SidebarFormatContexts(model: model, windows: [window], panes: [pane], agents: agents, branches: TopicBranches(),
+                                             records: [record], sessionPaths: [], tabCounts: [:], config: config)
+        XCTAssertEqual(config.sidebar.formats.text(for: .agent, in: try XCTUnwrap(contexts.panes["%1"]), mode: .board).title, "#work #personal")
+    }
+
+    func testCustomAgentFormatsOfTheConfigFollowTheModeInAScopedSectionAndAnEmptySummaryShowsNone() throws {
+        func load(_ text: String) throws -> Config {
+            let config = try Config.load(path: "/config") { _ in text }.get()
+            XCTAssertEqual(config.problems, [])
+            return config
+        }
+        let perMode = try load("""
+        sidebar:
+          agents_scope: window
+          formats:
+            agent:
+              title:
+                board: '#{topic_title}'
+                sessions: '#{window_name}'
+              summary: '#{session_name} / #{agent_status}'
+        """)
+        let noSummary = try load("""
+        sidebar:
+          agents_scope: window
+          formats:
+            agent:
+              title: '#{window_name}'
+              summary: ''
+        """)
+        let window = window()
+        let records = [TopicRecord(id: "topic", title: "Format Topic", slug: "format-topic")]
+        let pane = TmuxPane(id: "%1", windowID: window.id, title: "Agent task", command: "sleep", agent: "claude", agentStatus: "working", unread: false)
+        let agents = Agent.list(panes: [pane], windows: [window])
+        func text(_ config: Config, _ mode: SidebarMode) throws -> SidebarFormats.Text {
+            let model = BoardModel(records: records, windows: [window], config: config, selection: TopicSelection(),
+                                    location: WindowID(rawValue: window.id).map(Location.window), mode: mode, agents: agents)
+            let contexts = SidebarFormatContexts(model: model, windows: [window], panes: [pane], agents: agents, branches: TopicBranches(),
+                                                 records: records, sessionPaths: [], tabCounts: [:], config: config)
+            return config.sidebar.formats.text(for: .agent, in: try XCTUnwrap(contexts.panes["%1"]), mode: mode)
+        }
+        XCTAssertEqual(try text(perMode, .board), SidebarFormats.Text(title: "Format Topic", summary: "app-feature / working"))
+        XCTAssertEqual(try text(perMode, .sessions), SidebarFormats.Text(title: "shell", summary: "app-feature / working"))
+        XCTAssertEqual(try text(noSummary, .board), SidebarFormats.Text(title: "shell", summary: ""))
+    }
+
+    /// A store whose Config file the test writes, on a link with two Topics: the Session of `layout` has a Window of two
+    /// Panes, which its card lists as Pane rows, and the Session of `other` has a Window of one Pane, a Window row.
+    @MainActor private func layoutStore() throws -> (WorkspaceStore, write: (String) throws -> Void) {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-formats-\(UUID().uuidString).yaml").path
+        try "".write(toFile: path, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        _ = NSApplication.shared
+        let windows: [TmuxWindow] = [.fixture(id: "@1", sessionID: "$1", sessionName: "layout", index: 0, paneCount: 2, topicID: "layout",
+                                              activePaneID: "%1"),
+                                     .fixture(id: "@2", sessionID: "$2", sessionName: "other", index: 0, topicID: "other", activePaneID: "%3")]
+        let panes = [TmuxPane(id: "%1", windowID: "@1", index: 0, isActive: true, path: "/work", command: "zsh", agent: "", agentStatus: "", unread: false),
+                     TmuxPane(id: "%2", windowID: "@1", index: 1, isActive: false, path: "/work", command: "zsh", agent: "", agentStatus: "", unread: false),
+                     TmuxPane(id: "%3", windowID: "@2", index: 0, isActive: true, path: "/work", command: "zsh", agent: "", agentStatus: "", unread: false)]
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [TopicRecord(id: "layout", title: "layout"), TopicRecord(id: "other", title: "other")])),
+                        .snapshot(TmuxSnapshot(windows: windows, clients: [], panes: panes, serverRunning: true, serverID: "test"))]
+        let configStore = ConfigStore(path: path)
+        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        store.startLinkForTesting()
+        return (store, { text in
+            try text.write(toFile: path, atomically: true, encoding: .utf8)
+            configStore.reload()
+        })
+    }
+
+    @MainActor func testAReloadedTopicSummaryReachesTheClosedCard() throws {
+        let (store, write) = try layoutStore()
+        try write("sidebar:\n  formats:\n    topic:\n      summary: 'Custom: #{window_count} Windows'\n")
+        let row = try XCTUnwrap(store.board.rows.first { $0.id == .topic("layout") })
+        XCTAssertEqual(store.cardText(row).summary, "Custom: 1 Windows")
+    }
+
+    @MainActor func testReloadedWindowAndPaneFormatsReachTheirRowsInEachMode() throws {
+        let (store, write) = try layoutStore()
+        try write("""
+        sidebar:
+          panes: true
+          formats:
+            window:
+              title:
+                board: 'Window Board #{window_index}'
+                sessions: 'Window Sessions #{window_index}'
+              summary: 'Window Summary'
+            pane:
+              title: 'Pane Format #{pane_index}'
+              summary: 'Pane Summary'
+        """)
+        for (mode, title) in [(SidebarMode.board, "Window Board 0"), (.sessions, "Window Sessions 0")] {
+            store.sidebarMode = mode
+            let items = ["$1", "$2"].flatMap { store.board.sessionChildren[$0]?.items ?? [] }
+            let window = try XCTUnwrap(items.lazy.compactMap { item -> SidebarRowState.Window? in
+                guard case .window = item else { return nil }
+                return store.sidebarRowState(item).window
+            }.first, "no Window row in \(mode)")
+            XCTAssertEqual(window.content.text, SidebarFormats.Text(title: title, summary: "Window Summary"), "\(mode)")
+            let pane = try XCTUnwrap(items.lazy.compactMap { item -> SidebarRowState.Pane? in
+                guard case .pane = item else { return nil }
+                return store.sidebarRowState(item).pane
+            }.first, "no Pane row in \(mode)")
+            XCTAssertEqual(pane.formatted, SidebarFormats.Text(title: "Pane Format 0", summary: "Pane Summary"), "\(mode)")
+        }
     }
 }

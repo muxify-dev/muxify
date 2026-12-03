@@ -99,37 +99,6 @@ notifications:
         self.s.run_command('Mark Read')
         self.assert_unread(topic, False)
 
-    def test_shell_and_working_topics_mark_without_changing_agent_status(self):
-        for topic, status in [('shell-read-target', None), ('working-read-target', 'working')]:
-            self.write_topic(topic, topic)
-            if status:
-                _, _, pane = self.agent_session(topic, topic=topic, status=status)
-            else:
-                sid = self.new_session(topic, self.beta, topic=topic)
-                pane = self.s.tmux('display-message', '-p', '-t', sid, '#{pane_id}')
-            self.mark_row(topic, 'Mark Unread')
-            self.assert_unread(topic, True)
-            self.assertEqual(self.s.tmux('display-message', '-p', '-t', pane, '#{@muxify_agent_status}'), status or '')
-            self.assertNotEqual(self.s.tmux('display-message', '-p', '-t', pane, '#{@muxify_agent_unread}'), '1')
-            self.mark_row(topic, 'Mark Read')
-            self.assert_unread(topic, False)
-
-    def test_dormant_and_settled_records_and_all_read(self):
-        for topic, fields in [('dormant-read-target', {'sessions': [dict(id='saved', name='debug/dormant-read-target', base_name='debug', directory=str(self.beta))]}),
-                              ('settled-read-target', {'settled_at': '2026-10-01T10:00:00Z'})]:
-            self.write_topic(topic, topic, **fields)
-            self.mark_row(topic, 'Mark Unread')
-            self.assert_unread(topic, True)
-        self.s.act('press', 'settled-topics')
-        self.s.wait_rows(lambda rs: 'unread' in self.describe('topic-settled-read-target', rs),
-                         'Settled Topic did not show Unread')
-        self.write_topic('hidden-read-target', 'hidden-read-target',
-                         settled_at='2020-01-01T00:00:00Z', unread=True)
-        self.s.run_command('Mark All as Read')
-        self.assert_unread('hidden-read-target', False)
-        for topic in ['dormant-read-target', 'settled-read-target']:
-            self.assert_unread(topic, False)
-
     @e2e('journey:agent-loop')
     def test_topic_mark_remains_after_its_agent_exits(self):
         topic = 'exit-read-target'
@@ -143,20 +112,6 @@ notifications:
         self.s.wait_rows(lambda rs: 'unread' in self.describe('topic-' + topic, rs), 'The Topic lost its Unread mark')
         self.mark_row(topic, 'Mark Read')
         self.assert_unread(topic, False)
-
-    def test_empty_topic_can_be_marked_without_a_running_tmux_server(self):
-        topic = 'offline-read-target'
-        self.write_empty_topic(topic)
-        socket = self.s.tmux('display-message', '-p', '#{socket_path}')
-        self.assertTrue(Path(socket).resolve().is_relative_to(self.s.root.resolve()))
-        self.addCleanup(self.s.tmux, 'new-session', '-d', '-s', 'base', '-c', str(self.beta), '/bin/zsh -f')
-        self.s.tmux('kill-server')
-        self.enter_empty(topic)
-        self.s.run_command('Mark Unread')
-        self.assert_unread(topic, True)
-        self.s.run_command('Mark Read')
-        self.assert_unread(topic, False)
-        self.assertNotEqual(self.s.tmux_ok('list-sessions').returncode, 0)
 
     @e2e('seam:terminal')
     def test_detached_client_can_reattach_after_a_local_inventory_read_times_out(self):

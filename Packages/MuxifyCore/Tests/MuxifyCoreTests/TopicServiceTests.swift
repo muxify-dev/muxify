@@ -531,8 +531,37 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(reopened.shown, WindowID(rawValue: windows[0].id).map { .window($0) })
     }
 
+    func testReopenRunsAPanesResumeCommandAndResumesAnAgentThroughItsLauncherInARealShell() throws {
+        // A plain shell, so that no startup file of the user runs in the throwaway server's Panes.
+        try server.run(["set-option", "-g", "default-shell", "/bin/sh"])
+        let launcher = root.appendingPathComponent("claude-wrapper")
+        let launched = root.appendingPathComponent("launcher-args"), resumed = root.appendingPathComponent("resumed")
+        // A stand-in for an Agent's Launcher: it writes the arguments that Reopen gave it.
+        try "#!/bin/sh\nprintf '%s\\n' \"$*\" > '\(launched.path)'\n".write(to: launcher, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcher.path)
+        let folder = sessionPath.folder.path
+        let panes: JSONValue = .array([
+            .object(["index": .integer(0), "directory": .string(folder), "active": .bool(true),
+                     "resume_command": .string("echo resumed > '\(resumed.path)'")]),
+            .object(["index": .integer(1), "directory": .string(folder), "active": .bool(false), "agent": .string("claude"),
+                     "agent_conversation": .string("abc"), "agent_launcher": .string(launcher.path)]),
+        ])
+        var record = TopicRecord(id: "resume", title: "Resume")
+        record.sessions = [.object(["id": .string("saved"), "name": .string("game/resume"), "directory": .string(folder),
+                                    "windows": .array([.object(["name": .string("editor"), "directory": .string(folder), "panes": panes])])])]
+        try TopicStore(paths: paths).write { try $0.create(record) }
+        _ = try change(service().handle(EnvironmentRequest(.reopen, target: .topic(.id("resume")))))
+        try eventually("Reopen did not run the Resume Command and the Launcher in the Panes' shells") {
+            FileManager.default.fileExists(atPath: resumed.path) && FileManager.default.fileExists(atPath: launched.path)
+        }
+        XCTAssertEqual(try String(contentsOf: resumed, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), "resumed")
+        XCTAssertEqual(try String(contentsOf: launched, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), "--resume abc",
+                       "the Launcher did not get the resume arguments of Claude Code")
+    }
+
     func testAddSessionAnswersWithTheIdsOfTheSessionWindowAndPaneThatItMade() throws {
         let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Ids")))).topicID)
+        XCTAssertEqual(try records().first { $0.id == id }?.sessions, [], "a new Topic is Empty until its first Session")
         let added = try change(service().handle(EnvironmentRequest(.addSession(sessionPath: sessionPath.folder.path, workingCopy: .directory),
                                                                    target: .topic(.id(id)))))
         let window = try XCTUnwrap(try server.snapshot().windows.first { $0.topicID == id })
@@ -541,6 +570,11 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(added.sessionName, "game/ids")
         XCTAssertEqual(added.window?.rawValue, window.id)
         XCTAssertEqual(added.pane?.rawValue, window.activePaneID)
+        // tmux reports /tmp as /private/tmp.
+        XCTAssertEqual((window.sessionPath as NSString).resolvingSymlinksInPath, sessionPath.folder.path, "the Session starts in its SessionPath")
+        let remembered = try XCTUnwrap(records().first { $0.id == id }?.sessions.first, "the Topic does not remember its first Session")
+        XCTAssertEqual(remembered["name"]?.string, "game/ids")
+        XCTAssertEqual(remembered["directory"]?.string.map { ($0 as NSString).resolvingSymlinksInPath }, sessionPath.folder.path)
         let text = String(decoding: try JSONEncoder().encode(EnvironmentResponse.changed(TopicChange(topicID: id))), as: UTF8.self)
         XCTAssertFalse(text.contains("window"), "a change that made nothing in tmux names no ids: \(text)")
     }
@@ -563,11 +597,16 @@ final class TopicServiceTests: TopicServiceTestCase {
         let outside = try agent(in: main, status: "failed", unread: true)
         func unreadPanes() throws -> Set<String> { Set(try server.snapshot().panes.filter(\.unread).map(\.id)) }
         func topicUnread() throws -> Bool { try XCTUnwrap(records().first { $0.id == id }).isUnread }
+        func statuses() throws -> [String: String] {
+            Dictionary(uniqueKeysWithValues: try server.snapshot().panes.filter { $0.windowID == window.id }.map { ($0.id, $0.agentStatus) })
+        }
+        let before = try statuses()
 
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.unread, scope: .topic), target: .topic(.id(id)))),
                        .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done])), "a working Agent does not become Unread")
         XCTAssertTrue(try topicUnread())
-        XCTAssertEqual(try unreadPanes(), [done.rawValue, outside.rawValue])
+        XCTAssertEqual(try unreadPanes(), [done.rawValue, outside.rawValue], "the Topic's shell Pane does not become Unread")
+        XCTAssertEqual(try statuses(), before, "a Topic mark changes no Agent's Status")
 
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .session), target: .pane(done))),
                        .readChanged(TopicReadChange(paneIDs: [done])), "a Session leaves the Topic Unread as it is")
@@ -586,6 +625,40 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .topic), target: .topic(.id(id)))),
                        .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done])))
         XCTAssertFalse(try topicUnread())
+    }
+
+    func testADormantAndAnOldSettledTopicTakeTheirMarksAndMarkAllAsReadClearsThem() throws {
+        var dormant = TopicRecord(id: "dormant", title: "Dormant")
+        dormant.sessions = [.object(["id": .string("saved"), "name": .string("debug/dormant"), "directory": .string(root.path)])]
+        var settled = TopicRecord(id: "settled", title: "Settled")
+        settled.settledAt = "2026-10-01T10:00:00Z"
+        var hidden = TopicRecord(id: "hidden", title: "Hidden")
+        hidden.settledAt = "2020-01-01T00:00:00Z"
+        hidden.isUnread = true
+        try TopicStore(paths: paths).write { transaction in
+            for record in [dormant, settled, hidden] { try transaction.create(record) }
+        }
+        func unread() throws -> Set<String> { Set(try records().filter(\.isUnread).map(\.id)) }
+        for id in ["dormant", "settled"] {
+            XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.unread, scope: .topic), target: .topic(.id(id)))),
+                           .readChanged(TopicReadChange(topicIDs: [id])), "\(id) did not take Mark Unread")
+        }
+        XCTAssertEqual(try unread(), ["dormant", "settled", "hidden"])
+        _ = service().handle(EnvironmentRequest(.markAllRead))
+        XCTAssertEqual(try unread(), [], "Mark All as Read left a Dormant or Settled Topic Unread")
+    }
+
+    func testATopicMarkChangesWithoutARunningTmuxServer() throws {
+        let id = try regularTopic("Offline", using: service())
+        try assertThrowawayServer()
+        try server.run(["kill-server"])
+        func unread() throws -> Bool { try XCTUnwrap(records().first { $0.id == id }).isUnread }
+        XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.unread, scope: .topic), target: .topic(.id(id)))),
+                       .readChanged(TopicReadChange(topicIDs: [id])))
+        XCTAssertTrue(try unread())
+        XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .topic), target: .topic(.id(id)))),
+                       .readChanged(TopicReadChange(topicIDs: [id])))
+        XCTAssertFalse(try unread())
     }
 
     func testTopicMarkChangesOnlyTheTopicUnreadAndASecondCallChangesNothing() throws {
@@ -1423,6 +1496,8 @@ final class TopicServiceSessionTests: TopicServiceTestCase {
         let live = try server.snapshot().windows.filter { $0.topicID == id }
         let game = try XCTUnwrap(live.first { $0.sessionName == "game/order" }), tools = try XCTUnwrap(live.first { $0.sessionName == "tools/order" })
         let paths = { try XCTUnwrap(self.records().first { $0.id == id }).sessions.compactMap { $0["directory"]?.string }.map(Folder.local) }
+        // The Session line offers Sort Sessions by Creation only while the record keeps a manual order.
+        XCTAssertEqual(try records().first { $0.id == id }?.hasManualSessionOrder, false, "a new Topic is in creation order")
         _ = try change(service().handle(EnvironmentRequest(.moveSession(to: .before(SessionID(rawValue: game.sessionID)!)),
                                                      target: .session(SessionID(rawValue: tools.sessionID)!))))
         XCTAssertEqual(try paths(), [tools.sessionPath, game.sessionPath].map(Folder.local))

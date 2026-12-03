@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import MuxifyCore
 import MuxifyTestSupport
@@ -134,5 +135,73 @@ final class TopicsTests: XCTestCase {
         second.order = -10
         XCTAssertEqual(titles(), before)
         XCTAssertEqual(Set(before.values), ["Untitled 1", "Untitled 2", "Untitled 3"])
+    }
+
+    /// tmux tells the app that a Session left its Topic by the unset `@muxify_topic`: the next model has the Session in
+    /// No Topic, and its Topic is Dormant when it remembers the Session, else Empty.
+    func testASessionWhoseTopicOptionIsUnsetGoesBackToNoTopicAndLeavesItsTopicDormantOrEmpty() {
+        var remembers = TopicRecord(id: "leaves", title: "Leaves")
+        remembers.sessions = [.object(["id": .string("saved"), "name": .string("beta/leaves"), "directory": .string("/work/app")])]
+        for (record, idle) in [(remembers, "Dormant"), (TopicRecord(id: "never", title: "Never"), "Empty")] {
+            func model(topic: String?) -> BoardModel {
+                BoardModel(records: [record], windows: [window("@1", session: "$1", topic: topic)], config: Config(), selection: TopicSelection())
+            }
+            let joined = model(topic: record.id)
+            XCTAssertNil(joined.rows.first?.idleLabel, "\(record.id) is not live with its Session")
+            XCTAssertEqual(joined.noTopicSessions.map(\.id.session), [])
+            let left = model(topic: nil)
+            XCTAssertEqual(left.rows.first?.idleLabel, idle, record.id)
+            XCTAssertEqual(left.noTopicSessions.map(\.id.session), ["$1"], "the Session did not go back to No Topic")
+        }
+    }
+
+    @MainActor func testTheConfigsSessionOrderOrdersACardsSessionsByCreationAndAReloadOrdersThemAgain() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-order-\(UUID().uuidString).yaml").path
+        try "".write(toFile: path, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        // tmux lists Sessions by name, so the newer one comes first.
+        let windows: [TmuxWindow] = [.fixture(id: "@2", sessionID: "$2", sessionName: "alpha/order", topicID: "order", sessionCreated: 200),
+                                     .fixture(id: "@1", sessionID: "$1", sessionName: "beta/order", topicID: "order", sessionCreated: 100)]
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [TopicRecord(id: "order", title: "Order")])),
+                        .snapshot(TmuxSnapshot(windows: windows, clients: [], panes: [], serverRunning: true, serverID: "test"))]
+        let configStore = ConfigStore(path: path)
+        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        store.startLinkForTesting()
+        func order() -> [String] { store.board.rows.first { $0.id == .topic("order") }?.sessions.map(\.id.session) ?? [] }
+        XCTAssertEqual(order(), ["$1", "$2"], "the Sessions are not oldest first by default")
+        try "topics:\n  session_order: newest_first\n".write(toFile: path, atomically: true, encoding: .utf8)
+        configStore.reload()
+        XCTAssertEqual(order(), ["$2", "$1"], "topics.session_order: newest_first did not put the newest Session first")
+    }
+
+    @MainActor func testMoveUpAndSortSessionsByCreationSendTheirRequests() async {
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [TopicRecord(id: "order", title: "Order")]))]
+        let store = store(on: link)
+        store.moveSession("$2", to: .up)
+        await eventually("Move Up sent nothing") { link.requests.count == 1 && !store.changingTopic }
+        store.sortSessionsByCreation(ofTopic: "order")
+        await eventually("Sort Sessions by Creation sent nothing") { link.requests.count == 2 && !store.changingTopic }
+        XCTAssertEqual(link.requests, [EnvironmentRequest(.moveSession(to: .up), target: .session(SessionID(rawValue: "$2")!)),
+                                       EnvironmentRequest(.sortSessions, target: .topic(.id("order")))])
+    }
+
+    /// `muxify://select?topic=` waits for a read of tmux that can show the Topic, then goes there: to its Empty Topic
+    /// page for a Topic with no Session.
+    @MainActor func testASelectTopicURLShowsThatTopic() async throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-select-\(UUID().uuidString).yaml").path
+        try "".write(toFile: path, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        _ = NSApplication.shared
+        let snapshot = TmuxSnapshot(windows: [window("@1", session: "$1", topic: "here")], clients: [], panes: [], serverRunning: true, serverID: "test")
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [TopicRecord(id: "here", title: "Here"), TopicRecord(id: "there", title: "There")])),
+                        .snapshot(snapshot)]
+        link.snapshotAnswer = snapshot
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        store.handle(try XCTUnwrap(URL(string: "muxify://select?topic=there")))
+        store.startLinkForTesting()
+        await eventually("the URL did not show the Topic there") { store.location == .emptyTopic(.topic("there")) }
     }
 }

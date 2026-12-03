@@ -121,4 +121,19 @@ final class PaletteTopicTests: XCTestCase {
                                                                name: "alpha"), target: .topic(.id("t"))))
         XCTAssertFalse(store.palette.isOpen, "the start step did not close once the Session was added")
     }
+
+    func testWithTagsInTheConfigAndNoTagPlacementNoCardShowsTagsAndEditTagsIsStillOffered() throws {
+        var topic = TopicRecord(id: "tagged", title: "Tagged")
+        topic.tags = [try XCTUnwrap(Tag(name: "work"))]
+        let tags = "topics:\n  tags:\n    work: {color: blue}\n    personal: {}\n"
+        for placement in ["", "sidebar:\n  tag_placement: corner\n"] {
+            let link = FakeEnvironmentLink()
+            link.initial = [.topics(TopicContents(records: [topic]))]
+            let store = store(on: link, config: tags + placement)
+            let row = try XCTUnwrap(store.board.rows.first { $0.id == .topic("tagged") })
+            XCTAssertEqual(store.cardTags(row) == nil, placement.isEmpty, "with \(placement.isEmpty ? "no" : "a") tag_placement")
+            store.showTopic(.topic("tagged"))
+            XCTAssertTrue(store.palette.commands.contains(.editTags), "Edit Tags… is not offered")
+        }
+    }
 }

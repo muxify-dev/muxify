@@ -65,6 +65,39 @@ final class ReadDecisionTests: XCTestCase {
         XCTAssertEqual(decide(.read, .window("@1"), agents: [agent("%1", unread: true)], writable: false), .refused(.disconnected))
         XCTAssertEqual(decide(.unread, .topic("topic"), agents: [], writable: false),
                        .change(TopicReadChange(topicIDs: ["topic"]), hiddenUnreadPanes: 0))
+        var unread = topic
+        unread.isUnread = true
+        XCTAssertEqual(ReadPlan.decide(.read, in: .topic("topic"), records: [unread], agents: [], windows: [], busy: false, agentsWritable: false),
+                       .change(TopicReadChange(topicIDs: ["topic"]), hiddenUnreadPanes: 0), "Mark Read of an Unread Topic needs no tmux")
+    }
+
+    /// Each row of a search and each Command names one place, and a Read change writes only the Agents in it.
+    func testEachPlaceChangesOnlyTheAgentsInIt() {
+        func agent(_ pane: String, window: String, session: String, _ status: AgentStatus, unread: Bool) -> Agent {
+            Agent(paneID: pane, kind: .claude, status: status, unread: unread, windowID: window, sessionID: session,
+                  sessionName: session, windowIndex: 0, windowTitle: "Agent", label: "Agent")
+        }
+        // The Topic has Session $1 with Windows @1 and @2, and Session $2 with Window @3. Session $3 is in No Topic.
+        let windows: [TmuxWindow] = [.fixture(id: "@1", sessionID: "$1", topicID: "topic"), .fixture(id: "@2", sessionID: "$1", topicID: "topic"),
+                                     .fixture(id: "@3", sessionID: "$2", topicID: "topic"), .fixture(id: "@4", sessionID: "$3")]
+        func panes(_ change: ReadChange, _ place: ReadPlan.Place, _ agents: [Agent]) -> Set<String> {
+            Set(ReadPlan.changes(change, in: place, records: [topic], agents: agents, windows: windows).paneIDs.map(\.rawValue))
+        }
+        let unread = [agent("%1", window: "@1", session: "$1", .done, unread: true), agent("%2", window: "@2", session: "$1", .failed, unread: true),
+                      agent("%3", window: "@3", session: "$2", .blocked, unread: true), agent("%4", window: "@4", session: "$3", .done, unread: true)]
+        XCTAssertEqual(panes(.read, .pane("%1"), unread), ["%1"])
+        XCTAssertEqual(panes(.read, .window("@1"), unread), ["%1"], "a Window leaves the other Window of its Session")
+        XCTAssertEqual(panes(.read, .session("$1"), unread), ["%1", "%2"], "a Session leaves the other Session of its Topic")
+        XCTAssertEqual(panes(.read, .topic("topic"), unread), ["%1", "%2", "%3"], "a Topic leaves the No Topic Session")
+        XCTAssertEqual(panes(.read, .environment, unread), ["%1", "%2", "%3", "%4"])
+
+        let read = [agent("%1", window: "@1", session: "$1", .blocked, unread: false), agent("%2", window: "@2", session: "$1", .working, unread: false),
+                    agent("%3", window: "@3", session: "$2", .failed, unread: false), agent("%4", window: "@4", session: "$3", .done, unread: false)]
+        XCTAssertEqual(panes(.unread, .pane("%1"), read), ["%1"])
+        XCTAssertEqual(panes(.unread, .window("@1"), read), ["%1"])
+        XCTAssertEqual(panes(.unread, .session("$1"), read), ["%1"], "a working Agent does not become Unread")
+        XCTAssertEqual(panes(.unread, .topic("topic"), read), ["%1", "%3"])
+        XCTAssertEqual(panes(.unread, .environment, read), ["%1", "%3", "%4"])
     }
 
     func testAKnownTopicAlwaysTakesTheChange() {

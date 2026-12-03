@@ -3,7 +3,8 @@ import XCTest
 @testable import MuxifyCore
 
 /// An `EnvironmentLink` for store tests: the test sends its events, sets its features and reads the commands the
-/// store sent. It runs nothing: its reads fail `notReady`, so a store that uses it never attaches a terminal.
+/// store sent. It runs nothing: its reads fail `notReady` unless the test gives `snapshotAnswer`, and it makes no
+/// terminal, so a store that uses it never attaches one.
 @MainActor
 final class FakeEnvironmentLink: EnvironmentLink {
     let isOnThisMac: Bool
@@ -48,7 +49,14 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return ""
     }
 
-    func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot { throw TmuxError.notReady }
+    /// What a read of tmux answers; nil throws `notReady`, as a link that cannot read tmux yet.
+    var snapshotAnswer: TmuxSnapshot?
+
+    func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
+        guard let snapshotAnswer else { throw TmuxError.notReady }
+        return snapshotAnswer
+    }
+
     func snapshotNow() throws -> TmuxSnapshot { throw TmuxError.notReady }
     func sessionPathOutput(roots: [SessionPathRoot], arguments: [String]) async throws -> String? { nil }
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String { throw TmuxError.notReady }

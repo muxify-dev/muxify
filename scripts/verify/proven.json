@@ -1,4 +1,70 @@
 {
+  "agent_formats_sidebar.AgentFormatsSidebar.test_custom_formats_keep_summary_in_scoped_sections": {
+    "swift": [
+      "SidebarFormatContextTests.testCustomAgentFormatsOfTheConfigFollowTheModeInAScopedSectionAndAnEmptySummaryShowsNone"
+    ],
+    "asserts": "Config per-mode Agent titles and a custom summary show in a Window-scoped section in each mode, and summary '' shows none"
+  },
+  "agents_unread.AgentsUnread.test_automatic_mark_unread_survives_until_next_visit": {
+    "swift": [
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts",
+      "AgentUnreadTests.testContinuedViewingPreservesExplicitUnreadAndSuppressesUpdates"
+    ],
+    "asserts": "a Window row's Mark Unread sends scope window, viewing keeps the explicit Unread and the next visit reads it"
+  },
+  "agents_unread.AgentsUnread.test_automatic_same_window_visit_reads_only_the_zoomed_pane": {
+    "swift": [
+      "NotificationsTests.testReadScopeUsesTheWindowOrOnlyItsZoomedPane",
+      "NotificationsTests.testReadVisitsObserveNewlyShownPanesAndDiscardSupersededEntries",
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts"
+    ],
+    "asserts": "a Zoomed Window's read target and visit are only the Zoomed Pane, \u21e7\u2318U is Mark Unread, and a Pane target sends scope pane"
+  },
+  "agents_unread.AgentsUnread.test_disabling_manual_read_reads_only_the_visited_window": {
+    "swift": [
+      "AgentUnreadTests.testAutomaticReadingClearsVisitedAgentsAndSkipsTheirUpdates",
+      "NotificationsTests.testReadVisitsObserveNewlyShownPanesAndDiscardSupersededEntries"
+    ],
+    "asserts": "with manual_read off a visit clears the visited Window's Agents and an Unread Agent in a Window not visited stays Unread"
+  },
+  "agents_unread.AgentsUnread.test_mark_read_on_a_zoomed_pane_with_nothing_unread_explains_the_hidden_unread_pane": {
+    "swift": [
+      "NotificationsTests.testMarkReadOfAZoomedPaneSaysInItsPillWhatTheZoomHides",
+      "ReadDecisionTests.testReadOfAZoomedPaneWithNothingUnreadNamesTheHiddenUnreadPanes"
+    ],
+    "asserts": "Read of a Zoomed Pane with nothing Unread is refused with the Pill 'Not marked Read' / 'Zoomed Pane has nothing Unread \u00b7 1 hidden Pane is Unread'"
+  },
+  "agents_unread.AgentsUnread.test_mark_unread_command_uses_window_and_all_read_clears_environment": {
+    "swift": [
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts",
+      "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt",
+      "TopicServiceTests.testMarkReadChangesTheTopicUnreadOnlyForATopicAndEachAgentInItsScope"
+    ],
+    "asserts": "the Mark Unread command shows \u21e7\u2318U, a Window Unread marks only its not-working Agents, and Mark All as Read clears the Environment"
+  },
+  "agents_unread.AgentsUnread.test_no_topic_command_reads_only_its_window_and_new_updates_become_unread": {
+    "swift": [
+      "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt",
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts",
+      "NotificationsTests.testReadScopeUsesTheWindowOrOnlyItsZoomedPane",
+      "AgentUnreadTests.testManualReadRecordsUpdatesEvenInTheWindowBeingViewed"
+    ],
+    "asserts": "Mark Read (\u21e7\u2318R) targets the shown Window, a Window read changes only its own Agents, not the other Window or Session, and a later update in it becomes Unread"
+  },
+  "agents_unread.AgentsUnread.test_session_row_reads_only_that_session": {
+    "swift": [
+      "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt",
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts"
+    ],
+    "asserts": "a Session row's Mark Read and Mark Unread send scope session for that Session, and a Session change writes only its Agents"
+  },
+  "agents_unread.AgentsUnread.test_unread_row_targets_only_the_selected_agents": {
+    "swift": [
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts",
+      "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt"
+    ],
+    "asserts": "Agent, Window, Session and Topic rows' Mark Read and Mark Unread send the request of their own place, and each place changes only its Agents"
+  },
   "browser_history.BrowserHistory.test_clear_last_hour_from_the_palette_forgets_only_the_visits_of_the_last_hour": {
     "swift": [
       "ClearBrowserHistoryTests.testTheCommandListsTheRangesAndAllTimeInRedDeletesEveryRow"
@@ -367,11 +433,50 @@
     ],
     "asserts": "Both: another process makes a Topic and the subscriber gets a new item; wiring kept by test_a_remote_app_window_shows_the_topics_that_muxify_topic_wrote_on_the_host"
   },
+  "sidebar_layout.SidebarLayout.test_custom_topic_summary_changes_the_closed_card": {
+    "swift": [
+      "SidebarFormatContextTests.testAReloadedTopicSummaryReachesTheClosedCard"
+    ],
+    "asserts": "after a Config reload the store's card text for the Topic has the custom Summary 'Custom: 1 Windows'"
+  },
+  "sidebar_layout.SidebarLayout.test_custom_window_and_pane_lines_follow_the_sidebar_mode": {
+    "swift": [
+      "SidebarFormatContextTests.testReloadedWindowAndPaneFormatsReachTheirRowsInEachMode"
+    ],
+    "asserts": "after a Config reload the store's Window row has the per-mode title and summary and the Pane row its Formats, in Board and Sessions"
+  },
+  "sidebar_layout.SidebarLayout.test_titles_wrap_false_keeps_a_long_card_title_on_one_line": {
+    "swift": [
+      "SidebarRenderingTests.testTitlesWrapFalseFromTheConfigKeepsTheSidebarsLongCardTitleOnOneLine",
+      "SidebarRenderingTests.testCardHeaderKeepsALongTitleOnOneLineWhenTitlesDoNotWrap"
+    ],
+    "asserts": "titles.wrap: false from the Config makes the hosted SidebarView draw the long title cut, while the card keeps the whole formatted title"
+  },
+  "sidebar_swipe.SidebarSwipe.test_animation_can_be_disabled_and_reenabled_live_without_disabling_switching": {
+    "swift": [
+      "SidebarPagerTests.testWithAnimationOffAFullSwipeStillSwitchesAtOnceAndAnimationBackOnPreviewsTheSwipeAgain",
+      "SidebarPagerTests.testAnimationTurnedOffMidSwipeReturnsThePagesAtOnce"
+    ],
+    "asserts": "with animation off a swipe does not move the pages but a full swipe still switches to Sessions at once; animation back on previews the swipe again"
+  },
+  "sidebar_swipe.SidebarSwipe.test_swiping_past_either_end_stays_on_that_view": {
+    "swift": [
+      "SidebarPagerTests.testASwipePastEitherEndStaysOnThatView"
+    ],
+    "asserts": "a released swipe right on Topics stays on Topics and a swipe left on Sessions stays on Sessions"
+  },
   "sidebar_swipe.SidebarSwipe.test_the_switch_shows_a_hidden_sidebar_in_the_other_mode": {
     "swift": [
       "AppWindowsTests.testSidebarModeSwitchFlipsTheShownModeShowsAHiddenSidebarAndExplainsARemoteAppWindow"
     ],
     "asserts": "Swift asserts the switch shows a hidden sidebar in the other mode; view menu check keeps the wiring"
+  },
+  "sidebar_swipe.SidebarSwipeBurst.test_a_burst_of_swipes_rebuilds_no_page_and_drives_no_swiftui_frame": {
+    "swift": [
+      "SidebarRenderingTests.testModeSwitchesOfTheRealSidebarRunNoCardBodies",
+      "SidebarPagerTests.testASwipeMovesOnlyTheLayersWithoutASwiftUIUpdateOfThePages"
+    ],
+    "asserts": "10 mode switches of the hosted real SidebarView with 15 Topics run at most 30 card bodies; XCTExpectFailure, as the e2e check was expectedFailure (bf1fc3a), and the Swift test reproduces the failure"
   },
   "tmux_events.TmuxEvents.test_control_client_listens_from_the_session_the_terminal_shows_and_makes_none": {
     "swift": [
@@ -608,11 +713,32 @@
     ],
     "asserts": "same paging rule"
   },
+  "topics_option_sidebar.TopicsOptionSidebar.test_a_select_topic_url_shows_the_window_of_that_topic": {
+    "swift": [
+      "TopicsTests.testASelectTopicURLShowsThatTopic",
+      "RouterTests.testATopicRequestUsesOnlyOpenRecordsAndDelegatesReopenOnARead"
+    ],
+    "asserts": "muxify://select?topic= goes through WorkspaceStore.handle to the Router's Topic request and shows that Topic once a read of tmux can attach"
+  },
   "topics_option_sidebar.TopicsOptionSidebar.test_move_up_and_move_down_move_the_topic_card_and_save_the_order": {
     "swift": [
       "TopicServiceCardTests.testMoveAppliesTheStepOfTheCardAndARefusedStepChangesNothing"
     ],
     "asserts": "order saved"
+  },
+  "topics_option_sidebar.TopicsOptionSidebar.test_new_topic_stays_empty_until_adding_its_first_session": {
+    "swift": [
+      "TopicServiceTests.testAddSessionAnswersWithTheIdsOfTheSessionWindowAndPaneThatItMade",
+      "TopicsTests.testASessionWhoseTopicOptionIsUnsetGoesBackToNoTopicAndLeavesItsTopicDormantOrEmpty",
+      "RouterTests.testAnEmptyTopicPageEntersTheWindowThatAppears"
+    ],
+    "asserts": "a new Topic has no Sessions and shows Empty; Add a Session starts it in its SessionPath with the Topic option, the record remembers its name and directory, and the Empty Topic page enters the Window that appears"
+  },
+  "topics_option_sidebar.TopicsOptionSidebar.test_session_returns_to_no_topic_when_topic_option_is_unset": {
+    "swift": [
+      "TopicsTests.testASessionWhoseTopicOptionIsUnsetGoesBackToNoTopicAndLeavesItsTopicDormantOrEmpty"
+    ],
+    "asserts": "with @muxify_topic set the Session is in its live Topic; unset, it is in No Topic and the Topic is Dormant if it remembers the Session, else Empty"
   },
   "topics_option_sidebar.TopicsOptionSidebar.test_session_with_unknown_topic_stays_in_no_topic": {
     "swift": [
@@ -638,11 +764,72 @@
     ],
     "asserts": "with ReopenAtLaunchTests:40"
   },
+  "topics_reopen_at_launch.ReopenAtLaunchOn.test_a_launch_reopens_no_settled_or_empty_topic_and_opens_no_start_a_session_palette": {
+    "swift": [
+      "ReopenAtLaunchTests.testALaunchThatReopensTopicsOpensNoStartASessionPalette",
+      "ReopenAtLaunchTests.testTheKeyOnReopensEveryDormantOpenTopicAndBoardSessionAndNoSettledEmptyOrLiveOne"
+    ],
+    "asserts": "a launch with no Session offers Start a Session\u2026 without the key, and with reopen_at_launch sends only the Dormant Topic's Reopen and opens no palette"
+  },
+  "topics_reopen_at_launch.ReopenAtLaunchOn.test_reopen_runs_a_panes_resume_command_and_resumes_an_agent_through_its_launcher": {
+    "swift": [
+      "TopicServiceTests.testReopenRunsAPanesResumeCommandAndResumesAnAgentThroughItsLauncherInARealShell"
+    ],
+    "asserts": "Reopen on a throwaway tmux server makes a real /bin/sh run the remembered Resume Command and the Agent's Launcher with '--resume abc'"
+  },
+  "topics_session_order_sidebar.TopicsSessionOrderSidebar.test_move_up_keeps_the_users_order_in_the_record_and_sort_by_creation_ends_it": {
+    "swift": [
+      "TopicServiceSessionTests.testMovingASessionKeepsTheTopicsSessionsInThatOrderAndSortingByCreationLetsThemGo",
+      "TopicsTests.testMoveUpAndSortSessionsByCreationSendTheirRequests",
+      "TopicSessionOrderTests.testRememberingKeepsAManualOrderAndANewSessionAtItsEnd"
+    ],
+    "asserts": "a new Topic has no manual order (so Sort Sessions by Creation is not offered), Move Up and Sort send their requests, the service keeps then ends the manual order, and remembering a later tmux change keeps it"
+  },
+  "topics_session_order_sidebar.TopicsSessionOrderSidebar.test_sessions_follow_their_creation_oldest_first_and_newest_first_with_the_config": {
+    "swift": [
+      "TopicsTests.testTheConfigsSessionOrderOrdersACardsSessionsByCreationAndAReloadOrdersThemAgain",
+      "TopicSessionOrderTests.testWithoutAManualOrderSessionsFollowTheirCreationInTheConfigsOrder"
+    ],
+    "asserts": "a store's card lists its Sessions oldest first by default and newest first after a Config reload with topics.session_order: newest_first"
+  },
   "topics_tags_sidebar.TopicsTagsSidebar.test_an_empty_tags_format_part_hides_the_tags": {
     "swift": [
       "SidebarFormatTests.testTheTagsPartGivesOneItemPerTagAndAnEmptyItemShowsNoTag"
     ],
     "asserts": "empty item shows no tag"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_by_default_no_card_shows_tags_and_edit_tags_is_still_offered": {
+    "swift": [
+      "PaletteTopicTests.testWithTagsInTheConfigAndNoTagPlacementNoCardShowsTagsAndEditTagsIsStillOffered",
+      "SidebarFormatTests.testConfigParsesTheTagsPartPerModeAndTheTagPlacement"
+    ],
+    "asserts": "with Tags in the Config and no tag_placement the card has no Tags (with corner it has), and Edit Tags\u2026 is in Commands for the Topic shown"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_topic_tags_names_the_tags_of_an_agents_topic": {
+    "swift": [
+      "SidebarFormatContextTests.testTopicTagsGiveAnAgentTheTagsOfItsTopicInTheConfigsOrder"
+    ],
+    "asserts": "an Agent title Format '#{topic_tags}' from the Config expands to its Topic's Tags in Config order, '#work #personal'"
+  },
+  "topics_unread.TopicsUnread.test_dormant_and_settled_records_and_all_read": {
+    "swift": [
+      "TopicServiceTests.testADormantAndAnOldSettledTopicTakeTheirMarksAndMarkAllAsReadClearsThem",
+      "NotificationsTests.testTopicUnreadIsIndependentOfAgentsAndNotificationSettings"
+    ],
+    "asserts": "a Dormant and a Settled Topic take Mark Unread, the Settled card shows it, and Mark All as Read clears them and an old hidden Settled Topic"
+  },
+  "topics_unread.TopicsUnread.test_empty_topic_can_be_marked_without_a_running_tmux_server": {
+    "swift": [
+      "TopicServiceTests.testATopicMarkChangesWithoutARunningTmuxServer",
+      "ReadDecisionTests.testWithoutTmuxOnlyATopicMarkCanChange"
+    ],
+    "asserts": "with the tmux server killed the service marks a Topic Unread then Read, and the app's decision allows both marks of a Topic without tmux"
+  },
+  "topics_unread.TopicsUnread.test_shell_and_working_topics_mark_without_changing_agent_status": {
+    "swift": [
+      "TopicServiceTests.testMarkReadChangesTheTopicUnreadOnlyForATopicAndEachAgentInItsScope"
+    ],
+    "asserts": "Mark Unread of a Topic marks the Topic, makes neither the shell Pane nor the working Agent Unread, and changes no Agent's Status"
   },
   "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_add_session_checks_out_an_existing_branch_in_a_new_worktree_from_the_start_step": {
     "swift": [
@@ -726,6 +913,13 @@
       "UpdateModelTests.testCheckOffRunsNoBackgroundCheckButCheckForUpdatesStillWorks"
     ],
     "asserts": "367 asserts no background check and its log with check off, and that Check for Updates still checks; Sparkle wiring kept by the command check"
+  },
+  "window_parts_sidebar.WindowPartsSidebar.test_empty_parts_hide_icons_and_badges_in_both_modes": {
+    "swift": [
+      "SidebarFormatTests.testWindowPartsDistinguishNativeHiddenAndCustomPerMode",
+      "SidebarRenderingTests.testEmptyWindowPartsDrawNoAppIconAndNoBadge"
+    ],
+    "asserts": "plain left/right '' give empty parts and the title in both modes, and the drawn Window row with them has less ink than the native row with its app icon"
   },
   "window_parts_sidebar.WindowPartsSidebar.test_the_pane_badge_glows_while_a_pane_is_zoomed": {
     "swift": [

@@ -22,6 +22,8 @@ final class AgentUnreadTests: XCTestCase {
             XCTAssertNil(AgentUnread.change(for: pane(status), previousStatus: "working", reading: .visiting, manualRead: false))
             XCTAssertEqual(AgentUnread.change(for: pane(status), previousStatus: "working", reading: .away, manualRead: false), true)
             XCTAssertEqual(AgentUnread.change(for: pane(status, unread: true), previousStatus: status, reading: .visiting, manualRead: false), false)
+            XCTAssertNil(AgentUnread.change(for: pane(status, unread: true), previousStatus: status, reading: .away, manualRead: false),
+                         "an Unread Agent in a Window that the user does not visit stays Unread")
         }
     }
 
