@@ -6,7 +6,7 @@ import MuxifyCore
 /// bundled Extension of every Agent whose config directory exists, then shows
 /// what it printed.
 enum ExtensionInstaller {
-    static func run() {
+    @MainActor static func run() {
         guard let script = Bundle.main.resourceURL?.appendingPathComponent("extensions/install.sh"),
               FileManager.default.fileExists(atPath: script.path)
         else {
@@ -15,7 +15,7 @@ enum ExtensionInstaller {
         }
         DispatchQueue.global(qos: .userInitiated).async {
             let (failed, text) = execute(script)
-            DispatchQueue.main.async { showAlert(failed: failed, text: text) }
+            Task { @MainActor in showAlert(failed: failed, text: text) }
         }
     }
 
@@ -55,12 +55,8 @@ enum ExtensionInstaller {
         String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private static func showAlert(failed: Bool, text: String) {
-        let alert = NSAlert()
-        alert.messageText = failed ? "Couldn't install Extensions" : "Extensions installed"
-        alert.informativeText = text
-        alert.alertStyle = failed ? .warning : .informational
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+    @MainActor private static func showAlert(failed: Bool, text: String) {
+        ModalAlert.show(ModalAlert.Request(title: failed ? "Couldn't install Extensions" : "Extensions installed",
+                                              text: text, style: failed ? .warning : .informational))
     }
 }

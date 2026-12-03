@@ -6,14 +6,10 @@ import MuxifyCore
 /// that Muxify starts already find it on the PATH that `AppEnvironment` sets;
 /// the link is for other terminals, scripts, and servers started before Muxify.
 enum CommandLineToolInstaller {
-    static func run() {
+    @MainActor static func run() {
         let (failed, text) = install()
-        let alert = NSAlert()
-        alert.messageText = failed ? "Couldn't install the command line tool" : "Command line tool installed"
-        alert.informativeText = text
-        alert.alertStyle = failed ? .warning : .informational
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        ModalAlert.show(ModalAlert.Request(title: failed ? "Couldn't install the command line tool" : "Command line tool installed",
+                                              text: text, style: failed ? .warning : .informational))
     }
 
     private static func install() -> (failed: Bool, text: String) {

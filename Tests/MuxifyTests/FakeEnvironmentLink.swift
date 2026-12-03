@@ -106,6 +106,14 @@ final class FakeEnvironmentLink: EnvironmentLink {
         throw EnvironmentLinkError.unsupported("Topics")
     }
 
+    /// Every set of Topics a visit marked read, in order. The default would write through `writeTopics`, which
+    /// this link does not do.
+    private(set) var topicsMarkedRead: [Set<String>] = []
+
+    func markTopicsRead(_ ids: Set<String>) async throws {
+        topicsMarkedRead.append(ids)
+    }
+
     func environmentService(sessionPaths: [SessionPath], topics: Config.Topics, notifications: Config.Notifications,
                             worktreesRoot: String?) -> EnvironmentService? { nil }
 
