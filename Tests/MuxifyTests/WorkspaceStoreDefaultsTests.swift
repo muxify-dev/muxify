@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+import MuxifyTestSupport
 
 /// A store keeps its view state in the UserDefaults it is given, so tests running at the same time never share it.
 @MainActor
@@ -44,5 +45,24 @@ final class WorkspaceStoreDefaultsTests: XCTestCase {
         store.reloadVisits()
         XCTAssertEqual(store.visits.last(phone), Date(timeIntervalSince1970: 30), "a visit that the Host CLI saved for the phone")
         XCTAssertEqual(store.visits.last(app), Date(timeIntervalSince1970: 10))
+    }
+
+    func testGoToRanksTheTopicVisitedLastFirstAlsoInAStoreMadeAgainOnTheSameStateDatabase() throws {
+        let visits = isolatedVisits()
+        // What the store writes when the user goes to a Window of sw-first, then of sw-second.
+        try visits.add([.topic(.topic("sw-first")): Date(timeIntervalSince1970: 100)])
+        try visits.add([.topic(.topic("sw-second")): Date(timeIntervalSince1970: 200)])
+        let records = ["sw-first", "sw-second"].map { TopicRecord(id: $0, title: $0) }
+        let windows = [TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "beta/sw-first", topicID: "sw-first"),
+                       TmuxWindow.fixture(id: "@2", sessionID: "$2", sessionName: "beta/sw-second", topicID: "sw-second")]
+        for restart in [false, true] {
+            let link = FakeEnvironmentLink()
+            link.initial = [.topics(TopicContents(records: records)),
+                            .snapshot(TmuxSnapshot(windows: windows, clients: [], panes: [], serverRunning: true, serverID: "test"))]
+            let store = store(on: link, visits: visits)
+            store.palette.toggle(store.config.goToPalette)
+            XCTAssertEqual(store.palette.results.rows.map(\.id).filter { $0.hasPrefix("topic-") }, ["topic-sw-second", "topic-sw-first"],
+                           restart ? "the store made again lost the visit order" : "the Topic visited last is not first")
+        }
     }
 }

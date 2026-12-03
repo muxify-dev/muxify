@@ -102,22 +102,6 @@ class QuickSwitchHints(unittest.TestCase):
         time.sleep(0.45)
         self.assertFalse(self.s.has('hint-topic-first'), 'hidden Sidebar has Hints')
 
-    def test_hidden_browser_tab_shortcut_selects_and_shows_browser(self):
-        if self.s.has('browser-panel'):
-            self.s.act('press', 'toggle-browser')
-        self.input('Hold Option')
-        time.sleep(0.45)
-        self.assertFalse(any(key.startswith('hint-tab-') for key in self.s.ids()), 'hidden Browser has Tab Hints')
-        self.input('Press ⌥2')
-        self.s.wait_rows(lambda rows: self.s.has('browser-panel', rows), 'Tab shortcut did not show Browser')
-        wait(lambda: self.s.tmux('show-option', '-wqv', '-t', self.first, '@muxify_active_tab') == '1',
-             'Tab shortcut did not select the second Tab')
-        self.input('Release modifiers')
-        self.input('Hold Option')
-        rows = self.s.wait_rows(lambda rows: len([key for key in self.s.ids(rows) if key.startswith('hint-tab-') and str(self.value(key, rows)).startswith('⌥')]) == 2,
-                               'the Browser did not show both Tab Hints')
-        self.assertTrue(self.s.has('hint-terminal', rows))
-
     def test_opening_the_palette_clears_held_hints(self):
         self.input('Hold Control')
         self.s.wait_rows(lambda rows: self.value('hint-topic-first', rows) == '⌃1', 'no held Hint')
@@ -139,28 +123,6 @@ class QuickSwitchHints(unittest.TestCase):
             self.assertEqual(self.s.row('hint-session-' + card, rows).get('accessibilityValue'), '⌃' + str(index))
         self.input('Press ⌃' + str(cards.index(self.no_topic_session) + 1))
         self.s.wait_shown(self.no_topic)
-
-    def test_rest_defaults_and_live_surface_switches(self):
-        self.assertEqual(self.value('hint-topic-first'), '1')
-        self.assertFalse(self.s.has('hint-window-' + self.first))
-        if not self.s.has('browser-panel'):
-            self.s.act('press', 'toggle-browser')
-        rows = self.s.wait_rows(lambda rows: len([key for key in self.s.ids(rows) if key.startswith('hint-tab-')]) == 2,
-                               'rest Tab Hints missing')
-        self.assertEqual(sorted(self.value(key, rows) for key in self.s.ids(rows) if key.startswith('hint-tab-')), ['1', '2'])
-        self.assertFalse(self.s.has('hint-terminal'))
-        self.configure('hints:\n  windows: {always: true}\n', '  select_card_1: [ctrl+j, ctrl+k]\n')
-        self.s.wait_rows(lambda rows: self.value('hint-topic-first', rows) == 'J'
-                         and self.value('hint-window-' + self.first, rows) == '1', 'live rest keys did not update')
-        self.configure('hints:\n  cards: {always: false, hold: false}\n  windows: {always: false, hold: false}\n  tabs: {always: false, hold: false}\n  terminal: {hold: false}\n')
-        self.s.wait_rows(lambda rows: not any(key.startswith('hint-') for key in self.s.ids(rows)), 'disabled rest Hints remain')
-        for modifier in ['Control', 'Command', 'Option']:
-            self.input('Release modifiers')
-            self.input('Hold ' + modifier)
-            time.sleep(0.45)
-            self.assertFalse(any(key.startswith('hint-') for key in self.s.ids()), 'disabled hold Hints remain')
-        self.input('Press ⌃2')
-        self.s.wait_rows(lambda rows: self.s.has('empty-topic-title', rows), 'disabled Hints disabled shortcut')
 
     def test_window_shortcut_uses_current_session_order(self):
         self.select(self.second)

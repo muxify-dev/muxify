@@ -208,10 +208,6 @@ class HeaderNavigation(unittest.TestCase):
         self.wait_head('header-feature')
         self.assertEqual(self.s.row('toggle-git-view')['accessibilityValue'], 'off')
 
-    def test_detached_head_shows_short_commit(self):
-        self.git('checkout', '--detach')
-        self.wait_head(self.git('rev-parse', '--short', 'HEAD'))
-
     def new_window(self, name):
         return self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', self.name + ':',
                            '-n', name, '-c', str(self.repo), SHELL)

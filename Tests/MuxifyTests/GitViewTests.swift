@@ -956,6 +956,9 @@ final class GitScriptTests: XCTestCase {
         let gone = directory.url.appendingPathComponent("gone").path
         XCTAssertEqual(GitHeadRead(.success(try run(GitHeadRead.script, gone))), .unknown,
                        "a folder that is gone is not known to be outside a repository")
+        let commit = try run("cd \"$1\" && git checkout -q --detach && git rev-parse --short HEAD", repository)
+        XCTAssertEqual(GitHeadRead(.success(try run(GitHeadRead.script, repository))),
+                       .repository(head: commit.trimmingCharacters(in: .whitespacesAndNewlines)), "a detached HEAD reads as its short commit")
     }
 
     private func change(_ path: String, _ groups: String) throws -> GitPatch {

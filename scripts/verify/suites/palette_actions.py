@@ -71,21 +71,6 @@ class PaletteActions(unittest.TestCase):
     def pane_window(self, pane):
         return self.s.tmux('display-message', '-p', '-t', pane, '#{window_id}')
 
-    def test_commands_new_topic_back_restores_search_and_cancel_creates_nothing(self):
-        before = self.records()
-        self.s.open_palette('Commands', 'New Topic')
-        self.s.act('press', 'palette-row-command-New Topic')
-        self.s.wait_rows(lambda rs: 'New Topic' in (self.s.row('palette-breadcrumb', rs).get('accessibilityLabel', '')
-                                                  + self.s.row('palette-breadcrumb', rs).get('accessibilityValue', '')),
-                         'The Command did not open its Text step')
-        self.s.act('action', 'palette-search', 'Back')
-        self.s.wait_rows(lambda rs: self.s.row('palette-search', rs).get('accessibilityValue') == 'New Topic',
-                         'Back did not restore the Commands search')
-        self.s.act('press', 'palette-row-command-New Topic')
-        self.s.type_query('Do not create this')
-        self.s.act('action', 'palette-search', 'Close')
-        self.assertEqual(self.records(), before)
-
     def test_commands_can_create_a_tmux_window(self):
         before = self.s.tmux('list-windows', '-t', self.session, '-F', '#{window_id}').splitlines()
         self.s.open_palette('Commands', 'New tmux Window')
@@ -122,20 +107,6 @@ class PaletteActions(unittest.TestCase):
         self.s.wait_shown(self.pane_window(self.pane))
         self.assertEqual(self.pane_window(self.other_pane), self.window)
         moved_session = self.s.tmux('display-message', '-p', '-t', self.pane, '#{session_id}')
-        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', moved_session, '@muxify_topic'), record['id'])
-
-    def test_move_window_keeps_both_panes_together(self):
-        self.open_move()
-        self.s.act('press', 'palette-scope-window')
-        self.s.type_query('Named Window Topic')
-        self.s.act('press', 'palette-accept')
-        record = wait(lambda: next((r for r in self.records() if r.get('title') == 'Named Window Topic'), None),
-                      'Move did not create the Window Topic')
-        moved_session = wait(lambda: (lambda sid: sid if sid != self.session else None)(
-            self.s.tmux('display-message', '-p', '-t', self.window, '#{session_id}')), 'The Window did not move')
-        self.s.wait_shown(self.window)
-        self.assertEqual(self.pane_window(self.pane), self.window)
-        self.assertEqual(self.pane_window(self.other_pane), self.window)
         self.assertEqual(self.s.tmux('show-options', '-qv', '-t', moved_session, '@muxify_topic'), record['id'])
 
     def test_kill_window_requires_confirm_after_accept_toggle_and_row_press(self):

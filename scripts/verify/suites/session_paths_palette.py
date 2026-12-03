@@ -1,17 +1,10 @@
-"""The Session Paths that a palette lists right after the app starts, before discovery finishes, and Start a Session
-on a server with no Session of the user's.
-
-The app saves each discovery's output in the state folder. After a restart the palette lists those Session Paths at
-once, and the new discovery replaces them when it finishes. A `git` first in the app's PATH holds discovery after the
-restart until the check lets it go, so the check sees the saved list before the new one.
+"""Start a Session on a server with no Session of the user's.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.session_paths_palette
 """
 
 import os
-import shlex
-import shutil
 import subprocess
 import time
 import unittest
@@ -33,7 +26,6 @@ class SessionPathsPalette(unittest.TestCase):
         (s.root/'config/muxify/config.yaml').write_text('sessions:\n  paths:\n    - path: ' + str(cls.projects) + '/*\n'
                                                        'command_palettes:\n'
                                                        '  - {name: Go to…, sources: [sessions]}\n')
-        cls.cache = s.root/'state/muxify/session-paths/local.json'
         s.tmux('new-session', '-d', '-s', 'base', '-c', str(s.root), '/bin/zsh -f')
         s.launch(LAUNCH_ARGS)
 
@@ -90,40 +82,6 @@ class SessionPathsPalette(unittest.TestCase):
         self.assertEqual(os.path.realpath(path), os.path.realpath(self.saved))
         self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=saved-repo', '@muxify_topic'), '', 'the Session has a Topic')
         self.assertNotIn('main', self.sessions())
-
-    def test_the_last_found_session_paths_show_right_after_a_restart_until_discovery_finishes(self):
-        wait(self.cache.exists, 'the first discovery saved no output at %s' % self.cache, seconds=20)
-        newcomer = self.projects/'newcomer'
-        newcomer.mkdir()
-        # Discovery waits in the shim until the file `go` exists. A check that ends before it lets discovery go on.
-        shim = self.s.root/'held-git'
-        shim.mkdir()
-        go = shim/'go'
-        self.addCleanup(go.touch)
-        real_git = shutil.which('git', path=self.s.app_env['PATH']) or '/usr/bin/git'
-        (shim/'git').write_text('#!/bin/sh\n'
-                                f'case " $* " in *" config --bool core.bare "*) while [ ! -e {shlex.quote(str(go))} ]; do sleep .1; done ;; esac\n'
-                                f'exec {shlex.quote(real_git)} "$@"\n')
-        os.chmod(shim/'git', 0o755)
-        self.s.app_env['PATH'] = str(shim) + ':' + self.s.app_env['PATH']
-
-        self.s.restart_app(LAUNCH_ARGS)
-        self.s.open_palette('Go to…')
-        def listed():
-            self.search('repo')
-            return self.s.has(self.row(self.saved))
-        wait(listed, 'the saved Session Path is not in the palette after the restart', seconds=10)
-        self.search('newcomer')
-        time.sleep(1)
-        self.assertFalse(self.s.has(self.row(newcomer)),
-                         'a folder made after the save is listed while discovery waits, so the list is not the saved one')
-        go.touch()
-
-        def discovered():
-            self.search('newcomer')
-            return self.s.has(self.row(newcomer))
-        wait(discovered, 'the finished discovery did not replace the saved Session Paths', seconds=30)
-
 
 if __name__ == '__main__':
     unittest.main()

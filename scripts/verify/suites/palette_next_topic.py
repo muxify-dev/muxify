@@ -74,9 +74,5 @@ class PaletteNextTopic(unittest.TestCase):
     def test_settle_opens_the_topic_below(self):
         self.check_next('below')
 
-    def test_settle_opens_no_topic_when_no_other_topic_remains(self):
-        self.check_next('none')
-
-
 if __name__ == '__main__':
     unittest.main()

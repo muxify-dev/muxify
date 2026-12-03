@@ -58,7 +58,15 @@ final class FakeEnvironmentLink: EnvironmentLink {
     }
 
     func snapshotNow() throws -> TmuxSnapshot { throw TmuxError.notReady }
-    func sessionPathOutput(roots: [SessionPathRoot], arguments: [String]) async throws -> String? { nil }
+    /// What a look for SessionPaths answers, which may wait, as a slow look does; nil answers nil, as a link that cannot look.
+    var sessionPathAnswer: (([SessionPathRoot]) async -> String?)?
+    /// How many looks for SessionPaths the store asked for.
+    private(set) var sessionPathLooks = 0
+
+    func sessionPathOutput(roots: [SessionPathRoot], arguments: [String]) async throws -> String? {
+        sessionPathLooks += 1
+        return await sessionPathAnswer?(roots)
+    }
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String { throw TmuxError.notReady }
 
     func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
@@ -100,6 +108,13 @@ final class FakeEnvironmentLink: EnvironmentLink {
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
         requests.append(request)
         return requestAnswer(request)
+    }
+
+    /// What Settle offers for a Topic; nil answers nil, as a link with no service.
+    var settleAnswer: [TopicSettleSession]?
+
+    func settleChoices(for target: EnvironmentTarget, local: EnvironmentService?) async -> Result<[TopicSettleSession], TopicFailure>? {
+        settleAnswer.map { .success($0) }
     }
 
     /// What Forget offers for a Topic; nil answers nil, as a link with no service.
@@ -246,16 +261,16 @@ final class FakeEnvironmentLink: EnvironmentLink {
 
 extension XCTestCase {
     /// A store on `link` that runs its requests there and has subscribed, so it shows what `link.initial` holds.
-    /// Its Config, defaults and visits are this test's own.
+    /// Its Config, defaults and visits are this test's own; a test that makes a store again gives it the same `visits`.
     @MainActor
-    func store(on link: FakeEnvironmentLink, config: String = "") -> WorkspaceStore {
+    func store(on link: FakeEnvironmentLink, config: String = "", visits: VisitStore? = nil) -> WorkspaceStore {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-fake-link-\(UUID().uuidString).yaml").path
         try? config.write(toFile: path, atomically: true, encoding: .utf8)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
         // A read the store applies asks whether the app is active.
         _ = NSApplication.shared
         link.runsRequests = true
-        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: visits ?? isolatedVisits()) { _ in link }
         store.startLinkForTesting()
         return store
     }

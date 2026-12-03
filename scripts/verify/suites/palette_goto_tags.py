@@ -19,22 +19,6 @@ class PaletteGoToTags(PaletteFixture):
     def chips(self, rs):
         return [key[len('palette-tag-'):] for key in self.s.ids(rs) if key.startswith('palette-tag-')]
 
-    def test_tags_show_their_name_and_a_tag_with_no_topic_or_no_definition_is_not_listed(self):
-        s = self.s
-        self.topic('gd-one', 31, tags=['gplain', 'gorphan'])
-        rs = self.s.open_palette('Go to…', '#')
-        rs = s.wait_rows(lambda rs: s.has('palette-row-tag-gplain', rs), 'the Tag is not listed')
-        self.assertIn('#gplain', self.text('palette-row-tag-gplain', rs), 'the Tag row does not show the Tag name')
-        self.assertFalse(s.has('palette-row-tag-gorphan', rs), 'a Tag the Config does not define is listed')
-        self.assertFalse(s.has('palette-row-tag-gempty', rs), 'a Tag that no Topic has is listed as a filter')
-        self.s.type_query('#gpla')
-        rs = s.wait_rows(lambda rs: s.has('palette-row-tag-gplain', rs), 'the name of a Tag does not find it')
-        self.assertIn('#gplain', s.row('palette-row-topic-gd-one', rs).get('accessibilityLabel', ''),
-                      'the Topic row does not show the name of its Tag')
-        self.assertNotIn('#gorphan', s.row('palette-row-topic-gd-one', rs).get('accessibilityLabel', ''),
-                         'the Topic row shows a Tag the Config does not define')
-        s.act('action', 'palette-search', 'Close')
-
     def test_return_on_a_tag_row_filters_by_the_tag_and_back_removes_the_filter(self):
         s = self.s
         self.topic('gf-open', 11, tags=['gfilter'])

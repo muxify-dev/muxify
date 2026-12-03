@@ -2,7 +2,7 @@
 
 The Sidebar shows the user's Sessions and Windows. The user swipes between the Topics page and the Sessions page, selects and drags Window rows, and reads a hover label on a row whose title is cut off. When a Session's last Window closes, the Terminal opens another Session. The header shows the Session name and the Windows.
 
-Suites: `sidebar_layout` `sidebar_pager_scroll` `sidebar_swipe` `window_order_sidebar` `window_parts_sidebar` `hover_labels_sidebar` `window_close` `local_session_end` `remote_session_end` `session_identity` `header_navigation` `tmux_events`
+Suites: `sidebar_layout` `sidebar_pager_scroll` `sidebar_swipe` `window_order_sidebar` `window_parts_sidebar` `hover_labels_sidebar` `window_close` `local_session_end` `remote_session_end` `header_navigation` `tmux_events`
 Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sources/Muxify/UI/HeaderWindowSelector.swift` `Sources/Muxify/UI/Environment*` `Sources/Muxify/UI/RowMark.swift` `Sources/Muxify/UI/ScrollDriver.swift` `Sources/Muxify/UI/SwitchPace.swift` `Sources/Muxify/UI/WindowDragArea.swift` `Sources/Muxify/Tmux/*` `Sources/Muxify/Workspace/WindowNavigation.swift` `Sources/Muxify/Workspace/PaneFinder.swift` `Sources/Muxify/Workspace/FocusRule.swift` `Sources/Muxify/Workspace/ObservedCache.swift` `Sources/Muxify/Workspace/ConnectionCleanup.swift` `Sources/MuxifyCLI/Session*`
 
 ## Sub-features
@@ -13,7 +13,6 @@ Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sourc
 - `hover-labels` opens a label with the whole title over a cut-off Window row (`hover_labels_sidebar`).
 - `window-close` follows tmux to the Window it chose after the shown Window closes (`window_close`).
 - `session-end` opens another Session when the last Window of a Local or Remote Session closes, and closes Muxify after the last Session (`local_session_end`, `remote_session_end`).
-- `session-identity` keeps exact-name launches and move destinations (`session_identity`).
 - `header` shows the Session name and the Window list in the titlebar (`header_navigation`).
 - `tmux-events` listens to tmux through one control Client (`tmux_events`).
 

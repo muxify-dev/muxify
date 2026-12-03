@@ -313,4 +313,95 @@ final class BenchTests: XCTestCase {
         let sessions = BoardModel(records: records, windows: windows, config: Config(), selection: TopicSelection(), mode: .sessions)
         XCTAssertNil(sessions.isBenchShown)
     }
+
+    // MARK: The Commands of the Board
+
+    /// A store whose link has `records` behind a Bench line after the first `above` cards.
+    @MainActor
+    private func boardStore(_ records: [TopicRecord], above: Int) -> (FakeEnvironmentLink, WorkspaceStore) {
+        let line = BenchLineFixture(records: records, above: above)
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: line.records, benchLine: line.benchLine))]
+        let store = store(on: link)
+        store.sidebarMode = .board
+        return (link, store)
+    }
+
+    /// Runs `command` from Commands and waits for the request that it sends.
+    @MainActor
+    private func run(_ command: PaletteCommand, on link: FakeEnvironmentLink, by store: WorkspaceStore) async -> EnvironmentRequest? {
+        let sent = link.requests.count
+        store.palette.run(command)
+        await eventually("\(command.rawValue) sent no request") { link.requests.count > sent && !store.changingTopic }
+        return link.requests.last
+    }
+
+    @MainActor
+    func testRaiseAndLowerTheBenchLineCommandsMoveTheLinePastOneCard() async {
+        let (link, store) = boardStore([topic("a", order: 0), topic("b", order: 1), topic("c", order: 2)], above: 2)
+        XCTAssertTrue(store.palette.commands.contains(.raiseBenchLine))
+        XCTAssertTrue(store.palette.commands.contains(.lowerBenchLine))
+        let raise = await run(.raiseBenchLine, on: link, by: store)
+        XCTAssertEqual(raise, EnvironmentRequest(.moveBenchLine(.up)))
+        let lower = await run(.lowerBenchLine, on: link, by: store)
+        XCTAssertEqual(lower, EnvironmentRequest(.moveBenchLine(.down)))
+    }
+
+    @MainActor
+    func testMoveTopicDownAndUpMoveTheCardOfTheLocationAndKeepTheLocation() async {
+        let (link, store) = boardStore([topic("a", order: 0), topic("b", order: 1), topic("c", order: 2), topic("d", order: 3)], above: 2)
+        store.showTopic(.topic("b"))
+        XCTAssertEqual(store.location, .emptyTopic(.topic("b")))
+        let down = await run(.moveTopicDown, on: link, by: store)
+        XCTAssertEqual(down, EnvironmentRequest(.moveCard(.down), target: .topic(.id("b"))))
+        XCTAssertEqual(store.location, .emptyTopic(.topic("b")), "Move Topic Down left the Location")
+        // The Host moves b across the line, a c | b d, and the next read of tmux follows.
+        let moved = BenchLineFixture(records: [topic("a", order: 0), topic("c", order: 1), topic("b", order: 2), topic("d", order: 3)], above: 2)
+        link.send(.topics(TopicContents(records: moved.records, benchLine: moved.benchLine)))
+        link.send(.snapshot(TmuxSnapshot(windows: [], clients: [], panes: [], serverRunning: true, serverID: "test")))
+        let up = await run(.moveTopicUp, on: link, by: store)
+        XCTAssertEqual(up, EnvironmentRequest(.unbenchTopic, target: .topic(.id("b"))), "Move Topic Up from the Bench is Unbench")
+        XCTAssertEqual(store.location, .emptyTopic(.topic("b")), "Move Topic Up left the Location")
+    }
+
+    @MainActor
+    func testTheMoveTopicUpRowShowsItsShortcutAndMovesTheActiveTopicUp() async throws {
+        let (link, store) = boardStore([topic("pinned", order: -300, pinned: true), topic("upper", order: -200), topic("current", order: 0)], above: 3)
+        store.showTopic(.topic("current"))
+        store.palette.toggle(.commands)
+        store.palette.query = "Move Topic Up"
+        let row = try XCTUnwrap(store.palette.results.rows.first { $0.id == "command-Move Topic Up" }, "Move Topic Up is not in Commands")
+        XCTAssertEqual(row.trailing, "⌥⌘↑")
+        store.palette.perform(.jumpTo, on: row)
+        await eventually("Move Topic Up sent no request") { link.requests.count == 1 && !store.changingTopic }
+        XCTAssertEqual(link.requests, [EnvironmentRequest(.moveCard(.up), target: .topic(.id("current")))])
+    }
+
+    @MainActor
+    func testCommandsOfferPinForATopicThatIsNotPinnedAndUnpinForAPinnedOne() async {
+        let (link, store) = boardStore([topic("loose", order: 0), topic("held", order: 1, pinned: true)], above: 2)
+        store.showTopic(.topic("loose"))
+        XCTAssertTrue(store.palette.commands.contains(.pinTopic))
+        XCTAssertFalse(store.palette.commands.contains(.unpinTopic), "Unpin shows for a Topic that is not Pinned")
+        let pin = await run(.pinTopic, on: link, by: store)
+        XCTAssertEqual(pin, EnvironmentRequest(.pin, target: .topic(.id("loose"))))
+
+        store.showTopic(.topic("held"))
+        XCTAssertTrue(store.palette.commands.contains(.unpinTopic))
+        XCTAssertFalse(store.palette.commands.contains(.pinTopic), "Pin shows for a Pinned Topic")
+        let unpin = await run(.unpinTopic, on: link, by: store)
+        XCTAssertEqual(unpin, EnvironmentRequest(.unpin, target: .topic(.id("held"))))
+    }
+
+    @MainActor
+    func testSettleOfTheOnlyTopicSaysThatNoTopicOpensNext() async {
+        XCTAssertEqual(model(inPlay: 1, at: "a", records: [topic("a", order: 0)]).nextTopic(after: .topic("a")), .noTopic,
+                       "with no other Topic, No Topic")
+        let (link, store) = boardStore([topic("alone", order: 0)], above: 1)
+        link.settleAnswer = []
+        store.showTopic(.topic("alone"))
+        store.presentSettleTopic()
+        await eventually("Settle did not finish checking Sessions and Worktrees") { store.palette.canAccept }
+        XCTAssertEqual(store.palette.stepNote, "Then opens: No Topic")
+    }
 }

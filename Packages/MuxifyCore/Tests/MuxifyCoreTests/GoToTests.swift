@@ -300,6 +300,20 @@ final class GoToTests: XCTestCase {
         XCTAssertEqual(ids(filtered), ["topic-a", "topic-s"])
     }
 
+    func testALoneHashListsTheNameOfEachConfigTagThatATopicHasAndNoOtherTag() throws {
+        let plain = try XCTUnwrap(Tag(name: "plain")), orphan = try XCTUnwrap(Tag(name: "orphan")), empty = try XCTUnwrap(Tag(name: "empty"))
+        var tagged = topic("a", "Alpha")
+        tagged.tags = [plain, orphan]
+        let input = input(records: [tagged], windows: [], tags: ConfigTags([TagDefinition(tag: plain), TagDefinition(tag: empty)]))
+        for query in ["#", "#pla"] {
+            let tags = list(input, query: query).sections.first { $0.id == "tags" }?.rows ?? []
+            XCTAssertEqual(tags.map(\.id), ["tag-plain"], "\(query): a Tag the Config does not define, or that no Topic has, is listed")
+            XCTAssertEqual(tags.first?.title.text, "#plain", query)
+        }
+        let row = list(input, query: "#pla").rows.first { $0.id == "topic-a" }
+        XCTAssertEqual(row?.tags.map(\.text.text), ["#plain"], "the Topic row shows a Tag the Config does not define")
+    }
+
     func testWithoutABoardTheTopicsSourceHasNoRows() {
         var input = input(records: [topic("a", "Alpha")], windows: [])
         input.board = nil

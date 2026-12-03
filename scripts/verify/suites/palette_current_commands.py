@@ -186,22 +186,6 @@ class PaletteCurrentCommands(PaletteFixture):
         self.s.act('action', 'palette-search', 'Close')
         return not present
 
-    def test_move_topic_up_and_down_move_the_active_topic_among_the_cards_with_its_pin(self):
-        self.topic('move-pinned', order=-300, pinned=True)
-        self.topic('move-upper', order=-200)
-        self.current_topic('move-current')
-        order = lambda name: self.record(name).get('order', 0)
-        wait(lambda: order('move-current') > order('move-upper'), 'the Active Topic did not start below the other Topic')
-        self.s.open_palette('Commands', 'Move Topic Up')
-        key = 'palette-row-command-Move Topic Up'
-        rs = self.s.wait_rows(lambda rs: self.s.has(key, rs), 'Move Topic Up was missing from Commands')
-        self.assertIn('⌥⌘↑', self.text(key, rs), 'Move Topic Up does not show its shortcut')
-        self.s.act('press', key)
-        wait(lambda: order('move-current') < order('move-upper'), 'Move Topic Up did not move the Active Topic above the other Topic')
-        self.assertTrue(self.absent('Move Topic Up'), 'Move Topic Up moves a card that is not Pinned above a Pinned card')
-        self.s.run_command('Move Topic Down')
-        wait(lambda: order('move-current') > order('move-upper'), 'Move Topic Down did not move the Active Topic back')
-
     def cards(self, prefix):
         return [r['id'] for r in sorted((r for r in self.records() if r['id'].startswith(prefix)), key=lambda r: r.get('order', 0))]
 
@@ -235,14 +219,6 @@ class PaletteCurrentCommands(PaletteFixture):
         before = state()
         self.press_key('⌥⌘↑')
         wait(lambda: state() != before, 'Move Topic Up did not run after the presses past the end: %s' % (before,))
-
-    def test_pin_flips_to_unpin(self):
-        self.current_topic('pin-current')
-        self.s.run_command('Pin')
-        wait(lambda: self.record('pin-current').get('pinned') is True, 'Pin did not Pin the Active Topic')
-        self.assertTrue(self.absent('Pin'), 'Pin shows for a Pinned Topic')
-        self.s.run_command('Unpin')
-        wait(lambda: not self.record('pin-current').get('pinned'), 'Unpin did not Unpin the Active Topic')
 
     def test_layout_commands_show_their_shortcut_and_change_the_window(self):
         self.s.open_palette('Commands', 'Maximize Terminal')
