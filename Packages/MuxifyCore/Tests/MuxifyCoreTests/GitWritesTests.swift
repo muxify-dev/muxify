@@ -95,6 +95,10 @@ final class GitWritesTests: XCTestCase {
         """, repository)
         try write(.discard(root: repository, paths: ["app/[id]/p"]))
         XCTAssertEqual(try status(), [" M app/i/p"])
+        // All the lines of a new file, discarded in its diff, take the file with them.
+        try run("cd \"$1\" && printf 'only line\\n' > new.txt", repository)
+        try write(.discardUnstaged(root: repository, paths: ["new.txt"]))
+        XCTAssertEqual(try status(), [" M app/i/p"])
     }
 
     /// A clean master with a staged new file, an unstaged change and an untracked file.

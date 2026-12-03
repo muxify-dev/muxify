@@ -1,5 +1,4 @@
-"""The Git View: opening it, the Changes list and a file's diff, History, a comparison with a marked base,
-e and the editor, and an Empty Topic page.
+"""The Git View: what a file's diff draws again, e and the editor, and an Empty Topic page.
 
 The Git View's keys and accessibility identifiers are in git_view_fixture.py.
 
@@ -8,44 +7,16 @@ Run from the repo root after `make build`:
 """
 
 import json
-import re
 import shlex
 import sys
 import time
 
-from scripts.verify.git_view_fixture import GitViewFixture, MAIN_COMMITS, SHELL
+from scripts.verify.git_view_fixture import GitViewFixture, SHELL
 from scripts.verify.sandbox import wait, e2e
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 
 class GitViewDiff(GitViewFixture):
-    def selected_row(self, rs):
-        return next((r for r in self.rows_with_prefix('git-row-', rs) if 'selected=1' in r.get('accessibilityValue', '')), {})
-
-    def test_a_files_diff_shows_its_lines_and_marks_a_changed_word_on_both(self):
-        self.select_change('tracked.txt')
-        self.key('enter')
-        def line(text, rs):
-            return next((r for r in rs if r.get('accessibilityLabel') == text and r.get('accessibilityIdentifier', '').startswith('git-line-')), None)
-        rs = self.s.wait_rows(lambda rs: line('the quick brown fox', rs) and line('the quick red fox', rs) and line('tracked added line', rs),
-                              'the diff does not show the changed lines')
-        self.assertEqual(self.s.row('git-file-header', rs).get('accessibilityLabel'), 'tracked.txt', 'the file header names another file')
-        removed, added, unpaired = (line(text, rs) for text in ['the quick brown fox', 'the quick red fox', 'tracked added line'])
-        self.assertEqual(unpaired['accessibilityValue'], 'kind=added old=- new=3', 'the added line has the wrong kind or numbers')
-        self.assertEqual(self.marked(removed), ['brown'], removed)
-        self.assertEqual(self.marked(added), ['red'], added)
-        self.assertEqual(self.marked(unpaired), [], 'a line with no pair has word marks')
-        # The diff has the keys now, so j moves its cursor and leaves the list's selection.
-        self.key('j')
-        self.assertEqual(self.selected_row(self.s.rows()).get('accessibilityIdentifier'), 'git-row-change:tracked.txt',
-                         'j moved the list, not the diff, after enter')
-
-    def marked(self, line):
-        """The words a diff line marks, from the columns in its accessibility value."""
-        match = re.search(r' marks=(\S+)', line.get('accessibilityValue', ''))
-        spans = re.findall(r'(\d+)\.\.<(\d+)', match.group(1)) if match else []
-        return [line['accessibilityLabel'][int(start):int(end)] for start, end in spans]
-
     def long_change(self, name):
         """A new file of 300 lines, selected in Changes, with its diff shown, the keys in the diff and the cursor on its
         first line."""
@@ -88,66 +59,6 @@ class GitViewDiff(GitViewFixture):
         self.assertEqual(file, str(self.repo.resolve()/'scrolled.txt'), 'e opened another file')
         self.assertGreater(line, 3, 'j went on from the cursor out of sight, not from the top of the diff')
         self.leave(new)
-
-    def test_two_shows_history_with_the_commits(self):
-        self.key('2')
-        rs = self.s.wait_rows(lambda rs: len(self.rows_with_prefix('git-row-commit:', rs)) >= len(MAIN_COMMITS),
-                              'History did not list the commits')
-        self.assertEqual(self.s.row('git-tab-history', rs).get('accessibilityValue'), 'selected', 'History is not the tab shown')
-        subjects = [r.get('accessibilityLabel') for r in self.rows_with_prefix('git-row-commit:', rs)]
-        self.assertEqual(subjects[:len(MAIN_COMMITS)], MAIN_COMMITS, 'History does not list the commits of main, newest first')
-
-    def comparing(self, rs=None):
-        """The toolbar's part about the comparison, or None."""
-        return next((part for part in self.toolbar(rs).split(' · ') if 'Comparing' in part or '→' in part), None)
-
-    def test_a_branch_marked_in_branches_is_compared_with_a_commit_in_history(self):
-        self.go_to('3')
-        self.select_row('git-row-branch:feature-x')
-        self.key('shift+w')
-        rs = self.s.wait_rows(lambda rs: self.comparing(rs) == 'Comparing feature-x', 'the toolbar does not name the base')
-        self.assertIn('base=1', self.s.row('git-row-branch:feature-x', rs).get('accessibilityValue', ''), 'the base has no mark')
-        self.assertEqual(self.s.row('git-card', rs).get('accessibilityLabel'), 'Comparing feature-x', 'the base does not show its note')
-        # Across Git View tabs: a commit of main's history is compared with the branch.
-        self.go_to('2')
-        self.select_row('git-row-commit:' + self.git('rev-parse', 'main~1').strip())
-        title = 'feature-x → ' + self.git('rev-parse', '--short=7', 'main~1').strip()
-        rs = self.s.wait_rows(lambda rs: self.s.row('git-card', rs).get('accessibilityLabel') == title,
-                              'the card does not name both ends: ' + title)
-        self.assertEqual(self.comparing(rs), title, 'the toolbar does not name both ends')
-        # Its Diff files are the files from the branch to the commit, not the commit's own.
-        rs = self.s.wait_rows(lambda rs: {'git-row-file:README.md', 'git-row-file:feature.txt'}
-                              <= {r.get('accessibilityIdentifier') for r in self.rows_with_prefix('git-row-file:', rs)},
-                              'the Diff files are not those of the comparison')
-        self.assertEqual(self.status(self.s.row('git-row-file:feature.txt', rs)), 'D', 'feature.txt is not deleted from the branch to the commit')
-        # ↩ goes into them, and ] and [ move between their files.
-        self.key('enter')
-        first = self.s.wait_rows(lambda rs: self.s.has('git-file-header', rs), 'enter did not go into the Diff files')
-        first = self.s.row('git-file-header', first).get('accessibilityLabel')
-        self.key('right_bracket')
-        rs = self.s.wait_rows(lambda rs: self.s.row('git-file-header', rs).get('accessibilityLabel') not in (None, first),
-                              '] did not go to the next file')
-        self.assertEqual({first, self.s.row('git-file-header', rs).get('accessibilityLabel')}, {'README.md', 'feature.txt'})
-        self.key('left_bracket')
-        self.s.wait_rows(lambda rs: self.s.row('git-file-header', rs).get('accessibilityLabel') == first, '[ did not go back')
-
-    def test_changes_show_their_own_diff_while_a_base_is_marked(self):
-        self.go_to('2')
-        self.key('shift+w')
-        self.s.wait_rows(lambda rs: (self.comparing(rs) or '').startswith('Comparing '), 'W did not mark the commit')
-        self.key('1')
-        self.select_change('tracked.txt')
-        rs = self.s.wait_rows(lambda rs: self.s.row('git-file-header', rs).get('accessibilityLabel') == 'tracked.txt',
-                              'the change does not show its own diff')
-        self.assertTrue(any(r.get('accessibilityLabel') == 'tracked added line' for r in rs), 'the change does not show its own lines')
-
-    def test_closing_the_git_view_ends_the_comparison(self):
-        self.go_to('2')
-        self.key('shift+w')
-        self.s.wait_rows(lambda rs: (self.comparing(rs) or '').startswith('Comparing '), 'W did not mark the commit')
-        self.close_git_view()
-        self.open_git_view()
-        self.assertIsNone(self.comparing(), 'the comparison outlived closing the Git View')
 
     def windows(self):
         return set(self.s.tmux('list-windows', '-t', self.session + ':', '-F', '#{window_id}').split())

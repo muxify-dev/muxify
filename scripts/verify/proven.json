@@ -101,17 +101,81 @@
     ],
     "asserts": "2281 asserts the autostash menu and queued write; GitWritesTests 662/673 run blocked and autostash checkout on real git"
   },
+  "git_view_branches.GitViewBranches.test_an_unmerged_branch_asks_to_force_and_is_deleted_only_on_confirm": {
+    "swift": [
+      "GitViewPartsTests.testABranchThatGitRefusesToDeleteAsNotMergedAsksToForceAndYForceDeletesIt",
+      "GitWritesTests.testDeletingAMergedBranchNeedsNoForceAndAnUnmergedOneAsksFirst",
+      "GitViewKeysTests.testAnUnmergedBranchAsksForForceAndIsForceDeletedOnlyOnConfirm"
+    ],
+    "asserts": "c sends the delete through the link; git's not-merged refusal (the marker the real script prints) opens the force menu and y sends the forced delete"
+  },
   "git_view_branches.GitViewBranches.test_c_in_branches_checks_out_by_name_with_suggestions_and_a_remote_branch_makes_a_tracking_branch": {
     "swift": [
       "GitViewKeysTests.testCInBranchesChecksOutTheTypedOrChosenNameAndMakesTrackingBranchesOfRemoteOnes"
     ],
     "asserts": "1828 asserts suggestions and the write; GitWritesTests 737 makes a tracking branch on real git"
   },
+  "git_view_branches.GitViewBranches.test_d_on_a_merged_branch_asks_in_the_delete_menu_and_c_deletes_it": {
+    "swift": [
+      "GitViewKeysTests.testDInBranchesOpensTheDeleteMenuAndDeletesTheLocalBranchOnConfirm",
+      "GitWritesTests.testDeletingAMergedBranchNeedsNoForceAndAnUnmergedOneAsksFirst"
+    ],
+    "asserts": "d opens the delete menu with its only choice highlighted, c closes it and queues .deleteBranch(force: false), which deletes a merged branch"
+  },
+  "git_view_branches.GitViewBranches.test_shift_r_in_branches_renames_the_selected_branch_starting_at_its_name": {
+    "swift": [
+      "GitViewKeysTests.testRRenamesTheSelectedBranchFromItsCurrentNameAndRefreshesElsewhere",
+      "GitWritesTests.testARenameChangesTheNameAndKeepsTheBranch"
+    ],
+    "asserts": "R opens the \"Rename branch\" prompt at the current name and queues .renameBranch, which renames the branch in git"
+  },
+  "git_view_branches.GitViewBranches.test_space_on_a_commit_in_history_checks_it_out_and_leaves_a_detached_head": {
+    "swift": [
+      "GitViewKeysTests.testSpaceChecksOutABranchACommitAndNothingOnTheCurrentBranch",
+      "GitWritesTests.testACheckoutOfACommitLeavesADetachedHead",
+      "GitScriptTests.testASnapshotOfADetachedHeadReadsAsDetachedAtItsShortCommit"
+    ],
+    "asserts": "space on a History commit queues the commit checkout, which detaches HEAD; a detached snapshot has no upstream (what the toolbar reads to leave out \"no upstream\") and History starts at HEAD"
+  },
+  "git_view_changes.GitViewChanges.test_d_in_a_diff_asks_to_discard_the_cursors_line": {
+    "swift": [
+      "GitViewNavigationTests.testDInAChangesDiffAsksToDiscardTheCursorsLineAndXDiscardsOnlyThatLine",
+      "GitWritesTests.testDiscardTakesEverythingOrOnlyWhatsUnstaged"
+    ],
+    "asserts": "d in a diff opens \"Discard lines\" with only \"Discard the line\" for the cursor line, x sends a discard patch of that line alone; all the lines of a new file delete it"
+  },
+  "git_view_changes.GitViewChanges.test_discard_names_an_agent_working_in_the_worktree_and_x_still_discards": {
+    "swift": [
+      "GitViewKeysTests.testDiscardNamesTheAgentsWorkingInTheWorktreeInItsOwnMenu"
+    ],
+    "asserts": "the discard menu names a working Agent also in the .git folder, and x in that menu still queues the discard"
+  },
+  "git_view_changes.GitViewChanges.test_enter_on_u_in_the_discard_menu_keeps_what_is_staged": {
+    "swift": [
+      "GitViewKeysTests.testTheDiscardMenuOffersWhatLazygitDoes",
+      "GitWritesTests.testDiscardTakesEverythingOrOnlyWhatsUnstaged"
+    ],
+    "asserts": "on a staged and unstaged file j highlights u and enter queues .discardUnstaged, which keeps what is staged"
+  },
   "git_view_changes.GitViewChanges.test_g_on_a_stash_pops_it_after_asking": {
     "swift": [
       "GitViewKeysTests.testSpaceGAndDOnAStashAskBeforeApplyingPoppingAndDropping"
     ],
     "asserts": "1595 asserts g asks and queues pop on confirm; GitWritesTests 595 pops on real git"
+  },
+  "git_view_changes.GitViewChanges.test_s_asks_for_a_message_and_stashes_all_changes_but_untracked_files": {
+    "swift": [
+      "GitViewKeysTests.testSAsksForTheStashMessageAndSOpensTheStashOptions",
+      "GitWritesTests.testStashTakesAllChangesAndLeavesUntrackedFilesAsGitDoes"
+    ],
+    "asserts": "s opens the \"Stash changes\" prompt and submitting \"my note\" queues .stash(kind: .all, message:), which stashes all but untracked files"
+  },
+  "git_view_changes.GitViewChanges.test_shift_a_asks_then_amends_the_last_commit": {
+    "swift": [
+      "GitViewKeysTests.testAAmendsAfterAskingAndSaysWhyItCant",
+      "GitWritesTests.testAmendTakesWhatsStagedAndKeepsTheMessage"
+    ],
+    "asserts": "A opens the \"Amend last commit\" menu and y queues .amend, which amends HEAD without adding a commit"
   },
   "git_view_changes.GitViewChanges.test_shift_d_opens_the_reset_options_and_c_deletes_only_the_untracked_files": {
     "swift": [
@@ -125,11 +189,53 @@
     ],
     "asserts": "3370 (+3400 parts in any order) asserts the frame and Changes show before History answers"
   },
+  "git_view_changes.GitViewChanges.test_x_in_the_discard_menu_deletes_an_untracked_file": {
+    "swift": [
+      "GitViewKeysTests.testTheDiscardMenuOffersWhatLazygitDoes",
+      "GitWritesTests.testDiscardTakesEverythingOrOnlyWhatsUnstaged"
+    ],
+    "asserts": "x in the discard menu of an untracked file queues .discard of it, which deletes an untracked file"
+  },
+  "git_view_diff.GitViewDiff.test_a_branch_marked_in_branches_is_compared_with_a_commit_in_history": {
+    "swift": [
+      "GitViewKeysTests.testWMarksTheBaseAndTheSelectionIsComparedWithIt",
+      "GitViewKeysTests.testAComparisonsCardNamesBothEnds",
+      "GitScriptTests.testAComparisonIsTheDiffFromTheBaseWithRenamesFound"
+    ],
+    "asserts": "W marks the branch as base, a History commit is compared with it (range read), and base and compared carry the names the toolbar and card show (\"master -> c1\")"
+  },
+  "git_view_diff.GitViewDiff.test_a_files_diff_shows_its_lines_and_marks_a_changed_word_on_both": {
+    "swift": [
+      "GitViewNavigationTests.testEnterGivesAChangesDiffTheKeysSoJMovesItsCursorAndNotTheListsSelection",
+      "GitWordDiffTests.testAOneWordChangeMarksOnlyThatWordOnBothLines"
+    ],
+    "asserts": "enter on a change gives the diff the keys: the cursor starts on the first change and j moves it, not the list selection; word marks on both lines"
+  },
+  "git_view_diff.GitViewDiff.test_changes_show_their_own_diff_while_a_base_is_marked": {
+    "swift": [
+      "GitViewKeysTests.testWMarksTheBaseAndTheSelectionIsComparedWithIt"
+    ],
+    "asserts": "with a base marked, a change in Changes reads its own diff (no from), not a comparison"
+  },
+  "git_view_diff.GitViewDiff.test_closing_the_git_view_ends_the_comparison": {
+    "swift": [
+      "GitViewNavigationTests.testClosingTheGitViewEndsTheComparison"
+    ],
+    "asserts": "closing the open Git View clears the base, and it opens again with none"
+  },
   "git_view_diff.GitViewDiff.test_opening_shows_changes_with_their_letters": {
     "swift": [
       "GitScriptTests.testTheSnapshotListsEverySection"
     ],
     "asserts": "886 asserts the snapshot lists changes with their status letters; opening is driven by every suite setUp"
+  },
+  "git_view_diff.GitViewDiff.test_two_shows_history_with_the_commits": {
+    "swift": [
+      "GitViewKeysTests.testLazygitKeys",
+      "GitViewKeysTests.testABranchGoesIntoItsCommitsAndACommitIntoItsFiles",
+      "GitReadsTests.testTheFourPartsAndTheTwoLaterReadsTogetherAnswerWhatStatusAnswers"
+    ],
+    "asserts": "2 is .tab(.history), which shows the History tab; the history read lists the current branch's commits newest first"
   },
   "git_view_merge_rebase.GitViewMergeRebase.test_a_rebase_that_conflicts_stops_with_the_conflicts_and_staging_them_asks_and_enter_continues_it": {
     "swift": [
@@ -143,11 +249,93 @@
     ],
     "asserts": "2698 asserts m offers abort and queues it; GitWritesTests 232 aborts and 808 reads Merging on real git"
   },
+  "git_view_merge_rebase.GitViewMergeRebase.test_r_offers_the_simple_rebase_and_s_rebases_onto_the_branch": {
+    "swift": [
+      "GitViewKeysTests.testRInBranchesOffersTheSimpleRebaseAndRunsTheScriptOnlyAfterTheChoice",
+      "GitWritesTests.testASimpleRebaseReplaysTheCommitsOnTopOfTheBranchWithNoEditor"
+    ],
+    "asserts": "r offers \"Simple rebase onto <branch>\", s queues .rebase, which replays the commits on the branch, keeps the branch and leaves nothing in progress"
+  },
+  "git_view_merge_rebase.GitViewMergeRebase.test_shift_m_then_f_fast_forwards_and_shows_a_pill_that_names_the_branch": {
+    "swift": [
+      "GitViewPartsTests.testAMergeThatSucceedsShowsAPillThatNamesTheBranch",
+      "GitViewKeysTests.testMInBranchesOffersLazygitsFourMergesAndEachRunsTheScript"
+    ],
+    "asserts": "M then f sends the fast-forward merge, and its success shows the confirmation Pill \"Merged\" with the branch name"
+  },
+  "git_view_remotes.GitViewRemotes.test_a_pull_waits_in_the_write_queue_and_the_toolbar_says_pulling": {
+    "swift": [
+      "GitViewPartsTests.testAPullHoldsTheWritesBehindItInTheQueueWhileTheToolbarSaysPulling",
+      "GitViewKeysTests.testPPullsInTheWriteQueueAndAsksForAnUpstreamWhenThereIsNone"
+    ],
+    "asserts": "while the pull runs the network activity is \"Pulling\u2026\" and a stage queued behind it is not sent; it is sent after the pull ends"
+  },
+  "git_view_remotes.GitViewRemotes.test_f_in_changes_fetches_all_remotes_and_the_counts_update": {
+    "swift": [
+      "GitViewPartsTests.testAPushOrAFetchReadsTheBranchesAgainAndTheCountsFollow",
+      "GitCredentialPromptTests.testAQuestionOfAFetchIsAskedHiddenAndItsAnswerReachesTheCommand"
+    ],
+    "asserts": "f in Changes runs the fetch through the link and the Branches part read after it sets the comparison the toolbar counts"
+  },
+  "git_view_remotes.GitViewRemotes.test_o_on_a_branch_with_no_upstream_a_host_nobody_claims_and_a_url_that_does_not_parse_says_why_and_opens_nothing": {
+    "swift": [
+      "GitViewPartsTests.testOOnABranchSaysWhyItOpensNoPageAndOOnACommitOpensItsPageAndClosesThePopup",
+      "GitHostingTests.testHostsMatchExactly",
+      "GitScriptTests.testThePullRequestLinkScriptRefusesABranchWithNoUpstreamOrOnTheRemoteDot"
+    ],
+    "asserts": "o in Branches shows the no-upstream, unsupported-service and unparsable-URL messages, opens no Browser Tab and keeps the Git View open"
+  },
+  "git_view_remotes.GitViewRemotes.test_o_on_a_commit_in_history_opens_its_page_on_origin_and_closes_the_popup": {
+    "swift": [
+      "GitViewPartsTests.testOOnABranchSaysWhyItOpensNoPageAndOOnACommitOpensItsPageAndClosesThePopup",
+      "GitHostingTests.testACommitLinkIsTheFullHashOnTheCommitPage",
+      "GitScriptTests.testTheCommitLinkScriptReadsOriginOrTheOnlyRemote"
+    ],
+    "asserts": "o on a History commit opens its commit page on origin as a Browser Tab of the Window and closes the popup Git View"
+  },
+  "git_view_remotes.GitViewRemotes.test_shift_p_on_a_diverged_branch_asks_to_force_push_and_only_a_confirmation_does": {
+    "swift": [
+      "GitViewKeysTests.testPOnADivergedBranchAsksBeforeAForcePushAndEscapeChangesNothing",
+      "GitScriptTests.testAPlainPushSendsNewCommitsAndAForcePushNeedsTheLeaseToHold"
+    ],
+    "asserts": "P on a diverged branch opens the \"Force push?\" menu, escape sends nothing, y sends the force push with the lease"
+  },
+  "git_view_remotes.GitViewRemotes.test_shift_p_pushes_new_commits_and_the_counts_update": {
+    "swift": [
+      "GitViewPartsTests.testAPushOrAFetchReadsTheBranchesAgainAndTheCountsFollow",
+      "GitViewKeysTests.testPPushesTheBranchAndAsksForAnUpstreamWhenThereIsNone",
+      "GitScriptTests.testAPlainPushSendsNewCommitsAndAForcePushNeedsTheLeaseToHold"
+    ],
+    "asserts": "P runs the plain push through the link and the Branches part read after it moves the comparison from 1/0 to 0/0"
+  },
+  "git_view_remotes.GitViewRemotes.test_shift_p_without_an_upstream_asks_for_one_starting_at_origin_and_the_branch_and_sets_it": {
+    "swift": [
+      "GitViewKeysTests.testPPushesTheBranchAndAsksForAnUpstreamWhenThereIsNone",
+      "GitScriptTests.testAPushWithNoUpstreamPushesTheBranchAndSetsItAsTheUpstream",
+      "GitViewPartsTests.testAPushOrAFetchReadsTheBranchesAgainAndTheCountsFollow"
+    ],
+    "asserts": "P with no upstream asks starting at \"origin <branch>\", sends the upstream push, whose script pushes and sets the upstream; the counts follow the read after a push"
+  },
+  "git_view_reset_cherry_pick.GitViewResetCherryPick.test_a_hard_reset_with_changes_asks_again_naming_the_files": {
+    "swift": [
+      "GitViewKeysTests.testAHardResetWithChangesAsksAgainNamingTheFilesAndNamesTheAgents",
+      "GitWritesTests.testAHardResetDiscardsTheChangesAndLeavesUntrackedFiles"
+    ],
+    "asserts": "h with changes asks again in the \"Hard reset\" menu naming the files, y queues the hard reset, which discards the changes and moves HEAD"
+  },
   "git_view_reset_cherry_pick.GitViewResetCherryPick.test_a_soft_reset_keeps_the_commits_changes_staged": {
     "swift": [
       "GitViewKeysTests.testSoftAndMixedResetRunAtOnceEvenWithAnAgentWorking"
     ],
     "asserts": "1974 asserts s queues the soft reset at once; GitWritesTests 382 keeps changes staged on real git; key->git wiring kept by branches space check"
+  },
+  "git_view_reset_cherry_pick.GitViewResetCherryPick.test_v_cherry_picks_the_copied_commits_oldest_first_after_asking_and_forgets_them": {
+    "swift": [
+      "GitViewPartsTests.testACherryPickThatSucceedsForgetsTheCopiedCommits",
+      "GitViewKeysTests.testVAsksToCherryPickThroughTheGuardAndRunsTheCopiesOnlyAfterTheAnswer",
+      "GitWritesTests.testCherryPickingPutsTheCopiesOnTheBranchOldestFirstWhateverTheCopyOrder"
+    ],
+    "asserts": "V asks, y sends the cherry-pick (oldest first in git), and its success forgets the copied commits"
   },
   "header_navigation.HeaderNavigation.test_git_button_stays_while_its_git_view_is_open_outside_a_repository": {
     "swift": [
