@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import XCTest
 @testable import MuxifyCore
 
 /// An `EnvironmentLink` for store tests: the test sends its events, sets its features and reads the commands the
@@ -79,6 +80,27 @@ final class FakeEnvironmentLink: EnvironmentLink {
     func reloadTopics() {}
     func topicsReloaded() async {}
     func topicsCaughtUp() async {}
+
+    /// True lets the store send its Environment requests here without a service, as a Host's link does. False, the
+    /// default, makes the store send none, as a link with no service.
+    var runsRequests = false
+    /// Every Environment request the store sent, in order.
+    private(set) var requests: [EnvironmentRequest] = []
+    /// What each request answers.
+    var requestAnswer: (EnvironmentRequest) -> EnvironmentResponse = { _ in .changed(TopicChange(topicID: nil)) }
+
+    func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
+        requests.append(request)
+        return requestAnswer(request)
+    }
+
+    /// What Forget offers for a Topic; nil answers nil, as a link with no service.
+    var forgetAnswer: (sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree])?
+
+    func forgetChoices(for target: EnvironmentTarget, local: EnvironmentService?)
+        async -> Result<(sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree]), TopicFailure>? {
+        forgetAnswer.map { .success($0) }
+    }
 
     func writeTopics<T>(_ body: @escaping (inout TopicTransaction) throws -> T) async throws -> T {
         throw EnvironmentLinkError.unsupported("Topics")
@@ -204,4 +226,21 @@ final class FakeEnvironmentLink: EnvironmentLink {
     }
 
     nonisolated func cleanup() {}
+}
+
+extension XCTestCase {
+    /// A store on `link` that runs its requests there and has subscribed, so it shows what `link.initial` holds.
+    /// Its Config, defaults and visits are this test's own.
+    @MainActor
+    func store(on link: FakeEnvironmentLink, config: String = "") -> WorkspaceStore {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-fake-link-\(UUID().uuidString).yaml").path
+        try? config.write(toFile: path, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        // A read the store applies asks whether the app is active.
+        _ = NSApplication.shared
+        link.runsRequests = true
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        store.startLinkForTesting()
+        return store
+    }
 }

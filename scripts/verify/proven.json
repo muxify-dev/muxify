@@ -385,6 +385,12 @@
     ],
     "asserts": "Both: kill the last Session, the server exits with Listeners attached"
   },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_a_failed_unread_agent_shows_the_failed_mark_on_its_pane_row_and_its_topic_card": {
+    "swift": [
+      "NotificationsTests.testMarksRespectEachNotificationFlag"
+    ],
+    "asserts": "a failed unread Agent gets the failed mark on its Pane row and on its Topic card"
+  },
   "topics_agents_sidebar.TopicsAgentsSidebar.test_a_read_done_agent_has_no_mark_on_its_pane_row_or_its_topic_card": {
     "swift": [
       "AgentMarkTests.testAReadDoneAgentHasNoMark"
@@ -403,11 +409,32 @@
     ],
     "asserts": "asserts visibleAgents, scope name and blocked mark of the selected Session"
   },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_config_hides_agents_in_one_sidebar_mode_and_leaves_the_other_to_show_agents": {
+    "swift": [
+      "ShowAgentsTests.testTheConfigOfOneModeHidesItsAgentsOverShowAgentsAndLeavesTheOtherMode",
+      "ConfigTests.testAgentsAndAgentsScopeTakeAValueForEachSidebarMode"
+    ],
+    "asserts": "the Config hides Agents in one Sidebar mode over Show Agents and leaves the other mode showing them"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_one_window_session_shows_pane_rows_in_place_of_the_window_row_in_both_modes": {
+    "swift": [
+      "PaneRowsTests.testGoToSessionOfAOneWindowSessionWhosePaneRowsReplaceItsWindowRowGoesToThatWindow",
+      "PaneRowsTests.testPaneRowsTakeThePlaceOfTheOnlyWindowRowOfASession",
+      "PaneRowsTests.testSessionsModeHasTheSamePaneRowsPerSession"
+    ],
+    "asserts": "Pane rows take the place of the only Window row of a Session in both modes, and Go to Session enters that Window"
+  },
   "topics_agents_sidebar.TopicsAgentsSidebar.test_show_agents_is_remembered_separately_for_topics_and_sessions": {
     "swift": [
       "ShowAgentsTests.testEachModeKeepsItsOwnValueAndStartsFromTheSingleEarlierOne"
     ],
     "asserts": "per-mode value kept"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_split_window_shows_one_pane_row_per_pane_and_a_one_pane_window_shows_none": {
+    "swift": [
+      "PaneRowsTests.testOnlyWindowsWithTwoOrMorePanesGetPaneRowsInPaneIndexOrder"
+    ],
+    "asserts": "a split Window gets one Pane row per Pane in index order with only the active one marked, and a one-Pane Window gets none"
   },
   "topics_bench_sidebar.TopicsBenchSidebar.test_a_new_topic_goes_directly_above_the_line": {
     "swift": [
@@ -426,6 +453,14 @@
       "BenchLineTests.testBenchPutsTheCardFirstBelowTheLine"
     ],
     "asserts": "Same place first below the line; card Bench wiring proven by keep check bench_of_the_last_card_in_play"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_move_bench_line_above_and_below_put_the_line_next_to_the_card_and_hide_where_it_already_is": {
+    "swift": [
+      "BenchTests.testMoveBenchLineAboveAndBelowAskTheHostForTheDragThatPutsTheLineNextToTheCard",
+      "BenchTests.testMoveBenchLineAboveAndBelowAreAbsentWhereTheLineIsAlreadyThere",
+      "BenchLineTests.testMoveTheLineAfterACard"
+    ],
+    "asserts": "Move Bench Line Above/Below sends the drag that puts the line after the card (or at the top), the Core move puts the line there, and the action is absent where the line already is"
   },
   "topics_bench_sidebar.TopicsBenchSidebar.test_raise_and_lower_the_bench_line_move_it_past_one_card_and_no_card_changes_order": {
     "swift": [
@@ -457,17 +492,115 @@
     ],
     "asserts": "Same order outcome through the same EnvironmentService the card action calls; card-action wiring proven by keep check bench_of_the_last_card_in_play"
   },
+  "topics_board_sessions_sidebar.TopicsBoardSessionsSidebar.test_a_card_that_an_older_muxify_kept_among_the_topics_goes_last_above_the_bench_line": {
+    "swift": [
+      "EnvironmentPublisherTests.testACardThatAnOlderMuxifyKeptInTmuxIsImportedOnce",
+      "BenchLineTests.testALegacyBoardSessionImportLandsLastAboveTheLineWhateverItsOldOrder"
+    ],
+    "asserts": "a card that an older Muxify kept in tmux is imported once, last above the bench line after the Topics, whatever its old order"
+  },
+  "topics_board_sessions_sidebar.TopicsBoardSessionsSidebar.test_bench_of_a_board_session_takes_its_card_off_the_board_and_leaves_the_session_in_no_topic": {
+    "swift": [
+      "TopicServiceCardTests.testUnbenchPutsANoTopicSessionDirectlyAboveTheLineAndBenchEndsIt",
+      "TopicsTests.testASessionKeepsItsTmuxNameATopicWithNoLiveSessionIsDormantAndTheRestAreNoTopic"
+    ],
+    "asserts": "Bench of a board session ends its card and leaves the Session alive in no Topic, shown under its tmux name"
+  },
   "topics_board_sessions_sidebar.TopicsBoardSessionsSidebar.test_bench_of_an_imported_board_session_removes_its_card_and_its_row": {
     "swift": [
       "TopicServiceCardTests.testACardThatAnOlderMuxifyKeptInTmuxIsImportedByARequest"
     ],
     "asserts": "Import then Bench removes the card (BenchLineTests:88); wiring proven by keep check unbench_gives_a_card"
   },
+  "topics_board_sessions_sidebar.TopicsBoardSessionsSidebar.test_new_topic_from_a_board_session_takes_its_position_and_ends_it": {
+    "swift": [
+      "TopicServiceCardTests.testANewTopicFromTheLastWindowOrPaneOfABoardSessionTakesItsPlace",
+      "PaletteCatalogTests.testMoveOffersOtherOpenTopicsBlocksAnOccupiedOneAndEndsWithNewTopicTitledByTheQuery"
+    ],
+    "asserts": "New Topic from a board session (Session, Window or Pane target) takes its place, ends the board session and holds the Session; the palette row shows the typed title"
+  },
+  "topics_board_sessions_sidebar.TopicsBoardSessionsSidebar.test_new_topic_from_the_only_window_of_a_board_session_takes_its_place": {
+    "swift": [
+      "TopicServiceCardTests.testANewTopicFromTheLastWindowOrPaneOfABoardSessionTakesItsPlace",
+      "PaletteCatalogTests.testMoveOffersOtherOpenTopicsBlocksAnOccupiedOneAndEndsWithNewTopicTitledByTheQuery"
+    ],
+    "asserts": "New Topic from the only Window of a board session takes its place"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_a_session_made_in_the_empty_topic_the_user_looks_at_becomes_the_shown_window": {
+    "swift": [
+      "TopicsTests.testTheCardOfAnEmptyTopicStaysOpenWhenASessionOfItBecomesTheLocation",
+      "RouterTests.testAnEmptyTopicPageEntersTheWindowThatAppears"
+    ],
+    "asserts": "a Session made in the shown empty Topic becomes the location, its card stays open, and the empty-Topic page enters its Window"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_forget_dormant_and_settled_topics_confirms_before_removal": {
+    "swift": [
+      "PaletteTopicTests.testForgetOfADormantOrSettledTopicSaysItRemovesTheTopicForGoodAndCancelKeepsIt",
+      "TopicServiceTests.testForgetRemovesDormantAndSettledRecords"
+    ],
+    "asserts": "Forget of a dormant or settled Topic shows the cannot-Reopen note, Cancel sends nothing, Confirm sends forget, and the service removes the record"
+  },
   "topics_cards_sidebar.TopicsCardsSidebar.test_go_to_topic_goes_to_its_last_window": {
     "swift": [
       "PaletteCatalogTests.testEntryWindowPrefersTheRememberedWindowThenTheSessionVisitedLastThenAnActiveWindow"
     ],
     "asserts": "Remembered window is chosen (also TopicNavigationTests:17); goToTopic client move proven by keep check pressing_another_topics_card_header"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_pinning_a_lower_topic_moves_it_to_the_top": {
+    "swift": [
+      "TopicServiceCardTests.testPinTakesACardAboveEverythingAndUnpinPutsItLastAboveTheLine",
+      "BenchTests.testPinnedCardsAlwaysShowAndDoNotCountTowardInPlay"
+    ],
+    "asserts": "Pin moves a lower card to the top with only the pinned rows marked pinned"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_rename_palette_renames_the_topic_and_its_session": {
+    "swift": [
+      "PaletteTopicTests.testRenameTopicStartsAtTheTitleAndItsAcceptSendsTheTypedTitle",
+      "TopicServiceTests.testRenameChangesTheTitleAndRenamesEverySessionOfTheTopic"
+    ],
+    "asserts": "Rename starts at the title, Accept sends the typed title, and the service renames the Topic and every Session of it"
+  },
+  "topics_dormant_session_sidebar.TopicsDormantSessionSidebar.test_a_pinned_board_session_stays_pinned_and_dormant_after_a_tmux_restart_and_unpin_puts_it_last_above_the_line": {
+    "swift": [
+      "TopicServiceCardTests.testUnpinOfADormantBoardSessionPutsItLastAboveTheLine",
+      "EnvironmentPublisherTests.testABoardSessionThatEndsOnTheSameServerLeavesTheBoardAndATmuxRestartKeepsItDormant"
+    ],
+    "asserts": "a pinned board session stays pinned and dormant after a tmux restart, and Unpin puts it last above the line"
+  },
+  "topics_dormant_session_sidebar.TopicsDormantSessionSidebar.test_raise_the_bench_line_past_a_dormant_board_session_ends_its_card_and_its_row": {
+    "swift": [
+      "BenchLineTests.testRaiseTheLinePastADormantBoardSessionRemovesIt"
+    ],
+    "asserts": "raising the line past a dormant board session removes its card and row and leaves the others"
+  },
+  "topics_dormant_session_sidebar.TopicsDormantSessionSidebar.test_the_page_of_a_dormant_board_session_offers_start_fresh_which_makes_one_window_at_its_place": {
+    "swift": [
+      "TopicServiceCardTests.testADormantBoardSessionStartsFreshWithOneWindowAtItsPlaceAndALiveOneDoesNotChange",
+      "BenchTests.testTheNextTopicAfterACardCanBeTheDormantBoardSessionUnderItAndSettleNamesIt"
+    ],
+    "asserts": "the page of a dormant board session offers Reopen and Start Fresh, and Start Fresh makes one Window at its place"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_a_click_on_a_closed_settled_card_shows_its_reopen_choice_and_reopens_nothing": {
+    "swift": [
+      "TopicGroupsTests.testGoingToAClosedSettledCardShowsItsReopenChoiceInItsGroupAndReopensNothing",
+      "RouterTests.testASettledRecordKeepsItsPageAndForgetReturnsToTheClient"
+    ],
+    "asserts": "going to a closed settled card shows its Reopen choice in its group and sends no Reopen"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_forget_settled_older_than_forgets_the_old_settled_topics_and_keeps_a_new_one": {
+    "swift": [
+      "PaletteTopicTests.testForgetSettledOlderThanListsOnlyTheOldSettledTopicsAndConfirmSendsItsDays",
+      "SettledAgeTests.testOlderThanFourteenTakesTheCardThatSays15DaysAgoAndKeepsTheOneThatSays14DaysAgo",
+      "TopicServiceTests.testForgetSettledCountsTheDaysFromTheTimeTheUserReviewed"
+    ],
+    "asserts": "Forget Settled Older Than starts at 14, lists only the old settled Topics, sends 14 days, and the service forgets only those"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_go_to_a_settled_topic_opens_its_group_and_going_to_a_topic_in_the_list_closes_it": {
+    "swift": [
+      "PaletteCatalogTests.testAGoToRowActsOnItsTopicsEntryWindowItsSessionOrItsFolder",
+      "TopicGroupsTests.testTheOpenGroupFollowsTheActiveTopicOnlyWhenItsPlaceChanges"
+    ],
+    "asserts": "Go to finds a settled Topic first; its group opens when it is active and closes when the user goes to a Topic in the list"
   },
   "topics_groups_sidebar.TopicsGroupsSidebar.test_settled_group_shows_fifteen_newest_then_fifteen_more_and_collapsing_resets": {
     "swift": [
@@ -511,17 +644,76 @@
     ],
     "asserts": "empty item shows no tag"
   },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_add_session_checks_out_an_existing_branch_in_a_new_worktree_from_the_start_step": {
+    "swift": [
+      "PaletteTopicTests.testTheStartStepOfANewWorktreeSelectsHEADFirstAndABranchRowChecksThatBranchOut",
+      "PaletteWorktreeTests.testStartsListEachLocalBranchWithTheWorktreeThatHasItCheckedOut",
+      "TopicServiceWorktreeTests.testANewWorktreeOnABranchChecksItOutAndSettleRemovesTheWorktreeAndKeepsTheBranch"
+    ],
+    "asserts": "the start step selects HEAD first, a branch row sends addSession with that branch and closes the palette, and the service checks the branch out in a new Worktree"
+  },
   "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_add_session_list_shows_one_row_per_worktree_of_a_bare_repository": {
     "swift": [
       "RepositorySessionPathTests.testBareDotGitRepositoryIsOneSessionPathWhoseWorktreesLeaveOutTheBareEntry"
     ],
     "asserts": ":130 asserts rows and repo/folder search"
   },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_add_session_with_new_worktree_opens_the_session_in_a_worktree_from_the_picked_base": {
+    "swift": [
+      "TopicServiceWorktreeTests.testANewWorktreeFromAWorktreeOfABareRepositoryStartsAtItsHeadInMuxifysFolderOnTheSlugBranch",
+      "TopicServiceWorktreeTests.testANewWorktreeStartsAtTheBaseHeadOrTheCommitThatARefNamesAndTheRecordKeepsThatCommit",
+      "PaletteTopicTests.testTheStartStepOfANewWorktreeSelectsHEADFirstAndABranchRowChecksThatBranchOut"
+    ],
+    "asserts": "Add Session with New Worktree opens the Session in a new Worktree from the HEAD of the picked base"
+  },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_forget_removes_selected_clean_worktrees_with_and_without_live_sessions": {
+    "swift": [
+      "PaletteTopicTests.testForgetShowsTheLiveSessionPresetToKillAndRemovesOnlyTheCleanWorktreeThatTheUserPicks",
+      "TopicServiceTests.testForgetKillsOrKeepsLiveSessionsAndCannotReopenTheTopic",
+      "TopicServiceWorktreeTests.testForgetRemovesAnUnmergedCleanWorktreeAndKeepsItsBranch",
+      "TopicServiceWorktreeTests.testForgetKeepsDirtyWorktreesAndWorktreesUsedByKeptSessions"
+    ],
+    "asserts": "Forget presets live Sessions to Kill, lets the user pick only clean Worktrees, sends the picks, and the service removes the picked Worktrees with and without live Sessions"
+  },
   "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_live_session_of_an_older_topic_in_the_project_folder_shows_on_the_main_checkout": {
     "swift": [
       "RepositorySessionPathTests.testALiveSessionInTheSessionPathFolderIsAlsoInItsTopicForTheMainCheckoutAndForAPlainDirectory"
     ],
     "asserts": "legacy owner Also in"
+  },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_main_checkout_of_a_plain_repository_is_a_worktree_row_that_says_also_in_its_topic": {
+    "swift": [
+      "RepositorySessionPathTests.testMainCheckoutOfAPlainRepositoryIsAWorktreeTheTopicPicksAndNeverCreated",
+      "RepositorySessionPathTests.testALiveSessionInTheSessionPathFolderIsAlsoInItsTopicForTheMainCheckoutAndForAPlainDirectory"
+    ],
+    "asserts": "the main checkout of a plain repository is a Worktree row that says Also in its Topic and is never created"
+  },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_new_worktree_from_a_chosen_base_of_a_bare_repository_lands_in_muxifys_worktrees_folder_on_the_slug_branch": {
+    "swift": [
+      "TopicServiceWorktreeTests.testANewWorktreeFromAWorktreeOfABareRepositoryStartsAtItsHeadInMuxifysFolderOnTheSlugBranch"
+    ],
+    "asserts": "a new Worktree from a Worktree of a bare repository starts at its HEAD in Muxify's folder on the slug branch"
+  },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_topic_on_a_picked_worktree_opens_its_session_there_under_the_worktrees_name": {
+    "swift": [
+      "RepositorySessionPathTests.testPickedWorktreeOpensTheSessionThereAndIsRememberedWithItsBranchAsNotCreated"
+    ],
+    "asserts": "a picked Worktree opens the Session there under the Worktree's name and is remembered with its branch as not created"
+  },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_worktree_of_another_open_topic_says_also_in_it_and_can_be_picked": {
+    "swift": [
+      "TopicServiceWorktreeTests.testANewSessionInAWorktreeThatAnotherOpenTopicUsesLeavesThatTopicItsSession",
+      "PaletteCatalogTests.testAddSessionKeepsAlsoInOtherTopics",
+      "RepositorySessionPathTests.testWorktreeOfLiveSessionsInOtherOpenTopicsCanBePickedAndSaysAlsoInThoseTopics",
+      "RepositorySessionPathTests.testPickedWorktreeOpensTheSessionThereAndIsRememberedWithItsBranchAsNotCreated"
+    ],
+    "asserts": "a Worktree of another open Topic says Also in it, can be picked, and the new Session leaves the other Topic its Session"
+  },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_worktree_topic_session_row_keeps_selected_base": {
+    "swift": [
+      "RepositorySessionPathTests.testAddSessionWithANewWorktreeCreatesItFromThePickedBaseAndRemembersItAsCreated"
+    ],
+    "asserts": "a Worktree Topic's Session row keeps the label of the picked base"
   },
   "update.BackgroundCheck.test_2_a_channel_change_in_the_config_checks_again_at_once": {
     "swift": [

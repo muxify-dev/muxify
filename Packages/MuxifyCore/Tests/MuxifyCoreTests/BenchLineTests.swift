@@ -110,11 +110,11 @@ final class BenchLineTests: XCTestCase {
     }
 
     func testRaiseTheLinePastADormantBoardSessionRemovesIt() {
-        var board = transaction("a ~s | b")
+        var board = transaction("a ~r ~s | b")
         XCTAssertTrue(board.boardSessions.contains { $0.id == "s" })
         board.raiseBenchLine()
-        XCTAssertEqual(sidebar(board), "a | b")
-        XCTAssertTrue(board.boardSessions.isEmpty, "the card left the Board, as Bench does it")
+        XCTAssertEqual(sidebar(board), "a ~r | b")
+        XCTAssertEqual(board.boardSessions.map(\.id), ["r"], "the passed card left the Board, as Bench does it, and the one above it stays")
     }
 
     func testLowerTheLineUnbenchesTheFirstCardBelowIt() {
@@ -168,6 +168,8 @@ final class BenchLineTests: XCTestCase {
         XCTAssertEqual(sidebar(board), "a b c d | e")
         try board.moveBenchLine(after: .topic("a"))
         XCTAssertEqual(sidebar(board), "a | b c d e")
+        try board.moveBenchLine(after: nil)
+        XCTAssertEqual(sidebar(board), "| a b c d e", "no card puts the line above every card")
         XCTAssertThrowsError(try board.moveBenchLine(after: .topic("gone")))
     }
 

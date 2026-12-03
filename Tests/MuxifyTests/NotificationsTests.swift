@@ -122,6 +122,7 @@ final class NotificationsTests: XCTestCase {
             XCTAssertNil(model(config, [agent(disabled)]).rows[0].mark)
         }
         XCTAssertEqual(model(Config(), Array(agents.prefix(2))).rows[0].mark, .agent(.failed))
+        XCTAssertEqual(model(Config(), [agent(.failed, id: "%2")]).agentMarks["%2"], .failed, "the failed mark on the Agent's Pane row")
         XCTAssertEqual(model(Config(), [agents[0]]).rows[0].mark, .agent(.done))
         XCTAssertEqual(model(Config(), [agent(.done, unread: false), agent(.working, id: "%2")]).rows[0].mark, .agent(.working))
         XCTAssertNil(model(Config(), [agent(.done, unread: false)]).rows[0].mark, "a read, done Agent has no mark")

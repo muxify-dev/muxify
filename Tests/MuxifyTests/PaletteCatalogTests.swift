@@ -79,6 +79,9 @@ final class PaletteCatalogTests: XCTestCase {
         let main = list.rows.first { $0.id == "/work/game/main" }
         XCTAssertTrue(main?.detail.text.contains("Other") == true)
         XCTAssertFalse(main?.detail.text.contains("Target") == true)
+        let withTopics = PaletteCatalog(windows: windows, agents: [], sessionPaths: [game, notes], now: now)
+        XCTAssertTrue(withTopics.addSessionList(topic: "target", query: "", rows: rows, rules: .standard).rows.contains { $0.id == "running-$other" },
+                      "Add a Session does not offer the other Topic's running Session in the same folder")
     }
 
     func testAddSessionBreaksEqualScoresByVisitThenActivityAcrossBothKinds() {
@@ -135,6 +138,8 @@ final class PaletteCatalogTests: XCTestCase {
         XCTAssertEqual(item("topic-a")?.ref, .topic(id: "a", window: windows[1]), "the Window that the App Window showed last in the Topic")
         XCTAssertEqual(item("topic-c")?.ref, .topic(id: "c", window: nil), "a Dormant Topic has no Window to show")
         XCTAssertEqual(item("topic-s")?.ref, .topic(id: "s", window: nil))
+        let typed = catalog(records: records, windows: windows).list(goTo, query: "Settled", rules: .standard)
+        XCTAssertEqual(ids(typed).first, "topic-s", "Go to… finds a Settled Topic by its title")
         XCTAssertEqual(item("session:$scratch"),
                        PaletteItem(ref: .session(SessionGroup(id: "$scratch", name: "scratch", windows: [windows[2]])), path: "/tmp/scratch",
                                    target: "scratch"))
@@ -301,6 +306,7 @@ final class PaletteCatalogTests: XCTestCase {
         let typed = catalog.moveList(windows[3], query: " Reward cap ", rules: .standard)
         XCTAssertEqual(ids(typed), ["new-topic"], "a query no Topic matches leaves only New Topic")
         XCTAssertEqual(typed.rows[0].pick.payload?.ref, .choice(.move(.newTopic(title: "Reward cap"))))
+        XCTAssertEqual(typed.rows[0].detail.text, "“Reward cap”", "the New Topic row shows the typed title")
         XCTAssertEqual(ids(catalog.moveList(windows[0], query: "", rules: .standard)), ["topic-b", "topic-c", "new-topic", "no-topic"],
                        "the source's own Topic is not a target")
     }

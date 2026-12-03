@@ -176,43 +176,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.s.wait_rows(lambda rs: 'Keep' in self.s.row(key, rs).get('accessibilityLabel', ''),
                          'the Session row did not turn to Keep: ' + self.describe(key, self.s.rows()))
 
-    def test_forget_dormant_and_settled_topics_confirms_before_removal(self):
-        s = self.s
-        for state in ['dormant', 'settled']:
-            topic = 'forget-' + state
-            fields = {'settled_at': '2031-01-01T00:00:00Z'} if state == 'settled' else {}
-            self.write_topic(topic, 'Forget ' + state, **fields)
-            if state != 'dormant':
-                self.find(state + '-topics')
-                self.expand(state + '-topics')
-            self.find('topic-' + topic)
-            s.act('action', 'topic-' + topic, 'Forget Topic…')
-            s.wait_rows(lambda rows: s.has('palette-cancel', rows), 'Forget palette did not open')
-            s.act('press', 'palette-cancel')
-            s.wait_rows(lambda rows: not s.has('palette-cancel', rows), 'Forget palette did not close')
-            self.assertIn(topic, self.records())
-            s.act('action', 'topic-' + topic, 'Forget Topic…')
-            s.wait_rows(lambda rows: 'This removes the Topic for good.' in self.describe('palette-note', rows),
-                        'Forget did not finish checking Sessions and Worktrees')
-            self.assertTrue(s.tmux('display-message', '-p', '#{socket_path}').startswith(str(s.root) + '/'))
-            s.act('press', 'palette-accept')
-            wait(lambda: topic not in self.records(), 'Forget kept the ' + state + ' Topic')
-            s.wait_rows(lambda rows: not s.has('palette-accept', rows), 'Forget palette did not close')
-
-    def test_a_session_made_in_the_empty_topic_the_user_looks_at_becomes_the_shown_window(self):
-        """A press on a Topic card goes to its Empty Topic while the app lists no Session of the Topic, as when a
-        script made one a moment before. The Session then becomes the shown Window, and the card stays open."""
-        s = self.s
-        self.write_topic('empty-arrival', 'Empty arrival')
-        self.find('topic-empty-arrival')
-        s.act('press', 'topic-empty-arrival')
-        s.wait_rows(lambda rs: s.has('empty-topic-add-session', rs), 'the Topic without a Session did not show its Empty Topic')
-        sid = self.new_session('empty-arrival', self.beta, topic='empty-arrival')
-        s.wait_shown(sid + ':')
-        rs = self.find('topic-empty-arrival')
-        self.assertTrue(self.expanded('topic-empty-arrival', rs), self.describe('topic-empty-arrival', rs))
-        self.assertFalse(s.has('empty-topic-add-session', rs), 'the Empty Topic stayed after its Session arrived')
-
     @e2e('journey:topic-life')
     def test_settle_shows_on_closed_open_and_dormant_topic_cards(self):
         s = self.s
@@ -307,24 +270,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         wait(lambda: s.tmux('display-message', '-p', '-t', working + ':', '#{session_name}') == 'beta',
              'Keep did not restore the base name of the kept Session')
 
-    def test_rename_palette_renames_the_topic_and_its_session(self):
-        s = self.s
-        topic = 'alert-rename'
-        self.write_topic(topic, 'Alert rename')
-        sid = self.new_session('alpha/alert-rename', self.alpha, topic=topic)
-        self.find('topic-' + topic)
-        # "Rename Topic…" is an accessibility action of the Topic card in UI/SidebarView.swift, because the
-        # context menu takes the mouse.
-        s.act('action', 'topic-' + topic, 'Rename Topic…')
-        s.wait_rows(lambda rs: s.has('palette-search', rs), 'Rename palette did not open')
-        s.act('focus', 'palette-search')
-        s.act('set', 'palette-search', 'Alert renamed')
-        s.act('press', 'palette-accept')
-        wait(lambda: self.records()[topic].get('title') == 'Alert renamed', 'Rename did not save the title')
-        self.assertEqual(self.records()[topic].get('slug'), 'alert-renamed')
-        wait(lambda: s.tmux('display-message', '-p', '-t', sid + ':', '#{session_name}') == 'alpha/alert-renamed',
-             'Rename did not rename the Session')
-
     def test_a_topic_note_shows_on_its_own_line_on_open_and_closed_cards_and_not_in_the_summary(self):
         s = self.s
         topic, key = 'card-note', 'topic-card-note'
@@ -417,23 +362,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         wait(lambda: second in self.client_windows(),
              'a click on the Session card did not go to its active Window %s: client on %s' % (second, self.client_windows()),
              seconds=10)
-
-    def test_pinning_a_lower_topic_moves_it_to_the_top(self):
-        s = self.s
-        self.write_topic('pin-upper', 'Pin upper', order=-1000)
-        self.write_topic('pin-lower', 'Pin lower', order=1000)
-
-        def above(upper, lower, rs):
-            return s.has(upper, rs) and s.has(lower, rs) and frame(s.row(upper, rs))[1] > frame(s.row(lower, rs))[1]
-
-        self.find('topic-pin-lower')
-        s.wait_rows(lambda rs: above('topic-pin-upper', 'topic-pin-lower', rs), 'Pin upper is not above Pin lower before the Pin')
-        s.act('action', 'topic-pin-lower', 'Pin')
-        rs = s.wait_rows(lambda rs: above('topic-pin-lower', 'topic-pin-upper', rs),
-                         'the Pinned Topic did not move above the other Topic')
-        self.assertIn('Pinned', s.row('topic-pin-lower', rs).get('accessibilityValue', ''), self.describe('topic-pin-lower', rs))
-        self.assertEqual(self.topic_rows(rs)[0], 'topic-pin-lower', 'Topic rows %s' % self.topic_rows(rs))
-        self.assertIs(self.records()['pin-lower'].get('pinned'), True)
 
     @e2e('journey:topic-life')
     def test_pressing_a_dormant_topic_card_reopens_it_without_the_reopen_choice(self):

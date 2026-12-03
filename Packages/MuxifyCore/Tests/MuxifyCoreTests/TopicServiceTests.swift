@@ -195,7 +195,7 @@ final class TopicServiceTests: TopicServiceTestCase {
         let id = try topicWithSession("Forget", at: sessionPath.folder.path, using: service())
         _ = try change(service().handle(EnvironmentRequest(.addSession(sessionPath: tools.folder.path, workingCopy: .directory), target: .topic(.id(id)))))
         var choices = try service().forgetChoices(for: .topic(.id(id))).get().sessions
-        choices[0].disposition = .kill
+        XCTAssertEqual(choices.map(\.disposition), [.kill, .kill], "Forget presets each live Session to Kill")
         choices[1].disposition = .keep
         try assertThrowawayServer()
         let forgotten = try change(service().handle(EnvironmentRequest(.forget(choices: choices, worktrees: []), target: .topic(.id(id)))))
@@ -760,6 +760,52 @@ final class TopicServiceWorktreeTests: TopicServiceTestCase {
         XCTAssertEqual(try git(["rev-parse", "HEAD"], in: paths.worktrees.appendingPathComponent("app/hotfix").path), tagged)
     }
 
+    /// A bare repository `work/game`, cloned from `repository()`, with a Worktree folder for each branch: `main`, and
+    /// `base` on the branch base-line, which has one commit more.
+    private func bareRepository() throws -> (sessionPath: SessionPath, base: String) {
+        let app = try repository()
+        let path = root.appendingPathComponent("work/game-bare").path
+        try git(["clone", "-q", "--bare", app.folder.path, path], in: root.path)
+        try git(["worktree", "add", "-q", path + "/main", "main"], in: path)
+        try git(["worktree", "add", "-q", path + "/base", "-b", "base-line"], in: path)
+        try git(["commit", "-q", "--allow-empty", "-m", "base only"], in: path + "/base")
+        return (SessionPath(path: path, name: "game", layout: RepositoryLayout.detect(at: path)), path + "/base")
+    }
+
+    func testANewWorktreeFromAWorktreeOfABareRepositoryStartsAtItsHeadInMuxifysFolderOnTheSlugBranch() throws {
+        let (game, base) = try bareRepository()
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, game])
+        // Add a Session to a Topic that already has one.
+        let id = try topicWithSession("Base proof", at: sessionPath.folder.path, using: service)
+        _ = try change(service.handle(EnvironmentRequest(.addSession(sessionPath: game.folder.path, workingCopy: .newWorktree(from: base, start: .head),
+                                                                     name: "game/base"), target: .topic(.id(id)))))
+        let worktree = paths.worktrees.appendingPathComponent("game/base-proof").path
+        let session = try XCTUnwrap(records().first { $0.id == id }?.sessions.last)
+        XCTAssertEqual(session["worktree_path"], .string(worktree), "the new Worktree is not in Muxify's Worktrees folder")
+        XCTAssertEqual(session["worktree_created"], .bool(true))
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], in: worktree), try git(["rev-parse", "HEAD"], in: base), "the new Worktree does not start at the base HEAD")
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], in: worktree), "base-proof", "the new Worktree is not on the slug branch")
+        let window = try XCTUnwrap(server.snapshot().windows.first { $0.sessionName == "game/base/base-proof" }, "no Session named after the base")
+        XCTAssertEqual(Folder.local(window.sessionPath).real, Folder.local(worktree).real, "the Session does not open in the new Worktree")
+    }
+
+    func testANewSessionInAWorktreeThatAnotherOpenTopicUsesLeavesThatTopicItsSession() throws {
+        let (game, _) = try bareRepository()
+        let main = game.folder.path + "/main"
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, game])
+        var ids: [String] = []
+        for title in ["Shared owner", "Shared picker"] {
+            let id = try XCTUnwrap(change(service.handle(EnvironmentRequest(.create(title: title)))).topicID)
+            _ = try change(service.handle(EnvironmentRequest(.addSession(sessionPath: game.folder.path, workingCopy: .worktree(path: main), name: "game/main"),
+                                                             target: .topic(.id(id)))))
+            ids.append(id)
+        }
+        XCTAssertEqual(try sessions(of: ids[0]), ["game/main/shared-owner"], "the other Topic lost its Session in the shared Worktree")
+        XCTAssertEqual(try sessions(of: ids[1]), ["game/main/shared-picker"])
+        let picked = try XCTUnwrap(records().first { $0.id == ids[1] }?.sessions)
+        XCTAssertEqual(picked.map { [$0["worktree_path"], $0["worktree_created"]] }, [[.string(main), .bool(false)]])
+    }
+
     func testANewWorktreeOnABranchChecksItOutAndSettleRemovesTheWorktreeAndKeepsTheBranch() throws {
         let app = try repository()
         try git(["branch", "feature/hover"], in: app.folder.path)
@@ -897,6 +943,8 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         _ = try change(service().handle(EnvironmentRequest(.benchTopic, target: .sessionName("notes"))))
         XCTAssertEqual(try topicList(line: true), ["First", "Third", "Second", "|"])
         XCTAssertEqual(try boardSessions(), [], "Bench takes the Board Session off the Board")
+        let notes = try XCTUnwrap(server.snapshot().windows.first { $0.sessionName == "notes" }, "Bench ended the Session")
+        XCTAssertNil(notes.topicID, "the Session goes back to No Topic")
     }
 
     func testABoardSessionThatGoesIntoATopicLeavesTheBoard() throws {
@@ -1024,6 +1072,15 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         let boardSession = try XCTUnwrap(try boardSessions().first { $0.name == "notes" })
         try server.run(["kill-session", "-t", "notes"])
 
+        // The Reopen choice page of the Dormant Board Session shows a column for each choice, and creates nothing.
+        let dormant = try XCTUnwrap(try boardSessions().first { $0.id == boardSession.id })
+        let left = try server.snapshot().windows
+        XCTAssertTrue(try TopicReopening.Session(boardSession: dormant, windows: left, choice: .reopen).windows.map(\.name).contains("logs"),
+                      "the Reopen column does not list the remembered Windows")
+        XCTAssertEqual(try TopicReopening.Session(boardSession: dormant, windows: left, choice: .startFresh).windows.map(\.name), ["shell"],
+                       "the Start Fresh column lists other Windows than its one shell Window")
+        XCTAssertFalse(try server.snapshot().windows.contains { $0.sessionName == "notes" }, "showing the choice created the Session")
+
         let fresh = try change(service().handle(EnvironmentRequest(.startFresh, target: .boardSession(boardSession.id))))
         let session = try XCTUnwrap(fresh.session?.rawValue)
         let windows = try server.snapshot().windows.filter { $0.sessionID == session }
@@ -1054,6 +1111,14 @@ final class TopicServiceCardTests: TopicServiceTestCase {
             .trimmingCharacters(in: .whitespacesAndNewlines)))
         _ = try change(service().handle(EnvironmentRequest(.move(to: .newTopic(title: "Pane")), target: .pane(pane))))
         XCTAssertEqual(try topicList(), ["First", "Pane", "Window", "session:misc"], "the last Pane takes the place too")
+
+        let misc = try sessionID("misc")
+        let session = try XCTUnwrap(change(service().handle(EnvironmentRequest(.move(to: .newTopic(title: "Session")),
+                                                                                 target: .session(misc)))).topicID)
+        XCTAssertEqual(try topicList(), ["First", "Pane", "Window", "Session"], "a whole Session takes the place too")
+        XCTAssertEqual(try boardSessions(), [], "each new Topic ended its Board Session")
+        XCTAssertEqual(try server.snapshot().windows.filter { $0.topicID == session }.map(\.sessionID), [misc.rawValue],
+                       "the Session is in the new Topic")
     }
 
     func testANewTopicFromOneOfTwoWindowsOfABoardSessionGoesDirectlyAboveTheLine() throws {
@@ -1288,6 +1353,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         XCTAssertEqual(try topicList(line: true), ["A", "B", "|", "C", "D"], "the Pinned card is the first of the list")
         _ = try change(service.handle(EnvironmentRequest(.pin, target: .topic(.named("D")))))
         XCTAssertEqual(try topicList(line: true), ["A", "D", "B", "|", "C"], "Pin takes a card from below the line too")
+        XCTAssertEqual(Set(try records().filter(\.isPinned).compactMap(\.title)), ["A", "D"], "the record saves the Pin")
         _ = try change(service.handle(EnvironmentRequest(.unpin, target: .topic(.named("A")))))
         XCTAssertEqual(try topicList(line: true), ["D", "B", "A", "|", "C"], "Unpin puts the Topic last above the line")
     }
@@ -1316,6 +1382,23 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         let token = observer.changeToken()
         _ = try change(service.handle(EnvironmentRequest(.unpin, target: .boardSession(notes))))
         XCTAssertEqual(observer.changeToken(), token, "a second Unpin changes nothing")
+    }
+
+    func testUnpinOfADormantBoardSessionPutsItLastAboveTheLine() throws {
+        let service = service()
+        try regularTopic("First", using: service)
+        for name in ["notes", "later"] {
+            try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path])
+            _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name))))
+        }
+        let notes = try XCTUnwrap(boardSessions().first { $0.name == "notes" }).id
+        _ = try change(service.handle(EnvironmentRequest(.pin, target: .boardSession(notes))))
+        try server.run(["kill-session", "-t", "=notes"])
+        XCTAssertEqual(try topicList(line: true), ["session:notes", "First", "session:later", "|"], "the Dormant card stays among the Pinned cards")
+
+        _ = try change(service.handle(EnvironmentRequest(.unpin, target: .boardSession(notes))))
+        XCTAssertEqual(try topicList(line: true), ["First", "session:later", "session:notes", "|"], "Unpin puts the Dormant card last above the line")
+        XCTAssertEqual(try boardSessions().first { $0.id == notes }?.isPinned, false, "Unpin did not clear the Pin")
     }
 }
 

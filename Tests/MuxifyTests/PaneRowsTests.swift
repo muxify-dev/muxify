@@ -43,6 +43,11 @@ final class PaneRowsTests: XCTestCase {
         let children = liveChildren(model(windows, panes: panes))
         XCTAssertEqual(items(children), ["window @1", "  pane %1", "  pane %3", "window @2"])
         XCTAssertNil(children?.replacedWindow)
+        let active = children?.items.compactMap { item -> String? in
+            guard case .pane(let row) = item, row.pane.isActive else { return nil }
+            return row.pane.id
+        }
+        XCTAssertEqual(active, ["%1"], "only the active Pane's row is marked active")
     }
 
     func testPaneRowsTakeThePlaceOfTheOnlyWindowRowOfASession() {
@@ -55,6 +60,17 @@ final class PaneRowsTests: XCTestCase {
         guard case .pane(let agentRow) = children?.items.last else { return XCTFail("Pane row expected") }
         XCTAssertEqual(agentRow.agent?.status, .blocked, "an Agent's Pane row has its Status")
         XCTAssertTrue(agentRow.pane.isActive)
+    }
+
+    func testGoToSessionOfAOneWindowSessionWhosePaneRowsReplaceItsWindowRowGoesToThatWindow() {
+        let windows = [window("@1", session: "$1", topic: nil), window("@2", session: "$2", topic: nil)]
+        let panes = [pane("%1", window: "@1", index: 0, active: true), pane("%2", window: "@2", index: 0),
+                     pane("%3", window: "@2", index: 1, active: true)]
+        let sessions = model(windows, panes: panes, mode: .sessions)
+        XCTAssertEqual(items(sessions.sessionChildren["$2"]), ["pane %2", "pane %3"])
+        // Go to Session goes to the entry Window of the Session's Windows (`WorkspaceStore.goToSession`).
+        XCTAssertEqual(EntryWindow.ofSession(windows.filter { $0.sessionID == "$2" })?.id, "@2",
+                       "Go to Session does not go to the Window that the Pane rows replace")
     }
 
     func testOnePaneInTheOnlyWindowKeepsTheWindowRow() {

@@ -14,7 +14,7 @@ import json
 import unittest
 
 from scripts.verify.sandbox import frame, wait, e2e
-from scripts.verify.topics_sidebar import TopicsSidebar, remembered_session
+from scripts.verify.topics_sidebar import TopicsSidebar
 
 
 def settled_days_ago(days):
@@ -71,23 +71,6 @@ class TopicsGroupsSidebar(TopicsSidebar):
         s.wait_rows(lambda rs: self.expanded('settled-topics', rs), 'the Settled header did not open its group')
         self.assertEqual(s.tmux('list-clients', '-F', '#{window_id}'), clients, 'a header press went to a Topic')
 
-    def test_go_to_a_settled_topic_opens_its_group_and_going_to_a_topic_in_the_list_closes_it(self):
-        s = self.s
-        self.write_topic('leave-open', 'Leave open')
-        sid = self.new_session('leave-open', self.beta, topic='leave-open')
-        self.write_topic('goto-settled', 'Goto settled', settled_at='2031-01-01T10:00:00Z')
-        self.select_window('base:')
-        s.wait_shown('base:')
-        self.collapse('settled-topics')
-        self.s.open_palette('Go to…', 'Goto settled')
-        s.wait_rows(lambda rs: s.has('palette-row-topic-goto-settled', rs), 'Go to… does not list the Settled Topic')
-        s.act('press', 'palette-row-topic-goto-settled')
-        rs = s.wait_rows(lambda rs: self.expanded('settled-topics', rs) and self.grouped('topic-goto-settled', 'settled-topics', rs),
-                         'Go to… a Settled Topic did not open the Settled group')
-        self.select_window(sid + ':')
-        s.wait_rows(lambda rs: not self.expanded('settled-topics', rs),
-                    'going to a Topic on the Board did not close the Settled group')
-
     @e2e('journey:topic-life')
     def test_settled_group_lists_settled_topic_with_remembered_windows_and_its_reopen_link_rebuilds_it_at_once(self):
         self.write_topic('group-settled', 'Group settled', settled_at='2031-01-01T10:00:00Z',
@@ -135,48 +118,6 @@ class TopicsGroupsSidebar(TopicsSidebar):
         self.assertIn('"Today"', shown, 'the age of a Topic Settled now: %s' % shown)
         self.assertGreaterEqual(frame(s.row(age, rs))[0], frame(s.row(reopen, rs))[1],
                                 'the age %s is not above Reopen %s' % (s.row(age, rs)['accessibilityFrame'], s.row(reopen, rs)['accessibilityFrame']))
-
-    def test_a_click_on_a_closed_settled_card_shows_its_reopen_choice_and_reopens_nothing(self):
-        self.write_topic('click-settled', 'Click settled', settled_at='2031-01-02T10:00:00Z',
-                         sessions=[remembered_session(self.alpha, 'click-settled', windows=[dict(directory=str(self.alpha), name='shell')])])
-        self.expand('settled-topics')
-        rs = self.s.wait_rows(lambda rs: self.grouped('topic-click-settled', 'settled-topics', rs), 'the Topic is not in the Settled group')
-        self.assertFalse(self.expanded('topic-click-settled', rs), 'a Settled card starts open')
-        self.s.act('click', 'topic-click-settled')
-        rs = self.s.wait_rows(lambda rs: self.s.has('reopen-choice-reopen', rs) and self.expanded('topic-click-settled', rs),
-                              'a click on a Settled card did not show its Reopen choice with the card open')
-        self.assertTrue(self.grouped('topic-click-settled', 'settled-topics', rs), 'a click on a Settled card took it out of the group')
-        self.assertIsNotNone(self.records()['click-settled'].get('settled_at'), 'a click on a Settled card changed the record')
-        self.assertNotEqual(self.s.tmux_ok('has-session', '-t', '=alpha/click-settled').returncode, 0,
-                            'a click on a Settled card Reopened it without the Reopen choice')
-
-    def test_forget_settled_older_than_forgets_the_old_settled_topics_and_keeps_a_new_one(self):
-        s = self.s
-        old = ['forget-old-a', 'forget-old-b']
-        for topic in old:
-            self.write_topic(topic, 'Forget ' + topic[-5:], settled_at=settled_days_ago(20))
-        self.write_topic('forget-new', 'Forget new', settled_at=settled_days_ago(0))
-        self.expand('settled-topics')
-        s.wait_rows(lambda rs: all(self.grouped('topic-' + t, 'settled-topics', rs) for t in old + ['forget-new']),
-                    'the three Settled Topics are not in the Settled group')
-
-        command = 'palette-row-command-' + self.FORGET_SETTLED
-        s.open_palette('Commands', 'Forget Settled')
-        s.wait_rows(lambda rs: s.has(command, rs), 'Commands does not list %s' % self.FORGET_SETTLED)
-        s.act('press', command)
-        rs = self.wait_forget_settled_step('the Command')
-        self.assertIn('2 Topics', self.describe('palette-row-forget-settled', rs), 'the live row of 14 days')
-
-        s.act('action', 'palette-search', 'Accept')
-        rs = s.wait_rows(lambda rs: all(s.has('palette-row-forget-settled-' + t, rs) for t in old),
-                         'Accept did not show the confirm step with the two old Topics')
-        self.assertFalse(s.has('palette-row-forget-settled-forget-new', rs), 'the confirm step lists the Topic Settled today')
-        s.act('action', 'palette-search', 'Confirm')
-        wait(lambda: not any(t in self.records() for t in old), 'Confirm kept the old Topic records: %s' % sorted(self.records()))
-        rs = s.wait_rows(lambda rs: not any(s.has('topic-' + t, rs) for t in old) and not s.has('palette-search', rs),
-                         'the old cards stay in the Settled group, or the palette stays open')
-        self.assertTrue(self.grouped('topic-forget-new', 'settled-topics', rs), 'the Topic Settled today left the Settled group')
-        self.assertIn('forget-new', self.records(), 'Forget Settled Older Than… forgot the Topic Settled today')
 
     def test_the_settled_header_action_opens_forget_settled_older_than_with_fourteen_days(self):
         self.write_topic('forget-header', 'Forget header', settled_at=settled_days_ago(20))

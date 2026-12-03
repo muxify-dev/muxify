@@ -795,6 +795,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         for name in ["notes", "scratch"] {
             guard case .changed = service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name))) else { return XCTFail(name) }
         }
+        guard case .changed = service.handle(EnvironmentRequest(.pin, target: .sessionName("scratch"))) else { return XCTFail("pin") }
         let store = TopicStore(paths: paths)
         let recorder = start()
         await eventually("no first item") { recorder.server?.isRunning == true }
@@ -817,6 +818,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         let dormant = try XCTUnwrap(store.read().boardSessions.first, "a tmux restart took the Board Session off the Board")
         XCTAssertEqual(dormant.name, "scratch")
         XCTAssertEqual(dormant.session["windows"]?.array?.count, 2, "the Board Session keeps the Windows to Reopen")
+        XCTAssertTrue(dormant.isPinned, "a tmux restart took the Pin off the Board Session")
         XCTAssertTrue(recorder.items.joined().contains { if case .boardSessions(let boardSessions) = $0 { boardSessions.map(\.id) == [dormant.id] } else { false } },
                       "the Board Sessions go out on the subscription")
     }
@@ -824,14 +826,22 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     func testACardThatAnOlderMuxifyKeptInTmuxIsImportedOnce() async throws {
         try server.run(["new-session", "-d", "-s", "work"])
         try server.run(["new-session", "-d", "-s", "notes"])
-        try server.run(["set-option", "-t", "=notes:", BoardSession.legacyOption, "7"])
+        try server.run(["set-option", "-t", "=notes:", BoardSession.legacyOption, "1"])
         let store = TopicStore(paths: paths)
+        try store.write { transaction in
+            for (id, order) in [("upper", 0.0), ("lower", 2.0)] {
+                var record = TopicRecord(id: id, title: id)
+                record.order = order
+                try transaction.create(record)
+            }
+        }
         _ = start()
         try await eventually("the Board Session was not imported") { try store.read().boardSessions.count == 1 }
         let boardSession = try XCTUnwrap(store.read().boardSessions.first)
         let contents = try store.read()
         XCTAssertEqual(TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
-            .above.map(\.id), [.session(boardSession.id)], "its old order of 7 has no place here: it is last above the Bench line")
+            .above.map(\.id), [.topic("upper"), .topic("lower"), .session(boardSession.id)],
+                       "its old order of 1, between the two Topics, has no place here: it is last above the Bench line")
         XCTAssertEqual(boardSession.name, "notes")
         try await eventually("the option stayed") {
             try self.server.run(["show-options", "-qv", "-t", "=notes:", BoardSession.legacyOption]).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

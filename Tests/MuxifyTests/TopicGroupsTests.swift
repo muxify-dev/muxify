@@ -86,6 +86,22 @@ final class TopicGroupsTests: XCTestCase {
         XCTAssertTrue(model(records, groups: state).groups[0].isExpanded)
     }
 
+    /// A press on a Settled card goes to the Topic, as on any card: its page shows the Reopen choice, and nothing is
+    /// Reopened until the user picks one.
+    @MainActor
+    func testGoingToAClosedSettledCardShowsItsReopenChoiceInItsGroupAndReopensNothing() {
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [settled("done", at: "2026-10-01T10:00:00Z")]))]
+        let store = store(on: link)
+        store.goToTopic(.topic("done"))
+        XCTAssertEqual(store.location, .emptyTopic(.topic("done")), "the Settled card did not show its page")
+        XCTAssertEqual(store.board.emptyTopic?.id, .topic("done"), "the page is not the Reopen choice of the Settled Topic")
+        XCTAssertEqual(store.board.activeTopicGroup, .settled, "the Settled Topic left its group")
+        XCTAssertFalse(store.changingTopic, "going to a Settled Topic started a request")
+        waitForTheMainQueue()
+        XCTAssertEqual(link.requests, [], "going to a Settled Topic Reopened it")
+    }
+
     func testTheOpenGroupFollowsTheActiveTopicOnlyWhenItsPlaceChanges() {
         let older = (0..<20).map { settled(String(format: "old-%02d", $0), at: "2026-09-01T10:00:00Z") }
         let records = [TopicRecord(id: "open", title: "Open"), settled("done", at: "2026-10-01T10:00:00Z")] + older

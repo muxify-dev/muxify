@@ -67,6 +67,29 @@ final class BenchTests: XCTestCase {
         XCTAssertNil(model(inPlay: 4).benchLineSlot(.below, of: .topic("d")), "the line is below every card")
     }
 
+    @MainActor
+    func testMoveBenchLineAboveAndBelowAskTheHostForTheDragThatPutsTheLineNextToTheCard() async {
+        // a | b c
+        let line = BenchLineFixture(records: [topic("a", order: 0), topic("b", order: 1), topic("c", order: 2)], above: 1)
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: line.records, benchLine: line.benchLine))]
+        let store = store(on: link)
+        func move(_ side: BenchLineSide, of card: String) async -> EnvironmentCommand? {
+            let sent = link.requests.count
+            store.moveBenchLine(side, of: .topic(card))
+            await eventually("the move was not sent and answered") { link.requests.count > sent && !store.changingTopic }
+            return link.requests.last?.command
+        }
+        XCTAssertFalse(store.canMoveBenchLine(.below, of: .topic("a")), "the line is already directly below a")
+        XCTAssertFalse(store.canMoveBenchLine(.above, of: .topic("b")), "the line is already directly above b")
+        let below = await move(.below, of: "c")
+        XCTAssertEqual(below, .moveBenchLine(.after(.topic(.id("c")))), "Below on the last card shows every card")
+        let middle = await move(.above, of: "c")
+        XCTAssertEqual(middle, .moveBenchLine(.after(.topic(.id("b")))), "Above on a card goes after the card before it")
+        let top = await move(.above, of: "a")
+        XCTAssertEqual(top, .moveBenchLine(.top), "Above on the first card puts the line above every card")
+    }
+
     func testMoveBenchLineAboveAndBelowAreNotForAPinnedCardOrOneOffTheBoard() {
         let board = model(inPlay: 2)
         XCTAssertNil(board.benchLineSlot(.above, of: .topic("pinned")))
@@ -78,6 +101,16 @@ final class BenchTests: XCTestCase {
         XCTAssertEqual(shown(model(inPlay: 4, at: "d")), ["topic-pinned", "topic-a", "topic-b", "topic-c", "topic-d", "bench-line"])
         XCTAssertEqual(shown(model(inPlay: 0, at: "@1")), ["topic-pinned", "bench-line", "no-topic"],
                        "with no card above it either, the line stays directly under the Pinned cards")
+    }
+
+    func testTheNextTopicAfterACardCanBeTheDormantBoardSessionUnderItAndSettleNamesIt() {
+        // Pinned, then a, ~notes | b, c, d. The Board Session has no live Session: it is Dormant.
+        let notes = BoardSession(id: "notes", order: 0.5, session: .object(["name": .string("fresh-notes"), "directory": .string("/work/app")]))
+        let board = model(inPlay: 2, at: "a", boardSessions: [notes])
+        XCTAssertEqual(board.nextTopic(after: .topic("a")), .session("notes"))
+        // The Settle step's note, "Then opens: …", names the next card by its row's title.
+        XCTAssertEqual(board.rows.first { $0.id == .session("notes") }?.title, "fresh-notes")
+        XCTAssertEqual(board.rows.first { $0.id == .session("notes") }?.idleLabel, "Dormant")
     }
 
     func testTheNextTopicIsTheNextCardThatShowsElseTheFirstInPlayCard() {
@@ -166,6 +199,7 @@ final class BenchTests: XCTestCase {
         let topics = model(inPlay: 2)
         XCTAssertEqual(shown(topics), ["topic-pinned", "topic-a", "topic-b", "bench-line"])
         XCTAssertEqual(topics.isBenchShown, false)
+        XCTAssertEqual(topics.rows.filter(\.isPinned).map(\.id), [.topic("pinned")], "only the Pinned card says Pinned")
         XCTAssertEqual(topics.rows.map(\.id), [.topic("pinned"), .topic("a"), .topic("b"), .topic("c"), .topic("d")],
                        "the Bench changes what shows, not the order of the cards")
         XCTAssertEqual(shown(model(inPlay: 2, benchShown: true)),

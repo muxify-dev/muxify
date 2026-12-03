@@ -57,6 +57,30 @@ final class TopicsTests: XCTestCase {
         XCTAssertNotEqual(TopicGroupID.noTopic, .topic("no-topic"))
     }
 
+    func testTheCardOfAnEmptyTopicStaysOpenWhenASessionOfItBecomesTheLocation() {
+        let records = [TopicRecord(id: "a"), TopicRecord(id: "work")]
+        var windows = [window("@1", session: "$1", topic: "a")]
+        var selection = TopicSelection()
+        func model(_ location: Location) -> BoardModel {
+            BoardModel(records: records, windows: windows, config: Config(), selection: selection, location: location)
+        }
+        func isOpen(_ location: Location) -> Bool { model(location).rows.first { $0.id == .topic("work") }?.isExpanded == true }
+        let first = Location.window(WindowID(rawValue: "@1")!)
+        selection.select(windowID: "@1", activeTopic: model(first).activeTopic)
+        // A press on the card of the Topic with no Session: the card opens and the Location goes to its Empty Topic.
+        selection.setTopic(.topic("work"), open: true)
+        let page = Location.emptyTopic(.topic("work"))
+        selection.select(windowID: nil, activeTopic: model(page).activeTopic)
+        XCTAssertNotNil(model(page).emptyTopic, "the Topic with no Session shows its Empty Topic")
+        XCTAssertTrue(isOpen(page))
+
+        windows.append(window("@2", session: "$2", topic: "work"))
+        let arrived = Location.window(WindowID(rawValue: "@2")!)
+        selection.select(windowID: "@2", activeTopic: model(arrived).activeTopic)
+        XCTAssertNil(model(arrived).emptyTopic, "the Empty Topic stayed after its Session arrived")
+        XCTAssertTrue(isOpen(arrived), "the card closed when its Session became the Location")
+    }
+
     func testSessionCardsOneKeepsOnlyTheLocationsCardOpenUntilTheNextMove() {
         var cards: Set<String> = ["old"]
         var location: String?
