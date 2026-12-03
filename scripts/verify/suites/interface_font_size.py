@@ -290,20 +290,6 @@ class InterfaceFontSize(unittest.TestCase):
         # The Window's title is monospaced and never cut inline, so the whole title is 1.5 times as wide at 18.
         self.assert_text_grows_by_half(selector, HEADER_BUTTON_SIDES, small[selector][2], large[selector][2], side='wide')
 
-    def test_ui_sidebar_font_size_is_gone_with_a_problem_and_changes_no_size(self):
-        self.addCleanup(self.write_config, '')
-        self.set_size(12)
-        self.write_config('ui:\n  sidebar:\n    font_size: 14\n')
-        problem = 'ui.sidebar.font_size is gone: use ui.font_size'
-        rs = self.s.wait_rows(lambda rs: any(problem in row.get('accessibilityLabel', '') + row.get('accessibilityValue', '')
-                                             for row in rs),
-                              'the Config problems banner does not show "%s"' % problem)
-        line = next(row.get('accessibilityValue') or row.get('accessibilityLabel') for row in rs
-                    if problem in row.get('accessibilityLabel', '') + row.get('accessibilityValue', ''))
-        self.assertIn('config.yaml:6: ', line, 'the problem does not name the line of ui.sidebar.font_size')
-        self.assertEqual(width(self.s.row('sidebar-panel', rs)), SIDEBAR_WIDTH,
-                         'ui.sidebar.font_size: 14 changed the size of the Sidebar')
-
     def test_a_size_change_keeps_the_selected_window_and_the_expanded_cards(self):
         self.addCleanup(self.write_config, '')
         keep_one, keep_two = self.windows['fs-keep']

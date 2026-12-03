@@ -52,7 +52,8 @@ final class GitCredentialPromptTests: XCTestCase {
         let (store, gitView) = gitView(link)
         defer { withExtendedLifetime(store) {} }
 
-        gitView.fetch()
+        // f fetches, as the Git View's key.
+        gitView.perform(try XCTUnwrap(GitView.commands[try KeyTrigger("f")]))
         await eventually("the passphrase was not asked") { gitView.prompt != nil }
         XCTAssertEqual(gitView.prompt?.title, "Enter passphrase for key '/k/id':")
         XCTAssertTrue(gitView.prompt?.isSecret == true)

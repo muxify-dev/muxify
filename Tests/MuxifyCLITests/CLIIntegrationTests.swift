@@ -2014,6 +2014,28 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
                        "example.com https://GitHub.com#readme https://example.com/", "a read leaves the queue for the app")
     }
 
+    /// A tmux server that no Muxify serves, such as a Host whose Muxify has no Host Server: a command that needs the app
+    /// cannot reach it, `tabs` lists the Tabs that tmux stores, none here, and `open` queues the page in `@muxify_open`.
+    func testBrowserCommandsWithNoAppOnTheServerCannotReachMuxifyAndOpenQueuesThePage() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let pane = try sandbox.pane(of: "main")
+        let window = try sandbox.tmux(["display-message", "-p", "-t", pane.rawValue, "#{window_id}"])
+        XCTAssertEqual(try sandbox.tmux(["show-options", "-sqv", BrowserAgentChannel.option]), "", "the server names a Muxify socket")
+        let environment = sandbox.cliEnvironment(pane: pane)
+
+        let snapshot = try await run(cli, arguments: ["browser", "snapshot"], environment: environment)
+        XCTAssertEqual(snapshot.status, 1, snapshot.stdout)
+        XCTAssertTrue(snapshot.stderr.hasPrefix("muxify: cannot reach Muxify"), snapshot.stderr)
+        let tabs = try await run(cli, arguments: ["browser", "tabs"], environment: environment)
+        XCTAssertEqual(tabs.status, 0, tabs.stderr)
+        XCTAssertEqual(tabs.stdout, "", "a Window with no stored Tab lists none")
+        let opened = try await run(cli, arguments: ["browser", "open", "http://127.0.0.1:9/fallback"], environment: environment)
+        XCTAssertEqual(opened.status, 0, opened.stderr)
+        XCTAssertEqual(try sandbox.tmux(["show-options", "-wqv", "-t", window, "@muxify_open"]), "http://127.0.0.1:9/fallback",
+                       "browser open did not fall back to @muxify_open")
+    }
+
     /// The phone reads a Window's Tabs from its Host Server: `browser_tabs` answers the JSON that `muxify browser tabs
     /// --window <id> --json` prints with no Mac, and an unknown Window fails with the CLI's words.
     func testTheHostServersBrowserTabsAnswerTheJSONThatTheCLIPrintsWithNoMac() async throws {

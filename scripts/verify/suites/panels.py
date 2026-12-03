@@ -4,7 +4,6 @@ Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.panels
 """
 
-import os
 import re
 import time
 import unittest
@@ -73,16 +72,6 @@ class Panels(unittest.TestCase):
         self.s.act('press', 'toggle-terminal')
         self.wait_panels({'sidebar', 'terminal', 'browser'}, 'the Terminal toggle did not show the Terminal again')
 
-    def test_the_zoom_pane_command_zooms_the_current_pane(self):
-        target = 'panels:' + self.id().rsplit('.', 1)[-1][:24]
-        self.s.tmux('split-window', '-d', '-t', target, SHELL)
-        self.s.run_command('Zoom Pane')
-        wait(lambda: self.s.tmux('display-message', '-p', '-t', target, '#{window_zoomed_flag}') == '1',
-             'the Zoom Pane Command did not zoom the current Pane')
-        self.s.run_command('Zoom Pane')
-        wait(lambda: self.s.tmux('display-message', '-p', '-t', target, '#{window_zoomed_flag}') == '0',
-             'the Zoom Pane Command did not show all the Panes again')
-
     @e2e('focus:terminal-browser')
     def test_the_split_pane_commands_split_the_current_pane_with_no_tmux_binding(self):
         # The sandbox's tmux server runs with no config, so no key of tmux's splits; Muxify runs split-window itself.
@@ -94,57 +83,6 @@ class Panels(unittest.TestCase):
         self.s.run_command('Split Pane Down')
         wait(lambda: len(panes()) == 3, 'the Split Pane Down Command did not split the current Pane')
         self.assertEqual(len({pane.split()[1] for pane in panes()}), 2, 'no new Pane is below the current one: %s' % panes())
-
-    def test_the_split_pane_left_and_up_commands_put_the_new_pane_on_their_side_in_its_folder(self):
-        # The sandbox's tmux server runs with no config, so no key of tmux's splits; Muxify runs split-window itself.
-        geometry = lambda pane: [int(n) for n in self.s.tmux('display-message', '-p', '-t', pane, '#{pane_left} #{pane_top}').split()]
-        folder = lambda pane: self.s.tmux('display-message', '-p', '-t', pane, '#{pane_current_path}')
-        for command, side in [('Split Pane Left', 'left'), ('Split Pane Up', 'up')]:
-            current = self.active_pane()
-            path = os.path.realpath(self.s.root/('split-' + side))
-            os.makedirs(path, exist_ok=True)
-            self.s.tmux('respawn-pane', '-k', '-c', path, '-t', current, SHELL)
-            wait(lambda: folder(current) == path, 'the current Pane is not in %s: %s' % (path, folder(current)))
-            count = len(self.s.tmux('list-panes', '-t', self.window, '-F', '#{pane_id}').splitlines())
-            self.s.run_command(command)
-            wait(lambda: self.active_pane() != current, 'the %s Command did not split the current Pane' % command)
-            new = self.active_pane()
-            self.assertEqual(len(self.s.tmux('list-panes', '-t', self.window, '-F', '#{pane_id}').splitlines()), count + 1)
-            (new_left, new_top), (left, top) = geometry(new), geometry(current)
-            if side == 'left':
-                self.assertTrue(new_left < left and new_top == top, 'the new Pane %s is not left of %s' % ((new_left, new_top), (left, top)))
-            else:
-                self.assertTrue(new_top < top and new_left == left, 'the new Pane %s is not above %s' % ((new_left, new_top), (left, top)))
-            wait(lambda: folder(new) == path, 'the new Pane started in %s, not in %s' % (folder(new), path))
-
-    def test_the_split_window_commands_add_a_pane_along_the_windows_whole_edge(self):
-        # The sandbox's tmux server runs with no config; Muxify runs split-window -f itself. A normal split of the
-        # current Pane would span only that Pane's width or height, not the Window's.
-        fields = lambda target, format: [int(n) for n in self.s.tmux('display-message', '-p', '-t', target, format).split()]
-        folder = lambda pane: self.s.tmux('display-message', '-p', '-t', pane, '#{pane_current_path}')
-        for command, existing in [('Split Window Down', '-h'), ('Split Window Right', '-v')]:
-            if command == 'Split Window Right':
-                self.window = self.new_window('split-window-right')
-            window = self.window
-            current = self.active_pane()
-            path = os.path.realpath(self.s.root/command.lower().replace(' ', '-'))
-            os.makedirs(path, exist_ok=True)
-            self.s.tmux('respawn-pane', '-k', '-c', path, '-t', current, SHELL)
-            self.s.tmux('split-window', '-d', existing, '-t', current, SHELL)
-            wait(lambda: folder(current) == path, 'the current Pane is not in %s: %s' % (path, folder(current)))
-            self.s.run_command(command)
-            wait(lambda: self.active_pane() != current, 'the %s Command did not split the Window' % command)
-            new = self.active_pane()
-            self.assertEqual(len(self.s.tmux('list-panes', '-t', window, '-F', '#{pane_id}').splitlines()), 3)
-            width, height = fields(window, '#{window_width} #{window_height}')
-            left, top, pane_width, pane_height = fields(new, '#{pane_left} #{pane_top} #{pane_width} #{pane_height}')
-            if command == 'Split Window Down':
-                self.assertTrue(left == 0 and pane_width == width and top + pane_height == height,
-                                'the new Pane %s does not span the bottom of the %dx%d Window' % ((left, top, pane_width, pane_height), width, height))
-            else:
-                self.assertTrue(top == 0 and pane_height == height and left + pane_width == width,
-                                'the new Pane %s does not span the right of the %dx%d Window' % ((left, top, pane_width, pane_height), width, height))
-            wait(lambda: folder(new) == path, 'the new Pane started in %s, not in %s' % (folder(new), path))
 
     def test_the_equalize_panes_command_spreads_the_windows_panes_out_evenly(self):
         # The sandbox's tmux server runs with no config; Muxify runs select-layout -E itself.
@@ -200,22 +138,6 @@ class Panels(unittest.TestCase):
     def active_pane(self):
         return self.s.tmux('display-message', '-p', '-t', self.window, '#{pane_id}')
 
-    def test_the_select_pane_keybinds_select_the_pane_in_each_direction_with_no_tmux_binding(self):
-        # The sandbox's tmux server runs with no config, so no key of tmux's selects a Pane; Muxify runs select-pane.
-        current, sides, order = self.surround_the_current_pane()
-        index = order.index(current)
-        expected = {'select_pane_' + side: pane for side, pane in sides.items()}
-        expected['select_pane_previous'] = order[(index - 1) % len(order)]
-        expected['select_pane_next'] = order[(index + 1) % len(order)]
-        self.s.act('press', 'Focus Terminal')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-        for action, pane in expected.items():
-            self.s.tmux('select-pane', '-t', current)
-            self.assertEqual(self.active_pane(), current)
-            self.assertTrue(self.s.keybind(action), '%s did not act while the Terminal has Focus' % action)
-            wait(lambda: self.active_pane() == pane,
-                 '%s made %s active, not %s' % (action, self.active_pane(), pane))
-
     @e2e('focus:terminal-browser')
     def test_a_select_pane_keybind_leaves_the_active_pane_while_the_browser_has_focus(self):
         current, _, _ = self.surround_the_current_pane()
@@ -227,22 +149,6 @@ class Panels(unittest.TestCase):
         self.assertEqual(self.active_pane(), current, 'a select_pane action changed the active Pane while the Browser has Focus')
         self.s.act('press', 'Focus Terminal')
         self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-
-    def wait_toggles(self, expected, message):
-        values = lambda rs: {key: self.s.row(key, rs).get('accessibilityValue') for key in expected}
-        return self.s.wait_rows(lambda rs: values(rs) == expected, '%s: %s' % (message, values(self.s.rows())))
-
-    def test_maximize_marks_the_toggles_hides_the_rest_and_restore_shows_both_sides(self):
-        self.s.act('press', 'Maximize Browser')
-        self.wait_panels({'browser'}, 'Maximize Browser did not show the Browser alone')
-        self.wait_toggles({'toggle-browser': 'maximized', 'toggle-terminal': 'hidden'},
-                          'the toggles do not mark the Maximized Browser and the hidden Terminal')
-        self.wait_options({'@muxify_maximize': 'browser', '@muxify_browser': 'on'},
-                          'the tmux Window does not keep the toggles with the Browser Maximized')
-        self.s.act('press', 'toggle-maximize')
-        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'Restore did not show what the toggles say')
-        self.wait_toggles({'toggle-terminal': 'on', 'toggle-browser': 'on'}, 'the toggles kept a Maximize mark after Restore')
-        self.wait_options({'@muxify_maximize': ''}, 'Maximize stayed on the tmux Window')
 
     @e2e('focus:terminal-browser')
     def test_maximize_belongs_to_its_window(self):

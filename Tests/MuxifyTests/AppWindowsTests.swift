@@ -103,6 +103,9 @@ final class AppWindowsTests: XCTestCase {
             let url = try XCTUnwrap(URL(string: "muxify://select?session=my%20project"))
             for _ in 0..<3 { windows.handle(url) }
             XCTAssertEqual(firstWindow.focusRequests, 4)
+            // A link that names a Window acts in the same App Window too.
+            windows.handle(try XCTUnwrap(URL(string: "muxify://select?window=%401")))
+            XCTAssertEqual(firstWindow.focusRequests, 5)
             XCTAssertEqual(secondWindow.focusRequests, 0)
             XCTAssertTrue(windows.focusedStore === first)
             XCTAssertTrue(first.terminalHost.window === firstWindow)
@@ -186,6 +189,37 @@ final class AppWindowsTests: XCTestCase {
             windows.focusedStore?.toggleSidebar()
             XCTAssertEqual(remote.sidebarVisible, !wasVisible)
             XCTAssertNotEqual(local.sidebarVisible, remote.sidebarVisible)
+        }
+    }
+
+    @MainActor func testTheViewMenusShowPanesCheckFollowsTheFocusedAppWindow() throws {
+        try withWindows { windows, _ in
+            let localRequest = AppWindowRequest()
+            let remoteRequest = AppWindowRequest(environmentName: "Home")
+            let local = windows.store(for: localRequest)
+            let remote = windows.store(for: remoteRequest)
+            let localWindow = FocusWindow()
+            let remoteWindow = FocusWindow()
+            windows.register(localWindow, for: localRequest.id)
+            windows.register(remoteWindow, for: remoteRequest.id)
+            let mainMenu = MainMenu(windows: windows)
+            let view = try XCTUnwrap(mainMenu.menu.item(withTitle: "View")?.submenu)
+            // The View menu fills again each time it opens, as AppKit asks its delegate.
+            func showPanes() throws -> NSMenuItem {
+                mainMenu.menuNeedsUpdate(view)
+                return try XCTUnwrap(view.item(withTitle: "Show Panes"))
+            }
+            remoteWindow.makeKeyAndOrderFront(nil)
+            XCTAssertTrue(windows.focusedStore === remote)
+            XCTAssertEqual(try showPanes().state, .off, "Show Panes is checked before it is chosen")
+            view.performActionForItem(at: view.index(of: try showPanes()))
+            XCTAssertTrue(remote.panesVisible)
+            XCTAssertFalse(local.panesVisible, "Show Panes in the Remote App Window showed the Local App Window's Panes")
+            XCTAssertEqual(try showPanes().state, .on, "Show Panes is not checked after it is chosen")
+            localWindow.makeKeyAndOrderFront(nil)
+            XCTAssertEqual(try showPanes().state, .off, "Show Panes stays checked after the Local App Window takes focus")
+            remoteWindow.makeKeyAndOrderFront(nil)
+            XCTAssertEqual(try showPanes().state, .on)
         }
     }
 
@@ -540,6 +574,16 @@ final class AppWindowsTests: XCTestCase {
             XCTAssertEqual(remote.environmentName, "Home")
             XCTAssertEqual(defaults.object(forKey: "expandedSessions") as? [String], expansion)
             XCTAssertEqual(UserDefaults.standard.object(forKey: "sidebarAgentsFraction") as? Double, split)
+
+            // The removed key changes no size, and the Config problems banner names its line.
+            try (Self.config + "\nui:\n  font_size: 18\n  sidebar:\n    font_size: 14\n").write(toFile: path, atomically: true, encoding: .utf8)
+            windows.configStore.reload()
+            XCTAssertEqual(windows.configStore.config.interfaceFontSize, InterfaceFontSize(18))
+            XCTAssertEqual(local.config.interfaceFontSize, InterfaceFontSize(18))
+            XCTAssertEqual(windows.configStore.problems.map { "\($0.line): \($0.message)" },
+                           ["8: ui.sidebar.font_size is gone: use ui.font_size"])
+            XCTAssertEqual(windows.configStore.problems.map(\.path), [path])
+            XCTAssertFalse(windows.configStore.problemsDismissed)
 
             try (Self.config + "\nui: [").write(toFile: path, atomically: true, encoding: .utf8)
             windows.configStore.reload()

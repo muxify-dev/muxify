@@ -65,6 +65,18 @@
     ],
     "asserts": "Agent, Window, Session and Topic rows' Mark Read and Mark Unread send the request of their own place, and each place changes only its Agents"
   },
+  "app_window.AppWindow.test_a_select_link_acts_in_the_app_window_and_opens_no_other": {
+    "swift": [
+      "AppWindowsTests.testRepeatedSessionUrlsFocusTheExistingLocalWithoutMovingItsTerminalHost"
+    ],
+    "asserts": "muxify://select?session= and muxify://select?window= links focus the existing Local App Window and never call openWindow"
+  },
+  "app_window.AppWindow.test_the_show_panes_check_follows_the_focused_app_window": {
+    "swift": [
+      "AppWindowsTests.testTheViewMenusShowPanesCheckFollowsTheFocusedAppWindow"
+    ],
+    "asserts": "the real MainMenu's View > Show Panes is off, choosing it checks it and shows Panes only in the focused Remote App Window, and the check follows focus to the Local App Window and back"
+  },
   "browser_history.BrowserHistory.test_clear_last_hour_from_the_palette_forgets_only_the_visits_of_the_last_hour": {
     "swift": [
       "ClearBrowserHistoryTests.testTheCommandListsTheRangesAndAllTimeInRedDeletesEveryRow"
@@ -436,6 +448,13 @@
     ],
     "asserts": "Swift asserts gitViewRefusal(open: true) is nil outside a repository; HeaderGitButton.swift:20 renders it; previous check keeps the wiring"
   },
+  "interface_font_size.InterfaceFontSize.test_ui_sidebar_font_size_is_gone_with_a_problem_and_changes_no_size": {
+    "swift": [
+      "AppWindowsTests.testInterfaceFontSizeReloadIsSharedAndDoesNotChangeWindowState",
+      "ConfigTests.testUISidebarFontSizeIsGoneWithAProblemAndChangesNoSize"
+    ],
+    "asserts": "a Config reload with ui.sidebar.font_size keeps ui.font_size, and the ConfigStore problems that the banner shows hold the file path, line 8 and 'ui.sidebar.font_size is gone: use ui.font_size', not dismissed"
+  },
   "palette_actions.PaletteActions.test_commands_new_topic_back_restores_search_and_cancel_creates_nothing": {
     "swift": [
       "PaletteKeysTests.testNewTopicFromCommandsGoesBackToTheSearchAndCloseAfterATitleMakesNoTopic",
@@ -553,6 +572,37 @@
     ],
     "asserts": "With no Topics, hash words stay in the New Topic title and Edit Tags is not offered."
   },
+  "panels.Panels.test_maximize_marks_the_toggles_hides_the_rest_and_restore_shows_both_sides": {
+    "swift": [
+      "PanelLayoutTests.testMaximizeKeepsBothTogglesOnForRestoreAndTheWindowKeepsTheMaximizedSide",
+      "PanelLayoutTests.testMaximizeShowsOneSideAloneAndHidesTheSidebarUntilRestore"
+    ],
+    "asserts": "Maximize Browser sets maximized .browser with both toggles still on (the state the header marks read), shows the Browser alone and stores @muxify_browser on and @muxify_maximize browser; Restore clears maximized, shows both sides and unsets @muxify_maximize"
+  },
+  "panels.Panels.test_the_select_pane_keybinds_select_the_pane_in_each_direction_with_no_tmux_binding": {
+    "swift": [
+      "ViewCommandExecutorTests.testSelectPaneMakesThePaneInEachDirectionAndInTmuxOrderActive"
+    ],
+    "asserts": "on a real tmux server with no config, selectPane left, right, up, down, previous and next make the expected Pane of a five-Pane cross active"
+  },
+  "panels.Panels.test_the_split_pane_left_and_up_commands_put_the_new_pane_on_their_side_in_its_folder": {
+    "swift": [
+      "ViewCommandExecutorTests.testEachSplitPutsTheNewPaneOnItsSideInTheCurrentPanesFolder"
+    ],
+    "asserts": "on a real tmux server, splitPane left and up make a new active Pane left of or above the current one, in the current Pane's folder"
+  },
+  "panels.Panels.test_the_split_window_commands_add_a_pane_along_the_windows_whole_edge": {
+    "swift": [
+      "ViewCommandExecutorTests.testEachSplitPutsTheNewPaneOnItsSideInTheCurrentPanesFolder"
+    ],
+    "asserts": "on a real tmux server, splitPane down and right with full: true make a new Pane that spans the Window's bottom or right edge beside another Pane, in the current Pane's folder"
+  },
+  "panels.Panels.test_the_zoom_pane_command_zooms_the_current_pane": {
+    "swift": [
+      "ViewCommandExecutorTests.testZoomPaneZoomsTheCurrentPaneAndASecondShowsAllThePanesAgain"
+    ],
+    "asserts": "on a real tmux server, resizePane(.zoom) sets window_zoomed_flag to 1 and a second one sets it back to 0"
+  },
   "quick_switch_hints.QuickSwitchHints.test_hidden_browser_tab_shortcut_selects_and_shows_browser": {
     "swift": [
       "HintTests.testATabJumpWritesTheChosenTabAndTheShownBrowserToItsTmuxWindow",
@@ -574,11 +624,77 @@
     ],
     "asserts": "Both: an edit of the Host's config.yaml is pushed to the link without a reload; the store applying a host Config is EnvironmentLinkStoreTests:372; header hide is a trivial render"
   },
+  "remote_host_topics.RemoteHostTopics.test_a_fetch_from_the_git_view_asks_the_hosts_ssh_passphrase_hidden_and_the_answer_reaches_git": {
+    "swift": [
+      "GitCredentialPromptTests.testAQuestionOfAFetchIsAskedHiddenAndItsAnswerReachesTheCommand",
+      "HostEnvironmentLinkTests.testANetworkCommandsQuestionOnTheHostReachesItsAskAndItsAnswerReachesGit"
+    ],
+    "asserts": "f in the Git View fetches, the passphrase question shows as a hidden prompt titled with ssh's question, the answer ends the fetch with no error; over the link the Host's ssh question reaches ask as secret and the answer reaches git"
+  },
+  "remote_host_topics.RemoteHostTopics.test_a_tool_approval_on_the_host_shows_as_a_card_and_allow_once_answers_it": {
+    "swift": [
+      "HostEnvironmentLinkTests.testAnApprovalOnTheHostReachesTheLinkAndAllowFromTheMacIsTheHooksDecision"
+    ],
+    "asserts": "a Claude PermissionRequest hook on the Host reaches the link's watched conversation as an Approval with no 'always' option, link.answer(allow) wins, the hook prints the allow decision JSON and the Approval closes by chat"
+  },
+  "remote_host_topics.RemoteHostTopics.test_a_topic_action_from_the_palette_changes_the_hosts_database": {
+    "swift": [
+      "HostEnvironmentLinkTests.testPinFromTheMacPinsTheTopicInTheHostsDatabase"
+    ],
+    "asserts": "New Topic then Pin sent through a serving HostEnvironmentLink pin the Topic in the Host's TopicStore"
+  },
   "remote_host_topics.RemoteHostTopics.test_a_topic_written_on_the_host_appears_without_a_palette_action": {
     "swift": [
       "HostServerTests.testASnapshotSubscriberGetsTheViewWithItsSidebarFirstAndANewItemOnlyWhenAnotherProcessMakesATopic"
     ],
     "asserts": "Both: another process makes a Topic and the subscriber gets a new item; wiring kept by test_a_remote_app_window_shows_the_topics_that_muxify_topic_wrote_on_the_host"
+  },
+  "remote_host_topics.RemoteHostTopics.test_browser_commands_on_a_sessions_only_host_cannot_reach_muxify_and_open_falls_back": {
+    "swift": [
+      "CLIAgentAndEnvironmentIntegrationTests.testBrowserCommandsWithNoAppOnTheServerCannotReachMuxifyAndOpenQueuesThePage",
+      "CLIAgentAndEnvironmentIntegrationTests.testBrowserTabsWithoutTheAppListsTheStoredTabsAndTheQueuedOpens",
+      "BrowserAgentCommandTests.testOpenJsonNeedsTheAppButPlainOpenFallsBackToTheTmuxOption"
+    ],
+    "asserts": "the real CLI on a tmux server with no Muxify socket: browser snapshot exits 1 with 'muxify: cannot reach Muxify', tabs exits 0 with no Tab, open queues the URL in @muxify_open; with a stale socket tabs and open fall back too"
+  },
+  "remote_host_topics.RemoteHostTopics.test_new_session_in_a_remote_app_window_offers_the_hosts_folders": {
+    "swift": [
+      "HostEnvironmentLinkTests.testANewSessionInAFolderThatTheHostFoundStartsOnTheHost",
+      "SessionPathDiscoveryScriptTests.testTheParallelScriptPrintsEachFolderWholeAndInOrderInEveryShell",
+      "RemoteTmuxTests.testClosingSessionsReportsSurvivorsAndOnlyStartASessionCreatesOne"
+    ],
+    "asserts": "the Host's server discovers the Host's folder and the link's newSession starts Session host-folder-alpha in it on the Host; the discovery script expands ~ with the Host's $HOME; a connection with NewSession starts the Session in its folder"
+  },
+  "remote_host_topics.RemoteHostTopics.test_new_worktree_from_a_remote_app_window_makes_the_worktree_and_its_record_on_the_host": {
+    "swift": [
+      "HostEnvironmentLinkTests.testNewWorktreeFromTheMacMakesTheWorktreeAndItsRecordOnlyOnTheHost"
+    ],
+    "asserts": "through the link, worktreeStarts lists the Host repository's branch and createWorktree makes the Worktree with .git under the Host's state worktrees folder, a record in the Host's database, none in the Mac's, and listWorktrees lists it"
+  },
+  "remote_host_topics.RemoteHostTopics.test_stage_and_commit_from_the_git_view_change_the_hosts_repository": {
+    "swift": [
+      "HostEnvironmentLinkTests.testStageAndCommitFromTheMacChangeTheHostsRepository"
+    ],
+    "asserts": "writeGit stage then commit through the serving link stage host.txt ('M  host.txt') and commit it in the Host's repository with a clean status after"
+  },
+  "remote_host_topics.RemoteHostTopics.test_text_sent_from_the_chat_view_reaches_the_host_agents_pane_as_one_paste_and_one_enter": {
+    "swift": [
+      "HostEnvironmentLinkTests.testTheChatViewsPasteAndEnterReachTheHostsPaneAsOneBracketedPasteAndOneEnter",
+      "ChatViewTests.testAKeyTypedOnTheListGoesIntoTheInputAndReturnSendsItAsAPasteThenEnter"
+    ],
+    "asserts": "the Chat View sends paste then Enter, and those view commands through the serving link reach a Host Pane that asked for bracketed paste as exactly ESC[200~text ESC[201~ CR"
+  },
+  "remote_host_topics.RemoteHostTopics.test_the_listener_of_a_sessions_only_window_follows_the_terminal_and_makes_no_session": {
+    "swift": [
+      "EnvironmentLinkStoreTests.testTheSessionsOnlyListenerSitsInItsTerminalsSessionAndFollowsItsClient"
+    ],
+    "asserts": "a SessionsOnlyEnvironmentLink over a fake ssh to a throwaway tmux server reads its Terminal's Client from the bootstrap marker, its Listener sits in that Client's Session, makes no Session, and follows the Client to another Session"
+  },
+  "remote_session_end.RemoteSessionEnd.test_closing_the_last_window_of_a_session_opens_another_session": {
+    "swift": [
+      "RemoteTmuxTests.testClosingSessionsReportsSurvivorsAndOnlyStartASessionCreatesOne"
+    ],
+    "asserts": "over the production remote command, a Session's end moves the same Terminal Client (same pid) to the Session left and the connection stays running"
   },
   "session_identity.SessionIdentity.test_exact_name_elsewhere_reuses_the_running_row_and_new_session_stays_no_topic": {
     "swift": [
@@ -1089,6 +1205,13 @@
       "UpdateModelTests.testAChannelChangeChecksAtOnceOnTheNewChannel"
     ],
     "asserts": "510 asserts the check at once and the channel log; Config reload to model.apply is generic; focus kept by test_1"
+  },
+  "update.Update.test_each_check_and_its_result_go_to_the_diagnostics_log": {
+    "swift": [
+      "UpdateModelTests.testCheckForUpdatesStartsACheckAndLogsIt",
+      "UpdateModelTests.testNotFoundShowsForFiveSecondsThenHides"
+    ],
+    "asserts": "Check for Updates logs 'update: check for updates, asked by the user' and a not-found result logs 'update: no newer build' and shows No Updates Available"
   },
   "update.Update.test_with_check_off_nothing_shows_until_check_for_updates": {
     "swift": [

@@ -166,6 +166,76 @@ final class ViewCommandExecutorTests: DescriptorCheckedTestCase {
         XCTAssertEqual(try tmux(["display-message", "-p", "-t", "=work:", "#{pane_id}"]), second)
     }
 
+    func testZoomPaneZoomsTheCurrentPaneAndASecondShowsAllThePanesAgain() throws {
+        let first = try tmux(["display-message", "-p", "-t", "=work:", "#{pane_id}"])
+        try server.run(["split-window", "-d", "-t", first])
+        try executor.run(.resizePane(target: first, by: .zoom))
+        XCTAssertEqual(try tmux(["display-message", "-p", "-t", "=work:", "#{window_zoomed_flag}"]), "1")
+        try executor.run(.resizePane(target: first, by: .zoom))
+        XCTAssertEqual(try tmux(["display-message", "-p", "-t", "=work:", "#{window_zoomed_flag}"]), "0")
+    }
+
+    func testEachSplitPutsTheNewPaneOnItsSideInTheCurrentPanesFolder() throws {
+        func fields(_ target: String, _ format: String) throws -> [Int] {
+            try tmux(["display-message", "-p", "-t", target, format]).split(separator: " ").compactMap { Int($0) }
+        }
+        // The new Pane runs the default command, here a plain sleep, so that no shell config changes its folder.
+        try server.run(["set-option", "-g", "default-shell", "/bin/sh", ";", "set-option", "-g", "default-command", "exec sleep 600"])
+        let sides: [(PaneDirection, Bool)] = [(.left, false), (.up, false), (.down, true), (.right, true)]
+        for (side, full) in sides {
+            let name = "split-\(side)-\(full)"
+            let folder = directory.appendingPathComponent(name)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            // tmux reads the new Pane's #{pane_current_path} in the Session's current Window, as the shown Window is.
+            let current = try tmux(["new-window", "-P", "-F", "#{pane_id}", "-t", "=work:", "-n", name, "-c", folder.path,
+                                    "exec sleep 600"])
+            // A full split spans the Window's edge: a Pane beside the current one makes a normal split shorter than it.
+            if full { try server.run(["split-window", "-d", side == .down ? "-h" : "-v", "-t", current, "exec sleep 600"]) }
+            let path = try tmux(["display-message", "-p", "-t", current, "#{pane_current_path}"])
+            XCTAssertTrue(path.hasSuffix("/" + name), path)
+
+            try executor.run(.splitPane(target: current, side: side, full: full ? true : nil))
+            let new = try tmux(["display-message", "-p", "-t", "=work:\(name)", "#{pane_id}"])
+            XCTAssertNotEqual(new, current, "\(name) made no new active Pane")
+            let corner = try fields(current, "#{pane_left} #{pane_top}")
+            let (left, top) = (corner[0], corner[1])
+            let pane = try fields(new, "#{pane_left} #{pane_top} #{pane_width} #{pane_height}")
+            let window = try fields(new, "#{window_width} #{window_height}")
+            switch side {
+            case .left: XCTAssertTrue(pane[0] < left && pane[1] == top, "\(name): \(pane) is not left of \(left),\(top)")
+            case .up: XCTAssertTrue(pane[1] < top && pane[0] == left, "\(name): \(pane) is not above \(left),\(top)")
+            case .down: XCTAssertTrue(pane[0] == 0 && pane[2] == window[0] && pane[1] + pane[3] == window[1],
+                                      "\(name): \(pane) does not span the bottom of the \(window) Window")
+            case .right: XCTAssertTrue(pane[1] == 0 && pane[3] == window[1] && pane[0] + pane[2] == window[0],
+                                       "\(name): \(pane) does not span the right of the \(window) Window")
+            }
+            eventually("\(name): the new Pane did not start in \(path)") {
+                (try? self.tmux(["display-message", "-p", "-t", new, "#{pane_current_path}"])) == path
+            }
+        }
+    }
+
+    func testSelectPaneMakesThePaneInEachDirectionAndInTmuxOrderActive() throws {
+        // A cross of five Panes: the current one in the middle, one Pane on each side of it.
+        let top = try tmux(["display-message", "-p", "-t", "=work:", "#{pane_id}"])
+        let middle = try tmux(["split-window", "-v", "-P", "-F", "#{pane_id}", "-t", top])
+        let bottom = try tmux(["split-window", "-v", "-P", "-F", "#{pane_id}", "-t", middle])
+        let left = try tmux(["split-window", "-h", "-b", "-P", "-F", "#{pane_id}", "-t", middle])
+        let right = try tmux(["split-window", "-h", "-P", "-F", "#{pane_id}", "-t", middle])
+        let order = try tmux(["list-panes", "-t", "=work:", "-F", "#{pane_id}"]).components(separatedBy: "\n")
+        let index = try XCTUnwrap(order.firstIndex(of: middle))
+        let window = try tmux(["display-message", "-p", "-t", "=work:", "#{window_id}"])
+        let expected: [(PaneMove, String, String)] = [
+            (.left, middle, left), (.right, middle, right), (.up, middle, top), (.down, middle, bottom),
+            (.previous, window, order[(index - 1 + order.count) % order.count]), (.next, window, order[(index + 1) % order.count]),
+        ]
+        for (move, target, pane) in expected {
+            try server.run(["select-pane", "-t", middle])
+            try executor.run(.selectPane(target: target, move: move))
+            XCTAssertEqual(try tmux(["display-message", "-p", "-t", "=work:", "#{pane_id}"]), pane, "\(move)")
+        }
+    }
+
     func testSetAgentUnreadSetsAndClearsEachPane() throws {
         let first = try tmux(["display-message", "-p", "-t", "=work:", "#{pane_id}"])
         let second = try tmux(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", first])
