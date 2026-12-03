@@ -1,5 +1,5 @@
 {
-  "checks": 308,
+  "checks": 301,
   "unreasoned": [
     "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change",
     "agents_unread.AgentsUnread.test_git_view_visit_preserves_unread",
@@ -165,7 +165,6 @@
     "window_parts_sidebar.WindowPartsSidebar.test_native_defaults_keep_mode_specific_pane_badges"
   ],
   "over": {
-    "drawing:header-layout": 8,
     "drawing:scroll-place": 5,
     "focus:find": 2,
     "focus:palette-return": 3,
