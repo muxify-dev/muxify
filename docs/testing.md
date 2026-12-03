@@ -28,11 +28,37 @@ When a Swift test and an e2e check prove the same thing, keep the Swift test
 and remove the check. Only `make test` and `make test-linux` run in CI;
 `make verify` does not.
 
-`make test` enforces this rule with `scripts/verify/budget.py`. Each e2e check
-names why it needs the running app (`@e2e('gesture')`), and the number of
-checks must equal the budget in `scripts/verify/budget.json`. A new e2e check
-raises the budget in its own change, where the reviewer sees it. See "The
-budget" in `scripts/verify/README.md`.
+## Which e2e checks exist
+
+Swift tests prove that the code is correct. E2e checks prove only that the
+parts are connected: a check assumes that the logic is right, because a Swift
+test proves it, and asserts one visible result for each way through.
+
+`scripts/verify/catalogue.json` lists what only the running app can show, each
+entry with the most checks it may have:
+
+- **Seams** (`seam:`), where the app meets a program or a file outside its own
+  code: tmux, Ghostty, the CLI, a Host, an Agent's hooks, WebKit, Sparkle, git,
+  macOS.
+- **Journeys** (`journey:`), one user path across many seams for each main
+  area, such as the life of a Topic. A journey is also the smoke check of its
+  area.
+- **Mechanisms**, one way of input (`gesture:`), layout (`drawing:`) or focus
+  (`focus:`). One check loops over all the targets of its mechanism, in a table.
+- **Speed limits** (`perf:`).
+
+A new behaviour needs a test:
+
+1. If a Swift test can see it, write a Swift test. Done.
+2. Find the catalogue entry that the behaviour uses. If it exists, extend that
+   entry's check with a row of its table, or extend its journey.
+3. If no entry fits, add one to `catalogue.json` with its limit, in the same
+   change. The reviewer then sees a new kind of seam, not one more check.
+
+`make test` enforces this with `scripts/verify/budget.py`. Each e2e check names
+its entry (`@e2e('seam:tmux-client')`), an entry must stay within its limit,
+and the number of checks must equal `checks` in `scripts/verify/budget.json`.
+See "The budget" in `scripts/verify/README.md`, and ADR 0123.
 
 ## Tests run in parallel
 
