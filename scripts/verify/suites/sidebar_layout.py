@@ -175,13 +175,18 @@ class SidebarLayout(unittest.TestCase):
         # The block of the open group puts 6 points of padding around its cards.
         self.assertLess(abs(row_bottom - 6 - closed_bottom), 4, 'the opened group does not end at the bottom of the panel')
 
-    def assert_group_row_in_view(self, rs, when):
-        floor = frame(self.s.row('agents-header', rs))[1]
-        ceiling = frame(self.s.row('topics-list', rs))[0]
-        bottom, top = frame(self.s.row('settled-topics', rs))
-        self.assertTrue(floor <= bottom and top <= ceiling,
-                        '%s: the Settled row %s is not between the Board and the Agents section (%s..%s)'
-                        % (when, (bottom, top), floor, ceiling))
+    def wait_group_row_in_view(self, when):
+        """The group grows up from the bottom of the panel, so its row reaches its place a moment after its cards show."""
+        def places(rs):
+            return (frame(self.s.row('agents-header', rs))[1], frame(self.s.row('topics-list', rs))[0],
+                    frame(self.s.row('settled-topics', rs)))
+        def in_view(rs):
+            floor, ceiling, (bottom, top) = places(rs)
+            return floor <= bottom and top <= ceiling
+        def message():
+            floor, ceiling, row = places(self.s.rows())
+            return '%s: the Settled row %s is not between the Board and the Agents section (%s..%s)' % (when, row, floor, ceiling)
+        return self.s.wait_rows(in_view, message)
 
     def open_group_keeps_its_row_in_view(self):
         s = self.s
@@ -196,12 +201,11 @@ class SidebarLayout(unittest.TestCase):
                          'the Settled header did not open its group of 13 Topics')
         self.assertLess(frame(s.row(last, rs))[1], frame(s.row('agents-header', rs))[1],
                         'the 13 Settled cards fit in their block, so the row proves nothing')
-        self.assert_group_row_in_view(rs, 'Settled open')
+        self.wait_group_row_in_view('Settled open')
         s.reveal(last)
-        rs = s.rows()
+        rs = self.wait_group_row_in_view('Settled scrolled to its last card')
         self.assertGreaterEqual(frame(s.row(last, rs))[0], frame(s.row('agents-header', rs))[1],
                                 'revealing the last Settled card did not scroll it into its block above the Agents section')
-        self.assert_group_row_in_view(rs, 'Settled scrolled to its last card')
 
     def open_cards_header_stays_at_the_top(self):
         s = self.s
