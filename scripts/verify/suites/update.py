@@ -16,10 +16,8 @@ Run from the repo root after `make build`:
 import hashlib
 import http.server
 import os
-import pathlib
 import plistlib
 import re
-import shutil
 import subprocess
 import threading
 import time
@@ -63,9 +61,6 @@ DIAGNOSTICS = 'diagnostics:\n  enabled: true\n'
 def start_app(test_class, name, config):
     """A Sandbox app on its own feed, with Diagnostics on and `config` as the rest of its Config."""
     test_class.s = s = Sandbox(name)
-    # Sparkle keeps a download and its installer's files under the run's own bundle id; after the teardown.
-    for folder in ('Caches', 'HTTPStorages'):
-        test_class.addClassCleanup(shutil.rmtree, pathlib.Path.home()/'Library'/folder/s.bundle_id, ignore_errors=True)
     test_class.addClassCleanup(s.teardown)
     test_class.feed = FeedServer()
     test_class.feed.start()

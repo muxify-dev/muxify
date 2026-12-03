@@ -7,13 +7,17 @@ default tmux server. The Debug app copy runs the TestDriver
 TMUX_TMPDIR lies inside this sandbox.
 
 Each run gets the root BASE/<suite>/<run-id>/ and an owner file that names the
-process that owns it. A new Sandbox first sweeps the roots whose owner is gone,
-so a run that was killed with -9 leaves nothing behind for long. Under run.py,
+process that owns it. The app copy gets the bundle id of a slot that no live
+run of the suite holds (`claim_bundle_id`). A new Sandbox first sweeps the
+roots whose owner is gone, so a run that was killed with -9 leaves nothing
+behind for long. Under run.py,
 teardown first copies the app logs to the evidence folder of the run, which
 nothing deletes.
 """
 
+import fcntl
 import hashlib
+import itertools
 import json
 import os
 import pathlib
@@ -41,6 +45,8 @@ LSREGISTER = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
 BASE = pathlib.Path('/tmp/muxify-verify')
 RUN_ID = re.compile(r'^\d{8}-\d{6}-[0-9a-f]{6}$')
 OWNER = 'owner.json'
+# One lock file for each bundle id slot. The name starts with a dot, so the sweep never takes it for a suite's folder.
+SLOTS = BASE/'.slots'
 # A run writes its owner file just after it makes its root. A root without one
 # is a run that died in that gap, or what a hand left; it is swept after this
 # many seconds, so the sweep cannot race a run that is starting.
@@ -67,6 +73,29 @@ def ax_wake(pid):
     return subprocess.run([str(helper), str(pid)], capture_output=True, text=True)
 
 
+def claim_bundle_id(name):
+    """Takes the lowest slot of suite `name` that no live run holds, and returns its bundle id and the open lock file.
+
+    macOS keeps records for each bundle id it sees and never deletes them: nehelper keeps a Local Network rule for
+    each one and rebuilds them all on every app install. So app copies reuse the ids of a few slots instead of
+    getting a new id for each run. The lock holds the slot until the file is closed or the process exits, so two
+    live copies never share an id. The id starts clean, with no defaults or Library folders from its last run.
+    """
+    SLOTS.mkdir(parents=True, exist_ok=True)
+    for slot in itertools.count():
+        lock = open(SLOTS/('%s.%d' % (name, slot)), 'w')
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            lock.close()
+            continue
+        bundle_id = 'dev.muxify.verify.%s.%d' % (name, slot)
+        subprocess.run(['defaults', 'delete', bundle_id], capture_output=True)
+        for folder in ('Caches', 'HTTPStorages', 'WebKit'):
+            shutil.rmtree(pathlib.Path.home()/'Library'/folder/bundle_id, ignore_errors=True)
+        return bundle_id, lock
+
+
 def new_run_id():
     return time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
 
@@ -75,6 +104,7 @@ class Sandbox:
     def __init__(self, name):
         sweep()
         self._bind(BASE/name/new_run_id())
+        self.bundle_id, self._slot = claim_bundle_id(name)
         # Only the process that made the root keeps its logs: the sweep tears down the runs of other processes.
         self.evidence = os.environ.get(EVIDENCE)
         self._create()
@@ -92,7 +122,9 @@ class Sandbox:
         self.app = self.root/'Muxify.app'
         self.binary = self.app/'Contents/MacOS/MuxifyApp'
         self.driver_dir = self.root/'driver'
-        self.bundle_id = 'dev.muxify.verify.%s.%s' % (self.name, root.name)
+        # Only a run that claimed a slot has a bundle id. The sweep tears down dead runs without one.
+        self.bundle_id = None
+        self._slot = None
         self.pid = None
         self.evidence = None
         # A Debug app serves a Host from its checkout's `build/host-cli/` when that build matches its sha
@@ -149,6 +181,9 @@ class Sandbox:
             self._stop_all()
         finally:
             self._keep_logs()
+        if self._slot:
+            self._slot.close()
+            self._slot = None
 
     def _keep_logs(self):
         """Copies logs/ and the driver's stall samples to EVIDENCE/app-logs/<run-id>/. The next Sandbox of any
@@ -184,7 +219,6 @@ class Sandbox:
         that the next sweep still sees as dead and finishes.
         """
         self.teardown()
-        subprocess.run(['defaults', 'delete', self.bundle_id], capture_output=True)
         if self.app.exists():
             subprocess.run([LSREGISTER, '-u', str(self.app)], capture_output=True)
         try:
