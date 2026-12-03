@@ -7,7 +7,7 @@ Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sourc
 
 ## Sub-features
 
-- `layout` places the Settled group, the card summaries and the Window and Pane lines (`sidebar_layout`).
+- `layout` places the Settled group, an open card's header, the `N more below` pill, the card summaries and the Window and Pane lines (`sidebar_layout`).
 - `pager` swipes between the Topics page and the Sessions page, and scrolls the hidden list to rest (`sidebar_swipe`, `sidebar_pager_scroll`).
 - `window-rows` orders Window rows by drag, and shows the Pane badge and the bell (`window_order_sidebar`, `window_parts_sidebar`).
 - `hover-labels` opens a label with the whole title over a cut-off Window row (`hover_labels_sidebar`).

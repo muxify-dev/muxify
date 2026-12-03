@@ -9,6 +9,7 @@ Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.topics_cards_sidebar
 """
 
+import contextlib
 import json
 import time
 import unittest
@@ -21,6 +22,16 @@ AGENT_WINDOW = ('#{session_name}|#{@muxify_topic}|#{window_id}|#{pane_id}|#{pane
                 '#{@muxify_active_tab}|#{@muxify_browser}')
 AGENT_WINDOW_FIELDS = ['session', 'topic', 'window', 'pane', 'pane_pid', 'command', 'agent', 'status', 'conversation',
                        'tabs', 'active_tab', 'browser']
+
+
+@contextlib.contextmanager
+def journey_step(name):
+    """Names the step of a journey in its failure. The journey stops at that step, because each later step starts
+    from the state that this step makes."""
+    try:
+        yield
+    except AssertionError as error:
+        raise AssertionError('%s: %s' % (name, error)) from error
 
 
 class TopicsCardsSidebar(TopicsSidebar):
@@ -61,47 +72,239 @@ class TopicsCardsSidebar(TopicsSidebar):
                          lambda: 'the new Topic is not directly above the Bench line under the Board Session: %s' % shown(self.s.rows()))
 
     @e2e('journey:topic-life')
-    def test_window_moved_to_topic_keeps_its_panes_agent_and_browser(self):
+    def test_a_topic_lives_from_new_topic_to_forget(self):
+        """One user path through the life of a Topic. Each step asserts what the Sidebar shows, what tmux holds and what
+        the Topic record holds, and the next step starts from that state."""
         s = self.s
-        self.write_topic('move-target', 'Move target', created_at='2026-10-07T00:00:00Z', order=0)
-        self.new_session('alpha/move-target', self.alpha, topic='move-target')
-        session, window, pane, pane_pid = s.tmux(
-            'new-session', '-d', '-P', '-F', '#{session_id} #{window_id} #{pane_id} #{pane_pid}', '-s', 'agent-src',
-            '-c', str(self.beta), '-n', 'agent', 'sleep 600').split()
-        # A second Window keeps the source Session alive after the move.
-        s.tmux('new-window', '-d', '-t', session + ':', '-n', 'spare', '-c', str(self.beta), SHELL)
-        s.tmux('set-option', '-p', '-t', pane, '@muxify_agent', 'claude')
-        s.tmux('set-option', '-p', '-t', pane, '@muxify_agent_status', 'working')
-        s.tmux('set-option', '-p', '-t', pane, '@muxify_agent_conversation', 'verify-conversation')
-        for key, value in [('@muxify_tabs', 'https://example.com/ https://example.org/'), ('@muxify_active_tab', '1'),
-                           ('@muxify_browser', 'on')]:
-            s.tmux('set-option', '-w', '-t', window, key, value)
-        s.wait_rows(lambda rs: s.has('topic-move-target', rs), 'no row for Topic move-target')
-        before = s.tmux('display-message', '-p', '-t', window, AGENT_WINDOW).split('|')
+        tabs = ['data:text/html,journey-one', 'data:text/html,journey-two']
+        # Reopen reaches each Pane by its place, not its index, so a pane-base-index the user changed must not matter.
+        s.tmux('set-option', '-g', 'pane-base-index', '1')
+        self.addCleanup(s.tmux, 'set-option', '-gu', 'pane-base-index')
 
-        self.select_window(session + ':spare')
-        self.expand('no-topic-session-' + session)
-        s.wait_rows(lambda rs: s.has('topic-window-' + window, rs), 'Agent Window row not visible')
-        # SidebarView gives the Window row the context menu's moves as accessibility actions
-        # (topicMembershipActions), because the menu itself takes the mouse and the keyboard.
-        s.act('action', 'topic-window-' + window, 'Move Window to Topic…')
-        s.wait_rows(lambda rs: s.has('palette-row-topic-move-target', rs), 'Move did not show the target Topic')
-        # The Topic has one Session, so the move skips the destination step and lands in that Session (ADR 0047).
-        s.act('press', 'palette-row-topic-move-target')
-        wait(lambda: s.tmux('display-message', '-p', '-t', window, '#{session_name}') == 'alpha/move-target',
-             'Window did not move to alpha/move-target', seconds=10)
-        self.select_window(window)
-        self.expand('topic-move-target')
-        rs = s.wait_rows(lambda rs: self.card_of('topic-window-' + window, rs) == 'topic-move-target' and s.has('agent-' + pane, rs),
-                         'the moved Window row is not under its Topic, or its Agent row is missing')
-        agent_rows = [r for r in rs if r.get('accessibilityIdentifier') == 'agent-' + pane]
-        self.assertTrue(any(r.get('accessibilityHelp') == 'Claude Code — working' for r in agent_rows),
-                        'Agent rows %s' % json.dumps(agent_rows, ensure_ascii=False))
-        # The Sidebar shows the moved Window only after the app read tmux again, so options it lost would show now.
-        after = s.tmux('display-message', '-p', '-t', window, AGENT_WINDOW).split('|')
-        changes = {name: (b, a) for name, b, a in zip(AGENT_WINDOW_FIELDS, before, after) if b != a}
-        self.assertEqual((after[0], after[1]), ('alpha/move-target', 'move-target'), 'moved Window: %s' % changes)
-        self.assertEqual(set(changes), {'session', 'topic'}, 'moved Window changed more than its Session and Topic')
+        with journey_step('New Topic, add a Session'):
+            record = self.create_topic('Topic life journey')
+            topic = record['id']
+            card, name = 'topic-' + topic, 'alpha/' + record['slug']
+            self.open_add_session()
+            self.pick_project(self.alpha, worktree=False)
+            s.act('press', 'palette-accept')
+            s.wait_rows(lambda rs: not s.has('palette-accept', rs), 'Add a Session did not close', seconds=15)
+            self.wait_session(name)
+            sid = s.tmux('display-message', '-p', '-t', '=' + name + ':', '#{session_id}')
+            self.addCleanup(self.end_session, sid)
+            self.assertEqual(s.tmux('show-options', '-qv', '-t', sid, '@muxify_topic'), topic)
+            wait(lambda: self.records()[topic].get('sessions'), 'the Topic record remembers no Session', seconds=15)
+
+        with journey_step('the Topic grows Panes and a program'):
+            edit = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
+            s.tmux('rename-window', '-t', edit, 'edit')
+            # Each split goes right after the first Pane, which stays active: shell, sleep, shell.
+            s.tmux('split-window', '-d', '-t', edit, '-c', str(self.alpha), SHELL)
+            s.tmux('split-window', '-d', '-t', edit, '-c', str(self.alpha), 'sleep 6061')
+
+        with journey_step('move a Window with its Agent and Tabs into the Topic'):
+            source, window, pane, _ = s.tmux(
+                'new-session', '-d', '-P', '-F', '#{session_id} #{window_id} #{pane_id} #{pane_pid}', '-s', 'journey-src',
+                '-c', str(self.beta), '-n', 'agent', 'sleep 600').split()
+            self.addCleanup(self.end_session, source)
+            # A second Window keeps the source Session alive after the move.
+            s.tmux('new-window', '-d', '-t', source + ':', '-n', 'spare', '-c', str(self.beta), SHELL)
+            s.tmux('set-option', '-p', '-t', pane, '@muxify_agent', 'claude')
+            s.tmux('set-option', '-p', '-t', pane, '@muxify_agent_status', 'working')
+            s.tmux('set-option', '-p', '-t', pane, '@muxify_agent_conversation', 'verify-conversation')
+            for key, value in [('@muxify_tabs', ' '.join(tabs)), ('@muxify_active_tab', '1'), ('@muxify_browser', 'on')]:
+                s.tmux('set-option', '-w', '-t', window, key, value)
+            before = s.tmux('display-message', '-p', '-t', window, AGENT_WINDOW).split('|')
+            self.select_window(source + ':spare')
+            self.expand('no-topic-session-' + source)
+            s.wait_rows(lambda rs: s.has('topic-window-' + window, rs), 'the Agent Window row is not visible')
+            # SidebarView gives the Window row the context menu's moves as accessibility actions
+            # (topicMembershipActions), because the menu itself takes the mouse and the keyboard.
+            s.act('action', 'topic-window-' + window, 'Move Window to Topic…')
+            s.wait_rows(lambda rs: s.has('palette-row-' + card, rs), 'Move did not show the Topic')
+            # The Topic has one Session, so the move skips the destination step and lands in that Session (ADR 0047).
+            s.act('press', 'palette-row-' + card)
+            wait(lambda: s.tmux('display-message', '-p', '-t', window, '#{session_name}') == name,
+                 'the Window did not move to ' + name, seconds=10)
+            self.select_window(window)
+            rs = self.open_card(card)
+            self.assertTrue(s.has('settle-' + card, rs), 'the open card has no Settle: ' + self.describe(card, rs))
+            self.expand(card)
+            rs = s.wait_rows(lambda rs: self.card_of('topic-window-' + window, rs) == card and s.has('agent-' + pane, rs),
+                             'the moved Window row is not under its Topic, or its Agent row is missing')
+            agent_rows = [r for r in rs if r.get('accessibilityIdentifier') == 'agent-' + pane]
+            self.assertTrue(any(r.get('accessibilityHelp') == 'Claude Code — working' for r in agent_rows),
+                            'Agent rows %s' % json.dumps(agent_rows, ensure_ascii=False))
+            # The Sidebar shows the moved Window only after the app read tmux again, so options it lost would show now.
+            after = s.tmux('display-message', '-p', '-t', window, AGENT_WINDOW).split('|')
+            changes = {field: (b, a) for field, b, a in zip(AGENT_WINDOW_FIELDS, before, after) if b != a}
+            self.assertEqual((after[0], after[1]), (name, topic), 'moved Window: %s' % changes)
+            self.assertEqual(set(changes), {'session', 'topic'}, 'the moved Window changed more than its Session and Topic')
+
+        with journey_step('a second Session and a Dormant Topic after this one'):
+            kept = self.new_session('beta/' + record['slug'], self.beta, topic=topic)
+            agent = dict(directory=str(self.alpha), name='agent', agent='claude', agent_conversation='conversation-1',
+                         browser_tabs=['https://example.com/a'], browser_open=True)
+            # The new Topic is the last card In Play, so Settle opens the first card: this Dormant Topic.
+            self.write_topic('journey-next', 'Journey next', order=-2000, sessions=[
+                remembered_session(self.alpha, 'journey-next', windows=[dict(directory=str(self.alpha), name='edit'), agent]),
+                remembered_session(self.beta, 'journey-next', windows=[dict(directory=str(self.beta), name='logs')])])
+            rs = self.find('topic-journey-next')
+            self.assertTrue(s.has('settle-topic-journey-next', rs),
+                            'the Dormant card has no Settle: ' + self.describe('topic-journey-next', rs))
+
+            def remembered():
+                windows = (self.records()[topic].get('sessions') or [{}])[0].get('windows', [])
+                panes = windows[0].get('panes', []) if windows else []
+                return (len(windows) == 2 and len(panes) == 3 and any(p.get('command') == 'sleep 6061' for p in panes)
+                        and windows[1].get('browser_tabs') == tabs)
+            wait(remembered, 'the Topic did not remember its Windows, Panes and Tabs: %s' % self.records()[topic], seconds=15)
+
+        with journey_step('Settle on the closed card, then Cancel'):
+            s.show(edit)
+            rs = self.find(card)
+            if self.expanded(card, rs):
+                # A press on the header of the Active Topic closes its card.
+                s.act('press', card)
+            rs = s.wait_rows(lambda rs: s.row(card, rs).get('accessibilityValue', '').startswith('collapsed')
+                             and s.has('settle-' + card, rs), 'the closed card has no Settle')
+            s.act('press', 'settle-' + card)
+            s.wait_rows(lambda rs: s.has('palette-cancel', rs), 'Settle did not open the Settle palette')
+            s.act('press', 'palette-cancel')
+            rs = s.wait_rows(lambda rs: not s.has('palette-cancel', rs), 'the Settle palette did not close')
+            self.assertTrue(s.row(card, rs).get('accessibilityValue', '').startswith('collapsed'),
+                            'Settle opened the card: ' + self.describe(card, rs))
+            self.assertIsNone(self.records()[topic].get('settled_at'), 'Cancel settled the Topic')
+
+        with journey_step('Settle kills one Session, keeps the other, and opens the next Topic'):
+            s.act('press', 'settle-' + card)
+            rs = s.wait_rows(lambda rs: s.has('palette-row-session-' + sid, rs) and s.has('palette-row-session-' + kept, rs),
+                             'the Settle palette does not list both Sessions')
+            for session in [sid, kept]:
+                self.assertIn('Kill', s.row('palette-row-session-' + session, rs).get('accessibilityLabel', ''),
+                              'Settle does not preset the Session to Kill: ' + self.describe('palette-row-session-' + session, rs))
+            def agents(rs):
+                return [r for r in rs if r.get('accessibilityIdentifier', '').startswith('palette-row-agent-')]
+            rs = s.wait_rows(lambda rs: agents(rs), 'Settle does not list the working Agent it would stop')
+            self.assertEqual(len(agents(rs)), 1, 'Settle lists more than the one working Agent: %s' % agents(rs))
+            self.assertIn('will stop', str(agents(rs)[0]), 'the Agent row does not say that Kill stops it: %s' % agents(rs)[0])
+            self.assertIn('Agent working', s.row('palette-row-session-' + sid, rs).get('accessibilityLabel', ''))
+            self.choose_keep(sid)
+            s.wait_rows(lambda rs: not agents(rs), 'the Agent row stayed after its Session turned to Keep')
+            # A second press turns the Session back to Kill, so Reopen has its Windows to bring back.
+            s.act('press', 'palette-row-session-' + sid)
+            s.wait_rows(lambda rs: agents(rs) and 'Kill' in s.row('palette-row-session-' + sid, rs).get('accessibilityLabel', ''),
+                        'the Session did not turn back to Kill with its Agent row')
+            self.choose_keep(kept)
+            note = s.wait_rows(lambda rs: s.has('palette-note', rs), 'Settle did not show the Next Topic')
+            note = s.row('palette-note', note)
+            self.assertIn('Then opens: Journey next', note.get('accessibilityLabel', '') + note.get('accessibilityValue', ''))
+            s.act('press', 'palette-accept')
+            wait(lambda: self.records()[topic].get('settled_at'), 'Settle did not save the settle date')
+            wait(lambda: s.tmux_ok('has-session', '-t', sid).returncode != 0, 'Settle did not kill the Session it was told to')
+            def kept_without_topic():
+                options = s.tmux_ok('show-options', '-t', kept)
+                return options.returncode == 0 and '@muxify_topic' not in options.stdout
+            wait(kept_without_topic, 'the kept Session is gone or still has the Topic')
+            # Keep removes the membership and gives the Session its base name back (ADR 0047).
+            wait(lambda: s.tmux('display-message', '-p', '-t', kept + ':', '#{session_name}') == 'beta',
+                 'Keep did not restore the base name of the kept Session')
+
+        with journey_step('the next Topic is Dormant: its Reopen choice, then Start Fresh'):
+            rs = s.wait_rows(lambda rs: s.has('reopen-choice-start-fresh', rs), 'the next Topic did not show the Reopen choice')
+            reopen = self.describe('reopen-session-alpha', rs)
+            for text in ['edit', 'agent', '1 Tab', 'resumes Claude Code']:
+                self.assertIn(text, reopen, 'the Reopen column does not say ' + text)
+            self.assertIn('logs', self.describe('reopen-session-beta', rs), 'the Reopen column misses the second Session Path')
+            fresh = self.describe('start-fresh-session-alpha', rs)
+            self.assertIn('shell', fresh, 'the Start Fresh column does not list its shell Window')
+            for text in ['edit', 'Tab', 'resumes']:
+                self.assertNotIn(text, fresh, 'the Start Fresh column says ' + text)
+            self.assertTrue(s.has('start-fresh-session-beta', rs), 'the Start Fresh column misses the second Session Path')
+            fresh_names = ['alpha/journey-next', 'beta/journey-next']
+            for fresh_name in fresh_names:
+                self.assertNotEqual(s.tmux_ok('has-session', '-t', '=' + fresh_name).returncode, 0, 'showing the choice created ' + fresh_name)
+            s.act('press', 'reopen-choice-start-fresh')
+            for fresh_name in fresh_names:
+                self.wait_session(fresh_name)
+                self.addCleanup(self.end_session, s.tmux('display-message', '-p', '-t', '=' + fresh_name + ':', '#{session_id}'))
+                self.assertEqual(s.tmux('list-windows', '-t', '=' + fresh_name + ':', '-F', '#{window_name}').split(), ['shell'],
+                                 'Start Fresh made other Windows in ' + fresh_name)
+            self.assertEqual(s.tmux('show-options', '-wqv', '-t', '=alpha/journey-next:', '@muxify_tabs'), '',
+                             'Start Fresh brought a Tab back')
+            s.wait_rows(lambda rs: not s.has('reopen-choice-start-fresh', rs), 'the Reopen choice stays after Start Fresh')
+
+        with journey_step('the Settled group lists the Topic with its remembered Windows'):
+            self.expand('settled-topics')
+            s.wait_rows(lambda rs: self.grouped(card, 'settled-topics', rs),
+                        lambda: 'the Topic is not in the Settled group; Topic rows %s' % self.topic_rows(s.rows()))
+            self.expand(card)
+            key = 'remembered-window-%s-0-0' % topic
+            rs = s.wait_rows(lambda rs: s.has(key, rs), 'the Settled Topic does not list its remembered Window')
+            self.assertIn('edit', json.dumps(s.row(key, rs)), 'remembered Window row %s' % json.dumps(s.row(key, rs)))
+            self.assertNotEqual(s.tmux_ok('has-session', '-t', '=' + name).returncode, 0, 'a remembered row made a live Session')
+
+        with journey_step('Reopen brings back its Windows, Panes and Tabs'):
+            s.act('press', 'reopen-' + card)
+            self.wait_session(name)
+            sid = s.tmux('display-message', '-p', '-t', '=' + name + ':', '#{session_id}')
+            self.addCleanup(self.end_session, sid)
+            # The Empty Topic page offers the Reopen choice only until the app reads the new Session, so the check
+            # waits until the App Window shows it.
+            s.wait_shown('=' + name + ':')
+            self.assertFalse(s.has('reopen-choice-reopen'), 'the Reopen link showed the Reopen choice')
+            s.wait_rows(lambda rs: s.has(card, rs) and not self.grouped(card, 'settled-topics', rs),
+                        lambda: 'Reopen did not return the Topic to the Board; Topic rows %s' % self.topic_rows(s.rows()))
+            self.assertIsNone(self.records()[topic].get('settled_at'), 'Reopen kept the settle date in the record')
+            wait(lambda: (lambda w: w if w == ['edit', 'agent'] else None)(
+                s.tmux('list-windows', '-t', sid, '-F', '#{window_name}').split()), 'Reopen did not create the remembered Windows')
+            edit, agent_window = s.tmux('list-windows', '-t', sid, '-F', '#{window_id}').split()
+            panes = lambda: [line.split() for line in s.tmux('list-panes', '-t', edit, '-F',
+                                                             '#{pane_id} #{pane_active} #{pane_current_command}').splitlines()]
+            wait(lambda: len(panes()) == 3, 'Reopen did not make three Panes: %s' % panes())
+            typed = lambda: [p[0] for p in panes() if 'sleep 6061' in s.tmux('capture-pane', '-p', '-t', p[0])]
+            wait(lambda: len(typed()) == 1, 'Reopen did not type the program in one Pane')
+            # absence: Reopen does not start the program it only typed.
+            time.sleep(REFRESH_LIMIT)
+            now = panes()
+            self.assertEqual(typed(), [now[1][0]], 'Reopen typed the program in the wrong Pane: %s' % now)
+            self.assertEqual([p[1] for p in now], ['1', '0', '0'], 'the remembered active Pane is not active: %s' % now)
+            self.assertNotIn('sleep', [p[2] for p in now], 'Reopen ran the program it should only type')
+
+            s.show(agent_window)
+            s.wait_rows(lambda rs: len([k for k in s.ids(rs) if k.startswith('browser-tab-title-')]) == len(tabs),
+                        'Reopen did not show the remembered Tabs')
+            s.press_menu_item('Focus Terminal')
+            # absence: the Browser does not write other Tabs back onto the Window.
+            time.sleep(REFRESH_LIMIT)
+            self.assertEqual(s.tmux('show-options', '-wqv', '-t', agent_window, '@muxify_tabs').split(), tabs)
+            self.assertEqual(s.tmux('show-options', '-wqv', '-t', agent_window, '@muxify_active_tab'), '1')
+            self.assertEqual(s.tmux('show-options', '-wqv', '-t', agent_window, '@muxify_browser'), 'on')
+            s.tmux('rename-window', '-t', agent_window, 'agent-saved')
+            def saved():
+                remembered_windows = [w for session in self.records().get(topic, {}).get('sessions') or []
+                                      for w in session.get('windows', [])]
+                return next((w for w in remembered_windows if w.get('name') == 'agent-saved'), None)
+            record = wait(saved, lambda: 'the Topic record did not save the reopened Window: %s; tmux has %s' % (
+                self.records().get(topic), s.tmux('list-windows', '-a', '-F', '#{session_name} #{window_name} #{@muxify_topic}')))
+            self.assertEqual(record.get('browser_tabs'), tabs, record)
+            self.assertEqual(record.get('browser_active_tab'), 1, record)
+            self.assertTrue(record.get('browser_open'), record)
+
+        with journey_step('Forget kills the Session and removes the record'):
+            self.find(card)
+            # The Topic card gives Forget as an accessibility action to avoid opening a context menu.
+            s.act('action', card, 'Forget Topic…')
+            rs = s.wait_rows(lambda rows: s.has('palette-accept', rows) and s.has('palette-row-session-' + sid, rows),
+                             'the Forget palette did not load its Sessions')
+            self.assertIn('Forget', self.describe('palette-breadcrumb', rs))
+            self.assertIn('Kill', s.row('palette-row-session-' + sid, rs).get('accessibilityLabel', ''),
+                          'Forget does not preset the live Session to Kill: ' + self.describe('palette-row-session-' + sid, rs))
+            self.assertTrue(s.tmux('display-message', '-p', '#{socket_path}').startswith(str(s.root) + '/'))
+            s.act('press', 'palette-accept')
+            wait(lambda: topic not in self.records(), 'Forget kept the Topic record')
+            wait(lambda: s.tmux_ok('has-session', '-t', sid).returncode != 0, 'Forget did not kill the Session')
+            s.wait_rows(lambda rows: not s.has(card, rows), 'Forget kept the Topic card')
 
     def card_of(self, key, rs):
         """The card whose header is the nearest above the row on screen, nil without the row. The dump lists an open card's
@@ -148,26 +351,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         rs = s.wait_rows(lambda rs: not s.has('topic-window-' + window, rs), 'the active Topic\'s card did not close')
         self.assertEqual(s.row('topic-card-close', rs).get('accessibilityValue'), 'collapsed', self.describe('topic-card-close', rs))
 
-    @e2e('journey:topic-life')
-    def test_forget_live_topic_kills_its_session_and_removes_its_record(self):
-        s = self.s
-        topic = 'forget-live'
-        self.write_topic(topic, 'Forget live')
-        sid = self.new_session('alpha/forget-live', self.alpha, topic=topic)
-        self.find('topic-' + topic)
-        # The Topic card gives Forget as an accessibility action to avoid opening a context menu.
-        s.act('action', 'topic-' + topic, 'Forget Topic…')
-        rs = s.wait_rows(lambda rows: s.has('palette-accept', rows) and s.has('palette-row-session-' + sid, rows),
-                         'Forget palette did not load its Sessions')
-        self.assertIn('Forget', self.describe('palette-breadcrumb', rs))
-        self.assertIn('Kill', s.row('palette-row-session-' + sid, rs).get('accessibilityLabel', ''),
-                      'Forget does not preset the live Session to Kill: ' + self.describe('palette-row-session-' + sid, rs))
-        self.assertTrue(s.tmux('display-message', '-p', '#{socket_path}').startswith(str(s.root) + '/'))
-        s.act('press', 'palette-accept')
-        wait(lambda: topic not in self.records(), 'Forget kept the Topic record')
-        wait(lambda: s.tmux_ok('has-session', '-t', sid).returncode != 0, 'Forget did not kill the Session')
-        s.wait_rows(lambda rows: not s.has('topic-' + topic, rows), 'Forget kept the Topic card')
-
     def choose_keep(self, sid):
         """Turns the Session's row of the Settle or Forget palette from Kill, the preset for every live Session
         (ADR 0047), to Keep. A press toggles the row."""
@@ -175,22 +358,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.s.act('press', key)
         self.s.wait_rows(lambda rs: 'Keep' in self.s.row(key, rs).get('accessibilityLabel', ''),
                          'the Session row did not turn to Keep: ' + self.describe(key, self.s.rows()))
-
-    @e2e('journey:topic-life')
-    def test_settle_shows_on_closed_open_and_dormant_topic_cards(self):
-        s = self.s
-        self.write_topic('corner-closed', 'Corner closed')
-        self.write_topic('corner-open', 'Corner open')
-        self.write_topic('corner-dormant', 'Corner dormant')
-        self.new_session('corner-closed', self.beta, topic='corner-closed')
-        self.new_session('corner-open', self.beta, topic='corner-open')
-        self.open_card('topic-corner-open')
-        for topic in ['corner-closed', 'corner-open', 'corner-dormant']:
-            rs = self.find('topic-' + topic)
-            self.assertTrue(s.has('settle-topic-' + topic, rs), 'the %s card has no Settle: %s' % (topic, self.describe('topic-' + topic, rs)))
-        self.assertTrue(self.expanded('topic-corner-open', rs), self.describe('topic-corner-open', rs))
-        self.assertTrue(s.row('topic-corner-closed', rs).get('accessibilityValue', '').startswith('collapsed'),
-                        self.describe('topic-corner-closed', rs))
 
     def test_the_footer_line_beside_settle_has_the_topics_menu(self):
         """SidebarCard in UI/SidebarCard.swift puts the card's context menu on the whole card, not only on its header,
@@ -216,59 +383,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.assertLessEqual(card[0], settle[0], 'the card %s does not cover the footer line with Settle %s' % (card, settle))
         s.act('action', 'card-topic-' + topic, 'Pin')
         wait(lambda: self.records().get(topic, {}).get('pinned') is True, 'Pin of the card\'s menu did not pin the Topic')
-
-    @e2e('journey:topic-life')
-    def test_settle_on_a_closed_topic_card_opens_the_settle_palette_and_leaves_the_card_closed(self):
-        s = self.s
-        self.write_topic('card-settle', 'Card settle')
-        self.new_session('card-settle', self.beta, topic='card-settle')
-        rs = self.find('settle-topic-card-settle')
-        self.assertTrue(s.row('topic-card-settle', rs).get('accessibilityValue', '').startswith('collapsed'),
-                        self.describe('topic-card-settle', rs))
-        s.act('press', 'settle-topic-card-settle')
-        s.wait_rows(lambda rs: s.has('palette-cancel', rs), 'Settle did not open the Settle palette')
-        s.act('press', 'palette-cancel')
-        rs = s.wait_rows(lambda rs: not s.has('palette-cancel', rs), 'Settle palette did not close')
-        self.assertTrue(s.row('topic-card-settle', rs).get('accessibilityValue', '').startswith('collapsed'),
-                        'Settle opened the card: ' + self.describe('topic-card-settle', rs))
-        self.assertIsNone(self.records()['card-settle'].get('settled_at'), 'Cancel settled the Topic')
-
-    @e2e('journey:topic-life')
-    def test_settle_palette_presets_kill_lists_the_working_agent_and_keeps_a_session_the_user_chooses(self):
-        s = self.s
-        topic = 'palette-settle'
-        self.write_topic(topic, 'Palette settle')
-        idle = self.new_session('alpha/palette-settle', self.alpha, topic=topic)
-        working = self.new_session('beta/palette-settle', self.beta, '/bin/sleep 300', topic=topic)
-        pane = s.tmux('display-message', '-p', '-t', working + ':', '#{pane_id}')
-        s.tmux('set-option', '-p', '-t', pane, '@muxify_agent', 'opencode')
-        s.tmux('set-option', '-p', '-t', pane, '@muxify_agent_status', 'working')
-        self.find('settle-topic-' + topic)
-        s.act('press', 'settle-topic-' + topic)
-        rs = s.wait_rows(lambda rs: s.has('palette-row-session-' + idle, rs) and s.has('palette-row-session-' + working, rs),
-                         'the Settle palette does not list both Sessions')
-        for sid in [idle, working]:
-            self.assertIn('Kill', s.row('palette-row-session-' + sid, rs).get('accessibilityLabel', ''),
-                          'Settle does not preset the Session to Kill: ' + self.describe('palette-row-session-' + sid, rs))
-        def agents(rs):
-            return [r for r in rs if r.get('accessibilityIdentifier', '').startswith('palette-row-agent-')]
-        rs = s.wait_rows(lambda rs: agents(rs), 'Settle does not list the working Agent it would stop')
-        self.assertEqual(len(agents(rs)), 1, 'Settle lists more than the one working Agent: %s' % agents(rs))
-        self.assertIn('will stop', str(agents(rs)[0]), 'the Agent row does not say that Kill stops it: %s' % agents(rs)[0])
-        self.assertIn('Agent working', s.row('palette-row-session-' + working, rs).get('accessibilityLabel', ''))
-        self.choose_keep(working)
-        s.wait_rows(lambda rs: not agents(rs), 'the Agent row stayed after its Session turned to Keep')
-        s.act('press', 'palette-accept')
-        s.wait_rows(lambda rs: not s.has('palette-accept', rs), 'Settle palette did not close after saving')
-        wait(lambda: self.records()[topic].get('settled_at'), 'Settle did not save the settle date')
-        wait(lambda: s.tmux_ok('has-session', '-t', idle).returncode != 0, 'Settle did not kill the idle Session')
-        def kept_without_topic():
-            options = s.tmux_ok('show-options', '-t', working)
-            return options.returncode == 0 and '@muxify_topic' not in options.stdout
-        wait(kept_without_topic, 'the Session of the working Agent is gone or still has the Topic')
-        # Keep removes the membership and gives the Session its base name back (ADR 0047).
-        wait(lambda: s.tmux('display-message', '-p', '-t', working + ':', '#{session_name}') == 'beta',
-             'Keep did not restore the base name of the kept Session')
 
     def test_a_topic_note_shows_on_its_own_line_on_open_and_closed_cards_and_not_in_the_summary(self):
         s = self.s
@@ -314,22 +428,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         rs = s.wait_rows(lambda rs: all(s.has('topic-window-' + w, rs) for w in windows), 'N more did not list the hidden rows')
         self.assertFalse(s.has('topic-card-more-more', rs), 'N more stays after every row shows')
 
-    @e2e('drawing:sidebar-layout')
-    def test_an_open_cards_header_stays_at_the_top_of_the_list_while_its_rows_scroll(self):
-        s = self.s
-        self.write_topic('card-sticky', 'Card sticky')
-        sid = self.new_session('card-sticky', self.beta, topic='card-sticky')
-        windows = self.windows(sid, 60)
-        self.select_window(windows[0])
-        self.expand('topic-card-sticky')
-        # reveal scrolls the last row to the top of the list, so the card's header would be far above it.
-        rs = s.reveal('topic-window-' + windows[-1])
-        rs = s.wait_rows(lambda rs: s.has('topic-card-sticky', rs) and s.has('topics-list', rs), 'the card or the list left the dump')
-        _, list_top = frame(s.row('topics-list', rs))
-        _, header_top = frame(s.row('topic-card-sticky', rs))
-        self.assertLess(abs(header_top - list_top), 3, 'the header is not at the top of the list: header top %s, list top %s, row %s'
-                        % (header_top, list_top, frame(s.row('topic-window-' + windows[-1], rs))))
-
     def test_go_to_session_on_a_session_card_goes_to_the_sessions_active_window(self):
         s = self.s
         self.addCleanup(self.s.show_sidebar_mode, 'board')
@@ -362,154 +460,3 @@ class TopicsCardsSidebar(TopicsSidebar):
         wait(lambda: second in self.client_windows(),
              'a click on the Session card did not go to its active Window %s: client on %s' % (second, self.client_windows()),
              seconds=10)
-
-    @e2e('journey:topic-life')
-    def test_pressing_a_dormant_topic_card_reopens_it_without_the_reopen_choice(self):
-        s = self.s
-        self.write_topic('dormant-first', 'First', order=0)
-        self.write_topic('click-dormant', 'Click dormant', order=1, sessions=[remembered_session(self.alpha, 'click-dormant', windows=[
-            dict(directory=str(self.alpha), name='edit'), dict(directory=str(self.alpha), name='logs')])])
-        self.find('topic-click-dormant')
-        s.act('press', 'topic-click-dormant')
-        self.wait_session('alpha/click-dormant')
-        self.addCleanup(self.end_session, s.tmux('display-message', '-p', '-t', '=alpha/click-dormant:', '#{session_id}'))
-        wait(lambda: s.tmux('list-windows', '-t', '=alpha/click-dormant:', '-F', '#{window_name}').split() == ['edit', 'logs'],
-             'Reopen did not create the remembered Windows')
-        s.wait_shown('=alpha/click-dormant:')
-        self.assertFalse(s.has('reopen-choice-reopen'), 'going to the Dormant Topic showed the Reopen choice')
-        self.assertEqual(self.records()['click-dormant']['order'], 1, 'Reopen moved the Dormant Topic')
-
-    @e2e('journey:topic-life')
-    def test_reopen_keeps_browser_tabs_in_the_window_and_the_topic_record(self):
-        s = self.s
-        tabs = ['data:text/html,reopen-one', 'data:text/html,reopen-two']
-        for split in [False, True]:
-            with self.subTest(split=split):
-                topic = 'browser-split' if split else 'browser-shell'
-                directory = self.beta if split else self.alpha
-                panes = [dict(directory=str(directory), active=True)]
-                if split:
-                    panes[0].update(agent='claude', agent_conversation='verify-reopen')
-                    panes.append(dict(directory=str(self.alpha), active=False))
-                self.write_topic(topic, topic, sessions=[remembered_session(self.alpha, topic, windows=[
-                    dict(directory=str(directory), name='browser', panes=panes,
-                         browser_tabs=tabs, browser_active_tab=1, browser_open=True, terminal_open=not split)])])
-                self.find('topic-' + topic)
-                s.act('press', 'topic-' + topic)
-                target = '=alpha/' + topic + ':'
-                self.wait_session('alpha/' + topic)
-                sid = s.tmux('display-message', '-p', '-t', target, '#{session_id}')
-                self.addCleanup(self.end_session, sid)
-                s.wait_shown(target)
-                wait(lambda: len(s.tmux('list-panes', '-t', target, '-F', '#{pane_id}').split()) == len(panes),
-                     'Reopen did not restore the Panes')
-                with self.subTest(restored_browser=True):
-                    _, rows = self.rows_until(lambda rs: len([key for key in s.ids(rs)
-                                                              if key.startswith('browser-tab-title-')]) == len(tabs))
-                    tab_rows = [key for key in s.ids(rows) if key.startswith('browser-tab-title-')]
-                    self.assertEqual(len(tab_rows), len(tabs), 'Reopen did not show the remembered Tabs')
-                    self.assertEqual(s.has('terminal-panel', rows), not split)
-                    if split:
-                        wait(lambda: any(name.startswith(('WKWebView', 'WKContentView'))
-                                         for name in s.driver('responder')['responders']),
-                             'Reopen did not give the Browser keyboard focus while the Terminal was hidden')
-                self.s.press_menu_item('Focus Terminal')
-                time.sleep(REFRESH_LIMIT)
-                with self.subTest(saved_browser=True):
-                    self.assertEqual(s.tmux('show-options', '-wqv', '-t', target, '@muxify_tabs').split(), tabs)
-                    self.assertEqual(s.tmux('show-options', '-wqv', '-t', target, '@muxify_active_tab'), '1')
-                    self.assertEqual(s.tmux('show-options', '-wqv', '-t', target, '@muxify_browser'), 'on')
-                s.tmux('rename-window', '-t', target, 'browser-saved')
-                def saved():
-                    windows = self.records().get(topic, {}).get('sessions', [{}])[0].get('windows', [])
-                    return windows[0] if windows and windows[0].get('name') == 'browser-saved' else None
-                record = wait(saved, 'the Topic record did not save the reopened Window')
-                self.assertEqual(record.get('browser_tabs'), tabs, record)
-                self.assertEqual(record.get('browser_active_tab'), 1, record)
-                self.assertTrue(record.get('browser_open'), record)
-
-    @e2e('journey:topic-life')
-    def test_a_dormant_topic_comes_back_with_the_panes_of_its_split_window_and_its_program_typed_not_run(self):
-        s = self.s
-        # Reopen reaches each Pane by its place, not its index, so a pane-base-index the user changed must not matter.
-        s.tmux('set-option', '-g', 'pane-base-index', '1')
-        self.addCleanup(s.tmux, 'set-option', '-gu', 'pane-base-index')
-        self.write_topic('split-dormant', 'Split dormant')
-        sid = self.new_session('alpha/split-dormant', self.alpha, topic='split-dormant')
-        # Each split goes right after the first Pane, which stays active: shell, sleep, shell.
-        s.tmux('split-window', '-d', '-t', sid + ':', '-c', str(self.alpha), SHELL)
-        s.tmux('split-window', '-d', '-t', sid + ':', '-c', str(self.alpha), 'sleep 6061')
-
-        def remembered():
-            # A record read from the state database has `sessions: []` until the app saves the Session (a3308a1).
-            windows = (self.records().get('split-dormant', {}).get('sessions') or [{}])[0].get('windows', [])
-            panes = windows[0].get('panes', []) if windows else []
-            return len(panes) == 3 and any(pane.get('command') == 'sleep 6061' for pane in panes)
-        wait(remembered, 'the Topic did not remember three Panes and the program: %s' % self.records().get('split-dormant'))
-        saved = self.records()['split-dormant']
-        s.tmux('kill-session', '-t', sid)
-        wait(lambda: self.records()['split-dormant'].get('sessions') == [], 'confirmed closure did not empty the Topic')
-        # A deliberate saved-layout fixture; individually stopped Sessions no longer reopen themselves.
-        self.store.put(saved)
-        self.find('topic-split-dormant')
-        s.wait_rows(lambda rs: 'Dormant' in self.describe('topic-split-dormant', rs), 'the Topic did not become Dormant')
-
-        s.act('press', 'topic-split-dormant')
-        self.wait_session('alpha/split-dormant')
-        self.addCleanup(self.end_session, s.tmux('display-message', '-p', '-t', '=alpha/split-dormant:', '#{session_id}'))
-        panes = lambda: [line.split() for line in s.tmux('list-panes', '-t', '=alpha/split-dormant:', '-F',
-                                                         '#{pane_id} #{pane_active} #{pane_current_command}').splitlines()]
-        wait(lambda: len(panes()) == 3, 'Reopen did not make three Panes: %s' % panes())
-        typed = lambda: [pane[0] for pane in panes() if 'sleep 6061' in s.tmux('capture-pane', '-p', '-t', pane[0])]
-        wait(lambda: len(typed()) == 1, 'Reopen did not type the program in one Pane')
-        time.sleep(REFRESH_LIMIT)
-        now = panes()
-        self.assertEqual(typed(), [now[1][0]], 'Reopen typed the program in the wrong Pane: %s' % now)
-        self.assertEqual([pane[1] for pane in now], ['1', '0', '0'], 'the remembered active Pane is not active: %s' % now)
-        self.assertNotIn('sleep', [pane[2] for pane in now], 'Reopen ran the program it should only type')
-
-    @e2e('journey:topic-life')
-    def test_next_topic_on_a_dormant_topic_shows_what_each_choice_creates_and_start_fresh_opens_one_shell_window_per_project(self):
-        s = self.s
-        agent = dict(directory=str(self.alpha), name='agent', agent='claude', agent_conversation='conversation-1',
-                     browser_tabs=['https://example.com/a'], browser_open=True)
-        self.write_topic('choice-active', 'Choice active', order=-2001)
-        sid = self.new_session('beta/choice-active', self.beta, topic='choice-active')
-        self.write_topic('choice-dormant', 'Choice dormant', order=-2000, sessions=[
-            remembered_session(self.alpha, 'choice-dormant', windows=[dict(directory=str(self.alpha), name='edit'), agent]),
-            remembered_session(self.beta, 'choice-dormant', windows=[dict(directory=str(self.beta), name='logs')])])
-        self.find('topic-choice-dormant')
-        self.select_window(sid + ':')
-        s.wait_shown(sid + ':')
-        self.s.press_menu_item('Settle Topic…')
-        s.wait_rows(lambda rs: any(key.startswith('palette-row-session-') for key in s.ids(rs)), 'Settle choices did not load')
-        rs = s.wait_rows(lambda rs: s.has('palette-note', rs), 'Settle did not show the Next Topic')
-        note = s.row('palette-note', rs)
-        self.assertIn('Then opens: Choice dormant', note.get('accessibilityLabel', '') + note.get('accessibilityValue', ''))
-        s.act('press', 'palette-accept')
-        rs = s.wait_rows(lambda rs: s.has('reopen-choice-start-fresh', rs), 'Next Topic did not show the Reopen choice')
-        reopen = self.describe('reopen-session-alpha', rs)
-        for text in ['edit', 'agent', '1 Tab', 'resumes Claude Code']:
-            self.assertIn(text, reopen, 'the Reopen column does not say ' + text)
-        self.assertIn('logs', self.describe('reopen-session-beta', rs), 'the Reopen column misses the second Session Path')
-        fresh = self.describe('start-fresh-session-alpha', rs)
-        self.assertIn('shell', fresh, 'the Start Fresh column does not list its shell Window')
-        for text in ['edit', 'Tab', 'resumes']:
-            self.assertNotIn(text, fresh, 'the Start Fresh column says ' + text)
-        self.assertTrue(s.has('start-fresh-session-beta', rs), 'the Start Fresh column misses the second Session Path')
-        for name in ['alpha/choice-dormant', 'beta/choice-dormant']:
-            self.assertNotEqual(s.tmux_ok('has-session', '-t', '=' + name).returncode, 0, 'showing the choice created ' + name)
-
-        s.act('press', 'reopen-choice-start-fresh')
-        for name in ['alpha/choice-dormant', 'beta/choice-dormant']:
-            self.wait_session(name)
-            self.addCleanup(self.end_session, s.tmux('display-message', '-p', '-t', '=' + name + ':', '#{session_id}'))
-            self.assertEqual(s.tmux('list-windows', '-t', '=' + name + ':', '-F', '#{window_name}').split(), ['shell'],
-                             'Start Fresh made other Windows in ' + name)
-        time.sleep(REFRESH_LIMIT)
-        typed = s.tmux('capture-pane', '-p', '-t', '=alpha/choice-dormant:')
-        self.assertNotIn('claude', typed, 'Start Fresh started an Agent')
-        self.assertEqual(s.tmux('show-options', '-wqv', '-t', '=alpha/choice-dormant:', '@muxify_tabs'), '',
-                         'Start Fresh brought a Tab back')
-        latency, rs = self.rows_until(lambda rs: not s.has('reopen-choice-start-fresh', rs))
-        self.assertIsNotNone(latency, 'the Reopen choice stays after Start Fresh')

@@ -1,17 +1,20 @@
-"""Find in Page, Vim Keys, Paste Path and Reopen Closed Tab in the Browser.
+"""Find in Page and Vim Keys in the Browser, and Focus between the Terminal and the Browser: how Focus moves, and which
+keybinds act with each side's Focus (Reopen Closed Tab, Close Tab, the split keys, Paste Path, the Chat View).
 
 The checks dispatch keys inside the page, because the driver must not type keys (README: "Do not take focus").
 A Vim Key dispatched there still reaches WebKit as the key it stands for, so the page scrolls for real.
 The fixture page reports its scroll positions, the Find in Page highlight and its key results in its title,
-which the Tab strip shows. The Paste Path check opens the palette from its View menu item.
+which the Tab strip shows. The Paste Path row opens the palette from its View menu item.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.browser
 """
 
+import json
 import re
 import time
 import unittest
+import uuid
 from urllib.parse import unquote
 
 from scripts.verify.sandbox import Sandbox, wait, e2e
@@ -19,6 +22,10 @@ from scripts.verify.sandbox import Sandbox, wait, e2e
 SHELL = '/bin/zsh -f'
 # The app reads tmux once per second.
 SETTLE = 2.0
+# The class names of the first responder while each side has Focus.
+TERMINAL = ('TerminalSurfaceView',)
+BROWSER = ('WKWebView', 'WKContentView', 'NSTextView')
+PANELS = {'sidebar-panel': 'sidebar', 'terminal-panel': 'terminal', 'browser-panel': 'browser'}
 
 PAGE = '''<!doctype html>
 <html><head><meta charset="utf-8"><style>
@@ -126,10 +133,10 @@ class Browser(unittest.TestCase):
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
         wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
 
-    def open_page(self, query, left=()):
+    def open_page(self, query, left=(), name=None):
         """A new Window whose Browser shows the fixture page with the query, selected in the app's tmux client.
-        The Tabs with the URLs in `left` stand on its left."""
-        name = self.id().rsplit('.', 1)[-1][5:]
+        The Tabs with the URLs in `left` stand on its left. The Window has the check's name, or `name`."""
+        name = name or self.id().rsplit('.', 1)[-1][5:]
         self.query = query
         url = self.page.as_uri() + '?' + query
         tabs = ' '.join([*left, url])
@@ -242,22 +249,276 @@ class Browser(unittest.TestCase):
         self.wait_page(lambda page: page['hl'] == '0', 'Done did not clear the highlight')
         wait(lambda: 'WKWebView' in self.s.driver('responder')['responders'], 'Done did not give the page Focus')
 
-    # Focus
+    # Focus between the Terminal and the Browser
 
     @e2e('focus:terminal-browser')
-    def test_focus_browser_gives_focus_to_an_iframe_that_fills_the_page(self):
-        self.open_page('fill&frame&case=fill')
-        self.s.driver('press', 'Focus Browser')
-        wait(lambda: 'WKWebView' in self.s.driver('responder')['responders'], 'Focus Browser did not give the page Focus')
+    def test_focus_moves_between_the_terminal_and_the_browser(self):
+        rows = [
+            ('Toggle Focus', self.focus_moves_with_toggle_focus),
+            ('Focus Terminal on a hidden Terminal', self.focus_terminal_shows_a_hidden_terminal),
+            ('Focus Browser on a Maximized Terminal', self.focus_browser_restores_a_maximized_terminal),
+            ('a Tab close button', self.closing_a_tab_gives_the_browser_focus),
+            ('Show Next Tab and Close Tab', self.tab_menu_items_keep_the_browser_focus),
+            ('a click on a Tab', lambda: self.click_gives_the_browser_focus('tab-click', 'browser-tab-title-')),
+            ('a click on Reload', lambda: self.click_gives_the_browser_focus('reload-click', 'browser-reload')),
+            ('a click on the address field', self.clicking_the_address_field_keeps_focus_in_it),
+            ('an iframe that fills the page', self.focus_browser_gives_focus_to_an_iframe_that_fills_the_page),
+            ('a main frame that scrolls', self.focus_browser_keeps_focus_in_a_page_that_scrolls),
+            ('the Focus marker', self.the_focus_marker_follows_focus),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                row()
+
+    def focus_moves_with_toggle_focus(self):
+        self.open_page('case=toggle-focus', name='toggle-focus')
+        self.give_focus('Focus Terminal')
+        self.s.press_menu_item('Toggle Focus')
+        self.wait_focus(BROWSER, 'Toggle Focus did not move Focus from the Terminal to the Browser')
+        self.s.press_menu_item('Toggle Focus')
+        self.wait_focus(TERMINAL, 'Toggle Focus did not move Focus from the Browser to the Terminal')
+
+    def focus_terminal_shows_a_hidden_terminal(self):
+        self.open_page('case=hidden-terminal', name='hidden-terminal')
+        self.s.act('press', 'toggle-terminal')
+        self.wait_panels({'sidebar', 'browser'}, 'the Terminal toggle did not hide the Terminal')
+        self.s.press_menu_item('Focus Terminal')
+        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'Focus Terminal did not show the hidden Terminal')
+        wait(lambda: self.option('@muxify_browser') == 'on', 'Focus Terminal did not turn the Terminal toggle on')
+        self.wait_focus(TERMINAL, 'Focus Terminal did not give the Terminal Focus')
+
+    def focus_browser_restores_a_maximized_terminal(self):
+        # Maximize is an option of its own Window: the other Window shows its panels while this one is Maximized.
+        self.open_page('case=maximize-other', name='maximize-other')
+        other = self.window
+        self.open_page('case=maximized', name='maximized')
+        self.s.press_menu_item('Maximize Terminal')
+        self.wait_panels({'terminal'}, 'Maximize Terminal did not show the Terminal alone')
+        self.s.show(other)
+        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'a Window without Maximize does not show its panels')
+        self.s.show(self.window)
+        self.wait_panels({'terminal'}, 'the Maximized Window does not show the Terminal alone again')
+        self.s.press_menu_item('Focus Browser')
+        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'Focus Browser did not restore the Maximized Terminal')
+        wait(lambda: (self.option('@muxify_maximize'), self.option('@muxify_browser')) == ('', 'on'),
+             'Focus Browser did not restore the toggles on the tmux Window')
+        self.wait_focus(BROWSER, 'Focus Browser did not give the Browser Focus')
+
+    def closing_a_tab_gives_the_browser_focus(self):
+        self.open_page('case=close-button', name='close-button', left=[self.page.as_uri() + '?tab=close-button-left'])
+        self.give_focus('Focus Terminal')
+        # Only the active Tab shows its close button.
+        self.s.act('press', next(key for key in self.s.ids() if key.startswith('browser-tab-close-')))
+        wait(lambda: len(self.stored_tabs()[0]) == 1, 'the close button did not close its Tab')
+        self.wait_focus(BROWSER, 'closing a Tab did not give the Browser Focus')
+
+    def tab_menu_items_keep_the_browser_focus(self):
+        left = [self.page.as_uri() + '?tab=keep-focus-1', self.page.as_uri() + '?tab=keep-focus-2']
+        self.open_page('case=keep-focus', name='keep-focus', left=left)
+        self.give_focus('Focus Browser')
+        self.s.press_menu_item('Show Next Tab')
+        wait(lambda: self.stored_tabs()[1] != '2', 'Show Next Tab did not show another Tab')
+        self.wait_focus(BROWSER, 'Show Next Tab took Focus from the Browser')
+        self.s.press_menu_item('Close Tab')
+        wait(lambda: len(self.stored_tabs()[0]) == 2, 'Close Tab did not close the active Tab')
+        self.wait_focus(BROWSER, 'Close Tab took Focus from the Browser')
+
+    def click_gives_the_browser_focus(self, name, target):
+        self.open_page('case=' + name, name=name)
+        self.give_focus('Focus Terminal')
+        self.s.act('click', next(key for key in self.s.ids() if key.startswith(target)))
+        self.wait_focus(BROWSER, 'a click on %s left Focus in the Terminal' % target)
+
+    def clicking_the_address_field_keeps_focus_in_it(self):
+        self.open_page('case=address-click', name='address-click')
+        self.give_focus('Focus Terminal')
+        self.s.act('click', 'browser-address')
+        in_field = lambda: [name for name in self.s.driver('responder')['responders'] if name.endswith('FieldEditor')]
+        wait(in_field, 'a click on the address field did not give it Focus: %s' % self.s.driver('responder')['responders'])
+        time.sleep(SETTLE)  # absence: the page does not take Focus back from the address field
+        self.assertTrue(in_field(), 'the page took Focus from the address field: %s' % self.s.driver('responder')['responders'])
+
+    def focus_browser_gives_focus_to_an_iframe_that_fills_the_page(self):
+        self.open_page('fill&frame&case=fill', name='iframe-fill')
+        self.give_focus('Focus Browser')
         self.wait_page(lambda page: page['active'] == 'IFRAME', 'Focus Browser left the keys in a main frame that cannot scroll')
 
-    @e2e('focus:terminal-browser')
-    def test_focus_browser_keeps_focus_in_a_page_that_scrolls(self):
-        self.open_page('frame&case=scrolls')
-        self.s.driver('press', 'Focus Browser')
-        wait(lambda: 'WKWebView' in self.s.driver('responder')['responders'], 'Focus Browser did not give the page Focus')
-        time.sleep(1)
+    def focus_browser_keeps_focus_in_a_page_that_scrolls(self):
+        self.open_page('frame&case=scrolls', name='page-scrolls')
+        self.give_focus('Focus Browser')
+        time.sleep(1)  # absence: Focus Browser does not move focus into the iframe of a page that scrolls
         self.assertEqual(self.page_state()['active'], 'BODY', 'Focus Browser moved focus out of a main frame that scrolls')
+
+    def the_focus_marker_follows_focus(self):
+        markers = lambda rs: {side for side in ('terminal', 'browser') if self.s.has('focus-marker-' + side, rs)}
+        try:
+            self.reload_config('ui:\n  focus_marker: true\n')
+            self.open_page('case=marker', name='marker')
+            self.give_focus('Focus Terminal')
+            self.s.wait_rows(lambda rs: markers(rs) == {'terminal'}, 'the Focus marker is not on the Terminal: %s' % markers(None))
+            self.give_focus('Focus Browser')
+            self.s.wait_rows(lambda rs: markers(rs) == {'browser'}, 'the Focus marker did not move to the Browser: %s' % markers(None))
+            self.give_focus('Focus Terminal')
+            self.s.wait_rows(lambda rs: markers(rs) == {'terminal'}, 'the Focus marker did not move back to the Terminal: %s' % markers(None))
+            self.s.act('press', 'toggle-browser')
+            self.wait_panels({'sidebar', 'terminal'}, 'the Browser toggle did not hide the Browser')
+            self.s.act('press', 'toggle-browser')
+            seen = []
+            wait(lambda: seen.append(markers(self.s.rows())) or seen[-1] == {'browser'},
+                 'the Focus marker did not reach the opened Browser: %s' % seen)
+            self.assertNotIn({'terminal'}, seen, 'the Focus marker showed the Terminal while Focus moved to the opened Browser')
+            self.s.act('press', 'toggle-terminal')
+            self.wait_panels({'sidebar', 'browser'}, 'the Terminal toggle did not hide the Terminal')
+            self.s.wait_rows(lambda rs: markers(rs) == set(), 'the Focus marker shows on the Browser alone: %s' % markers(None))
+        finally:
+            self.reload_config('')
+
+    @e2e('focus:terminal-browser')
+    def test_each_keybind_acts_only_with_its_sides_focus(self):
+        rows = [
+            ('split_pane_right and split_pane_down', self.split_keybinds_act_only_with_terminal_focus),
+            ('⇧⌘T', self.command_shift_t_reopens_a_tab_or_opens_move),
+            ('⌘W', self.command_w_closes_a_tab_or_goes_to_ghostty),
+            ('the Chat View', self.split_keys_act_in_the_chat_view_and_a_terminal_key_does_not),
+            ('Paste Path', self.paste_path_types_into_the_text_field_that_has_focus),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                row()
+
+    def split_keybinds_act_only_with_terminal_focus(self):
+        # The sandbox's tmux server runs with no config, so no key of tmux's splits; Muxify runs split-window itself.
+        self.open_page('case=split', name='split')
+        panes = lambda: self.s.tmux('list-panes', '-t', self.window, '-F', '#{pane_left} #{pane_top}').splitlines()
+        self.give_focus('Focus Browser')
+        self.assertFalse(self.s.keybind('split_pane_right'), 'split_pane_right acted while the Browser has Focus')
+        time.sleep(SETTLE)  # absence: split_pane_right makes no Pane while the Browser has Focus
+        self.assertEqual(len(panes()), 1, 'split_pane_right changed the Panes while the Browser has Focus')
+        self.give_focus('Focus Terminal')
+        self.assertTrue(self.s.keybind('split_pane_right'), 'split_pane_right did not act while the Terminal has Focus')
+        wait(lambda: len(panes()) == 2, 'split_pane_right did not split the current Pane')
+        self.assertEqual(len({pane.split()[0] for pane in panes()}), 2, 'the new Pane is not beside the current one: %s' % panes())
+        self.wait_focus(TERMINAL, 'the split took Focus from the Terminal')
+        self.assertTrue(self.s.keybind('split_pane_down'), 'split_pane_down did not act while the Terminal has Focus')
+        wait(lambda: len(panes()) == 3, 'split_pane_down did not split the current Pane')
+        self.assertEqual(len({pane.split()[1] for pane in panes()}), 2, 'no new Pane is below the current one: %s' % panes())
+
+    def command_shift_t_reopens_a_tab_or_opens_move(self):
+        left = self.page.as_uri() + '?tab=shift-t-left'
+        url = self.page.as_uri() + '?case=shift-t'
+        self.open_page('case=shift-t', left=[left], name='shift-t')
+        wait(lambda: self.stored_tabs() == ([left, url], '1'), 'the app did not store both Tabs')
+        self.s.press_menu_item('Close Tab')
+        wait(lambda: self.stored_tabs()[0] == [left], 'Close Tab did not close the active Tab')
+
+        self.give_focus('Focus Browser')
+        self.press_key('⇧⌘T')
+        wait(lambda: self.stored_tabs() == ([left, url], '1'), '⇧⌘T with Browser Focus did not reopen the closed Tab')
+        self.assertFalse(self.s.has('palette-row-new-topic'), '⇧⌘T with Browser Focus opened Move')
+
+        self.give_focus('Focus Terminal')
+        self.press_key('⇧⌘T')
+        self.s.wait_rows(lambda rs: self.s.has('palette-row-new-topic', rs), '⇧⌘T with Terminal Focus did not open Move')
+        self.assertEqual(self.stored_tabs(), ([left, url], '1'), '⇧⌘T with Terminal Focus changed the Tabs')
+        self.s.driver('action', 'palette-search', 'Close')
+        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'Move did not close')
+
+    def command_w_closes_a_tab_or_goes_to_ghostty(self):
+        # Like a Ghostty cmd+w keybind to tmux: the text shows at the Pane's prompt only if Ghostty got the key.
+        ghostty = self.s.root/'config/ghostty/config'
+        ghostty.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            ghostty.write_text('keybind = cmd+w=text:cmdw-reached-ghostty\n')
+            self.reload_config('')
+            left = self.page.as_uri() + '?tab=cmd-w-left'
+            url = self.page.as_uri() + '?case=cmd-w'
+            self.open_page('case=cmd-w', left=[left], name='cmd-w')
+            wait(lambda: self.stored_tabs() == ([left, url], '1'), 'the app did not store both Tabs')
+
+            self.give_focus('Focus Terminal')
+            self.s.driver('action', 'quick-switch-input', 'Send ⌘W')
+            wait(lambda: 'cmdw-reached-ghostty' in self.s.tmux('capture-pane', '-p', '-t', self.window),
+                 '⌘W with Terminal Focus did not reach the Ghostty keybind')
+            self.assertEqual(self.stored_tabs(), ([left, url], '1'), '⌘W with Terminal Focus closed a Tab')
+
+            self.give_focus('Focus Browser')
+            self.s.driver('action', 'quick-switch-input', 'Send ⌘W')
+            wait(lambda: self.stored_tabs()[0] == [left], '⌘W with Browser Focus did not close the active Tab')
+        finally:
+            ghostty.unlink(missing_ok=True)
+            self.reload_config('')
+
+    def split_keys_act_in_the_chat_view_and_a_terminal_key_does_not(self):
+        # A Pane with the options of a Claude Code Agent and a Transcript in the shape Claude Code writes it, with no
+        # Agent CLI running. Its Chat View covers the Terminal.
+        conversation = str(uuid.uuid4())
+        transcript = self.s.root/'transcripts'/(conversation + '.jsonl')
+        transcript.parent.mkdir(exist_ok=True)
+        now = time.time()
+        records = [dict(type='user', message=dict(role='user', content='Split the Pane')),
+                   dict(type='assistant', message=dict(role='assistant', content=[dict(type='text', text='I split it.\nalpha\nbravo')]))]
+        transcript.write_text(''.join(json.dumps(dict(record, uuid=str(uuid.uuid4()),
+                                                      timestamp=time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime(now + n)))) + '\n'
+                                      for n, record in enumerate(records)))
+        pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', self.session + ':', '-n', 'chat-view', 'sleep 600')
+        for option, value in [('@muxify_agent', 'claude'), ('@muxify_agent_status', 'working'),
+                              ('@muxify_agent_conversation', conversation), ('@muxify_agent_transcript', str(transcript))]:
+            self.s.tmux('set-option', '-p', '-t', pane, option, value)
+        window = self.s.tmux('display-message', '-p', '-t', pane, '#{window_id}')
+        self.s.show(window)
+        rs = self.s.wait_rows(lambda rs: self.s.has('toggle-chat-view', rs), 'the Header has no Chat View icon')
+        if self.s.row('toggle-chat-view', rs).get('accessibilityValue') != 'on':
+            self.s.act('press', 'toggle-chat-view')
+        self.s.wait_rows(lambda rs: self.s.has('chat-row-1', rs), 'the Chat View shows no assistant row', seconds=30)
+
+        # A drag in a row gives Focus to the list, as a click on it does.
+        self.s.act('drag', 'chat-row-1', 'chat-row-1')
+        wait(lambda: 'ChatTextView' in self.s.driver('responder')['responders'], 'a drag in a row did not give the Chat View Focus')
+        self.assertFalse(self.s.keybind('find_in_pane'), 'a Terminal key acted in the Chat View')
+        before = set(self.s.tmux('list-panes', '-t', window, '-F', '#{pane_id}').split())
+        self.assertTrue(self.s.keybind('split_pane_right'), 'split_pane_right did not act in the Chat View')
+        wait(lambda: set(self.s.tmux('list-panes', '-t', window, '-F', '#{pane_id}').split()) - before, 'the split made no Pane')
+
+    def paste_path_types_into_the_text_field_that_has_focus(self):
+        folder = self.s.root/'pasted folder'
+        folder.mkdir(exist_ok=True)
+        sid = self.s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'paste-into-page', '-c', str(folder), SHELL)
+        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', sid)
+        self.open_page('focus&case=paste', name='paste')
+        self.give_focus('Focus Browser')
+        self.wait_page(lambda page: page['active'] == 'INPUT', 'the text field did not take focus')
+        key = 'palette-row-session:' + sid
+        self.s.open_palette('Go to…', 'paste-into-page')
+        self.s.wait_rows(lambda rs: self.s.has(key, rs), 'no palette row for the Session paste-into-page')
+        self.s.act('action', key, 'Paste Path')
+        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after Paste Path')
+        page = self.wait_page(lambda page: page['value'] != '', 'Paste Path typed nothing into the text field')
+        self.assertEqual(unquote(page['value']), str(folder), 'the text field did not get the path as it is, without shell quotes')
+        self.assertEqual(page['active'], 'INPUT', 'Paste Path took focus from the text field')
+        self.assertNotIn('pasted folder', self.s.tmux('capture-pane', '-p', '-t', self.window), 'Paste Path also typed the path at the prompt')
+
+    def press_key(self, symbol):
+        """Runs the keybinds of a key, as a press of it does, without the keyboard (README: "Do not take focus")."""
+        wait(lambda: self.s.driver('action', 'quick-switch-input', 'Press ' + symbol)['pressed'],
+             'the app offers no Press %s' % symbol, seconds=10)
+
+    def wait_focus(self, classes, message):
+        wait(lambda: any(name.startswith(classes) for name in self.s.driver('responder')['responders']), message)
+
+    def give_focus(self, item):
+        """Chooses Focus Terminal or Focus Browser, and waits until that side's view has Focus."""
+        self.s.press_menu_item(item)
+        self.wait_focus(TERMINAL if item == 'Focus Terminal' else BROWSER, '%s did not give its side Focus' % item)
+
+    def option(self, name):
+        return self.s.tmux('show-options', '-wqv', '-t', self.window, name)
+
+    def panels(self, rs=None):
+        return {name for key, name in PANELS.items() if self.s.has(key, rs)}
+
+    def wait_panels(self, expected, message):
+        return self.s.wait_rows(lambda rs: self.panels(rs) == expected,
+                                '%s: shows %s, not %s' % (message, sorted(self.panels()), sorted(expected)))
 
     # Vim Keys
 
@@ -326,88 +587,6 @@ class Browser(unittest.TestCase):
         self.wait_sent()
         time.sleep(1)
         self.assertEqual(self.page_state()['y'], '0', 'j scrolled although the page used the key')
-
-    # Reopen Closed Tab
-
-    @e2e('focus:terminal-browser')
-    def test_command_shift_t_reopens_a_closed_tab_with_browser_focus_and_opens_move_with_terminal_focus(self):
-        left = self.page.as_uri() + '?tab=shift-t-left'
-        url = self.page.as_uri() + '?case=shift-t'
-        self.open_page('case=shift-t', left=[left])
-        wait(lambda: self.stored_tabs() == ([left, url], '1'), 'the app did not store both Tabs')
-        self.s.press_menu_item('Close Tab')
-        wait(lambda: self.stored_tabs()[0] == [left], 'Close Tab did not close the active Tab')
-
-        self.s.press_menu_item('Focus Browser')
-        self.wait_focus(('WKWebView', 'WKContentView', 'NSTextView'), 'Focus Browser did not give the Browser Focus')
-        self.press_key('⇧⌘T')
-        wait(lambda: self.stored_tabs() == ([left, url], '1'), '⇧⌘T with Browser Focus did not reopen the closed Tab')
-        self.assertFalse(self.s.has('palette-row-new-topic'), '⇧⌘T with Browser Focus opened Move')
-
-        self.s.press_menu_item('Focus Terminal')
-        self.wait_focus(('TerminalSurfaceView',), 'Focus Terminal did not give the Terminal Focus')
-        self.press_key('⇧⌘T')
-        self.s.wait_rows(lambda rs: self.s.has('palette-row-new-topic', rs), '⇧⌘T with Terminal Focus did not open Move')
-        self.assertEqual(self.stored_tabs(), ([left, url], '1'), '⇧⌘T with Terminal Focus changed the Tabs')
-        self.s.driver('action', 'palette-search', 'Close')
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'Move did not close')
-
-    @e2e('focus:terminal-browser')
-    def test_command_w_closes_a_tab_with_browser_focus_and_goes_to_ghostty_with_terminal_focus(self):
-        # Like a Ghostty cmd+w keybind to tmux: the text shows at the Pane's prompt only if Ghostty got the key.
-        ghostty = self.s.root/'config/ghostty/config'
-        ghostty.parent.mkdir(parents=True, exist_ok=True)
-        ghostty.write_text('keybind = cmd+w=text:cmdw-reached-ghostty\n')
-        self.addCleanup(self.reload_config, '')
-        self.addCleanup(ghostty.unlink)
-        self.reload_config('')
-        left = self.page.as_uri() + '?tab=cmd-w-left'
-        url = self.page.as_uri() + '?case=cmd-w'
-        self.open_page('case=cmd-w', left=[left])
-        wait(lambda: self.stored_tabs() == ([left, url], '1'), 'the app did not store both Tabs')
-
-        self.s.press_menu_item('Focus Terminal')
-        self.wait_focus(('TerminalSurfaceView',), 'Focus Terminal did not give the Terminal Focus')
-        self.s.driver('action', 'quick-switch-input', 'Send ⌘W')
-        wait(lambda: 'cmdw-reached-ghostty' in self.s.tmux('capture-pane', '-p', '-t', self.window),
-             '⌘W with Terminal Focus did not reach the Ghostty keybind')
-        self.assertEqual(self.stored_tabs(), ([left, url], '1'), '⌘W with Terminal Focus closed a Tab')
-
-        self.s.press_menu_item('Focus Browser')
-        self.wait_focus(('WKWebView', 'WKContentView', 'NSTextView'), 'Focus Browser did not give the Browser Focus')
-        self.s.driver('action', 'quick-switch-input', 'Send ⌘W')
-        wait(lambda: self.stored_tabs()[0] == [left], '⌘W with Browser Focus did not close the active Tab')
-
-    def press_key(self, symbol):
-        """Runs the keybinds of a key, as a press of it does, without the keyboard (README: "Do not take focus")."""
-        wait(lambda: self.s.driver('action', 'quick-switch-input', 'Press ' + symbol)['pressed'],
-             'the app offers no Press %s' % symbol, seconds=10)
-
-    def wait_focus(self, classes, message):
-        wait(lambda: any(name.startswith(classes) for name in self.s.driver('responder')['responders']), message)
-
-    # Paste Path
-
-    @e2e('focus:terminal-browser')
-    def test_paste_path_types_the_raw_path_into_the_text_field_that_has_focus(self):
-        folder = self.s.root/'pasted folder'
-        folder.mkdir(exist_ok=True)
-        sid = self.s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'paste-into-page', '-c', str(folder), SHELL)
-        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', sid)
-        self.open_page('focus&case=paste')
-        self.s.driver('press', 'Focus Browser')
-        wait(lambda: 'WKWebView' in self.s.driver('responder')['responders'], 'Focus Browser did not give the page Focus')
-        self.wait_page(lambda page: page['active'] == 'INPUT', 'the text field did not take focus')
-        key = 'palette-row-session:' + sid
-        self.s.open_palette('Go to…', 'paste-into-page')
-        self.s.wait_rows(lambda rs: self.s.has(key, rs), 'no palette row for the Session paste-into-page')
-        self.s.act('action', key, 'Paste Path')
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after Paste Path')
-        page = self.wait_page(lambda page: page['value'] != '', 'Paste Path typed nothing into the text field')
-        self.assertEqual(unquote(page['value']), str(folder), 'the text field did not get the path as it is, without shell quotes')
-        self.assertEqual(page['active'], 'INPUT', 'Paste Path took focus from the text field')
-        pane = self.s.tmux('display-message', '-p', '-t', 'browser:' + self.id().rsplit('.', 1)[-1][5:], '#{pane_id}')
-        self.assertNotIn('pasted folder', self.s.tmux('capture-pane', '-p', '-t', pane), 'Paste Path also typed the path at the prompt')
 
     @e2e('seam:webkit')
     def test_vim_keys_off_in_the_config_stop_an_open_page(self):

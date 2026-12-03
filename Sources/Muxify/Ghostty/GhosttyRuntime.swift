@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import GhosttyKit
 import MuxifyCore
 
@@ -103,14 +104,16 @@ struct TerminalTheme: Equatable {
     }
 }
 
-/// Owns the single `ghostty_app_t` and bridges libghostty's C callbacks.
+/// Owns the single `ghostty_app_t` and bridges libghostty's C callbacks. It is observable so that a view which reads
+/// `fontSize`, such as the Git View's diff, draws again when Reload Config replaces `config`.
+@Observable
 final class GhosttyRuntime {
     static let shared = GhosttyRuntime()
 
-    private(set) var app: ghostty_app_t?
+    @ObservationIgnored private(set) var app: ghostty_app_t?
     private(set) var config: ghostty_config_t?
     private(set) var theme: TerminalTheme?
-    weak var delegate: GhosttyRuntimeDelegate?
+    @ObservationIgnored weak var delegate: GhosttyRuntimeDelegate?
 
     private init() {}
 

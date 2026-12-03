@@ -389,6 +389,29 @@ final class PaletteCatalogTests: XCTestCase {
         XCTAssertEqual(requests, [EnvironmentRequest(.move(to: .newTopic(title: "Named Window Topic")), target: .window(WindowID(rawValue: "@1")!))])
     }
 
+    /// Move Pane with Active Tab to a new Window: the Pane moves, and the Tab goes with it into the Window that the
+    /// move made, so the old Window keeps no copy of it.
+    @MainActor
+    func testMovePaneWithTheActiveTabToANewWindowTakesTheTabIntoThatWindow() async throws {
+        let source = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "with-tab", path: "/beta", paneCount: 2,
+                                        sessionPath: "/beta", activePaneID: "%1")
+        let (link, store) = store(records: [], windows: [source])
+        link.requestAnswer = { _ in
+            var change = TopicChange(topicID: nil)
+            change.shown = .window(WindowID(rawValue: "@2")!)
+            return .changed(change)
+        }
+        store.browser(for: "@1").open(URL(string: "https://moved.test")!)
+        store.palette.openMove(source, scope: .pane, includesTab: true)
+        let row = try XCTUnwrap(store.palette.results.rows.first { $0.id == "new-window" }, "Move offers no new Window")
+        store.palette.perform(.jumpTo, on: row)
+        let requests = await sent(1, on: link, by: store)
+        XCTAssertEqual(requests.map(\.target), [.pane(PaneID(rawValue: "%1")!)], "Move did not move the Pane")
+        await eventually("the Tab did not go to the new Window") { !store.browser(for: "@2").tabs.isEmpty }
+        XCTAssertEqual(store.browser(for: "@2").activeTab?.urlString, "https://moved.test")
+        XCTAssertTrue(store.browser(for: "@1").tabs.isEmpty, "the old Window kept the Tab")
+    }
+
     @MainActor
     func testWindowMoveIntoATopicWithTwoSessionsInTheSameFolderAsksForTheSessionAndMovesToTheChosenOne() async throws {
         let one = session(1, "one/dest", directory: "/dest", topic: "dest")

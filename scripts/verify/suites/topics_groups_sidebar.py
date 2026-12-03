@@ -13,7 +13,7 @@ import datetime
 import json
 import unittest
 
-from scripts.verify.sandbox import frame, wait, e2e
+from scripts.verify.sandbox import frame, wait
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 
@@ -30,34 +30,6 @@ class TopicsGroupsSidebar(TopicsSidebar):
                                 and self.s.row('palette-search', rs).get('accessibilityValue', '') == '14',
                                 '%s did not open the step with 14 in its field' % when)
 
-    def assert_group_row_in_view(self, rs, when):
-        floor = frame(self.s.row('agents-header', rs))[1]
-        ceiling = frame(self.s.row('topics-list', rs))[0]
-        bottom, top = frame(self.s.row('settled-topics', rs))
-        self.assertTrue(floor <= bottom and top <= ceiling,
-                        '%s: the Settled row %s is not between the Board and the Agents section (%s..%s)'
-                        % (when, (bottom, top), floor, ceiling))
-
-    @e2e('drawing:sidebar-layout')
-    def test_an_open_group_keeps_its_row_in_view(self):
-        s = self.s
-        settled = ['rows-in-view-settled-%02d' % i for i in range(12)]
-        for number, topic_id in enumerate(settled):
-            self.write_topic(topic_id, 'Rows in view ' + topic_id[-2:], settled_at='2030-02-%02dT10:00:00Z' % (28 - number))
-        self.collapse('settled-topics')
-        s.act('press', 'settled-topics')
-        last = 'topic-' + settled[-1]
-        rs = s.wait_rows(lambda rs: self.expanded('settled-topics', rs) and s.has(last, rs),
-                         'the Settled header did not open its group')
-        self.assertLess(frame(s.row(last, rs))[1], frame(s.row('agents-header', rs))[1],
-                        'the 12 Settled cards fit in their block, so the check proves nothing')
-        self.assert_group_row_in_view(rs, 'Settled open')
-        s.reveal(last)
-        rs = s.rows()
-        self.assertGreaterEqual(frame(s.row(last, rs))[0], frame(s.row('agents-header', rs))[1],
-                                'revealing the last Settled card did not scroll it into its block above the Agents section')
-        self.assert_group_row_in_view(rs, 'Settled scrolled to its last card')
-
     def test_a_group_header_press_opens_the_group_and_does_not_go_to_a_topic(self):
         s = self.s
         self.write_topic('one-open-settled', 'One open settled', settled_at='2031-01-01T10:00:00Z')
@@ -70,34 +42,6 @@ class TopicsGroupsSidebar(TopicsSidebar):
         s.act('press', 'settled-topics')
         s.wait_rows(lambda rs: self.expanded('settled-topics', rs), 'the Settled header did not open its group')
         self.assertEqual(s.tmux('list-clients', '-F', '#{window_id}'), clients, 'a header press went to a Topic')
-
-    @e2e('journey:topic-life')
-    def test_settled_group_lists_settled_topic_with_remembered_windows_and_its_reopen_link_rebuilds_it_at_once(self):
-        self.write_topic('group-settled', 'Group settled', settled_at='2031-01-01T10:00:00Z',
-                         sessions=[dict(id='saved', name='alpha/group-settled', base_name='alpha', directory=str(self.alpha), windows=[dict(directory=str(self.alpha), name='shell')])])
-        self.expand('settled-topics')
-        latency, rs = self.rows_until(lambda rs: self.grouped('topic-group-settled', 'settled-topics', rs))
-        self.assertIsNotNone(latency, 'Topic is not in the Settled group; Topic rows %s' % self.topic_rows(rs))
-
-        self.expand('topic-group-settled')
-        key = 'remembered-window-group-settled-0-0'
-        rs = self.s.wait_rows(lambda rs: self.s.has(key, rs), 'settled Topic does not list its remembered Window')
-        self.assertIn('shell', json.dumps(self.s.row(key, rs)), 'remembered Window row %s' % json.dumps(self.s.row(key, rs)))
-        self.assertFalse(self.s.tmux_ok('has-session', '-t', '=alpha/group-settled').returncode == 0,
-                         'a remembered row made a live Session')
-
-        self.s.act('press', 'reopen-topic-group-settled')
-        self.wait_session('alpha/group-settled')
-        self.addCleanup(self.end_session, self.s.tmux('display-message', '-p', '-t', '=alpha/group-settled:', '#{session_id}'))
-        # Once the App Window shows the new Session. The Empty Topic page offers the Reopen choice only while the app has
-        # not read the Topic's live Session yet, and tmux has the Session before the app's next read of it: under load a
-        # dump taken right after tmux had it still showed that page.
-        self.s.wait_shown('=alpha/group-settled:')
-        self.assertFalse(self.s.has('reopen-choice-reopen'), 'the Reopen link showed the Reopen choice')
-        latency, rs = self.rows_until(lambda rs: self.s.has('topic-group-settled', rs)
-                                      and not self.grouped('topic-group-settled', 'settled-topics', rs))
-        self.assertIsNotNone(latency, 'Reopen did not return the Topic to the Board; Topic rows %s' % self.topic_rows(rs))
-        self.assertIsNone(self.records()['group-settled'].get('settled_at'), 'Reopen kept the settle date in the record')
 
     def test_a_topic_settled_now_shows_today_above_its_reopen_choice(self):
         s = self.s

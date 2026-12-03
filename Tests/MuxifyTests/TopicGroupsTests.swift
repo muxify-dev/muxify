@@ -102,6 +102,22 @@ final class TopicGroupsTests: XCTestCase {
         XCTAssertEqual(link.requests, [], "going to a Settled Topic Reopened it")
     }
 
+    /// A press on a Dormant card goes to the Topic and Reopens it at once: the user gets its Session back, and no
+    /// Reopen choice waits for a pick, as it does for a Settled card.
+    @MainActor
+    func testGoingToADormantCardReopensItAtOnceWithNoReopenChoice() async {
+        var dormant = settled("dormant", at: "2026-10-01T10:00:00Z")
+        dormant.settledAt = nil
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [dormant]))]
+        let store = store(on: link)
+        store.goToTopic(.topic("dormant"))
+        await eventually("going to the Dormant Topic sent no request") { link.requests.count == 1 && !store.changingTopic }
+        XCTAssertEqual(link.requests, [EnvironmentRequest(.reopen, target: .topic(.id("dormant")))],
+                       "going to the Dormant Topic did not Reopen it")
+        XCTAssertNotEqual(store.location, .emptyTopic(.topic("dormant")), "going to the Dormant Topic showed its Reopen choice")
+    }
+
     func testTheOpenGroupFollowsTheActiveTopicOnlyWhenItsPlaceChanges() {
         let older = (0..<20).map { settled(String(format: "old-%02d", $0), at: "2026-09-01T10:00:00Z") }
         let records = [TopicRecord(id: "open", title: "Open"), settled("done", at: "2026-10-01T10:00:00Z")] + older

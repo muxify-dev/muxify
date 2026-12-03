@@ -8,7 +8,7 @@ Guards: `Sources/Muxify/Browser/*` `Sources/MuxifyCLI/BrowserAgentInvocation.swi
 ## Sub-features
 
 - `find-in-page` counts matches, goes to the next, skips hidden matches, and closes with Done (`browser`).
-- `vim-keys-paste-reopen` runs Vim Keys, Paste Path and Reopen Closed Tab (`browser`).
+- `vim-keys-paste-reopen` runs Vim Keys, and moves Focus between the Terminal and the Browser, where Paste Path, Reopen Closed Tab, Close Tab and the split keys act only with their side's Focus (`browser`).
 - `history` completes a typed host, opens a Suggestion, and clears the last hour (`browser_history`).
 - `browser-commands` lets a Pane's Agent open, eval and screenshot its Window's active Tab (`browser_agent`).
 

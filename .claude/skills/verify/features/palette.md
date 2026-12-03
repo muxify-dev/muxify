@@ -2,7 +2,7 @@
 
 Every Action runs in the palette's view (ADR 0014). Go to… finds Topics, Sessions, Windows and Tags. Commands runs an Action on the current item through steps: run at once, choose a row, check Topics, type one value, or confirm. Quick Switch Hints show the shortcuts to cards and Windows while the user holds the modifier.
 
-Suites: `command_palette` `palette_actions` `palette_choose_unbenched` `palette_current_commands` `palette_goto_tags` `palette_next_topic` `palette_tags` `focus_palette` `session_paths_palette` `quick_switch_hints`
+Suites: `command_palette` `palette_actions` `palette_choose_unbenched` `palette_current_commands` `palette_goto_tags` `palette_tags` `focus_palette` `session_paths_palette` `quick_switch_hints`
 Guards: `Sources/Muxify/UI/Palette*` `Sources/Muxify/UI/CommandPalette*` `Sources/Muxify/UI/SearchableSelect.swift` `Sources/Muxify/UI/Hint*` `Sources/Muxify/UI/KeyTrigger+AppKit.swift` `Sources/Muxify/UI/ReopenChoiceView.swift` `Sources/Muxify/Workspace/QuickSwitchTargets.swift` `Sources/Muxify/Workspace/HintHold.swift` `Sources/MuxifyCLI/GoToInvocation.swift` `Sources/MuxifyCLI/*SessionPaths*` `scripts/verify/palette_fixture.py`
 
 ## Sub-features
@@ -11,7 +11,7 @@ Guards: `Sources/Muxify/UI/Palette*` `Sources/Muxify/UI/CommandPalette*` `Source
 - `steps` moves through the steps of an Action, with Back and Cancel (`palette_actions`, `palette_current_commands`).
 - `unbenched` chooses which cards stay above the Bench line, with the check step (`palette_choose_unbenched`).
 - `tags` adds Tags in New Topic and Edit Tags, and filters Go to… by a Tag (`palette_tags`, `palette_goto_tags`).
-- `settle` shows the Next Topic after Settle (`palette_next_topic`).
+- `settle` shows the Next Topic after Settle, in the life of a Topic (`topics_cards_sidebar`).
 - `focus` gives Focus back to the side that had it after a Command (`focus_palette`).
 - `session-paths` lists Session Paths before discovery finishes, and starts a Session (`session_paths_palette`).
 - `hints` shows Quick Switch Hints and runs their shortcuts (`quick_switch_hints`).

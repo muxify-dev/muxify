@@ -184,56 +184,22 @@ class TopicsBenchSidebar(TopicsSidebar):
         ids = self.s.ids(rs)
         return [key for key in ids[ids.index(LINE) + 1:] if key in self.topic_rows(rs)] if LINE in ids else None
 
+    def settled_line(self):
+        """The line's label once it is a label: just after a drag or a new card the list can be without the line."""
+        rs = self.s.wait_rows(lambda rs: self.line(rs) in ('Bench', 'Hide Bench'), 'the Bench line does not show')
+        return self.line(rs)
+
     def hide_bench(self):
-        if self.line(self.s.rows()) == 'Hide Bench':
+        if self.settled_line() == 'Hide Bench':
             self.s.act('press', LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Bench', 'the Bench did not hide')
 
     def show_bench(self, command='press'):
         """`command='click'` shows it as the user's click does. After the driver's press, the scroll that keeps the
         Location's Benched card in place lands a frame late or not at all, and the Bench opens at its top."""
-        if self.line(self.s.rows()) == 'Bench':
+        if self.settled_line() == 'Bench':
             self.s.act(command, LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Hide Bench', 'the Bench did not show')
-
-    @e2e('gesture:card-drag')
-    def test_dragging_the_bench_line_between_two_cards_moves_only_the_line(self):
-        s = self.s
-        self.bench_topics('bench-line-move')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.show_bench()
-        p = 'topic-bench-line-move-'
-        s.wait_rows(lambda rs: self.cards('bench-line-move', rs) == [p + 'a', LINE, p + 'b', p + 'c'],
-                    lambda: 'the Bench did not show: %s' % self.cards('bench-line-move', s.rows()))
-        sequence, line = self.card_sequence('bench-line-move'), self.store.bench_line()
-        s.act('drag', LINE, p + 'b', edge='bottom')
-        wait(lambda: self.store.bench_line() != line, 'the drag did not move the line', seconds=5)
-        self.assertEqual(self.layout('bench-line-move'), 'a b | c')
-        self.assertEqual(self.card_sequence('bench-line-move'), sequence, 'the drag of the line changed the order of the cards')
-        s.wait_rows(lambda rs: self.cards('bench-line-move', rs) == [p + 'a', p + 'b', LINE, p + 'c'],
-                    lambda: 'the Sidebar does not split after b: %s' % self.cards('bench-line-move', s.rows()))
-
-    @e2e('gesture:card-drag')
-    def test_the_line_shows_with_no_card_below_it_and_a_drag_brings_it_up_and_above_the_first_card(self):
-        s = self.s
-        self.bench_topics('bench-line-end', in_play=3)
-        p = 'topic-bench-line-end-'
-        all_above = [p + 'a', p + 'b', p + 'c', LINE]
-        s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == all_above,
-                    lambda: 'the line does not show under the last card: %s' % self.cards('bench-line-end', s.rows()))
-        self.assertEqual(self.layout('bench-line-end'), 'a b c |')
-        orders = self.orders('bench-line-end')
-        s.act('drag', LINE, p + 'b')
-        wait(lambda: self.layout('bench-line-end') == 'a | b c', lambda: 'the drag did not bring the line up: %s' % self.layout('bench-line-end'), seconds=5)
-        s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == [p + 'a', LINE], 'the Bench did not hide the cards below the line')
-        self.show_bench()
-        s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == [p + 'a', LINE, p + 'b', p + 'c'],
-                    lambda: 'the Bench does not hold b and c: %s' % self.cards('bench-line-end', s.rows()))
-        s.act('drag', LINE, p + 'a')
-        wait(lambda: self.layout('bench-line-end') == '| a b c', lambda: 'the drag did not put the line above the first card: %s' % self.layout('bench-line-end'), seconds=5)
-        self.assertEqual(self.orders('bench-line-end'), orders, 'a drag of the line changed the order of a card')
-        s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == [LINE, p + 'a', p + 'b', p + 'c'],
-                    lambda: 'the Sidebar does not show the line above every card: %s' % self.cards('bench-line-end', s.rows()))
 
     @e2e('journey:board')
     def test_bench_of_the_last_card_in_play_that_you_are_on_opens_the_first_card_in_play(self):
@@ -245,32 +211,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.act_until('topic-bench-leave-b', 'Bench', 'bench-leave', 'a | b c',
                        lambda: 'Bench did not put the card on top of the Bench: %s' % self.layout('bench-leave'))
         s.wait_shown(windows['topic-bench-leave-a'])
-
-    @e2e('gesture:card-drag')
-    def test_a_card_in_play_follows_the_pointer_past_the_hidden_line_and_the_bench_opens_only_for_the_pointer(self):
-        # The drag presses the card's centre and lets go 8 points under the top of the 20-point line, so the pointer
-        # never passes the line's middle. The Location is the card In Play, so no No Topic card shows under the line,
-        # and the line ends the list: before the fix, the card stopped there and did not follow the pointer.
-        s = self.s
-        windows = self.bench_topics('bench-past-line')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        a, b = 'topic-bench-past-line-a', 'topic-bench-past-line-b'
-        s.show(windows[a])
-        rs = s.wait_rows(lambda rs: self.cards('bench-past-line', rs) == [a, LINE]
-                         and not any(key.startswith('no-topic') for key in s.ids(rs)),
-                         'the line does not end the list: %s' % s.ids())
-        bottom, top = frame(s.row(a, rs))
-        pointer_travel = (bottom + top) / 2 - (frame(s.row(LINE, rs))[1] - 8)
-        saved = self.layout('bench-past-line')
-        dragged = s.act('drag', a, LINE, inset=8, watch=[a, b], watch_seconds=1)
-        card_travel = bottom - min(y for _, y, _, _ in dragged['frames'][a])
-        self.assertGreater(card_travel, pointer_travel - 2,
-                           'the card stopped at the line: it went %.0f points down, the pointer %.0f' % (card_travel, pointer_travel))
-        self.assertFalse(dragged['frames'].get(b), 'the Bench opened while the pointer was above the line')
-        self.assertEqual(self.line(s.rows()), 'Bench', 'the Bench shows after the drop')
-        time.sleep(1)
-        self.assertEqual(self.layout('bench-past-line'), saved, 'a card let go above the line changed the order')
 
     def test_the_bench_line_shows_the_bench_and_going_to_a_topic_leaves_it_shown(self):
         s = self.s
@@ -326,73 +266,6 @@ class TopicsBenchSidebar(TopicsSidebar):
     def orders(self, prefix):
         return {i: r.get('order') for i, r in self.records().items() if i.startswith(prefix + '-')}
 
-    @e2e('gesture:card-drag')
-    def test_a_card_dragged_across_the_shown_bench_line_trades_with_the_card_it_is_let_go_on(self):
-        s = self.s
-        self.bench_topics('bench-drag')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.show_bench()
-        s.wait_rows(lambda rs: self.cards('bench-drag', rs)
-                    == ['topic-bench-drag-a', LINE, 'topic-bench-drag-b', 'topic-bench-drag-c'],
-                    'the Bench did not show: %s' % self.cards('bench-drag', s.rows()))
-        s.act('drag', 'topic-bench-drag-c', 'topic-bench-drag-a')
-        # The Sidebar shows the new order before the app saves it. Wait for the save, so that the cleanup removes the
-        # records after it and the save does not bring a Topic back for the next check.
-        orders = lambda: self.orders('bench-drag')
-        wait(lambda: orders()['bench-drag-c'] < orders()['bench-drag-b'] < orders()['bench-drag-a'],
-             'the drag did not save c, b, a: %s' % orders(), seconds=5)
-        s.wait_rows(lambda rs: self.cards('bench-drag', rs)
-                    == ['topic-bench-drag-c', LINE, 'topic-bench-drag-b', 'topic-bench-drag-a'],
-                    'the Benched card and the card In Play did not trade places: %s' % self.cards('bench-drag', s.rows()))
-
-    @e2e('gesture:card-drag')
-    def test_a_card_let_go_on_the_shown_bench_line_stays_in_its_place(self):
-        # The line is between the cards, so a card that reaches only the line has not passed the card under it.
-        s = self.s
-        self.bench_topics('bench-line-drop')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        if self.line(s.rows()) == 'Bench':
-            s.act('press', LINE)
-        before = ['topic-bench-line-drop-a', LINE, 'topic-bench-line-drop-b', 'topic-bench-line-drop-c']
-        s.wait_rows(lambda rs: self.cards('bench-line-drop', rs) == before,
-                    'the Bench did not show: %s' % self.cards('bench-line-drop', s.rows()))
-        s.act('drag', 'topic-bench-line-drop-a', LINE)
-        s.act('drag', 'topic-bench-line-drop-b', LINE, edge='bottom')
-        time.sleep(2)
-        self.assertEqual(self.cards('bench-line-drop', s.rows()), before, 'a card let go on the line moved')
-
-    @e2e('gesture:card-drag')
-    def test_a_card_in_play_let_go_across_the_hidden_line_on_no_card_goes_back_and_the_bench_hides_again(self):
-        s = self.s
-        self.bench_topics('bench-hidden-drop')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        before = ['topic-bench-hidden-drop-a', LINE]
-        s.wait_rows(lambda rs: self.cards('bench-hidden-drop', rs) == before,
-                    'the hidden Bench shows cards: %s' % self.cards('bench-hidden-drop', s.rows()))
-        saved = self.orders('bench-hidden-drop')
-        s.act('drag', 'topic-bench-hidden-drop-a', LINE, edge='bottom')
-        s.wait_rows(lambda rs: self.cards('bench-hidden-drop', rs) == before and self.line(rs) == 'Bench',
-                    'the Bench that the drag opened did not hide again: %s' % self.cards('bench-hidden-drop', s.rows()))
-        time.sleep(1)
-        self.assertEqual(self.orders('bench-hidden-drop'), saved, 'a card let go on no card changed the order')
-
-    @e2e('gesture:card-drag')
-    def test_a_card_in_play_dragged_back_above_the_hidden_line_hides_the_bench_before_the_drop(self):
-        # The drag rests under the middle of the line, where the Bench opens (the trade check above proves that), then
-        # holds the card at its own place. The drop hides the Bench too, so the check reads the rows before the drop.
-        s = self.s
-        self.bench_topics('bench-back-up')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        a, b = 'topic-bench-back-up-a', 'topic-bench-back-up-b'
-        s.wait_rows(lambda rs: self.cards('bench-back-up', rs) == [a, LINE],
-                    'the hidden Bench shows cards: %s' % self.cards('bench-back-up', s.rows()))
-        held = s.act('drag', a, a, via=LINE, edge='bottom', hold=1)['held']
-        self.assertTrue(held, 'the drag gave no rows from before the drop')
-        self.assertFalse(s.has(b, held), 'the Bench that the drag opened still shows with the card back above the line')
-        self.assertEqual(self.line(s.rows()), 'Bench', 'the Bench shows after the drop')
-
     def test_the_trade_mark_on_the_top_benched_card_shows_whole_under_the_line(self):
         # The In Play block covers the gap under the line, so a mark that reached past its card's top lost its top border.
         s = self.s
@@ -408,68 +281,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertLessEqual(mark[1], card[1] + 0.5,
                              'the trade mark reaches %.1f points above its card, under the In Play block' % (mark[1] - card[1]))
         self.assertLess(mark[1], line[0], 'the trade mark reaches the line')
-
-    @e2e('gesture:card-drag')
-    def test_a_card_in_play_dragged_past_the_hidden_line_opens_the_bench_and_trades_with_a_benched_card(self):
-        # The Benched card shows only once the drag opened the Bench, so the drag finds it after it waits on the line.
-        s = self.s
-        self.bench_topics('bench-hidden-trade')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        s.wait_rows(lambda rs: self.cards('bench-hidden-trade', rs) == ['topic-bench-hidden-trade-a', LINE],
-                    'the hidden Bench shows cards: %s' % self.cards('bench-hidden-trade', s.rows()))
-        s.act('drag', 'topic-bench-hidden-trade-a', 'topic-bench-hidden-trade-b', via=LINE, edge='bottom')
-        orders = lambda: self.orders('bench-hidden-trade')
-        wait(lambda: orders()['bench-hidden-trade-b'] < orders()['bench-hidden-trade-a'] < orders()['bench-hidden-trade-c'],
-             'the drag did not save b, a, c: %s' % orders(), seconds=5)
-        s.wait_rows(lambda rs: self.cards('bench-hidden-trade', rs) == ['topic-bench-hidden-trade-b', LINE]
-                    and self.line(rs) == 'Bench',
-                    'the Bench that the drag opened did not hide again: %s' % self.cards('bench-hidden-trade', s.rows()))
-        self.show_bench()
-        s.wait_rows(lambda rs: self.cards('bench-hidden-trade', rs)
-                    == ['topic-bench-hidden-trade-b', LINE, 'topic-bench-hidden-trade-a', 'topic-bench-hidden-trade-c'],
-                    'the card that left In Play did not take the place of the card that came: %s'
-                    % self.cards('bench-hidden-trade', s.rows()))
-
-    @e2e('gesture:card-drag')
-    def test_the_benched_card_of_the_location_dragged_onto_a_card_in_play_trades_with_it(self):
-        s = self.s
-        windows = self.bench_topics('bench-visit-drag')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        s.show(windows['topic-bench-visit-drag-b'])
-        s.wait_rows(lambda rs: self.cards('bench-visit-drag', rs) == ['topic-bench-visit-drag-a', LINE, 'topic-bench-visit-drag-b'],
-                    'the Benched card of the Location does not show under the line: %s' % self.cards('bench-visit-drag', s.rows()))
-        orders = lambda: self.orders('bench-visit-drag')
-        traded = lambda: orders()['bench-visit-drag-b'] < orders()['bench-visit-drag-a'] < orders()['bench-visit-drag-c']
-        for _ in range(2):
-            s.act('drag', 'topic-bench-visit-drag-b', 'topic-bench-visit-drag-a')
-            if self.rows_until(lambda rs: traded(), seconds=5)[0] is not None:
-                break
-        self.assertTrue(traded(), 'the drag did not save b, a, c: %s' % orders())
-        s.wait_rows(lambda rs: self.cards('bench-visit-drag', rs) == ['topic-bench-visit-drag-b', LINE],
-                    'the card it replaced did not fold into the hidden Bench: %s' % self.cards('bench-visit-drag', s.rows()))
-        self.show_bench()
-        s.wait_rows(lambda rs: self.cards('bench-visit-drag', rs)
-                    == ['topic-bench-visit-drag-b', LINE, 'topic-bench-visit-drag-a', 'topic-bench-visit-drag-c'],
-                    'the card it replaced did not take its place on the Bench: %s' % self.cards('bench-visit-drag', s.rows()))
-
-    @e2e('gesture:card-drag')
-    def test_the_benched_card_of_the_location_dragged_up_and_back_below_the_hidden_line_keeps_its_place(self):
-        s = self.s
-        windows = self.bench_topics('bench-visit-back')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        s.show(windows['topic-bench-visit-back-c'])
-        before = ['topic-bench-visit-back-a', LINE, 'topic-bench-visit-back-c']
-        s.wait_rows(lambda rs: self.cards('bench-visit-back', rs) == before,
-                    'the Benched card of the Location does not show under the line: %s' % self.cards('bench-visit-back', s.rows()))
-        orders = lambda: self.orders('bench-visit-back')
-        saved = orders()
-        s.act('drag', 'topic-bench-visit-back-c', 'topic-bench-visit-back-c', via='topic-bench-visit-back-a')
-        time.sleep(2)
-        self.assertEqual(self.cards('bench-visit-back', s.rows()), before, 'the card let go below the line moved')
-        self.assertEqual(orders(), saved, 'the card let go below the line changed the order')
 
     @e2e('gesture:click-not-drag')
     def test_a_click_on_a_card_of_the_shown_bench_does_not_move_it(self):
@@ -516,11 +327,248 @@ class TopicsBenchSidebar(TopicsSidebar):
                         'a drawn frame showed %s away from its place under the line: %s, before %s' % (c, tops, before))
         self.assertNotIn('topics-more-above', swiped['frames'], 'the "more above" pill showed over a Bench that fits')
 
+    def run_rows(self, rows):
+        """Runs each row as a subtest. A row makes the Topics of its own prefix, and its clean-up removes them before
+        the next row, so a row does not see the cards or the Bench line of another row."""
+        for name, prefix, row in rows:
+            with self.subTest(name):
+                try:
+                    row(prefix)
+                finally:
+                    self.doCleanups()
+                    self.s.wait_rows(lambda rs: not any(key.startswith('topic-%s-' % prefix) for key in self.s.ids(rs)),
+                                     lambda: 'the cards of row %s did not go: %s' % (prefix, self.cards(prefix, self.s.rows())))
+
     @e2e('gesture:card-drag')
-    def test_a_lifted_card_held_at_the_bottom_edge_scrolls_the_bench(self):
+    def test_a_dragged_card_follows_the_pointer_and_its_drop_trades_or_goes_back(self):
+        self.run_rows([
+            ('a card In Play onto a card In Play', 'bench-in-play', self.in_play_onto_in_play),
+            ('a card In Play to the hidden line follows the pointer', 'bench-past-line', self.in_play_follows_the_pointer_past_the_hidden_line),
+            ('a card In Play across the hidden line, let go on no card', 'bench-hidden-drop', self.in_play_let_go_on_no_card),
+            ('a card In Play held back above the hidden line', 'bench-back-up', self.in_play_held_back_above_the_hidden_line),
+            ('a card In Play past the hidden line onto a Benched card', 'bench-hidden-trade', self.in_play_onto_a_hidden_benched_card),
+            ('a Benched card across the shown line onto a card In Play', 'bench-drag', self.benched_onto_in_play),
+            ('a card let go on the shown line', 'bench-line-drop', self.let_go_on_the_shown_line),
+            ('the Benched card of the Location onto a card In Play', 'bench-visit-drag', self.location_card_onto_in_play),
+            ('the Benched card of the Location back below the hidden line', 'bench-visit-back', self.location_card_back_below_the_line),
+        ])
+
+    def in_play_onto_in_play(self, prefix):
+        # TestDriver `drag` moves as soon as it presses, so the card lifts on the move, with no long press.
+        self.bench_topics(prefix, in_play=2)
+        self.hide_bench()
+        a, b = 'topic-%s-a' % prefix, 'topic-%s-b' % prefix
+        self.s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, b, LINE],
+                         lambda: 'the two cards In Play do not show above the line: %s' % self.cards(prefix, self.s.rows()))
+        self.s.act('drag', b, a)
+        orders = lambda: self.orders(prefix)
+        wait(lambda: orders()[prefix + '-b'] < orders()[prefix + '-a'] < orders()[prefix + '-c'],
+             lambda: 'the drag did not save b, a, c: %s' % orders(), seconds=5)
+        self.s.wait_rows(lambda rs: self.cards(prefix, rs) == [b, a, LINE],
+                         lambda: 'the Sidebar does not show the saved order: %s' % self.cards(prefix, self.s.rows()))
+
+    def in_play_follows_the_pointer_past_the_hidden_line(self, prefix):
+        # The drag presses the card's centre and lets go 8 points under the top of the 20-point line, so the pointer
+        # never passes the line's middle. The Location is the card In Play, so no No Topic card shows under the line,
+        # and the line ends the list: before the fix, the card stopped there and did not follow the pointer.
         s = self.s
-        bench = self.long_bench('bench-edge')
-        fixed = ['topic-bench-edge-a', LINE]
+        windows = self.bench_topics(prefix)
+        self.hide_bench()
+        a, b = 'topic-%s-a' % prefix, 'topic-%s-b' % prefix
+        s.show(windows[a])
+        rs = s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, LINE]
+                         and not any(key.startswith('no-topic') for key in s.ids(rs)),
+                         lambda: 'the line does not end the list: %s' % s.ids())
+        bottom, top = frame(s.row(a, rs))
+        pointer_travel = (bottom + top) / 2 - (frame(s.row(LINE, rs))[1] - 8)
+        saved = self.layout(prefix)
+        dragged = s.act('drag', a, LINE, inset=8, watch=[a, b], watch_seconds=1)
+        card_travel = bottom - min(y for _, y, _, _ in dragged['frames'][a])
+        self.assertGreater(card_travel, pointer_travel - 2,
+                           'the card stopped at the line: it went %.0f points down, the pointer %.0f' % (card_travel, pointer_travel))
+        self.assertFalse(dragged['frames'].get(b), 'the Bench opened while the pointer was above the line')
+        self.assertEqual(self.line(s.rows()), 'Bench', 'the Bench shows after the drop')
+        # absence: the card let go above the line does not change the order that the app writes.
+        time.sleep(1)
+        self.assertEqual(self.layout(prefix), saved, 'a card let go above the line changed the order')
+
+    def in_play_let_go_on_no_card(self, prefix):
+        s = self.s
+        self.bench_topics(prefix)
+        self.hide_bench()
+        before = ['topic-%s-a' % prefix, LINE]
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == before,
+                    lambda: 'the hidden Bench shows cards: %s' % self.cards(prefix, s.rows()))
+        saved = self.orders(prefix)
+        s.act('drag', 'topic-%s-a' % prefix, LINE, edge='bottom')
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == before and self.line(rs) == 'Bench',
+                    lambda: 'the Bench that the drag opened did not hide again: %s' % self.cards(prefix, s.rows()))
+        # absence: the card let go on no card does not change the order that the app writes.
+        time.sleep(1)
+        self.assertEqual(self.orders(prefix), saved, 'a card let go on no card changed the order')
+
+    def in_play_held_back_above_the_hidden_line(self, prefix):
+        # The drag rests under the middle of the line, where the Bench opens, then holds the card at its own place.
+        # The drop hides the Bench too, so the row reads the rows before the drop.
+        s = self.s
+        self.bench_topics(prefix)
+        self.hide_bench()
+        a, b = 'topic-%s-a' % prefix, 'topic-%s-b' % prefix
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, LINE],
+                    lambda: 'the hidden Bench shows cards: %s' % self.cards(prefix, s.rows()))
+        held = s.act('drag', a, a, via=LINE, edge='bottom', hold=1)['held']
+        self.assertTrue(held, 'the drag gave no rows from before the drop')
+        self.assertFalse(s.has(b, held), 'the Bench that the drag opened still shows with the card back above the line')
+        self.assertEqual(self.line(s.rows()), 'Bench', 'the Bench shows after the drop')
+
+    def in_play_onto_a_hidden_benched_card(self, prefix):
+        # The Benched card shows only once the drag opened the Bench, so the drag finds it after it waits on the line.
+        s = self.s
+        self.bench_topics(prefix)
+        self.hide_bench()
+        a, b, c = ('topic-%s-%s' % (prefix, name) for name in 'abc')
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, LINE],
+                    lambda: 'the hidden Bench shows cards: %s' % self.cards(prefix, s.rows()))
+        s.act('drag', a, b, via=LINE, edge='bottom')
+        orders = lambda: self.orders(prefix)
+        wait(lambda: orders()[prefix + '-b'] < orders()[prefix + '-a'] < orders()[prefix + '-c'],
+             lambda: 'the drag did not save b, a, c: %s' % orders(), seconds=5)
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [b, LINE] and self.line(rs) == 'Bench',
+                    lambda: 'the Bench that the drag opened did not hide again: %s' % self.cards(prefix, s.rows()))
+        self.show_bench()
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [b, LINE, a, c],
+                    lambda: 'the card that left In Play did not take the place of the card that came: %s'
+                    % self.cards(prefix, s.rows()))
+
+    def benched_onto_in_play(self, prefix):
+        s = self.s
+        self.bench_topics(prefix)
+        self.show_bench()
+        a, b, c = ('topic-%s-%s' % (prefix, name) for name in 'abc')
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, LINE, b, c],
+                    lambda: 'the Bench did not show: %s' % self.cards(prefix, s.rows()))
+        s.act('drag', c, a)
+        # The Sidebar shows the new order before the app saves it. Wait for the save, so that the clean-up removes the
+        # records after it and the save does not bring a Topic back for the next row.
+        orders = lambda: self.orders(prefix)
+        wait(lambda: orders()[prefix + '-c'] < orders()[prefix + '-b'] < orders()[prefix + '-a'],
+             lambda: 'the drag did not save c, b, a: %s' % orders(), seconds=5)
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [c, LINE, b, a],
+                    lambda: 'the Benched card and the card In Play did not trade places: %s' % self.cards(prefix, s.rows()))
+
+    def let_go_on_the_shown_line(self, prefix):
+        # The line is between the cards, so a card that reaches only the line has not passed the card under it.
+        s = self.s
+        self.bench_topics(prefix)
+        self.show_bench()
+        a, b, c = ('topic-%s-%s' % (prefix, name) for name in 'abc')
+        before = [a, LINE, b, c]
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == before,
+                    lambda: 'the Bench did not show: %s' % self.cards(prefix, s.rows()))
+        saved = self.orders(prefix)
+        s.act('drag', a, LINE)
+        s.act('drag', b, LINE, edge='bottom')
+        # absence: a card let go on the line does not move.
+        time.sleep(2)
+        self.assertEqual(self.cards(prefix, s.rows()), before, 'a card let go on the line moved')
+        self.assertEqual(self.orders(prefix), saved, 'a card let go on the line changed the order')
+
+    def location_card_onto_in_play(self, prefix):
+        s = self.s
+        windows = self.bench_topics(prefix)
+        self.hide_bench()
+        a, b, c = ('topic-%s-%s' % (prefix, name) for name in 'abc')
+        s.show(windows[b])
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, LINE, b],
+                    lambda: 'the Benched card of the Location does not show under the line: %s' % self.cards(prefix, s.rows()))
+        orders = lambda: self.orders(prefix)
+        traded = lambda: orders()[prefix + '-b'] < orders()[prefix + '-a'] < orders()[prefix + '-c']
+        # While another change of the Topics runs, as the clean-up of the row before, the card's drag does nothing.
+        for _ in range(2):
+            s.act('drag', b, a)
+            if self.rows_until(lambda rs: traded(), seconds=5)[0] is not None:
+                break
+        self.assertTrue(traded(), 'the drag did not save b, a, c: %s' % orders())
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [b, LINE],
+                    lambda: 'the card it replaced did not fold into the hidden Bench: %s' % self.cards(prefix, s.rows()))
+        self.show_bench()
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [b, LINE, a, c],
+                    lambda: 'the card it replaced did not take its place on the Bench: %s' % self.cards(prefix, s.rows()))
+
+    def location_card_back_below_the_line(self, prefix):
+        s = self.s
+        windows = self.bench_topics(prefix)
+        self.hide_bench()
+        a, c = 'topic-%s-a' % prefix, 'topic-%s-c' % prefix
+        s.show(windows[c])
+        before = [a, LINE, c]
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == before,
+                    lambda: 'the Benched card of the Location does not show under the line: %s' % self.cards(prefix, s.rows()))
+        saved = self.orders(prefix)
+        s.act('drag', c, c, via=a)
+        # absence: the card let go below the line does not move.
+        time.sleep(2)
+        self.assertEqual(self.cards(prefix, s.rows()), before, 'the card let go below the line moved')
+        self.assertEqual(self.orders(prefix), saved, 'the card let go below the line changed the order')
+
+    @e2e('gesture:card-drag')
+    def test_a_dragged_bench_line_moves_only_the_line(self):
+        self.run_rows([
+            ('down between two Benched cards', 'bench-line-move', self.line_down_between_benched_cards),
+            ('up from under the last card, then above the first card', 'bench-line-end', self.line_up_from_the_end),
+        ])
+
+    def line_down_between_benched_cards(self, prefix):
+        s = self.s
+        self.bench_topics(prefix)
+        self.show_bench()
+        a, b, c = ('topic-%s-%s' % (prefix, name) for name in 'abc')
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, LINE, b, c],
+                    lambda: 'the Bench did not show: %s' % self.cards(prefix, s.rows()))
+        sequence, line = self.card_sequence(prefix), self.store.bench_line()
+        s.act('drag', LINE, b, edge='bottom')
+        wait(lambda: self.store.bench_line() != line, 'the drag did not move the line', seconds=5)
+        self.assertEqual(self.layout(prefix), 'a b | c')
+        self.assertEqual(self.card_sequence(prefix), sequence, 'the drag of the line changed the order of the cards')
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, b, LINE, c],
+                    lambda: 'the Sidebar does not split after b: %s' % self.cards(prefix, s.rows()))
+
+    def line_up_from_the_end(self, prefix):
+        s = self.s
+        self.bench_topics(prefix, in_play=3)
+        a, b, c = ('topic-%s-%s' % (prefix, name) for name in 'abc')
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, b, c, LINE],
+                    lambda: 'the line does not show under the last card: %s' % self.cards(prefix, s.rows()))
+        self.assertEqual(self.layout(prefix), 'a b c |')
+        # The lifted line shows a hidden Bench only while it moves. A Bench that shows before the drag stays shown
+        # after the drop, so the row hides it first.
+        self.hide_bench()
+        orders = self.orders(prefix)
+        s.act('drag', LINE, b)
+        wait(lambda: self.layout(prefix) == 'a | b c', lambda: 'the drag did not bring the line up: %s' % self.layout(prefix), seconds=5)
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, LINE],
+                    lambda: 'the Bench did not hide the cards below the line: %s' % self.cards(prefix, s.rows()))
+        self.show_bench()
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [a, LINE, b, c],
+                    lambda: 'the Bench does not hold b and c: %s' % self.cards(prefix, s.rows()))
+        s.act('drag', LINE, a)
+        wait(lambda: self.layout(prefix) == '| a b c',
+             lambda: 'the drag did not put the line above the first card: %s' % self.layout(prefix), seconds=5)
+        self.assertEqual(self.orders(prefix), orders, 'a drag of the line changed the order of a card')
+        s.wait_rows(lambda rs: self.cards(prefix, rs) == [LINE, a, b, c],
+                    lambda: 'the Sidebar does not show the line above every card: %s' % self.cards(prefix, s.rows()))
+
+    @e2e('gesture:card-drag')
+    def test_a_card_dragged_in_a_long_bench_scrolls_it_and_trades(self):
+        self.run_rows([
+            ('a card held at the bottom edge', 'bench-edge', self.held_at_the_bottom_edge_scrolls_the_bench),
+            ('a card In Play onto a card far down a scrolled Bench', 'bench-scrolled-trade', self.in_play_onto_a_scrolled_benched_card),
+        ])
+
+    def held_at_the_bottom_edge_scrolls_the_bench(self, prefix):
+        s = self.s
+        bench = self.long_bench(prefix)
+        fixed = ['topic-%s-a' % prefix, LINE]
         rs = s.rows()
         before = self.tops(fixed + [bench[-1]], rs)
         scrolled = lambda rs: self.tops([bench[-1]], rs)[bench[-1]] > before[bench[-1]] + 100
@@ -532,13 +580,11 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertTrue(scrolled(rs), 'the Bench did not scroll while the card was held at its bottom edge: %s, before %s'
                         % (self.tops([bench[-1]], rs), before))
         self.assert_in_place(fixed, before, rs)
-        orders = lambda: self.orders('bench-edge')
-        wait(lambda: orders()['bench-edge-b'] > orders()['bench-edge-c'], 'the drop did not save: %s' % orders(), seconds=5)
+        orders = lambda: self.orders(prefix)
+        wait(lambda: orders()[prefix + '-b'] > orders()[prefix + '-c'], lambda: 'the drop did not save: %s' % orders(), seconds=5)
 
-    @e2e('gesture:card-drag')
-    def test_a_card_in_play_trades_with_the_card_it_is_let_go_on_in_a_scrolled_bench(self):
+    def in_play_onto_a_scrolled_benched_card(self, prefix):
         s = self.s
-        prefix = 'bench-scrolled-trade'
         bench = self.long_bench(prefix)
         rs = s.rows()
         area_top = frame(s.row(bench[0], rs))[1] + 6
@@ -555,7 +601,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         a, other = prefix + '-a', target[len('topic-'):]
         expected = [other if name == a else a if name == other else name for name in before]
         s.act('drag', 'topic-%s-a' % prefix, target)
-        wait(lambda: by_order() == expected, 'the card In Play did not trade with %s: %s' % (other, by_order()), seconds=5)
+        wait(lambda: by_order() == expected, lambda: 'the card In Play did not trade with %s: %s' % (other, by_order()), seconds=5)
 
 
 if __name__ == '__main__':

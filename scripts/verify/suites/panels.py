@@ -1,4 +1,4 @@
-"""The header's panel toggles, Maximize and Focus: what a Window shows of its Sidebar, Terminal and Browser.
+"""The header's panel toggles and Pane keybinds: what a Window shows of its Sidebar, Terminal and Browser.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.panels
@@ -72,18 +72,6 @@ class Panels(unittest.TestCase):
         self.s.act('press', 'toggle-terminal')
         self.wait_panels({'sidebar', 'terminal', 'browser'}, 'the Terminal toggle did not show the Terminal again')
 
-    @e2e('focus:terminal-browser')
-    def test_the_split_pane_commands_split_the_current_pane_with_no_tmux_binding(self):
-        # The sandbox's tmux server runs with no config, so no key of tmux's splits; Muxify runs split-window itself.
-        target = 'panels:' + self.id().rsplit('.', 1)[-1][:24]
-        panes = lambda: self.s.tmux('list-panes', '-t', target, '-F', '#{pane_left} #{pane_top}').splitlines()
-        self.s.run_command('Split Pane Right')
-        wait(lambda: len(panes()) == 2, 'the Split Pane Right Command did not split the current Pane')
-        self.assertEqual(len({pane.split()[0] for pane in panes()}), 2, 'the new Pane is not beside the current one: %s' % panes())
-        self.s.run_command('Split Pane Down')
-        wait(lambda: len(panes()) == 3, 'the Split Pane Down Command did not split the current Pane')
-        self.assertEqual(len({pane.split()[1] for pane in panes()}), 2, 'no new Pane is below the current one: %s' % panes())
-
     def test_the_equalize_panes_command_spreads_the_windows_panes_out_evenly(self):
         # The sandbox's tmux server runs with no config; Muxify runs select-layout -E itself.
         current = self.active_pane()
@@ -93,24 +81,6 @@ class Panels(unittest.TestCase):
         wait(lambda: len(widths()) == 2 and abs(widths()[0] - widths()[1]) > 20, 'the Panes are not of unequal width: %s' % widths())
         self.s.run_command('Equalize Panes')
         wait(lambda: abs(widths()[0] - widths()[1]) <= 1, 'Equalize Panes did not spread the Panes out evenly: %s' % widths())
-
-    @e2e('focus:terminal-browser')
-    def test_keybind_splits_the_current_pane_only_while_the_terminal_has_focus(self):
-        # split_pane_right acts only while the Terminal has Focus (ADR 0042); the driver performs it with no key.
-        target = 'panels:' + self.id().rsplit('.', 1)[-1][:24]
-        panes = lambda: self.s.tmux('list-panes', '-t', target, '-F', '#{pane_left} #{pane_top} #{pane_width} #{pane_height}').splitlines()
-        self.assertFalse(self.s.keybind('no_such_action'), 'keybind acted on an unknown action name')
-        self.s.act('press', 'Focus Browser')
-        self.wait_focus('browser', 'Focus Browser did not give the Browser Focus')
-        before = panes()
-        self.assertFalse(self.s.keybind('split_pane_right'), 'split_pane_right acted while the Browser has Focus')
-        time.sleep(SETTLE)
-        self.assertEqual(panes(), before, 'split_pane_right changed the Panes while the Browser has Focus')
-        self.s.act('press', 'Focus Terminal')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-        self.assertTrue(self.s.keybind('split_pane_right'), 'split_pane_right did not act while the Terminal has Focus')
-        wait(lambda: len(panes()) == 2, 'split_pane_right did not split the current Pane')
-        self.assertEqual(len({pane.split()[0] for pane in panes()}), 2, 'the new Pane is not beside the current one: %s' % panes())
 
     def test_the_toggle_last_window_keybind_goes_back_to_the_last_window_and_forth_again(self):
         # The sandbox's tmux server runs with no config, so no key of tmux's runs last-window; Muxify reads tmux's
@@ -125,153 +95,8 @@ class Panels(unittest.TestCase):
             self.s.wait_shown(expected)
             wait(lambda: left + ' 1' in last(), 'tmux does not mark %s, the Window just left, as the Last Window: %s' % (left, last()))
 
-    def surround_the_current_pane(self):
-        """Splits the Window's Pane so that a Pane is left, right, above and below it, and keeps it active. Returns its
-        id, the id of the Pane on each side, and the Window's Pane ids in tmux's order."""
-        current = self.active_pane()
-        sides = {side: self.s.tmux('split-window', '-d', '-P', '-F', '#{pane_id}', *flags, '-t', current, SHELL)
-                 for side, flags in [('right', ['-h']), ('left', ['-h', '-b']), ('down', ['-v']), ('up', ['-v', '-b'])]}
-        order = self.s.tmux('list-panes', '-t', self.window, '-F', '#{pane_id}').splitlines()
-        self.assertEqual(len(order), 5, 'the Window does not have five Panes: %s' % order)
-        return current, sides, order
-
     def active_pane(self):
         return self.s.tmux('display-message', '-p', '-t', self.window, '#{pane_id}')
-
-    @e2e('focus:terminal-browser')
-    def test_a_select_pane_keybind_leaves_the_active_pane_while_the_browser_has_focus(self):
-        current, _, _ = self.surround_the_current_pane()
-        self.s.act('press', 'Focus Browser')
-        self.wait_focus('browser', 'Focus Browser did not give the Browser Focus')
-        for action in ('select_pane_left', 'select_pane_next'):
-            self.assertFalse(self.s.keybind(action), '%s acted while the Browser has Focus' % action)
-        time.sleep(SETTLE)
-        self.assertEqual(self.active_pane(), current, 'a select_pane action changed the active Pane while the Browser has Focus')
-        self.s.act('press', 'Focus Terminal')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-
-    @e2e('focus:terminal-browser')
-    def test_maximize_belongs_to_its_window(self):
-        other = self.new_window('maximize-other')
-        self.s.show(self.window)
-        self.s.act('press', 'Maximize Terminal')
-        self.wait_panels({'terminal'}, 'Maximize Terminal did not hide the Sidebar')
-        self.s.show(other)
-        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'a Window without Maximize does not show the Sidebar')
-        self.s.show(self.window)
-        self.wait_panels({'terminal'}, 'the Maximized Window did not hide the Sidebar again')
-        self.s.act('press', 'toggle-maximize')
-        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'Restore did not show what the toggles say')
-
-    @e2e('focus:terminal-browser')
-    def test_focus_terminal_shows_a_hidden_terminal(self):
-        self.s.act('press', 'toggle-terminal')
-        self.wait_panels({'sidebar', 'browser'}, 'the Terminal toggle did not hide the Terminal')
-        self.s.act('press', 'Focus Terminal')
-        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'Focus Terminal did not show the hidden Terminal')
-        self.wait_options({'@muxify_browser': 'on'}, 'Focus Terminal did not turn the Terminal toggle on')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-
-    @e2e('focus:terminal-browser')
-    def test_focus_browser_restores_a_maximized_terminal(self):
-        self.s.act('press', 'Maximize Terminal')
-        self.wait_panels({'terminal'}, 'Maximize Terminal did not show the Terminal alone')
-        self.s.act('press', 'Focus Browser')
-        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'Focus Browser did not restore the Maximized Terminal')
-        self.wait_options({'@muxify_maximize': '', '@muxify_browser': 'on'},
-                          'Focus Browser did not restore the toggles on the tmux Window')
-        self.wait_focus('browser', 'Focus Browser did not give the Browser Focus')
-
-    @e2e('focus:terminal-browser')
-    def test_toggle_focus_moves_focus_between_the_terminal_and_the_browser(self):
-        self.s.act('press', 'Focus Terminal')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-        self.s.act('press', 'Toggle Focus')
-        self.wait_focus('browser', 'Toggle Focus did not move Focus from the Terminal to the Browser')
-        self.s.act('press', 'Toggle Focus')
-        self.wait_focus('terminal', 'Toggle Focus did not move Focus from the Browser to the Terminal')
-
-    def wait_focus(self, side, message):
-        def has_focus():
-            responders = self.s.driver('responder')['responders']
-            return any(name.startswith(FOCUS_CLASSES[side]) for name in responders)
-        wait(has_focus, message)
-
-    @e2e('focus:terminal-browser')
-    def test_the_focus_marker_follows_focus_while_both_sides_show(self):
-        markers = lambda rs: {side for side in ('terminal', 'browser') if self.s.has('focus-marker-' + side, rs)}
-        self.s.act('press', 'Focus Terminal')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-        time.sleep(SETTLE)
-        self.assertEqual(markers(None), set(), 'the Focus marker shows without ui.focus_marker')
-        config = self.s.root/'config/muxify/config.yaml'
-        self.addCleanup(config.unlink, missing_ok=True)
-        config.write_text('ui:\n  focus_marker: true\n')
-        self.s.wait_rows(lambda rs: markers(rs) == {'terminal'}, 'the Focus marker is not on the Terminal: %s' % markers(None))
-        self.s.act('press', 'Focus Browser')
-        self.wait_focus('browser', 'Focus Browser did not give the Browser Focus')
-        self.s.wait_rows(lambda rs: markers(rs) == {'browser'}, 'the Focus marker did not move to the Browser: %s' % markers(None))
-        self.s.act('press', 'Focus Terminal')
-        self.s.wait_rows(lambda rs: markers(rs) == {'terminal'}, 'the Focus marker did not move back to the Terminal: %s' % markers(None))
-        tab = next(key for key in self.s.ids(self.s.rows()) if key.startswith('browser-tab-title-'))
-        self.s.act('click', tab)
-        self.wait_focus('browser', 'a click on a Browser Tab did not give the Browser Focus')
-        self.s.wait_rows(lambda rs: markers(rs) == {'browser'}, 'the Focus marker did not follow a click on a Tab: %s' % markers(None))
-        self.s.act('press', 'Focus Terminal')
-        self.s.wait_rows(lambda rs: markers(rs) == {'terminal'}, 'the Focus marker did not move back to the Terminal: %s' % markers(None))
-        self.s.act('press', 'toggle-browser')
-        self.wait_panels({'sidebar', 'terminal'}, 'the Browser toggle did not hide the Browser')
-        self.s.act('press', 'toggle-browser')
-        seen = []
-        wait(lambda: seen.append(markers(self.s.rows())) or seen[-1] == {'browser'},
-             'the Focus marker did not reach the opened Browser: %s' % seen)
-        self.assertNotIn({'terminal'}, seen, 'the Focus marker showed the Terminal while Focus moved to the opened Browser')
-        self.s.act('press', 'toggle-terminal')
-        self.wait_panels({'sidebar', 'browser'}, 'the Terminal toggle did not hide the Terminal')
-        self.s.wait_rows(lambda rs: markers(rs) == set(), 'the Focus marker shows on the Browser alone: %s' % markers(None))
-        self.s.act('press', 'toggle-terminal')
-        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'the Terminal toggle did not show the Terminal again')
-
-    @e2e('focus:terminal-browser')
-    def test_closing_a_tab_gives_the_browser_focus(self):
-        self.new_window('close-tab', pages=PAGE + ' ' + PAGE + '-second')
-        self.s.act('press', 'Focus Terminal')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-        titles = lambda rs: [key for key in self.s.ids(rs) if key.startswith('browser-tab-title-')]
-        self.assertEqual(len(titles(None)), 2, 'the Browser does not show its two Tabs: %s' % titles(None))
-        # Only the active Tab shows its close button.
-        self.s.act('press', next(key for key in self.s.ids(self.s.rows()) if key.startswith('browser-tab-close-')))
-        self.s.wait_rows(lambda rs: len(titles(rs)) == 1, 'the close button did not close its Tab')
-        self.wait_focus('browser', 'closing a Tab did not give the Browser Focus')
-
-    @e2e('focus:terminal-browser')
-    def test_showing_another_tab_keeps_the_browser_focus(self):
-        self.new_window('switch-tab', pages=PAGE + ' ' + PAGE + '-2 ' + PAGE + '-3')
-        self.s.act('press', 'Focus Browser')
-        self.wait_focus('browser', 'Focus Browser did not give the Browser Focus')
-        self.s.act('press', 'Show Next Tab')
-        self.wait_focus('browser', 'Show Next Tab took Focus from the Browser')
-        self.s.act('press', 'Close Tab')
-        self.wait_focus('browser', 'Close Tab took Focus from the Browser')
-
-    @e2e('focus:terminal-browser')
-    def test_clicking_a_toolbar_button_gives_the_browser_focus(self):
-        self.new_window('reload-click')
-        self.s.act('press', 'Focus Terminal')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-        self.s.act('click', 'browser-reload')
-        self.wait_focus('browser', 'a click on Reload left Focus in the Terminal')
-
-    @e2e('focus:terminal-browser')
-    def test_clicking_the_address_field_keeps_focus_in_it(self):
-        self.new_window('address-click')
-        self.s.act('press', 'Focus Terminal')
-        self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
-        self.s.act('click', 'browser-address')
-        in_field = lambda: [name for name in self.s.driver('responder')['responders'] if name.endswith('FieldEditor')]
-        wait(in_field, 'a click on the address field did not give it Focus: %s' % self.s.driver('responder')['responders'])
-        time.sleep(SETTLE)
-        self.assertTrue(in_field(), 'the page took Focus from the address field: %s' % self.s.driver('responder')['responders'])
 
     @e2e('seam:terminal')
     def test_the_tmux_client_keeps_its_width_while_the_terminal_is_hidden(self):
@@ -285,9 +110,6 @@ class Panels(unittest.TestCase):
         self.wait_panels({'sidebar', 'terminal', 'browser'}, 'the Terminal toggle did not show the Terminal again')
         time.sleep(SETTLE)
         self.assertEqual(self.client_width(), before, 'tmux resized the client when the Terminal came back')
-
-
-FOCUS_CLASSES = {'terminal': ('TerminalSurfaceView',), 'browser': ('WKWebView', 'WKContentView', 'NSTextView')}
 
 
 def horizontal(row):
