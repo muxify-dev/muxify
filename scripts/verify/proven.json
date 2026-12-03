@@ -346,6 +346,24 @@
     ],
     "asserts": "Go To ranks the Topic visited last first, also in a new store on the same state database."
   },
+  "diagnostics.DiagnosticsIdleCost.test_an_idle_swiftui_clock_is_an_idle_burst_with_working_marks_and_a_swiftui_digest": {
+    "swift": [
+      "SampleDigestTests.testTheMainThreadOfASwiftUIBoundSampleIsBusyInAttributeGraphAndSwiftUI",
+      "BurstTests.testABurstRecordWithEveryFieldRoundTripsThroughItsLine",
+      "DiagnosticsRecordTests.testZeroInputIsIdle",
+      "DiagnosticsSummaryTests.testTheSummaryOfADay"
+    ],
+    "asserts": "A SwiftUI-bound sample's digest leads with AttributeGraph/SwiftUI; a burst record carries input, working_marks and the other moving fields; zero input is idle; the summary lists a Burst with its input, moving, libraries and digest. The connection (a Burst is sampled, recorded and listed by muxify diagnostics summary, with sidebar=topics from the App Windows) is the burst row."
+  },
+  "diagnostics.DiagnosticsSwipeCost.test_card_rebuilds_on_each_switch_are_a_burst_with_the_switches_card_bodies_and_a_swiftui_digest": {
+    "swift": [
+      "DiagnosticsRecordTests.testTheInputFieldIsCountsOnly",
+      "BodyCountsTests.testABurstAddsTheBodiesOfItsSecondsAndItsDips",
+      "SampleDigestTests.testTheMainThreadOfASwiftUIBoundSampleIsBusyInAttributeGraphAndSwiftUI",
+      "DiagnosticsSummaryTests.testTheSummaryOfADay"
+    ],
+    "asserts": "The input field gives counts such as sidebar_switches; a Burst adds the bodies of its seconds; a SwiftUI-bound digest leads with SwiftUI; the summary lists a Burst's input and bodies. The check had skipped in every run since 2026-11-19 (Reduce Motion on). BodyCount reaching the records is the minute row (bodies != none)."
+  },
   "find_in_pane_terminal.FindInPaneTerminal.test_find_counts_from_the_newest_match_and_next_goes_up": {
     "swift": [
       "PaneSearchTests.testAQueryLeavesThePaneInCopyModeWithItAndNextScrollsUpToAnOlderMatch",
@@ -786,6 +804,12 @@
       "ViewCommandExecutorTests.testZoomPaneZoomsTheCurrentPaneAndASecondShowsAllThePanesAgain"
     ],
     "asserts": "on a real tmux server, resizePane(.zoom) sets window_zoomed_flag to 1 and a second one sets it back to 0"
+  },
+  "permissions_window.PermissionsWindow.test_the_helper_check_prints_one_line_for_each_grant": {
+    "swift": [
+      "SessionHelperTests.testCheckPrintsOneLineForEachGrant"
+    ],
+    "asserts": "the built Session Helper's --check prints one '<grant> allowed|missing' line for each Grant, in Grant.allCases order; it runs the same bundled helper binary the e2e check ran, with no app"
   },
   "quick_switch_hints.QuickSwitchHints.test_hidden_browser_tab_shortcut_selects_and_shows_browser": {
     "swift": [

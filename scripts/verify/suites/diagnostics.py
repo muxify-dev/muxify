@@ -1,6 +1,8 @@
 """Diagnostics: once the Config turns it on, the app logs into the sandbox's logs folder, one Diagnostics log file a day, with a
-`minute` record each minute, a `burst` record for each Burst and `digest` records for each sample
-(docs/development.md)."""
+`minute` record each minute, a `burst` record for each Burst, `digest` records for each sample and `git_view` records for
+the Git View (docs/development.md). This suite proves only that the app writes them and that they reach the folder and
+`muxify diagnostics summary`. Swift tests prove what each record holds (DiagnosticsRecordTests, BurstTests,
+SampleDigestTests, DiagnosticsSummaryTests)."""
 
 import re
 import subprocess
@@ -8,15 +10,9 @@ import time
 import unittest
 
 from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e
-from scripts.verify.suites.sidebar_swipe import SwipeSteps
-from scripts.verify.topic_records import TopicRecords
 
 CONFIG = 'diagnostics:\n  enabled: %s\nsessions:\n  diagnostics_probe: 1\n'
-# Diagnostics is off by default, so every class here turns it on.
-ON = 'diagnostics:\n  enabled: true\n'
 CLI = DEBUG_APP/'Contents/Resources/bin/muxify'
-# The libraries of SwiftUI's view graph. A digest of SwiftUI-bound work leads with one of them.
-SWIFTUI = {'AttributeGraph', 'SwiftUI', 'SwiftUICore'}
 
 
 def records(logs, kind):
@@ -26,8 +22,9 @@ def records(logs, kind):
             for line in text.splitlines() if re.match(r'\S+ \S+ %s ' % kind, line)]
 
 
-def finished_burst_samples(logs):
-    return {path.name for path in logs.glob('burst-*.txt') if 'Binary Images:' in path.read_text(errors='replace')}
+def finished_samples(logs, kind):
+    """The names of the `kind` samples (burst or freeze) that `sample` has written to their end."""
+    return {path.name for path in logs.glob(kind + '-*.txt') if 'Binary Images:' in path.read_text(errors='replace')}
 
 
 def burst_naming(logs, sample):
@@ -35,12 +32,17 @@ def burst_naming(logs, sample):
     return next((fields for fields in records(logs, 'burst') if sample in fields.get('samples', '').split(',')), None)
 
 
-def libraries(logs, sample):
-    """The digest's libraries of `sample`, the highest share first, as [(name, share)]."""
-    head = next((fields for fields in records(logs, 'digest') if fields.get('sample') == sample and 'libraries' in fields),
-                None)
-    assert head, 'no digest record names %s' % sample
-    return [(name, float(share)) for name, share in (item.rsplit(':', 1) for item in head['libraries'].split(','))]
+def samples_digested(logs):
+    """True when each sample that the app started has its digest, or a line that says why it has none.
+
+    The app runs one sample at a time, and under load `sample` and its digest take about 20 seconds. While a sample
+    runs, the app skips the next one, so a row that ends with a sample still running takes the next row's sample."""
+    text = ''.join(path.read_text(errors='replace') for path in sorted(logs.glob('muxify-*.log')))
+    for match in re.finditer(r': sampling the process for \d+ s to (\S+)', text):
+        after = text[match.end():]
+        if match.group(1) not in after and 'cannot run sample' not in after:
+            return False
+    return True
 
 
 def summary_burst(test, logs, sample):
@@ -64,11 +66,6 @@ def summary_burst(test, logs, sample):
     return found
 
 
-def summary_line(entry, label):
-    """The text after `label` on the line of a summary Burst that starts with it."""
-    return next(line.strip()[len(label) + 1:] for line in entry if line.strip().startswith(label + ' '))
-
-
 class Diagnostics(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -85,111 +82,105 @@ class Diagnostics(unittest.TestCase):
         """The day files in order, so a run across local midnight reads on into the next day's file."""
         return ''.join(path.read_text(errors='replace') for path in sorted(self.logs.glob('muxify-*.log')))
 
+    def settle_samples(self):
+        wait(lambda: samples_digested(self.logs), 'a sample that the app started has no digest in %s' % self.logs, 60)
+
     @e2e('seam:diagnostics')
-    def test_launch_is_logged_in_the_sandbox(self):
+    def test_writes_each_kind_of_record_to_the_diagnostics_log(self):
+        """Each row makes the event that it needs and waits for its own record, so no row depends on another. The
+        minute row is last: the first minute record comes a minute after launch, while the rows before it run. The
+        name sorts this check after test_the_config_turns_it_off_and_on_without_a_restart: each minute the app reads
+        the system log for up to 35 seconds, and a Config that turns Diagnostics off in that time freezes the app
+        until the read ends (reported as an app bug)."""
+        for row in [self.launch_is_logged_in_the_sandbox,
+                    self.muxify_message_reaches_the_log,
+                    self.burst_is_sampled_and_recorded_and_the_summary_lists_it,
+                    self.freeze_is_logged_with_a_sample_taken_during_it,
+                    self.git_view_open_writes_its_times,
+                    self.minute_record_says_the_app_was_idle_what_it_showed_and_what_tmux_used]:
+            with self.subTest(row.__name__):
+                row()
+
+    def launch_is_logged_in_the_sandbox(self):
         today = self.logs/time.strftime('muxify-%Y-%m-%d.log')
         wait(lambda: today.exists() and 'launch: pid %d' % self.s.pid in today.read_text(errors='replace'),
              'no launch line in %s' % today, 10)
         self.assertFalse((self.logs/'muxify.log').exists(), 'the app still writes muxify.log')
 
-    @e2e('seam:diagnostics')
-    def test_a_minute_record_says_the_app_was_idle_what_it_showed_and_what_tmux_used(self):
-        # The first minute ends a minute after Diagnostics starts at launch. A verify run gives the app no key press,
-        # click or scroll: the driver acts through the accessibility tree.
-        def minutes():
-            return [line for line in self.log_text().splitlines() if re.match(r'\S+ \S+ minute ', line)]
-        line = wait(minutes, 'no minute record in %s' % self.logs, 90)[0]
-        fields = dict(word.split('=', 1) for word in line.split(' ')[3:])
-        for key in ['cpu.app.avg', 'cpu.app.peak', 'main.busy', 'mem.app', 'threads', 'open_files', 'input', 'window',
-                    'working_marks', 'marks_move', 'sidebar', 'topic_cards', 'session_rows', 'bodies',
-                    'cpu.tmux.avg', 'cpu.tmux.peak', 'mem.tmux', 'cpu.commands.avg']:
-            self.assertIn(key, fields, line)
-        self.assertEqual('idle', fields['input'], line)
-        self.assertEqual('topics', fields['sidebar'], line)
-        self.assertGreaterEqual(float(fields['cpu.app.peak']), float(fields['cpu.app.avg']), line)
-        # Launch draws the Sidebar, so the first minute names the counted views whose bodies ran.
-        self.assertNotEqual('none', fields['bodies'], line)
-        # The Sandbox's server is the app's only Local server, so it is the one the tmux group reads. The group
-        # counts from its second read after the first snapshot names the server, well inside the first minute.
-        self.assertGreater(float(fields['mem.tmux']), 0, line)
-        self.assertGreaterEqual(float(fields['cpu.tmux.avg']), 0, line)
-        self.assertGreaterEqual(float(fields['cpu.tmux.peak']), float(fields['cpu.tmux.avg']), line)
-        self.assertNotIn(' resources: ', self.log_text(), 'the app still writes the resources line')
-
-    @e2e('seam:diagnostics')
-    def test_a_burst_is_sampled_and_recorded_when_it_ends(self):
-        # A busy stall spins a thread off the main thread: a Burst with no freeze. Launch can make a Burst of its own
-        # that takes the minute's one Burst sample, so the spin goes on until the Burst's sample is written.
-        def finished_samples():
-            return [path for path in self.logs.glob('burst-*.txt') if 'Binary Images:' in path.read_text(errors='replace')]
-        deadline = time.monotonic() + 70
-        while not finished_samples() and time.monotonic() < deadline:
-            self.s.act('stall', seconds=5, busy=True)
-        sample = wait(finished_samples, 'no finished Burst sample in %s' % self.logs, 10)[0]
-
-        def bursts():
-            records = [line for line in self.log_text().splitlines() if re.match(r'\S+ \S+ burst ', line)]
-            return [dict(word.split('=', 1) for word in line.split(' ')[3:]) for line in records
-                    if sample.name in line.split(' samples=', 1)[-1].split(' ')[0].split(',')]
-        # The Burst ends 3 seconds after the spin.
-        fields = wait(bursts, 'no burst record names %s in %s' % (sample.name, self.logs), 20)[0]
-        for key in ['start', 'length', 'cpu.avg', 'cpu.peak', 'main.busy.peak', 'input', 'window', 'working_marks',
-                    'marks_move', 'sidebar', 'topic_cards', 'session_rows', 'samples']:
-            self.assertIn(key, fields, fields)
-        self.assertNotIn('open', fields, fields)
-        self.assertGreaterEqual(float(fields['length']), 3, fields)
-        self.assertGreaterEqual(float(fields['cpu.peak']), 30, fields)
-        self.assertGreaterEqual(float(fields['cpu.peak']), float(fields['cpu.avg']), fields)
-        self.assertEqual('idle', fields['input'], fields)
-        self.assertEqual('topics', fields['sidebar'], fields)
-        self.assertIn('Thread_', sample.read_text(errors='replace'))
-        self.assertEqual([], list(self.logs.glob('cpu-*.txt')), 'the app still takes the old cpu- sample')
-
-    @e2e('seam:diagnostics')
-    def test_muxify_message_reaches_the_log(self):
+    def muxify_message_reaches_the_log(self):
         wait(lambda: 'unknown key "sessions.diagnostics_probe"' in self.log_text(), 'no Config problem in the log', 10)
 
-    @e2e('seam:diagnostics')
-    def test_freeze_is_logged_with_a_sample_taken_during_it(self):
-        # Under load, the driver's first dump at launch freezes the app too, and its sample shows no stall.
-        before = {path.name for path in self.logs.glob('freeze-*.txt')}
+    def burst_is_sampled_and_recorded_and_the_summary_lists_it(self):
+        # A busy stall spins a thread off the main thread: a Burst with no freeze. Launch can make a Burst of its own
+        # that takes the minute's one Burst sample, so the spin goes on until a Burst's sample is written.
+        self.addCleanup(self.settle_samples)
+        deadline = time.monotonic() + 70
+        while not finished_samples(self.logs, 'burst') and time.monotonic() < deadline:
+            self.s.act('stall', seconds=5, busy=True)
+        sample = sorted(wait(lambda: finished_samples(self.logs, 'burst'), 'no finished Burst sample in %s' % self.logs, 10))[0]
+        # The Burst ends 3 seconds after the spin.
+        fields = wait(lambda: burst_naming(self.logs, sample), 'no burst record names %s' % sample, 20)
+        self.assertEqual('idle', fields['input'], fields)
+        # The App Windows tell Diagnostics what they show.
+        self.assertEqual('topics', fields['sidebar'], fields)
+        self.assertIn('Thread_', (self.logs/sample).read_text(errors='replace'))
+        wait(lambda: any(fields.get('sample') == sample for fields in records(self.logs, 'digest')),
+             'no digest record names %s' % sample, 60)
+        summary_burst(self, self.logs, sample)
+
+    def freeze_is_logged_with_a_sample_taken_during_it(self):
+        self.settle_samples()
+        self.addCleanup(self.settle_samples)
+        before = finished_samples(self.logs, 'freeze')
         # sample takes about a second to start recording, and the app starts it a second into a freeze.
         self.s.act('stall', seconds=4)
         wait(lambda: 'freeze: main thread busy for 4.' in self.log_text(), 'no freeze line in the log', 10)
-
-        def finished_samples():
-            return [path for path in self.logs.glob('freeze-*.txt')
-                    if path.name not in before and 'Binary Images:' in path.read_text(errors='replace')]
         # Under load, sample can start recording seconds after the app starts it, when the first stall has ended.
         # Stalling on until the sample is written keeps the main thread in the stall while it records.
         deadline = time.monotonic() + 20
-        while not finished_samples() and time.monotonic() < deadline:
+        while not finished_samples(self.logs, 'freeze') - before and time.monotonic() < deadline:
             self.s.act('stall', seconds=1.5)
-        path = wait(finished_samples, 'no finished freeze sample in %s' % self.logs, 5)[0]
-        sample = path.read_text(errors='replace')
+        name = sorted(wait(lambda: finished_samples(self.logs, 'freeze') - before,
+                           'no finished freeze sample in %s' % self.logs, 5))[0]
+        sample = (self.logs/name).read_text(errors='replace')
         # The call graph lists the main thread first.
-        threads = re.split(r'\n    \d+ Thread_', sample[sample.index('Call graph:'):])
-        main = threads[1]
+        main = re.split(r'\n    \d+ Thread_', sample[sample.index('Call graph:'):])[1]
         self.assertIn('sleepForTimeInterval', main, 'the sample does not show the main thread in the stall')
-
         # The app folds the sample's main thread into three digest records that name the file.
-        def digests():
-            records = [dict(word.split('=', 1) for word in line.split(' ')[3:]) for line in self.log_text().splitlines()
-                       if re.match(r'\S+ \S+ digest ', line)]
-            named = [fields for fields in records if fields.get('sample') == path.name]
-            return named if len(named) == 3 else None
-        records = wait(digests, 'no three digest records name %s in %s' % (path.name, self.logs), 10)
-        head = next(fields for fields in records if 'libraries' in fields)
-        self.assertGreater(int(head['samples']), 0, head)
-        # The stall sleeps on the main thread outside the run loop's wait, so it is busy time.
-        self.assertGreater(float(head['busy']), 20, head)
-        self.assertNotEqual('none', head['libraries'], head)
-        symbols = next(fields for fields in records if 'symbols' in fields)['symbols'].split(',')
-        self.assertTrue(all('@' in item and float(item.rsplit(':', 1)[1]) >= 0 for item in symbols), symbols)
-        frames = next(fields for fields in records if 'frames' in fields)['frames'].split(',')
-        # The TestDriver runs the stall, so its frame holds most of the busy time.
-        shares = dict(item.rsplit(':', 1) for item in frames)
-        self.assertGreater(float(shares.get('static_TestDriver.run(_:)', 0)), 50, frames)
+        wait(lambda: len([fields for fields in records(self.logs, 'digest') if fields.get('sample') == name]) == 3,
+             'no three digest records name %s in %s' % (name, self.logs), 60)
+
+    def git_view_open_writes_its_times(self):
+        repo = self.s.root/'projects/diagnostics-git'
+        repo.mkdir(parents=True)
+        git = ['/usr/bin/git', '-C', str(repo), '-c', 'user.name=Verifier', '-c', 'user.email=verifier@example.invalid',
+               '-c', 'commit.gpgsign=false']
+        (repo/'tracked.txt').write_text('one\n')
+        for args in [['init', '-q', '-b', 'main'], ['add', '.'], ['commit', '-q', '-m', 'first commit']]:
+            subprocess.run(git + args, check=True, capture_output=True)
+        (repo/'tracked.txt').write_text('one\ntwo\n')
+        # A Window of its own, so its Git View opens for the first time and reads the repository and a diff.
+        window = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'diagnostics-git', '-c', str(repo),
+                             '/bin/sh')
+        self.s.show(window)
+        self.addCleanup(lambda: self.s.has('git-view') and self.s.act('action', 'git-view', 'q'))
+        self.s.press_menu_item('Show Git View')
+
+        def opened():
+            events = {fields['event'] for fields in records(self.logs, 'git_view') if 'open_ms' in fields}
+            return {'frame', 'read', 'diff'} <= events
+        wait(opened, 'the open wrote no frame, read and diff line with its time from the open', 20)
+
+    def minute_record_says_the_app_was_idle_what_it_showed_and_what_tmux_used(self):
+        # The first minute ends a minute after Diagnostics starts at launch. A verify run gives the app no key press,
+        # click or scroll: the driver acts through the accessibility tree.
+        fields = wait(lambda: records(self.logs, 'minute'), 'no minute record in %s' % self.logs, 90)[0]
+        self.assertEqual('idle', fields['input'], fields)
+        self.assertEqual('topics', fields['sidebar'], fields)
+        # Launch draws the Sidebar, so the first minute names the counted views whose bodies ran.
+        self.assertNotEqual('none', fields['bodies'], fields)
+        # The Sandbox's server is the app's only Local server, so it is the one the tmux group reads.
+        self.assertGreater(float(fields['mem.tmux']), 0, fields)
 
     def test_display_link_probe_is_off_unless_the_config_turns_it_on(self):
         wait(lambda: 'launch: pid %d' % self.s.pid in self.log_text(), 'no launch line in the log', 10)
@@ -211,130 +202,6 @@ class Diagnostics(unittest.TestCase):
         self.config.write_text(CONFIG % 'true')
         wait(lambda: ' on: pid %d' % self.s.pid in self.log_text()[off:], 'no on line after the Config turned it on', 10)
         self.assertNotIn('freeze:', self.log_text()[off:], 'a freeze was logged while diagnostics was off')
-
-
-# Views under the idle clock (`TestDriverCosts.idleClockViews`, which gives the CPU measured), and the Agents at work.
-IDLE_CLOCK_VIEWS = 1600
-IDLE_AGENTS = 4
-
-
-class DiagnosticsIdleCost(unittest.TestCase):
-    """Case 1: a SwiftUI clock under Working-mark-like views while nobody touches the app, as the Working marks were
-    before #114. The Diagnostics log alone must name it: an idle Burst, with Working marks, of SwiftUI's view graph."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1] + '_idle')
-        cls.addClassCleanup(s.teardown)
-        cls.logs = s.root/'logs'
-        (s.root/'config/muxify/config.yaml').write_text(ON + 'sidebar:\n  agents_scope:\n    board: all\n    sessions: all\n')
-        project = s.root/'projects/working'
-        project.mkdir(parents=True)
-        cls.panes = []
-        for number in range(IDLE_AGENTS):
-            pane = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'idle-%d' % number, '-c', str(project),
-                          'sleep 600')
-            s.tmux('set-option', '-p', '-t', pane, '@muxify_agent', 'claude',
-                   ';', 'set-option', '-p', '-t', pane, '@muxify_agent_status', 'working')
-            cls.panes.append(pane)
-        s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-agentsVisible', 'YES'])
-
-    @e2e('seam:diagnostics')
-    def test_an_idle_swiftui_clock_is_an_idle_burst_with_working_marks_and_a_swiftui_digest(self):
-        self.s.wait_rows(lambda rs: all(self.s.has('agent-' + pane, rs) for pane in self.panes),
-                         'the Agents section does not list every Working Agent')
-        before = finished_burst_samples(self.logs)
-        self.addCleanup(self.s.act, 'idle_clock', views=0)
-        self.s.act('idle_clock', views=IDLE_CLOCK_VIEWS)
-        # A Burst at launch can take the minute's one sample, so the clock runs on until a sample of its own is written.
-        # The driver acts through the accessibility tree, so the app sees no input while it waits.
-        def new_samples():
-            return sorted(finished_burst_samples(self.logs) - before)
-        sample = wait(new_samples, 'the idle clock made no sampled Burst in %s' % self.logs, 80)[0]
-        self.s.act('idle_clock', views=0)
-        # The Burst ends 3 seconds after the clock stops.
-        fields = wait(lambda: burst_naming(self.logs, sample), 'no burst record names %s' % sample, 20)
-        self.assertEqual('idle', fields['input'], fields)
-        self.assertGreater(int(fields['working_marks']), 0, fields)
-        shares = libraries(self.logs, sample)
-        self.assertIn(shares[0][0], SWIFTUI, 'the digest of %s does not lead with SwiftUI: %s' % (sample, shares))
-
-        entry = summary_burst(self, self.logs, sample)
-        self.assertEqual('idle', summary_line(entry, 'input'), entry)
-        moving = dict(word.split('=', 1) for word in summary_line(entry, 'moving').split(' '))
-        self.assertGreater(int(moving['working_marks']), 0, entry)
-        self.assertIn(summary_line(entry, 'libraries').split(' ', 1)[0], SWIFTUI, entry)
-
-
-# Topics with a Session each, so each page has as many cards, and the views each card lays out again on each switch
-# (`TestDriverCosts.cardRebuildViews`, which gives the CPU measured).
-SWIPE_CARDS = 15
-CARD_REBUILD_VIEWS = 2000
-
-
-class DiagnosticsSwipeCost(SwipeSteps, unittest.TestCase):
-    """Case 2: every Sidebar card's body runs again on each Sidebar switch, as the cards did while they read the Quick
-    Switch Hints before #119. The Diagnostics log alone must name it: a Burst during the switches, with the cards'
-    bodies, of SwiftUI's view graph."""
-
-    @classmethod
-    def setUpClass(cls):
-        cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1] + '_swipe')
-        cls.addClassCleanup(s.teardown)
-        cls.logs = s.root/'logs'
-        project = s.root/'project'
-        project.mkdir()
-        (s.root/'config/muxify/config.yaml').write_text(ON + 'sidebar:\n  agents: false\n  animate_switching: true\n')
-        store = TopicRecords(s.root/'state/muxify')
-        cls.topics = ['swipe-cost-%02d' % number for number in range(SWIPE_CARDS)]
-        for topic in cls.topics:
-            store.put(dict(id=topic, title='Swipe cost ' + topic[-2:], slug=topic))
-            session = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', topic, '-c', str(project),
-                             '/bin/zsh -f')
-            s.tmux('set-option', '-t', session, '@muxify_topic', topic)
-        s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-sidebarWorkView', 'Topics'])
-
-    @e2e('seam:diagnostics')
-    def test_card_rebuilds_on_each_switch_are_a_burst_with_the_switches_card_bodies_and_a_swiftui_digest(self):
-        self.s.wait_rows(lambda rs: any(self.s.has('topic-' + topic, rs) for topic in self.topics),
-                         'the Sidebar shows none of the %d Topics' % SWIPE_CARDS)
-        self.wait_mode('board')
-        self.require_motion()
-        before = finished_burst_samples(self.logs)
-        self.addCleanup(self.s.act, 'card_rebuild', views=0)
-        self.s.act('card_rebuild', views=CARD_REBUILD_VIEWS)
-        # Swipe on until a Burst's sample is written; a Burst at launch can take the minute's one sample.
-        swipes = []
-        deadline = time.monotonic() + 80
-        while not finished_burst_samples(self.logs) - before and time.monotonic() < deadline:
-            left = len(swipes) % 2 == 0
-            swipes.append(time.time())
-            self.sample('Swipe left' if left else 'Swipe right')
-            self.wait_mode('sessions' if left else 'board')
-        sample = wait(lambda: sorted(finished_burst_samples(self.logs) - before),
-                      'the swipes made no sampled Burst in %s' % self.logs, 10)[0]
-        # The Burst ends 3 seconds after the swipes stop.
-        fields = wait(lambda: burst_naming(self.logs, sample), 'no burst record names %s' % sample, 20)
-        start = time.mktime(time.strptime(fields['start'].split('.')[0], '%Y-%m-%dT%H:%M:%S'))
-        start += float('0.' + fields['start'].split('.')[1])
-        # The swipes made well inside the Burst, a second from either end, so the clocks' rounding cannot move one out.
-        inside = [moment for moment in swipes if start + 1 <= moment <= start + float(fields['length']) - 1]
-        self.assertTrue(inside, 'no swipe falls inside the Burst %s: swipes at %s' % (fields, swipes))
-        switches = dict(item.split(':') for item in fields['input'].split(',')).get('sidebar_switches', '0')
-        self.assertGreaterEqual(int(switches), len(inside), fields)
-        bodies = dict(item.rsplit(':', 1) for item in fields['bodies'].split(',')) if fields['bodies'] != 'none' else {}
-        # Each switch runs at least one page's cards again; without the rebuild a whole burst runs at most
-        # sidebar_swipe.CARD_BODIES_PER_BURST.
-        self.assertGreater(int(bodies.get('SidebarCard', 0)), len(inside) * SWIPE_CARDS, fields)
-        shares = libraries(self.logs, sample)
-        self.assertIn(shares[0][0], SWIFTUI, 'the digest of %s does not lead with SwiftUI: %s' % (sample, shares))
-
-        entry = summary_burst(self, self.logs, sample)
-        counts = dict(item.split(':') for item in summary_line(entry, 'input').split(','))
-        self.assertGreaterEqual(int(counts['sidebar_switches']), len(inside), entry)
-        named = dict(item.rsplit(':', 1) for item in summary_line(entry, 'bodies').split(','))
-        self.assertGreater(int(named.get('SidebarCard', 0)), len(inside) * SWIPE_CARDS, entry)
-        self.assertIn(summary_line(entry, 'libraries').split(' ', 1)[0], SWIFTUI, entry)
 
 
 if __name__ == '__main__':

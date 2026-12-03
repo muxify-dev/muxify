@@ -42,7 +42,7 @@ Done when each suspect has its digest's leading library and top app frames, its 
 
 - Find each app frame in `Sources/`: `closure_#1_in_X.body.getter` is inside `X`'s body; search for the type and method names.
 - Find each counted view with `grep -rn 'BodyCount.tick("<Name>")' Sources/`; the tick is the first line of its body.
-- In a verify Sandbox's logs, `TestDriver.poll`, `TestDriver.dump` and `TestDriver.value` frames are the harness reading the accessibility tree, and `IdleClockCost` and `CardRebuildCost` (`Sources/Muxify/App/TestDriverCosts.swift`) are the two known patterns brought back on purpose. Name them as such.
+- In a verify Sandbox's logs, `TestDriver.poll`, `TestDriver.dump` and `TestDriver.value` frames are the harness reading the accessibility tree. Name them as such.
 
 Check both known patterns against every suspect:
 
@@ -59,7 +59,7 @@ Rank by expected gain: the CPU, main-thread share or freeze time it costs, times
 - **Likely cause**: the code, with `file:line`, and which known pattern it is, if any.
 - **Proposed fix.**
 - **Expected gain**: in the log's own units, such as "idle app CPU from 50% to near 0" or "no Burst during switches".
-- **How to prove the fix**: normally a check in a verify suite, modelled on the `diagnostics` suite's proof checks (`DiagnosticsIdleCost`, `DiagnosticsSwipeCost` in `scripts/verify/suites/diagnostics.py`): reproduce the case in a Sandbox, then assert on the `burst` record's fields, the digest's leading library and the summary's Burst. A fix's check asserts the opposite, as `SidebarSwipeBurst` in `scripts/verify/suites/sidebar_swipe.py` bounds the card bodies of a swipe Burst.
+- **How to prove the fix**: normally a check in a verify suite: reproduce the case in a Sandbox, then assert on the `burst` record's fields, the digest's leading library and the summary's Burst. A fix's check asserts the opposite, as `SidebarSwipeBurst` in `scripts/verify/suites/sidebar_swipe.py` bounds the card bodies of a swipe Burst.
 
 When the evidence is too thin to name a cause, say so plainly in that finding and name what would decide it, such as a sample of the next Burst or `diagnostics.display_links: true`.
 
