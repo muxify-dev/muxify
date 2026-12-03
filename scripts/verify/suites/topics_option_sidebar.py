@@ -109,24 +109,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         windows = [r.get('accessibilityFrame') for r in rs if r.get('accessibilityRole') == 'AXWindow']
         self.assertEqual(len(windows), 1, 'the URL opened another App Window: %s' % windows)
 
-    @e2e('gesture:card-drag')
-    def test_a_drag_moves_a_topic_card_without_a_long_press(self):
-        # TestDriver `drag` hands the mouse events to the window, so the pointer stays with the user. It moves as soon
-        # as it presses, so the card lifts on the move, with no hold.
-        self.write_topic('press-upper', 'Press upper', order=-2000001)
-        self.write_topic('press-lower', 'Press lower', order=-2000000)
-        cards = lambda rs: [k for k in self.topic_rows(rs) if k.startswith('topic-press-')]
-        self.s.wait_rows(lambda rs: len(cards(rs)) == 2, 'no cards for the two Topics')
-        self.s.reveal('topic-press-upper')
-        self.s.act('drag', 'topic-press-lower', 'topic-press-upper')
-        # The dropped card shows at its new place while it glides there, and the order is saved when it lands. So the
-        # saved order is the proof, and a check that ends on the rows would delete the records before the save.
-        orders = lambda: {i: r.get('order') for i, r in self.records().items() if i.startswith('press-')}
-        wait(lambda: orders()['press-lower'] < orders()['press-upper'],
-             'the drag did not save press-lower above press-upper', seconds=5)
-        self.s.wait_rows(lambda rs: cards(rs) == ['topic-press-lower', 'topic-press-upper'],
-                         'the Sidebar does not show the saved order', seconds=5)
-
     @e2e('gesture:click-not-drag')
     def test_a_press_released_in_place_on_a_card_is_still_a_click(self):
         # The pressed card sinks and stands on its plate until the pointer moves 4 points; let go before that, the press

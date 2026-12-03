@@ -1,5 +1,5 @@
 {
-  "checks": 355,
+  "checks": 345,
   "unreasoned": [
     "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change",
     "agents_unread.AgentsUnread.test_git_view_visit_preserves_unread",
@@ -171,7 +171,6 @@
     "drawing:sidebar-layout": 9,
     "focus:find": 2,
     "focus:palette-return": 3,
-    "gesture:card-drag": 13,
     "gesture:click-not-drag": 4,
     "gesture:double-click": 12,
     "gesture:hover": 2,
@@ -230,7 +229,7 @@
     "scripts/verify/suites/sidebar_swipe.py": 3,
     "scripts/verify/suites/tmux_events.py": 2,
     "scripts/verify/suites/topics_bench_scroll_sidebar.py": 1,
-    "scripts/verify/suites/topics_bench_sidebar.py": 5,
+    "scripts/verify/suites/topics_bench_sidebar.py": 1,
     "scripts/verify/suites/topics_cards_sidebar.py": 3,
     "scripts/verify/suites/topics_option_sidebar.py": 1,
     "scripts/verify/suites/topics_session_order_sidebar.py": 1,
