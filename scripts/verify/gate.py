@@ -2,8 +2,8 @@
 
     python3 -m scripts.verify.gate
 
-It fails when no full run passed on the files of now, committed or not. run.py writes
-LAST_FULL_RUN, and runs the gate at the end of each run.
+It fails when no full run passed on the files of now, committed or not. Files that no build
+or suite reads do not count. run.py writes LAST_FULL_RUN, and runs the gate at the end of each run.
 """
 
 import json
@@ -19,6 +19,9 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 EVIDENCE = REPO/'build/verify'
 LAST_FULL_RUN = EVIDENCE/'last-full-run.json'
 TIME = '%Y-%m-%dT%H:%M:%S'
+# Paths that no build or suite reads: docs, agent files and the scratch folders of tools. A change to them cannot change
+# what a run proves, so it keeps the gate passed. A path missing here only asks for a full run that was not needed.
+UNREAD = ['docs', '.claude', '.github', '.audit', '.grill-context', '.playwright-cli', ':(top,glob)*.md']
 
 
 def git(*args, env=None):
@@ -26,13 +29,14 @@ def git(*args, env=None):
 
 
 def tree_state():
-    """What a run proves: the git tree id of every file as it is now, untracked files too. A commit of exactly
-    these files has the same tree, so committing what passed keeps the gate passed. A scratch index leaves the
-    user's staged changes alone."""
+    """What a run proves: the git tree id of every file as it is now, untracked files too, without UNREAD. A
+    commit of exactly these files has the same tree, so committing what passed keeps the gate passed. A scratch
+    index leaves the user's staged changes alone."""
     with tempfile.TemporaryDirectory() as scratch:
         env = dict(os.environ, GIT_INDEX_FILE=os.path.join(scratch, 'index'))
         git('read-tree', 'HEAD', env=env)
         git('add', '--all', env=env)
+        git('rm', '-r', '-q', '--cached', '--ignore-unmatch', '--', *UNREAD, env=env)
         files = git('write-tree', env=env)
     return dict(head=git('rev-parse', 'HEAD'), files=files)
 

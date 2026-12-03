@@ -58,7 +58,7 @@ Each feature file in `features/` names its suites, the source files that they gu
 - The first output line names the run id: `run <run-id>: N suites, J jobs, evidence in ...`. The last lines give the verdicts and `report: <path>`.
 - In your report, give the run id, the suites, the verdict of each failed or FLAKY check, and the evidence path.
 - Prove what the user sees: rows in a dump, tmux state, a file the app wrote. A screen picture comes from `sandbox.act('snapshot', ...)`, never from a screen capture.
-- Only a full run counts for the gate. `make verify-gate` passes when the last full run passed on exactly the files of now.
+- Only a full run counts for the gate. `make verify-gate` passes when the last full run passed on exactly the files of now. Docs, agent files and tool scratch folders do not count (`UNREAD` in `scripts/verify/gate.py`).
 
 ## Cleanup
 
