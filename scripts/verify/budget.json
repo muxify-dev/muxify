@@ -1,5 +1,5 @@
 {
-  "checks": 333,
+  "checks": 322,
   "unreasoned": [
     "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change",
     "agents_unread.AgentsUnread.test_git_view_visit_preserves_unread",
@@ -172,7 +172,6 @@
     "focus:find": 2,
     "focus:palette-return": 3,
     "gesture:click-not-drag": 4,
-    "gesture:double-click": 12,
     "gesture:hover": 2,
     "gesture:row-drag": 3,
     "gesture:swipe": 4,
@@ -203,7 +202,7 @@
     "scripts/verify/run.py": 2,
     "scripts/verify/sandbox.py": 5,
     "scripts/verify/suites/agents_unread.py": 2,
-    "scripts/verify/suites/app_window.py": 7,
+    "scripts/verify/suites/app_window.py": 1,
     "scripts/verify/suites/browser.py": 6,
     "scripts/verify/suites/browser_history.py": 1,
     "scripts/verify/suites/chat_view.py": 4,
@@ -233,7 +232,7 @@
     "scripts/verify/suites/topics_session_order_sidebar.py": 1,
     "scripts/verify/suites/topics_tags_sidebar.py": 1,
     "scripts/verify/suites/topics_unread.py": 4,
-    "scripts/verify/suites/update.py": 5,
+    "scripts/verify/suites/update.py": 4,
     "scripts/verify/suites/window_close.py": 1,
     "scripts/verify/suites/working_marks.py": 2
   }

@@ -2,12 +2,13 @@
 
 The App Window is the AppKit window that holds the Sidebar, the Terminal and the Browser (ADR 0083). The user opens a second App Window, hides and shows panels, sets the Interface font size, reads the Permissions window, and installs an Update. Diagnostics logs the app's costs when the Config turns it on. A Remote App Window shows a Host's Topics through the Host Server.
 
-Suites: `app_window` `panels` `interface_font_size` `permissions_window` `update` `diagnostics` `remote_host_topics`
+Suites: `app_window` `gesture_double_click` `panels` `interface_font_size` `permissions_window` `update` `diagnostics` `remote_host_topics`
 Guards: `Sources/Muxify/App/*` `Sources/Muxify/UI/AppWindowView.swift` `Sources/Muxify/UI/ContentView.swift` `Sources/Muxify/UI/PanelDivider.swift` `Sources/Muxify/UI/InterfaceFontSizeEnvironment.swift` `Sources/Muxify/UI/PermissionsView.swift` `Sources/Muxify/UI/SettingsView.swift` `Sources/Muxify/UI/UpdateButton.swift` `Sources/Muxify/UI/ToolbarIconButton.swift` `Sources/Muxify/Updates/*` `Sources/Muxify/Diagnostics/*` `Sources/Muxify/Config/*` `Sources/MuxifySessionHelper/*` `Sources/Muxify/Workspace/*EnvironmentLink.swift` `Sources/Muxify/Workspace/Host*` `Sources/Muxify/Workspace/RemoteConfigFile.swift` `Sources/MuxifyCLI/DiagnosticsSummary.swift` `Sources/MuxifyCLI/RequestInvocation.swift`
 
 ## Sub-features
 
 - `shell` keeps the menu bar, the frames of the window parts, a second App Window and Settings (`app_window`).
+- `double-click` proves a double-click on each header part, Tab and button, and the macOS title bar setting (`gesture_double_click`).
 - `panels` toggles the Sidebar, Terminal and Browser, and equalizes Panes (`panels`).
 - `font-size` scales Muxify's own text with `ui.font_size` (`interface_font_size`).
 - `permissions` lists the Grants that macOS checks for the Session Helper (`permissions_window`).
