@@ -8,7 +8,7 @@ Run from the repo root after `make build`:
 """
 
 from scripts.verify.git_view_fixture import GitViewFixture
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 
 
 class GitViewMergeRebase(GitViewFixture):
@@ -76,6 +76,7 @@ class GitViewMergeRebase(GitViewFixture):
         self.assertEqual(self.parents(), 1, 'a fast-forward made a merge commit')
         self.assertFalse(self.s.has('git-write-error'), 'the merge failed')
 
+    @e2e('journey:git-loop')
     def test_a_merge_that_conflicts_stays_in_progress_and_m_continues_it_and_c_opens_its_commit(self):
         self.merge_fixture('conflict')
         self.ask_merge()

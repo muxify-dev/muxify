@@ -9,7 +9,7 @@ import re
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 SHELL = '/bin/zsh -f'
 PAGE = 'data:text/html,panels'
@@ -83,6 +83,7 @@ class Panels(unittest.TestCase):
         wait(lambda: self.s.tmux('display-message', '-p', '-t', target, '#{window_zoomed_flag}') == '0',
              'the Zoom Pane Command did not show all the Panes again')
 
+    @e2e('focus:terminal-browser')
     def test_the_split_pane_commands_split_the_current_pane_with_no_tmux_binding(self):
         # The sandbox's tmux server runs with no config, so no key of tmux's splits; Muxify runs split-window itself.
         target = 'panels:' + self.id().rsplit('.', 1)[-1][:24]
@@ -155,6 +156,7 @@ class Panels(unittest.TestCase):
         self.s.run_command('Equalize Panes')
         wait(lambda: abs(widths()[0] - widths()[1]) <= 1, 'Equalize Panes did not spread the Panes out evenly: %s' % widths())
 
+    @e2e('focus:terminal-browser')
     def test_keybind_splits_the_current_pane_only_while_the_terminal_has_focus(self):
         # split_pane_right acts only while the Terminal has Focus (ADR 0042); the driver performs it with no key.
         target = 'panels:' + self.id().rsplit('.', 1)[-1][:24]
@@ -214,6 +216,7 @@ class Panels(unittest.TestCase):
             wait(lambda: self.active_pane() == pane,
                  '%s made %s active, not %s' % (action, self.active_pane(), pane))
 
+    @e2e('focus:terminal-browser')
     def test_a_select_pane_keybind_leaves_the_active_pane_while_the_browser_has_focus(self):
         current, _, _ = self.surround_the_current_pane()
         self.s.act('press', 'Focus Browser')
@@ -241,6 +244,7 @@ class Panels(unittest.TestCase):
         self.wait_toggles({'toggle-terminal': 'on', 'toggle-browser': 'on'}, 'the toggles kept a Maximize mark after Restore')
         self.wait_options({'@muxify_maximize': ''}, 'Maximize stayed on the tmux Window')
 
+    @e2e('focus:terminal-browser')
     def test_maximize_belongs_to_its_window(self):
         other = self.new_window('maximize-other')
         self.s.show(self.window)
@@ -253,6 +257,7 @@ class Panels(unittest.TestCase):
         self.s.act('press', 'toggle-maximize')
         self.wait_panels({'sidebar', 'terminal', 'browser'}, 'Restore did not show what the toggles say')
 
+    @e2e('focus:terminal-browser')
     def test_focus_terminal_shows_a_hidden_terminal(self):
         self.s.act('press', 'toggle-terminal')
         self.wait_panels({'sidebar', 'browser'}, 'the Terminal toggle did not hide the Terminal')
@@ -261,6 +266,7 @@ class Panels(unittest.TestCase):
         self.wait_options({'@muxify_browser': 'on'}, 'Focus Terminal did not turn the Terminal toggle on')
         self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
 
+    @e2e('focus:terminal-browser')
     def test_focus_browser_restores_a_maximized_terminal(self):
         self.s.act('press', 'Maximize Terminal')
         self.wait_panels({'terminal'}, 'Maximize Terminal did not show the Terminal alone')
@@ -270,6 +276,7 @@ class Panels(unittest.TestCase):
                           'Focus Browser did not restore the toggles on the tmux Window')
         self.wait_focus('browser', 'Focus Browser did not give the Browser Focus')
 
+    @e2e('focus:terminal-browser')
     def test_toggle_focus_moves_focus_between_the_terminal_and_the_browser(self):
         self.s.act('press', 'Focus Terminal')
         self.wait_focus('terminal', 'Focus Terminal did not give the Terminal Focus')
@@ -284,6 +291,7 @@ class Panels(unittest.TestCase):
             return any(name.startswith(FOCUS_CLASSES[side]) for name in responders)
         wait(has_focus, message)
 
+    @e2e('focus:terminal-browser')
     def test_the_focus_marker_follows_focus_while_both_sides_show(self):
         markers = lambda rs: {side for side in ('terminal', 'browser') if self.s.has('focus-marker-' + side, rs)}
         self.s.act('press', 'Focus Terminal')
@@ -318,6 +326,7 @@ class Panels(unittest.TestCase):
         self.s.act('press', 'toggle-terminal')
         self.wait_panels({'sidebar', 'terminal', 'browser'}, 'the Terminal toggle did not show the Terminal again')
 
+    @e2e('focus:terminal-browser')
     def test_closing_a_tab_gives_the_browser_focus(self):
         self.new_window('close-tab', pages=PAGE + ' ' + PAGE + '-second')
         self.s.act('press', 'Focus Terminal')
@@ -329,6 +338,7 @@ class Panels(unittest.TestCase):
         self.s.wait_rows(lambda rs: len(titles(rs)) == 1, 'the close button did not close its Tab')
         self.wait_focus('browser', 'closing a Tab did not give the Browser Focus')
 
+    @e2e('focus:terminal-browser')
     def test_showing_another_tab_keeps_the_browser_focus(self):
         self.new_window('switch-tab', pages=PAGE + ' ' + PAGE + '-2 ' + PAGE + '-3')
         self.s.act('press', 'Focus Browser')
@@ -338,6 +348,7 @@ class Panels(unittest.TestCase):
         self.s.act('press', 'Close Tab')
         self.wait_focus('browser', 'Close Tab took Focus from the Browser')
 
+    @e2e('focus:terminal-browser')
     def test_clicking_a_toolbar_button_gives_the_browser_focus(self):
         self.new_window('reload-click')
         self.s.act('press', 'Focus Terminal')
@@ -345,6 +356,7 @@ class Panels(unittest.TestCase):
         self.s.act('click', 'browser-reload')
         self.wait_focus('browser', 'a click on Reload left Focus in the Terminal')
 
+    @e2e('focus:terminal-browser')
     def test_clicking_the_address_field_keeps_focus_in_it(self):
         self.new_window('address-click')
         self.s.act('press', 'Focus Terminal')
@@ -355,6 +367,7 @@ class Panels(unittest.TestCase):
         time.sleep(SETTLE)
         self.assertTrue(in_field(), 'the page took Focus from the address field: %s' % self.s.driver('responder')['responders'])
 
+    @e2e('seam:terminal')
     def test_the_tmux_client_keeps_its_width_while_the_terminal_is_hidden(self):
         time.sleep(SETTLE)
         before = self.client_width()

@@ -2,7 +2,7 @@
 
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame, wait
+from scripts.verify.sandbox import Sandbox, frame, wait, e2e
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -70,6 +70,7 @@ class PaletteNextTopic(unittest.TestCase):
         record = self.store.get(current)
         self.assertTrue(record.get('settled_at'), record)
 
+    @e2e('journey:topic-life')
     def test_settle_opens_the_topic_below(self):
         self.check_next('below')
 

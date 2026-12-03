@@ -12,7 +12,7 @@ import sys
 import time
 import unittest
 
-from scripts.verify.sandbox import REPO, Sandbox, wait
+from scripts.verify.sandbox import REPO, Sandbox, wait, e2e
 
 PROBE = REPO/'scripts/verify/fixtures/colour_probe.py'
 # The report of another screen: Muxify's own Terminal in the sandbox is never pure white.
@@ -93,6 +93,7 @@ class ColourReportTerminal(unittest.TestCase):
         wait(lambda: self.answers(session)[-1:] == [self.muxify],
              lambda: 'the key App Window did not report its colours: %s' % self.lines(session)[-5:])
 
+    @e2e('seam:tmux-client')
     def test_a_switch_that_muxify_starts_reports_muxifys_colours(self):
         """tmux 3.8 tells a program with mode 2031 of the new colour scheme at the switch, and the program asks at once,
         as Claude Code does. A report written after the switch would change the answer but send no notice, so the
@@ -138,6 +139,7 @@ class ColourReportTerminal(unittest.TestCase):
              lambda: 'the switch inside tmux did not get Muxify\'s colours: %s' % self.lines(session)[-5:])
 
 
+    @e2e('focus:key-window')
     def test_the_terminals_next_click_takes_back_a_window_that_another_screen_took(self):
         """Another screen in the Terminal's Session writes its colours and selects a Pane, as Muxify Mobile does when
         its user taps one. tmux does not say whose focus change it was, and the Terminal had no input, so Muxify

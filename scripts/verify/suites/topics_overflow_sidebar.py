@@ -7,7 +7,7 @@ Run from the repo root after `make build`:
 import re
 import unittest
 
-from scripts.verify.sandbox import frame
+from scripts.verify.sandbox import frame, e2e
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 COUNT = 30
@@ -28,6 +28,7 @@ class TopicsOverflowSidebar(TopicsSidebar):
                  if key in self.topic_rows(rs) or (key.startswith(('board-session-', 'no-topic-session-')) and not key.endswith('-more'))]
         return [key for key in cards if frame(self.s.row(key, rs))[0] < edge + PILL - 1]
 
+    @e2e('drawing:sidebar-layout')
     def test_more_below_pill_counts_hidden_cards_scrolls_to_them_and_goes_away_at_the_end(self):
         s = self.s
         ids = ['overflow-%02d' % i for i in range(COUNT)]
@@ -55,6 +56,7 @@ class TopicsOverflowSidebar(TopicsSidebar):
         self.assertEqual(frame(s.row('topics-list', end)), frame(s.row('topics-list', rs)),
                          'the Board changed its size when the line went away, so its cards moved')
 
+    @e2e('drawing:sidebar-layout')
     def test_more_below_pill_slides_out_with_the_end_of_the_list(self):
         s = self.s
         for i in range(COUNT):

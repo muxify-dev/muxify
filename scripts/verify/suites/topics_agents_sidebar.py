@@ -8,7 +8,7 @@ Run from the repo root after `make build`:
 
 import unittest
 
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 from scripts.verify.topics_sidebar import SHELL, TopicsSidebar
 
 
@@ -137,6 +137,7 @@ class TopicsAgentsSidebar(TopicsSidebar):
         wait(lambda: window in s.tmux('list-clients', '-F', '#{window_id}').split(),
              'Go to Session did not select its only Window ' + window, seconds=10)
 
+    @e2e('seam:tmux-client')
     def test_pressing_a_pane_row_makes_that_pane_active_in_tmux(self):
         s = self.s
         self.write_topic('panes-press', 'Panes press')

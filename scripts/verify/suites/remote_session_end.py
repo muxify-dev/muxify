@@ -8,7 +8,7 @@ import shlex
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, alive, wait
+from scripts.verify.sandbox import Sandbox, alive, wait, e2e
 
 
 class RemoteSessionEnd(unittest.TestCase):
@@ -74,6 +74,7 @@ exec /bin/sh -c "$command"
         self.assertEqual(tty, ending_tty, 'tmux did not move the Terminal\'s Client: Muxify connected again')
         self.assertTrue(alive(self.s.pid), 'Muxify closed although Sessions are left')
 
+    @e2e('journey:session-end')
     def test_closing_the_last_window_of_the_last_session_closes_muxify(self):
         window = self.open_alone('last')
         for other in self.s.tmux('list-sessions', '-F', '#{session_name}').split():

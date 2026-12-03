@@ -15,7 +15,7 @@ import subprocess
 import unittest
 import uuid
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 SHELL = '/bin/sh'
 
@@ -99,6 +99,7 @@ class BrowserAgent(unittest.TestCase):
     def tabs(self, pane):
         return json.loads(self.ok(pane, 'tabs', '--json'))
 
+    @e2e('seam:browser-cli')
     def test_open_json_prints_the_tab_that_tabs_lists_as_the_active_tab(self):
         window, pane = self.window()
         tab = self.open(pane, 'open-json')
@@ -126,6 +127,7 @@ class BrowserAgent(unittest.TestCase):
         self.assertEqual(self.ok(pane, 'screenshot', '--out', str(out)).strip(), str(out))
         return out
 
+    @e2e('seam:browser-cli')
     def test_screenshot_of_the_shown_window_writes_a_png_of_the_page(self):
         window, pane = self.window()
         self.open(pane, 'screenshot-shown')
@@ -134,6 +136,7 @@ class BrowserAgent(unittest.TestCase):
         self.assertGreater(width * height, 10000, 'the PNG is %dx%d' % (width, height))
         self.assertGreater(dark, 100, 'the PNG shows no text of the page')
 
+    @e2e('seam:browser-cli')
     def test_screenshot_of_a_window_that_the_app_does_not_show_writes_the_page(self):
         _, pane = self.window()
         self.open(pane, 'screenshot-unshown')
@@ -181,6 +184,7 @@ class BrowserAgent(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('muxify browser wait --load', result.stderr)
 
+    @e2e('seam:browser-cli')
     def test_without_tab_a_command_acts_on_the_tab_that_the_user_selected(self):
         window, pane = self.window()
         first = self.open(pane, 'selected-first')
@@ -259,6 +263,7 @@ class BrowserAgent(unittest.TestCase):
         self.ok(pane, 'wait', '--selector', '#out', '--timeout', '5')
         self.assertEqual(self.ok(pane, 'eval', "document.getElementById('out').textContent"), '"Searched ab"\n')
 
+    @e2e('seam:browser-cli')
     def test_commands_on_the_shown_window_leave_the_focus_and_a_new_window_link_loads_in_the_same_tab(self):
         window, pane = self.window()
         tab = self.open(pane, 'focus')

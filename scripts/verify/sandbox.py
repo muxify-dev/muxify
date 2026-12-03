@@ -31,7 +31,7 @@ import time
 import urllib.parse
 import uuid
 
-from scripts.verify.budget import REASONS
+from scripts.verify import budget
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 # The tools every run finds, the same on every Mac. The developer's own PATH puts wrappers and version managers first,
@@ -603,14 +603,14 @@ def _signal(pid, number):
         pass
 
 
-def e2e(why):
-    """Marks a check with the reason it needs the running app, one of REASONS in budget.py: @e2e('gesture').
+def e2e(entry):
+    """Marks a check with the catalogue entry that it proves: @e2e('seam:tmux-client'), an id of catalogue.json.
     `make test` reads the mark from the source and fails a check without one; at run time it only sets `check.e2e`."""
-    if why not in REASONS:
-        raise ValueError('%r is not an e2e reason; use one of: %s' % (why, ', '.join(REASONS)))
+    if entry not in budget.catalogue():
+        raise ValueError('%r is not in %s' % (entry, budget.CATALOGUE))
 
     def mark(check):
-        check.e2e = why
+        check.e2e = entry
         return check
     return mark
 

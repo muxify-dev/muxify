@@ -13,7 +13,7 @@ import time
 import unittest
 from urllib.parse import quote
 
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 from scripts.verify.topics_sidebar import REFRESH_LIMIT, TopicsSidebar
 
 
@@ -23,6 +23,7 @@ class TopicsOptionSidebar(TopicsSidebar):
         super().make_repositories()
         cls.add_alpha_worktrees('new-topic-base')
 
+    @e2e('seam:records')
     def test_app_answers_while_another_process_holds_the_topic_records(self):
         # The held write transaction stands in for another process that holds the database for seconds. A new Topic record and a
         # renamed Window of a Topic make the app read and write the records while it is held.
@@ -59,6 +60,7 @@ class TopicsOptionSidebar(TopicsSidebar):
         self.assertIsNotNone(latency, 'Session %s is not back in No Topic; %s; No Topic cards: %s'
                              % (sid, self.describe('topic-leaves', rs), self.no_topic_cards(rs)))
 
+    @e2e('seam:tmux-read')
     def test_topic_option_change_shows_in_sidebar_within_refresh_limit(self):
         # Without the Agents section the Topic list has room for the Topic's Session row and the No Topic card, as
         # the check reads both.
@@ -81,6 +83,7 @@ class TopicsOptionSidebar(TopicsSidebar):
         self.assertNotIn(None, samples, 'tmux set -> Session row under its Topic: ' + shown)
         self.assertLessEqual(max(samples), REFRESH_LIMIT, 'tmux set -> Session row under its Topic: ' + shown)
 
+    @e2e('seam:tmux-read')
     def test_topic_file_written_after_topic_option_shows_live_topic_within_refresh_limit(self):
         sid = self.new_session('late-file', self.beta, topic='late-file')
         self.select_window(sid + ':')
@@ -130,6 +133,7 @@ class TopicsOptionSidebar(TopicsSidebar):
         latency, rs = self.rows_until(lambda rs: not s.has('empty-topic-title', rs))
         self.assertIsNotNone(latency, 'the empty-Topic view stays after the first Session opened')
 
+    @e2e('seam:cli')
     def test_a_topic_url_from_an_automation_creates_an_empty_topic(self):
         # -a sends the URL to this run's app copy by its path, never to the user's Muxify; -g keeps it behind.
         sessions = self.s.tmux('list-sessions', '-F', '#{session_id}')
@@ -156,6 +160,7 @@ class TopicsOptionSidebar(TopicsSidebar):
         subprocess.run(['open', '-g', '-a', str(self.s.app), 'muxify://select?topic=select-there'], check=True, capture_output=True)
         self.s.wait_shown(window)
 
+    @e2e('gesture:card-drag')
     def test_a_drag_moves_a_topic_card_without_a_long_press(self):
         # TestDriver `drag` hands the mouse events to the window, so the pointer stays with the user. It moves as soon
         # as it presses, so the card lifts on the move, with no hold.
@@ -173,6 +178,7 @@ class TopicsOptionSidebar(TopicsSidebar):
         self.s.wait_rows(lambda rs: cards(rs) == ['topic-press-lower', 'topic-press-upper'],
                          'the Sidebar does not show the saved order', seconds=5)
 
+    @e2e('gesture:click-not-drag')
     def test_a_press_released_in_place_on_a_card_is_still_a_click(self):
         # The pressed card sinks and stands on its plate until the pointer moves 4 points; let go before that, the press
         # is a click at once. TestDriver `click` hands a mouse down and up to the window at the card's centre, so the

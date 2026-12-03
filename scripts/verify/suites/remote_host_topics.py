@@ -30,7 +30,7 @@ import unittest
 import uuid
 
 from scripts.verify import pane_recorder
-from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait
+from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e
 from scripts.verify.topic_records import TopicRecords
 
 CLI = DEBUG_APP/'Contents/Resources/bin/muxify'
@@ -169,6 +169,7 @@ exec /bin/sh -c "$command"
     def topic_row(self, topic, message):
         return self.s.wait_rows(lambda rs: self.s.has('topic-' + topic, rs), message, seconds=30)
 
+    @e2e('seam:host')
     def test_a_remote_app_window_shows_the_topics_that_muxify_topic_wrote_on_the_host(self):
         self.use('serving')
         self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topic')
@@ -224,6 +225,7 @@ exec /bin/sh -c "$command"
         listed = json.loads(self.host_muxify('worktree', 'list', '--all', '--json'))['worktrees']
         self.assertIn('from-mac', [w['name'] for w in listed], 'muxify worktree on the Host does not list it')
 
+    @e2e('seam:host')
     def test_browser_commands_in_a_host_pane_are_served_by_the_remote_app_windows_browser_without_taking_focus(self):
         self.use('serving')
         self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topics')
@@ -321,6 +323,7 @@ exec /bin/sh -c "$command"
         self.s.act('action', 'git-view', 'q')
         wait(lambda: not self.s.has('git-view'), 'the Git View did not close', seconds=10)
 
+    @e2e('seam:host')
     def test_the_git_view_shows_the_hosts_changes_and_diff_and_follows_a_change_on_the_host(self):
         self.use('serving')
         self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
@@ -403,6 +406,7 @@ exec /bin/sh -c "$command"
         self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', '=' + session)
         self.assertEqual(session, 'host-folder-alpha')
 
+    @e2e('seam:host')
     def test_a_dropped_file_is_pasted_as_a_path_on_the_host(self):
         self.use('serving')
         self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
@@ -575,6 +579,7 @@ exec /bin/sh -c "$command"
         self.s.tmux('switch-client', '-c', tty, '-t', other)
         wait(listener_in(other), lambda: 'the Listener did not follow the Terminal: %s' % (placement(),))
 
+    @e2e('seam:host')
     def test_a_host_whose_muxify_has_no_server_mode_shows_sessions_only_and_why(self):
         self.use('old')
         expected = 'Topics are unavailable on Fixture: the Host\'s muxify is too old (%s).' % OLD_BUILD

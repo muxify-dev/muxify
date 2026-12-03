@@ -11,7 +11,7 @@ import threading
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, alive, wait
+from scripts.verify.sandbox import Sandbox, alive, wait, e2e
 
 SHELL = '/bin/zsh -f'
 # tmux 3.7c keeps a control client whose input closes while the server writes
@@ -67,6 +67,7 @@ class TmuxEvents(unittest.TestCase):
         shown = self.s.tmux_ok('capture-pane', '-p', '-M', '-t', 'main', timeout=5).stdout.strip()[-500:]
         self.assertIsNone(failure, 'send-keys from outside tmux failed: %s; pane mode %r shows %r' % (failure, mode, shown))
 
+    @e2e('seam:tmux-read')
     def test_control_client_exits_when_app_is_killed(self):
         client = wait(lambda: (self.control_clients() or [None])[0], 'app did not start a tmux control client')
         server = int(self.s.tmux('display-message', '-p', '#{pid}'))

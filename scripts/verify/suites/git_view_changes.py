@@ -13,7 +13,7 @@ import sys
 import time
 
 from scripts.verify.git_view_fixture import GitViewFixture
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 
 # How long the check holds the History read back: under the Git View's 10-second read, which would start the reads again.
 HISTORY_DELAY = 6
@@ -29,6 +29,7 @@ class GitViewChanges(GitViewFixture):
     def selected(self, key, rs):
         return 'selected=1' in self.s.row(key, rs).get('accessibilityValue', '')
 
+    @e2e('perf:redraw')
     def test_j_draws_only_the_row_it_leaves_and_the_row_it_reaches(self):
         self.diagnostics_on()
         for name in ['drawn-a.txt', 'drawn-b.txt']:
@@ -75,6 +76,7 @@ class GitViewChanges(GitViewFixture):
         self.assertEqual(counts.get('GitListView', 0), 0, 'a tab shown again drew its list again: %s' % counts)
         self.assertEqual(counts.get('GitListRows', 0), 0, 'a tab shown again built its rows again: %s' % counts)
 
+    @e2e('seam:git')
     def test_a_commit_in_a_pane_takes_the_files_out_of_changes_without_r(self):
         # The Git View watches the repository, so it reads it again by itself well within the 10 seconds of its
         # timer. No key is pressed: the file shows in Changes, then leaves them after a commit typed in the Pane.

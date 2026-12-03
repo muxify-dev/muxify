@@ -23,7 +23,7 @@ import threading
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 RELEASE_NOTES = 'https://github.com/muxify-dev/muxify/releases/tag/v0.2.0'
 SIZE = 12345678
@@ -206,6 +206,7 @@ class Update(unittest.TestCase):
 
     # checks
 
+    @e2e('seam:sparkle')
     def test_the_command_shows_checking_then_the_update_available(self):
         # The feed answers late, so the check lasts long enough to see.
         self.feed.delay = 3
@@ -262,6 +263,7 @@ class Update(unittest.TestCase):
              and self.log_text().count('update: no newer build') > results,
              lambda: 'the Diagnostics log has no check and result:\n' + self.log_text()[-2000:], 10)
 
+    @e2e('seam:sparkle')
     def test_install_and_relaunch_on_a_wrongly_signed_zip_shows_the_download_then_update_failed(self):
         self.feed.zip = wrongly_signed_zip(self.s.root/'wrongly-signed', self.s.bundle_id)
         self.feed.text = feed(2, '0.2.0', RELEASE_NOTES, enclosure=self.feed.zip_url, size=len(self.feed.zip))
@@ -307,6 +309,7 @@ class Update(unittest.TestCase):
             if row.get('accessibilityIdentifier') == 'header-bar':
                 return window['accessibilityFrame']
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_update_button_leaves_the_app_window_and_a_click_opens_the_popover(self):
         # The title bar's double-click zooms from the launch, so a double-click that reached the header's empty space,
         # in place of the button, would zoom the App Window.
@@ -355,6 +358,7 @@ class BackgroundCheck(unittest.TestCase):
         self.assertEqual(self.s.driver('responder')['responders'], responders, 'a background check moved Focus')
         self.assertEqual(front_app(), self.front, 'a background check brought an app to the front')
 
+    @e2e('seam:sparkle')
     def test_1_the_launch_shows_the_update_button_with_no_user_action(self):
         responders = self.s.driver('responder')['responders']
         shown = self.wait_button('Update Available: 0.2.0')

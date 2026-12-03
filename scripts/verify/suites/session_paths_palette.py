@@ -16,7 +16,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 LAUNCH_ARGS = ['-sidebarVisible', 'YES', '-sessionsVisible', 'YES']
 
@@ -57,6 +57,7 @@ class SessionPathsPalette(unittest.TestCase):
         listed = self.s.tmux_ok('list-sessions', '-F', '#{session_name}')
         return listed.stdout.split() if listed.returncode == 0 else []
 
+    @e2e('journey:first-session')
     def test_a_server_with_no_session_starts_one_through_start_session(self):
         """With no Session of the user's, the app starts none, not even `main`. It opens the palette on Start a Session;
         Cancel leaves the "No tmux Sessions" page, whose Start a Session… button opens the palette again; a row starts

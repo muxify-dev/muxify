@@ -23,7 +23,7 @@ import time
 import unittest
 import uuid
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 FIXTURES = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures'
@@ -194,6 +194,7 @@ class ChatViewRows(unittest.TestCase):
 
     # Perf
 
+    @e2e('perf:large-transcript')
     def test_scroll_of_the_11_mb_conversation_lags_no_more_than_the_sidebar(self):
         # Metric: `seconds` of a scroll of 600 points in 20 steps, one each frame; it grows with each frame's lag. 5 runs.
         rs = self.show_chat_view(self.big_window, self.big_agent)

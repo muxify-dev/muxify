@@ -13,7 +13,7 @@ import json
 import time
 import unittest
 
-from scripts.verify.sandbox import frame, wait
+from scripts.verify.sandbox import frame, wait, e2e
 from scripts.verify.topics_sidebar import REFRESH_LIMIT, SHELL, TopicsSidebar, remembered_session
 
 AGENT_WINDOW = ('#{session_name}|#{@muxify_topic}|#{window_id}|#{pane_id}|#{pane_pid}|#{pane_current_command}|'
@@ -60,6 +60,7 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.s.wait_rows(lambda rs: shown(rs) == expected and 'Guest' not in self.s.row(key, rs).get('accessibilityValue', ''),
                          lambda: 'the new Topic is not directly above the Bench line under the Board Session: %s' % shown(self.s.rows()))
 
+    @e2e('journey:topic-life')
     def test_window_moved_to_topic_keeps_its_panes_agent_and_browser(self):
         s = self.s
         self.write_topic('move-target', 'Move target', created_at='2026-10-07T00:00:00Z', order=0)
@@ -118,6 +119,7 @@ class TopicsCardsSidebar(TopicsSidebar):
             self.s.tmux('new-window', '-d', '-t', sid + ':', '-c', str(self.beta), SHELL)
         return self.s.tmux('list-windows', '-t', sid, '-F', '#{window_id}').split()
 
+    @e2e('seam:tmux-client')
     def test_pressing_another_topics_card_header_goes_to_the_topic_and_opens_its_card(self):
         s = self.s
         self.write_topic('card-press', 'Card press')
@@ -146,6 +148,7 @@ class TopicsCardsSidebar(TopicsSidebar):
         rs = s.wait_rows(lambda rs: not s.has('topic-window-' + window, rs), 'the active Topic\'s card did not close')
         self.assertEqual(s.row('topic-card-close', rs).get('accessibilityValue'), 'collapsed', self.describe('topic-card-close', rs))
 
+    @e2e('journey:topic-life')
     def test_forget_live_topic_kills_its_session_and_removes_its_record(self):
         s = self.s
         topic = 'forget-live'
@@ -210,6 +213,7 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.assertTrue(self.expanded('topic-empty-arrival', rs), self.describe('topic-empty-arrival', rs))
         self.assertFalse(s.has('empty-topic-add-session', rs), 'the Empty Topic stayed after its Session arrived')
 
+    @e2e('journey:topic-life')
     def test_settle_shows_on_closed_open_and_dormant_topic_cards(self):
         s = self.s
         self.write_topic('corner-closed', 'Corner closed')
@@ -250,6 +254,7 @@ class TopicsCardsSidebar(TopicsSidebar):
         s.act('action', 'card-topic-' + topic, 'Pin')
         wait(lambda: self.records().get(topic, {}).get('pinned') is True, 'Pin of the card\'s menu did not pin the Topic')
 
+    @e2e('journey:topic-life')
     def test_settle_on_a_closed_topic_card_opens_the_settle_palette_and_leaves_the_card_closed(self):
         s = self.s
         self.write_topic('card-settle', 'Card settle')
@@ -265,6 +270,7 @@ class TopicsCardsSidebar(TopicsSidebar):
                         'Settle opened the card: ' + self.describe('topic-card-settle', rs))
         self.assertIsNone(self.records()['card-settle'].get('settled_at'), 'Cancel settled the Topic')
 
+    @e2e('journey:topic-life')
     def test_settle_palette_presets_kill_lists_the_working_agent_and_keeps_a_session_the_user_chooses(self):
         s = self.s
         topic = 'palette-settle'
@@ -363,6 +369,7 @@ class TopicsCardsSidebar(TopicsSidebar):
         rs = s.wait_rows(lambda rs: all(s.has('topic-window-' + w, rs) for w in windows), 'N more did not list the hidden rows')
         self.assertFalse(s.has('topic-card-more-more', rs), 'N more stays after every row shows')
 
+    @e2e('drawing:sidebar-layout')
     def test_an_open_cards_header_stays_at_the_top_of_the_list_while_its_rows_scroll(self):
         s = self.s
         self.write_topic('card-sticky', 'Card sticky')
@@ -394,6 +401,7 @@ class TopicsCardsSidebar(TopicsSidebar):
              'Go to Session did not go to its active Window %s: client on %s' % (second, self.client_windows()),
              seconds=10)
 
+    @e2e('seam:tmux-client')
     def test_a_click_on_another_session_card_goes_to_the_sessions_active_window(self):
         s = self.s
         self.addCleanup(self.s.show_sidebar_mode, 'board')
@@ -427,6 +435,7 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.assertEqual(self.topic_rows(rs)[0], 'topic-pin-lower', 'Topic rows %s' % self.topic_rows(rs))
         self.assertIs(self.records()['pin-lower'].get('pinned'), True)
 
+    @e2e('journey:topic-life')
     def test_pressing_a_dormant_topic_card_reopens_it_without_the_reopen_choice(self):
         s = self.s
         self.write_topic('dormant-first', 'First', order=0)
@@ -442,6 +451,7 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.assertFalse(s.has('reopen-choice-reopen'), 'going to the Dormant Topic showed the Reopen choice')
         self.assertEqual(self.records()['click-dormant']['order'], 1, 'Reopen moved the Dormant Topic')
 
+    @e2e('journey:topic-life')
     def test_reopen_keeps_browser_tabs_in_the_window_and_the_topic_record(self):
         s = self.s
         tabs = ['data:text/html,reopen-one', 'data:text/html,reopen-two']
@@ -490,6 +500,7 @@ class TopicsCardsSidebar(TopicsSidebar):
                 self.assertEqual(record.get('browser_active_tab'), 1, record)
                 self.assertTrue(record.get('browser_open'), record)
 
+    @e2e('journey:topic-life')
     def test_a_dormant_topic_comes_back_with_the_panes_of_its_split_window_and_its_program_typed_not_run(self):
         s = self.s
         # Reopen reaches each Pane by its place, not its index, so a pane-base-index the user changed must not matter.
@@ -529,6 +540,7 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.assertEqual([pane[1] for pane in now], ['1', '0', '0'], 'the remembered active Pane is not active: %s' % now)
         self.assertNotIn('sleep', [pane[2] for pane in now], 'Reopen ran the program it should only type')
 
+    @e2e('journey:topic-life')
     def test_next_topic_on_a_dormant_topic_shows_what_each_choice_creates_and_start_fresh_opens_one_shell_window_per_project(self):
         s = self.s
         agent = dict(directory=str(self.alpha), name='agent', agent='claude', agent_conversation='conversation-1',

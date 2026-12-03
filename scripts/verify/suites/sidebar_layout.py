@@ -13,7 +13,7 @@ import json
 import re
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame
+from scripts.verify.sandbox import Sandbox, frame, e2e
 from scripts.verify.topic_records import TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -46,6 +46,7 @@ class SidebarLayout(unittest.TestCase):
     def write_config(cls, sidebar):
         cls.config.write_text('sessions:\n  paths:\n    - path: ' + str(cls.project) + '\n' + sidebar)
 
+    @e2e('drawing:sidebar-layout')
     def test_settled_group_sits_at_the_bottom_of_the_panel(self):
         rs = self.s.wait_rows(lambda rs: all(self.s.has(key, rs) for key in ['topics-list', 'topic-layout-open', 'settled-topics']),
                               'the Board does not show the open Topic and the Settled group')
@@ -205,14 +206,17 @@ class SidebarLayout(unittest.TestCase):
                     and sum(frame(row)[0] <= bottom and top <= frame(row)[1] for bottom, top in cards) > 1]
         self.assertEqual(spanning, [], 'elements in %s cover more than one card' % list_key)
 
+    @e2e('drawing:sidebar-layout')
     def test_no_element_in_the_topics_list_covers_two_topic_cards(self):
         self.assert_no_element_spans_two_cards('topics-list', ['topic-layout-open', 'topic-layout-other'])
 
+    @e2e('drawing:sidebar-layout')
     def test_no_element_in_the_sessions_list_covers_two_session_cards(self):
         self.s.show_sidebar_mode('sessions')
         self.addCleanup(self.s.show_sidebar_mode, 'board')
         self.assert_no_element_spans_two_cards('sessions-list', ['session-' + sid for sid in self.sessions])
 
+    @e2e('drawing:sidebar-layout')
     def test_a_click_tool_clicks_a_closed_topic_card_on_its_title_line(self):
         key = 'topic-layout-other'
         rs = self.s.wait_rows(lambda rs: self.s.has(key, rs), 'no card for the Topic')
@@ -225,6 +229,7 @@ class SidebarLayout(unittest.TestCase):
         self.assertTrue(bottom + (top - bottom) / 2 < y < top,
                         'the activation point %.0f is not in the upper half of the header %.0f..%.0f' % (y, bottom, top))
 
+    @e2e('drawing:sidebar-layout')
     def test_an_opened_group_grows_up_from_the_bottom_with_its_topics_under_its_row(self):
         rs = self.s.wait_rows(lambda rs: self.s.has('settled-topics', rs), 'no Settled group')
         closed_bottom, _ = frame(self.s.row('settled-topics', rs))

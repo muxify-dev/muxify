@@ -12,7 +12,7 @@ Run from the repo root after `make build`:
 import re
 
 from scripts.verify.git_view_fixture import SHELL, GitViewFixture
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 
 ON = 'diagnostics:\n  enabled: true\n'
 
@@ -29,6 +29,7 @@ class GitViewDiagnostics(GitViewFixture):
     def wait_diff(self):
         self.s.wait_rows(lambda rs: bool(self.rows_with_prefix('git-line-', rs)), 'the Git View shows no diff')
 
+    @e2e('seam:diagnostics')
     def test_an_open_and_a_move_write_their_times_only_while_diagnostics_is_on(self):
         # setUp opened the Git View with Diagnostics off: its diff shows, and nothing is written.
         self.wait_diff()

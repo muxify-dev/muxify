@@ -6,7 +6,7 @@ import signal
 import time
 import unittest
 
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 
@@ -80,6 +80,7 @@ notifications:
         self.s.wait_rows(lambda rs: self.s.has('topic-agent-mark-' + first, rs) and self.s.has('topic-agent-mark-' + last, rs),
                          'the full list did not replace the full spine with Window lines')
 
+    @e2e('journey:agent-loop')
     def test_empty_topic_commands_shortcuts_persist_and_show_unread(self):
         topic = 'empty-read-target'
         # A mark writes only its own column (ADR 0079); a field the app does not know no longer survives (a3308a1).
@@ -129,6 +130,7 @@ notifications:
         for topic in ['dormant-read-target', 'settled-read-target']:
             self.assert_unread(topic, False)
 
+    @e2e('journey:agent-loop')
     def test_topic_mark_remains_after_its_agent_exits(self):
         topic = 'exit-read-target'
         self.write_topic(topic, topic)
@@ -156,6 +158,7 @@ notifications:
         self.assert_unread(topic, False)
         self.assertNotEqual(self.s.tmux_ok('list-sessions').returncode, 0)
 
+    @e2e('seam:terminal')
     def test_detached_client_can_reattach_after_a_local_inventory_read_times_out(self):
         topic = 'timeout-read-target'
         self.write_empty_topic(topic)

@@ -13,7 +13,7 @@ import datetime
 import json
 import unittest
 
-from scripts.verify.sandbox import frame, wait
+from scripts.verify.sandbox import frame, wait, e2e
 from scripts.verify.topics_sidebar import TopicsSidebar, remembered_session
 
 
@@ -38,6 +38,7 @@ class TopicsGroupsSidebar(TopicsSidebar):
                         '%s: the Settled row %s is not between the Board and the Agents section (%s..%s)'
                         % (when, (bottom, top), floor, ceiling))
 
+    @e2e('drawing:sidebar-layout')
     def test_an_open_group_keeps_its_row_in_view(self):
         s = self.s
         settled = ['rows-in-view-settled-%02d' % i for i in range(12)]
@@ -87,6 +88,7 @@ class TopicsGroupsSidebar(TopicsSidebar):
         s.wait_rows(lambda rs: not self.expanded('settled-topics', rs),
                     'going to a Topic on the Board did not close the Settled group')
 
+    @e2e('journey:topic-life')
     def test_settled_group_lists_settled_topic_with_remembered_windows_and_its_reopen_link_rebuilds_it_at_once(self):
         self.write_topic('group-settled', 'Group settled', settled_at='2031-01-01T10:00:00Z',
                          sessions=[dict(id='saved', name='alpha/group-settled', base_name='alpha', directory=str(self.alpha), windows=[dict(directory=str(self.alpha), name='shell')])])

@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import REPO, Sandbox, wait
+from scripts.verify.sandbox import REPO, Sandbox, wait, e2e
 
 
 class ClientTerminal(unittest.TestCase):
@@ -76,11 +76,13 @@ class ClientTerminal(unittest.TestCase):
         wait(lambda: self.muxify_pid in self.clients(), 'marked Client did not attach')
         self.assertEqual(self.clients()[self.muxify_pid]['tty'], self.fields[1])
 
+    @e2e('seam:terminal')
     def test_terminal_identifies_itself_when_attaching_to_an_existing_server(self):
         session = self.sandbox.tmux('display-message', '-p', '-c', self.fields[1], '#{session_id}')
         self.assertEqual(self.sandbox.tmux('show-environment', '-t', session, 'MUXIFY_TERMINAL'),
                          'MUXIFY_TERMINAL=1')
 
+    @e2e('seam:terminal')
     def test_new_pane_uses_bundled_cli_and_resources(self):
         sandbox, fields = self.sandbox, self.fields
         previous_pane = sandbox.tmux('display-message', '-p', '-c', fields[1], '#{pane_id}')
@@ -190,6 +192,7 @@ class ClientTerminal(unittest.TestCase):
             script = subprocess.run(['/bin/sh', str(self.check)], env=env, capture_output=True, text=True)
             self.assertEqual((script.returncode, script.stdout), (2, ''), script.stderr)
 
+    @e2e('seam:terminal')
     def test_marker_names_the_new_client_on_reattach_and_is_removed_on_detach(self):
         sandbox, option, pid = self.sandbox, self.option, self.fields[0]
         sandbox.act('action', 'client-input', 'Reattach Client')

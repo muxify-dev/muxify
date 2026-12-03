@@ -1,0 +1,186 @@
+{
+  "seam:tmux-read": {
+    "limit": 1,
+    "proves": "A change made in tmux (a rename, a Topic option, a new or closed Window) reaches the Sidebar and the header"
+  },
+  "seam:tmux-client": {
+    "limit": 1,
+    "proves": "The app moves the Terminal's Client, and follows tmux when tmux moves it"
+  },
+  "seam:terminal": {
+    "limit": 1,
+    "proves": "The Ghostty surface attaches a Client, keys reach the Pane, and a Pane runs the bundled muxify"
+  },
+  "seam:status-line": {
+    "limit": 1,
+    "proves": "The header takes the tmux status line and gives it back"
+  },
+  "seam:cli": {
+    "limit": 1,
+    "proves": "muxify in a Pane, muxify:// links and automations reach the running app"
+  },
+  "seam:host": {
+    "limit": 2,
+    "proves": "A Host over SSH: its Topics, its Git View, its browser commands and a dropped file"
+  },
+  "seam:agent-hooks": {
+    "limit": 1,
+    "proves": "An Agent's hooks reach the app: unread marks and a held approval, for Claude and for Codex"
+  },
+  "seam:conversation": {
+    "limit": 1,
+    "proves": "The Chat View reads the conversation file as it grows, and its input reaches the Agent's Pane"
+  },
+  "seam:webkit": {
+    "limit": 1,
+    "proves": "A real WKWebView page: find, Vim Keys, links"
+  },
+  "seam:browser-cli": {
+    "limit": 1,
+    "proves": "muxify browser commands act on the tab that the user sees"
+  },
+  "seam:sparkle": {
+    "limit": 1,
+    "proves": "Sparkle checks a real feed, and an install that fails says so"
+  },
+  "seam:config": {
+    "limit": 1,
+    "proves": "An edit of the Config file changes the running app at once"
+  },
+  "seam:records": {
+    "limit": 1,
+    "proves": "The Topic records on disk, with another process that holds or writes them"
+  },
+  "seam:git": {
+    "limit": 1,
+    "proves": "Real git: the repository watcher and the write queue, with a question that SSH asks"
+  },
+  "seam:diagnostics": {
+    "limit": 1,
+    "proves": "The Diagnostics log: launch, a freeze with its sample, a burst"
+  },
+  "seam:macos": {
+    "limit": 2,
+    "proves": "macOS: App Windows, menus, Settings, Permissions, quit and relaunch with frames"
+  },
+  "seam:pasteboard": {
+    "limit": 1,
+    "proves": "An image on the pasteboard or a dropped file reaches the Pane as a path"
+  },
+  "journey:first-session": {
+    "limit": 1,
+    "proves": "A server with no Session: the user starts the first one"
+  },
+  "journey:topic-life": {
+    "limit": 1,
+    "proves": "New Topic, add a Session, Settle, Reopen with its Windows, Panes and tabs, Forget"
+  },
+  "journey:board": {
+    "limit": 1,
+    "proves": "Bench and Unbench, a Dormant Board Session, the Board reopened at launch"
+  },
+  "journey:agent-loop": {
+    "limit": 1,
+    "proves": "An Agent works, its Topic gets a mark, the Chat View shows it, the user approves"
+  },
+  "journey:git-loop": {
+    "limit": 1,
+    "proves": "Change, stage, commit, a branch, a merge that conflicts, open in the editor"
+  },
+  "journey:palette": {
+    "limit": 1,
+    "proves": "Go to, Move and the launch row, each going where it says"
+  },
+  "journey:session-end": {
+    "limit": 1,
+    "proves": "The last Window of a Session closes: another Session shows, or Muxify quits"
+  },
+  "journey:worktree": {
+    "limit": 1,
+    "proves": "A new Worktree Topic opens its Session in the Worktree, on its branch"
+  },
+  "gesture:card-drag": {
+    "limit": 3,
+    "proves": "A card follows the pointer, the Bench opens under it, and a drop trades or goes back"
+  },
+  "gesture:row-drag": {
+    "limit": 1,
+    "proves": "A Window row or a Session line moves within its card"
+  },
+  "gesture:click-not-drag": {
+    "limit": 1,
+    "proves": "A press released in place is a click on every draggable row and card"
+  },
+  "gesture:double-click": {
+    "limit": 1,
+    "proves": "A double-click on each header part, tab and button does what that part says"
+  },
+  "gesture:swipe": {
+    "limit": 1,
+    "proves": "A swipe switches the Sidebar mode where it should and only there"
+  },
+  "gesture:hover": {
+    "limit": 1,
+    "proves": "A hover label opens after a rest, and the next row opens at once"
+  },
+  "gesture:text-select": {
+    "limit": 1,
+    "proves": "A drag in a Chat View row selects text, and copy puts it on the pasteboard"
+  },
+  "gesture:link-click": {
+    "limit": 1,
+    "proves": "A command-click on a link opens a new tab"
+  },
+  "drawing:font-size": {
+    "limit": 2,
+    "proves": "At 12 and 18 points every surface grows, keeps its text whole, and a click picks the row drawn there"
+  },
+  "drawing:header-layout": {
+    "limit": 1,
+    "proves": "The header at several widths: the Session name, the Window list and the buttons"
+  },
+  "drawing:sidebar-layout": {
+    "limit": 2,
+    "proves": "No element covers two cards, groups and pills sit where they should"
+  },
+  "drawing:scroll-place": {
+    "limit": 2,
+    "proves": "A scroll or a jump leaves the cards in play in place and puts its target under the line"
+  },
+  "drawing:shell": {
+    "limit": 1,
+    "proves": "The window parts are where the AppKit shell puts them"
+  },
+  "focus:terminal-browser": {
+    "limit": 2,
+    "proves": "Focus moves between the terminal and the browser, and each keybind acts only with its side's focus"
+  },
+  "focus:palette-return": {
+    "limit": 1,
+    "proves": "A palette Command gives the focus back to the side that had it"
+  },
+  "focus:chat-input": {
+    "limit": 1,
+    "proves": "Keys typed on the Chat View go into its input, not the terminal"
+  },
+  "focus:find": {
+    "limit": 1,
+    "proves": "A find bar keeps the focus that its side had, and Done gives it back"
+  },
+  "focus:key-window": {
+    "limit": 1,
+    "proves": "The App Window that becomes key reports Muxify's colours"
+  },
+  "perf:large-transcript": {
+    "limit": 1,
+    "proves": "An 11 MB transcript draws and scrolls within its time"
+  },
+  "perf:approval": {
+    "limit": 1,
+    "proves": "An approval answers within 500 ms at p95"
+  },
+  "perf:redraw": {
+    "limit": 1,
+    "proves": "A move or scroll draws only the rows it changes, and idle marks cost no CPU"
+  }
+}

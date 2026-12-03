@@ -12,7 +12,7 @@ import subprocess
 import time
 
 from scripts.verify.git_view_fixture import GitViewFixture
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 
 
 class GitViewRemotes(GitViewFixture):
@@ -63,6 +63,7 @@ class GitViewRemotes(GitViewFixture):
         self.addCleanup(self.git, 'config', '--unset', 'core.sshCommand')
         return go, answers
 
+    @e2e('seam:git')
     def test_a_passphrase_ssh_asks_is_asked_hidden_while_staging_goes_on_and_escape_cancels(self):
         go, answers = self.fake_ssh('fetch-ssh-bin')
         origin = self.s.root/'fetch-ssh.git'
@@ -239,6 +240,7 @@ class GitViewRemotes(GitViewFixture):
         self.s.wait_rows(lambda rs: self.s.has('git-write-error', rs), 'o showed no banner', seconds=10)
         return self.s.row('git-write-error').get('accessibilityValue')
 
+    @e2e('seam:webkit')
     def test_o_on_a_branch_with_an_upstream_opens_its_pull_request_page_in_the_browser_and_closes_the_popup(self):
         self.addCleanup(self.close_browser_tabs)
         self.track('feature-x', 'git@git.muxify.test:owner/repo.git', merge='topic/feature-x')

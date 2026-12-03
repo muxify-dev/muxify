@@ -27,7 +27,7 @@ Run from the repo root after `make build`:
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame, wait
+from scripts.verify.sandbox import Sandbox, frame, wait, e2e
 
 SHELL = '/bin/zsh -f'
 # More Sessions than the Sidebar shows, so the last one's card is far down the Sessions list.
@@ -58,6 +58,7 @@ class SidebarPagerScroll(unittest.TestCase):
     def scroll_animations(self):
         return [line for line in self.log_text().splitlines() if ' animation #' in line]
 
+    @e2e('drawing:scroll-place')
     def test_the_hidden_sessions_list_scrolls_to_its_session_and_comes_to_rest(self):
         rs = self.s.wait_rows(lambda rs: self.s.row('sidebar-view-board', rs).get('accessibilityValue') == 'selected',
                               'the Sidebar does not show Topics')

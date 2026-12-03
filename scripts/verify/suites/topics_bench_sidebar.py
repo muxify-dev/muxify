@@ -11,7 +11,7 @@ import re
 import time
 import unittest
 
-from scripts.verify.sandbox import frame, wait
+from scripts.verify.sandbox import frame, wait, e2e
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 LINE = 'topics-bench-line'
@@ -97,6 +97,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         bottom, top = frame(self.s.row('topics-more-above', rs))
         return [key for key in bench if self.s.has(key, rs) and bottom < self.top(key, rs) < top]
 
+    @e2e('drawing:scroll-place')
     def test_the_benched_card_of_the_location_keeps_its_place_on_screen_when_the_bench_shows(self):
         s = self.s
         windows, bench = self.far_bench('bench-open-far')
@@ -133,6 +134,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertAlmostEqual(self.under_line(bench[0], rs), 0, delta=1, msg='the first Benched card is not directly under the line')
         self.assertIsNone(self.more_above(rs), 'a Bench at its top shows a "more above" pill')
 
+    @e2e('drawing:scroll-place')
     def test_a_click_on_more_above_scrolls_the_nearest_hidden_card_under_the_line(self):
         s = self.s
         windows, bench = self.far_bench('bench-more-above')
@@ -147,6 +149,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                          'the click did not scroll %s under the pill: %s' % (bench[-2], self.under_pill(bench[-2], s.rows())))
         self.assertEqual(self.more_above(rs), len(bench) - 2, 'the pill does not count one card less after the click')
 
+    @e2e('drawing:scroll-place')
     def test_a_jump_to_a_benched_card_out_of_view_scrolls_it_under_the_line(self):
         s = self.s
         windows, bench = self.far_bench('bench-jump')
@@ -193,6 +196,7 @@ class TopicsBenchSidebar(TopicsSidebar):
             self.s.act(command, LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Hide Bench', 'the Bench did not show')
 
+    @e2e('gesture:card-drag')
     def test_dragging_the_bench_line_between_two_cards_moves_only_the_line(self):
         s = self.s
         self.bench_topics('bench-line-move')
@@ -209,6 +213,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         s.wait_rows(lambda rs: self.cards('bench-line-move', rs) == [p + 'a', p + 'b', LINE, p + 'c'],
                     lambda: 'the Sidebar does not split after b: %s' % self.cards('bench-line-move', s.rows()))
 
+    @e2e('gesture:card-drag')
     def test_the_line_shows_with_no_card_below_it_and_a_drag_brings_it_up_and_above_the_first_card(self):
         s = self.s
         self.bench_topics('bench-line-end', in_play=3)
@@ -249,6 +254,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.act_until(a, 'Move Bench Line Above', 'bench-side', '| a b c', 'Above on the first card did not go to the top')
         self.assertEqual(self.card_sequence('bench-side'), sequence, 'a move of the line changed the order of the cards')
 
+    @e2e('journey:board')
     def test_bench_of_the_last_card_in_play_that_you_are_on_opens_the_first_card_in_play(self):
         s = self.s
         windows = self.bench_topics('bench-leave', in_play=2)
@@ -259,6 +265,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                        lambda: 'Bench did not put the card on top of the Bench: %s' % self.layout('bench-leave'))
         s.wait_shown(windows['topic-bench-leave-a'])
 
+    @e2e('gesture:card-drag')
     def test_a_card_in_play_follows_the_pointer_past_the_hidden_line_and_the_bench_opens_only_for_the_pointer(self):
         # The drag presses the card's centre and lets go 8 points under the top of the 20-point line, so the pointer
         # never passes the line's middle. The Location is the card In Play, so no No Topic card shows under the line,
@@ -338,6 +345,7 @@ class TopicsBenchSidebar(TopicsSidebar):
     def orders(self, prefix):
         return {i: r.get('order') for i, r in self.records().items() if i.startswith(prefix + '-')}
 
+    @e2e('gesture:card-drag')
     def test_a_card_dragged_across_the_shown_bench_line_trades_with_the_card_it_is_let_go_on(self):
         s = self.s
         self.bench_topics('bench-drag')
@@ -356,6 +364,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                     == ['topic-bench-drag-c', LINE, 'topic-bench-drag-b', 'topic-bench-drag-a'],
                     'the Benched card and the card In Play did not trade places: %s' % self.cards('bench-drag', s.rows()))
 
+    @e2e('gesture:card-drag')
     def test_a_card_let_go_on_the_shown_bench_line_stays_in_its_place(self):
         # The line is between the cards, so a card that reaches only the line has not passed the card under it.
         s = self.s
@@ -371,6 +380,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         time.sleep(2)
         self.assertEqual(self.cards('bench-line-drop', s.rows()), before, 'a card let go on the line moved')
 
+    @e2e('gesture:card-drag')
     def test_a_card_in_play_let_go_across_the_hidden_line_on_no_card_goes_back_and_the_bench_hides_again(self):
         s = self.s
         self.bench_topics('bench-hidden-drop')
@@ -386,6 +396,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         time.sleep(1)
         self.assertEqual(self.orders('bench-hidden-drop'), saved, 'a card let go on no card changed the order')
 
+    @e2e('gesture:card-drag')
     def test_a_card_in_play_dragged_back_above_the_hidden_line_hides_the_bench_before_the_drop(self):
         # The drag rests under the middle of the line, where the Bench opens (the trade check above proves that), then
         # holds the card at its own place. The drop hides the Bench too, so the check reads the rows before the drop.
@@ -417,6 +428,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                              'the trade mark reaches %.1f points above its card, under the In Play block' % (mark[1] - card[1]))
         self.assertLess(mark[1], line[0], 'the trade mark reaches the line')
 
+    @e2e('gesture:card-drag')
     def test_a_card_in_play_dragged_past_the_hidden_line_opens_the_bench_and_trades_with_a_benched_card(self):
         # The Benched card shows only once the drag opened the Bench, so the drag finds it after it waits on the line.
         s = self.s
@@ -438,6 +450,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                     'the card that left In Play did not take the place of the card that came: %s'
                     % self.cards('bench-hidden-trade', s.rows()))
 
+    @e2e('gesture:card-drag')
     def test_the_benched_card_of_the_location_dragged_onto_a_card_in_play_trades_with_it(self):
         s = self.s
         windows = self.bench_topics('bench-visit-drag')
@@ -460,6 +473,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                     == ['topic-bench-visit-drag-b', LINE, 'topic-bench-visit-drag-a', 'topic-bench-visit-drag-c'],
                     'the card it replaced did not take its place on the Bench: %s' % self.cards('bench-visit-drag', s.rows()))
 
+    @e2e('gesture:card-drag')
     def test_the_benched_card_of_the_location_dragged_up_and_back_below_the_hidden_line_keeps_its_place(self):
         s = self.s
         windows = self.bench_topics('bench-visit-back')
@@ -476,6 +490,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertEqual(self.cards('bench-visit-back', s.rows()), before, 'the card let go below the line moved')
         self.assertEqual(orders(), saved, 'the card let go below the line changed the order')
 
+    @e2e('gesture:click-not-drag')
     def test_a_click_on_a_card_of_the_shown_bench_does_not_move_it(self):
         s = self.s
         windows = self.bench_topics('bench-click')
@@ -492,6 +507,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                          'the click changed the order the Sidebar shows: %s' % self.cards('bench-click', s.rows()))
         self.assertAlmostEqual(gap_from_b_to_c(rs), before, delta=1, msg='the clicked card moved')
 
+    @e2e('drawing:scroll-place')
     def test_scrolling_a_long_bench_leaves_the_cards_in_play_in_place(self):
         s = self.s
         bench = self.long_bench('bench-scroll')
@@ -503,6 +519,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                          'the Bench did not scroll: %s' % self.tops([bench[0]], s.rows()))
         self.assert_in_place(fixed, before, rs)
 
+    @e2e('gesture:click-not-drag')
     def test_a_swipe_on_a_shown_bench_of_one_card_does_not_move_it(self):
         s = self.s
         self.bench_topics('bench-one', in_play=2)
@@ -518,6 +535,7 @@ class TopicsBenchSidebar(TopicsSidebar):
                         'a drawn frame showed %s away from its place under the line: %s, before %s' % (c, tops, before))
         self.assertNotIn('topics-more-above', swiped['frames'], 'the "more above" pill showed over a Bench that fits')
 
+    @e2e('gesture:card-drag')
     def test_a_lifted_card_held_at_the_bottom_edge_scrolls_the_bench(self):
         s = self.s
         bench = self.long_bench('bench-edge')
@@ -536,6 +554,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         orders = lambda: self.orders('bench-edge')
         wait(lambda: orders()['bench-edge-b'] > orders()['bench-edge-c'], 'the drop did not save: %s' % orders(), seconds=5)
 
+    @e2e('gesture:card-drag')
     def test_a_card_in_play_trades_with_the_card_it_is_let_go_on_in_a_scrolled_bench(self):
         s = self.s
         prefix = 'bench-scrolled-trade'

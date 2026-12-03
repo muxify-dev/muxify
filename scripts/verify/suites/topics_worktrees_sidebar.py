@@ -11,7 +11,7 @@ import os
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 from scripts.verify.topics_sidebar import TopicsSidebar, remembered_session
 
 
@@ -96,6 +96,7 @@ class TopicsWorktreesSidebar(TopicsSidebar):
             self.assertEqual((dirty/'draft').read_text(), 'untracked work')
             s.wait_rows(lambda rows: not s.has('palette-accept', rows), 'Forget did not close')
 
+    @e2e('journey:worktree')
     def test_new_worktree_topic_opens_session_in_git_worktree_on_its_branch(self):
         record = self.new_topic('Worktree proof', self.alpha_tree['worktree-base'], worktree=True)
         name = 'alpha/worktree-base/worktree-proof'

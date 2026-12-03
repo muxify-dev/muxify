@@ -8,7 +8,7 @@ import shlex
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 
 class FindInPaneTerminal(unittest.TestCase):
@@ -112,6 +112,7 @@ class FindInPaneTerminal(unittest.TestCase):
         wait(lambda: style('copy-mode-match-style') == '' and style('copy-mode-current-match-style') == '',
              'Done left the find colors on the Pane')
 
+    @e2e('focus:find')
     def test_the_find_field_keeps_the_terminals_focus(self):
         self.find('needle')
         self.wait_status('1 of 3', 'Find in Pane did not find the needles')

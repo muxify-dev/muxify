@@ -6,7 +6,7 @@ BrowserPanel exposes Submit so navigation does not take focus.
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 from scripts.verify.topic_records import TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -107,6 +107,7 @@ class PaletteActions(unittest.TestCase):
         self.assertEqual(self.s.tmux('list-panes', '-a', '-F', '#{session_id} #{window_id} #{pane_id}'), before)
         self.assertEqual(self.records(), records)
 
+    @e2e('journey:topic-life')
     def test_move_pane_creates_the_typed_topic_and_keeps_the_other_pane(self):
         self.open_move()
         self.s.type_query('Named Pane Topic')
@@ -176,6 +177,7 @@ class PaletteActions(unittest.TestCase):
         wait(lambda: self.window not in self.s.tmux('list-windows', '-a', '-F', '#{window_id}').splitlines(),
              'The second confirmation did not kill the reviewed Window')
 
+    @e2e('journey:topic-life')
     def test_new_window_with_active_tab_moves_the_tab_into_the_new_window(self):
         page = self.s.root/'moved.html'
         page.write_text('<title>moved</title><p>moved</p>')

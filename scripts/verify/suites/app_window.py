@@ -22,7 +22,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import REPO, Sandbox, alive, wait
+from scripts.verify.sandbox import REPO, Sandbox, alive, wait, e2e
 
 MENU_BAR = REPO/'scripts/verify/fixtures/app_window_menu_bar.txt'
 LAUNCH_ARGS = ['-sidebarVisible', 'YES']
@@ -223,6 +223,7 @@ exec /bin/sh -c "$command"
         wait(lambda: self.item('View', 'Show Panes')['state'] == 'off',
              'Show Panes stays checked after the Local App Window takes focus from the Remote App Window')
 
+    @e2e('drawing:shell')
     def test_the_window_parts_are_where_the_swiftui_shell_put_them(self):
         self.addCleanup(self.choose_if_shown, 'Browser', 'Hide Browser')
         self.s.act('menu', path=['Browser', 'Show Browser'])
@@ -244,6 +245,7 @@ exec /bin/sh -c "$command"
         wait(placed, lambda: 'the App Window parts are not where they were recorded:\n' + '\n'.join(
             '%s: recorded %s, shown %s' % (key, recorded[key], shown.get(key, 'nothing')) for key in differences()), seconds=10)
 
+    @e2e('seam:macos')
     def test_new_muxify_window_opens_a_second_app_window(self):
         self.s.act('menu', path=['File', 'New Muxify Window'])
         wait(lambda: len(self.app_windows()) == 2,
@@ -257,6 +259,7 @@ exec /bin/sh -c "$command"
         time.sleep(2)
         self.assertEqual(len(self.app_windows()), 1, 'the select link opened another App Window')
 
+    @e2e('seam:macos')
     def test_settings_opens_one_settings_window_on_two_presses(self):
         others = lambda: [window[0].get('accessibilityTitle') for window in self.windows()
                           if not self.s.has('header-bar', window)]
@@ -266,11 +269,13 @@ exec /bin/sh -c "$command"
         time.sleep(2)
         self.assertEqual(len(others()), 1, 'a second Settings… opened another window: %s' % others())
 
+    @e2e('seam:macos')
     def test_closing_the_last_app_window_quits_the_app(self):
         app = self.s.pid
         self.s.act('press', 'traffic-light-close')
         wait(lambda: not alive(app), 'the app still runs after its last App Window closed', 20)
 
+    @e2e('seam:macos')
     def test_app_windows_and_their_frames_come_back_after_a_relaunch(self):
         subprocess.run(['defaults', 'write', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows', '-bool', 'YES'], check=True)
         self.addCleanup(subprocess.run, ['defaults', 'delete', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows'], capture_output=True)
@@ -336,10 +341,12 @@ exec /bin/sh -c "$command"
         double_click()
         self.wait_frame(before, 'a second double-click on %s did not restore the App Window' % place)
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_header_zooms_the_app_window_and_a_second_restores_it(self):
         self.relaunch_with_double_click('Maximize')
         self.assert_zooms_and_restores(self.double_click_header, 'the header')
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_session_name_zooms_the_app_window_and_a_second_restores_it(self):
         self.relaunch_with_double_click('Maximize')
         self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs), 'the header shows no Session name')
@@ -382,12 +389,14 @@ exec /bin/sh -c "$command"
         self.assertGreater(right - left, 20, 'the tab strip has no room beyond the New Tab button: %s, %s' % (button, strip))
         return [(left + right) / 2, button[1] + button[3] / 2]
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_tab_strips_empty_space_zooms_the_app_window_and_a_second_restores_it(self):
         self.relaunch_with_double_click('Maximize')
         self.show_browser_tabs(2)
         self.assert_zooms_and_restores(lambda: self.s.act('click', count=2, at=self.tab_strip_gap()),
                                        'the tab strip\'s empty space')
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_a_tab_selects_it_and_leaves_the_app_window_where_it_is(self):
         window = self.relaunch_with_double_click('Maximize')
         tmux_window = self.show_browser_tabs(2)
@@ -400,6 +409,7 @@ exec /bin/sh -c "$command"
         self.assertTrue(same_frame(self.frame(), before), 'a double-click on a Tab moved the App Window from %s to %s'
                         % (before, self.frame()))
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_new_tab_button_opens_tabs_and_leaves_the_app_window_where_it_is(self):
         window = self.relaunch_with_double_click('Maximize')
         self.show_browser_tabs(2)
@@ -410,6 +420,7 @@ exec /bin/sh -c "$command"
         self.assertTrue(same_frame(self.frame(), before), 'a double-click on the New Tab button moved the App Window '
                         'from %s to %s' % (before, self.frame()))
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_header_minimizes_the_app_window_with_the_minimize_setting(self):
         self.relaunch_with_double_click('Minimize')
         self.double_click_header()
@@ -417,6 +428,7 @@ exec /bin/sh -c "$command"
         wait(lambda: not self.app_windows() and alive(self.s.pid),
              lambda: 'the App Window did not minimize: %d App Windows show' % len(self.app_windows()), 10)
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_header_does_nothing_with_no_action(self):
         before = self.frame(self.relaunch_with_double_click('None'))
         self.double_click_header()
@@ -425,6 +437,7 @@ exec /bin/sh -c "$command"
         self.assertTrue(same_frame(self.frame(), before), 'the App Window moved from %s to %s with No Action'
                         % (before, self.frame()))
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_a_header_control_does_what_the_control_does(self):
         self.relaunch_with_double_click('Maximize')
         # A Session in a repository, so the Git button shows, with two Windows, so the Window list has one to select.
@@ -460,6 +473,7 @@ exec /bin/sh -c "$command"
         self.assertTrue(same_frame(self.frame(), before), 'a double-click on %s moved the App Window from %s to %s'
                         % (key, before, self.frame()))
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_header_zooms_only_its_own_app_window(self):
         self.relaunch_with_double_click('Maximize')
         self.s.act('menu', path=['File', 'New Muxify Window'])
@@ -480,6 +494,7 @@ exec /bin/sh -c "$command"
         self.double_click_header(self.app_windows()[index])
         self.wait_frame(before[index], 'a second double-click did not restore the App Window', index)
 
+    @e2e('gesture:double-click')
     def test_the_window_menu_zoom_still_zooms_and_restores_the_app_window(self):
         before = self.frame()
         visible = self.visible_frame(before)
@@ -489,6 +504,7 @@ exec /bin/sh -c "$command"
         self.s.act('menu', path=['Window', 'Zoom'])
         self.wait_frame(before, 'a second Window › Zoom did not restore the App Window')
 
+    @e2e('gesture:double-click')
     def test_a_double_click_on_the_header_leaves_tmux_zoom_and_muxify_maximize_as_they_were(self):
         self.relaunch_with_double_click('Maximize')
         self.s.show(self.window)
