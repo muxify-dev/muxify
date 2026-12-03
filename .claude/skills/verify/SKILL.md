@@ -50,7 +50,7 @@ When `run.py` prints `nothing ran:` or `launch` says `the driver sees no SwiftUI
 
 ## Drive
 
-Each feature file in `features/` names its suites, the source files that they guard, and the `Sandbox` calls that drive it. Start from `features/README.md`. A new check needs a reason that it needs the running app, `@e2e('<reason>')`, and a higher `checks` in `scripts/verify/budget.json`; prove the behaviour with a Swift test when you can ("The budget" in `scripts/verify/README.md`). In a new check, reach the app only through `Sandbox` (`act`, `tmux_ok`, `open_palette`, `run_command`, `show`, `wait_rows`) and accessibility identifiers. Follow "Add a check" and "Do not take focus" in `scripts/verify/README.md`.
+Each feature file in `features/` names its suites, the source files that they guard, and the `Sandbox` calls that drive it. Start from `features/README.md`. Prove a behaviour with a Swift test when you can. An e2e check proves one entry of `scripts/verify/catalogue.json` and names it, `@e2e('seam:tmux-client')`; when the entry has its limit of checks, extend its check ("The budget" in `scripts/verify/README.md`). In a new check, reach the app only through `Sandbox` (`act`, `tmux_ok`, `open_palette`, `run_command`, `show`, `wait_rows`) and accessibility identifiers. Follow "Add a check" and "Do not take focus" in `scripts/verify/README.md`.
 
 ## Evidence
 

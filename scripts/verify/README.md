@@ -60,7 +60,7 @@ When a driver command times out, read `logs/app.log` and `driver/stall-<n>.txt` 
 ## Add a check
 
 - Before you add a check, ask whether a Swift test can prove the behavior. If it can, write the Swift test instead. See "Prove each behaviour once" in `docs/testing.md`.
-- Mark each check with the reason it needs the running app: `@e2e('journey')`, `'gesture'`, `'drawing'`, `'focus'` or `'wiring'`. Import `e2e` from `scripts.verify.sandbox`. `REASONS` in `budget.py` says what each reason covers. See "The budget" below.
+- Mark each check with the entry of `catalogue.json` that it proves, such as `@e2e('seam:tmux-client')` or `@e2e('gesture:double-click')`. Import `e2e` from `scripts.verify.sandbox`. When the entry already has its limit of checks, extend its check with a row of its table, not with a new check. See "The budget" below.
 - Test one behavior in each check.
 - Name the check for that behavior. Use the terms in `CONTEXT.md`. Example: `test_session_with_unknown_topic_stays_under_no_topic`.
 - Make the fixture state that the check needs in the check. Use Session and Topic names that no other check uses. The check must pass alone and in any order.
@@ -79,11 +79,12 @@ When a driver command times out, read `logs/app.log` and `driver/stall-<n>.txt` 
 
 `make test` runs `python3 -m scripts.verify.budget`, also in CI. It reads the suites as source and launches nothing. It fails when:
 
-- a check has no `@e2e` reason, or a reason that is not in `REASONS`;
-- the number of checks is not `checks` in `budget.json`. When you add a check, raise the number in the same change, so the reviewer sees it. When you remove a check, lower it;
+- a check names no entry of `catalogue.json`, or an entry that is not there;
+- an entry has more checks than its `limit` in `catalogue.json`. A new kind of seam, journey or mechanism is a new entry with its limit, in the same change, so the reviewer sees it;
+- the number of checks is not `checks` in `budget.json`. When you add a check, raise the number in the same change. When you remove a check, lower it;
 - a file of the harness has a `time.sleep` without an `# absence:` comment, past the count in `sleeps`.
 
-The checks and sleeps from before this rule are in `budget.json`, in `unreasoned` and `sleeps`. These lists only get shorter: when you give an old check a reason, remove it from `unreasoned`, and when you remove a sleep, lower its count. The lint names each entry that is no longer true. The aim is about 55 checks: user journeys, plus one check for each real gesture, drawing or focus behaviour.
+What was there before this rule is in `budget.json`: the checks with no entry (`unreasoned`), the entries with more checks than their limit (`over`) and the unmarked sleeps (`sleeps`). These lists only get shorter: when a check names an entry, remove it from `unreasoned`; when an entry loses a check, lower its count in `over`; when you remove a sleep, lower its count. The lint names each entry that is no longer true. The limits in `catalogue.json` add up to 54 checks. "Which e2e checks exist" in `docs/testing.md` says what goes in the catalogue.
 
 ## Topic records
 
