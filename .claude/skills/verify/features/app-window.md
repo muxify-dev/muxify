@@ -38,7 +38,7 @@ Preconditions:
 ## Gotchas
 
 - `permissions_window` never checks the Grants itself, because that prompts for the helper's own Grant. It reads the rows only.
-- `interface_font_size` uses a fake hover on Window rows. A real pointer that moves over the Sandbox's App Window can close the hover label. Rerun the suite alone before you treat a failure as a regression.
+- `interface_font_size` uses a fake hover on a Window row. A real pointer that moves over the Sandbox's App Window can close the hover label, so the check hovers again until the row's own label opens.
 - The `app_window` menu bar check compares with `scripts/verify/fixtures/app_window_menu_bar.txt`. A menu change updates that file in the same commit.
 - `remote_host_topics` sets `sandbox.debug_host_cli = False` so its Host `muxify` serves. Read "Sandbox guarantees" in `scripts/verify/README.md` before you copy that.
 - `diagnostics` is long, about 98 seconds (measured). Run one check with `-k` while you edit.

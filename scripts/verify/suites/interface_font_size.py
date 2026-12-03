@@ -1,8 +1,9 @@
 """The Interface font size, `ui.font_size`: Muxify's own text keeps its ratio to 12, and the fixed sizes that hold it
 grow with it (ADR 0068). The unit tests prove each surface's sizes (`InterfaceFontSizeTests`, `SidebarTypographyTests`
-and `GitDiffMetricsTests`), so this suite measures a few representative surfaces in the running app. Each check
-rewrites the sandbox Config, at 12 and then at 18, and measures elements in the dump. Paddings and spacing do not scale,
-so a check compares the part of an element that holds its text: the element's height less its padding.
+and `GitDiffMetricsTests`), so this suite measures a few representative surfaces in the running app. Two checks run
+a row for each surface: one measures it, and one drives its keys and a click. Each row rewrites the sandbox Config, at
+12 and then at 18, and measures elements in the dump. Paddings and spacing do not scale, so a row compares the part of
+an element that holds its text: the element's height less its padding.
 
 The App Window header's height, `ui.header_height`, is a length at 12 that grows by the same factor, so its buttons,
 which grow too, still fit in it. The removed `ui.sidebar.font_size` is a Config problem that the Config problems banner
@@ -212,11 +213,25 @@ class InterfaceFontSize(unittest.TestCase):
         rs = self.settled(keys, message % size)
         return {key: height(self.s.row(key, rs)) for key in keys}, rs
 
-    def assert_hover_label_shows_only_the_place(self, key):
-        """A row cuts a title that does not fit, and its hover label then shows the whole title before the place."""
+    def assert_hover_label_shows_only_the_place(self, key, place):
+        """A row cuts a title that does not fit, and its hover label then shows the whole title before the place. The
+        place starts with `place`, so a label of another row does not count.
+
+        The label opens 0.4 seconds after the pointer comes to rest on the row (`HoverLabels`). A hover end that the
+        check did not send stops it: a real pointer event over the Sandbox App Window, or a new copy of the row view.
+        So the check puts the fake pointer on the row again until the row's own label opens."""
         self.addCleanup(self.s.act, 'hover', 'agents-header')
-        self.s.act('hover', key)
-        texts = self.hover_label(self.s.wait_rows(lambda rs: self.hover_label(rs), 'no hover label on ' + key, seconds=5))
+        def own_label(rs):
+            texts = self.hover_label(rs)
+            return texts if texts and texts[-1].startswith(place) else None
+        def hover_and_read():
+            self.s.act('hover', key)
+            try:
+                return own_label(self.s.wait_rows(own_label, 'no label yet', seconds=2))
+            except AssertionError:
+                return None
+        texts = wait(hover_and_read, lambda: 'no hover label with the place %s on %s: the open label shows %s'
+                     % (place, key, self.hover_label(self.s.rows())), seconds=15, step=0)
         self.assertEqual(len(texts), 1, '%s cuts its title off at 18: its hover label shows %s' % (key, texts))
 
     def hover_label(self, rs):
@@ -233,8 +248,7 @@ class InterfaceFontSize(unittest.TestCase):
                 texts.append(text)
         return texts
 
-    @e2e('drawing:font-size')
-    def test_at_18_a_topic_cards_title_row_and_a_window_row_grow_by_half_and_show_their_whole_text(self):
+    def topic_card_and_window_row(self):
         self.addCleanup(self.write_config, '')
         window = self.windows['fs-size'][0]
         card, row = 'topic-fs-size', 'topic-window-' + window
@@ -251,10 +265,10 @@ class InterfaceFontSize(unittest.TestCase):
         self.assert_text_grows_by_half(card, CARD_HEADER_PADDING, small[card], large[card])
         self.assert_text_grows_by_half(row, WINDOW_ROW_PADDING, small[row], large[row])
         self.assertEqual(self.s.row(card, rs).get('accessibilityLabel'), 'fs-size')
-        self.assert_hover_label_shows_only_the_place(row)
+        # The place is `<Session>:<index> — <folder>` (`WindowRow` in Sources/Muxify/UI/SidebarView.swift).
+        self.assert_hover_label_shows_only_the_place(row, 'fs-size:')
 
-    @e2e('drawing:font-size')
-    def test_at_18_the_header_and_its_session_name_grow_by_half_and_its_buttons_fit_in_it(self):
+    def header_and_its_buttons(self):
         self.addCleanup(self.write_config, '')
         window = self.windows['fs-size'][0]
         selector = 'header-window-' + window
@@ -371,8 +385,7 @@ class InterfaceFontSize(unittest.TestCase):
     def selected(self, key, rs=None):
         return 'selected=1' in self.s.row(key, rs).get('accessibilityValue', '')
 
-    @e2e('drawing:font-size')
-    def test_at_18_a_git_view_list_row_and_the_tab_bar_grow_by_half_and_a_long_file_name_keeps_its_room(self):
+    def git_view_list_row_and_tab_bar(self):
         self.addCleanup(self.write_config, '')
         row = GIT_ROW + LONG_NAME
         keys = [row, 'git-tab-changes', 'git-list-pane', 'git-list-changes', 'git-toolbar']
@@ -407,8 +420,7 @@ class InterfaceFontSize(unittest.TestCase):
                                 'the row of %s is %.0f points wide at 12 and %.0f at 18, too narrow for its name'
                                 % (LONG_NAME, small[row][2], large[row][2]))
 
-    @e2e('drawing:font-size')
-    def test_at_12_and_18_the_git_view_keys_scrolling_and_a_click_select_the_row_drawn_there(self):
+    def git_view_keys_scrolling_and_click(self):
         s = self.s
         self.addCleanup(self.write_config, '')
         names = ['fs-nav-%02d.txt' % n for n in range(40)]
@@ -560,8 +572,8 @@ class InterfaceFontSize(unittest.TestCase):
                     and row.get('accessibilityValue') == value), None)
         return row and row['accessibilityIdentifier'][len('git-line-'):]
 
-    @e2e('drawing:font-size')
-    def test_the_git_view_line_number_gutter_follows_the_terminal_font_size_and_shows_a_5_digit_number_whole(self):
+    def git_view_diff_gutter(self):
+        """The Git View's diff follows the Terminal's font-size, and its line-number gutter shows a 5-digit number whole."""
         s = self.s
         self.addCleanup(self.write_config, '')
         # The Terminal's `font-size` from a Ghostty config file that the Config names. libghostty reads it after its
@@ -647,8 +659,7 @@ class InterfaceFontSize(unittest.TestCase):
                         'the palette, at %s, leaves the App Window, at %s, at %s'
                         % ((x, y, w, h), (app_x, app_y, app_w, app_h), size))
 
-    @e2e('drawing:font-size')
-    def test_at_18_a_palette_row_and_the_search_field_grow_by_half_the_title_keeps_its_room_and_the_palette_fits_the_app_window(self):
+    def palette_row_and_search_field(self):
         s = self.s
         self.addCleanup(self.write_config, '')
         row = 'palette-row-topic-fs-size'
@@ -680,8 +691,7 @@ class InterfaceFontSize(unittest.TestCase):
                                 'the row of fs-size is %.0f points wide at 12 and %.0f at 18, too narrow for its title'
                                 % (small[row][2], large[row][2]))
 
-    @e2e('drawing:font-size')
-    def test_at_12_and_18_the_palettes_keys_scrolling_and_a_click_choose_the_row_drawn_there(self):
+    def palette_keys_scrolling_and_click(self):
         s = self.s
         self.addCleanup(self.write_config, '')
         for order, topic_id in enumerate(PICK_TOPICS):
@@ -751,8 +761,7 @@ class InterfaceFontSize(unittest.TestCase):
         row = self.s.row(key, rs)
         return row.get('accessibilityValue') or row.get('accessibilityLabel')
 
-    @e2e('drawing:font-size')
-    def test_at_18_find_in_panes_bar_grows_by_half_shows_its_whole_status_and_fits_over_the_terminal(self):
+    def find_bar(self):
         s = self.s
         self.addCleanup(self.write_config, '')
         s.show(self.windows['fs-size'][0])
@@ -825,8 +834,7 @@ class InterfaceFontSize(unittest.TestCase):
         found = re.search(r'fs-page vw=(\d+)', self.tab_title(rs) or '')
         return found and int(found.group(1))
 
-    @e2e('drawing:font-size')
-    def test_at_18_the_browsers_tab_strip_tabs_and_address_field_grow_by_half_and_the_page_keeps_its_zoom(self):
+    def browser_chrome(self):
         s = self.s
         self.addCleanup(self.write_config, '')
         self.browser_window()
@@ -880,3 +888,32 @@ class InterfaceFontSize(unittest.TestCase):
         self.assertEqual(pages[12], pages[18], 'the page is %s CSS pixels wide at 12 and %s at 18' % (pages[12], pages[18]))
         self.assertAlmostEqual(pages[12], panels[12][2], delta=ROUNDING,
                                msg='the page is %s CSS pixels wide in a Browser %.0f points wide' % (pages[12], panels[12][2]))
+
+    def run_rows(self, rows):
+        """Each row in its own subTest. A row's clean-ups run when it ends, so the next row starts from the Config and
+        the App Window that the suite's launch gave."""
+        for name, row in rows:
+            with self.subTest(name):
+                try:
+                    row()
+                finally:
+                    self.doCleanups()
+
+    @e2e('drawing:font-size')
+    def test_at_12_and_18_each_surface_grows_by_half_and_shows_its_whole_text(self):
+        self.run_rows([
+            ('a Topic card\'s title row and a Window row', self.topic_card_and_window_row),
+            ('the header, its Session name and its buttons', self.header_and_its_buttons),
+            ('a Git View list row, its tab bar and its List pane', self.git_view_list_row_and_tab_bar),
+            ('a palette row, its search field and its width', self.palette_row_and_search_field),
+            ('Find in Pane\'s bar over the Terminal', self.find_bar),
+            ('the Browser\'s chrome, with the page at its own zoom', self.browser_chrome),
+            ('the Git View\'s diff at the Terminal\'s font-size, with a 5-digit line number whole', self.git_view_diff_gutter),
+        ])
+
+    @e2e('drawing:font-size')
+    def test_at_12_and_18_keys_scrolling_and_a_click_pick_the_row_drawn_there(self):
+        self.run_rows([
+            ('the Git View\'s Changes', self.git_view_keys_scrolling_and_click),
+            ('Choose Unbenched\'s palette', self.palette_keys_scrolling_and_click),
+        ])
