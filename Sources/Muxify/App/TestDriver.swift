@@ -336,14 +336,19 @@ enum TestDriver {
             let (type, point) = moves.removeFirst()
             lastPoint = point
             if type == .leftMouseDown { presses += 1 }
+            let current = event(type, at: point)
             // A text field or a text view follows the mouse in a loop of its own until the mouse up comes from the queue,
             // and a timer does not run in that loop: the rest of the path goes to the queue before the press.
+            // Each queued press counts as it is queued, so the second press of a double-click carries click count 2.
             if type == .leftMouseDown, moves.first?.type == .leftMouseUp || Self.followsTheMouseInALoop(under: point, in: window) {
                 let rest = moves
                 moves = []
-                for move in rest { event(move.type, at: move.point).map { NSApp.postEvent($0, atStart: false) } }
+                for move in rest {
+                    if move.type == .leftMouseDown { presses += 1 }
+                    event(move.type, at: move.point).map { NSApp.postEvent($0, atStart: false) }
+                }
             }
-            event(type, at: point).map(NSApp.sendEvent)
+            current.map(NSApp.sendEvent)
             return nil
         }
     }

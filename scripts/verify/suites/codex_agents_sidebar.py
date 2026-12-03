@@ -7,13 +7,13 @@ import shutil
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import REPO, Sandbox, wait
+from scripts.verify.sandbox import PATH, REPO, Sandbox, wait
 
 
 class CodexAgentsSidebar(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        codex = shutil.which('codex')
+        codex = shutil.which('codex', path=PATH)
         if not codex:
             raise unittest.SkipTest('Codex CLI is not installed')
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
@@ -26,7 +26,7 @@ class CodexAgentsSidebar(unittest.TestCase):
         s.env['HOME'] = s.app_env['HOME'] = str(cls.home)
         cls.codex_env = dict(
             HOME=str(cls.home), CODEX_HOME=str(cls.codex_home),
-            PATH='/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin', TERM='xterm-256color',
+            PATH=PATH, TERM='xterm-256color',
             XDG_STATE_HOME=s.env['XDG_STATE_HOME'], TMUX_TMPDIR=s.env['TMUX_TMPDIR'],
             OPENAI_API_KEY='verify-not-a-real-key',
             HTTP_PROXY='http://127.0.0.1:1', HTTPS_PROXY='http://127.0.0.1:1',

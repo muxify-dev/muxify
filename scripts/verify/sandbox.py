@@ -32,6 +32,9 @@ import urllib.parse
 import uuid
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
+# The tools every run finds, the same on every Mac. The developer's own PATH puts wrappers and version managers first,
+# and a check then runs another binary than the one it was written for, as a `codex` wrapper that adds --no-daemon did.
+PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 DEBUG_APP = REPO/'build/Build/Products/Debug/Muxify.app'
 AX_WAKE_SOURCE = REPO/'scripts/verify/ax_wake.swift'
 # The user allows the accessibility helper in System Settings once. So it lives outside /tmp, which macOS empties,
@@ -137,7 +140,7 @@ class Sandbox:
         self.app_env = dict(TMUX_TMPDIR=str(self.root/'tmux'), XDG_CONFIG_HOME=str(self.root/'config'),
                             XDG_STATE_HOME=str(self.root/'state'), MUXIFY_RUNTIME_DIR=str(self.root/'run'),
                             MUXIFY_TEST_DRIVER=str(self.driver_dir),
-                            PATH=os.environ.get('PATH', ''), SHELL='/bin/sh')
+                            PATH=PATH, SHELL='/bin/sh')
         self.env = dict(os.environ, **self.app_env)
         # tmux uses the socket in $TMUX before TMUX_TMPDIR.
         self.env.pop('TMUX', None)
