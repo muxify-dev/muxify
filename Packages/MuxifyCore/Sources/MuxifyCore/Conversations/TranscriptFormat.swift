@@ -12,13 +12,20 @@ struct EntryPart {
 }
 
 /// What a decoder reads from one record, in the order of the conversation. The reader turns the items into Entries and
-/// Markers in one pass, so no decoder counts indexes or turns.
+/// Markers and Turn Spans in one pass, so no vendor decoder counts indexes or turns.
 enum TranscriptItem {
     case entry(EntryPart)
     /// Sits before the Entry that it explains: the Marker's `before` is that Entry's index.
-    case marker(Marker.Kind)
+    case marker(Marker.Kind, at: Date?)
     /// A user turn begins here. It comes before the user Entry that opens the turn.
-    case turnStart
+    case turnStart(at: Date?)
+    /// A duration record with no outcome keeps the last outcome of the turn, or gives it `done`.
+    case turnEnd(TurnSpan.End?, at: Date?, duration: TurnDuration = .elapsed)
+
+    enum TurnDuration {
+        case recorded(Int?)
+        case elapsed
+    }
 }
 
 /// What a line decoder keeps from one record for a record that comes later.
@@ -27,6 +34,8 @@ struct TranscriptMemory {
     var toolNames: [String: String] = [:]
     /// The report that each Claude sub-agent handed back, by its task id, for the task notification after it.
     var handbacks: [String: String] = [:]
+    /// The Codex turn that the Entry counter last opened.
+    var codexTurnID: String?
 }
 
 /// How each Agent CLI writes a conversation. These formats are not a public contract, so a record that a decoder does
@@ -51,7 +60,7 @@ enum TranscriptFormat {
 
     /// A user Entry that opens a turn.
     private static func prompt(at: Date?, text: String) -> [TranscriptItem] {
-        [.turnStart, .entry(EntryPart(at: at, role: .user, text: text))]
+        [.turnStart(at: at), .entry(EntryPart(at: at, role: .user, text: text))]
     }
 
     private static let claudeInterruptPrefix = "[Request interrupted by user"
@@ -71,9 +80,11 @@ enum TranscriptFormat {
     private static func claude(_ record: [String: Any], _ memory: inout TranscriptMemory) -> [TranscriptItem] {
         let type = record["type"] as? String
         if type == "system" {
+            let at = date(record["timestamp"])
             switch record["subtype"] as? String {
-            case "compact_boundary": return [.marker(.compacted)]
-            case "api_error": return [.marker(.apiError)]
+            case "compact_boundary": return [.marker(.compacted, at: at)]
+            case "api_error": return [.marker(.apiError, at: at)]
+            case "turn_duration": return [.turnEnd(nil, at: at, duration: .recorded(record["durationMs"] as? Int))]
             default: return []
             }
         }
@@ -92,13 +103,21 @@ enum TranscriptFormat {
             guard role == .user else { return [.entry(EntryPart(at: at, role: role, text: text))] }
             if isSummary { return [.entry(EntryPart(at: at, role: role, text: text, meta: .compactSummary))] }
             if text.hasPrefix(claudeInterruptPrefix) {
-                return [.marker(.aborted), .entry(EntryPart(at: at, role: role, text: text, meta: .interrupt))]
+                return [.marker(.aborted, at: at), .entry(EntryPart(at: at, role: role, text: text, meta: .interrupt)),
+                        .turnEnd(.aborted, at: at)]
             }
             if let harness = ClaudeHarnessRecord(text, origin: origin) { return harness.withHandback(from: &memory).items(at: at) }
             return isMachineMade ? [.entry(EntryPart(at: at, role: role, text: text))] : claudePrompt(at: at, text: text)
         }
-        let errorMarker: [TranscriptItem] = record["isApiErrorMessage"] as? Bool == true ? [.marker(.apiError)] : []
-        if let text = message["content"] as? String { return errorMarker + words(text) }
+        let isAPIError = record["isApiErrorMessage"] as? Bool == true
+        let errorMarker: [TranscriptItem] = isAPIError ? [.marker(.apiError, at: at)] : []
+        let end: [TranscriptItem] = switch message["stop_reason"] as? String {
+        case _ where role == .assistant && isAPIError: [.turnEnd(.failed, at: at)]
+        // A later turn_duration record supplies the measured end and duration when Claude Code writes it.
+        case "end_turn" where role == .assistant: [.turnEnd(.done, at: at)]
+        default: []
+        }
+        if let text = message["content"] as? String { return errorMarker + words(text) + end }
         return errorMarker + (message["content"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
             switch part["type"] as? String {
             case "text":
@@ -115,7 +134,7 @@ enum TranscriptFormat {
             default:
                 return []
             }
-        }
+        } + end
     }
 
     /// Claude Code queues what arrives while it works. When it gives a queued text to the model during the turn, it writes
@@ -161,13 +180,19 @@ enum TranscriptFormat {
         func entry(_ role: Entry.Role, _ text: String) -> [TranscriptItem] { [.entry(EntryPart(at: at, role: role, text: text))] }
         switch (record["type"] as? String, payload["type"] as? String) {
         case ("compacted", _):
-            return [.marker(.compacted)]
+            return [.marker(.compacted, at: at)]
         case ("event_msg", "task_started"):
-            return [.turnStart]
-        case ("event_msg", "turn_aborted"):
-            return [.marker(.aborted)]
+            memory.codexTurnID = payload["turn_id"] as? String
+            return [.turnStart(at: unixDate(payload["started_at"]))]
+        case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"):
+            let aborted = payload["type"] as? String == "turn_aborted"
+            let markers: [TranscriptItem] = aborted ? [.marker(.aborted, at: at)] : []
+            // A Transcript can contain an abort without the start of that turn.
+            if let active = memory.codexTurnID, let ended = payload["turn_id"] as? String, active != ended { return markers }
+            let atEnd = unixDate(payload["completed_at"]) ?? (aborted ? at : nil)
+            return markers + [.turnEnd(aborted ? .aborted : .done, at: atEnd, duration: .recorded(payload["duration_ms"] as? Int))]
         case ("event_msg", "error"):
-            return [.marker(.apiError)]
+            return [.marker(.apiError, at: at)]
         case ("event_msg", "user_message"):
             return (payload["message"] as? String).map { entry(.user, $0) } ?? []
         case ("event_msg", "agent_message"):
@@ -214,7 +239,12 @@ enum TranscriptFormat {
         func words(_ text: String) -> [TranscriptItem] {
             role == .user ? prompt(at: at, text: text) : [.entry(EntryPart(at: at, role: role, text: text))]
         }
-        if let text = message["content"] as? String { return words(text) }
+        let end: [TranscriptItem] = switch message["stopReason"] as? String {
+        case "stop" where role == .assistant: [.turnEnd(.done, at: at)]
+        case "error" where role == .assistant: [.turnEnd(.failed, at: at)]
+        default: []
+        }
+        if let text = message["content"] as? String { return words(text) + end }
         return (message["content"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
             switch part["type"] as? String {
             case "text": return (part["text"] as? String).map(words) ?? []
@@ -223,7 +253,7 @@ enum TranscriptFormat {
                                          call: part["id"] as? String))]
             default: return []
             }
-        }
+        } + end
     }
 
     /// OpenCode keeps a tool call and its result in one part, so that part gives two Entries.
@@ -237,8 +267,9 @@ enum TranscriptFormat {
             case "assistant": role = .assistant
             default: return []
             }
-            let at = ((info?["time"] as? [String: Any])?["created"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
-            return (message["parts"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
+            let time = info?["time"] as? [String: Any]
+            let at = unixDate(time?["created"], unitsPerSecond: 1000)
+            let entries = (message["parts"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
                 switch part["type"] as? String {
                 case "text":
                     guard let text = part["text"] as? String else { return [] }
@@ -254,7 +285,14 @@ enum TranscriptFormat {
                     return []
                 }
             }
+            guard role == .assistant, info?["finish"] as? String == "stop" else { return entries }
+            return entries + [.turnEnd(.done, at: unixDate(time?["completed"], unitsPerSecond: 1000))]
         }
+    }
+
+    private static func unixDate(_ value: Any?, unitsPerSecond: Double = 1) -> Date? {
+        guard let timestamp = value as? Double else { return nil }
+        return Date(timeIntervalSince1970: timestamp / unitsPerSecond)
     }
 
     private static func date(_ value: Any?) -> Date? {

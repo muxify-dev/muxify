@@ -115,8 +115,12 @@ final class TranscriptTests: XCTestCase {
         XCTAssertEqual(agentCall.tool, "Agent")
         XCTAssertEqual(agentCall.threads, [ThreadRef(id: "aa8f5f551c7c33783", kind: .claude, title: "scrubbed 767")])
         XCTAssertEqual(entries.filter { $0.meta != nil }.map { [$0.index: $0.meta!] }, [[6: .compactSummary], [7: .interrupt]])
-        XCTAssertEqual(read.markers, [Marker(before: 6, kind: .compacted), Marker(before: 7, kind: .aborted),
-                                      Marker(before: 8, kind: .apiError), Marker(before: 9, kind: .apiError)])
+        XCTAssertEqual(read.markers, [
+            Marker(before: 6, kind: .compacted, at: try date("2026-11-28T15:22:43.028Z")),
+            Marker(before: 7, kind: .aborted, at: try date("2026-11-28T16:55:57.959Z")),
+            Marker(before: 8, kind: .apiError, at: try date("2026-11-27T09:18:11.524Z")),
+            Marker(before: 9, kind: .apiError, at: try date("2026-11-23T09:00:45.969Z")),
+        ])
         XCTAssertEqual(Set(entries.map(\.turn)), [1], "the one prompt of the fixture opens turn 1")
     }
 
@@ -380,6 +384,97 @@ final class TranscriptTests: XCTestCase {
         XCTAssertNotNil(opencode.entries[2].call)
     }
 
+    private func date(_ iso: String) throws -> Date {
+        try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(iso)
+    }
+
+    private func turnFixture(_ name: String) throws -> URL {
+        try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: nil, subdirectory: "Fixtures/TurnSpans"), name)
+    }
+
+    func testClaudeSpansUseTheDurationRecordAndKeepAbortAndFailureDistinct() throws {
+        let read = try TranscriptReader.conversation(inFile: turnFixture("claude.jsonl"), kind: .claude)
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 2, 2, 3, 3])
+        XCTAssertEqual(read.turns, [
+            1: TurnSpan(turn: 1, started: try date("2026-01-01T00:00:00.100Z"),
+                        ended: try date("2026-01-01T00:00:08.200Z"), durationMs: 8050, end: .done),
+            2: TurnSpan(turn: 2, started: try date("2026-01-01T00:00:11.100Z"),
+                        ended: try date("2026-01-01T00:00:12.600Z"), durationMs: 1500, end: .aborted),
+            3: TurnSpan(turn: 3, started: try date("2026-01-01T00:00:13.100Z"),
+                        ended: try date("2026-01-01T00:00:14.200Z"), durationMs: 1100, end: .failed),
+        ])
+        XCTAssertEqual(read.markers, [
+            Marker(before: 1, kind: .apiError, at: try date("2026-01-01T00:00:05.100Z")),
+            Marker(before: 2, kind: .compacted, at: try date("2026-01-01T00:00:10.100Z")),
+            Marker(before: 3, kind: .aborted, at: try date("2026-01-01T00:00:12.600Z")),
+            Marker(before: 5, kind: .apiError, at: try date("2026-01-01T00:00:14.200Z")),
+        ])
+    }
+
+    func testATurnUpdatesOnItsOwnRecordsEvenWhenNoEntryArrives() throws {
+        let data = try String(contentsOf: turnFixture("claude.jsonl"), encoding: .utf8)
+        let lines = data.split(separator: "\n")
+        var decoder = TranscriptDecoder(kind: .claude, collectTurnUpdates: true)
+        decoder.append(Data((lines.prefix(3).joined(separator: "\n") + "\n").utf8))
+        let open = TurnSpan(turn: 1, started: try date("2026-01-01T00:00:00.100Z"))
+        XCTAssertEqual(decoder.takeTurnUpdates(), [open])
+        XCTAssertEqual(decoder.runningTurn, open, "retry notices leave the turn open")
+        decoder.append(Data((String(lines[3]) + "\n").utf8))
+        XCTAssertEqual(decoder.takeTurnUpdates(), [
+            TurnSpan(turn: 1, started: open.started, ended: try date("2026-01-01T00:00:08.100Z"), durationMs: 8000, end: .done),
+        ], "some Transcripts end the turn with only the assistant record")
+        XCTAssertEqual(decoder.entries.count, 2)
+        decoder.append(Data((String(lines[4]) + "\n").utf8))
+        XCTAssertEqual(decoder.takeTurnUpdates(), [
+            TurnSpan(turn: 1, started: open.started, ended: try date("2026-01-01T00:00:08.200Z"), durationMs: 8050, end: .done),
+        ])
+        XCTAssertEqual(decoder.entries.count, 2)
+        XCTAssertNil(decoder.runningTurn)
+        XCTAssertEqual(decoder.takeTurnUpdates(), [])
+    }
+
+    func testCodexSpansUsePayloadTimesAndAnOlderAbortUsesItsRecordTime() throws {
+        let read = try TranscriptReader.conversation(inFile: turnFixture("codex.jsonl"), kind: .codex)
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 2, 3])
+        XCTAssertEqual(read.turns, [
+            1: TurnSpan(turn: 1, started: try date("2026-01-01T00:00:00.000Z"),
+                        ended: try date("2026-01-01T00:00:05.000Z"), durationMs: 5230, end: .done),
+            2: TurnSpan(turn: 2, started: try date("2026-01-01T00:00:09.000Z"),
+                        ended: try date("2026-01-01T00:00:10.000Z"), durationMs: 1400, end: .aborted),
+            3: TurnSpan(turn: 3, started: try date("2026-01-01T00:00:11.000Z"),
+                        ended: try date("2026-01-01T00:00:12.400Z"), end: .aborted),
+        ])
+        XCTAssertEqual(read.markers, [
+            Marker(before: 2, kind: .aborted, at: try date("2026-01-01T00:00:07.600Z")),
+            Marker(before: 2, kind: .compacted, at: try date("2026-01-01T00:00:08.100Z")),
+            Marker(before: 3, kind: .aborted, at: try date("2026-01-01T00:00:10.600Z")),
+            Marker(before: 4, kind: .aborted, at: try date("2026-01-01T00:00:12.400Z")),
+        ])
+    }
+
+    func testPiSpansUseTheRecordTimeAndAnEmptyErrorEndsTheTurn() throws {
+        let read = try TranscriptReader.conversation(inFile: turnFixture("pi.jsonl"), kind: .pi)
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 1, 1, 2])
+        XCTAssertEqual(read.turns, [
+            1: TurnSpan(turn: 1, started: try date("2026-01-01T00:00:00.100Z"),
+                        ended: try date("2026-01-01T00:00:02.300Z"), durationMs: 2200, end: .done),
+            2: TurnSpan(turn: 2, started: try date("2026-01-01T00:00:03.100Z"),
+                        ended: try date("2026-01-01T00:00:03.400Z"), durationMs: 300, end: .failed),
+        ])
+        XCTAssertEqual(read.markers, [])
+    }
+
+    func testOpenCodeSpansUseTheCompletedTimeOfAnAssistantThatStopped() throws {
+        let read = try TranscriptReader.conversation(inFile: turnFixture("opencode.json"), kind: .opencode)
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 1, 1, 2])
+        XCTAssertEqual(read.turns, [
+            1: TurnSpan(turn: 1, started: Date(timeIntervalSince1970: 1_767_225_600.100),
+                        ended: Date(timeIntervalSince1970: 1_767_225_603.200), durationMs: 3100, end: .done),
+            2: TurnSpan(turn: 2, started: Date(timeIntervalSince1970: 1_767_225_604.100)),
+        ])
+        XCTAssertEqual(read.markers, [])
+    }
+
     /// `Fixtures/master-entry-indexes.jsonl` holds the `(index, role, tool, text)` of each Entry of each fixture, as the
     /// `master` build before this change decoded it: `muxify agent conversation --role all --full --json`.
     func testNoEntryOfAnyFixtureChangedItsIndexRoleToolOrText() throws {
@@ -398,8 +493,7 @@ final class TranscriptTests: XCTestCase {
         }
     }
 
-    /// One decoder serves the whole-file reader and the tail, so Entries and Markers must not depend on where the bytes are cut.
-    func testTheDecoderGivesTheSameEntriesAndMarkersWhereverTheBytesAreCut() throws {
+    func testTheDecoderGivesTheSameConversationWhereverTheBytesAreCut() throws {
         for (name, kind) in [("claude-2.1.332.jsonl", AgentKind.claude), ("codex-0.170.0.jsonl", .codex), ("pi-v3.jsonl", .pi)] {
             let data = try Data(contentsOf: fixture(name))
             let whole = TranscriptReader.conversation(in: data, kind: kind)
@@ -414,6 +508,7 @@ final class TranscriptTests: XCTestCase {
                 decoder.append(Data(), endOfInput: true)
                 XCTAssertEqual(decoder.entries, whole.entries, "\(name) in pieces of \(step) bytes")
                 XCTAssertEqual(decoder.markers, whole.markers, "\(name) in pieces of \(step) bytes")
+                XCTAssertEqual(decoder.turns, whole.turns, "\(name) in pieces of \(step) bytes")
             }
         }
     }

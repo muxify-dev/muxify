@@ -109,21 +109,46 @@ public struct Marker: Hashable, Sendable {
     /// The index of the Entry after the Marker. The Entry count when the Marker is last.
     public let before: Int
     public let kind: Kind
+    public let at: Date?
 
-    public init(before: Int, kind: Kind) {
+    public init(before: Int, kind: Kind, at: Date? = nil) {
         self.before = before
         self.kind = kind
+        self.at = at
     }
 }
 
-/// What a Transcript holds: its Entries in order, and the Markers between them.
+/// The start, end and outcome of a turn, from its Transcript.
+public struct TurnSpan: Hashable, Sendable {
+    public enum End: String, Codable, Sendable {
+        case done, failed, aborted
+    }
+
+    public let turn: Int
+    public let started: Date
+    public let ended: Date?
+    public let durationMs: Int?
+    public let end: End?
+
+    public init(turn: Int, started: Date, ended: Date? = nil, durationMs: Int? = nil, end: End? = nil) {
+        self.turn = turn
+        self.started = started
+        self.ended = ended
+        self.durationMs = durationMs
+        self.end = end
+    }
+}
+
+/// What a Transcript holds: its Entries in order, the Markers between them and the spans of its turns.
 public struct Conversation: Hashable, Sendable {
     public let entries: [Entry]
     public let markers: [Marker]
+    public let turns: [Int: TurnSpan]
 
-    public init(entries: [Entry], markers: [Marker]) {
+    public init(entries: [Entry], markers: [Marker], turns: [Int: TurnSpan] = [:]) {
         self.entries = entries
         self.markers = markers
+        self.turns = turns
     }
 }
 

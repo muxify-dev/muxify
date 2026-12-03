@@ -1,0 +1,10 @@
+{"type":"user","timestamp":"2026-01-01T00:00:00.100Z","message":{"role":"user","content":"Check the file."}}
+{"type":"system","subtype":"api_error","timestamp":"2026-01-01T00:00:05.100Z","retryAttempt":1}
+{"type":"system","subtype":"api_error","timestamp":"2026-01-01T00:00:06.100Z","retryAttempt":2}
+{"type":"assistant","timestamp":"2026-01-01T00:00:08.100Z","message":{"role":"assistant","stop_reason":"end_turn","content":[{"type":"text","text":"The file matches."}]}}
+{"type":"system","subtype":"turn_duration","timestamp":"2026-01-01T00:00:08.200Z","durationMs":8050}
+{"type":"system","subtype":"compact_boundary","timestamp":"2026-01-01T00:00:10.100Z"}
+{"type":"user","timestamp":"2026-01-01T00:00:11.100Z","message":{"role":"user","content":"Read it again."}}
+{"type":"user","timestamp":"2026-01-01T00:00:12.600Z","message":{"role":"user","content":[{"type":"text","text":"[Request interrupted by user]"}]}}
+{"type":"user","timestamp":"2026-01-01T00:00:13.100Z","message":{"role":"user","content":"Check the other file."}}
+{"type":"assistant","timestamp":"2026-01-01T00:00:14.200Z","isApiErrorMessage":true,"message":{"role":"assistant","stop_reason":"stop_sequence","content":[{"type":"text","text":"API Error"}]}}
