@@ -184,15 +184,20 @@ class TopicsBenchSidebar(TopicsSidebar):
         ids = self.s.ids(rs)
         return [key for key in ids[ids.index(LINE) + 1:] if key in self.topic_rows(rs)] if LINE in ids else None
 
+    def settled_line(self):
+        """The line's label once it is a label: just after a drag or a new card the list can be without the line."""
+        rs = self.s.wait_rows(lambda rs: self.line(rs) in ('Bench', 'Hide Bench'), 'the Bench line does not show')
+        return self.line(rs)
+
     def hide_bench(self):
-        if self.line(self.s.rows()) == 'Hide Bench':
+        if self.settled_line() == 'Hide Bench':
             self.s.act('press', LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Bench', 'the Bench did not hide')
 
     def show_bench(self, command='press'):
         """`command='click'` shows it as the user's click does. After the driver's press, the scroll that keeps the
         Location's Benched card in place lands a frame late or not at all, and the Bench opens at its top."""
-        if self.line(self.s.rows()) == 'Bench':
+        if self.settled_line() == 'Bench':
             self.s.act(command, LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Hide Bench', 'the Bench did not show')
 
