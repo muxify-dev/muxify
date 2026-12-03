@@ -157,8 +157,11 @@ final class BrowserAgentCommandTests: XCTestCase {
         try serve(.opened(BrowserAgentTab(id: tab, url: "http://localhost:3000/", title: "", active: true)))
         let answers = tmux(socket: socketPath)
         try await command(["open", "localhost:3000"]).execute(using: answers)
+        try await command(["open", "--json", "localhost:3000"]).execute(using: answers)
         try await command(["open", "--tab", tab.uuidString, "localhost:4000"]).execute(using: answers)
+        // A plain open asks the app for the same Tab as --json, which `tabs` lists as the active Tab.
         XCTAssertEqual(requests.all, [BrowserAgentRequest(window: "@12", command: .open(url: "localhost:3000")),
+                                      BrowserAgentRequest(window: "@12", command: .open(url: "localhost:3000")),
                                       BrowserAgentRequest(window: "@12", tab: tab, command: .open(url: "localhost:4000"))])
         XCTAssertFalse(answers.ran("set-option"), "the app opened the Tab, so @muxify_open stays empty")
     }

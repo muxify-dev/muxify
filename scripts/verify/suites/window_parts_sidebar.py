@@ -48,18 +48,6 @@ class WindowPartsSidebar(unittest.TestCase):
             rs = self.s.wait_rows(lambda rs: self.label(rs) == expected, 'native badges differ from ' + expected)
             self.assertEqual(self.label(rs), expected)
 
-    def test_empty_parts_hide_icons_and_badges_in_both_modes(self):
-        self.show_mode('sessions')
-        native = self.s.wait_rows(lambda rs: self.label(rs) == 'Parts Window', 'native parts did not return')
-        self.assertEqual(sum(row.get('accessibilityRole') == 'AXImage' for row in self.window_rows(native)), 1)
-        self.config.write_text("sidebar:\n  formats:\n    window:\n      left: ''\n      right: ''\n      title: 'Hidden parts'\n")
-        for mode in ['board', 'sessions']:
-            self.show_mode(mode)
-            rs = self.s.wait_rows(lambda rs: self.label(rs) == 'Hidden parts', 'hidden parts retain text or badges')
-            self.assertEqual(self.label(rs), 'Hidden parts')
-            if mode == 'sessions':
-                self.assertFalse(any(row.get('accessibilityRole') == 'AXImage' for row in self.window_rows(rs)))
-
     def test_mixed_parts_follow_the_sidebar_mode(self):
         self.config.write_text("""sidebar:
   formats:

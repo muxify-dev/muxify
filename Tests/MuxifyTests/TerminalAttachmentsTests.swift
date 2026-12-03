@@ -131,11 +131,15 @@ final class TerminalAttachmentsTests: XCTestCase {
         defer { connection.retire(); connection.cleanup() }
         _ = try host.raw(["set-option", "-sq", remote.markerOption,
                           [client[1], client[0], root.url.path, "fixture", "remote"].joined(separator: Tmux.separator)])
+        // A dropped file with a name that a shell would read as code, which is gone before the upload starts.
+        let source = root.url.appendingPathComponent("Screenshot ' ; $(oops).png")
+        let bytes = Data((0..<10000).map { UInt8($0 % 256) })
+        try bytes.write(to: source)
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
-        let bytes = Data((0..<10000).map { UInt8($0 % 256) })
-        board.setData(bytes, forType: .png)
+        board.writeObjects([source as NSURL])
         let attachments = try XCTUnwrap(TerminalAttachments.capture(board, in: root.url))
+        try fm.removeItem(at: source)
         let finished = expectation(description: "attachment pasted")
         connection.pasteAttachments(attachments, client: client[0]) { result in
             switch result {
@@ -155,8 +159,14 @@ final class TerminalAttachmentsTests: XCTestCase {
             return pasted.hasSuffix("\u{1b}[201~")
         }) else { return }
         XCTAssertTrue(pasted.hasPrefix("\u{1b}[200~"))
-        let path = String(pasted.dropFirst(6).dropLast(6))
+        // The shell that gets the paste reads one word: the uploaded file's path, with the dropped file's name.
+        let words = try CommandRunner().run(CommandInvocation(executable: "/bin/sh",
+            arguments: ["-c", "eval \"set -- $1\"; printf '%s\\n' \"$#\" \"$1\"", "sh", String(pasted.dropFirst(6).dropLast(6))]),
+            environment: ["PATH": "/usr/bin:/bin"]).components(separatedBy: "\n")
+        XCTAssertEqual(words.first, "1", pasted)
+        let path = words.count > 1 ? words[1] : ""
         XCTAssertTrue(path.hasPrefix(root.url.path + "/muxify-paste."), pasted)
+        XCTAssertEqual(URL(fileURLWithPath: path).lastPathComponent, source.lastPathComponent)
         XCTAssertEqual(try Data(contentsOf: URL(fileURLWithPath: path)), bytes)
         XCTAssertFalse(fm.fileExists(atPath: attachments.directory.path))
     }

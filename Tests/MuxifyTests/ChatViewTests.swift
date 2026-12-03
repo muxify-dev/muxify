@@ -477,6 +477,32 @@ final class ChatViewTests: XCTestCase {
             list.window?.contentView?.layoutSubtreeIfNeeded()
             return list.frame.height >= 60
         }
+        // The plan's box is the scroll view inside the scroll view of the cards.
+        func scrollViews(_ view: NSView) -> [NSScrollView] { ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews) }
+        let cards = try XCTUnwrap(scrollViews(try XCTUnwrap(window.contentView)).first { !$0.isDescendant(of: list) && $0.superview?.enclosingScrollView == nil },
+                                  "the cards have no scroll view")
+        let box = try XCTUnwrap(scrollViews(cards).dropFirst().first, "the plan has no box of its own")
+        XCTAssertGreaterThan(box.frame.height, 60, "the scroll view found is not the plan's box")
+        XCTAssertLessThanOrEqual(box.frame.height, 300 * 0.4 + 1, "the plan's box is taller than 40% of the Pane")
+    }
+
+    /// An Entry that the Agent writes while the Chat View shows draws its row at once, with no switch of the view.
+    func testAnEntryThatTheAgentWritesWhileTheChatViewShowsDrawsItsRow() async throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 1), entry(0, .user, "first")])
+        let list = try XCTUnwrap(chat.keyView)
+        func label(of id: String) -> String? {
+            window.contentView?.layoutSubtreeIfNeeded()
+            func rows(_ view: NSView) -> [ChatRowView] { ((view as? ChatRowView).map { [$0] } ?? []) + view.subviews.flatMap(rows) }
+            return rows(list).first { $0.item.id == id }?.accessibilityLabel()
+        }
+        await eventually("the first Entry did not draw") { label(of: "chat-row-0") == "first" }
+
+        link.sendConversation([head("a", count: 2), entry(1, .user, "appended by the Agent")])
+        await eventually("the appended Entry did not draw") { label(of: "chat-row-1") == "appended by the Agent" }
     }
 
     func testAQuestionsPicksAndTypedAnswersGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView() async {

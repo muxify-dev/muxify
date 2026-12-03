@@ -154,6 +154,8 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+        # XCTest makes one TestBundle (Tests/MuxifyTests/TestBundle.swift) before the first test runs.
+        INFOPLIST_KEY_NSPrincipalClass: MuxifyTests.TestBundle
         # Unhosted: the dependency on the helper app must not make it the test host.
         TEST_HOST: ""
         BUNDLE_LOADER: ""

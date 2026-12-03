@@ -1,5 +1,4 @@
-"""The Git View in Branches and History: checking out, a branch of another Worktree, the rename and check-out
-prompts, and deleting a local or a remote branch.
+"""The Git View in Branches: checking out a branch, a branch of another Worktree, and deleting a remote branch.
 
 The Git View's keys and accessibility identifiers are in git_view_fixture.py.
 
@@ -32,17 +31,6 @@ class GitViewBranches(GitViewFixture):
         self.go_to('2')
         self.s.wait_rows(lambda rs: self.history_subjects(rs)[:1] == ['feature two'], 'History does not start at the new HEAD', seconds=15)
         self.assertEqual((self.repo/'feature.txt').read_text(), 'feature\nmore\n')
-
-    def test_space_on_a_commit_in_history_checks_it_out_and_leaves_a_detached_head(self):
-        self.addCleanup(self.back_to_main)
-        sha = self.git('rev-parse', 'main~1').strip()
-        self.go_to('2')
-        self.select_row('git-row-commit:' + sha)
-        self.key('space')
-        wait(lambda: self.head() == '' and self.git('rev-parse', 'HEAD').strip() == sha, 'space did not detach HEAD at the commit', seconds=10)
-        self.assertEqual((self.repo/'README.md').read_text(), 'one\ntwo\n')
-        self.s.wait_rows(lambda rs: self.history_subjects(rs)[:1] == ['second commit'], 'History does not start at the detached HEAD', seconds=15)
-        self.assertNotIn('no upstream', self.toolbar(), 'the toolbar does not show a detached HEAD')
 
     def ask_to_go_to_worktree(self, branch):
         """space on the branch in Branches, until the Git View has read it as checked out by another Worktree."""
@@ -94,20 +82,6 @@ class GitViewBranches(GitViewFixture):
         self.assertEqual(self.head(), 'main', 'the branch was checked out')
         self.assertTrue(self.is_open(), 'the Git View of the Window that was left closed')
 
-    def test_shift_r_in_branches_renames_the_selected_branch_starting_at_its_name(self):
-        self.git('branch', 'rename-me')
-        self.addCleanup(self.git, 'branch', '-q', '-D', 'renamed')
-        self.key('shift+r')
-        self.go_to('3')
-        self.select_row('git-row-branch:rename-me')
-        self.key('shift+r')
-        self.wait_prompt('Rename branch')
-        self.assertEqual(self.s.row('git-prompt-field').get('accessibilityValue'), 'rename-me', 'the prompt does not start at the name')
-        self.s.act('set', 'git-prompt-field', 'renamed')
-        self.s.act('action', 'git-prompt', 'enter')
-        wait(lambda: 'renamed' in self.git('branch', '--format=%(refname:short)').split(), 'R did not rename the branch', seconds=10)
-        self.assertNotIn('rename-me', self.git('branch', '--format=%(refname:short)').split())
-
     def branches(self):
         return self.git('branch', '--format=%(refname:short)').split()
 
@@ -158,27 +132,3 @@ class GitViewBranches(GitViewFixture):
         self.s.act('action', 'git-menu', 'y')
         wait(lambda: 'rem-b' not in self.remote_branches(origin) and 'rem-b' not in self.branches(),
              'y did not delete both branches', seconds=15)
-
-    def test_d_on_a_merged_branch_asks_in_the_delete_menu_and_c_deletes_it(self):
-        self.git('branch', 'merged-b', 'main')
-        self.addCleanup(self.drop_branch, 'merged-b')
-        rs = self.ask_to_delete('merged-b')
-        self.assertEqual(self.s.row('git-menu-choice-c', rs).get('accessibilityLabel'), 'Delete local branch')
-        self.assertEqual(self.s.row('git-menu-choice-c', rs).get('accessibilityValue'), 'highlighted=1 enabled=1')
-        time.sleep(.5)
-        self.assertIn('merged-b', self.branches(), 'opening the menu deleted the branch')
-        self.s.act('action', 'git-menu', 'c')
-        wait(lambda: 'merged-b' not in self.branches(), 'c did not delete the merged branch', seconds=10)
-        self.assertFalse(self.s.has('git-menu'), 'the menu stays open')
-        self.assertFalse(self.s.has('git-write-error'), 'deleting a merged branch failed')
-
-    def test_an_unmerged_branch_asks_to_force_and_is_deleted_only_on_confirm(self):
-        self.git('branch', 'unmerged-b', 'feature-x')
-        self.addCleanup(self.drop_branch, 'unmerged-b')
-        self.ask_to_delete('unmerged-b')
-        self.s.act('action', 'git-menu', 'c')
-        self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == 'Force delete branch',
-                         'c on an unmerged branch did not ask to force delete it')
-        self.assertIn('unmerged-b', self.branches(), 'the branch was deleted before the question was answered')
-        self.s.act('action', 'git-menu', 'y')
-        wait(lambda: 'unmerged-b' not in self.branches(), 'y did not force delete the branch', seconds=10)

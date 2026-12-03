@@ -205,24 +205,6 @@ exec /bin/sh -c "$command"
         wait(lambda: self.s.has('sidebar-panel') and self.item('View', 'Hide Sidebar') and not self.item('View', 'Show Sidebar'),
              lambda: 'after Show Sidebar the View menu has %s' % titles())
 
-    def test_the_show_panes_check_follows_the_focused_app_window(self):
-        for key in ['selectedEnvironment', 'panesVisible']:
-            self.addCleanup(subprocess.run, ['defaults', 'delete', self.s.bundle_id, key], capture_output=True)
-        self.relaunch('-selectedEnvironment', 'Fixture')
-        environments = lambda: [self.environment(window) for window in self.app_windows()]
-        wait(lambda: len(environments()) == 1 and 'Fixture' in (environments()[0] or ''),
-             lambda: 'the app did not start on one Remote App Window: %s' % environments())
-        # The Local App Window that the link opens stays behind, and the Remote App Window keeps focus.
-        self.s.select(self.window)
-        wait(lambda: len(self.app_windows()) == 2, 'the select link opened no Local App Window')
-        self.assertEqual(self.item('View', 'Show Panes')['state'], 'off', 'Show Panes is checked before it is chosen')
-        self.s.act('menu', path=['View', 'Show Panes'])
-        wait(lambda: self.item('View', 'Show Panes')['state'] == 'on', 'Show Panes is not checked after it is chosen')
-        # A second link brings the Local App Window forward and focuses it.
-        self.s.select(self.window)
-        wait(lambda: self.item('View', 'Show Panes')['state'] == 'off',
-             'Show Panes stays checked after the Local App Window takes focus from the Remote App Window')
-
     @e2e('drawing:shell')
     def test_the_window_parts_are_where_the_swiftui_shell_put_them(self):
         self.addCleanup(self.choose_if_shown, 'Browser', 'Hide Browser')
@@ -250,14 +232,6 @@ exec /bin/sh -c "$command"
         self.s.act('menu', path=['File', 'New Muxify Window'])
         wait(lambda: len(self.app_windows()) == 2,
              lambda: 'New Muxify Window left %d App Windows' % len(self.app_windows()))
-
-    def test_a_select_link_acts_in_the_app_window_and_opens_no_other(self):
-        window = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'linked', '-c', str(self.s.root), '/bin/sh')
-        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', 'linked')
-        self.addCleanup(self.s.show, self.window)
-        self.s.show(window)
-        time.sleep(2)
-        self.assertEqual(len(self.app_windows()), 1, 'the select link opened another App Window')
 
     @e2e('seam:macos')
     def test_settings_opens_one_settings_window_on_two_presses(self):

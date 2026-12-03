@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import MuxifyCore
 import MuxifyTestSupport
@@ -61,5 +62,45 @@ final class ReopenAtLaunchTests: XCTestCase {
         XCTAssertEqual(reopen.cards(in: "Local", enabled: false, contents: contents, windows: []), [])
         // Turning the key on while Muxify runs waits for the next launch.
         XCTAssertEqual(reopen.cards(in: "Local", enabled: true, contents: contents, windows: []), [])
+    }
+
+    /// A launch on a server with none of the user's Sessions offers Start a Session… by itself, but not while Reopen at
+    /// launch makes the Sessions of the Dormant Topics: then it attaches to one of them, as at any launch.
+    @MainActor func testALaunchThatReopensTopicsOpensNoStartASessionPalette() async throws {
+        var dormant = TopicRecord(id: "dormant", title: "Dormant")
+        dormant.sessions = [.object(["id": .string("s-dormant"), "name": .string("work/dormant"), "directory": .string("/tmp")])]
+        let none = TmuxSnapshot(windows: [], clients: [], panes: [], serverRunning: true, serverID: "test")
+        let reopened = TmuxSnapshot(windows: [.fixture(sessionName: "work/dormant", topicID: "dormant")], clients: [], panes: [],
+                                    serverRunning: true, serverID: "test")
+        for reopens in [false, true] {
+            let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-reopen-\(UUID().uuidString).yaml").path
+            try (reopens ? "topics:\n  reopen_at_launch: true\n" : "").write(toFile: path, atomically: true, encoding: .utf8)
+            addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+            _ = NSApplication.shared
+            let link = FakeEnvironmentLink()
+            link.initial = [.topics(TopicContents(records: [dormant])), .snapshot(none)]
+            link.snapshotAnswer = none
+            link.runsRequests = true
+            // The Reopen makes the Topic's Session, which the next read of tmux shows.
+            link.requestAnswer = { _ in
+                link.snapshotAnswer = reopened
+                return .changed(TopicChange(topicID: "dormant"))
+            }
+            // Reopen at launch answers once per Environment name in a process, so each store has a name of its own.
+            let environment = RemoteEnvironment(name: "reopen-\(UUID().uuidString)", host: "box", username: "user")
+            let store = WorkspaceStore(configStore: ConfigStore(path: path), environment: environment, defaults: isolatedDefaults(),
+                                       visitStore: isolatedVisits()) { _ in link }
+            store.startLinkForTesting()
+            if reopens {
+                await eventually("the launch did not Reopen the Dormant Topic") { !link.requests.isEmpty && !store.changingTopic }
+                XCTAssertEqual(link.requests, [EnvironmentRequest(.reopen, target: .topic(.id("dormant")))])
+                // absence: no Start a Session… palette opens after the Reopen ends.
+                try await Task.sleep(for: .milliseconds(500))
+                XCTAssertFalse(store.palette.isOpen, "the Start a Session palette opened while Reopen at launch made the Sessions")
+            } else {
+                await eventually("a launch with no Session did not offer Start a Session…") { store.palette.isOpen }
+                guard case .startSession? = store.palette.flow else { return XCTFail("the palette is not Start a Session…") }
+            }
+        }
     }
 }

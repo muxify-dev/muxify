@@ -114,9 +114,6 @@ class CommandPalette(unittest.TestCase):
         wait(searched, 'no row %s for %r' % (key, text), seconds=20)
         return self.s.rows()
 
-    def topic_row_ids(self, rs):
-        return [key for key in self.s.ids(rs) if key.startswith('palette-row-topic-')]
-
     def session_row(self, sid):
         return 'palette-row-session:' + sid
 
@@ -194,12 +191,6 @@ class CommandPalette(unittest.TestCase):
         names = sorted(name for name in self.s.tmux('list-sessions', '-F', '#{session_name}').split() if name.startswith('gamma/main'))
         self.assertEqual(names, ['gamma/main', 'gamma/main+2'], 'New Session did not start exactly one more Session')
 
-    def test_a_folder_made_after_the_config_loaded_is_a_session_path_row_when_the_palette_opens(self):
-        late = self.s.root/'projects/latecomer'
-        late.mkdir()
-        self.s.open_palette('Go to…')
-        self.search('latecomer', self.session_path_row(late))
-
     @e2e('seam:terminal')
     def test_paste_path_on_a_session_path_row_types_its_path_at_the_prompt_without_enter(self):
         sid = self.new_session('sw-paste', self.beta)
@@ -242,21 +233,6 @@ class CommandPalette(unittest.TestCase):
              'the Session did not move into the new Topic', seconds=10)
         # ADR 0047: the moved Session keeps its own name as the base, whatever its folder is named.
         self.assertEqual(self.s.tmux('display-message', '-p', '-t', sid + ':', '#{session_name}'), 'sw-move-src/moved-by-move')
-
-    def test_move_into_a_topic_with_a_session_in_the_same_folder_joins_it_under_the_sessions_own_name(self):
-        """ADR 0047: a Topic groups Sessions, so a Session in the same folder as a member does not block the move."""
-        self.write_topic('sw-occupied', 'Sw occupied')
-        self.new_session('beta/sw-occupied', self.beta, topic='sw-occupied')
-        sid = self.new_session('sw-move-joins', self.beta)
-        self.s.show(self.window_of(sid))
-        self.open_move()
-        key = 'palette-row-topic-sw-occupied'
-        rs = self.s.wait_rows(lambda rs: self.s.has(key, rs), 'the Topic with a beta Session is not listed')
-        self.s.act('press', key)
-        wait(lambda: self.s.tmux_ok('show-options', '-qv', '-t', sid, '@muxify_topic').stdout.strip() == 'sw-occupied',
-             'the Session did not move into the Topic: ' + self.describe(key, rs), seconds=10)
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'Move did not close after the move')
-        self.assertEqual(self.s.tmux('display-message', '-p', '-t', sid + ':', '#{session_name}'), 'sw-move-joins/sw-occupied')
 
     def test_move_menu_item_is_disabled_when_topics_are_off(self):
         config = self.s.root/'config/muxify/config.yaml'
@@ -332,28 +308,6 @@ class CommandPalette(unittest.TestCase):
              'the running Session did not move into the Topic')
         self.s.wait_shown(self.window_of(sid))
         self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the Session move did not finish')
-
-    def test_visit_order_survives_an_app_restart(self):
-        windows = {}
-        for name in ['sw-first', 'sw-second']:
-            self.write_topic(name, 'Sw ' + name[3:])
-            windows[name] = self.window_of(self.new_session('beta/' + name, self.beta, topic=name))
-        self.s.show(windows['sw-first'])
-        self.s.show(windows['sw-second'])
-        self.s.show(self.base_window)
-        keys = ['palette-row-topic-sw-first', 'palette-row-topic-sw-second']
-
-        def order():
-            rs = self.s.open_palette('Go to…')
-            rs = self.s.wait_rows(lambda rs: all(self.s.has(key, rs) for key in keys), 'the Topics did not show')
-            self.close_palette()
-            return [key for key in self.topic_row_ids(rs) if key in keys]
-
-        self.assertEqual(order(), ['palette-row-topic-sw-second', 'palette-row-topic-sw-first'], 'the Topic visited last is not first')
-        self.s.restart_app(LAUNCH_ARGS)
-        self.s.show_sidebar_mode('board')
-        self.assertEqual(order(), ['palette-row-topic-sw-second', 'palette-row-topic-sw-first'], 'the restart lost the visit order')
-
 
 if __name__ == '__main__':
     unittest.main()

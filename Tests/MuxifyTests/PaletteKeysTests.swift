@@ -37,4 +37,21 @@ final class PaletteKeysTests: XCTestCase {
         palette.escape()
         XCTAssertFalse(palette.isOpen, "⎋ with no menu did not close the palette")
     }
+
+    @MainActor func testNewTopicFromCommandsGoesBackToTheSearchAndCloseAfterATitleMakesNoTopic() {
+        let link = FakeEnvironmentLink()
+        let store = store(on: link)
+        store.palette.toggle(.commands)
+        store.palette.query = "New Topic"
+        store.palette.run(.newTopic)
+        XCTAssertEqual(store.palette.breadcrumb?.contains("New Topic"), true, "the Command did not open its Text step")
+        store.palette.back()
+        XCTAssertEqual(store.palette.current?.name, CommandPaletteConfig.commands.name)
+        XCTAssertEqual(store.palette.query, "New Topic", "⌫ did not give the Commands search back")
+        store.palette.run(.newTopic)
+        store.palette.query = "Do not create this"
+        store.palette.close()
+        XCTAssertEqual(link.requests, [], "Close made a Topic")
+    }
+
 }

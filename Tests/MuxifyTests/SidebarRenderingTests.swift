@@ -30,6 +30,88 @@ final class SidebarRenderingTests: XCTestCase {
         XCTAssertGreaterThan(cut.ink, 0)
     }
 
+    /// The Sidebar puts `sidebar.titles.wrap` into the environment that CardHeader reads, and the card keeps its whole
+    /// formatted title, which it also gives as its accessibility label.
+    @MainActor func testTitlesWrapFalseFromTheConfigKeepsTheSidebarsLongCardTitleOnOneLine() throws {
+        let tail = " has a title long enough to need several lines in a card of the Sidebar"
+        let title = "sidebar:\n  formats:\n    topic:\n      title: '#{topic_title}\(tail)'\n"
+        var ink: [Bool: Int] = [:]
+        for wraps in [true, false] {
+            let link = FakeEnvironmentLink()
+            link.initial = [.topics(TopicContents(records: [TopicRecord(id: "layout-other", title: "layout-other")]))]
+            let store = store(on: link, config: title + (wraps ? "" : "  titles:\n    wrap: false\n"))
+            store.sessionsVisible = true
+            store.agentsVisible = false
+            XCTAssertEqual(store.config.sidebar.wrapsTitles, wraps)
+            let row = try XCTUnwrap(store.board.rows.first { $0.id == .topic("layout-other") })
+            XCTAssertEqual(store.cardText(row).title, "layout-other" + tail)
+            let host = NSHostingView(rootView: SidebarView(store: store).background(Color.white).environment(\.colorScheme, .light))
+            let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 180, height: 300), styleMask: .borderless, backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            defer { window.contentView = nil }
+            ink[wraps] = try snapshot(host).ink
+            withExtendedLifetime(window) {}
+        }
+        XCTAssertLessThan(try XCTUnwrap(ink[false]), try XCTUnwrap(ink[true]), "titles.wrap: false did not cut the long title to one line")
+    }
+
+    @MainActor func testEmptyWindowPartsDrawNoAppIconAndNoBadge() throws {
+        let config = try Config.load(path: "/config") { _ in
+            "sidebar:\n  formats:\n    window:\n      left: ''\n      right: ''\n      title: 'Hidden parts'\n"
+        }.get()
+        let window = TmuxWindow.fixture(paneTitle: "Hidden parts", command: "fish", paneCount: 3)
+        let context = SidebarFormat.Context(values: [.window_title: "Hidden parts"])
+        let hidden = config.sidebar.formats.windowRow(in: context, mode: .sessions)
+        let native = SidebarFormats.defaults.windowRow(in: context, mode: .sessions)
+        XCTAssertEqual(hidden.text, native.text, "the two rows must differ only in their parts")
+        let empty = try render(WindowRow(window: window, content: hidden, isSelected: false, tabCount: 2), typography: SidebarTypography())
+        let drawn = try render(WindowRow(window: window, content: native, isSelected: false, tabCount: 2), typography: SidebarTypography())
+        XCTAssertGreaterThan(empty.ink, 0)
+        XCTAssertLessThan(empty.ink, drawn.ink, "an empty left or right part still draws the app icon or a badge")
+    }
+
+    /// A switch between Topics and Sessions moves the pages of the real Sidebar and runs no card's body
+    /// (docs/adr/0074-motion-that-runs-every-frame-goes-through-core-animation.md).
+    @MainActor func testModeSwitchesOfTheRealSidebarRunNoCardBodies() throws {
+        let counted = BodyCount.isOn
+        BodyCount.isOn = true
+        defer { BodyCount.isOn = counted }
+        let topics = (0..<15).map { String(format: "burst-%02d", $0) }
+        let windows = topics.enumerated().map { index, id in
+            TmuxWindow.fixture(id: "@\(index + 1)", sessionID: "$\(index + 1)", sessionName: id, topicID: id)
+        }
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: topics.map { TopicRecord(id: $0, title: "Burst " + $0.suffix(2)) })),
+                        .snapshot(TmuxSnapshot(windows: windows, clients: [], panes: [], serverRunning: true, serverID: "test"))]
+        let store = store(on: link, config: "sidebar:\n  agents: false\n  animate_switching: true\n")
+        store.sessionsVisible = true
+        store.agentsVisible = false
+        let host = NSHostingView(rootView: SidebarView(store: store).environment(\._accessibilityReduceMotion, false)
+            .frame(width: 220, height: 600))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 600), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        func settle() {
+            window.layoutIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            waitForTheMainQueue()
+        }
+        func cards() -> Int { BodyCount.counts["SidebarCard", default: 0] + BodyCount.counts["TopicCard", default: 0] }
+        settle()
+        XCTAssertGreaterThan(cards(), 0, "the Sidebar drew no card")
+        let before = cards()
+        for number in 0..<10 {
+            store.sidebarMode = number.isMultiple(of: 2) ? .sessions : .board
+            settle()
+        }
+        let ran = cards() - before
+        XCTExpectFailure("bf1fc3a turned In Play always on, and TopicsModel cuts its list and Move steps only in Topics mode: each switch runs the Topic cards")
+        XCTAssertLessThanOrEqual(ran, 30, "10 mode switches ran the cards' bodies \(ran) times")
+        withExtendedLifetime(window) {}
+    }
+
     @MainActor func testHostedProductionSidebarObservesConfigEditsAndRecovery() throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-sidebar-tests-" + UUID().uuidString)

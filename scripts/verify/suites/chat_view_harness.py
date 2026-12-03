@@ -107,18 +107,6 @@ class ChatViewHarness(unittest.TestCase):
         row = self.s.row(row_id, rs)
         return row.get('accessibilityLabel') or row.get('accessibilityValue') or ''
 
-    def test_a_task_notification_is_one_line_that_opens_to_its_result(self):
-        rs = self.s.wait_rows(lambda rs: self.s.has('chat-row-4', rs), 'the notice did not show')
-        label = self.label('chat-row-4', rs)
-        self.assertIn('Agent "Find callers" completed', label)
-        self.assertIn('33 tools · 9 min', label)
-        self.assertNotIn('<task-notification>', label, 'the notice shows the XML')
-        self.assertNotIn('Parse is called from 3 files.', label, 'a closed notice shows its result')
-        self.s.act('press', 'chat-row-4')
-        rs = self.s.wait_rows(lambda rs: self.s.row('chat-row-4', rs).get('accessibilityValue') == 'open', 'the notice did not open')
-        self.assertIn('Parse is called from 3 files.', self.label('chat-row-4', rs))
-        self.s.act('press', 'chat-row-4')
-
     def test_a_run_of_tool_calls_is_one_group_that_opens_and_stays_open_as_it_grows(self):
         rs = self.s.wait_rows(lambda rs: self.s.has('chat-group-9', rs), 'the Tool group did not show')
         self.assertEqual(self.s.row('chat-group-9', rs).get('accessibilityValue'), 'closed')

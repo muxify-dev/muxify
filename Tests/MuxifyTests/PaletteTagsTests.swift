@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+import MuxifyTestSupport
 
 final class PaletteTagsTests: XCTestCase {
     private func tag(_ name: String) -> Tag { Tag(name: name)! }
@@ -134,5 +135,130 @@ final class PaletteTagsTests: XCTestCase {
         palette.begin(.text(.tags(TagField(mode: .editTags(TopicRecord(id: "t")), defined: colored, chips: [tag("work"), tag("gone")]))))
         XCTAssertEqual(palette.fieldChips.map(\.color), [.pair(light: .system(.blue), dark: .rgb(red: 1, green: 2, blue: 3)), nil],
                        "a Tag the Config no longer defines has no colour, so the chip keeps the palette's colour")
+    }
+
+    // MARK: New Topic and Edit Tags on a store
+
+    /// `topics.tags` of the store tests, in this Config order.
+    private let tagsConfig = "topics:\n  tags:\n    release: {}\n    backend: {}\n    ops: {}\n    docs: {}\n"
+
+    private func tagged(_ id: String, _ names: [String]) -> TopicRecord {
+        var record = TopicRecord(id: id, title: id)
+        record.tags = Set(names.map(tag))
+        return record
+    }
+
+    @MainActor
+    private func tagRowIDs(_ store: WorkspaceStore) -> [String] {
+        store.palette.results.rows.map(\.id).filter { $0.hasPrefix("tag-") }
+    }
+
+    /// Waits until the store sent `count` requests and has their answers, and returns the last one.
+    @MainActor
+    private func sent(_ count: Int, on link: FakeEnvironmentLink, by store: WorkspaceStore) async -> EnvironmentRequest? {
+        await eventually("the store did not send request \(count)") { link.requests.count >= count && !store.changingTopic }
+        return link.requests.last
+    }
+
+    @MainActor
+    func testALoneHashInNewTopicListsEveryConfigTagInConfigOrderAlsoTheOnesNoTopicHas() {
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [tagged("open", ["release", "backend"])]))]
+        let store = store(on: link, config: tagsConfig)
+        store.presentNewTopic()
+        store.palette.query = "Ship it #"
+        XCTAssertEqual(tagRowIDs(store), ["tag-release", "tag-backend", "tag-ops", "tag-docs"])
+        XCTAssertEqual(store.palette.results.rows.map(\.trailing), ["1 Topic", "1 Topic", "0 Topics", "0 Topics"])
+    }
+
+    @MainActor
+    func testReturnOrTabOnATagRowMakesAChipAlsoOfATagThatNoTopicHasAndTakesTheDraftOutOfTheField() {
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [tagged("open", ["release"])]))]
+        let store = store(on: link, config: tagsConfig)
+        store.presentNewTopic()
+        store.palette.query = "Ship it #rel"
+        XCTAssertEqual(tagRowIDs(store).first, "tag-release")
+        store.palette.acceptSelected()
+        XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("release")], "↩ on the Tag row did not make a chip")
+        XCTAssertEqual(store.palette.query, "Ship it ")
+        XCTAssertEqual(tagRowIDs(store), [], "the Tag rows stay without a draft")
+        XCTAssertEqual(link.requests, [], "↩ on a Tag row made the Topic")
+
+        store.palette.query = "Ship it #doc"
+        XCTAssertEqual(tagRowIDs(store), ["tag-docs"], "the Tag that no record has is not suggested")
+        XCTAssertTrue(store.palette.handleFlow(KeyTrigger(modifiers: [], key: .special(.tab))))
+        XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("release"), tag("docs")], "⇥ on the Tag row did not make a chip")
+        XCTAssertEqual(store.palette.query, "Ship it ")
+    }
+
+    @MainActor
+    func testEditTagsWritesTheChipsThatTheKeysLeaveAndAnEmptyFieldRemovesEveryTag() async {
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [tagged("keys", ["release", "backend", "ops"]), tagged("empty", ["ops", "backend"])]))]
+        let store = store(on: link, config: tagsConfig)
+
+        store.presentEditTags(of: "keys")
+        XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("release"), tag("backend"), tag("ops")])
+        XCTAssertTrue(store.palette.receiveChipKey(.left(caretAtStart: true)))
+        XCTAssertTrue(store.palette.receiveChipKey(.deleteBackward(textIsEmpty: true)))
+        XCTAssertEqual(store.palette.stepNote?.hasPrefix("Removes: #ops"), true, String(describing: store.palette.stepNote))
+        store.palette.acceptSelected()
+        let rest = await sent(1, on: link, by: store)
+        XCTAssertEqual(rest, EnvironmentRequest(.tags(.set([tag("release"), tag("backend")])), target: .topic(.id("keys"))))
+        XCTAssertFalse(store.palette.isOpen, "↩ did not close Edit Tags")
+
+        store.presentEditTags(of: "empty")
+        let chips = store.palette.flow?.tagField?.chipField.chips ?? []
+        XCTAssertEqual(Set(chips), [tag("ops"), tag("backend")])
+        store.palette.back()
+        XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, Array(chips.prefix(1)), "⌫ in the empty field did not remove the last chip")
+        XCTAssertEqual(store.palette.stepNote?.hasPrefix("Removes: \(chips[1])"), true, String(describing: store.palette.stepNote))
+        store.palette.back()
+        XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [])
+        XCTAssertEqual(store.palette.breadcrumb, "empty › Edit Tags", "⌫ with no chip left the step")
+        store.palette.acceptSelected()
+        let none = await sent(2, on: link, by: store)
+        XCTAssertEqual(none, EnvironmentRequest(.tags(.set([])), target: .topic(.id("empty"))))
+    }
+
+    @MainActor
+    func testEditTagsKeepsATagTheConfigNoLongerDefinesAsAChipThatItRemovesButNeverAddsAgain() async {
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [tagged("orphan", ["ops", "gone"])]))]
+        let store = store(on: link, config: tagsConfig)
+        store.presentEditTags(of: "orphan")
+        XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("ops"), tag("gone")])
+        store.palette.back()
+        XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("ops")])
+        store.palette.query = "gone"
+        XCTAssertFalse(store.palette.handleFlow(KeyTrigger(modifiers: [], key: .character(" "))), "a space made a chip of the Tag")
+        store.palette.query = "gone "
+        XCTAssertEqual(store.palette.stepNote, "gone is not a Tag in topics.tags. Remove it, or add the Tag to the Config.")
+        store.palette.acceptSelected()
+        XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("ops")])
+        XCTAssertEqual(link.requests, [], "↩ wrote with a refused word in the field")
+        store.palette.query = ""
+        store.palette.acceptSelected()
+        let request = await sent(1, on: link, by: store)
+        XCTAssertEqual(request, EnvironmentRequest(.tags(.set([tag("ops")])), target: .topic(.id("orphan"))))
+    }
+
+    @MainActor
+    func testWithNoTopicsTagsNewTopicKeepsHashWordsInTheTitleAndEditTagsIsNotOffered() async {
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [tagged("active", ["ops"])]))]
+        let store = store(on: link)
+        store.showTopic(.topic("active"))
+        XCTAssertTrue(store.palette.commands.contains(.renameTopic), "the Topic is not active")
+        XCTAssertFalse(store.palette.commands.contains(.editTags), "Edit Tags… is offered with no topics.tags")
+
+        store.presentNewTopic()
+        store.palette.query = "Fix #123 #ops"
+        XCTAssertEqual(tagRowIDs(store), [], "a # word shows Tag rows with no topics.tags")
+        XCTAssertEqual(store.palette.stepNote?.hasPrefix("Makes an empty Topic"), true, String(describing: store.palette.stepNote))
+        store.palette.acceptSelected()
+        let request = await sent(1, on: link, by: store)
+        XCTAssertEqual(request, EnvironmentRequest(.create(title: "Fix #123 #ops", tags: nil)))
     }
 }

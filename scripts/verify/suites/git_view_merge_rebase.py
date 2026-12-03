@@ -1,5 +1,4 @@
-"""The Git View's merges and rebases: the operation menu of m, M and its merge menu, and r and its simple
-rebase.
+"""The Git View's merges: M and its merge menu, a merge that conflicts, and the operation menu of m.
 
 The Git View's keys and accessibility identifiers are in git_view_fixture.py.
 
@@ -64,18 +63,6 @@ class GitViewMergeRebase(GitViewFixture):
     def parents(self):
         return len(self.git('rev-list', '--parents', '-1', 'HEAD').split()) - 1
 
-    def test_shift_m_then_f_fast_forwards_and_shows_a_pill_that_names_the_branch(self):
-        self.merge_fixture('ahead')
-        self.ask_merge()
-        self.s.act('action', 'git-menu', 'f')
-        # The Pill lives 1.5 seconds, so it is read as soon as it shows.
-        rs = self.s.wait_rows(lambda rs: self.s.has('pill', rs), 'the merge showed no Pill', seconds=10)
-        pill = self.s.row('pill', rs)
-        self.assertEqual((pill.get('accessibilityLabel'), pill.get('accessibilityValue')), ('Merged', 'confirmation: m-side'))
-        wait(lambda: self.git('rev-parse', 'HEAD').strip() == self.git('rev-parse', 'm-side').strip(), 'f did not fast-forward', seconds=10)
-        self.assertEqual(self.parents(), 1, 'a fast-forward made a merge commit')
-        self.assertFalse(self.s.has('git-write-error'), 'the merge failed')
-
     @e2e('journey:git-loop')
     def test_a_merge_that_conflicts_stays_in_progress_and_m_continues_it_and_c_opens_its_commit(self):
         self.merge_fixture('conflict')
@@ -97,59 +84,3 @@ class GitViewMergeRebase(GitViewFixture):
         self.s.act('action', 'git-menu', 'c')
         wait(lambda: not self.in_progress(), 'm then c did not conclude the merge', seconds=10)
         self.assertEqual(self.parents(), 2)
-
-    def rebase_fixture(self, kind):
-        """Sets the fixture's changes aside and makes `r-base`, one commit off main's tip: `clean` on a new file, `conflict`
-        on `conflict.txt`, which a commit on a new branch `r-work` (the one you're on) also changed. Everything is put
-        back after the check."""
-        self.git('stash', 'push', '-q', '-u', '-m', 'e2e rebase')
-        before = self.git('rev-parse', 'HEAD').strip()
-        self.addCleanup(self.undo_rebase, before)
-        name = 'conflict.txt' if kind == 'conflict' else 'rebased.txt'
-        self.git('checkout', '-q', '-b', 'r-work')
-        (self.repo/'work.txt' if kind == 'clean' else self.repo/name).write_text('work\n')
-        self.git('add', '-A')
-        self.git('commit', '-q', '-m', 'work change')
-        self.git('checkout', '-q', '-b', 'r-base', 'main')
-        (self.repo/name).write_text('base\n')
-        self.git('add', '-A')
-        self.git('commit', '-q', '-m', 'base change')
-        self.git('checkout', '-q', 'r-work')
-        return before
-
-    def undo_rebase(self, before):
-        self.git_try('rebase', '--abort')
-        self.git_retry('checkout', '-q', '-f', 'main')
-        self.git_retry('branch', '-q', '-D', 'r-work')
-        self.git_retry('branch', '-q', '-D', 'r-base')
-        self.git_retry('reset', '-q', '--hard', before)
-        self.git_retry('stash', 'pop', '-q', '--index')
-        # The Git View keeps what it last read, and the next check may show it before reading again: read it here.
-        self.open_git_view()
-        self.key('shift+r')
-        self.go_to('3')
-        self.s.wait_rows(lambda rs: self.s.has('git-row-branch:main', rs) and not self.s.has('git-row-branch:r-work', rs),
-                         'the Git View did not read the branches again')
-        self.close_git_view()
-
-    def ask_rebase(self, branch='r-base'):
-        # R renames in Branches, so it comes first, from Changes.
-        self.key('1')
-        self.key('shift+r')
-        self.go_to('3')
-        self.select_row('git-row-branch:' + branch)
-        self.key('r')
-        return self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == "Rebase 'r-work'", 'r did not open the rebase menu')
-
-    def test_r_offers_the_simple_rebase_and_s_rebases_onto_the_branch(self):
-        self.rebase_fixture('clean')
-        base = self.git('rev-parse', 'r-base').strip()
-        rs = self.ask_rebase()
-        self.assertEqual(self.s.row('git-menu-choice-s', rs).get('accessibilityLabel'), "Simple rebase onto 'r-base'")
-        self.s.act('action', 'git-menu', 's')
-        wait(lambda: self.git('rev-parse', 'HEAD^').strip() == base, 's did not rebase onto r-base', seconds=10)
-        self.assertEqual(self.git('symbolic-ref', '--short', 'HEAD').strip(), 'r-work')
-        self.assertEqual(self.git('log', '-1', '--format=%s').strip(), 'work change')
-        self.assertFalse(self.in_progress(), 'a clean rebase stayed in progress')
-        self.assertFalse(self.s.has('git-write-error'), 'the rebase failed')
-

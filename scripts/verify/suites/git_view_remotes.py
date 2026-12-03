@@ -1,5 +1,5 @@
-"""The Git View and remotes: fetching and the credential prompt, pushing, pulling, and o, which opens
-a branch's pull request or a commit's page in the browser.
+"""The Git View and remotes: fetching and the credential prompt, and o, which opens a branch's pull request in the
+browser.
 
 The Git View's keys and accessibility identifiers are in git_view_fixture.py.
 
@@ -28,19 +28,6 @@ class GitViewRemotes(GitViewFixture):
         self.git('config', 'branch.main.remote', 'origin')
         self.git('config', 'branch.main.merge', 'refs/heads/main')
         return origin
-
-    def test_f_in_changes_fetches_all_remotes_and_the_counts_update(self):
-        self.remote_one_commit_ahead('fetch-plain')
-        # Only in Changes.
-        self.key('2')
-        self.key('f')
-        time.sleep(1)
-        self.assertNotIn('origin/main', self.git('branch', '-r'), 'f fetched in History')
-        self.key('1')
-        self.key('f')
-        self.s.wait_rows(lambda rs: '↑0 ↓1 vs origin/main' in self.toolbar(rs), 'f did not fetch, or the counts did not update', seconds=15)
-        self.assertNotIn('Fetching…', self.toolbar())
-        self.assertFalse(self.s.has('git-write-error'), 'the fetch failed')
 
     def fake_ssh(self, name):
         """An ssh for git's core.sshCommand that, once the file `go` exists, asks for a passphrase through SSH_ASKPASS
@@ -100,10 +87,6 @@ class GitViewRemotes(GitViewFixture):
         self.assertFalse(self.s.has('git-write-error'), 'the fetch failed')
         self.assertEqual(answers.read_text().split(), ['wrong', 'right'])
 
-    def remote_main(self, origin):
-        return subprocess.run(['/usr/bin/git', '--git-dir', str(origin), 'rev-parse', '--verify', '-q', 'main'],
-                              capture_output=True, text=True).stdout.strip()
-
     def push_from_a_clone(self, origin, name, file='clone.txt'):
         """Another clone pushes a commit that adds `file` to the remote's main, and fetches nothing here."""
         clone = self.s.root/(name + '-clone')
@@ -112,109 +95,6 @@ class GitViewRemotes(GitViewFixture):
         identity = ['-c', 'user.name=Verifier', '-c', 'user.email=verifier@example.invalid']
         for args in [['add', file], ['commit', '-q', '-m', 'clone commit'], ['push', '-q', 'origin', 'main']]:
             subprocess.run(['/usr/bin/git', '-C', str(clone)] + identity + args, check=True)
-
-    def read_upstream(self):
-        """Reads the repository again, which was read when the Git View opened, before the check made its remote."""
-        self.key('shift+r')
-        self.s.wait_rows(lambda rs: 'no upstream' not in self.toolbar(rs), 'the Git View does not show the upstream', seconds=15)
-
-    def commit_here(self, message):
-        """An empty commit on main, taken back after the check."""
-        before = self.git('rev-parse', 'HEAD').strip()
-        self.git('commit', '-q', '--allow-empty', '-m', message)
-        self.addCleanup(self.take_back, before)
-
-    def test_shift_p_pushes_new_commits_and_the_counts_update(self):
-        origin = self.bare_remote('push-plain')
-        self.commit_here('to push')
-        self.key('f')
-        # Without an upstream the counts are against main, which is origin/main too, so a read from before
-        # `push -u` set the upstream shows the same counts, and shift+p would ask for an upstream.
-        self.s.wait_rows(lambda rs: 'no upstream' not in self.toolbar(rs) and '↑1 ↓0 vs origin/main' in self.toolbar(rs),
-                         'the Git View does not count the commit as unpushed to the upstream', seconds=15)
-        self.key('3')
-        self.key('shift+p')
-        try:
-            wait(lambda: self.remote_main(origin) == self.git('rev-parse', 'HEAD').strip(), 'shift+p did not push main', seconds=15)
-        except AssertionError:
-            rs = self.s.rows()
-            self.fail('shift+p did not push main: the toolbar says %r, the error says %r' % (
-                self.toolbar(rs), self.s.row('git-write-error', rs).get('accessibilityLabel')))
-        self.s.wait_rows(lambda rs: '↑0 ↓0 vs origin/main' in self.toolbar(rs) and 'Pushing…' not in self.toolbar(rs),
-                         'the counts do not update after the push', seconds=15)
-        self.assertFalse(self.s.has('git-write-error'), 'the push failed')
-        self.assertFalse(self.s.has('git-menu'), 'a plain push asked')
-
-    def test_shift_p_without_an_upstream_asks_for_one_starting_at_origin_and_the_branch_and_sets_it(self):
-        origin = self.bare_remote('push-upstream', tracking=False)
-        self.assertEqual(self.remote_main(origin), '')
-        self.key('shift+r')
-        self.s.wait_rows(lambda rs: 'no upstream' in self.toolbar(rs), 'the Git View still shows an upstream', seconds=15)
-        self.key('shift+p')
-        self.wait_prompt("Enter upstream as '<remote> <branch>'")
-        self.assertEqual(self.s.row('git-prompt-field').get('accessibilityValue'), 'origin main', 'the prompt does not start at origin and the branch')
-        # ↩ pushes and sets the upstream.
-        self.s.act('action', 'git-prompt', 'enter')
-        wait(lambda: self.remote_main(origin) == self.git('rev-parse', 'HEAD').strip(), 'the push did not reach the remote', seconds=15)
-        self.s.wait_rows(lambda rs: 'no upstream' not in self.toolbar(rs) and '↑0 ↓0 vs origin/main' in self.toolbar(rs),
-                         'the upstream was not set', seconds=15)
-        self.assertEqual(self.git('config', 'branch.main.remote').strip(), 'origin')
-        self.assertEqual(self.git('config', 'branch.main.merge').strip(), 'refs/heads/main')
-
-    def test_shift_p_on_a_diverged_branch_asks_to_force_push_and_only_a_confirmation_does(self):
-        origin = self.bare_remote('push-force')
-        self.push_from_a_clone(origin, 'push-force')
-        self.commit_here('diverging')
-        theirs = self.remote_main(origin)
-        self.key('f')
-        self.s.wait_rows(lambda rs: '↑1 ↓1 vs origin/main' in self.toolbar(rs), 'the branch does not show as diverged', seconds=15)
-        self.key('shift+p')
-        rs = self.s.wait_rows(lambda rs: self.s.has('git-menu', rs), 'P did not ask before a force push')
-        self.assertEqual(self.s.row('git-menu', rs).get('accessibilityLabel'), 'Force push?')
-        # ⎋ changes nothing.
-        self.s.act('action', 'git-menu', 'escape')
-        self.s.wait_rows(lambda rs: not self.s.has('git-menu', rs), 'escape did not close the menu')
-        time.sleep(.5)
-        self.assertEqual(self.remote_main(origin), theirs, 'escape pushed')
-        # ↩ force pushes, with the lease.
-        self.key('shift+p')
-        self.s.wait_rows(lambda rs: self.s.has('git-menu', rs), 'P did not ask again')
-        self.s.act('action', 'git-menu', 'enter')
-        wait(lambda: self.remote_main(origin) == self.git('rev-parse', 'HEAD').strip(), 'the force push did not reach the remote', seconds=15)
-        self.s.wait_rows(lambda rs: '↑0 ↓0 vs origin/main' in self.toolbar(rs), 'the counts do not update after the force push', seconds=15)
-        self.assertFalse(self.s.has('git-write-error'), 'the force push failed')
-
-    def test_a_pull_waits_in_the_write_queue_and_the_toolbar_says_pulling(self):
-        go, answers = self.fake_ssh('pull-ssh-bin')
-        origin = self.s.root/'pull-ssh.git'
-        self.remote_one_commit_ahead('pull-ssh', url='ssh://fake.invalid' + str(origin))
-        before = self.git('rev-parse', 'HEAD').strip()
-        self.addCleanup(self.take_back, before, 'remote.txt')
-        question = "Enter passphrase for key '/fake/id':"
-        self.read_upstream()
-        # Space stages or unstages the change as the Git View last read it. The check before this one staged new.txt in
-        # the app, and its clean-up unstaged it behind the app's back. The Git View opens again on the snapshot it read
-        # last and reads the repository after it, so under load it still showed new.txt staged here: space queued an
-        # unstage, and nothing was staged after the pull.
-        self.s.wait_rows(lambda rs: self.status(self.s.row('git-row-change:new.txt', rs)) == '??',
-                         'the Git View does not show new.txt untracked', seconds=15)
-        self.select_row('git-row-change:new.txt')
-        self.key('p')
-        self.s.wait_rows(lambda rs: 'Pulling…' in self.toolbar(rs), 'the toolbar does not show Pulling…')
-        # Staging waits behind the pull, in the write queue.
-        self.addCleanup(self.git, 'reset', '-q', '--', 'new.txt')
-        self.key('space')
-        go.touch()
-        rs = self.wait_prompt(question)
-        self.assertTrue(self.s.has('git-prompt-secret', rs), 'the passphrase is not hidden')
-        time.sleep(1)
-        self.assertNotIn('A  new.txt', self.porcelain(), 'space staged while the pull waited')
-        self.s.act('set', 'git-prompt-field', 'right')
-        self.s.act('action', 'git-prompt', 'enter')
-        wait(lambda: (self.repo/'remote.txt').exists(), 'the pull did not end', seconds=20)
-        wait(lambda: 'A  new.txt' in self.porcelain(), 'the staging did not run after the pull', seconds=15)
-        self.assertEqual(answers.read_text().split(), ['right'])
-        self.s.wait_rows(lambda rs: 'Pulling…' not in self.toolbar(rs), 'the toolbar still shows Pulling…', seconds=15)
 
     def stored_tabs(self):
         return self.s.tmux('show-options', '-wqv', '-t', self.window, '@muxify_tabs').split()
@@ -236,10 +116,6 @@ class GitViewRemotes(GitViewFixture):
         self.select_row('git-row-branch:' + branch)
         self.key('o')
 
-    def banner(self):
-        self.s.wait_rows(lambda rs: self.s.has('git-write-error', rs), 'o showed no banner', seconds=10)
-        return self.s.row('git-write-error').get('accessibilityValue')
-
     @e2e('seam:webkit')
     def test_o_on_a_branch_with_an_upstream_opens_its_pull_request_page_in_the_browser_and_closes_the_popup(self):
         self.addCleanup(self.close_browser_tabs)
@@ -253,23 +129,6 @@ class GitViewRemotes(GitViewFixture):
         wait(lambda: not self.is_open(), 'the popup Git View did not close', seconds=10)
         wait(lambda: 'WKWebView' in self.s.driver('responder')['responders'], 'the page did not get Focus')
 
-    def test_o_on_a_branch_with_no_upstream_a_host_nobody_claims_and_a_url_that_does_not_parse_says_why_and_opens_nothing(self):
-        self.addCleanup(self.close_browser_tabs)
-        self.press_o_on('feature-x')
-        self.assertEqual(self.banner(), 'Cannot open a pull request for a branch with no upstream')
-        self.git('remote', 'add', 'other', 'git@other.muxify.test:owner/repo.git')
-        self.addCleanup(self.git, 'remote', 'remove', 'other')
-        self.git('config', 'branch.feature-x.remote', 'other')
-        self.git('config', 'branch.feature-x.merge', 'refs/heads/feature-x')
-        self.key('o')
-        wait(lambda: self.banner() == 'Unsupported git service', 'the banner does not name the unclaimed host')
-        self.git('remote', 'set-url', 'other', 'git@git.muxify.test')
-        self.key('o')
-        wait(lambda: self.banner() == 'Failed to parse repo information from url', 'the banner does not say the URL fails to parse')
-        time.sleep(.5)
-        self.assertEqual(self.stored_tabs(), [], 'o opened a page')
-        self.assertTrue(self.is_open(), 'the Git View closed')
-
     def test_o_does_nothing_in_changes(self):
         self.addCleanup(self.close_browser_tabs)
         self.track('main', 'git@git.muxify.test:owner/repo.git')
@@ -279,16 +138,3 @@ class GitViewRemotes(GitViewFixture):
         self.assertEqual(self.stored_tabs(), [], 'o opened a page in Changes')
         self.assertFalse(self.s.has('git-write-error'))
         self.assertTrue(self.is_open())
-
-    def test_o_on_a_commit_in_history_opens_its_page_on_origin_and_closes_the_popup(self):
-        self.addCleanup(self.close_browser_tabs)
-        self.git('remote', 'add', 'origin', 'git@git.muxify.test:owner/repo.git')
-        self.addCleanup(self.git, 'remote', 'remove', 'origin')
-        head = self.git('rev-parse', 'HEAD').strip()
-        self.go_to('2')
-        self.select_row('git-row-commit:' + head)
-        self.key('o')
-        link = 'https://git.muxify.test/owner/repo/commit/' + head
-        wait(lambda: link in self.stored_tabs(), 'o did not open %s; Tabs are %s' % (link, self.stored_tabs()), seconds=10)
-        self.assertEqual(len(self.stored_tabs()), 1)
-        wait(lambda: not self.is_open(), 'the popup Git View did not close', seconds=10)

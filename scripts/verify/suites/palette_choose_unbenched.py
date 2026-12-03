@@ -98,39 +98,6 @@ class PaletteChooseUnbenched(PaletteFixture):
         # All four checked, so all above the line, in the order the positions gave.
         self.wait_board(['topic-cu-p', 'topic-cu-c', 'topic-cu-b', 'topic-cu-d', 'topic-cu-a', LINE], 'cu-')
 
-    def test_command_return_on_a_position_gives_the_cards_with_none_their_list_order_and_ends(self):
-        s = self.s
-        for order, name in enumerate(['cr-a', 'cr-b', 'cr-c', 'cr-d']):
-            self.topic(name, order=order)
-        self.store.place_bench_line(above=2)
-        key = lambda name: 'palette-row-topic-cr-' + name
-        rows = lambda rs: [k for k in s.ids(rs) if k.startswith('palette-row-topic-cr-')]
-        s.wait_rows(lambda rs: s.has('topic-cr-b', rs) and not s.has('topic-cr-c', rs), 'the Bench line is not after cr-b')
-        self.s.run_command('Choose Unbenched…')
-        s.wait_rows(lambda rs: 'Choose Unbenched › Check' in self.text('palette-breadcrumb', rs) and len(rows(rs)) == 4, 'no check step')
-        s.act('press', key('d'))   # check cr-d, which was below it
-        s.act('press', key('c'))   # and cr-c
-        s.act('action', 'palette-search', 'Accept')
-        s.wait_rows(lambda rs: 'Position 1' in self.text('palette-breadcrumb', rs), 'Position 1 did not open')
-        s.act('press', 'palette-row-position-topic-cr-d')
-        s.wait_rows(lambda rs: 'Position 2' in self.text('palette-breadcrumb', rs), 'Position 2 did not open')
-        s.act('action', 'palette-search', 'Confirm')
-        # d first, then a, b and c in the order the step listed them.
-        s.wait_rows(lambda rs: not s.has('palette-search', rs), lambda: 'Confirm did not end the Command: %s' % s.ids(s.rows())[:12])
-        self.wait_board(['topic-cr-d', 'topic-cr-a', 'topic-cr-b', 'topic-cr-c', LINE], 'cr-')
-
-    def test_raise_and_lower_the_bench_line_commands_move_the_line_past_one_card(self):
-        s = self.s
-        for order, name in enumerate(['rl-a', 'rl-b', 'rl-c']):
-            self.topic(name, order=order)
-        self.store.place_bench_line(above=2)
-        s.wait_rows(lambda rs: s.has('topic-rl-b', rs) and not s.has('topic-rl-c', rs), 'the Bench line is not after rl-b')
-        self.s.run_command('Raise the Bench line')
-        self.wait_board(['topic-rl-a', LINE], 'rl-')
-        self.s.run_command('Lower the Bench line')
-        self.s.run_command('Lower the Bench line')
-        self.wait_board(['topic-rl-a', 'topic-rl-b', 'topic-rl-c', LINE], 'rl-')
-
     def test_replace_from_bench_puts_the_chosen_card_in_its_position_and_goes_to_it(self):
         s = self.s
         window = self.topic('rfb-a', order=0, session=True)
@@ -153,23 +120,6 @@ class PaletteChooseUnbenched(PaletteFixture):
         s.wait_shown(incoming)
         self.select(window)
         self.assertTrue(self.absent('Replace from Bench…'), 'Replace from Bench… shows on a Benched card')
-
-    def test_move_topic_down_and_up_step_past_the_bench_line_and_keep_the_location(self):
-        s = self.s
-        self.topic('mv-a', order=0, session=True)
-        window = self.topic('mv-b', order=1, session=True)
-        self.topic('mv-c', order=2)
-        self.topic('mv-d', order=3)
-        self.store.place_bench_line(above=2)
-        s.wait_rows(lambda rs: s.has('topic-mv-a', rs), 'the Topics did not appear')
-        self.select(window)
-        # The hidden Bench shows the Location's card under the line.
-        self.s.run_command('Move Topic Down')
-        self.wait_board(['topic-mv-a', LINE, 'topic-mv-b'], 'mv-')
-        s.wait_shown(window)
-        self.s.run_command('Move Topic Up')
-        self.wait_board(['topic-mv-a', 'topic-mv-b', LINE], 'mv-')
-        s.wait_shown(window)
 
     def test_move_topic_up_unbenches_the_opened_no_topic_session_and_move_topic_down_is_not_offered(self):
         s = self.s

@@ -301,11 +301,7 @@ final class WorkspaceStore {
     }
 
     private func showGoFailure(_ message: String) {
-        let alert = NSAlert()
-        alert.messageText = "Could not go there"
-        alert.informativeText = message
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        showAlert("Could not go there", message)
     }
 
     /// The Sidebar drag: the card goes next to another card.
@@ -1008,11 +1004,7 @@ final class WorkspaceStore {
 
     /// Shows an alert with an OK button. A test replaces it to read what the App Window says.
     @ObservationIgnored var showAlert: (_ title: String, _ text: String) -> Void = { title, text in
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.informativeText = text
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        ModalAlert.show(ModalAlert.Request(title: title, text: text))
     }
 
     /// A Location can name a Window before a read lists it, so that first read records the visit too.
@@ -2747,12 +2739,11 @@ final class WorkspaceStore {
         guard isConnected else { return }
         guard remoteConfig != nil, let path = remoteConfigPath else {
             let file = remoteConfigPath.map { Paths.tildify($0, home: homeDirectory) } ?? "~/.config/muxify/config.yaml"
-            let alert = NSAlert()
-            alert.messageText = "\(environmentName) has no Muxify Config"
-            alert.informativeText = "This App Window uses your local Config. To give \(environmentName) its own, create \(file) there."
-            alert.addButton(withTitle: "Open Local Config")
-            alert.addButton(withTitle: "Cancel")
-            if alert.runModal() == .alertFirstButtonReturn { configStore.openInEditor() }
+            let pressed = ModalAlert.show(ModalAlert.Request(
+                title: "\(environmentName) has no Muxify Config",
+                text: "This App Window uses your local Config. To give \(environmentName) its own, create \(file) there.",
+                buttons: ["Open Local Config", "Cancel"]))
+            if pressed == 0 { configStore.openInEditor() }
             return
         }
         guard let sessionID = selectedWindow?.sessionID ?? windows.first?.sessionID else { return }

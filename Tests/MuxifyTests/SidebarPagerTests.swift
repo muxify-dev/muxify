@@ -262,6 +262,41 @@ final class SidebarPagerTests: XCTestCase {
         XCTAssertEqual(slide.position, 0, "a swipe moved the pages with animation off")
     }
 
+    func testWithAnimationOffAFullSwipeStillSwitchesAtOnceAndAnimationBackOnPreviewsTheSwipeAgain() {
+        let slide = pages.slide
+        model.animates = false
+        settle()
+        slide.track(-120)
+        XCTAssertEqual(slide.position, 0, "a swipe moved the pages with animation off")
+        let destination = slide.release(translation: -120, velocity: -2000, cancelled: false)
+        XCTAssertEqual(destination, .sessions, "a swipe with animation off did not switch to Sessions")
+        model.mode = destination
+        slide.settle(destination)
+        settle()
+        XCTAssertEqual(slide.position, 1)
+        XCTAssertFalse(slide.isMoving, "the switch with animation off animated")
+        XCTAssertNil(pages.hosts[0].layer?.animation(forKey: "slide"))
+
+        model.mode = .board
+        settle()
+        model.animates = true
+        settle()
+        slide.track(-80)
+        XCTAssertEqual(slide.position, 0.4, accuracy: 0.0001, "animation turned back on did not preview the swipe")
+    }
+
+    func testASwipePastEitherEndStaysOnThatView() {
+        let slide = pages.slide
+        slide.track(120)
+        XCTAssertEqual(slide.release(translation: 120, velocity: 2000, cancelled: false), .board, "a swipe right on Topics left Topics")
+        model.animates = false
+        settle()
+        model.mode = .sessions
+        settle()
+        slide.track(-120)
+        XCTAssertEqual(slide.release(translation: -120, velocity: -2000, cancelled: false), .sessions, "a swipe left on Sessions left Sessions")
+    }
+
     /// A swipe, a committed mode and a change of motion move layers and tell AppKit which page takes input. A page's
     /// root does not depend on the mode, and a card draws the Hints that move with the mode in an overlay of its own,
     /// so no card's body runs again on either page.

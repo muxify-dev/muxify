@@ -683,3 +683,173 @@ private final class ConversationSubscriptions: @unchecked Sendable {
     var all: [ConversationSubscription] { lock.lock(); defer { lock.unlock() }; return log }
     func add(_ subscription: ConversationSubscription) { lock.lock(); log.append(subscription); lock.unlock() }
 }
+
+extension HostEnvironmentLinkTests {
+    // MARK: - What a Remote App Window changes on the Host, through the link
+
+    /// A link to a Host Server on this test's tmux server and state, once it serves.
+    private func servingLink(approvals: ApprovalFolders = ApprovalFolders()) async throws -> HostEnvironmentLink {
+        let paths = paths!, tmux = tmux!
+        let link = link { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }, approvals: approvals) }
+        try link.connect()
+        link.startServer()
+        await eventually("the server did not answer") { link.features.contains(.topics) }
+        return link
+    }
+
+    private func run(_ link: HostEnvironmentLink, _ request: EnvironmentRequest) async throws -> EnvironmentResponse {
+        let response = await link.run(request, client: nil, local: nil)
+        return try XCTUnwrap(response, "the serving link ran no request")
+    }
+
+    func testPinFromTheMacPinsTheTopicInTheHostsDatabase() async throws {
+        let link = try await servingLink()
+        guard case .changed(let created) = try await run(link, EnvironmentRequest(.create(title: "Pin From Mac"))),
+              let id = created.topicID else { return XCTFail("New Topic did not make a Topic on the Host") }
+        let response = try await run(link, EnvironmentRequest(.pin, target: .topic(.id(id))))
+        guard case .changed = response else { return XCTFail("Pin answered \(response)") }
+        let record = try XCTUnwrap(try TopicStore(paths: paths).read().records.first { $0.id == id })
+        XCTAssertTrue(record.isPinned, "Pin did not Pin the Topic in the Host's database")
+    }
+
+    func testNewWorktreeFromTheMacMakesTheWorktreeAndItsRecordOnlyOnTheHost() async throws {
+        let repository = directory.appendingPathComponent("tree-repo").path
+        _ = try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", """
+        export GIT_CONFIG_NOSYSTEM=1 HOME="$1" GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+        git init -q -b main "$1" && git -C "$1" commit -q --allow-empty -m first
+        """, "muxify", repository]), timeout: 30)
+        let link = try await servingLink()
+        let answered = await link.worktreeStarts(from: repository, local: nil)
+        let starts = try XCTUnwrap(answered).get()
+        XCTAssertEqual(starts.map(\.branch), ["main"])
+
+        let response = try await run(link, EnvironmentRequest(.createWorktree(name: "from-mac", from: repository, start: .head, open: false)))
+        guard case .changed(let change) = response, let id = change.worktreeID else { return XCTFail("New Worktree answered \(response)") }
+        let record = try XCTUnwrap(MuxifyWorktreeStore(paths: paths).record(id), "the Host's database has no record of the Worktree")
+        XCTAssertEqual(record.path, Folder.local(paths.worktrees.path).real + "/tree-repo/from-mac",
+                       "the Worktree is not under the Host's $XDG_STATE_HOME/muxify/worktrees")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: record.path + "/.git"))
+        let mac = MuxifyWorktreeStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("mac-state").path],
+                                                         home: "/nonexistent"))
+        XCTAssertEqual(try mac.all().map(\.name), [], "the Mac keeps a record of the Host's Worktree")
+        guard case .worktrees(let listed) = try await run(link, EnvironmentRequest(.listWorktrees(all: true, from: nil))) else {
+            return XCTFail("the Host does not list its Worktrees")
+        }
+        XCTAssertEqual(listed.map(\.id), [id])
+    }
+
+    func testStageAndCommitFromTheMacChangeTheHostsRepository() async throws {
+        let repository = directory.appendingPathComponent("commit-repo").path
+        let hooks = directory.appendingPathComponent("no-hooks").path
+        func git(_ arguments: String) throws -> String {
+            try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", "GIT_CONFIG_NOSYSTEM=1 git -C \"$1\" " + arguments,
+                                                                                         "muxify", repository]), timeout: 30)
+        }
+        try FileManager.default.createDirectory(atPath: hooks, withIntermediateDirectories: true)
+        _ = try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", """
+        export GIT_CONFIG_NOSYSTEM=1
+        git init -q -b main "$1" && cd "$1" && git config user.name t && git config user.email t@t && git config commit.gpgsign false
+        git config core.hooksPath "$2" && echo first > host.txt && git add host.txt && git commit -q -m first && echo second > host.txt
+        """, "muxify", repository, hooks]), timeout: 30)
+        let link = try await servingLink()
+        await eventually("the server does not serve git") { link.features.contains(.git) }
+
+        _ = try await link.writeGit(.stage(root: repository, paths: ["host.txt"]))
+        XCTAssertEqual(try git("status --porcelain"), "M  host.txt\n", "the stage did not stage host.txt in the Host's repository")
+        _ = try await link.writeGit(.commit(root: repository, message: "Committed from the Mac"))
+        XCTAssertEqual(try git("log -1 --format=%s"), "Committed from the Mac\n")
+        XCTAssertEqual(try git("status --porcelain"), "", "the commit left a change in the Host's repository")
+    }
+
+    func testANewSessionInAFolderThatTheHostFoundStartsOnTheHost() async throws {
+        let projects = directory.appendingPathComponent("host-folders")
+        let folder = projects.appendingPathComponent("host-folder-alpha")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let link = try await servingLink()
+        let roots = [SessionPathRoot(path: projects.path + "/*")]
+        let output = try await link.sessionPathOutput(roots: roots, arguments: SessionPathDiscovery.arguments(for: roots))
+        let found = try XCTUnwrap(SessionPathDiscovery.sessionPaths(in: try XCTUnwrap(output), roots: roots, aliases: [:]).first)
+        XCTAssertEqual(URL(fileURLWithPath: found.folder.path).resolvingSymlinksInPath().path, folder.resolvingSymlinksInPath().path)
+
+        let response = try await run(link, EnvironmentRequest(.newSession(sessionPath: found.folder.path, name: found.name)))
+        guard case .changed = response else { return XCTFail("New Session answered \(response)") }
+        let sessions = try tmux.run(["list-sessions", "-F", "#{session_name}|#{session_path}"]).split(separator: "\n").map(String.init)
+        let started = sessions.first { $0.hasPrefix("host-folder-alpha|") }.map { String($0.dropFirst("host-folder-alpha|".count)) }
+        XCTAssertEqual(started.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }, folder.resolvingSymlinksInPath().path,
+                       "the Host's folder started no Session on the Host: \(sessions)")
+    }
+
+    func testTheChatViewsPasteAndEnterReachTheHostsPaneAsOneBracketedPasteAndOneEnter() async throws {
+        let link = try await servingLink()
+        let out = directory.appendingPathComponent("chat.input")
+        // An Agent's Pane: it asks for bracketed paste, as Claude Code does, and keeps each byte it gets.
+        let pane = try tmux.run(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=work:",
+                                 "printf '\\033[?2004h'; stty raw -echo; exec cat > \(Tmux.shellQuote(out.path))"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        await eventually("cat did not start") { (try? self.tmux.run(["display-message", "-p", "-t", pane, "#{pane_current_command}"]))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) == "cat" }
+        let text = "from the Remote App Window\nsecond line"
+        _ = try await link.view(.paste(pane: pane, text: text))
+        _ = try await link.view(.sendKeys(target: pane, keys: ["Enter"], literal: false, client: nil))
+        let expected = Data("\u{1B}[200~\(text)\u{1B}[201~\r".utf8)
+        await eventually("the Host Pane did not get one paste and one Enter") { (try? Data(contentsOf: out)) == expected }
+        XCTAssertEqual(String(decoding: (try? Data(contentsOf: out)) ?? Data(), as: UTF8.self).debugDescription,
+                       String(decoding: expected, as: UTF8.self).debugDescription)
+    }
+
+    func testAnApprovalOnTheHostReachesTheLinkAndAllowFromTheMacIsTheHooksDecision() async throws {
+        let folders = ApprovalFolders(root: directory.appendingPathComponent("r", isDirectory: true))
+        let link = try await servingLink(approvals: folders)
+        await eventually("the server does not serve approvals") { link.features.contains(.approvals) }
+        let conversation = "7b0c1d2e-0a1b-4c3d-8e4f-5a6b7c8d9e0f"
+        let transcript = directory.appendingPathComponent("c.jsonl")
+        try Data((#"{"type":"user","message":{"role":"user","content":"make x"}}"# + "\n").utf8).write(to: transcript)
+        let pane = try tmux.run(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "=work:", "exec sleep 600"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentConversationOption, conversation, ";",
+                      "set-option", "-pq", "-t", pane, Tmux.agentTranscriptOption, transcript.path, ";",
+                      "set-option", "-pq", "-t", pane, Tmux.agentOption, "claude", ";",
+                      "set-option", "-pq", "-t", pane, Tmux.agentStatusOption, "working"])
+        var items: [ConversationItem] = []
+        let watch = link.watchConversation(.pane(pane), after: nil, have: nil, watch: true) { items += $0 }
+        defer { watch.cancel() }
+        await eventually("the Host Server does not watch the conversation for the Chat View") { folders.isWatched(conversation) }
+
+        // A Claude Code PermissionRequest for Bash with no suggestions, as the Extension's hook gets it on the Host.
+        let payload: JSONValue = .object([
+            "session_id": .string(conversation), "hook_event_name": .string("PermissionRequest"), "tool_name": .string("Bash"),
+            "tool_input": .object(["command": .string("touch x"), "description": .string("Make a file")]),
+            "permission_mode": .string("default"), "permission_suggestions": .array([]),
+        ])
+        let hook = try XCTUnwrap(ApprovalHook(agent: .claude, payload: try JSONEncoder().encode(payload), timeout: 600, folders: folders,
+                                              ledger: paths))
+        let decided = expectation(description: "the hook decided")
+        let decision = Locked<String?>(nil)
+        Thread { decision.value = hook.run(); decided.fulfill() }.start()
+
+        await eventually("the Host's Approval did not reach the link") {
+            items.contains { if case .approval(let approval) = $0 { approval.id == hook.id } else { false } }
+        }
+        let approval = try XCTUnwrap(items.lazy.compactMap { if case .approval(let approval) = $0 { approval } else { nil } }.first)
+        XCTAssertFalse(approval.options.map(\.id).contains("always"), "a payload with no suggestions offered \"Always allow…\"")
+        let answer = ApprovalAnswer(request: RequestID(UUID().uuidString.lowercased())!, approval: hook.id, option: "allow")
+        let result = try await link.answer(answer)
+        XCTAssertEqual(result, .won)
+        await fulfillment(of: [decided], timeout: 10)
+        XCTAssertEqual(decision.value, #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#)
+        await eventually("the card's Approval did not close") {
+            items.contains(.approvalClosed(ApprovalClosed(id: hook.id, by: .chat)))
+        }
+    }
+}
+
+/// One value that a thread writes and the test reads.
+private final class Locked<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+}

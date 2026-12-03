@@ -87,6 +87,20 @@ final class PaneSearchTests: DescriptorCheckedTestCase {
         XCTAssertEqual(index, 15)
     }
 
+    /// The query leaves the Pane in copy mode with it, and Next goes up to an older match out of view, so the Pane
+    /// scrolls up to it.
+    func testAQueryLeavesThePaneInCopyModeWithItAndNextScrollsUpToAnOlderMatch() throws {
+        let pane = try pane(printing: (1...300).map { $0.isMultiple(of: 100) ? "needle \($0)" : "line \($0)" })
+        var (status, index) = try run(.query, query: "needle", in: pane)
+        XCTAssertEqual(status.total, 3)
+        XCTAssertEqual(index, 0)
+        XCTAssertEqual(try server.run(["display-message", "-p", "-t", pane, "#{pane_mode} #{pane_search_string}"]), "copy-mode needle\n")
+        (status, index) = try run(.next, query: "needle", in: pane)
+        XCTAssertEqual(index, 1)
+        let position = try server.run(["display-message", "-p", "-t", pane, "#{scroll_position}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertGreaterThan(Int(position) ?? 0, 0, "Next did not scroll the Pane up")
+    }
+
     func testAChangedQuerySearchesAgainFromTheNewestOutput() throws {
         let pane = try pane(printing: (1...30).map { "row\($0) abc" })
         _ = try run(.query, query: "ab", in: pane)

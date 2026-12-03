@@ -274,17 +274,21 @@ final class BrowserTab: NSObject, Identifiable {
     }
 
     /// Opens (or focuses) this Tab's inspector without loading a second page.
-    func showDeveloperTools() {
+    @MainActor func showDeveloperTools() {
         guard hasPage else { return }
         let webView = webView
         guard BrowserDeveloperTools.enable(in: webView.configuration.preferences),
               BrowserDeveloperTools.show(for: webView) else {
+            let text = "This version of WebKit does not support opening Developer Tools in Muxify. You can inspect this Tab from Safari’s Develop menu instead."
+            guard let window = webView.window else {
+                ModalAlert.show(ModalAlert.Request(title: "Developer Tools Unavailable", text: text))
+                return
+            }
             let alert = NSAlert()
             alert.messageText = "Developer Tools Unavailable"
-            alert.informativeText = "This version of WebKit does not support opening Developer Tools in Muxify. You can inspect this Tab from Safari’s Develop menu instead."
+            alert.informativeText = text
             alert.alertStyle = .warning
-            if let window = webView.window { alert.beginSheetModal(for: window) }
-            else { alert.runModal() }
+            alert.beginSheetModal(for: window)
             return
         }
     }

@@ -195,7 +195,7 @@ final class TopicServiceTests: TopicServiceTestCase {
         let id = try topicWithSession("Forget", at: sessionPath.folder.path, using: service())
         _ = try change(service().handle(EnvironmentRequest(.addSession(sessionPath: tools.folder.path, workingCopy: .directory), target: .topic(.id(id)))))
         var choices = try service().forgetChoices(for: .topic(.id(id))).get().sessions
-        choices[0].disposition = .kill
+        XCTAssertEqual(choices.map(\.disposition), [.kill, .kill], "Forget presets each live Session to Kill")
         choices[1].disposition = .keep
         try assertThrowawayServer()
         let forgotten = try change(service().handle(EnvironmentRequest(.forget(choices: choices, worktrees: []), target: .topic(.id(id)))))
@@ -531,8 +531,64 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(reopened.shown, WindowID(rawValue: windows[0].id).map { .window($0) })
     }
 
+    func testReopenRunsAPanesResumeCommandAndResumesAnAgentThroughItsLauncherInARealShell() throws {
+        // A plain shell, so that no startup file of the user runs in the throwaway server's Panes.
+        try server.run(["set-option", "-g", "default-shell", "/bin/sh"])
+        let launcher = root.appendingPathComponent("claude-wrapper")
+        let launched = root.appendingPathComponent("launcher-args"), resumed = root.appendingPathComponent("resumed")
+        // A stand-in for an Agent's Launcher: it writes the arguments that Reopen gave it.
+        try "#!/bin/sh\nprintf '%s\\n' \"$*\" > '\(launched.path)'\n".write(to: launcher, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: launcher.path)
+        let folder = sessionPath.folder.path
+        let panes: JSONValue = .array([
+            .object(["index": .integer(0), "directory": .string(folder), "active": .bool(true),
+                     "resume_command": .string("echo resumed > '\(resumed.path)'")]),
+            .object(["index": .integer(1), "directory": .string(folder), "active": .bool(false), "agent": .string("claude"),
+                     "agent_conversation": .string("abc"), "agent_launcher": .string(launcher.path)]),
+        ])
+        var record = TopicRecord(id: "resume", title: "Resume")
+        record.sessions = [.object(["id": .string("saved"), "name": .string("game/resume"), "directory": .string(folder),
+                                    "windows": .array([.object(["name": .string("editor"), "directory": .string(folder), "panes": panes])])])]
+        try TopicStore(paths: paths).write { try $0.create(record) }
+        _ = try change(service().handle(EnvironmentRequest(.reopen, target: .topic(.id("resume")))))
+        try eventually("Reopen did not run the Resume Command and the Launcher in the Panes' shells") {
+            FileManager.default.fileExists(atPath: resumed.path) && FileManager.default.fileExists(atPath: launched.path)
+        }
+        XCTAssertEqual(try String(contentsOf: resumed, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), "resumed")
+        XCTAssertEqual(try String(contentsOf: launched, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), "--resume abc",
+                       "the Launcher did not get the resume arguments of Claude Code")
+    }
+
+    /// No Client shows a Session that Reopen makes, so tmux has no colours to answer a program there with. Each Pane
+    /// that Reopen types a command into gets the Colour Report first (ADR 0095).
+    func testReopenReportsTheColoursToEachPaneBeforeItTypesThere() throws {
+        let folder = sessionPath.folder.path
+        let panes: JSONValue = .array([
+            .object(["index": .integer(0), "directory": .string(folder), "active": .bool(true), "resume_command": .string("true")]),
+            .object(["index": .integer(1), "directory": .string(folder), "active": .bool(false), "resume_command": .string("true")]),
+        ])
+        var record = TopicRecord(id: "colours", title: "Colours")
+        record.sessions = [.object(["id": .string("saved"), "name": .string("game/colours"), "directory": .string(folder),
+                                    "windows": .array([.object(["name": .string("editor"), "directory": .string(folder), "panes": panes])])])]
+        try TopicStore(paths: paths).write { try $0.create(record) }
+        let recording = Recording(server: server)
+        _ = try change(EnvironmentService(paths: paths, server: recording, sessionPaths: [sessionPath, tools])
+            .handle(EnvironmentRequest(.reopen, target: .topic(.id("colours")))))
+
+        let calls = recording.calls
+        let typed = calls.enumerated().compactMap { at, call -> (Int, String)? in
+            guard call.first == "send-keys", let flag = call.firstIndex(of: "-t"), flag + 1 < call.count else { return nil }
+            return (at, call[flag + 1])
+        }
+        XCTAssertEqual(Set(typed.map(\.1)).count, 2, "Reopen did not type into each Pane: \(calls)")
+        for (at, target) in typed {
+            XCTAssertTrue(calls[..<at].contains(["report", target]), "Reopen typed into \(target) before its Colour Report: \(calls)")
+        }
+    }
+
     func testAddSessionAnswersWithTheIdsOfTheSessionWindowAndPaneThatItMade() throws {
         let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Ids")))).topicID)
+        XCTAssertEqual(try records().first { $0.id == id }?.sessions, [], "a new Topic is Empty until its first Session")
         let added = try change(service().handle(EnvironmentRequest(.addSession(sessionPath: sessionPath.folder.path, workingCopy: .directory),
                                                                    target: .topic(.id(id)))))
         let window = try XCTUnwrap(try server.snapshot().windows.first { $0.topicID == id })
@@ -541,6 +597,11 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(added.sessionName, "game/ids")
         XCTAssertEqual(added.window?.rawValue, window.id)
         XCTAssertEqual(added.pane?.rawValue, window.activePaneID)
+        // tmux reports /tmp as /private/tmp.
+        XCTAssertEqual((window.sessionPath as NSString).resolvingSymlinksInPath, sessionPath.folder.path, "the Session starts in its SessionPath")
+        let remembered = try XCTUnwrap(records().first { $0.id == id }?.sessions.first, "the Topic does not remember its first Session")
+        XCTAssertEqual(remembered["name"]?.string, "game/ids")
+        XCTAssertEqual(remembered["directory"]?.string.map { ($0 as NSString).resolvingSymlinksInPath }, sessionPath.folder.path)
         let text = String(decoding: try JSONEncoder().encode(EnvironmentResponse.changed(TopicChange(topicID: id))), as: UTF8.self)
         XCTAssertFalse(text.contains("window"), "a change that made nothing in tmux names no ids: \(text)")
     }
@@ -563,11 +624,16 @@ final class TopicServiceTests: TopicServiceTestCase {
         let outside = try agent(in: main, status: "failed", unread: true)
         func unreadPanes() throws -> Set<String> { Set(try server.snapshot().panes.filter(\.unread).map(\.id)) }
         func topicUnread() throws -> Bool { try XCTUnwrap(records().first { $0.id == id }).isUnread }
+        func statuses() throws -> [String: String] {
+            Dictionary(uniqueKeysWithValues: try server.snapshot().panes.filter { $0.windowID == window.id }.map { ($0.id, $0.agentStatus) })
+        }
+        let before = try statuses()
 
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.unread, scope: .topic), target: .topic(.id(id)))),
                        .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done])), "a working Agent does not become Unread")
         XCTAssertTrue(try topicUnread())
-        XCTAssertEqual(try unreadPanes(), [done.rawValue, outside.rawValue])
+        XCTAssertEqual(try unreadPanes(), [done.rawValue, outside.rawValue], "the Topic's shell Pane does not become Unread")
+        XCTAssertEqual(try statuses(), before, "a Topic mark changes no Agent's Status")
 
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .session), target: .pane(done))),
                        .readChanged(TopicReadChange(paneIDs: [done])), "a Session leaves the Topic Unread as it is")
@@ -586,6 +652,40 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .topic), target: .topic(.id(id)))),
                        .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done])))
         XCTAssertFalse(try topicUnread())
+    }
+
+    func testADormantAndAnOldSettledTopicTakeTheirMarksAndMarkAllAsReadClearsThem() throws {
+        var dormant = TopicRecord(id: "dormant", title: "Dormant")
+        dormant.sessions = [.object(["id": .string("saved"), "name": .string("debug/dormant"), "directory": .string(root.path)])]
+        var settled = TopicRecord(id: "settled", title: "Settled")
+        settled.settledAt = "2026-10-01T10:00:00Z"
+        var hidden = TopicRecord(id: "hidden", title: "Hidden")
+        hidden.settledAt = "2020-01-01T00:00:00Z"
+        hidden.isUnread = true
+        try TopicStore(paths: paths).write { transaction in
+            for record in [dormant, settled, hidden] { try transaction.create(record) }
+        }
+        func unread() throws -> Set<String> { Set(try records().filter(\.isUnread).map(\.id)) }
+        for id in ["dormant", "settled"] {
+            XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.unread, scope: .topic), target: .topic(.id(id)))),
+                           .readChanged(TopicReadChange(topicIDs: [id])), "\(id) did not take Mark Unread")
+        }
+        XCTAssertEqual(try unread(), ["dormant", "settled", "hidden"])
+        _ = service().handle(EnvironmentRequest(.markAllRead))
+        XCTAssertEqual(try unread(), [], "Mark All as Read left a Dormant or Settled Topic Unread")
+    }
+
+    func testATopicMarkChangesWithoutARunningTmuxServer() throws {
+        let id = try regularTopic("Offline", using: service())
+        try assertThrowawayServer()
+        try server.run(["kill-server"])
+        func unread() throws -> Bool { try XCTUnwrap(records().first { $0.id == id }).isUnread }
+        XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.unread, scope: .topic), target: .topic(.id(id)))),
+                       .readChanged(TopicReadChange(topicIDs: [id])))
+        XCTAssertTrue(try unread())
+        XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .topic), target: .topic(.id(id)))),
+                       .readChanged(TopicReadChange(topicIDs: [id])))
+        XCTAssertFalse(try unread())
     }
 
     func testTopicMarkChangesOnlyTheTopicUnreadAndASecondCallChangesNothing() throws {
@@ -760,6 +860,52 @@ final class TopicServiceWorktreeTests: TopicServiceTestCase {
         XCTAssertEqual(try git(["rev-parse", "HEAD"], in: paths.worktrees.appendingPathComponent("app/hotfix").path), tagged)
     }
 
+    /// A bare repository `work/game`, cloned from `repository()`, with a Worktree folder for each branch: `main`, and
+    /// `base` on the branch base-line, which has one commit more.
+    private func bareRepository() throws -> (sessionPath: SessionPath, base: String) {
+        let app = try repository()
+        let path = root.appendingPathComponent("work/game-bare").path
+        try git(["clone", "-q", "--bare", app.folder.path, path], in: root.path)
+        try git(["worktree", "add", "-q", path + "/main", "main"], in: path)
+        try git(["worktree", "add", "-q", path + "/base", "-b", "base-line"], in: path)
+        try git(["commit", "-q", "--allow-empty", "-m", "base only"], in: path + "/base")
+        return (SessionPath(path: path, name: "game", layout: RepositoryLayout.detect(at: path)), path + "/base")
+    }
+
+    func testANewWorktreeFromAWorktreeOfABareRepositoryStartsAtItsHeadInMuxifysFolderOnTheSlugBranch() throws {
+        let (game, base) = try bareRepository()
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, game])
+        // Add a Session to a Topic that already has one.
+        let id = try topicWithSession("Base proof", at: sessionPath.folder.path, using: service)
+        _ = try change(service.handle(EnvironmentRequest(.addSession(sessionPath: game.folder.path, workingCopy: .newWorktree(from: base, start: .head),
+                                                                     name: "game/base"), target: .topic(.id(id)))))
+        let worktree = paths.worktrees.appendingPathComponent("game/base-proof").path
+        let session = try XCTUnwrap(records().first { $0.id == id }?.sessions.last)
+        XCTAssertEqual(session["worktree_path"], .string(worktree), "the new Worktree is not in Muxify's Worktrees folder")
+        XCTAssertEqual(session["worktree_created"], .bool(true))
+        XCTAssertEqual(try git(["rev-parse", "HEAD"], in: worktree), try git(["rev-parse", "HEAD"], in: base), "the new Worktree does not start at the base HEAD")
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], in: worktree), "base-proof", "the new Worktree is not on the slug branch")
+        let window = try XCTUnwrap(server.snapshot().windows.first { $0.sessionName == "game/base/base-proof" }, "no Session named after the base")
+        XCTAssertEqual(Folder.local(window.sessionPath).real, Folder.local(worktree).real, "the Session does not open in the new Worktree")
+    }
+
+    func testANewSessionInAWorktreeThatAnotherOpenTopicUsesLeavesThatTopicItsSession() throws {
+        let (game, _) = try bareRepository()
+        let main = game.folder.path + "/main"
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, game])
+        var ids: [String] = []
+        for title in ["Shared owner", "Shared picker"] {
+            let id = try XCTUnwrap(change(service.handle(EnvironmentRequest(.create(title: title)))).topicID)
+            _ = try change(service.handle(EnvironmentRequest(.addSession(sessionPath: game.folder.path, workingCopy: .worktree(path: main), name: "game/main"),
+                                                             target: .topic(.id(id)))))
+            ids.append(id)
+        }
+        XCTAssertEqual(try sessions(of: ids[0]), ["game/main/shared-owner"], "the other Topic lost its Session in the shared Worktree")
+        XCTAssertEqual(try sessions(of: ids[1]), ["game/main/shared-picker"])
+        let picked = try XCTUnwrap(records().first { $0.id == ids[1] }?.sessions)
+        XCTAssertEqual(picked.map { [$0["worktree_path"], $0["worktree_created"]] }, [[.string(main), .bool(false)]])
+    }
+
     func testANewWorktreeOnABranchChecksItOutAndSettleRemovesTheWorktreeAndKeepsTheBranch() throws {
         let app = try repository()
         try git(["branch", "feature/hover"], in: app.folder.path)
@@ -897,6 +1043,8 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         _ = try change(service().handle(EnvironmentRequest(.benchTopic, target: .sessionName("notes"))))
         XCTAssertEqual(try topicList(line: true), ["First", "Third", "Second", "|"])
         XCTAssertEqual(try boardSessions(), [], "Bench takes the Board Session off the Board")
+        let notes = try XCTUnwrap(server.snapshot().windows.first { $0.sessionName == "notes" }, "Bench ended the Session")
+        XCTAssertNil(notes.topicID, "the Session goes back to No Topic")
     }
 
     func testABoardSessionThatGoesIntoATopicLeavesTheBoard() throws {
@@ -1024,6 +1172,15 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         let boardSession = try XCTUnwrap(try boardSessions().first { $0.name == "notes" })
         try server.run(["kill-session", "-t", "notes"])
 
+        // The Reopen choice page of the Dormant Board Session shows a column for each choice, and creates nothing.
+        let dormant = try XCTUnwrap(try boardSessions().first { $0.id == boardSession.id })
+        let left = try server.snapshot().windows
+        XCTAssertTrue(try TopicReopening.Session(boardSession: dormant, windows: left, choice: .reopen).windows.map(\.name).contains("logs"),
+                      "the Reopen column does not list the remembered Windows")
+        XCTAssertEqual(try TopicReopening.Session(boardSession: dormant, windows: left, choice: .startFresh).windows.map(\.name), ["shell"],
+                       "the Start Fresh column lists other Windows than its one shell Window")
+        XCTAssertFalse(try server.snapshot().windows.contains { $0.sessionName == "notes" }, "showing the choice created the Session")
+
         let fresh = try change(service().handle(EnvironmentRequest(.startFresh, target: .boardSession(boardSession.id))))
         let session = try XCTUnwrap(fresh.session?.rawValue)
         let windows = try server.snapshot().windows.filter { $0.sessionID == session }
@@ -1054,6 +1211,14 @@ final class TopicServiceCardTests: TopicServiceTestCase {
             .trimmingCharacters(in: .whitespacesAndNewlines)))
         _ = try change(service().handle(EnvironmentRequest(.move(to: .newTopic(title: "Pane")), target: .pane(pane))))
         XCTAssertEqual(try topicList(), ["First", "Pane", "Window", "session:misc"], "the last Pane takes the place too")
+
+        let misc = try sessionID("misc")
+        let session = try XCTUnwrap(change(service().handle(EnvironmentRequest(.move(to: .newTopic(title: "Session")),
+                                                                                 target: .session(misc)))).topicID)
+        XCTAssertEqual(try topicList(), ["First", "Pane", "Window", "Session"], "a whole Session takes the place too")
+        XCTAssertEqual(try boardSessions(), [], "each new Topic ended its Board Session")
+        XCTAssertEqual(try server.snapshot().windows.filter { $0.topicID == session }.map(\.sessionID), [misc.rawValue],
+                       "the Session is in the new Topic")
     }
 
     func testANewTopicFromOneOfTwoWindowsOfABoardSessionGoesDirectlyAboveTheLine() throws {
@@ -1288,6 +1453,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         XCTAssertEqual(try topicList(line: true), ["A", "B", "|", "C", "D"], "the Pinned card is the first of the list")
         _ = try change(service.handle(EnvironmentRequest(.pin, target: .topic(.named("D")))))
         XCTAssertEqual(try topicList(line: true), ["A", "D", "B", "|", "C"], "Pin takes a card from below the line too")
+        XCTAssertEqual(Set(try records().filter(\.isPinned).compactMap(\.title)), ["A", "D"], "the record saves the Pin")
         _ = try change(service.handle(EnvironmentRequest(.unpin, target: .topic(.named("A")))))
         XCTAssertEqual(try topicList(line: true), ["D", "B", "A", "|", "C"], "Unpin puts the Topic last above the line")
     }
@@ -1317,6 +1483,23 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         _ = try change(service.handle(EnvironmentRequest(.unpin, target: .boardSession(notes))))
         XCTAssertEqual(observer.changeToken(), token, "a second Unpin changes nothing")
     }
+
+    func testUnpinOfADormantBoardSessionPutsItLastAboveTheLine() throws {
+        let service = service()
+        try regularTopic("First", using: service)
+        for name in ["notes", "later"] {
+            try server.run(["new-session", "-d", "-s", name, "-c", sessionPath.folder.path])
+            _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name))))
+        }
+        let notes = try XCTUnwrap(boardSessions().first { $0.name == "notes" }).id
+        _ = try change(service.handle(EnvironmentRequest(.pin, target: .boardSession(notes))))
+        try server.run(["kill-session", "-t", "=notes"])
+        XCTAssertEqual(try topicList(line: true), ["session:notes", "First", "session:later", "|"], "the Dormant card stays among the Pinned cards")
+
+        _ = try change(service.handle(EnvironmentRequest(.unpin, target: .boardSession(notes))))
+        XCTAssertEqual(try topicList(line: true), ["First", "session:later", "session:notes", "|"], "Unpin puts the Dormant card last above the line")
+        XCTAssertEqual(try boardSessions().first { $0.id == notes }?.isPinned, false, "Unpin did not clear the Pin")
+    }
 }
 
 /// Sessions, Windows and Panes moved into, out of and among Topics.
@@ -1340,6 +1523,8 @@ final class TopicServiceSessionTests: TopicServiceTestCase {
         let live = try server.snapshot().windows.filter { $0.topicID == id }
         let game = try XCTUnwrap(live.first { $0.sessionName == "game/order" }), tools = try XCTUnwrap(live.first { $0.sessionName == "tools/order" })
         let paths = { try XCTUnwrap(self.records().first { $0.id == id }).sessions.compactMap { $0["directory"]?.string }.map(Folder.local) }
+        // The Session line offers Sort Sessions by Creation only while the record keeps a manual order.
+        XCTAssertEqual(try records().first { $0.id == id }?.hasManualSessionOrder, false, "a new Topic is in creation order")
         _ = try change(service().handle(EnvironmentRequest(.moveSession(to: .before(SessionID(rawValue: game.sessionID)!)),
                                                      target: .session(SessionID(rawValue: tools.sessionID)!))))
         XCTAssertEqual(try paths(), [tools.sessionPath, game.sessionPath].map(Folder.local))
@@ -1720,6 +1905,27 @@ private final class Interleaving: TmuxRunning, @unchecked Sendable {
         once?()
         return try server.snapshot()
     }
+}
+
+/// The test's tmux server, which keeps each command and each Colour Report before typing, in the order they came.
+private final class Recording: TmuxRunning, @unchecked Sendable {
+    private let server: TmuxServer
+    private let lock = NSLock()
+    private var stored: [[String]] = []
+    var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return stored }
+
+    init(server: TmuxServer) { self.server = server }
+
+    private func keep(_ call: [String]) { lock.lock(); stored.append(call); lock.unlock() }
+
+    func run(_ arguments: [String]) throws -> String {
+        keep(arguments)
+        return try server.run(arguments)
+    }
+
+    func snapshot() throws -> TmuxSnapshot { try server.snapshot() }
+
+    func reportColours(beforeTypingInto target: String) { keep(["report", target]) }
 }
 
 private final class Responses: @unchecked Sendable {

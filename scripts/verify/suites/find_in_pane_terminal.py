@@ -51,17 +51,6 @@ class FindInPaneTerminal(unittest.TestCase):
         except AssertionError:
             self.fail('%s: the status is %r, not %r' % (message, self.status(), expected))
 
-    def test_find_counts_from_the_newest_match_and_next_goes_up(self):
-        self.find('needle')
-        self.wait_status('1 of 3', 'Find in Pane did not count the matches from the newest')
-        self.assertEqual(self.pane_format('#{pane_mode} #{pane_search_string}'), 'copy-mode needle',
-                         'the Pane is not in copy mode with the query')
-        self.s.act('press', 'terminal-find-next')
-        self.wait_status('2 of 3', 'Find Next did not go up to the older match')
-        self.assertGreater(int(self.pane_format('#{scroll_position}')), 0, 'Find Next did not scroll the Pane up')
-        self.s.act('press', 'terminal-find-previous')
-        self.wait_status('1 of 3', 'Find Previous did not go back down')
-
     def test_the_find_keys_of_the_field_step_and_close(self):
         self.find('needle')
         self.wait_status('1 of 3', 'Find in Pane did not find the needles')

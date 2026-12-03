@@ -19,4 +19,14 @@ final class ShowAgentsTests: XCTestCase {
         XCTAssertFalse(ShowAgents(defaults: shown)[.board], "the Topics value is remembered")
         XCTAssertTrue(ShowAgents(defaults: shown)[.sessions], "the Sessions value still starts from the earlier value")
     }
+
+    @MainActor
+    func testTheConfigOfOneModeHidesItsAgentsOverShowAgentsAndLeavesTheOtherMode() {
+        let store = store(on: FakeEnvironmentLink(), config: "sidebar:\n  agents:\n    sessions: false\n")
+        store.sidebarMode = .sessions
+        store.agentsVisible = true
+        XCTAssertFalse(store.agentsVisible, "Show Agents showed the Agents that the Config hides in Sessions mode")
+        store.sidebarMode = .board
+        XCTAssertTrue(store.agentsVisible, "the Config for Sessions mode hid Agents in Topics mode")
+    }
 }

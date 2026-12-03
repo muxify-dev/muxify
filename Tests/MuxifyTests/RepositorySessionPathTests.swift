@@ -123,6 +123,16 @@ final class RepositorySessionPathTests: XCTestCase {
         .fixture(id: id, sessionID: session, sessionName: "s" + session, path: path ?? directory, topicID: topic, sessionPath: directory)
     }
 
+    /// The label of the Topic Session row that the Sidebar shows for the plan's record, once tmux has its Session.
+    private func sessionRowLabel(_ edit: TopicEdit) throws -> String? {
+        let record = try XCTUnwrap(edit.record)
+        let name = try XCTUnwrap(record.sessions.last?["name"]?.string)
+        let directory = record.sessions.last?["directory"]?.string ?? ""
+        let live = TmuxWindow.fixture(id: "@9", sessionID: "$9", sessionName: name, path: directory, topicID: record.id, sessionPath: directory)
+        let model = BoardModel(records: [record], windows: [live], config: Config(), selection: TopicSelection())
+        return model.rows.first?.sessions.first?.baseName
+    }
+
     private func shown(_ rows: [SessionPathRow]) -> [String] {
         PaletteCatalog(windows: [], agents: []).addSessionList(topic: "target", query: "", rows: rows, rules: .standard).rows.map { "\($0.title.text) | \($0.detail.text) | \($0.id)" }
     }
@@ -147,7 +157,7 @@ final class RepositorySessionPathTests: XCTestCase {
                        ["game_server/release"], "typing repo/folder finds the Worktree's row")
     }
 
-    func testPickedWorktreeOpensTheSessionThereAndIsRememberedWithItsBranchAsNotCreated() {
+    func testPickedWorktreeOpensTheSessionThereAndIsRememberedWithItsBranchAsNotCreated() throws {
         let choice = SessionChoice(sessionPath: gameServer, worktree: release)
         XCTAssertEqual(choice.workingCopy(newWorktree: false), .worktree(path: release.folder.path))
         let added = try? TopicSessionPlan(topic: TopicRecord(id: "t", title: "T", slug: "t"),
@@ -155,6 +165,13 @@ final class RepositorySessionPathTests: XCTestCase {
         XCTAssertEqual(added?.commands.first, .tmuxMaking(["new-session", "-d", "-s", "game_server/t", "-c", release.folder.path]))
         XCTAssertEqual(added?.record?.sessions.last?["worktree_path"], .string(release.folder.path))
         XCTAssertEqual(added?.record?.sessions.last?["worktree_created"], .bool(false))
+
+        // The app names the Session after the row that the user picked (`WorkspaceStore.addSession`).
+        let named = try XCTUnwrap(try? TopicSessionPlan(topic: TopicRecord(id: "t", title: "T", slug: "t"), sessionPath: gameServer,
+                                                        workingCopy: .worktree(release), windows: [], sessionPaths: [gameServer, notes],
+                                                        baseName: choice.name).edit)
+        XCTAssertEqual(named.commands.first, .tmuxMaking(["new-session", "-d", "-s", "game_server/release/t", "-c", release.folder.path]))
+        XCTAssertEqual(try sessionRowLabel(named), "game_server/release", "the Topic Session row is not named after the Worktree")
     }
 
     private var app: SessionPath {
@@ -168,10 +185,13 @@ final class RepositorySessionPathTests: XCTestCase {
         XCTAssertEqual(rows.map(\.choice.name), ["app", "app/feat"], "the main checkout is the SessionPath folder, so it keeps the SessionPath name")
         XCTAssertEqual(rows[0].choice.workingCopy(newWorktree: false), .worktree(path: "/work/app"))
         let plan = try TopicSessionPlan(topic: TopicRecord(id: "fix", title: "Fix", slug: "fix"), sessionPath: app,
-                                        workingCopy: .worktree(Worktree(path: "/work/app", branch: "main")), windows: [], sessionPaths: [app]).edit
+                                        workingCopy: .worktree(Worktree(path: "/work/app", branch: "main")), windows: [], sessionPaths: [app],
+                                        baseName: rows[0].choice.name).edit
         XCTAssertEqual(plan.commands.first, .tmuxMaking(["new-session", "-d", "-s", "app/fix", "-c", "/work/app"]))
         XCTAssertEqual(plan.record?.sessions.first?["directory"], .string("/work/app"))
+        XCTAssertEqual(plan.record?.sessions.first?["worktree_path"], .string("/work/app"), "the main checkout is saved as the Worktree")
         XCTAssertEqual(plan.record?.sessions.first?["worktree_created"], .bool(false))
+        XCTAssertEqual(try sessionRowLabel(plan), "app", "the Topic Session row is not named after the Session Path")
     }
 
     func testALiveSessionInTheSessionPathFolderIsAlsoInItsTopicForTheMainCheckoutAndForAPlainDirectory() {
@@ -219,6 +239,12 @@ final class RepositorySessionPathTests: XCTestCase {
                                          windows: [], sessionPaths: [app, notes]).edit
         XCTAssertEqual(plain.newWorktree?.worktree, .init(repositoryPath: app.folder.path, path: "/work trees/app/t", branch: "t"))
         XCTAssertEqual(plain.record?.sessions.last?["worktree_path"]?.string, "/work trees/app/t")
+
+        // From the row of a Worktree, the app names the Session after that row (`WorkspaceStore.addSession`).
+        let fromRelease = try TopicSessionPlan(topic: topic, sessionPath: gameServer, workingCopy: .newWorktree(at: "c0ffee", parent: "/trees/game_server"),
+                                               windows: [], sessionPaths: [gameServer, notes],
+                                               baseName: SessionChoice(sessionPath: gameServer, worktree: release).name).edit
+        XCTAssertEqual(try sessionRowLabel(fromRelease), "game_server/release", "the Topic Session row does not keep the picked base")
     }
 
     func testWindowInItsOwnWorktreeOrInTheMainCheckoutIsNotFlaggedAsMainWorkingCopy() {

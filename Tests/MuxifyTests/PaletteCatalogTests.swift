@@ -79,6 +79,9 @@ final class PaletteCatalogTests: XCTestCase {
         let main = list.rows.first { $0.id == "/work/game/main" }
         XCTAssertTrue(main?.detail.text.contains("Other") == true)
         XCTAssertFalse(main?.detail.text.contains("Target") == true)
+        let withTopics = PaletteCatalog(windows: windows, agents: [], sessionPaths: [game, notes], now: now)
+        XCTAssertTrue(withTopics.addSessionList(topic: "target", query: "", rows: rows, rules: .standard).rows.contains { $0.id == "running-$other" },
+                      "Add a Session does not offer the other Topic's running Session in the same folder")
     }
 
     func testAddSessionBreaksEqualScoresByVisitThenActivityAcrossBothKinds() {
@@ -135,6 +138,8 @@ final class PaletteCatalogTests: XCTestCase {
         XCTAssertEqual(item("topic-a")?.ref, .topic(id: "a", window: windows[1]), "the Window that the App Window showed last in the Topic")
         XCTAssertEqual(item("topic-c")?.ref, .topic(id: "c", window: nil), "a Dormant Topic has no Window to show")
         XCTAssertEqual(item("topic-s")?.ref, .topic(id: "s", window: nil))
+        let typed = catalog(records: records, windows: windows).list(goTo, query: "Settled", rules: .standard)
+        XCTAssertEqual(ids(typed).first, "topic-s", "Go to… finds a Settled Topic by its title")
         XCTAssertEqual(item("session:$scratch"),
                        PaletteItem(ref: .session(SessionGroup(id: "$scratch", name: "scratch", windows: [windows[2]])), path: "/tmp/scratch",
                                    target: "scratch"))
@@ -301,6 +306,7 @@ final class PaletteCatalogTests: XCTestCase {
         let typed = catalog.moveList(windows[3], query: " Reward cap ", rules: .standard)
         XCTAssertEqual(ids(typed), ["new-topic"], "a query no Topic matches leaves only New Topic")
         XCTAssertEqual(typed.rows[0].pick.payload?.ref, .choice(.move(.newTopic(title: "Reward cap"))))
+        XCTAssertEqual(typed.rows[0].detail.text, "“Reward cap”", "the New Topic row shows the typed title")
         XCTAssertEqual(ids(catalog.moveList(windows[0], query: "", rules: .standard)), ["topic-b", "topic-c", "new-topic", "no-topic"],
                        "the source's own Topic is not a target")
     }
@@ -332,5 +338,108 @@ final class PaletteCatalogTests: XCTestCase {
         XCTAssertEqual(EntryWindow.of(row, lastWindowByGroup: [:], visits: VisitLog())?.id, "@2")
         let dormant = try XCTUnwrap(catalog(records: records, windows: []).board?.rows.first)
         XCTAssertNil(EntryWindow.of(dormant, lastWindowByGroup: [:], visits: VisitLog()))
+    }
+
+    // MARK: Move and New Session on a store
+
+    /// The only Window of Session `$<number>`, which tmux names `name`.
+    private func session(_ number: Int, _ name: String, directory: String, topic: String? = nil) -> TmuxWindow {
+        .fixture(id: "@\(number)", sessionID: "$\(number)", sessionName: name, path: directory, topicID: topic, sessionPath: directory)
+    }
+
+    /// A store whose link has `records` and `windows`.
+    @MainActor
+    private func store(records: [TopicRecord], windows: [TmuxWindow]) -> (FakeEnvironmentLink, WorkspaceStore) {
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: records)),
+                        .snapshot(TmuxSnapshot(windows: windows, clients: [], panes: [], serverRunning: true, serverID: "test"))]
+        return (link, store(on: link))
+    }
+
+    /// Waits until the store sent `count` requests and has their answers, and returns them.
+    @MainActor
+    private func sent(_ count: Int, on link: FakeEnvironmentLink, by store: WorkspaceStore) async -> [EnvironmentRequest] {
+        await eventually("the store did not send request \(count)") { link.requests.count >= count && !store.changingTopic }
+        return link.requests
+    }
+
+    @MainActor
+    func testMoveSessionIntoATopicWithASessionInTheSameFolderSendsTheMoveAndCloses() async throws {
+        let member = session(1, "beta/occupied", directory: "/beta", topic: "occupied")
+        let source = session(2, "joins", directory: "/beta")
+        let (link, store) = store(records: [TopicRecord(id: "occupied", title: "Occupied")], windows: [member, source])
+        store.palette.openMove(source)
+        let row = try XCTUnwrap(store.palette.results.rows.first { $0.id == "topic-occupied" }, "the Topic with a Session in /beta is not offered")
+        store.palette.perform(.jumpTo, on: row)
+        let requests = await sent(1, on: link, by: store)
+        XCTAssertEqual(requests, [EnvironmentRequest(.move(to: .topic(.id("occupied"))), target: .session(SessionID(rawValue: "$2")!))])
+        XCTAssertFalse(store.palette.isOpen, "Move did not close after the move")
+    }
+
+    @MainActor
+    func testTheWindowScopeOfMoveMovesTheWholeWindowIntoTheNewTopicThatTheQueryTitles() async {
+        let source = session(1, "two-panes", directory: "/beta")
+        let (link, store) = store(records: [], windows: [source])
+        store.palette.openMove(source)
+        store.palette.changeMoveScope(.window)
+        XCTAssertEqual(store.palette.breadcrumb?.hasPrefix("Window "), true, String(describing: store.palette.breadcrumb))
+        store.palette.query = "Named Window Topic"
+        store.palette.acceptSelected()
+        let requests = await sent(1, on: link, by: store)
+        XCTAssertEqual(requests, [EnvironmentRequest(.move(to: .newTopic(title: "Named Window Topic")), target: .window(WindowID(rawValue: "@1")!))])
+    }
+
+    @MainActor
+    func testWindowMoveIntoATopicWithTwoSessionsInTheSameFolderAsksForTheSessionAndMovesToTheChosenOne() async throws {
+        let one = session(1, "one/dest", directory: "/dest", topic: "dest")
+        let two = session(2, "two/dest", directory: "/dest", topic: "dest")
+        let source = session(3, "move-source", directory: "/dest")
+        let (link, store) = store(records: [TopicRecord(id: "dest", title: "Dest")], windows: [one, two, source])
+        store.palette.openMove(source, scope: .window)
+        let topic = try XCTUnwrap(store.palette.results.rows.first { $0.id == "topic-dest" })
+        store.palette.perform(.jumpTo, on: topic)
+        XCTAssertEqual(store.palette.results.rows.map(\.id).sorted(), ["destination-$1", "destination-$2", "new-session"])
+        XCTAssertEqual(link.requests, [], "the Topic row moved the Window before the Session was chosen")
+        let chosen = try XCTUnwrap(store.palette.results.rows.first { $0.id == "destination-$2" })
+        store.palette.perform(.jumpTo, on: chosen)
+        let requests = await sent(1, on: link, by: store)
+        XCTAssertEqual(requests, [EnvironmentRequest(.move(to: .session(SessionID(rawValue: "$2")!)), target: .window(WindowID(rawValue: "@3")!))])
+    }
+
+    @MainActor
+    func testOpeningAFolderStartsItsExactNameWhenOnlyATopicSessionIsInTheFolder() async {
+        let member = session(1, "debug/exact-topic", directory: "/f/exact-launch", topic: "exact-topic")
+        let (link, store) = store(records: [TopicRecord(id: "exact-topic", title: "exact-topic")], windows: [member])
+        store.openDirectory(OpenDirectory(directory: .local("/f/exact-launch"), name: "exact-launch"))
+        let requests = await sent(1, on: link, by: store)
+        XCTAssertEqual(requests, [EnvironmentRequest(.newSession(sessionPath: "/f/exact-launch", name: "exact-launch"))])
+        XCTAssertNotEqual(store.selectedWindowID, "@1", "the folder went to the Topic's Session")
+    }
+
+    /// New Session on a Session row of Go to.
+    @MainActor
+    private func newSession(on session: TmuxWindow, records: [TopicRecord]) async throws -> [EnvironmentRequest] {
+        let (link, store) = store(records: records, windows: [session])
+        store.palette.toggle(store.config.goToPalette)
+        store.palette.query = session.sessionName
+        let row = try XCTUnwrap(store.palette.results.rows.first { $0.id == "session:" + session.sessionID },
+                                "\(store.palette.results.rows.map(\.id))")
+        store.palette.perform(.newSession, on: row)
+        XCTAssertFalse(store.palette.isOpen)
+        return await sent(1, on: link, by: store)
+    }
+
+    @MainActor
+    func testNewSessionOnANoTopicSessionRowStartsAnotherOfItsNameInNoTopic() async throws {
+        let requests = try await newSession(on: session(1, "named-elsewhere", directory: "/base"), records: [])
+        XCTAssertEqual(requests, [EnvironmentRequest(.newSession(sessionPath: "/base", name: "named-elsewhere"))])
+    }
+
+    @MainActor
+    func testNewSessionOnATopicMemberRowAddsASessionWithItsBaseNameToItsTopic() async throws {
+        let member = session(1, "debug/repeat-topic", directory: "/f/repeat-folder", topic: "repeat-topic")
+        let requests = try await newSession(on: member, records: [TopicRecord(id: "repeat-topic", title: "Repeat topic", slug: "repeat-topic")])
+        XCTAssertEqual(requests, [EnvironmentRequest(.addSession(sessionPath: "/f/repeat-folder", workingCopy: .directory, name: "debug"),
+                                                     target: .topic(.id("repeat-topic")))])
     }
 }

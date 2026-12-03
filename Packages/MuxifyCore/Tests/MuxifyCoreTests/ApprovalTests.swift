@@ -940,6 +940,43 @@ final class ConversationFeedApprovalTests: XCTestCase {
         await fulfillment(of: [result], timeout: 5)
         XCTAssertEqual(result.decision.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }?["hookSpecificOutput"]?["decision"]?["updatedInput"]?["answers"],
                        .object(["Which colour?": .string("Green")]))
+        await eventually("the answer did not close the card by chat") { watching.closed == [ApprovalClosed(id: hook.id, by: .chat)] }
+        XCTAssertEqual(watching.lastHead?.approvals, [])
+    }
+
+    /// "Always allow…" answers with Claude Code's suggestions as they came, here the two of issue 07's run. With no
+    /// suggestions the Approval has no "Always allow…", and "Allow once" answers allow.
+    func testAlwaysAllowAnswersWithTheSuggestionsAndWithoutThemAllowOnceAllows() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        let suggestions: JSONValue = .array([
+            .object(["type": .string("addDirectories"), "directories": .array([.string("/work/app")]), "destination": .string("session")]),
+            .object(["type": .string("setMode"), "mode": .string("acceptEdits"), "destination": .string("session")]),
+        ])
+        guard case .object(var fields) = ClaudeApprovalsTests.payload(suggestions: false) else { return XCTFail("the payload is not an object") }
+        fields["permission_suggestions"] = suggestions
+        var (hook, result) = hook(.object(fields))
+        await eventually("the Approval") { watching.lastHead?.approvals == [hook.id] }
+        let always = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "always"))
+        XCTAssertEqual(always, .won)
+        await fulfillment(of: [result], timeout: 5)
+        let decision = result.decision.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }?["hookSpecificOutput"]?["decision"]
+        XCTAssertEqual(decision?["behavior"], .string("allow"))
+        XCTAssertEqual(decision?["updatedPermissions"], suggestions, "\"Always allow…\" did not send the suggestions as they came")
+        await eventually("closed by chat") { watching.closed == [ApprovalClosed(id: hook.id, by: .chat)] }
+
+        (hook, result) = self.hook(ClaudeApprovalsTests.payload(command: "touch y", suggestions: false))
+        await eventually("the second Approval") { watching.lastHead?.approvals == [hook.id] }
+        XCTAssertEqual(watching.approvals.last?.options.map(\.id), ["allow", "deny", "terminal"])
+        do {
+            _ = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "always"))
+            XCTFail("an Approval with no suggestions took \"Always allow…\"")
+        } catch ConversationFeedError.invalidAnswer {}
+        let allowed = try await feed.answer(ApprovalAnswer(request: nil, approval: hook.id, option: "allow"))
+        XCTAssertEqual(allowed, .won)
+        await fulfillment(of: [result], timeout: 5)
+        XCTAssertEqual(result.decision, #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#)
     }
 
     /// A state folder whose socket path is longer than a Unix socket path can be turns Approvals off. Each App Window

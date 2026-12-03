@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+import MuxifyTestSupport
 
 final class SessionPathDiscoveryTests: XCTestCase {
     private func load(_ text: String, at path: String = "/cfg/muxify/config.yaml") throws -> Config {
@@ -217,5 +218,86 @@ final class SessionPathDiscoveryTests: XCTestCase {
         loaded.update(with: broken)
         XCTAssertEqual(loaded.config.headerHeight, 40)
         XCTAssertEqual(loaded.problems.map(\.path), ["box:~/machine.yaml"])
+    }
+
+    // MARK: The store's look
+
+    /// Keeps the store's SessionPathCache in `directory`: the store finds the file through XDG_STATE_HOME.
+    private func keepStateIn(_ directory: TestDirectory) {
+        let before = ProcessInfo.processInfo.environment["XDG_STATE_HOME"]
+        setenv("XDG_STATE_HOME", directory.url.appendingPathComponent("state").path, 1)
+        addTeardownBlock {
+            if let before { setenv("XDG_STATE_HOME", before, 1) } else { unsetenv("XDG_STATE_HOME") }
+        }
+    }
+
+    private func makeFolder(_ path: String, in root: TestDirectory) throws {
+        try FileManager.default.createDirectory(at: root.url.appendingPathComponent(path), withIntermediateDirectories: true)
+    }
+
+    @MainActor
+    private func sessionPathRowIDs(_ store: WorkspaceStore) -> [String] {
+        store.palette.results.rows.map(\.id).filter { $0.hasPrefix("session-path:") }
+    }
+
+    @MainActor
+    func testOpeningGoToLooksForTheSessionPathsAgainSoAFolderMadeAfterTheConfigLoadedIsARow() throws {
+        let root = try TestDirectory()
+        keepStateIn(root)
+        try makeFolder("work/alpha", in: root)
+        let link = FakeEnvironmentLink()
+        link.sessionPathAnswer = { SessionPathDiscovery.output(for: $0) }
+        let store = store(on: link, config: "sessions:\n  paths:\n    - path: \(root.url.path)/work/*\n")
+        eventually("the first look did not find alpha") { store.sessionPaths.map(\.name) == ["alpha"] }
+
+        try makeFolder("work/latecomer", in: root)
+        store.palette.toggle(store.config.goToPalette)
+        store.palette.query = "latecomer"
+        eventually("opening Go to did not list the new folder: \(sessionPathRowIDs(store))") {
+            sessionPathRowIDs(store).contains { $0.hasSuffix("/work/latecomer") }
+        }
+    }
+
+    @MainActor
+    func testTheStoreShowsTheLastSavedLookUntilItsOwnLookFinishes() async throws {
+        let root = try TestDirectory()
+        keepStateIn(root)
+        try makeFolder("work/alpha", in: root)
+        let roots = [SessionPathRoot(path: root.url.path + "/work/*")]
+        let saved = try XCTUnwrap(SessionPathDiscovery.output(for: roots))
+        SessionPathCache(file: MuxifyPaths().sessionPathCache(remote: nil)).save(saved, for: SessionPathDiscovery.arguments(for: roots))
+        try makeFolder("work/beta", in: root)
+
+        let look = LookGate()
+        let link = FakeEnvironmentLink()
+        link.sessionPathAnswer = { roots in
+            await look.wait()
+            return SessionPathDiscovery.output(for: roots)
+        }
+        let store = store(on: link, config: "sessions:\n  paths:\n    - path: \(root.url.path)/work/*\n")
+        XCTAssertEqual(store.sessionPaths.map(\.name), ["alpha"], "the store does not show the saved look at once")
+        await eventually("the store did not start its own look") { link.sessionPathLooks == 1 && look.isWaiting }
+        XCTAssertEqual(store.sessionPaths.map(\.name), ["alpha"])
+        look.open()
+        await eventually("the finished look did not replace the saved one") { store.sessionPaths.map(\.name) == ["alpha", "beta"] }
+    }
+}
+
+/// Holds a look for SessionPaths until the test opens it, as a slow disk does.
+@MainActor
+private final class LookGate {
+    private var waiting: CheckedContinuation<Void, Never>?
+    private var isOpen = false
+    var isWaiting: Bool { waiting != nil }
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
+    func open() {
+        isOpen = true
+        waiting?.resume()
+        waiting = nil
     }
 }

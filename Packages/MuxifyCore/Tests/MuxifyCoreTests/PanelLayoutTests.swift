@@ -27,6 +27,25 @@ final class PanelLayoutTests: XCTestCase {
         XCTAssertFalse(layout.hidesSidebar)
     }
 
+    /// The header's toggles read this: the Maximized side is marked Maximized, the other side that stays toggled on is
+    /// marked hidden, and the tmux Window keeps both for Restore.
+    func testMaximizeKeepsBothTogglesOnForRestoreAndTheWindowKeepsTheMaximizedSide() {
+        var layout = PanelLayout(shown: .both)
+        layout.toggleMaximize(.browser, sidebarShown: true)
+        XCTAssertEqual(layout.maximized, .browser)
+        XCTAssertEqual([.terminal, .browser].filter(layout.isToggledOn), [.terminal, .browser])
+        XCTAssertEqual(onScreen(layout), [.browser])
+        let maximized = StoredBrowser(layout: layout).setOptionArgs(windowID: "@2")
+        XCTAssertTrue(maximized.contains(["@muxify_browser", "on"]) && maximized.contains(["@muxify_maximize", "browser"]), "\(maximized)")
+
+        layout.toggleMaximize(.browser, sidebarShown: false)
+        XCTAssertNil(layout.maximized)
+        XCTAssertEqual([.terminal, .browser].filter(layout.isToggledOn), [.terminal, .browser])
+        XCTAssertEqual(onScreen(layout), [.terminal, .browser])
+        let restored = StoredBrowser(layout: layout).setOptionArgs(windowID: "@2")
+        XCTAssertTrue(restored.contains(["-wqu", "-t", "@2", "@muxify_maximize"]), "\(restored)")
+    }
+
     func testMaximizeOfAHiddenBrowserShowsItAloneAndRestoreHidesItAgain() {
         var layout = PanelLayout()
         layout.toggleMaximize(.browser, sidebarShown: false)

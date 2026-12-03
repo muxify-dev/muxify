@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import MuxifyCore
 
@@ -26,6 +27,34 @@ final class ChatRowItemTests: XCTestCase {
         XCTAssertEqual(NoticeWords.usage(Entry.Notice(summary: "", durationMs: 120_000)), "2 min")
         XCTAssertNil(NoticeWords.usage(Entry.Notice(summary: "done")))
         XCTAssertNil(NoticeWords.usage(nil))
+    }
+
+    /// A finished background task is one line with its summary and usage, which a press opens to its result; a
+    /// compaction is a Marker line.
+    @MainActor
+    func testANoticeRowOpensToItsResultAtAPressAndACompactionIsAMarkerLine() throws {
+        let notice = Entry.Notice(status: "completed", summary: #"Agent "Find callers" completed"#, toolUses: 33, durationMs: 555_586)
+        let summary = ConversationEntry(entry: Entry(index: 2, at: nil, role: .user, text: "what came before", meta: .compactSummary, turn: 1))
+        let list = ChatListContainer(chatView: ChatView(windowID: "@1"))
+        list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
+        list.show([entry(0, .user, "go"), entry(1, .notice, "Parse is called from 3 files.", notice: notice), summary],
+                  [Marker(before: 2, kind: .compacted)], activity: [:], pending: [], of: "a", fontSize: 13)
+        func row(_ id: String) throws -> ChatRowView {
+            func rows(_ view: NSView) -> [ChatRowView] { ((view as? ChatRowView).map { [$0] } ?? []) + view.subviews.flatMap(rows) }
+            return try XCTUnwrap(rows(list).first { $0.item.id == id }, "no row \(id)")
+        }
+
+        let closed = try XCTUnwrap(try row("chat-row-1").accessibilityLabel())
+        XCTAssertTrue(closed.contains(#"Agent "Find callers" completed"#), closed)
+        XCTAssertTrue(closed.contains("33 tools · 9 min"), closed)
+        XCTAssertFalse(closed.contains("Parse is called from 3 files."), "a closed notice shows its result: \(closed)")
+        XCTAssertEqual(try row("chat-row-1").accessibilityValue() as? String, "closed")
+        XCTAssertTrue(try row("chat-row-1").accessibilityPerformPress(), "the notice takes no press")
+        XCTAssertEqual(try row("chat-row-1").accessibilityValue() as? String, "open")
+        XCTAssertTrue(try row("chat-row-1").accessibilityLabel()?.contains("Parse is called from 3 files.") == true, "an open notice hides its result")
+
+        let marker = try row("chat-marker-2-compacted").accessibilityLabel() ?? ""
+        XCTAssertTrue(marker.hasPrefix("Context compacted"), "the compaction's Marker says \(marker)")
     }
 
     func testAClosedOutputKeepsThreeLinesAndOneOfThreeIsNotCut() {

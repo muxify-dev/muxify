@@ -81,19 +81,6 @@ class TopicsTagsSidebar(unittest.TestCase):
             self.s.row('topic-' + name).get('accessibilityFrame')))
         return rect(self.s.row(key, rs)), rect(self.s.row('topic-' + name, rs))
 
-    def test_by_default_no_card_shows_tags_and_edit_tags_is_still_offered(self):
-        window = self.topic('tg-default', ['work'])
-        self.topic('tg-default-closed', ['personal'])
-        self.s.show(window)
-        self.tags('tg-default', 'work', 'the card does not show its Tag with tag_placement: corner')
-        self.use_config(sidebar='')
-        self.s.wait_rows(lambda rs: self.s.has('topic-tg-default', rs) and self.s.has('topic-tg-default-closed', rs)
-                         and not any(row.get('accessibilityIdentifier', '').startswith('tags-topic-') for row in rs),
-                         'a card shows Tags with no sidebar.tag_placement')
-        self.s.open_palette('Commands', 'Edit Tags')
-        self.addCleanup(self.s.act, 'action', 'palette-search', 'Close')
-        self.s.wait_rows(lambda rs: self.s.has('palette-row-command-Edit Tags…', rs), 'Edit Tags… is not offered with no tag_placement')
-
     def test_corner_tag_marks_end_the_title_line_of_a_closed_card_with_a_summary_in_config_order(self):
         self.topic('tg-corner', ['personal', 'gone', 'work'], pinned=True)
         self.tags('tg-corner', 'work, personal, gone',
@@ -135,17 +122,6 @@ class TopicsTagsSidebar(unittest.TestCase):
         self.s.act('press', 'topic-tg-settled')
         self.tags('tg-settled', 'work', 'the opened Settled card does not show its Tag Mark in its title line',
                   lambda tags, header: header[1] - tags[1] < 14)
-
-    def test_topic_tags_names_the_tags_of_an_agents_topic(self):
-        self.topic('tg-agent', ['personal', 'work'], session=False)
-        pane = self.s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'tg-agent', '-c', str(self.project), 'sleep 600')
-        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', 'tg-agent')
-        self.s.tmux('set-option', '-t', 'tg-agent', '@muxify_topic', 'tg-agent')
-        self.s.tmux('set-option', '-p', '-t', pane, '@muxify_agent', 'claude')
-        self.s.tmux('set-option', '-p', '-t', pane, '@muxify_agent_status', 'working')
-        self.use_config(sidebar="  agents_scope: all\n  formats:\n    agent:\n      title: '#{topic_tags}'\n")
-        self.s.wait_rows(lambda rs: self.s.row('agent-' + pane, rs).get('accessibilityValue', '').startswith('#work #personal'),
-                         'the Agent title does not give topic_tags: %r' % self.s.row('agent-' + pane).get('accessibilityValue'))
 
 
 if __name__ == '__main__':

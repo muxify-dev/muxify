@@ -76,67 +76,6 @@ class TopicsAgentsSidebar(TopicsSidebar):
             self.select_window(second)
             self.wait_agents('Agents · Scope second', [second_pane], [first_pane], mode + ' second Window')
 
-    def test_config_hides_agents_in_one_sidebar_mode_and_leaves_the_other_to_show_agents(self):
-        def restore():
-            self.config.write_text(self.config_text)
-            self.s.show_sidebar_mode('sessions')
-            self.s.wait_rows(lambda rs: self.s.has('agents-header', rs), 'Sessions mode did not return to Show Agents')
-            self.s.show_sidebar_mode('board')
-        self.addCleanup(restore)
-        self.config.write_text(self.config_text + 'sidebar:\n  agents:\n    sessions: false\n')
-        self.s.show_sidebar_mode('sessions')
-        self.s.wait_rows(lambda rs: not self.s.has('agents-header', rs), 'the Config did not hide Agents in Sessions mode')
-        self.s.show_sidebar_mode('board')
-        self.s.wait_rows(lambda rs: self.s.has('agents-header', rs), 'the Config for Sessions mode hid Agents in Topics mode')
-
-    def test_split_window_shows_one_pane_row_per_pane_and_a_one_pane_window_shows_none(self):
-        s = self.s
-        self.write_topic('panes-split', 'Panes split')
-        sid = self.new_session('panes-split', self.beta, topic='panes-split')
-        split_window, first = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id} #{pane_id}').split()
-        second = self.split(split_window)
-        plain_window, plain_pane = s.tmux('new-window', '-d', '-P', '-F', '#{window_id} #{pane_id}', '-t', sid + ':',
-                                          '-c', str(self.beta), SHELL).split()
-        self.select_window(split_window)
-        self.addCleanup(self.set_show_panes, False, 'pane-' + second)
-        self.set_show_panes(True, 'pane-' + second)
-
-        rs = s.wait_rows(lambda rs: s.has('pane-' + first, rs) and s.has('topic-window-' + plain_window, rs),
-                         'no Pane rows under ' + split_window)
-        shown = [key for key in s.ids(rs) if key in {'topic-window-' + split_window, 'pane-' + first, 'pane-' + second,
-                                                     'topic-window-' + plain_window, 'pane-' + plain_pane}]
-        self.assertEqual(shown, ['topic-window-' + split_window, 'pane-' + first, 'pane-' + second,
-                                 'topic-window-' + plain_window],
-                         'Pane rows follow their Window in Pane order, and a one-Pane Window has none')
-        self.assertEqual(s.row('pane-' + second, rs).get('accessibilityValue'), 'active', self.describe('pane-' + second, rs))
-        self.assertEqual(s.row('pane-' + first, rs).get('accessibilityValue', ''), '', self.describe('pane-' + first, rs))
-
-    def test_one_window_session_shows_pane_rows_in_place_of_the_window_row_in_both_modes(self):
-        s = self.s
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        sid = self.new_session('panes-only-window', self.beta)
-        window, first = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id} #{pane_id}').split()
-        second = self.split(window)
-        self.select_window(window)
-        self.addCleanup(self.set_show_panes, False, 'pane-' + first)
-        self.set_show_panes(True, 'pane-' + first)
-
-        rs = s.wait_rows(lambda rs: s.has('pane-' + second, rs), 'no Pane rows in Topics mode')
-        self.assertFalse(s.has('topic-window-' + window, rs), 'the Window row shows next to its Pane rows')
-        self.assertTrue(s.has('no-topic-session-' + sid, rs), 'no Session row above the Pane rows')
-
-        self.s.show_sidebar_mode('sessions')
-        rs = s.wait_rows(lambda rs: s.has('pane-' + first, rs) and s.has('pane-' + second, rs),
-                         'Show Panes does not apply in Sessions mode')
-        self.assertFalse(s.has('session-window-' + window, rs), 'the Window row shows next to its Pane rows')
-        # Topics mode shows a No Topic Session only while one of its Windows is selected, so Go to Session is checked here.
-        base = s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}')
-        self.select_window(base)
-        s.wait_shown(base)
-        s.act('action', 'session-' + sid, 'Go to Session')
-        wait(lambda: window in s.tmux('list-clients', '-F', '#{window_id}').split(),
-             'Go to Session did not select its only Window ' + window, seconds=10)
-
     @e2e('seam:tmux-client')
     def test_pressing_a_pane_row_makes_that_pane_active_in_tmux(self):
         s = self.s
@@ -153,24 +92,4 @@ class TopicsAgentsSidebar(TopicsSidebar):
         wait(lambda: self.pane_active(first), 'pressing pane-%s did not make it the active Pane' % first, seconds=10)
         s.wait_rows(lambda rs: s.row('pane-' + first, rs).get('accessibilityValue') == 'active',
                     'the Pane row icon does not follow the active Pane')
-
-    def marked_agent(self, name, status, unread):
-        """An Agent in its own Topic, split beside a shell, with Pane rows on and another Window of the Session selected,
-        so its card is open and its Window is never read. Returns the Agent's Pane."""
-        s = self.s
-        self.write_topic(name, name)
-        sid, window, pane = self.agent_session(name, topic=name, status=status, unread=unread)
-        self.split(window)
-        other = s.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', sid + ':', '-c', str(self.beta), SHELL)
-        self.select_window(other)
-        self.addCleanup(self.set_show_panes, False, 'pane-' + pane)
-        self.set_show_panes(True, 'pane-' + pane)
-        return pane
-
-    def test_a_failed_unread_agent_shows_the_failed_mark_on_its_pane_row_and_its_topic_card(self):
-        pane = self.marked_agent('marks-failed', 'failed', unread=True)
-        card = 'topic-marks-failed'
-        latency, rs = self.rows_until(lambda rs: 'failed' in self.s.row('pane-' + pane, rs).get('accessibilityValue', '')
-                                      and 'failed' in self.describe(card, rs))
-        self.assertIsNotNone(latency, 'no failed mark: %s; %s' % (self.describe('pane-' + pane, rs), self.describe(card, rs)))
 

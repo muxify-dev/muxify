@@ -6,8 +6,6 @@ Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.topics_option_sidebar
 """
 
-import json
-import os
 import subprocess
 import time
 import unittest
@@ -46,19 +44,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         self.find('topic-held-newcomer', 'the new Topic did not show after the records were free')
         wait(lambda: 'held-rename' in saved_names(), 'the renamed Window was not saved after the records were free: %s'
              % saved_names(), seconds=REFRESH_LIMIT + 5)
-
-    def test_session_returns_to_no_topic_when_topic_option_is_unset(self):
-        sid = self.new_session('leaves', self.beta, topic='leaves')
-        self.write_topic('leaves', 'Leaves proof')
-        self.select_window(sid + ':')
-        self.s.wait_rows(lambda rs: self.s.has('topic-leaves-session-' + sid, rs), 'Session %s never joined Topic leaves' % sid)
-        # A Topic that remembers its Session is Dormant when the Session leaves outside Muxify; one that never
-        # remembered it is Empty.
-        wait(lambda: self.records()['leaves'].get('sessions'), 'Topic leaves did not remember Session %s' % sid)
-        self.s.tmux('set-option', '-u', '-t', sid, '@muxify_topic')
-        latency, rs = self.rows_until(lambda rs: self.no_topic_cards(rs) == [sid] and 'Dormant' in self.describe('topic-leaves', rs))
-        self.assertIsNotNone(latency, 'Session %s is not back in No Topic; %s; No Topic cards: %s'
-                             % (sid, self.describe('topic-leaves', rs), self.no_topic_cards(rs)))
 
     @e2e('seam:tmux-read')
     def test_topic_option_change_shows_in_sidebar_within_refresh_limit(self):
@@ -108,31 +93,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         self.assertIsNotNone(latency, 'Sessions view: missing %s; Topic rows %s'
                              % ([name for sid, name in live.items() if not self.s.has('session-' + sid, rs)], self.topic_rows(rs)))
 
-    def test_new_topic_stays_empty_until_adding_its_first_session(self):
-        s = self.s
-        record = self.create_topic('New Topic proof')
-        self.assertEqual(record.get('sessions'), [], json.dumps(record))
-        key = 'topic-' + record['id']
-        self.find(key)
-        self.assertIn('Empty', self.describe(key, s.rows()), 'the new Topic card is not Empty')
-        self.open_add_session()
-        self.pick_project(self.alpha_tree['new-topic-base'], False)
-        s.act('press', 'palette-accept')
-        name = 'alpha/new-topic-base/new-topic-proof'
-        self.wait_session(name)
-        # tmux starts the Session before the command that sets its Topic option.
-        session_path, topic = wait(lambda: (lambda fields: fields if fields[1] else None)(
-            s.tmux('display-message', '-p', '-t', '=' + name + ':', '#{session_path}|#{@muxify_topic}').split('|')),
-            'Session %s has no Topic option' % name, seconds=10)
-        base = self.alpha_tree['new-topic-base']
-        self.assertIn(session_path, (str(base), os.path.realpath(base)), 'Session path')
-        self.assertEqual(topic, record['id'], 'Session %s names the wrong Topic' % name)
-        saved = wait(lambda: self.records()[record['id']].get('sessions'), 'first Session was not remembered')
-        self.assertEqual(saved[0]['name'], name)
-        self.assertIn(saved[0]['directory'], (str(base), os.path.realpath(base)))
-        latency, rs = self.rows_until(lambda rs: not s.has('empty-topic-title', rs))
-        self.assertIsNotNone(latency, 'the empty-Topic view stays after the first Session opened')
-
     @e2e('seam:cli')
     def test_a_topic_url_from_an_automation_creates_an_empty_topic(self):
         # -a sends the URL to this run's app copy by its path, never to the user's Muxify; -g keeps it behind.
@@ -148,17 +108,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         # A second App Window would also get the next palette, and the driver would fill one and press the other.
         windows = [r.get('accessibilityFrame') for r in rs if r.get('accessibilityRole') == 'AXWindow']
         self.assertEqual(len(windows), 1, 'the URL opened another App Window: %s' % windows)
-
-    def test_a_select_topic_url_shows_the_window_of_that_topic(self):
-        here = self.new_session('select-here', self.beta, topic='select-here')
-        there = self.new_session('select-there', self.beta, topic='select-there')
-        self.write_topic('select-here', 'Select here')
-        self.write_topic('select-there', 'Select there')
-        self.select_window(here + ':')
-        window = self.s.tmux('display-message', '-p', '-t', there + ':', '#{window_id}')
-        # -a sends the URL to this run's app copy by its path, never to the user's Muxify; -g keeps it behind.
-        subprocess.run(['open', '-g', '-a', str(self.s.app), 'muxify://select?topic=select-there'], check=True, capture_output=True)
-        self.s.wait_shown(window)
 
     @e2e('gesture:card-drag')
     def test_a_drag_moves_a_topic_card_without_a_long_press(self):

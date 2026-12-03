@@ -23,7 +23,7 @@ import threading
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait, e2e
+from scripts.verify.sandbox import Sandbox, e2e
 
 RELEASE_NOTES = 'https://github.com/muxify-dev/muxify/releases/tag/v0.2.0'
 SIZE = 12345678
@@ -252,16 +252,6 @@ class Update(unittest.TestCase):
         self.s.act('press', 'update-retry')
         self.wait_button('Update Available: 0.2.0')
         self.assertGreater(self.feed.requests, requests, 'Retry did not read the feed again')
-
-    def test_each_check_and_its_result_go_to_the_diagnostics_log(self):
-        self.feed.text = feed(1, '0.1.0', RELEASE_NOTES)
-        checks = self.log_text().count('update: check for updates, asked by the user')
-        results = self.log_text().count('update: no newer build')
-        self.s.press_menu_item('Check for Updates…')
-        self.wait_button('No Updates Available')
-        wait(lambda: self.log_text().count('update: check for updates, asked by the user') > checks
-             and self.log_text().count('update: no newer build') > results,
-             lambda: 'the Diagnostics log has no check and result:\n' + self.log_text()[-2000:], 10)
 
     @e2e('seam:sparkle')
     def test_install_and_relaunch_on_a_wrongly_signed_zip_shows_the_download_then_update_failed(self):

@@ -1,8 +1,10 @@
-import Foundation
+import AppKit
+import XCTest
 @testable import MuxifyCore
 
 /// An `EnvironmentLink` for store tests: the test sends its events, sets its features and reads the commands the
-/// store sent. It runs nothing: its reads fail `notReady`, so a store that uses it never attaches a terminal.
+/// store sent. It runs nothing: its reads fail `notReady` unless the test gives `snapshotAnswer`, and it makes no
+/// terminal, so a store that uses it never attaches one.
 @MainActor
 final class FakeEnvironmentLink: EnvironmentLink {
     let isOnThisMac: Bool
@@ -47,9 +49,24 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return ""
     }
 
-    func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot { throw TmuxError.notReady }
+    /// What a read of tmux answers; nil throws `notReady`, as a link that cannot read tmux yet.
+    var snapshotAnswer: TmuxSnapshot?
+
+    func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
+        guard let snapshotAnswer else { throw TmuxError.notReady }
+        return snapshotAnswer
+    }
+
     func snapshotNow() throws -> TmuxSnapshot { throw TmuxError.notReady }
-    func sessionPathOutput(roots: [SessionPathRoot], arguments: [String]) async throws -> String? { nil }
+    /// What a look for SessionPaths answers, which may wait, as a slow look does; nil answers nil, as a link that cannot look.
+    var sessionPathAnswer: (([SessionPathRoot]) async -> String?)?
+    /// How many looks for SessionPaths the store asked for.
+    private(set) var sessionPathLooks = 0
+
+    func sessionPathOutput(roots: [SessionPathRoot], arguments: [String]) async throws -> String? {
+        sessionPathLooks += 1
+        return await sessionPathAnswer?(roots)
+    }
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String { throw TmuxError.notReady }
 
     func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
@@ -80,8 +97,44 @@ final class FakeEnvironmentLink: EnvironmentLink {
     func topicsReloaded() async {}
     func topicsCaughtUp() async {}
 
+    /// True lets the store send its Environment requests here without a service, as a Host's link does. False, the
+    /// default, makes the store send none, as a link with no service.
+    var runsRequests = false
+    /// Every Environment request the store sent, in order.
+    private(set) var requests: [EnvironmentRequest] = []
+    /// What each request answers.
+    var requestAnswer: (EnvironmentRequest) -> EnvironmentResponse = { _ in .changed(TopicChange(topicID: nil)) }
+
+    func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
+        requests.append(request)
+        return requestAnswer(request)
+    }
+
+    /// What Settle offers for a Topic; nil answers nil, as a link with no service.
+    var settleAnswer: [TopicSettleSession]?
+
+    func settleChoices(for target: EnvironmentTarget, local: EnvironmentService?) async -> Result<[TopicSettleSession], TopicFailure>? {
+        settleAnswer.map { .success($0) }
+    }
+
+    /// What Forget offers for a Topic; nil answers nil, as a link with no service.
+    var forgetAnswer: (sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree])?
+
+    func forgetChoices(for target: EnvironmentTarget, local: EnvironmentService?)
+        async -> Result<(sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree]), TopicFailure>? {
+        forgetAnswer.map { .success($0) }
+    }
+
     func writeTopics<T>(_ body: @escaping (inout TopicTransaction) throws -> T) async throws -> T {
         throw EnvironmentLinkError.unsupported("Topics")
+    }
+
+    /// Every set of Topics a visit marked read, in order. The default would write through `writeTopics`, which
+    /// this link does not do.
+    private(set) var topicsMarkedRead: [Set<String>] = []
+
+    func markTopicsRead(_ ids: Set<String>) async throws {
+        topicsMarkedRead.append(ids)
     }
 
     func environmentService(sessionPaths: [SessionPath], topics: Config.Topics, notifications: Config.Notifications,
@@ -204,4 +257,21 @@ final class FakeEnvironmentLink: EnvironmentLink {
     }
 
     nonisolated func cleanup() {}
+}
+
+extension XCTestCase {
+    /// A store on `link` that runs its requests there and has subscribed, so it shows what `link.initial` holds.
+    /// Its Config, defaults and visits are this test's own; a test that makes a store again gives it the same `visits`.
+    @MainActor
+    func store(on link: FakeEnvironmentLink, config: String = "", visits: VisitStore? = nil) -> WorkspaceStore {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-fake-link-\(UUID().uuidString).yaml").path
+        try? config.write(toFile: path, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        // A read the store applies asks whether the app is active.
+        _ = NSApplication.shared
+        link.runsRequests = true
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: visits ?? isolatedVisits()) { _ in link }
+        store.startLinkForTesting()
+        return store
+    }
 }

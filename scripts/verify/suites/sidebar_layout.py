@@ -9,7 +9,6 @@ Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.sidebar_layout
 """
 
-import json
 import re
 import unittest
 
@@ -59,83 +58,6 @@ class SidebarLayout(unittest.TestCase):
         self.assertGreater(topic_bottom - settled_top, 100,
                            'the group follows the Topics instead of the bottom of the panel')
 
-    def test_custom_topic_summary_changes_the_closed_card(self):
-        self.addCleanup(self.write_config, '')
-        key = 'topic-layout-open'
-        self.s.wait_rows(lambda rs: self.s.has(key, rs), 'the Topic card is missing')
-        if 'expanded' in self.s.row(key).get('accessibilityValue', ''):
-            self.s.act('press', key)
-        self.write_config("sidebar:\n  formats:\n    topic:\n      summary: 'Custom: #{window_count} Windows'\n")
-        rs = self.s.wait_rows(lambda rs: self.s.row(key, rs).get('accessibilityHelp', '').startswith('Custom: '),
-                              'the closed Topic card did not show its custom Summary')
-        self.assertEqual(self.s.row(key, rs).get('accessibilityHelp'), 'Custom: 1 Windows')
-
-    def test_custom_window_and_pane_lines_follow_the_sidebar_mode(self):
-        self.addCleanup(self.write_config, '')
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        self.write_config("""sidebar:
-  panes: true
-  formats:
-    window:
-      title:
-        board: 'Window Board #{window_index}'
-        sessions: 'Window Sessions #{window_index}'
-      summary: 'Window Summary'
-    pane:
-      title: 'Pane Format #{pane_index}'
-      summary: 'Pane Summary'
-""")
-        window = self.s.tmux('display-message', '-p', '-t', self.sessions[1] + ':', '#{window_id}')
-        for mode in ['board', 'sessions']:
-            self.s.show_sidebar_mode(mode)
-            cards = (['topic-layout-open', 'topic-layout-other'] if mode == 'board'
-                     else ['session-' + sid for sid in self.sessions])
-            window_key = ('topic-window-' if mode == 'board' else 'session-window-') + window
-            checks = [(cards[1], window_key, 'Window ' + mode.title(), 'Window Summary'),
-                      (cards[0], 'pane-' + self.panes[0], 'Pane Format', 'Pane Summary')]
-            for card, row_key, title, summary in checks:
-                self.s.wait_rows(lambda rs: self.s.has(card, rs), 'missing card ' + card)
-                if 'expanded' not in self.s.row(card).get('accessibilityValue', ''):
-                    self.s.act('press', card)
-                def formatted(rs):
-                    row = json.dumps([r for r in rs if r.get('accessibilityIdentifier') == row_key], ensure_ascii=False)
-                    return title in row and summary in row
-                try:
-                    rs = self.s.wait_rows(formatted, 'custom lines did not appear on ' + row_key + ' in ' + mode)
-                except AssertionError:
-                    self.fail('Format rows: ' + json.dumps([r for r in self.s.rows() if any(
-                        word in json.dumps(r) for word in ['Window ', 'Pane ', 'session-window-', 'session-$'])]))
-                self.assertTrue(formatted(rs))
-
-    def test_titles_wrap_false_keeps_a_long_card_title_on_one_line(self):
-        # Topic and Session cards draw their title with the same CardHeader, so one mode proves the Config reaches it.
-        self.addCleanup(self.write_config, '')
-        tail = ' has a title long enough to need several lines in a card of the Sidebar'
-        long_titles = "sidebar:\n  formats:\n    topic:\n      title: '#{topic_title}" + tail + "'\n"
-        key = 'topic-layout-other'
-        def height(rs):
-            bottom, top = frame(self.s.row(key, rs))
-            return top - bottom
-        # A press opens or closes only the card that holds the selected Window; on another card it goes there. Just
-        # after launch the app can still move its client back, so the client moves on once the app shows layout-open.
-        self.s.wait_shown(self.sessions[0] + ':')
-        self.move_client(self.sessions[1])
-        rs = self.s.wait_rows(lambda rs: self.s.row(key, rs).get('accessibilityLabel') == 'layout-other',
-                              'the card does not show its default title')
-        if self.s.row(key, rs).get('accessibilityValue', '').startswith('expanded'):
-            self.s.act('press', key)
-        one_line = height(self.closed(key))
-        self.write_config(long_titles)
-        rs = self.s.wait_rows(lambda rs: self.s.row(key, rs).get('accessibilityLabel') == 'layout-other' + tail
-                              and height(rs) > one_line + 8, 'the long title does not wrap by default')
-        wrapped = height(rs)
-        self.write_config(long_titles + '  titles:\n    wrap: false\n')
-        rs = self.s.wait_rows(lambda rs: abs(height(rs) - one_line) < 1,
-                              'titles.wrap: false keeps the card at %.0f points, not the %.0f of one line'
-                              % (wrapped, one_line))
-        self.assertEqual(self.s.row(key, rs).get('accessibilityLabel'), 'layout-other' + tail,
-                         'the cut title does not keep the whole title for accessibility')
-
     def move_client(self, sid):
         for tty in self.s.tmux('list-clients', '-F', '#{client_tty}').split():
             self.s.tmux('switch-client', '-c', tty, '-t', sid + ':')
@@ -155,8 +77,9 @@ class SidebarLayout(unittest.TestCase):
         first, second = ['session-' + sid for sid in self.sessions]
         def expanded(key, rs):
             return self.s.row(key, rs).get('accessibilityValue', '').startswith('expanded')
-        # The default `any` keeps every card the Location went to open.
-        self.wait_shown(self.sessions[0])
+        # The default `any` keeps every card the Location went to open. The check starts on the first Session itself:
+        # the checks before it can leave the client on either one.
+        self.move_client(self.sessions[0])
         self.move_client(self.sessions[1])
         self.move_client(self.sessions[0])
         self.s.wait_rows(lambda rs: expanded(first, rs) and expanded(second, rs),

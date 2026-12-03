@@ -376,4 +376,66 @@ final class HintTests: XCTestCase {
         XCTAssertTrue(browser.layout.shows(.browser))
         XCTAssertEqual(browser.focusRequest, .page)
     }
+
+    @MainActor
+    func testATabJumpWritesTheChosenTabAndTheShownBrowserToItsTmuxWindow() async throws {
+        let state = try TestDirectory()
+        let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "topic",
+                                        storedBrowser: StoredBrowser(tabURLs: ["about:blank#one", "about:blank#two"], layout: PanelLayout(shown: .terminal)))
+        let link = FakeEnvironmentLink()
+        link.initial = [.snapshot(TmuxSnapshot(windows: [window], clients: [], panes: [], serverRunning: true, serverID: "test"))]
+        _ = NSApplication.shared
+        let store = WorkspaceStore(configStore: ConfigStore(path: state.url.appendingPathComponent("config.yaml").path),
+                                   browserHistory: BrowserHistory(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.url.path], home: "/nonexistent")),
+                                   defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        store.startLinkForTesting()
+        let browser = store.browser(for: "@1")
+        defer { browser.tearDown() }
+        browser.jumpTo(browser.tabs[1])
+        await eventually("the Tab jump did not write the second Tab and the shown Browser to the Window") {
+            link.commands.contains { command in
+                if case .setBrowser(window: "@1", browser: let stored) = command { return stored.activeTab == 1 && stored.layout.shows(.browser) }
+                return false
+            }
+        }
+    }
+
+    @MainActor
+    func testTheRestKeysFollowAConfigReloadAndTheWindowRestKeyComesWithWindowsAlways() throws {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-hints-\(UUID().uuidString).yaml").path
+        try "keybindings:\n  select_window_1: ctrl+w\n".write(toFile: path, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        var first = TopicRecord(id: "first", title: "Pinned Topic")
+        first.isPinned = true
+        let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "topic", topicID: "first")
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [first])),
+                        .snapshot(TmuxSnapshot(windows: [window], clients: [], panes: [], serverRunning: true, serverID: "test"))]
+        _ = NSApplication.shared
+        link.runsRequests = true
+        let configStore = ConfigStore(path: path)
+        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        store.startLinkForTesting()
+        store.sidebarMode = .board
+        store.sidebarVisible = true
+        store.sessionsVisible = true
+        // The Window of a Location: a test has no Terminal to keep one.
+        func windowRestKey() -> String? {
+            HintPresentation(modifiers: nil, keybinds: store.config.keybinds, targets: QuickSwitchTargets(
+                cards: [], windows: [.window("@1")], topicWindows: [], tabs: [], sessions: [], topics: []),
+                             sidebar: true, browser: true, terminal: true, config: store.config.hints).restKey(for: .window("@1"))
+        }
+        XCTAssertEqual(store.hintPresentation.restKey(for: .topic("first")), "1")
+        XCTAssertNil(windowRestKey(), "windows: {always: false} by default")
+
+        try "keybindings:\n  select_card_1: [ctrl+j, ctrl+k]\nhints:\n  windows: {always: true}\n".write(toFile: path, atomically: true, encoding: .utf8)
+        configStore.reload()
+        XCTAssertEqual(store.hintPresentation.restKey(for: .topic("first")), "J", "the reload did not change the card's rest key")
+        XCTAssertEqual(windowRestKey(), "1", "the Window has no rest key of select_window_1's ⌘1 with windows: {always: true}")
+
+        try "hints:\n  cards: {always: false, hold: false}\n  windows: {always: false, hold: false}\n".write(toFile: path, atomically: true, encoding: .utf8)
+        configStore.reload()
+        XCTAssertNil(store.hintPresentation.restKey(for: .topic("first")))
+        XCTAssertNil(windowRestKey())
+    }
 }

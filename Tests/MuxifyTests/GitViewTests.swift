@@ -912,6 +912,10 @@ final class GitScriptTests: XCTestCase {
         let snapshot = try GitReads.parseSnapshot(run(GitReads.snapshotScript, repository)).get()
         XCTAssertTrue(snapshot.isDetached)
         XCTAssertEqual(snapshot.head, try git("rev-parse --short HEAD").trimmingCharacters(in: .whitespacesAndNewlines))
+        // A detached HEAD has no upstream, and the toolbar does not say "no upstream" for it. History starts at HEAD.
+        XCTAssertNil(snapshot.upstream)
+        let history = try XCTUnwrap(GitReader().run(.history(folder: repository)).log)
+        XCTAssertEqual(history.commits.first?.sha, try git("rev-parse HEAD").trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
     func testALinkedWorktreeIsNamedAfterItsFolderAndComparedWithMain() throws {
@@ -952,6 +956,9 @@ final class GitScriptTests: XCTestCase {
         let gone = directory.url.appendingPathComponent("gone").path
         XCTAssertEqual(GitHeadRead(.success(try run(GitHeadRead.script, gone))), .unknown,
                        "a folder that is gone is not known to be outside a repository")
+        let commit = try run("cd \"$1\" && git checkout -q --detach && git rev-parse --short HEAD", repository)
+        XCTAssertEqual(GitHeadRead(.success(try run(GitHeadRead.script, repository))),
+                       .repository(head: commit.trimmingCharacters(in: .whitespacesAndNewlines)), "a detached HEAD reads as its short commit")
     }
 
     private func change(_ path: String, _ groups: String) throws -> GitPatch {
@@ -1307,6 +1314,7 @@ final class GitViewKeysTests: XCTestCase {
         XCTAssertEqual(gitView.tab, .changes)
         XCTAssertEqual(gitView.rows.map(\.text), ["Working tree clean"])
         gitView.perform(.tab(.history))
+        XCTAssertEqual(gitView.tab, .history)
         XCTAssertEqual(gitView.level.selection, "commit:c2")
         gitView.perform(.tab(.branches))
         XCTAssertEqual(gitView.level.selection, "branch:master")
@@ -1408,10 +1416,26 @@ final class GitViewKeysTests: XCTestCase {
         gitView.perform(.down)
         XCTAssertEqual(gitView.request()?.id, "compare:branch:master@c2 commit:c1@c1")
         XCTAssertEqual(gitView.filesLevel?.owner?.id, "commit:c1")
+        // The toolbar and the card name both ends by these names: "master → c1".
+        XCTAssertEqual(gitView.base?.name, "master")
+        XCTAssertEqual(gitView.compared?.name, "c1")
         // Changes are not affected.
         gitView.perform(.tab(.changes))
         XCTAssertNil(gitView.compared)
         XCTAssertNil(gitView.request())
+        // A change shows its own diff, not one from the base.
+        var changed = snapshot
+        changed.changes = [GitChange(index: " ", worktree: "M", path: "a.txt")]
+        gitView.apply(changed)
+        XCTAssertEqual(gitView.base?.id, "branch:master")
+        XCTAssertEqual(gitView.level.selection, "change:a.txt")
+        XCTAssertNil(gitView.compared)
+        guard case .change(_, let path, let from, _, _)? = gitView.request()?.read else {
+            return XCTFail("a change with a base marked reads \(String(describing: gitView.request()?.read))")
+        }
+        XCTAssertEqual(path, "a.txt")
+        XCTAssertNil(from)
+        gitView.apply(snapshot)
         // W on another commit moves the base there.
         gitView.perform(.tab(.stashes))
         XCTAssertEqual(gitView.request()?.id, "compare:branch:master@c2 stash:s1@s1")
@@ -1705,6 +1729,7 @@ final class GitViewKeysTests: XCTestCase {
         gitView.perform(.down)
         gitView.perform(.refresh)
         XCTAssertEqual(gitView.prompt?.id, "rename-branch")
+        XCTAssertEqual(gitView.prompt?.title, "Rename branch")
         XCTAssertEqual(gitView.promptText, "feature")
         // The same name changes nothing.
         gitView.submitPrompt()
@@ -1712,7 +1737,7 @@ final class GitViewKeysTests: XCTestCase {
         gitView.perform(.refresh)
         gitView.promptText = "better"
         gitView.submitPrompt()
-        XCTAssertEqual(gitView.queuedWriteArguments, [["/repo", "feature", "better"]])
+        XCTAssertEqual(gitView.queuedGitWrites, [.renameBranch(root: "/repo", branch: "feature", name: "better")])
     }
 
     private func topicRecord(_ id: String, title: String?, settled: Bool = false, repository: String = "/repo",
@@ -1738,11 +1763,12 @@ final class GitViewKeysTests: XCTestCase {
         XCTAssertEqual(gitView.menu?.subject, .text("feature"))
         XCTAssertEqual(gitView.menu?.choices.map(\.title), ["Delete local branch"])
         XCTAssertEqual(gitView.menu?.choices.map(\.isEnabled), [true])
+        XCTAssertEqual(gitView.menu?.highlightedChoice?.key, "c", "the only choice is not highlighted, so ↩ does not run it")
         XCTAssertNil(gitView.menu?.footnote)
         XCTAssertEqual(gitView.queuedWriteArguments, [], "opening the menu deletes nothing")
         gitView.handleMenuKey(try! KeyTrigger("c"))
         XCTAssertNil(gitView.menu)
-        XCTAssertEqual(gitView.queuedWriteArguments, [["/repo", "feature", "0"]])
+        XCTAssertEqual(gitView.queuedGitWrites, [.deleteBranch(root: "/repo", branch: "feature", force: false)])
     }
 
     func testTheCurrentBranchHasNothingToDeleteAndSaysWhy() {
@@ -1996,6 +2022,7 @@ final class GitViewKeysTests: XCTestCase {
         XCTAssertTrue(gitView.chooseMenu(key: "h"))
         XCTAssertEqual(gitView.queuedWriteArguments, [], "h alone resets nothing")
         XCTAssertEqual(gitView.menu?.id, "reset-hard")
+        XCTAssertEqual(gitView.menu?.title, "Hard reset")
         // The untracked file is not discarded, so two files.
         XCTAssertEqual(gitView.menu?.choices.map(\.title), ["Discard 2 files and reset"])
         XCTAssertEqual(gitView.menu?.agents, ["Codex in work"])
@@ -2163,6 +2190,7 @@ final class GitViewKeysTests: XCTestCase {
         gitView.apply(trackedSnapshot(ahead: 1, behind: 2))
         gitView.perform(.push)
         XCTAssertEqual(gitView.menu?.id, "force-push")
+        XCTAssertEqual(gitView.menu?.title, "Force push?")
         XCTAssertEqual(gitView.menu?.choices.map(\.key), ["y"])
         XCTAssertEqual(gitView.menu?.choices.first?.note,
                        "Your branch has diverged from the remote branch. Press ⎋ to cancel, or ↩ to force push.")
@@ -2371,6 +2399,20 @@ final class GitViewKeysTests: XCTestCase {
         XCTAssertNil(gitView.menu)
         XCTAssertEqual(gitView.tab, .changes)
         XCTAssertEqual(gitView.queuedWriteArguments, [], "escape discarded")
+        // x discards all of the untracked file, which deletes it.
+        gitView.perform(.discard)
+        XCTAssertTrue(gitView.handleMenuKey(try KeyTrigger("x")))
+        XCTAssertNil(gitView.menu)
+        XCTAssertEqual(gitView.queuedGitWrites, [.discard(root: "/repo", paths: ["src/c.txt"])])
+        // On a file with staged and unstaged changes, j goes to u, and ↩ discards only what is not staged.
+        changed.changes = [mixed]
+        gitView.apply(changed)
+        gitView.perform(.discard)
+        XCTAssertTrue(gitView.handleMenuKey(try KeyTrigger("j")))
+        XCTAssertEqual(gitView.menu?.highlightedChoice?.key, "u")
+        XCTAssertTrue(gitView.handleMenuKey(try KeyTrigger("enter")))
+        XCTAssertNil(gitView.menu)
+        XCTAssertEqual(gitView.queuedGitWrites.last, .discardUnstaged(root: "/repo", paths: ["src/a.swift"]))
     }
 
     func testDiscardNamesTheAgentsWorkingInTheWorktreeInItsOwnMenu() {
@@ -2384,13 +2426,21 @@ final class GitViewKeysTests: XCTestCase {
                   windowIndex: 0, windowTitle: "w", label: "", path: path)
         }
         let inside = changed.root + "/src"
-        // A working or blocked Agent inside the Worktree is named in the same menu, and ⎋ discards nothing.
-        gitView.agentsForTesting = [agent("%1", .working, at: inside), agent("%2", .blocked, at: changed.root), agent("%3", .done, at: inside)]
+        // A working or blocked Agent inside the Worktree, also in its .git folder, is named in the same menu, and ⎋
+        // discards nothing.
+        gitView.agentsForTesting = [agent("%1", .working, at: inside), agent("%2", .blocked, at: changed.root), agent("%3", .done, at: inside),
+                                    agent("%4", .working, at: changed.root + "/.git")]
         gitView.perform(.discard)
         XCTAssertEqual(gitView.menu?.id, "discard", "the guard folds into the discard menu instead of asking twice")
-        XCTAssertEqual(gitView.menu?.agents, ["Claude Code in work", "Claude Code in work"])
+        XCTAssertEqual(gitView.menu?.agents, ["Claude Code in work", "Claude Code in work", "Claude Code in work"])
         gitView.closeMenu()
         XCTAssertNil(gitView.menu)
+        XCTAssertEqual(gitView.queuedGitWrites, [])
+        // x in the menu that names them still discards.
+        gitView.perform(.discard)
+        XCTAssertTrue(gitView.chooseMenu(key: "x"))
+        XCTAssertNil(gitView.menu)
+        XCTAssertEqual(gitView.queuedGitWrites, [.discard(root: "/repo", paths: ["src/a.swift"])])
     }
 
     func testDOpensLazygitsResetOptionsAndEachRunsAtOnce() {
@@ -2592,8 +2642,12 @@ final class GitViewKeysTests: XCTestCase {
         }
         // s asks for the message of a stash of all changes, in Changes only.
         gitView.perform(.stash)
+        XCTAssertEqual(gitView.prompt?.title, "Stash changes")
         XCTAssertEqual(gitView.prompt?.subject, .text("Stash all changes"))
-        gitView.closePrompt()
+        gitView.promptText = "my note"
+        gitView.submitPrompt()
+        XCTAssertNil(gitView.prompt)
+        XCTAssertEqual(gitView.queuedGitWrites.last, .stash(root: "/repo", kind: .all, message: "my note"))
         gitView.perform(.tab(.history))
         gitView.perform(.stash)
         gitView.perform(.stashOptions)
@@ -2667,10 +2721,11 @@ final class GitViewKeysTests: XCTestCase {
         gitView.perform(.tab(.changes))
         gitView.perform(.amend)
         XCTAssertEqual(gitView.menu?.id, "amend")
+        XCTAssertEqual(gitView.menu?.title, "Amend last commit")
         XCTAssertEqual(gitView.menu?.choices.first?.note, "Are you sure you want to amend the last commit?")
         XCTAssertEqual(gitView.queuedWriteArguments, [])
         XCTAssertTrue(gitView.chooseMenu(key: "y"))
-        XCTAssertEqual(gitView.queuedWriteArguments, [[changed.root]])
+        XCTAssertEqual(gitView.queuedGitWrites, [.amend(root: changed.root)])
         // No commit, or something in progress.
         gitView.closeMenu()
         var unborn = changed
@@ -3273,6 +3328,14 @@ extension GitView {
         }
     }
 
+    /// The git writes waiting or running. Two writes can take the same arguments, such as a discard of everything and of
+    /// only the unstaged changes, so a test that must tell them apart compares these.
+    var queuedGitWrites: [GitWrite] {
+        queuedWrites.compactMap { command in
+            if case .git(let write) = command { write } else { nil }
+        }
+    }
+
     /// The network commands started, by the arguments their scripts take.
     var networkArguments: [[String]] { networkCommands.map(\.script.arguments) }
 }
@@ -3297,7 +3360,14 @@ final class GitViewPartsTests: XCTestCase {
     private func endHeldReads() {
         held.values.forEach { $0.resume(throwing: TmuxError.notReady) }
         held = [:]
+        pulling?.resume(throwing: TmuxError.notReady)
+        pulling = nil
     }
+
+    /// A pull that waits until the test ends it.
+    private var pulling: CheckedContinuation<String, Error>?
+    /// What a read after `openAndRead` answers, by the read's case name. A read not named here answers as at the open.
+    private var later: [String: Result<GitAnswer, Error>] = [:]
 
     /// The reads waiting for an answer, by their case's name.
     private var held: [String: CheckedContinuation<GitAnswer, Error>] = [:]
@@ -3356,6 +3426,27 @@ final class GitViewPartsTests: XCTestCase {
     private func answer(_ name: String, with result: Result<GitAnswer, Error>) async {
         await eventually("no \(name) read waits") { self.held[name] != nil }
         held.removeValue(forKey: name)?.resume(with: result)
+    }
+
+    /// A Git View opened with its four parts read, HEAD tracking `origin/feature` one commit ahead, whose reads after that
+    /// answer at once: by `later`, else as at the open. The open's diff read still waits.
+    private func openAndRead() async -> (WorkspaceStore, FakeEnvironmentLink, GitView) {
+        let (store, link, gitView) = openGitView()
+        var tracked = changes
+        tracked.upstream = "origin/feature"
+        tracked.ahead = 1
+        let opened = answers.merging(["changes": .changes(tracked), "log": .log(history), "divergence": .divergence(GitDivergence())]) { $1 }
+        for name in ["changes", "branches", "history", "stashes"] { await answer(name, with: .success(opened[name]!)) }
+        await eventually("the parts did not show") { [GitList.changes, .branches, .history, .stashes].allSatisfy(gitView.isRead) }
+        link.gitAnswer = { [unowned self] read in try (self.later[read.name] ?? .success(opened[read.name] ?? .text(""))).get() }
+        return (store, link, gitView)
+    }
+
+    /// The Branches part with the toolbar's ↑ and ↓ counts against the upstream.
+    private func countedBranches(ahead: Int, behind: Int) -> GitBranchesPart {
+        var part = branches
+        part.comparison = GitComparison(base: "origin/feature", ahead: ahead, behind: behind)
+        return part
     }
 
     private func texts(_ gitView: GitView, _ list: GitList) -> [String] {
@@ -3622,6 +3713,125 @@ final class GitViewPartsTests: XCTestCase {
         }
         XCTAssertEqual(link.gitWrites.last, .checkout(root: "/repo", kind: .branch, target: "main", autostash: false, base: nil))
         XCTAssertEqual(checkedOut, ["branches", "changes", "history", "stashes"])
+    }
+
+    func testABranchThatGitRefusesToDeleteAsNotMergedAsksToForceAndYForceDeletesIt() async {
+        let (store, link, gitView) = await openAndRead()
+        defer { withExtendedLifetime(store) {} }
+        link.gitWriteAnswer = { write in
+            // As GitWriter reports git's refusal of a branch that is not merged.
+            if case .deleteBranch(_, _, false) = write { throw TmuxError.failed(status: 1, stderr: GitWrites.branchNotMergedMarker) }
+            return ""
+        }
+        gitView.perform(.tab(.branches))
+        gitView.perform(.down)
+        gitView.perform(.discard)
+        XCTAssertTrue(gitView.chooseMenu(key: "c"))
+        await eventually("git's refusal did not ask to force the delete") { gitView.menu?.id == "force-delete-branch" }
+        XCTAssertEqual(link.gitWrites, [.deleteBranch(root: "/repo", branch: "main", force: false)])
+        XCTAssertNil(gitView.writeError)
+        XCTAssertTrue(gitView.chooseMenu(key: "y"))
+        await eventually("y did not force the delete") { link.gitWrites.count == 2 }
+        XCTAssertEqual(link.gitWrites.last, .deleteBranch(root: "/repo", branch: "main", force: true))
+    }
+
+    func testAMergeThatSucceedsShowsAPillThatNamesTheBranch() async {
+        let (store, link, gitView) = await openAndRead()
+        defer { withExtendedLifetime(store) {} }
+        link.gitWriteAnswer = { _ in "" }
+        gitView.perform(.tab(.branches))
+        gitView.perform(.down)
+        gitView.perform(.merge)
+        XCTAssertTrue(gitView.chooseMenu(key: "f"))
+        await eventually("the merge showed no Pill") { store.pills.shown != nil }
+        XCTAssertEqual(link.gitWrites, [.merge(root: "/repo", branch: "main", kind: .fastForward, into: "feature")])
+        XCTAssertEqual(store.pills.shown?.kind, .confirmation)
+        XCTAssertEqual(store.pills.shown?.title, "Merged")
+        XCTAssertEqual(store.pills.shown?.value, "main")
+    }
+
+    func testACherryPickThatSucceedsForgetsTheCopiedCommits() async {
+        let (store, link, gitView) = await openAndRead()
+        defer { withExtendedLifetime(store) {} }
+        link.gitWriteAnswer = { _ in "" }
+        gitView.perform(.tab(.history))
+        gitView.perform(.copyCommit)
+        XCTAssertEqual(gitView.copiedCommits, ["f1f1f1f1"])
+        gitView.perform(.pasteCommits)
+        XCTAssertTrue(gitView.chooseMenu(key: "y"))
+        await eventually("the paste did not forget the copied commits") { gitView.copiedCommits.isEmpty }
+        XCTAssertEqual(link.gitWrites, [.cherryPick(root: "/repo", commits: ["f1f1f1f1"])])
+        XCTAssertNil(gitView.writeError)
+    }
+
+    /// The toolbar's ↑ and ↓ counts are the Branches part's comparison, which a push or a fetch reads again.
+    func testAPushOrAFetchReadsTheBranchesAgainAndTheCountsFollow() async {
+        let (store, link, gitView) = await openAndRead()
+        defer { withExtendedLifetime(store) {} }
+        link.gitNetworkAnswer = { _, _ in "" }
+        XCTAssertEqual(gitView.branchesPart.value?.comparison, GitComparison(base: "origin/feature", ahead: 1, behind: 0))
+        // P pushes the commit that was ahead.
+        later["branches"] = .success(.branches(countedBranches(ahead: 0, behind: 0)))
+        gitView.perform(.push)
+        await eventually("the counts did not follow the push") {
+            gitView.branchesPart.value?.comparison == GitComparison(base: "origin/feature", ahead: 0, behind: 0)
+        }
+        XCTAssertEqual(gitView.networkCommands, [.push(root: "/repo", mode: .plain, remote: "", branch: "")])
+        XCTAssertEqual(gitView.networkActivity, [])
+        // f in Changes fetches a commit that the remote has.
+        later["branches"] = .success(.branches(countedBranches(ahead: 0, behind: 1)))
+        gitView.perform(.fetch)
+        await eventually("the counts did not follow the fetch") {
+            gitView.branchesPart.value?.comparison == GitComparison(base: "origin/feature", ahead: 0, behind: 1)
+        }
+        XCTAssertEqual(gitView.networkCommands.last, .fetch(root: "/repo"))
+        XCTAssertNil(gitView.writeError)
+    }
+
+    func testAPullHoldsTheWritesBehindItInTheQueueWhileTheToolbarSaysPulling() async {
+        let (store, link, gitView) = await openAndRead()
+        defer { withExtendedLifetime(store) {} }
+        link.gitWriteAnswer = { _ in "" }
+        link.gitNetworkAnswer = { [unowned self] _, _ in try await withCheckedThrowingContinuation { self.pulling = $0 } }
+        gitView.perform(.pull)
+        await eventually("the pull did not start") { self.pulling != nil }
+        XCTAssertEqual(gitView.networkCommands, [.pull(root: "/repo", mode: .plain, remote: "", branch: "")])
+        XCTAssertEqual(gitView.networkActivity, [GitView.pulling])
+        // Space stages a.txt, which waits behind the pull.
+        gitView.perform(.toggle)
+        XCTAssertEqual(gitView.queuedGitWrites, [.stage(root: "/repo", paths: ["a.txt"])])
+        XCTAssertEqual(link.gitWrites, [])
+        pulling?.resume(returning: "")
+        pulling = nil
+        await eventually("the staging did not run after the pull") { link.gitWrites == [.stage(root: "/repo", paths: ["a.txt"])] }
+        XCTAssertEqual(gitView.networkActivity, [])
+    }
+
+    func testOOnABranchSaysWhyItOpensNoPageAndOOnACommitOpensItsPageAndClosesThePopup() async {
+        let (store, _, gitView) = await openAndRead()
+        defer { withExtendedLifetime(store) {} }
+        let browser = store.browser(for: "@1")
+        gitView.perform(.tab(.branches))
+        let failures: [(answer: Result<GitAnswer, Error>, says: String)] = [
+            // The upstream read refuses a branch with no upstream.
+            (.failure(TmuxError.failed(status: 1, stderr: GitHosting.Failure.noUpstream.message)),
+             "Cannot open a pull request for a branch with no upstream"),
+            (.success(.remote(GitRemote(url: "git@git.nobody.test:owner/repo.git", branch: "feature"))), "Unsupported git service"),
+            (.success(.remote(GitRemote(url: "git@github.com", branch: "feature"))), "Failed to parse repo information from url"),
+        ]
+        for (answer, says) in failures {
+            later["upstream"] = answer
+            gitView.perform(.openPage)
+            await eventually("o did not say: \(says)") { gitView.writeError == says }
+        }
+        XCTAssertEqual(browser.stored.tabURLs, [], "o opened a page")
+        XCTAssertTrue(gitView.isOpen, "o closed the Git View")
+        // In History, the commit's page on origin.
+        gitView.perform(.tab(.history))
+        later["origin"] = .success(.remote(GitRemote(url: "git@github.com:owner/repo.git")))
+        gitView.perform(.openPage)
+        await eventually("o did not open the commit's page") { browser.stored.tabURLs == ["https://github.com/owner/repo/commit/f1f1f1f1"] }
+        XCTAssertFalse(gitView.isOpen, "the popup Git View stays over the page")
     }
 
     /// The 10-second timer and app activation run the repository probe, and read every part only when it differs from the
@@ -4275,6 +4485,59 @@ final class GitViewNavigationTests: XCTestCase {
         XCTAssertEqual(rowsTold { gitView.perform(.focusDiff) }, [3, 4])
         XCTAssertEqual(rowsTold { gitView.perform(.bottom) }, [3, 4, 5])
         XCTAssertEqual(rows.map(\.part), [nil, nil, nil, nil, nil, .whole, nil, nil])
+    }
+
+    func testEnterGivesAChangesDiffTheKeysSoJMovesItsCursorAndNotTheListsSelection() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        let output = patch("a.txt", adding: ["two", "three"])
+        await answer(diff(of: "a.txt"), with: .text(output))
+        await eventually("the diff did not show") { gitView.content?.output == output }
+        gitView.perform(.enter)
+        XCTAssertEqual(gitView.focus, .diff)
+        // Rows: the hunk header, ` one`, `+two`, `+three`: the cursor starts on the first change.
+        XCTAssertEqual(gitView.cursor?.row, 2)
+        gitView.perform(.down)
+        XCTAssertEqual(gitView.cursor?.row, 3, "j did not move the diff's cursor")
+        XCTAssertEqual(gitView.level.selection, "change:a.txt", "j moved the list's selection")
+    }
+
+    func testDInAChangesDiffAsksToDiscardTheCursorsLineAndXDiscardsOnlyThatLine() async {
+        let (store, link, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        link.gitWriteAnswer = { _ in "" }
+        let output = patch("a.txt", adding: ["two", "three"])
+        await answer(diff(of: "a.txt"), with: .text(output))
+        await eventually("the diff did not show") { gitView.content?.output == output }
+        gitView.perform(.enter)
+        gitView.perform(.discard)
+        XCTAssertEqual(gitView.menu?.title, "Discard lines")
+        XCTAssertEqual(gitView.menu?.subject, .file("a.txt"))
+        XCTAssertEqual(gitView.menu?.choices.map(\.title), ["Discard the line"], "lines offer only x")
+        XCTAssertTrue(gitView.chooseMenu(key: "x"))
+        await eventually("x did not discard") { !link.gitWrites.isEmpty }
+        guard case .applyPatch(let root, let mode, let patch, _)? = link.gitWrites.first else {
+            return XCTFail("x wrote \(link.gitWrites)")
+        }
+        XCTAssertEqual(root, "/repo")
+        XCTAssertEqual(mode, .discard)
+        let changed = patch.split(separator: "\n").filter {
+            ($0.hasPrefix("+") || $0.hasPrefix("-")) && !$0.hasPrefix("+++") && !$0.hasPrefix("---")
+        }
+        XCTAssertEqual(changed.map { String($0.dropFirst()) }, ["two"], "the patch does not take the cursor's line alone: \(patch)")
+    }
+
+    func testClosingTheGitViewEndsTheComparison() async {
+        let (store, _, gitView) = await openGitView()
+        defer { withExtendedLifetime(store) {} }
+        gitView.perform(.tab(.history))
+        gitView.perform(.mark)
+        XCTAssertEqual(gitView.base?.id, "commit:f1f1f1f1")
+        gitView.close()
+        XCTAssertNil(gitView.base)
+        gitView.open()
+        XCTAssertTrue(gitView.isOpen)
+        XCTAssertNil(gitView.base, "the comparison outlived closing the Git View")
     }
 
     func testHunkKeysMoveTheTopOrTheCursorBetweenHunksAndTheHeaderCountsThem() async {

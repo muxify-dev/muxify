@@ -191,6 +191,22 @@ final class SidebarFormatTests: XCTestCase {
         XCTAssertNil(sessions.left)
         XCTAssertNil(sessions.right)
         XCTAssertNil(SidebarFormats.defaults.windowRow(in: context, mode: .board).left)
+
+        let hidden = try Config.load(path: "/config") { _ in """
+        sidebar:
+          formats:
+            window:
+              left: ''
+              right: ''
+              title: 'Hidden parts'
+        """ }.get()
+        XCTAssertTrue(hidden.problems.isEmpty)
+        for mode in [SidebarMode.board, .sessions] {
+            let row = hidden.sidebar.formats.windowRow(in: context, mode: mode)
+            XCTAssertEqual(row.left, [], "a plain empty left part hides the app icon in \(mode)")
+            XCTAssertEqual(row.right, [], "a plain empty right part hides the badges in \(mode)")
+            XCTAssertEqual(row.text.title, "Hidden parts")
+        }
     }
 
     func testConfigReportsInvalidSymbolForItsModeAndKeepsOtherParts() throws {

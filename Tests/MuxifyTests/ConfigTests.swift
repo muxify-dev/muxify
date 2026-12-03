@@ -1,4 +1,5 @@
 import AppKit
+import WebKit
 import XCTest
 @testable import MuxifyCore
 
@@ -743,6 +744,23 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(config.problems, [])
         XCTAssertEqual(config.findColors.match, .system(.yellow))
         XCTAssertEqual(config.findColors.current, .rgb(red: 0x44, green: 0x44, blue: 0x22))
+    }
+
+    /// `browser.vim_keys: false` takes the Vim Keys script out of what the next page of every Tab loads.
+    @MainActor
+    func testVimKeysOffLeaveTheirScriptOutOfTheNextPage() throws {
+        func loadsVimKeys() -> Bool {
+            BrowserPageScripts.userContentController.userScripts.contains { $0.source == BrowserPageScripts.vimKeysSource }
+        }
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-vim-keys-\(UUID().uuidString).yaml").path
+        try "browser:\n  vim_keys: false\n".write(toFile: path, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        // Every ConfigStore applies its Config to the shared scripts: one with no file gives them back their default.
+        defer { _ = ConfigStore(path: path + ".none") }
+        _ = ConfigStore(path: path)
+        XCTAssertFalse(loadsVimKeys(), "a new page gets Vim Keys with browser.vim_keys off")
+        _ = ConfigStore(path: path + ".none")
+        XCTAssertTrue(loadsVimKeys(), "the default turned Vim Keys off")
     }
 
     func testAFindColorPairOrInvalidColorKeepsTheDefaultAndAnUnknownKeyIsAProblem() throws {

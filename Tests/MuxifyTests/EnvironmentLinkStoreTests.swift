@@ -457,6 +457,71 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         XCTAssertEqual(configs.last?.isMissing, true)
     }
 
+    /// A Host with no Host Server: the Sessions-only link's Listener sits in the Session of its own Terminal's Client,
+    /// which the bootstrap's marker names, and follows that Client to another Session. It makes no Session.
+    func testTheSessionsOnlyListenerSitsInItsTerminalsSessionAndFollowsItsClient() async throws {
+        let host = try TestRemoteHost()
+        defer { withExtendedLifetime(host) {} }
+        // The fixture's ssh runs the remote command here, on the host's tmux server and with its home.
+        let ssh = host.root.url.appendingPathComponent("ssh")
+        try """
+        #!/bin/bash
+        unset TMUX TMUX_PANE XDG_CONFIG_HOME XDG_STATE_HOME
+        export TMUX_TMPDIR=\(Tmux.shellQuote(host.root.url.path)) HOME=\(Tmux.shellQuote(host.home.path))
+        export PATH=\(Tmux.shellQuote(host.bin.path)):/usr/bin:/bin:/usr/sbin:/sbin TERM=xterm-256color LC_ALL=C
+        for arg do
+            if [ "$arg" = -O ]; then exit 0; fi
+            if [ "$arg" = -tt ]; then exec 2>&1; fi
+            command=$arg
+        done
+        exec /bin/sh -c "$command"
+
+        """.write(to: ssh, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: ssh.path)
+        _ = try host.raw(["new-session", "-d", "-s", "start", "/bin/sh"])
+
+        let link = SessionsOnlyEnvironmentLink(environment: box, sshExecutable: ssh.path)
+        try link.connect()
+        defer { link.retire(flushing: []); link.cleanup() }
+        let terminal = Process()
+        terminal.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+        terminal.arguments = ["-q", "/dev/null", "/bin/sh", "-c",
+                              try link.terminalCommand([], target: nil, picksLatestSession: true, newSession: nil, hidesStatusLine: false)]
+        terminal.environment = host.environment
+        let input = Pipe()
+        terminal.standardInput = input
+        terminal.standardOutput = FileHandle.nullDevice
+        terminal.standardError = FileHandle.nullDevice
+        try terminal.run()
+        defer { host.stop(terminal); try? input.fileHandleForWriting.close() }
+
+        /// The Terminal's Client as a read of the link names it, and the Sessions of the control Clients.
+        func placement() -> (tty: String?, session: String?, listeners: [String]) {
+            let snapshot = try? link.snapshotNow()
+            let tty = snapshot?.ownClientTTY
+            let session = snapshot?.clients.first { $0.tty == tty && !$0.isControl }?.sessionID
+            let listeners = ((try? host.raw(["list-clients", "-F", "#{client_control_mode} #{session_id}"])) ?? "")
+                .split(separator: "\n").filter { $0.hasPrefix("1 ") }.map { String($0.dropFirst(2)) }
+            return (tty, session, listeners)
+        }
+        await eventually("the Terminal's Client is not attached") { placement().tty != nil }
+        link.startListening()
+        let sessions = try host.raw(["list-sessions", "-F", "#{session_id}"])
+        await eventually("the Listener is not in the Terminal's Session") {
+            let now = placement()
+            return now.session != nil && now.listeners == [now.session!]
+        }
+        XCTAssertEqual(try host.raw(["list-sessions", "-F", "#{session_id}"]), sessions, "the Listener made a Session")
+
+        let other = try host.raw(["new-session", "-d", "-P", "-F", "#{session_id}", "-s", "listener-follows", "/bin/sh"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try host.raw(["switch-client", "-c", try XCTUnwrap(placement().tty), "-t", other])
+        await eventually("the Listener did not follow the Terminal's Client") {
+            let now = placement()
+            return now.session == other && now.listeners == [other]
+        }
+    }
+
     func testTheSessionsOnlyLinkRefusesARequestThatNeedsATopicRecordAndRunsTheOthers() async throws {
         let link = SessionsOnlyEnvironmentLink(environment: RemoteEnvironment(name: "box", host: "unused", username: "unused"))
         let list = await link.run(EnvironmentRequest(.list), client: nil, local: nil)

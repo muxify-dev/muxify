@@ -64,6 +64,26 @@ final class TopicEditTests: XCTestCase {
         XCTAssertEqual(plan.leftTopic?.sessions, [])
     }
 
+    func testAMovedSessionJoinsATopicWithASessionInItsFolderUnderItsOwnName() throws {
+        let member = window("$1", name: "beta/fix")
+        let source = window("$2", name: "joins", topicID: nil)
+        let plan = try TopicMembershipPlan(source: .session(source), destination: topic, records: [topic], windows: [member, source], sessionPaths: [path])
+        XCTAssertEqual(plan.commands.first, .tmux(["rename-session", "-t", "$2", "joins/fix"]),
+                       "a Session in the folder of a member blocks the move or gives up its own name")
+    }
+
+    func testANewSessionBesideAMemberTakesTheNextFreeBaseAndTheRecordKeepsBothBaseNames() throws {
+        let member = window("$1", name: "debug/fix")
+        var record = topic
+        record.sessions = [.object(["id": .string(member.sessionRecordID), "name": .string("debug/fix"), "base_name": .string("debug"),
+                                    "directory": .string(path.folder.path)])]
+        let edit = try TopicSessionPlan(topic: record, sessionPath: path, workingCopy: .directory, windows: [member], sessionPaths: [path],
+                                        baseName: "debug").edit
+        XCTAssertEqual(edit.selection, .sessionName("debug+2/fix"))
+        XCTAssertEqual(edit.record?.sessions.compactMap { $0["base_name"]?.string }.sorted(), ["debug", "debug+2"])
+        XCTAssertEqual(Set(edit.record?.sessions.compactMap { $0["id"]?.string } ?? []).count, 2, "the two Sessions share an id")
+    }
+
     func testWindowMoveRequiresChoiceAmongMultipleSessionsNotFolderMatching() throws {
         let source = window("$1", name: "source", topicID: nil)
         let targets = [window("$2"), window("$3", name: "debug+2/fix")]
