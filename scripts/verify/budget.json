@@ -1,5 +1,5 @@
 {
-  "checks": 294,
+  "checks": 289,
   "unreasoned": [
     "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change",
     "agents_unread.AgentsUnread.test_git_view_visit_preserves_unread",
@@ -175,7 +175,6 @@
     "journey:agent-loop": 2,
     "journey:board": 5,
     "journey:git-loop": 5,
-    "journey:palette": 6,
     "journey:session-end": 3,
     "journey:worktree": 3,
     "perf:approval": 2,
@@ -205,7 +204,7 @@
     "scripts/verify/suites/chat_view_approvals.py": 1,
     "scripts/verify/suites/chat_view_rows.py": 2,
     "scripts/verify/suites/colour_report_terminal.py": 3,
-    "scripts/verify/suites/command_palette.py": 2,
+    "scripts/verify/suites/command_palette.py": 1,
     "scripts/verify/suites/find_in_pane_terminal.py": 1,
     "scripts/verify/suites/git_view_branches.py": 3,
     "scripts/verify/suites/git_view_changes.py": 4,

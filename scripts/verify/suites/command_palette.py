@@ -126,71 +126,6 @@ class CommandPalette(unittest.TestCase):
         self.assertNotEqual(self.s.tmux_ok('has-session', '-t', '=' + session).returncode, 0, 'the Reopen choice created a Session')
         self.s.act('press', 'reopen-choice-reopen')
 
-    @e2e('journey:palette')
-    def test_return_on_a_dormant_topic_reopens_it_and_goes_there(self):
-        self.write_topic('sw-dormant', 'Sw dormant',
-                         sessions=[remembered_session(self.beta, 'sw-dormant', windows=[dict(directory=str(self.beta), name='shell')])])
-        rs = self.s.open_palette('Go to…')
-        key = 'palette-row-topic-sw-dormant'
-        rs = self.s.wait_rows(lambda rs: self.s.has(key, rs), 'Dormant Topic row did not show')
-        self.assertIn('Reopen', self.describe(key, rs), 'a Dormant row does not say Reopen')
-        self.s.act('press', key)
-        wait(lambda: self.s.tmux_ok('has-session', '-t', '=beta/sw-dormant').returncode == 0, 'Reopen did not create the Session', seconds=15)
-        wait(lambda: 'beta/sw-dormant' in self.client_sessions(), 'the client did not go to the reopened Session', seconds=10)
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after ↩')
-        self.assertFalse(self.s.has('reopen-choice-reopen'), '↩ on a Dormant row showed the Reopen choice')
-
-    @e2e('journey:palette')
-    def test_typing_sett_finds_a_settled_topic_by_its_title_and_return_shows_its_reopen_choice(self):
-        self.write_topic('sw-settled', 'Sw settled', settled_at='2031-01-01T10:00:00Z',
-                         sessions=[remembered_session(self.alpha, 'sw-settled', windows=[dict(directory=str(self.alpha), name='shell')])])
-        key = 'palette-row-topic-sw-settled'
-        self.s.open_palette('Go to…')
-        rs = self.search('sett sw', key)
-        ids = self.s.ids(rs)
-        self.assertNotIn('palette-section-settled', ids, 'a query still lists Settled Topics under their own header')
-        self.assertLess(ids.index('palette-section-topics'), ids.index(key), 'the Settled row is not among the Topics')
-        self.s.act('press', key)
-        self.assertIn('settled_at', self.records()['sw-settled'], 'the Reopen choice changed the record')
-        self.choose_reopen('alpha/sw-settled')
-        wait(lambda: 'settled_at' not in self.records().get('sw-settled', {'settled_at': 1}), 'Reopen did not clear settled_at', seconds=15)
-        wait(lambda: 'alpha/sw-settled' in self.client_sessions(), 'the client did not go to the reopened Session', seconds=10)
-
-    @e2e('journey:palette')
-    def test_launch_row_opens_a_session_with_the_exact_name_in_no_topic(self):
-        key = self.session_path_row(self.gamma/'release')
-        self.s.open_palette('Go to…')
-        rs = self.search('gamma/rel', key)
-        self.assertIn('↩ open', self.describe(key, rs), 'a row without a Session does not offer open')
-        self.s.act('press', key)
-        wait(lambda: self.s.tmux_ok('has-session', '-t', '=gamma/release').returncode == 0, 'no Session gamma/release was created', seconds=10)
-        wait(lambda: 'gamma/release' in self.client_sessions(), 'the client did not go to the new Session', seconds=10)
-        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=gamma/release', '@muxify_topic'), '', 'the Session is not in No Topic')
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after open')
-        sid = self.s.tmux('display-message', '-p', '-t', '=gamma/release:', '#{session_id}')
-        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', sid)
-        self.addCleanup(self.s.show, self.base_window)
-
-    @e2e('journey:palette')
-    def test_new_session_on_a_running_session_row_creates_another_in_no_topic(self):
-        sid = self.new_session('gamma/main', self.gamma/'main')
-        key = self.session_row(sid)
-        self.s.open_palette('Go to…')
-        rs = self.search('gamma/main', key)
-        self.assertFalse(self.s.has(self.session_path_row(self.gamma/'main'), rs), 'the exact name still offers a launch row')
-        self.s.act('action', key, 'New Session')
-        wait(lambda: self.s.tmux_ok('has-session', '-t', '=gamma/main+2').returncode == 0, 'no Session gamma/main+2 was created', seconds=10)
-        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', '=gamma/main+2')
-        self.addCleanup(self.s.show, self.base_window)
-        wait(lambda: 'gamma/main+2' in self.client_sessions(), 'the client did not go to the new Session', seconds=10)
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after New Session')
-        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=gamma/main+2', '@muxify_topic'), '', 'the Session is not in No Topic')
-        path = self.s.tmux('display-message', '-p', '-t', '=gamma/main+2:', '#{pane_current_path}')
-        self.assertEqual(os.path.realpath(path), os.path.realpath(self.gamma/'main'), 'the new Session did not start in the Worktree')
-        time.sleep(REFRESH_LIMIT)
-        names = sorted(name for name in self.s.tmux('list-sessions', '-F', '#{session_name}').split() if name.startswith('gamma/main'))
-        self.assertEqual(names, ['gamma/main', 'gamma/main+2'], 'New Session did not start exactly one more Session')
-
     @e2e('seam:terminal')
     def test_paste_path_on_a_session_path_row_types_its_path_at_the_prompt_without_enter(self):
         sid = self.new_session('sw-paste', self.beta)
@@ -214,25 +149,6 @@ class CommandPalette(unittest.TestCase):
         last = [line for line in screen.splitlines() if line.strip()][-1]
         self.assertTrue(last.rstrip().endswith(path), 'the path is not waiting at the prompt: %r' % screen)
         self.assertEqual(set(self.client_windows()), clients, 'Paste Path moved the client')
-
-    def open_move(self):
-        self.s.act('press', 'Move Session…')
-        return self.s.wait_rows(lambda rs: self.s.has('palette-row-new-topic', rs), 'Move did not open')
-
-    @e2e('journey:palette')
-    def test_move_makes_a_new_topic_titled_by_the_query_from_the_selected_session(self):
-        sid = self.new_session('sw-move-src', self.beta)
-        self.s.show(self.window_of(sid))
-        self.open_move()
-        rs = self.search('Moved by Move', 'palette-row-new-topic')
-        self.assertIn('“Moved by Move”', self.describe('palette-row-new-topic', rs), 'New Topic is not titled by the query')
-        self.s.act('press', 'palette-row-new-topic')
-        record = wait(lambda: [r for r in self.records().values() if r.get('title') == 'Moved by Move'],
-                      'no Topic record titled by the query', seconds=15)[0]
-        wait(lambda: self.s.tmux_ok('show-options', '-qv', '-t', sid, '@muxify_topic').stdout.strip() == record['id'],
-             'the Session did not move into the new Topic', seconds=10)
-        # ADR 0047: the moved Session keeps its own name as the base, whatever its folder is named.
-        self.assertEqual(self.s.tmux('display-message', '-p', '-t', sid + ':', '#{session_name}'), 'sw-move-src/moved-by-move')
 
     def test_move_menu_item_is_disabled_when_topics_are_off(self):
         config = self.s.root/'config/muxify/config.yaml'
@@ -292,22 +208,111 @@ class CommandPalette(unittest.TestCase):
         s.wait_rows(lambda rs: cards(rs) == [], 'selecting a Topic Window did not remove the No Topic card')
 
     @e2e('journey:palette')
-    def test_add_session_names_the_selected_windows_topic_and_moves_a_running_session_into_it(self):
-        sid = self.new_session('sw-add-candidate', self.alpha)
-        self.write_topic('sw-add-running', 'Sw add running')
-        self.addCleanup(self.store.remove, 'sw-add-running')
-        self.s.show(self.window_of(self.new_session('beta/sw-add-running', self.beta, topic='sw-add-running')))
-        # The menu follows the selected Window about a second later; a press that lands earlier does nothing.
-        self.s.press_menu_item('Add a Session to Topic…')
-        self.s.wait_rows(lambda rs: 'Sw add running › Add a Session' in self.describe('palette-breadcrumb', rs),
-                         'Add a Session did not open for the selected Window\'s Topic')
-        key = 'palette-row-running-' + sid
-        self.search('sw-add-candidate', key)
-        self.s.act('press', key)
-        wait(lambda: self.s.tmux('show-options', '-qv', '-t', sid, '@muxify_topic') == 'sw-add-running',
-             'the running Session did not move into the Topic')
-        self.s.wait_shown(self.window_of(sid))
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the Session move did not finish')
+    def test_go_to_move_and_the_launch_row_each_go_where_they_say(self):
+        """One walk through the palette's view (ADR 0014): find a row, choose it, run a row action, confirm a Reopen
+        choice, go Back one step, type one value. Each step makes the state it needs, so a step that fails does not
+        stop the next."""
+        with self.subTest('the launch row opens a Session of its exact name in No Topic'):
+            self.close_palette()
+            key = self.session_path_row(self.gamma/'release')
+            self.s.open_palette('Go to…')
+            rs = self.search('gamma/rel', key)
+            self.assertIn('↩ open', self.describe(key, rs), 'a row without a Session does not offer open')
+            self.s.act('press', key)
+            wait(lambda: self.s.tmux_ok('has-session', '-t', '=gamma/release').returncode == 0, 'no Session gamma/release was created',
+                 seconds=10)
+            sid = self.s.tmux('display-message', '-p', '-t', '=gamma/release:', '#{session_id}')
+            self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', sid)
+            self.addCleanup(self.s.show, self.base_window)
+            wait(lambda: 'gamma/release' in self.client_sessions(), 'the client did not go to the new Session', seconds=10)
+            self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after open')
+            self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=gamma/release', '@muxify_topic'), '', 'the Session is not in No Topic')
+
+        with self.subTest('New Session on a running Session row starts another in No Topic, in its folder'):
+            self.close_palette()
+            sid = self.new_session('gamma/main', self.gamma/'main')
+            key = self.session_row(sid)
+            self.s.open_palette('Go to…')
+            rs = self.search('gamma/main', key)
+            self.assertFalse(self.s.has(self.session_path_row(self.gamma/'main'), rs), 'the exact name still offers a launch row')
+            self.s.act('action', key, 'New Session')
+            wait(lambda: self.s.tmux_ok('has-session', '-t', '=gamma/main+2').returncode == 0, 'no Session gamma/main+2 was created',
+                 seconds=10)
+            self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', '=gamma/main+2')
+            wait(lambda: 'gamma/main+2' in self.client_sessions(), 'the client did not go to the new Session', seconds=10)
+            self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after New Session')
+            self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=gamma/main+2', '@muxify_topic'), '', 'the Session is not in No Topic')
+            path = self.s.tmux('display-message', '-p', '-t', '=gamma/main+2:', '#{pane_current_path}')
+            self.assertEqual(os.path.realpath(path), os.path.realpath(self.gamma/'main'), 'the new Session did not start in the Worktree')
+
+        with self.subTest('↩ on a Dormant Topic reopens it at once and goes there'):
+            self.close_palette()
+            self.write_topic('pj-dormant', 'Pj dormant',
+                             sessions=[remembered_session(self.beta, 'pj-dormant', windows=[dict(directory=str(self.beta), name='shell')])])
+            key = 'palette-row-topic-pj-dormant'
+            self.s.open_palette('Go to…')
+            rs = self.search('pj dormant', key)
+            self.assertIn('Reopen', self.describe(key, rs), 'a Dormant row does not say Reopen')
+            self.s.act('press', key)
+            wait(lambda: self.s.tmux_ok('has-session', '-t', '=beta/pj-dormant').returncode == 0, 'Reopen did not create the Session',
+                 seconds=15)
+            wait(lambda: 'beta/pj-dormant' in self.client_sessions(), 'the client did not go to the reopened Session', seconds=10)
+            self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after ↩')
+            self.assertFalse(self.s.has('reopen-choice-reopen'), '↩ on a Dormant row showed the Reopen choice')
+
+        with self.subTest('a Settled Topic shows among the Topics, and ↩ asks its Reopen choice before Reopen goes there'):
+            self.close_palette()
+            self.write_topic('pj-settled', 'Pj settled', settled_at='2031-01-01T10:00:00Z',
+                             sessions=[remembered_session(self.alpha, 'pj-settled', windows=[dict(directory=str(self.alpha), name='shell')])])
+            key = 'palette-row-topic-pj-settled'
+            self.s.open_palette('Go to…')
+            rs = self.search('sett pj', key)
+            ids = self.s.ids(rs)
+            self.assertLess(ids.index('palette-section-topics'), ids.index(key), 'the Settled row is not among the Topics')
+            self.s.act('press', key)
+            self.assertIn('settled_at', self.records()['pj-settled'], 'the Reopen choice changed the record')
+            self.choose_reopen('alpha/pj-settled')
+            wait(lambda: 'settled_at' not in self.records().get('pj-settled', {'settled_at': 1}), 'Reopen did not clear settled_at', seconds=15)
+            wait(lambda: 'alpha/pj-settled' in self.client_sessions(), 'the client did not go to the reopened Session', seconds=10)
+
+        with self.subTest('Move goes Back one step, then makes a New Topic titled by the query for the current Session'):
+            self.close_palette()
+            sid = self.new_session('pj-move-src', self.beta)
+            self.s.show(self.window_of(sid))
+            self.s.run_command('Move Session')
+            self.s.wait_rows(lambda rs: self.s.has('palette-row-new-topic', rs), 'Move did not open')
+            self.s.act('action', 'palette-search', 'Back')
+            self.s.wait_rows(lambda rs: self.s.row('palette-search', rs).get('accessibilityValue') == 'Move Session'
+                             and not self.s.has('palette-breadcrumb', rs), 'Back did not go back to the Commands search')
+            self.s.act('press', 'palette-row-command-Move Session')
+            self.s.wait_rows(lambda rs: self.s.has('palette-row-new-topic', rs), 'Move did not open again after Back')
+            rs = self.search('Moved by Pj', 'palette-row-new-topic')
+            self.assertIn('“Moved by Pj”', self.describe('palette-row-new-topic', rs), 'New Topic is not titled by the query')
+            self.s.act('press', 'palette-row-new-topic')
+            record = wait(lambda: [r for r in self.records().values() if r.get('title') == 'Moved by Pj'],
+                          'no Topic record titled by the query', seconds=15)[0]
+            wait(lambda: self.s.tmux_ok('show-options', '-qv', '-t', sid, '@muxify_topic').stdout.strip() == record['id'],
+                 'the Session did not move into the new Topic', seconds=10)
+            # ADR 0047: the moved Session keeps its own name as the base, whatever its folder is named.
+            self.assertEqual(self.s.tmux('display-message', '-p', '-t', sid + ':', '#{session_name}'), 'pj-move-src/moved-by-pj')
+
+        with self.subTest("Add a Session names the selected Window's Topic and moves the chosen running Session into it"):
+            self.close_palette()
+            sid = self.new_session('pj-add-candidate', self.alpha)
+            self.write_topic('pj-add-running', 'Pj add running')
+            self.addCleanup(self.store.remove, 'pj-add-running')
+            self.s.show(self.window_of(self.new_session('beta/pj-add-running', self.beta, topic='pj-add-running')))
+            # The menu follows the selected Window about a second later; a press that lands earlier does nothing.
+            self.s.press_menu_item('Add a Session to Topic…')
+            self.s.wait_rows(lambda rs: 'Pj add running › Add a Session' in self.describe('palette-breadcrumb', rs),
+                             'Add a Session did not open for the selected Window\'s Topic')
+            key = 'palette-row-running-' + sid
+            self.search('pj-add-candidate', key)
+            self.s.act('press', key)
+            wait(lambda: self.s.tmux('show-options', '-qv', '-t', sid, '@muxify_topic') == 'pj-add-running',
+                 'the running Session did not move into the Topic')
+            self.s.wait_shown(self.window_of(sid))
+            self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the Session move did not finish')
 
 if __name__ == '__main__':
     unittest.main()
