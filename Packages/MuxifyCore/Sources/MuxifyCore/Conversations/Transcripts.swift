@@ -67,7 +67,7 @@ public struct TranscriptRoots: Equatable, Sendable {
     }
 }
 
-/// Reads a Transcript into Entries and Markers, numbered in the order of the conversation.
+/// Reads a Transcript into Entries, Markers and Turn Spans, numbered in the order of the conversation.
 public enum TranscriptReader {
     /// Reads the file in pieces. The Agent can be writing its last line, so a last line without a newline counts only
     /// when it is complete JSON. The sub-agents that its Entries started are found from the file's folder.
@@ -82,7 +82,7 @@ public enum TranscriptReader {
         decoder.append(Data(), endOfInput: true)
         var threads = SubagentThreads(kind: kind, transcript: file)
         for (index, found) in threads.find(startedBy: decoder.entries) { decoder.attach(found, toEntryAt: index) }
-        return Conversation(entries: decoder.entries, markers: decoder.markers)
+        return Conversation(entries: decoder.entries, markers: decoder.markers, turns: decoder.turns)
     }
 
     /// Reads a whole Transcript, or the output of `opencode export`. Data has no folder, so no Entry gets a thread.
@@ -94,6 +94,6 @@ public enum TranscriptReader {
         case .document(let decode):
             if let root = try? JSONSerialization.jsonObject(with: data) { decoder.add(decode(root)) }
         }
-        return Conversation(entries: decoder.entries, markers: decoder.markers)
+        return Conversation(entries: decoder.entries, markers: decoder.markers, turns: decoder.turns)
     }
 }

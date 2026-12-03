@@ -34,7 +34,7 @@ enum ClaudeHarnessRecord {
     /// Pending Message; its output and a notice open none.
     func items(at: Date?) -> [TranscriptItem] {
         switch self {
-        case .command(let text): [.turnStart, .entry(EntryPart(at: at, role: .command, text: text))]
+        case .command(let text): [.turnStart(at: at), .entry(EntryPart(at: at, role: .command, text: text))]
         case .output(let text): [.entry(EntryPart(at: at, role: .commandOutput, text: text))]
         case .notice(let result, let notice): [.entry(EntryPart(at: at, role: .notice, text: result, notice: notice))]
         }

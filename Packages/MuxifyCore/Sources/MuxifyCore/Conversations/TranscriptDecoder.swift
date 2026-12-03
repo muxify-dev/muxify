@@ -1,7 +1,6 @@
 import Foundation
 
-/// Turns a Transcript into Entries and Markers as its bytes arrive, in pieces of any size. It keeps all that crosses a
-/// line: what the vendor decoder remembers for later records, the turn, the next index, the last Marker and the partial last line.
+/// Turns a Transcript into Entries, Markers and Turn Spans as its bytes arrive, in pieces of any size.
 /// `TranscriptReader` feeds it a whole file and `ConversationTail` feeds it the appends, so one pass numbers both.
 struct TranscriptDecoder {
     private let decode: (([String: Any], inout TranscriptMemory) -> [TranscriptItem])?
@@ -10,10 +9,18 @@ struct TranscriptDecoder {
     private var turn = 0
     private(set) var entries: [Entry] = []
     private(set) var markers: [Marker] = []
+    private(set) var turns: [Int: TurnSpan] = [:]
+    private var turnUpdates: [TurnSpan]?
+
+    var runningTurn: TurnSpan? {
+        guard let span = turns[turn], span.end == nil else { return nil }
+        return span
+    }
 
     /// A decoder of the Transcript of `kind`. For OpenCode, whose export is one document, only `add` gives Entries.
-    init(kind: AgentKind) {
+    init(kind: AgentKind, collectTurnUpdates: Bool = false) {
         if case .jsonLines(let decode) = TranscriptFormat.of(kind) { self.decode = decode } else { decode = nil }
+        turnUpdates = collectTurnUpdates ? [] : nil
     }
 
     /// Reads `data`, which continues the bytes before it. A line counts when its newline arrives. At `endOfInput` a last
@@ -29,21 +36,49 @@ struct TranscriptDecoder {
         if endOfInput, !pending.isEmpty, decodeLine(pending) { pending = Data() }
     }
 
-    /// Numbers what a decoder read: each Entry gets its index and turn, and each Marker the index of the Entry after it. A
-    /// Marker that repeats the one before it, with no Entry between, is dropped, so that a Marker's `before` and kind name it.
+    /// Numbers Entries, Markers and Turn Spans. A Marker's `before` and kind name it, even when a retry repeats it at a later time.
     mutating func add(_ items: [TranscriptItem]) {
         for item in items {
             switch item {
-            case .turnStart:
+            case .turnStart(let at):
                 turn += 1
-            case .marker(let kind):
-                let marker = Marker(before: entries.count, kind: kind)
-                if !markers.reversed().prefix(while: { $0.before == marker.before }).contains(marker) { markers.append(marker) }
+                if let at { save(TurnSpan(turn: turn, started: at)) }
+            case .turnEnd(let outcome, let at, let duration):
+                guard let span = turns[turn] else { continue }
+                let ended = at ?? span.ended
+                let durationMs: Int?
+                switch duration {
+                case .recorded(let ms):
+                    durationMs = ms
+                case .elapsed:
+                    durationMs = ended.flatMap {
+                        Int(exactly: ($0.timeIntervalSince(span.started) * 1000).rounded()).flatMap { $0 >= 0 ? $0 : nil }
+                    }
+                }
+                save(TurnSpan(turn: turn, started: span.started, ended: ended, durationMs: durationMs, end: outcome ?? span.end ?? .done))
+            case .marker(let kind, let at):
+                let before = entries.count
+                if !markers.reversed().prefix(while: { $0.before == before }).contains(where: { $0.kind == kind }) {
+                    markers.append(Marker(before: before, kind: kind, at: at))
+                }
             case .entry(let part):
                 entries.append(Entry(index: entries.count, at: part.at, role: part.role, tool: part.tool, text: part.text, call: part.call,
                                      meta: part.meta, notice: part.notice, turn: turn))
             }
         }
+    }
+
+    private mutating func save(_ span: TurnSpan) {
+        guard turns[span.turn] != span else { return }
+        turns[span.turn] = span
+        turnUpdates?.append(span)
+    }
+
+    /// The span changes in Transcript order. A turn can start and end between two reads.
+    mutating func takeTurnUpdates() -> [TurnSpan] {
+        guard let updates = turnUpdates, !updates.isEmpty else { return [] }
+        turnUpdates = []
+        return updates
     }
 
     /// Gives the Entry at `index` the sub-agent threads that were found for it after it was decoded.

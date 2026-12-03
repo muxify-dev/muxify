@@ -1,0 +1,6 @@
+{"type":"message","timestamp":"2026-01-01T00:00:00.100Z","message":{"role":"user","timestamp":1767225600000,"content":[{"type":"text","text":"Check the file."}]}}
+{"type":"message","timestamp":"2026-01-01T00:00:01.100Z","message":{"role":"assistant","timestamp":1767225600400,"stopReason":"toolUse","content":[{"type":"toolCall","id":"read-1","name":"read","arguments":{}}]}}
+{"type":"message","timestamp":"2026-01-01T00:00:01.300Z","message":{"role":"toolResult","timestamp":1767225601200,"toolCallId":"read-1","toolName":"read","content":[{"type":"text","text":"File contents"}]}}
+{"type":"message","timestamp":"2026-01-01T00:00:02.300Z","message":{"role":"assistant","timestamp":1767225601400,"stopReason":"stop","content":[{"type":"text","text":"The file matches."}]}}
+{"type":"message","timestamp":"2026-01-01T00:00:03.100Z","message":{"role":"user","timestamp":1767225603000,"content":[{"type":"text","text":"Read it again."}]}}
+{"type":"message","timestamp":"2026-01-01T00:00:03.400Z","message":{"role":"assistant","timestamp":1767225603200,"stopReason":"error","content":[]}}

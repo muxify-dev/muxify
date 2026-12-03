@@ -1,0 +1,10 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts","turn-spans"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["conversation","turn-spans"],"protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"subscribe":{"conversation":{"after":null,"have":null,"pane":"%1","watch":false}}}}
+{"id":1,"item":{"head":{"agent":"claude","approvals":[],"count":1,"id":"timed","now":"2026-12-03T18:27:52.634Z","status":"working"}},"kind":"item"}
+{"id":1,"item":{"turn":{"duration_ms":null,"end":null,"ended":null,"started":"2026-12-03T18:27:20.289Z","turn":1}},"kind":"item"}
+{"id":1,"item":{"entry":{"at":"2026-12-03T18:27:20.289Z","index":0,"role":"user","text":"Run the tests","turn":1}},"kind":"item"}
+{"id":1,"item":{"turn":{"duration_ms":32328,"end":"done","ended":"2026-12-03T18:27:52.572Z","started":"2026-12-03T18:27:20.289Z","turn":1}},"kind":"item"}
+{"id":1,"item":{"marker":{"at":"2026-12-03T18:27:52.634Z","before":1,"kind":"compacted"}},"kind":"item"}
+{"id":2,"kind":"request","request":{"conversation_entries":{"conversation":"timed","from":0,"to":0}}}
+{"end":{"ok":{"entries":[{"at":"2026-12-03T18:27:20.289Z","index":0,"role":"user","text":"Run the tests","turn":1}],"turns":[{"duration_ms":32328,"end":"done","ended":"2026-12-03T18:27:52.572Z","started":"2026-12-03T18:27:20.289Z","turn":1}]}},"id":2,"kind":"end"}

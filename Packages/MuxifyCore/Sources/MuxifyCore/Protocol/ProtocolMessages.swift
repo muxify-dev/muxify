@@ -20,7 +20,7 @@ public enum HostProtocol {
     /// do not connect (ADR 0098).
     public static let supported: ClosedRange<Int> = 2...2
     /// What this build's Host Server adds to its protocol, declared in its `hello`. A client declares only what it
-    /// uses: the Mac `macCapabilities`, the phone all of them.
+    /// uses, such as the Mac's `macCapabilities`.
     public static let capabilities: [String] = HostCapability.allCases.map(\.rawValue)
     /// What the Mac uses of a Host Server's capabilities.
     public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
@@ -79,6 +79,8 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// cases, which answer the untracked files' line counts and each branch's ahead and behind HEAD. The Mac sends them
     /// only to a server that declared it; an older server's Git View reads `status` alone and takes all of them from that.
     case gitParts = "git-parts"
+    /// `turn` items in a Conversation Feed and `turns` in a `conversation_entries` range reply.
+    case turnSpans = "turn-spans"
 }
 
 /// The `kind` of a frame.
@@ -586,11 +588,16 @@ public struct ConversationEntriesRequest: Codable, Equatable, Sendable {
     }
 }
 
-/// The answer to `conversation_entries`: the Entries in index order, each as the pushed `entry` item holds it.
+/// The answer to `conversation_entries`: the Entries in index order. A Transcript range includes the Turn Spans
+/// of those Entries when the client declares `turn-spans`.
 public struct ConversationEntries: Codable, Equatable, Sendable {
     public var entries: [ConversationEntry]
+    public var turns: [TurnSpan]?
 
-    public init(entries: [ConversationEntry]) { self.entries = entries }
+    public init(entries: [ConversationEntry], turns: [TurnSpan]? = nil) {
+        self.entries = entries
+        self.turns = turns
+    }
 }
 
 /// `say`: `text` is the user's turn for the Agent of the conversation with this id, which a `head` named and whose
@@ -644,6 +651,7 @@ extension ConversationItem: Codable {
     private struct MarkerBody: Codable {
         var before: Int
         var kind: Marker.Kind
+        var at: String?
     }
 
     public init(from decoder: Decoder) throws {
@@ -653,7 +661,7 @@ extension ConversationItem: Codable {
         } else if let entry = try values.decodeIfPresent(ConversationEntry.self, forKey: .entry) {
             self = .entry(entry)
         } else if let marker = try values.decodeIfPresent(MarkerBody.self, forKey: .marker) {
-            self = .marker(Marker(before: marker.before, kind: marker.kind))
+            self = .marker(Marker(before: marker.before, kind: marker.kind, at: ConversationWireTime.parse(marker.at)))
         } else if let approval = try values.decodeIfPresent(Approval.self, forKey: .approval) {
             self = .approval(approval)
         } else if let closed = try values.decodeIfPresent(ApprovalClosed.self, forKey: .approvalClosed) {
@@ -671,13 +679,57 @@ extension ConversationItem: Codable {
         switch self {
         case .head(let head): try values.encode(head, forKey: .head)
         case .entry(let entry): try values.encode(entry, forKey: .entry)
-        case .marker(let marker): try values.encode(MarkerBody(before: marker.before, kind: marker.kind), forKey: .marker)
+        case .marker(let marker):
+            try values.encode(MarkerBody(before: marker.before, kind: marker.kind, at: marker.at.map(ConversationWireTime.format)), forKey: .marker)
         case .approval(let approval): try values.encode(approval, forKey: .approval)
         case .approvalClosed(let closed): try values.encode(closed, forKey: .approvalClosed)
         case .threadActivity(let activity):
             try values.encode(ActivityBody(thread: activity.thread, tools: activity.tools,
                                            now: activity.now.map { ActivityBody.Now(tool: $0.tool, summary: $0.summary) }), forKey: .threadActivity)
         }
+    }
+}
+
+/// The Host sends this item only to a client that declares `turn-spans`.
+struct ConversationTurn: Codable {
+    let turn: TurnSpan
+}
+
+extension TurnSpan: Codable {
+    private enum CodingKeys: String, CodingKey {
+        case turn, started, ended, end
+        case durationMs = "duration_ms"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let started = try ConversationWireTime.style.parse(values.decode(String.self, forKey: .started))
+        self.init(turn: try values.decode(Int.self, forKey: .turn), started: started,
+                  ended: ConversationWireTime.parse(try values.decodeIfPresent(String.self, forKey: .ended)),
+                  durationMs: try values.decodeIfPresent(Int.self, forKey: .durationMs),
+                  end: try values.decodeIfPresent(End.self, forKey: .end))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(turn, forKey: .turn)
+        try values.encode(ConversationWireTime.format(started), forKey: .started)
+        try values.encode(ended.map(ConversationWireTime.format), forKey: .ended)
+        try values.encode(durationMs, forKey: .durationMs)
+        try values.encode(end, forKey: .end)
+    }
+}
+
+private enum ConversationWireTime {
+    static let style = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    static func parse(_ text: String?) -> Date? {
+        text.flatMap { try? style.parse($0) }
+    }
+
+    static func format(_ date: Date) -> String {
+        // The format drops fractions below a millisecond. Round to the nearest millisecond first.
+        style.format(date.addingTimeInterval(0.0005))
     }
 }
 
@@ -760,7 +812,7 @@ extension Marker.Kind: Codable {}
 
 extension ConversationHead: Codable {
     private enum CodingKeys: String, CodingKey {
-        case agent, id, count, status, approvals, verbs
+        case agent, id, count, status, approvals, verbs, now
         case adapterFailure = "adapter_failure"
         case adapterRestarts = "adapter_restarts"
     }
@@ -773,7 +825,8 @@ extension ConversationHead: Codable {
                   count: try values.decode(Int.self, forKey: .count), status: try values.decodeIfPresent(AgentStatus.self, forKey: .status),
                   approvals: try values.decodeIfPresent([String].self, forKey: .approvals) ?? [], verbs: verbs,
                   adapterFailure: try values.decodeIfPresent(String.self, forKey: .adapterFailure),
-                  adapterRestarts: try values.decodeIfPresent(Bool.self, forKey: .adapterRestarts) ?? false)
+                  adapterRestarts: try values.decodeIfPresent(Bool.self, forKey: .adapterRestarts) ?? false,
+                  now: ConversationWireTime.parse(try values.decodeIfPresent(String.self, forKey: .now)))
     }
 
     /// `agent`, `id` and `status` are `null` when they are none, so a client can tell "none" from a key that an older
@@ -785,6 +838,7 @@ extension ConversationHead: Codable {
         try values.encode(count, forKey: .count)
         try values.encode(status, forKey: .status)
         try values.encode(approvals, forKey: .approvals)
+        try values.encodeIfPresent(now.map(ConversationWireTime.format), forKey: .now)
         if !verbs.isEmpty { try values.encode(verbs, forKey: .verbs) }
         try values.encodeIfPresent(adapterFailure, forKey: .adapterFailure)
         if adapterRestarts { try values.encode(true, forKey: .adapterRestarts) }
@@ -815,8 +869,6 @@ extension ConversationEntry: Codable {
         }
     }
 
-    private static let time = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
-
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         let notice = try values.decodeIfPresent(Notice.self, forKey: .notice)
@@ -825,7 +877,7 @@ extension ConversationEntry: Codable {
             ?? values.decodeIfPresent(Thread.self, forKey: .thread).map { [$0] } ?? []
         entry = Entry(
             index: try values.decode(Int.self, forKey: .index),
-            at: try values.decodeIfPresent(String.self, forKey: .at).flatMap { try? Self.time.parse($0) },
+            at: ConversationWireTime.parse(try values.decodeIfPresent(String.self, forKey: .at)),
             role: try values.decode(Entry.Role.self, forKey: .role), tool: try values.decodeIfPresent(String.self, forKey: .tool),
             text: try values.decode(String.self, forKey: .text), call: try values.decodeIfPresent(String.self, forKey: .call),
             threads: threads.map { ThreadRef(id: $0.id, kind: $0.kind, title: $0.title) },
@@ -839,8 +891,7 @@ extension ConversationEntry: Codable {
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(entry.index, forKey: .index)
-        // The format cuts after the millisecond; half a millisecond more keeps the one that the Transcript wrote.
-        try values.encodeIfPresent(entry.at.map { Self.time.format($0.addingTimeInterval(0.0005)) }, forKey: .at)
+        try values.encodeIfPresent(entry.at.map(ConversationWireTime.format), forKey: .at)
         try values.encode(entry.role, forKey: .role)
         try values.encodeIfPresent(entry.tool, forKey: .tool)
         try values.encode(entry.text, forKey: .text)

@@ -178,7 +178,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let client = try await connect()
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
-                                                  "status-line", "board", "go-to", "bench-line", "conversation", "approvals", "git-parts"])
+                                                  "status-line", "board", "go-to", "bench-line", "conversation", "approvals",
+                                                  "git-parts", "turn-spans"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -1069,7 +1070,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
         consumers.append(Task { do { for try await item in events { received.add(item) } } catch {} })
 
         await eventually("the head and 4 Entries") { received.items.count == 5 }
-        XCTAssertEqual(received.items.first, .head(ConversationHead(agent: .claude, id: "c-1", count: 4, status: .working)))
+        XCTAssertEqual(received.items.first, .head(ConversationHead(agent: .claude, id: "c-1", count: 4, status: .working,
+                                                                  now: try XCTUnwrap(received.heads.first?.now))))
         XCTAssertEqual(received.entries.map(\.entry.index), [0, 1, 2, 3])
 
         try appendLines([claudeLine("assistant", "entry 4")], to: first)
@@ -1080,7 +1082,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
         await eventually("a head with the new id and its Entry") {
             received.heads.last?.id == "c-2" && received.entries.last?.entry.text == "after clear"
         }
-        XCTAssertEqual(received.heads.last, ConversationHead(agent: .claude, id: "c-2", count: 1, status: .working))
+        XCTAssertEqual(received.heads.last, ConversationHead(agent: .claude, id: "c-2", count: 1, status: .working,
+                                                           now: try XCTUnwrap(received.heads.last?.now)))
         XCTAssertEqual(received.entries.last?.entry.index, 0)
         XCTAssertEqual(received.entries.last?.entry.text, "after clear")
 
@@ -1167,13 +1170,91 @@ final class HostServerTests: DescriptorCheckedTestCase {
         }
     }
 
+    func testTurnSpansNeedTheCapabilityOnOpenLiveAndRangeReads() async throws {
+        let conversation = "timed"
+        let file = directory.appendingPathComponent(conversation + ".jsonl")
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let first = "2026-12-03T18:27:20.289Z", recent = "2026-12-03T18:29:00.248Z"
+        let started = "2026-12-03T18:30:01.100Z", ended = "2026-12-03T18:30:05.264Z"
+        func user(_ at: String) -> String {
+            #"{"type":"user","timestamp":"\#(at)","message":{"role":"user","content":"Run the tests"}}"#
+        }
+        let count = ConversationFeed.openCount
+        try appendLines([user(first), user(recent)] + Array(repeating: claudeLine("assistant", "Checking"), count: count - 1), to: file)
+        let pane = try agentPane(conversation: conversation, transcript: file)
+        let tap = FrameTap(), plainTap = FrameTap()
+        let timed = try await connect(capabilities: ["conversation", "turn-spans"], tap: tap)
+        let plain = try await connect(capabilities: ["conversation"], tap: plainTap)
+        let subscribe = HostRequest.subscribe(.conversation(ConversationSubscription(.pane(pane))))
+        func follow(_ client: ProtocolClient, request: HostRequest) {
+            let events = client.subscribe(request, as: JSONValue.self)
+            consumers.append(Task { do { for try await _ in events {} } catch {} })
+        }
+        func spans(_ tap: FrameTap) -> [TurnSpan] {
+            tap.items.compactMap { (try? $0.payload(ConversationTurn.self))?.turn }
+        }
+        func entries(_ tap: FrameTap) -> [ConversationEntry] {
+            tap.items.compactMap {
+                if case .entry(let entry)? = try? $0.payload(ConversationItem.self) { return entry }
+                return nil
+            }
+        }
+
+        follow(timed, request: subscribe)
+        follow(plain, request: subscribe)
+        await eventually("both clients have the recent Entries") { entries(tap).count == count && entries(plainTap).count == count }
+        let headItem = try XCTUnwrap(tap.items.first).payload(ConversationItem.self)
+        guard case .head(let head) = headItem else { return XCTFail("the first item is not the head") }
+        XCTAssertLessThan(abs(try XCTUnwrap(head.now).timeIntervalSinceNow), 10)
+        XCTAssertEqual(try tap.items.dropFirst().first?.payload(ConversationTurn.self).turn.turn, 2)
+        XCTAssertEqual(spans(tap), [TurnSpan(turn: 2, started: try format.parse(recent))])
+        XCTAssertEqual(entries(tap), entries(plainTap))
+
+        let range = HostRequest.conversationEntries(ConversationEntriesRequest(conversation: conversation, .range(from: 0, to: 0)))
+        let withTurns = try await timed.call(range, as: ConversationEntries.self)
+        let withoutTurns = try await plain.call(range, as: ConversationEntries.self)
+        XCTAssertEqual(withTurns.entries, withoutTurns.entries)
+        XCTAssertEqual(withTurns.turns, [TurnSpan(turn: 1, started: try format.parse(first))])
+        XCTAssertNil(withoutTurns.turns)
+
+        try appendLines([user(started)], to: file)
+        await eventually("the live turn starts") { spans(tap).last?.turn == 3 }
+        let start = TurnSpan(turn: 3, started: try format.parse(started))
+        XCTAssertEqual(spans(tap).last, start)
+
+        try appendLines([#"{"type":"system","subtype":"turn_duration","timestamp":"\#(ended)","durationMs":4164}"#], to: file)
+        await eventually("the live turn ends without another Entry") { spans(tap).last?.end == .done }
+        let finish = TurnSpan(turn: 3, started: start.started, ended: try format.parse(ended), durationMs: 4164, end: .done)
+        XCTAssertEqual(Array(spans(tap).suffix(2)), [start, finish])
+
+        await eventually("the plain client gets the new Entry") { entries(plainTap).count == count + 1 }
+        try tmux.run(["set-option", "-pq", "-t", pane, Tmux.agentStatusOption, "done"])
+        await eventually("the plain client gets the new Status") {
+            plainTap.items.contains { frame in
+                guard case .head(let head)? = try? frame.payload(ConversationItem.self) else { return false }
+                return head.status == .done && head.now != nil
+            }
+        }
+        XCTAssertEqual(spans(plainTap), [])
+        XCTAssertEqual(entries(plainTap).count, count + 1)
+
+        let resumedTap = FrameTap()
+        let resumed = try await connect(capabilities: ["conversation", "turn-spans"], tap: resumedTap)
+        let resume = ConversationSubscription(.pane(pane), after: count + 1, have: conversation)
+        follow(resumed, request: .subscribe(.conversation(resume)))
+        await eventually("the resumed client gets the end of the turn it held") { spans(resumedTap).last == finish }
+        XCTAssertTrue(entries(resumedTap).isEmpty)
+    }
+
     func testAPaneWithoutAnAgentGetsAHeadWithNone() async throws {
         let client = try await connect(capabilities: ["conversation"])
         let received = ConversationRecorder()
         let events = client.subscribe(HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%999")))), as: ConversationItem.self)
         consumers.append(Task { do { for try await item in events { received.add(item) } } catch {} })
         await eventually("a head") { !received.items.isEmpty }
-        XCTAssertEqual(received.items, [.head(ConversationHead(agent: nil, id: nil, count: 0, status: nil))])
+        let now = try XCTUnwrap(received.heads.first?.now)
+        XCTAssertLessThan(abs(now.timeIntervalSinceNow), 10)
+        XCTAssertEqual(received.items, [.head(ConversationHead(agent: nil, id: nil, count: 0, status: nil, now: now))])
     }
 
     private final class ConversationRecorder: @unchecked Sendable {
