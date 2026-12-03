@@ -81,18 +81,6 @@ class ColourReportTerminal(unittest.TestCase):
         wait(lambda: self.answers(session)[-1:] == [colour],
              lambda: 'the probe did not get the other report: %s' % self.lines(session)[-5:])
 
-    def test_the_app_window_becoming_key_reports_muxifys_colours_over_another_screens_report(self):
-        session = 'focus-colours'
-        self.start_probe(session)
-        self.sandbox.show(self.window(session))
-        wait(lambda: self.answers(session)[-1:] == [self.muxify], 'the shown Session did not answer Muxify\'s colour')
-        self.report_other_colour(session)
-
-        self.sandbox.act('key')
-
-        wait(lambda: self.answers(session)[-1:] == [self.muxify],
-             lambda: 'the key App Window did not report its colours: %s' % self.lines(session)[-5:])
-
     @e2e('seam:tmux-client')
     def test_a_switch_that_muxify_starts_reports_muxifys_colours(self):
         """tmux 3.8 tells a program with mode 2031 of the new colour scheme at the switch, and the program asks at once,
@@ -125,18 +113,6 @@ class ColourReportTerminal(unittest.TestCase):
         self.assertEqual(answer, 'answer ' + self.muxify, 'the program that asked at the switch\'s notice got other colours')
         wait(lambda: [line for line in self.lines(session)[before:] if line.startswith('answer ')][-1:] == ['answer ' + self.muxify],
              lambda: 'the switch that Muxify started did not get Muxify\'s colours: %s' % self.lines(session)[before:][-5:])
-
-    def test_a_switch_inside_tmux_reports_muxifys_colours(self):
-        session = 'inside-colours'
-        self.start_probe(session)
-        self.report_other_colour(session)
-        tty = next(line.split()[1] for line in self.sandbox.tmux('list-clients', '-F', '#{client_control_mode} #{client_tty}')
-                   .splitlines() if line.startswith('0 '))
-
-        self.sandbox.tmux('switch-client', '-c', tty, '-t', session + ':')
-
-        wait(lambda: self.answers(session)[-1:] == [self.muxify],
-             lambda: 'the switch inside tmux did not get Muxify\'s colours: %s' % self.lines(session)[-5:])
 
 
     @e2e('focus:key-window')

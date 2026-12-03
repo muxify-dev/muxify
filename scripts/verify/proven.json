@@ -77,6 +77,25 @@
     ],
     "asserts": "the real MainMenu's View > Show Panes is off, choosing it checks it and shows Panes only in the focused Remote App Window, and the check follows focus to the Local App Window and back"
   },
+  "attachments_terminal.AttachmentsTerminal.test_drop_snapshots_file_and_pastes_into_original_pane_after_switch": {
+    "swift": [
+      "TerminalAttachmentsTests.testSSHUploadPastesIntoCapturedPaneAfterClientSwitches",
+      "TerminalAttachmentsTests.testFileURLsWinOverPreviewImagesAndAreSnapshottedBeforeUpload"
+    ],
+    "asserts": "a dropped file with a shell-hostile name, deleted after capture, uploads over SSH and pastes into the captured Pane after a switch as one shell word with that name and its bytes"
+  },
+  "browser.Browser.test_vim_keys_off_in_the_config_do_not_scroll_a_new_page": {
+    "swift": [
+      "ConfigTests.testVimKeysOffLeaveTheirScriptOutOfTheNextPage"
+    ],
+    "asserts": "a ConfigStore that loads browser.vim_keys: false takes the Vim Keys script out of the shared WKUserContentController that new pages load, and the default puts it back"
+  },
+  "browser_agent.BrowserAgent.test_open_without_json_opens_the_tab_that_the_next_command_reads": {
+    "swift": [
+      "BrowserAgentCommandTests.testOpenGoesThroughTheAppWhenItServes"
+    ],
+    "asserts": "a plain open sends the app the same open request as --json, so the app opens the active Tab that the next command reads"
+  },
   "browser_history.BrowserHistory.test_clear_last_hour_from_the_palette_forgets_only_the_visits_of_the_last_hour": {
     "swift": [
       "ClearBrowserHistoryTests.testTheCommandListsTheRangesAndAllTimeInRedDeletesEveryRow"
@@ -95,6 +114,13 @@
     ],
     "asserts": "Pending message then replaced by user entry; TranscriptTests:258 covers queued_command"
   },
+  "chat_view.ChatView.test_new_entry_shows_without_a_switch": {
+    "swift": [
+      "ChatViewTests.testAnEntryThatTheAgentWritesWhileTheChatViewShowsDrawsItsRow",
+      "ConversationFeedTests.testOpeningGivesTheHeadAndTheLastEntriesAndThenWhatTheAgentWrites"
+    ],
+    "asserts": "an Entry the feed sends while the drawn Chat View shows draws its chat-row-1 with the Entry's text, with no switch of the view"
+  },
   "chat_view.ChatView.test_send_is_off_while_the_agent_is_blocked_and_the_text_stays": {
     "swift": [
       "ChatViewTests.testSendIsOffWhileTheAgentWaitsForAnAnswerAndTheTextStays"
@@ -107,17 +133,62 @@
     ],
     "asserts": "Shell Pane offers no Chat View in the model; header wiring kept by keybind_and_view_menu"
   },
+  "chat_view_approvals.ChatViewApprovals.test_a_long_plan_and_a_second_card_in_a_short_pane_leave_the_list_its_place": {
+    "swift": [
+      "ChatViewTests.testALongPlanAndASecondCardInAShortPaneLeaveTheListItsPlace"
+    ],
+    "asserts": "in a drawn 300 pt Chat View a long plan and a second card leave the list 60 pt or more, and the plan's box is at most 40% of the Pane"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_always_allow_says_what_the_suggestions_change": {
+    "swift": [
+      "ClaudeApprovalsTests.testAlwaysAllowSaysWhatEachSuggestionChanges",
+      "ConversationFeedApprovalTests.testAlwaysAllowAnswersWithTheSuggestionsAndWithoutThemAllowOnceAllows"
+    ],
+    "asserts": "the issue-07 suggestions give the Always allow effects text, and an always answer through the feed decides allow with updatedPermissions equal to the suggestions"
+  },
   "chat_view_approvals.ChatViewApprovals.test_hook_returns_at_once_when_the_pane_shows_its_terminal_view": {
     "swift": [
       "ApprovalRendezvousTests.testNotWatchedReturnsAtOnceWithNoDecisionAndNoSocket"
     ],
     "asserts": "Not watched returns at once; ChatViewTests:351 covers who holds hooks"
   },
+  "chat_view_approvals.ChatViewApprovals.test_no_suggestions_means_no_always_allow": {
+    "swift": [
+      "ClaudeApprovalsTests.testNoSuggestionsMeansNoAlwaysAllow",
+      "ConversationFeedApprovalTests.testAlwaysAllowAnswersWithTheSuggestionsAndWithoutThemAllowOnceAllows"
+    ],
+    "asserts": "with no suggestions the Approval offers allow, deny, terminal only, the feed refuses always, and allow answers the hook with the allow decision"
+  },
   "chat_view_approvals.ChatViewApprovals.test_plan_card_approve_in_terminal_returns_no_decision_and_shows_the_terminal": {
     "swift": [
       "ClaudeApprovalsTests.testAPlanTakesAChangeOrTheTerminalAndNeverAllow"
     ],
     "asserts": "Terminal answer gives no decision; ApprovalTests:552 and ChatViewTests:376 cover the view switch"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_plan_card_change_does_not_send_a_blank_text": {
+    "swift": [
+      "ApprovalCardTests.testAPlanChangeNeedsWordsAndADenyDoesNot",
+      "ClaudeApprovalsTests.testAPlanChangeWithNoTextIsRefused",
+      "ConversationFeedApprovalTests.testAPlanApprovalTakesAChangeAndNoAllow"
+    ],
+    "asserts": "a blank plan change does not send (Send off) and the adapter refuses it; a change with words answers the hook deny with message add tests"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_plan_card_change_sends_deny_with_the_text": {
+    "swift": [
+      "ClaudeApprovalsTests.testPlanPayloadBecomesAPlanApprovalWithThePlanText",
+      "ApprovalCardTests.testAShortPlanIsOneStyledTextWithItsLines",
+      "ConversationFeedApprovalTests.testAPlanApprovalTakesAChangeAndNoAllow"
+    ],
+    "asserts": "the plan card offers Change the plan (takes text) and Approve in Terminal and no allow, its markdown shows without marks, and a change answers the hook deny with the text"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_question_card_answers_with_its_label": {
+    "swift": [
+      "ClaudeApprovalsTests.testQuestionPayloadBecomesAQuestionApprovalWithItsQuestions",
+      "ApprovalCardTests.testOneQuestionThatTakesOneLabelAnswersAtTheTap",
+      "ConversationFeedApprovalTests.testAQuestionApprovalTakesPicks",
+      "ClaudeApprovalsTests.testAPickedLabelAnswersTheQuestionWithTheInputAndItsAnswers"
+    ],
+    "asserts": "the question Approval has its text and Answer in Terminal, one single-pick question answers at the tap without Send, the pick reaches the hook as answers, and the answer closes the card by chat"
   },
   "chat_view_approvals.ChatViewApprovals.test_several_questions_send_a_label_each_and_join_the_labels_of_a_multi_question": {
     "swift": [
@@ -131,11 +202,32 @@
     ],
     "asserts": "Terminal result closes the approval; ChatViewTests:329 covers card removal"
   },
+  "chat_view_approvals.CodexChatViewApprovals.test_codex_allow_answers_the_hook": {
+    "swift": [
+      "CodexFeedApprovalTests.testAllowAnswersTheHookAndAnswerHereFromAListingTerminalViewReleasesIt",
+      "ChatViewTests.testAWonAnswerKeepsTheCardOffUntilItsApprovalCloses"
+    ],
+    "asserts": "allow answers the Codex hook with the allow decision and closes the Approval by chat, and a closed Approval takes the card away"
+  },
+  "chat_view_approvals.CodexChatViewApprovals.test_codex_question_is_read_only": {
+    "swift": [
+      "CodexFeedApprovalTests.testAQuestionCallInTheTailIsAReadOnlyApprovalThatNoHookHolds",
+      "CodexFeedApprovalTests.testTheOutputOfTheQuestionsCallClosesItsCard"
+    ],
+    "asserts": "a Codex question offers only Answer in Terminal with no hook waiting, its body holds the question, and the function_call_output of its call closes it by terminal"
+  },
   "chat_view_harness.ChatViewHarness.test_a_shell_command_shows_with_its_bang_and_an_empty_output_has_no_row": {
     "swift": [
       "ChatRowItemTests.testACommandItsOutputAndANoticeEachHaveARowAndAnEmptyOutputHasNone"
     ],
     "asserts": "Bang text from TranscriptTests:199; empty output gives no row"
+  },
+  "chat_view_harness.ChatViewHarness.test_a_task_notification_is_one_line_that_opens_to_its_result": {
+    "swift": [
+      "ChatRowItemTests.testANoticeRowOpensToItsResultAtAPressAndACompactionIsAMarkerLine",
+      "ChatRowItemTests.testANoticeIconFollowsItsStatusAndItsUsageNamesToolsAndMinutes"
+    ],
+    "asserts": "the drawn notice row's label holds 'Agent \"Find callers\" completed' and '33 tools \u00b7 9 min' but not its result while closed; an accessibility press opens it and the label shows the result"
   },
   "chat_view_harness.ChatViewHarness.test_slash_command_is_a_bubble_and_its_output_a_dim_row_closed_after_three_lines": {
     "swift": [
@@ -143,17 +235,77 @@
     ],
     "asserts": "Command and ANSI-stripped output; ChatRowItemTests:31 covers three lines"
   },
+  "chat_view_rows.ChatViewRows.test_compaction_shows_as_a_marker": {
+    "swift": [
+      "ChatRowItemTests.testANoticeRowOpensToItsResultAtAPressAndACompactionIsAMarkerLine",
+      "ChatViewTests.testACallAndItsResultMakeOneRowAResultWithNoCallItsOwnAndAMarkerSitsBeforeTheEntryItNames"
+    ],
+    "asserts": "the compaction Marker sits before the Entry it names and takes the summary, and its drawn row's label starts with Context compacted"
+  },
   "chat_view_rows.ChatViewRows.test_scroll_up_loads_older_entries": {
     "swift": [
       "ChatViewTests.testAScrollNearTheTopAsksForTheEntriesBeforeTheFirstOnceAndKeepsTheRowInViewInPlace"
     ],
     "asserts": "Scroll near top loads older once; ConversationTailTests:212 covers the page size"
   },
+  "client_terminal.ClientTerminal.test_newer_input_in_a_plain_client_on_the_same_session_keeps_the_answer_local": {
+    "swift": [
+      "CLICommandTests.testTheShellFunctionOfTheGuideAnswersAsBrowserAvailableDoes",
+      "CLICommandTests.testBrowserAvailabilityAnswersForTheServerThatAMuxifyClientIsAttachedTo",
+      "CLICommandTests.testBrowserAvailabilityIgnoresMarkersOfClientsThatAreNotAttached",
+      "CLICommandTests.testBrowserAvailabilityFailsWithStatusTwoWhenTmuxCannotBeRead"
+    ],
+    "asserts": "the docs/configuration.md muxify_environment function prints the same word and exit status as browser available for a newer plain Client, local over remote, detached and unknown markers, outside tmux, and status 2 with no output for an unreadable tmux"
+  },
+  "client_terminal.ClientTerminal.test_pane_in_a_session_that_no_client_shows_answers_local_while_muxify_shows_the_server": {
+    "swift": [
+      "CLICommandTests.testTheShellFunctionOfTheGuideAnswersAsBrowserAvailableDoes",
+      "CLICommandTests.testBrowserAvailabilityAnswersForTheServerThatAMuxifyClientIsAttachedTo",
+      "CLICommandTests.testBrowserAvailabilityIgnoresMarkersOfClientsThatAreNotAttached",
+      "CLICommandTests.testBrowserAvailabilityFailsWithStatusTwoWhenTmuxCannotBeRead"
+    ],
+    "asserts": "the docs/configuration.md muxify_environment function prints the same word and exit status as browser available for a newer plain Client, local over remote, detached and unknown markers, outside tmux, and status 2 with no output for an unreadable tmux"
+  },
+  "client_terminal.ClientTerminal.test_script_and_command_agree_for_a_remote_marker_a_detached_client_and_an_unreadable_tmux": {
+    "swift": [
+      "CLICommandTests.testTheShellFunctionOfTheGuideAnswersAsBrowserAvailableDoes",
+      "CLICommandTests.testBrowserAvailabilityAnswersForTheServerThatAMuxifyClientIsAttachedTo",
+      "CLICommandTests.testBrowserAvailabilityIgnoresMarkersOfClientsThatAreNotAttached",
+      "CLICommandTests.testBrowserAvailabilityFailsWithStatusTwoWhenTmuxCannotBeRead"
+    ],
+    "asserts": "the docs/configuration.md muxify_environment function prints the same word and exit status as browser available for a newer plain Client, local over remote, detached and unknown markers, outside tmux, and status 2 with no output for an unreadable tmux"
+  },
+  "colour_report_reopen.ColourReportReopen.test_an_agent_in_a_reopened_session_that_no_client_shows_gets_muxifys_colours": {
+    "swift": [
+      "TopicServiceTests.testReopenReportsTheColoursToEachPaneBeforeItTypesThere",
+      "EnvironmentPublisherTests.testAPaneOfANewSessionThatNoClientShowsAnswersOnlyAfterTheReportBeforeTyping"
+    ],
+    "asserts": "Reopen reports the colours to each Pane before it types a command there, and that report makes a Pane of an unshown Session answer Muxify's colour"
+  },
+  "colour_report_switch_terminal.ColourReportSwitchTerminal.test_twelve_switches_between_big_sessions_and_inside_one_never_wait_for_a_colour_report": {
+    "swift": [
+      "EnvironmentPublisherTests.testTwelveSwitchesBetweenSessionsOfElevenAndEightPanesNeverWaitForTheColourReport"
+    ],
+    "asserts": "twelve switches between Sessions of 11 and 8 Panes and three switches between Windows inside one Session each take under 0.5 s with the Listener stopped, and the Session gets the colours after"
+  },
+  "colour_report_terminal.ColourReportTerminal.test_a_switch_inside_tmux_reports_muxifys_colours": {
+    "swift": [
+      "EnvironmentPublisherTests.testASwitchInsideTmuxGivesMuxifysColoursOverAnotherScreensReport"
+    ],
+    "asserts": "a switch-client run in tmux moves the Terminal to a Session where another screen reported, and that Session's Pane then answers Muxify's colour"
+  },
   "colour_report_terminal.ColourReportTerminal.test_another_screen_that_detaches_leaves_muxifys_colours": {
     "swift": [
       "EnvironmentPublisherTests.testAScreensDetachGivesTheTerminalsSessionMuxifysColoursAgain"
     ],
     "asserts": "Both: another control Client writes its colours and detaches, the Terminal's Session answers Muxify's colours again; wiring kept by test_a_switch_that_muxify_starts"
+  },
+  "colour_report_terminal.ColourReportTerminal.test_the_app_window_becoming_key_reports_muxifys_colours_over_another_screens_report": {
+    "swift": [
+      "EnvironmentLinkStoreTests.testWithTwoAppWindowsOnlyTheKeyOneAsksItsPublisherToWriteColourReports",
+      "EnvironmentPublisherTests.testColoursSentAgainGoOverAnotherScreensReportInTheTerminalsSession"
+    ],
+    "asserts": "the key App Window sends its colours, and colours sent again rewrite the Terminal's Session over another screen's report (fails without the send)"
   },
   "command_palette.CommandPalette.test_a_folder_made_after_the_config_loaded_is_a_session_path_row_when_the_palette_opens": {
     "swift": [
@@ -193,6 +345,13 @@
       "GoToTests.testTopicVisitsOverridePinsAndDormantVisitsAndKeepCurrentLastAmongLive"
     ],
     "asserts": "Go To ranks the Topic visited last first, also in a new store on the same state database."
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_find_counts_from_the_newest_match_and_next_goes_up": {
+    "swift": [
+      "PaneSearchTests.testAQueryLeavesThePaneInCopyModeWithItAndNextScrollsUpToAnOlderMatch",
+      "PaneSearchTests.testAQueryFindsTheNewestMatchAndNextGoesUpToOlderOutput"
+    ],
+    "asserts": "a query counts 1 of 3 from the newest needle and leaves the Pane in copy-mode with the query; Next goes to the older match and scrolls the Pane up"
   },
   "git_view_branches.GitViewBranches.test_a_checkout_that_changes_would_overwrite_asks_to_autostash": {
     "swift": [

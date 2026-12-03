@@ -559,6 +559,33 @@ final class TopicServiceTests: TopicServiceTestCase {
                        "the Launcher did not get the resume arguments of Claude Code")
     }
 
+    /// No Client shows a Session that Reopen makes, so tmux has no colours to answer a program there with. Each Pane
+    /// that Reopen types a command into gets the Colour Report first (ADR 0095).
+    func testReopenReportsTheColoursToEachPaneBeforeItTypesThere() throws {
+        let folder = sessionPath.folder.path
+        let panes: JSONValue = .array([
+            .object(["index": .integer(0), "directory": .string(folder), "active": .bool(true), "resume_command": .string("true")]),
+            .object(["index": .integer(1), "directory": .string(folder), "active": .bool(false), "resume_command": .string("true")]),
+        ])
+        var record = TopicRecord(id: "colours", title: "Colours")
+        record.sessions = [.object(["id": .string("saved"), "name": .string("game/colours"), "directory": .string(folder),
+                                    "windows": .array([.object(["name": .string("editor"), "directory": .string(folder), "panes": panes])])])]
+        try TopicStore(paths: paths).write { try $0.create(record) }
+        let recording = Recording(server: server)
+        _ = try change(EnvironmentService(paths: paths, server: recording, sessionPaths: [sessionPath, tools])
+            .handle(EnvironmentRequest(.reopen, target: .topic(.id("colours")))))
+
+        let calls = recording.calls
+        let typed = calls.enumerated().compactMap { at, call -> (Int, String)? in
+            guard call.first == "send-keys", let flag = call.firstIndex(of: "-t"), flag + 1 < call.count else { return nil }
+            return (at, call[flag + 1])
+        }
+        XCTAssertEqual(Set(typed.map(\.1)).count, 2, "Reopen did not type into each Pane: \(calls)")
+        for (at, target) in typed {
+            XCTAssertTrue(calls[..<at].contains(["report", target]), "Reopen typed into \(target) before its Colour Report: \(calls)")
+        }
+    }
+
     func testAddSessionAnswersWithTheIdsOfTheSessionWindowAndPaneThatItMade() throws {
         let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Ids")))).topicID)
         XCTAssertEqual(try records().first { $0.id == id }?.sessions, [], "a new Topic is Empty until its first Session")
@@ -1878,6 +1905,27 @@ private final class Interleaving: TmuxRunning, @unchecked Sendable {
         once?()
         return try server.snapshot()
     }
+}
+
+/// The test's tmux server, which keeps each command and each Colour Report before typing, in the order they came.
+private final class Recording: TmuxRunning, @unchecked Sendable {
+    private let server: TmuxServer
+    private let lock = NSLock()
+    private var stored: [[String]] = []
+    var calls: [[String]] { lock.lock(); defer { lock.unlock() }; return stored }
+
+    init(server: TmuxServer) { self.server = server }
+
+    private func keep(_ call: [String]) { lock.lock(); stored.append(call); lock.unlock() }
+
+    func run(_ arguments: [String]) throws -> String {
+        keep(arguments)
+        return try server.run(arguments)
+    }
+
+    func snapshot() throws -> TmuxSnapshot { try server.snapshot() }
+
+    func reportColours(beforeTypingInto target: String) { keep(["report", target]) }
 }
 
 private final class Responses: @unchecked Sendable {

@@ -243,6 +243,8 @@ final class CodexFeedApprovalTests: XCTestCase {
         XCTAssertEqual(won, .won)
         await fulfillment(of: [result], timeout: 5)
         XCTAssertEqual(result.decision, #"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#)
+        let allowed = hook.id
+        await eventually("Allow did not close the card by chat") { watching.closed == [ApprovalClosed(id: allowed, by: .chat)] }
 
         (hook, result) = self.hook()
         await eventually("the second Approval") { listing.lastHead?.approvals == [hook.id] }
@@ -325,6 +327,21 @@ final class CodexFeedApprovalTests: XCTestCase {
     private static let questionCall = #"{"timestamp":"2026-11-30T09:00:03.000Z","type":"response_item","payload":{"type":"function_call","name":"request_user_input_async","arguments":"{\"questions\":[{\"question\":\"Which colour?\",\"options\":[{\"label\":\"Red\"}]}]}","call_id":"call_q"}}"#
     private static let c3Output = #"{"timestamp":"2026-11-30T09:00:02.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_c3","output":"done"}}"#
     private static let aborted = #"{"timestamp":"2026-11-30T09:00:05.000Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}"#
+
+    /// The question's card shows its text, and the output of the question's call, which Codex writes when the terminal
+    /// answered, closes the card.
+    func testTheOutputOfTheQuestionsCallClosesItsCard() async throws {
+        let feed = feed()
+        let watching = subscribe(feed, watch: true)
+        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        try append(Self.c3Output, Self.questionCall)
+        await eventually("the question") { watching.approvals.count == 1 }
+        let question = try XCTUnwrap(watching.approvals.first)
+        XCTAssertTrue(question.body.contains("Which colour?"), "the card does not show the question: \(question.body)")
+        try append(#"{"timestamp":"2026-11-30T09:00:04.000Z","type":"response_item","payload":{"type":"function_call_output","call_id":"call_q","output":"Red"}}"#)
+        await eventually("the call's output did not close the question") { watching.closed == [ApprovalClosed(id: question.id, by: .terminal)] }
+        XCTAssertEqual(watching.lastHead?.approvals, [])
+    }
 
     func testEscInTheTerminalClosesTheQuestion() async throws {
         let feed = feed()

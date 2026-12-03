@@ -12,7 +12,6 @@ Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.chat_view
 """
 
-import json
 import pathlib
 import subprocess
 import sys
@@ -140,19 +139,6 @@ class ChatView(unittest.TestCase):
     def menu_title(self):
         view = next(m for m in self.s.act('menus')['menus'] if m.get('title') == 'View')
         return next((i['title'] for i in view['items'] if i.get('title') in ('Show Chat View', 'Show Terminal View')), None)
-
-    def test_new_entry_shows_without_a_switch(self):
-        text = 'appended by the check %s' % uuid.uuid4().hex[:8]
-        # A user record in the shape of the fixture's own.
-        records = [json.loads(line) for line in self.transcript.read_text().splitlines() if line.strip()]
-        record = next(r for r in records if r.get('type') == 'user' and not r.get('isSidechain') and 'message' in r)
-        record.update(uuid=str(uuid.uuid4()), timestamp=time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()),
-                      message=dict(role='user', content=text))
-        with self.transcript.open('a') as file:
-            file.write(json.dumps(record) + '\n')
-        started = time.monotonic()
-        self.s.wait_rows(lambda rs: self.rows_with_text(text, rs), 'the appended Entry did not show within 5 s', seconds=5)
-        self.assertLess(time.monotonic() - started, 5)
 
     @e2e('seam:conversation')
     def test_with_the_setting_off_an_agent_pane_opens_in_the_terminal_view_and_the_switch_still_works(self):

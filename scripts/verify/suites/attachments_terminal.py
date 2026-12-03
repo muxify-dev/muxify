@@ -5,7 +5,7 @@ clipboard and keyboard alone. The SSH fixture executes remote commands locally;
 all tmux processes and uploaded files stay in this Sandbox.
 
 The Host's `muxify` is a stand-in with no server mode, so the App Window stays Sessions only and uploads through the
-SSH exec upload script, which the fixture can hold and fail. remote_host_topics proves the Host Server's `upload`.
+SSH exec upload script, which the fixture can fail. remote_host_topics proves the Host Server's `upload`.
 """
 
 import base64
@@ -44,14 +44,11 @@ for arg do
     if [ "$arg" = -O ]; then exit 0; fi
     command=$arg
 done
-if [[ "$command" == *'folder=$(mktemp'* ]]; then
-    touch %s
-    while [ -f %s ]; do sleep 0.05; done
-    if [ -f %s ]; then echo 'fixture upload failed' >&2; exit 1; fi
+if [[ "$command" == *'folder=$(mktemp'* ]] && [ -f %s ]; then
+    echo 'fixture upload failed' >&2; exit 1
 fi
 exec /bin/sh -c "$command"
-''' % tuple(shlex.quote(str(p)) for p in [sandbox.root/'tmux', cls.remote_tmp, home, host_bin,
-                                         sandbox.root/'upload-started', sandbox.root/'upload-hold', sandbox.root/'upload-fail']))
+''' % tuple(shlex.quote(str(p)) for p in [sandbox.root/'tmux', cls.remote_tmp, home, host_bin, sandbox.root/'upload-fail']))
         fake.chmod(0o755)
         sandbox.app_env['MUXIFY_TEST_SSH'] = str(fake)
         # The install chain would update the old muxify from here; nothing answers, so no server mode comes.
@@ -85,8 +82,7 @@ finally:
 ''')
 
     def setUp(self):
-        for name in ['upload-started', 'upload-hold', 'upload-fail']:
-            (self.sandbox.root/name).unlink(missing_ok=True)
+        (self.sandbox.root/'upload-fail').unlink(missing_ok=True)
         (self.sandbox.root/'paste.png').write_bytes(PNG)
 
     def recorder_pane(self, name):
@@ -128,25 +124,6 @@ finally:
         self.assertEqual(file.read_bytes(), PNG)
         self.assertEqual(file.name, 'Screenshot.png')
         self.assertEqual(file.parent.stat().st_mode & 0o777, 0o700)
-
-    def test_drop_snapshots_file_and_pastes_into_original_pane_after_switch(self):
-        sandbox = self.sandbox
-        _, output = self.recorder_pane('original-pane')
-        source = sandbox.root/"Screenshot ' ; $(oops).png"
-        source.write_bytes(PNG)
-        (sandbox.root/'paste-file').write_text(str(source))
-        hold = sandbox.root/'upload-hold'
-        hold.touch()
-        self.addCleanup(hold.unlink, missing_ok=True)
-        sandbox.act('action', 'client-input', 'Drop Fixture File')
-        wait((sandbox.root/'upload-started').exists, 'upload did not start')
-        source.unlink()
-        _, other = self.recorder_pane('other-pane')
-        hold.unlink()
-        file = self.pasted_path(output)
-        self.assertEqual(file.name, source.name)
-        self.assertEqual(file.read_bytes(), PNG)
-        self.assertFalse(other.exists(), 'upload pasted into the newly selected Pane')
 
     def test_failed_upload_shows_error_and_pastes_nothing(self):
         sandbox = self.sandbox

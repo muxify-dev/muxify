@@ -277,6 +277,41 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
                        "a Listener's detach made the publisher write")
     }
 
+    /// The App Window that becomes key sends its colours again (EnvironmentLinkStoreTests): they go to every Pane of
+    /// the Terminal's Session, over the report of another screen.
+    func testColoursSentAgainGoOverAnotherScreensReportInTheTerminalsSession() async throws {
+        let work = try probe(session: "work")
+        _ = try startTerminal(in: "work", colours: Self.light)
+        try await listenerFollowsTheTerminal(in: "work")
+        // Its detach writes nothing (testAListenersDetachWritesNothing), so its colours stay until Muxify writes.
+        try await screenWritesAndDetaches(in: "work", flags: "ignore-size,no-output")
+
+        publishers[0].reportColours(Self.light)
+        try await tmuxRanTheListenersCommands()
+        try "".write(toFile: directory.appendingPathComponent("go").path, atomically: true, encoding: .utf8)
+
+        await eventually("no answer from the probe") { FileManager.default.fileExists(atPath: work.0) }
+        XCTAssertEqual(try String(contentsOfFile: work.0, encoding: .utf8), "rgb:fbfb/f1f1/c7c7", "the other screen's colours stayed")
+    }
+
+    /// A switch that runs in tmux, not through Muxify, gives the Session that the Terminal moves to Muxify's colours over
+    /// the report that another screen wrote there before.
+    func testASwitchInsideTmuxGivesMuxifysColoursOverAnotherScreensReport() async throws {
+        let other = try probe(session: "other")
+        try server.run(["new-session", "-d", "-s", "work"])
+        let terminal = try startTerminal(in: "work", colours: Self.light)
+        try await listenerFollowsTheTerminal(in: "work")
+        try await screenWritesAndDetaches(in: "other", flags: "ignore-size,no-output", hearingTheDetach: false)
+
+        try server.run(["switch-client", "-c", terminal.tty, "-t", "=other"])
+        try await eventually("the Listener did not follow the Terminal") { try self.controlClients() == ["other"] }
+        try await tmuxRanTheListenersCommands()
+        try "".write(toFile: directory.appendingPathComponent("go").path, atomically: true, encoding: .utf8)
+
+        await eventually("no answer from the probe") { FileManager.default.fileExists(atPath: other.0) }
+        XCTAssertEqual(try String(contentsOfFile: other.0, encoding: .utf8), "rgb:fbfb/f1f1/c7c7", "the other screen's colours stayed")
+    }
+
     func testAPaneOfANewSessionThatNoClientShowsAnswersOnlyAfterTheReportBeforeTyping() async throws {
         let recorder = start(sent: sent)
         try server.run(["new-session", "-d", "-s", "other"])
@@ -308,9 +343,12 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         let pid = try XCTUnwrap(pid_t(try server.run(["list-clients", "-f", "#{client_control_mode}", "-F", "#{client_pid}"])
             .trimmingCharacters(in: .whitespacesAndNewlines)), "no control Client")
 
+        // After the switches between the Sessions, three switches between Windows of the Session that they end in.
+        let windows = try server.run(["list-windows", "-t", "=small:", "-F", "#{window_id}"]).split(separator: "\n").prefix(3).map(String.init)
+
         kill(pid, SIGSTOP)
         var slowest: TimeInterval = 0
-        for target in Array(repeating: ["=big", "=small"], count: 6).joined() {
+        for target in Array(repeating: ["=big", "=small"], count: 6).joined() + windows {
             let start = Date()
             try tmux.run(["switch-client", "-c", terminal.tty, "-t", target])
             slowest = max(slowest, Date().timeIntervalSince(start))
@@ -321,7 +359,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         XCTAssertLessThan(slowest, scaled(0.5), "a switch waited for its Colour Report")
         // The Listener reads what waited for it, and the publisher reports to the Session of the last move; the probes
         // ask after tmux ran that.
-        await eventually("the Listener did not hear every move") { moves() == movesBefore + 12 }
+        await eventually("the Listener did not hear every move") { moves() >= movesBefore + 12 }
         try await tmuxRanTheListenersCommands()
         try "".write(toFile: directory.appendingPathComponent("go").path, atomically: true, encoding: .utf8)
         for answer in answers {

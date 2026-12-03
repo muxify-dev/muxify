@@ -165,11 +165,6 @@ class BrowserAgent(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn('muxify browser open', result.stderr)
 
-    def test_open_without_json_opens_the_tab_that_the_next_command_reads(self):
-        _, pane = self.window()
-        self.assertEqual(self.ok(pane, 'open', self.url('plain-open')), '')
-        self.assertEqual(self.ok(pane, 'eval', 'location.search'), '"?plain-open"\n')
-
     def test_open_returns_after_a_page_that_moves_on_with_javascript(self):
         _, pane = self.window()
         tab = json.loads(self.ok(pane, 'open', '--json', (self.s.root/'moves-on.html').as_uri()))

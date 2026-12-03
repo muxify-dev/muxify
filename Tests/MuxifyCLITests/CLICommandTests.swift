@@ -664,6 +664,87 @@ final class CLICommandTests: XCTestCase {
         }
     }
 
+    /// docs/configuration.md gives a shell function for a program that cannot run `muxify`. It answers as
+    /// `muxify browser available` does: for the Clients and markers of each case, outside tmux, and for a tmux that
+    /// cannot be read.
+    func testTheShellFunctionOfTheGuideAnswersAsBrowserAvailableDoes() async throws {
+        let guide = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../docs/configuration.md"), encoding: .utf8)
+        let body = try XCTUnwrap(guide.components(separatedBy: "```sh\nmuxify_environment()").dropFirst().first?
+            .components(separatedBy: "```").first, "the guide has no muxify_environment function")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-environment-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let script = folder.appendingPathComponent("check.sh")
+        try ("muxify_environment()" + body).write(to: script, atomically: true, encoding: .utf8)
+        // A tmux that answers from the files of the case, or fails as a tmux with no server does.
+        let tmux = folder.appendingPathComponent("tmux")
+        try """
+            #!/bin/sh
+            [ -e "$CASE/unreadable" ] && exit 1
+            case "$1 $2" in
+                "list-clients -F") cat "$CASE/clients" ;;
+                "show-options -s") cat "$CASE/options" ;;
+                "show-options -sqv") cat "$CASE/marker-$3" ;;
+                *) exit 1 ;;
+            esac
+
+            """.write(to: tmux, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tmux.path)
+
+        func shell(pane: String?) throws -> (String, Int32) {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = [script.path]
+            process.environment = ["PATH": folder.path + ":/usr/bin:/bin", "CASE": folder.path].merging(pane.map { ["TMUX_PANE": $0] } ?? [:]) { $1 }
+            let output = Pipe()
+            process.standardOutput = output
+            process.standardError = FileHandle.nullDevice
+            try process.run()
+            let data = output.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            try output.fileHandleForReading.close()
+            return (String(decoding: data, as: UTF8.self), process.terminationStatus)
+        }
+        func write(clients: String, markers: [String]) throws {
+            let names = markers.indices.map { "@muxify_client_\($0)" }
+            try clients.write(to: folder.appendingPathComponent("clients"), atomically: true, encoding: .utf8)
+            try ((["ordinary value"] + names.map { $0 + " value" }).joined(separator: "\n") + "\n")
+                .write(to: folder.appendingPathComponent("options"), atomically: true, encoding: .utf8)
+            for (name, marker) in zip(names, markers) {
+                try (marker + "\n").write(to: folder.appendingPathComponent("marker-" + name), atomically: true, encoding: .utf8)
+            }
+        }
+
+        // A plain Client with newer activity, local over remote, and markers of Clients that are not attached.
+        let clients = "1 999 /dev/ttys009\n0 300 /dev/ttys003\n0 100 /dev/ttys001\n"
+        for markers in [[], ["100␟/dev/ttys001␟home␟host␟remote"], ["100␟/dev/ttys001␟home␟host␟local"],
+                        ["100␟/dev/ttys001␟home␟host␟remote", "300␟/dev/ttys003␟home␟host␟local"],
+                        ["200␟/dev/ttys002␟home␟host␟local"], ["100␟/dev/ttys005␟home␟host␟local"], ["999␟/dev/ttys009␟home␟host␟local"],
+                        ["100␟/dev/ttys001␟home␟host␟unknown"], ["100"]] {
+            try write(clients: clients, markers: markers)
+            let answer = try BrowserAvailability.check(pane: "%7", using: availabilityRunner(clients: clients, markers: markers))
+            let (printed, status) = try shell(pane: "%7")
+            XCTAssertEqual(printed, answer.rawValue + "\n", "\(markers)")
+            XCTAssertEqual(status, answer.exitCode, "\(markers)")
+        }
+
+        let outside = try await CLICommand.browserAvailable(pane: nil).execute(using: RecordingRunner(results: []))
+        let (printed, status) = try shell(pane: nil)
+        XCTAssertEqual(printed, "no\n")
+        XCTAssertEqual(status, outside)
+
+        try Data().write(to: folder.appendingPathComponent("unreadable"))
+        do {
+            _ = try await CLICommand.browserAvailable(pane: "%7").execute(using: RecordingRunner(results: [.init(status: 1, output: "")]))
+            XCTFail("an unreadable tmux must not answer")
+        } catch let error as CLIError {
+            let (printed, status) = try shell(pane: "%7")
+            XCTAssertEqual(printed, "")
+            XCTAssertEqual(status, error.exitCode)
+        }
+    }
+
     private func availabilityRunner(clients: String, markers: [String]) -> RecordingRunner {
         let names = markers.indices.map { "@muxify_client_\($0) value" }
         return RecordingRunner(results: [.init(status: 0, output: clients),

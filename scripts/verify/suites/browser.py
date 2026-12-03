@@ -327,14 +327,6 @@ class Browser(unittest.TestCase):
         time.sleep(1)
         self.assertEqual(self.page_state()['y'], '0', 'j scrolled although the page used the key')
 
-    def test_vim_keys_off_in_the_config_do_not_scroll_a_new_page(self):
-        self.addCleanup(self.reload_config, '')
-        self.reload_config('browser:\n  vim_keys: false\n')
-        self.open_page('keys=jjj&config=off')
-        self.wait_sent()
-        time.sleep(1)
-        self.assertEqual(self.page_state()['y'], '0', 'j scrolled with browser.vim_keys off')
-
     # Reopen Closed Tab
 
     @e2e('focus:terminal-browser')

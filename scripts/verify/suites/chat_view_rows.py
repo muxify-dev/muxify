@@ -1,6 +1,6 @@
 """The Chat View's rows: a tool call and its result are one closed row, a Claude Code Agent call is a thread row that opens
-the sub-agent's chat with a way back, a compaction is a Marker line between two rows, a scroll to the top loads older
-Entries, and "↓ N new" counts what the Agent wrote while the user was scrolled up.
+the sub-agent's chat with a way back, a scroll to the top loads older Entries, and "↓ N new" counts what the Agent wrote
+while the user was scrolled up.
 
 The fixture is three Sessions, each a `sleep 600` Pane that carries the options of a Claude Code Agent, with a copy of a
 Transcript as its Transcript: the Claude Code fixture with its sub-agent folder beside it, a 0.3 MB file of its records
@@ -36,7 +36,6 @@ ICON = 'toggle-chat-view'
 # Agent call that 5 answers, 6 the compaction's summary after its Marker, 7 the interrupt after its Marker.
 BASH_ROW, BASH_RESULT = 'chat-row-1', 'scrubbed 222'
 THREAD_ROW = 'chat-row-4'
-COMPACTION = 'chat-marker-6-compacted'
 SUB_AGENT_FIRST_USER_TEXT = 'scrubbed 2'
 FIRST_USER_TEXT = 'scrubbed 25'
 # The feed opens a conversation with its last 200 Entries.
@@ -165,18 +164,6 @@ class ChatViewRows(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('chat-thread-back', rs)
                          and self.s.row('chat-row-0', rs).get('accessibilityLabel') == FIRST_USER_TEXT,
                          "the way back did not show the parent's chat")
-
-    def test_compaction_shows_as_a_marker(self):
-        rs = self.show_chat_view(self.window, self.agent)
-        rs = self.s.wait_rows(lambda rs: self.s.has(COMPACTION, rs), 'no compaction Marker shows')
-        ids = self.row_ids(rs)
-        at = ids.index(COMPACTION)
-        self.assertEqual(ids[at - 1], THREAD_ROW, 'the Marker is not right after the row of Entry 5, the result before it: %s' % ids)
-        self.assertEqual(ids[at + 1:at + 4], ['chat-marker-7-aborted', 'chat-marker-8-api_error', 'chat-row-8'],
-                         'the Marker is not before the Entries after the compaction: %s' % ids)
-        self.assertTrue(self.s.row(COMPACTION, rs).get('accessibilityLabel', '').startswith('Context compacted'))
-        self.assertNotIn('chat-row-6', ids, 'the compaction summary shows as a user bubble')
-        self.snapshot('compaction-marker')
 
     def test_new_entries_pill_shows_when_scrolled_up(self):
         rs = self.show_chat_view(self.pill_window, self.pill_agent)
