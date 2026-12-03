@@ -54,6 +54,29 @@ final class RouterTests: XCTestCase {
         XCTAssertEqual(router.location, .window(id("@2")))
     }
 
+    func testTmuxMovingTheClientBackBeforeAnyReadSawTheGoIsFollowed() throws {
+        var router = Router()
+        let windows = [window("@1"), window("@2")]
+        _ = router.handle(.read(1), .init(windows: windows, ownClientWindow: id("@1")))
+        _ = router.handle(.go(.window(id("@2"))), .init(windows: windows, ownClientWindow: id("@1")))
+        let pending = try windowIntent(router)
+        _ = router.handle(.commandFinished(pending.id, .success, lastStartedRead: 1), .init(windows: windows))
+        // Another tmux client moved the Terminal's Client back to @1 before the app read tmux again.
+        let effects = router.handle(.read(2), .init(windows: windows, ownClientWindow: id("@1")))
+        XCTAssertEqual(router.location, .window(id("@1")))
+        XCTAssertEqual(effects, [.visit(.window(id("@1")))])
+    }
+
+    func testATopicResultThatLeftTheClientWhereTheLastReadSawItKeepsItsLocation() throws {
+        var router = Router()
+        let windows = [window("@1"), window("@2")]
+        _ = router.handle(.read(1), .init(windows: windows, ownClientWindow: id("@2")))
+        _ = router.handle(.result(.window(id("@1")), lastStartedRead: 1), .init(windows: windows))
+        // A request that moved a running Session into a Topic ran its own tmux commands, and the Client stayed.
+        XCTAssertTrue(router.handle(.read(2), .init(windows: windows, ownClientWindow: id("@2"))).isEmpty)
+        XCTAssertEqual(router.location, .window(id("@1")))
+    }
+
     func testAFreshReadEndsAnIntentWithoutATimeLimit() throws {
         var router = Router()
         let facts = Router.Facts(windows: [window("@1"), window("@2"), window("@3")], ownClientWindow: id("@1"))
@@ -81,14 +104,16 @@ final class RouterTests: XCTestCase {
         XCTAssertNil(router.intent)
     }
 
-    func testACompletedIntentDoesNotFollowAClientThatDidNotMove() throws {
+    func testACompletedIntentStaysWhenTheClientIsAtItsTargetAndNextReadsDoNotMoveIt() throws {
         var router = Router()
-        let facts = Router.Facts(windows: [window("@1"), window("@2")], ownClientWindow: id("@1"))
-        _ = router.handle(.read(1), facts)
-        _ = router.handle(.go(.window(id("@2"))), facts)
+        let windows = [window("@1"), window("@2")]
+        _ = router.handle(.read(1), .init(windows: windows, ownClientWindow: id("@1")))
+        _ = router.handle(.go(.window(id("@2"))), .init(windows: windows, ownClientWindow: id("@1")))
         let pending = try windowIntent(router)
-        _ = router.handle(.commandFinished(pending.id, .success, lastStartedRead: 2), facts)
-        _ = router.handle(.read(3), facts)
+        _ = router.handle(.commandFinished(pending.id, .success, lastStartedRead: 2), .init(windows: windows))
+        let arrived = Router.Facts(windows: windows, ownClientWindow: id("@2"))
+        XCTAssertTrue(router.handle(.read(3), arrived).isEmpty)
+        XCTAssertTrue(router.handle(.read(4), arrived).isEmpty)
         XCTAssertNil(router.intent)
         XCTAssertEqual(router.location, .window(id("@2")))
     }

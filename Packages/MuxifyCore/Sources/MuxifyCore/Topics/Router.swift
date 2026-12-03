@@ -81,6 +81,9 @@ public struct Router: Equatable {
         var target: WindowID?
         let readsOnArrival: Bool
         var finishedBefore: ReadNumber?
+        /// False for the move of a Topic request's result: the request ran its own tmux commands, which need not move
+        /// the Client.
+        var movesTheClient = true
     }
 
     // A switch can still move the Client after a page replaces its Intent.
@@ -110,7 +113,8 @@ public struct Router: Equatable {
             let from = location
             location = destination
             if case .window(let target) = destination {
-                intent = .window(makeIntent(target, from: from, readsOnArrival: false, finishedBefore: lastStartedRead))
+                intent = .window(makeIntent(target, from: from, readsOnArrival: false, finishedBefore: lastStartedRead,
+                                            movesTheClient: false))
             } else {
                 intent = nil
             }
@@ -190,8 +194,14 @@ public struct Router: Equatable {
         if let effects = leaveGonePage(facts) { return effects }
         if case .window = intent { intent = nil }
         var effects: [Effect] = []
-        if intent == nil, !waitingForCommand, let client = facts.ownClientWindow,
-           (location == nil || client != commandedWindow), client != lastClientWindow,
+        // The read that first sees a Client command finish compares the Client with the command's target: the Client
+        // went there, so a Client anywhere else moved again after it, even back to where the last read saw it.
+        let observedMove = observedCommands.contains { clientCommands[$0]?.movesTheClient == true }
+        func moved(_ client: WindowID) -> Bool {
+            if location == nil { return client != lastClientWindow }
+            return client != commandedWindow && (observedMove || client != lastClientWindow)
+        }
+        if intent == nil, !waitingForCommand, let client = facts.ownClientWindow, moved(client),
            facts.windows.contains(where: { $0.id == client.rawValue }) {
             let destination = Location.window(client)
             if location != destination {
@@ -269,8 +279,9 @@ public struct Router: Equatable {
     }
 
     private mutating func makeIntent(_ target: WindowID, from: Location?, readsOnArrival: Bool,
-                                     finishedBefore: ReadNumber? = nil) -> WindowIntent {
+                                     finishedBefore: ReadNumber? = nil, movesTheClient: Bool = true) -> WindowIntent {
         let id = makeCommand(target, readsOnArrival: readsOnArrival, finishedBefore: finishedBefore)
+        clientCommands[id]?.movesTheClient = movesTheClient
         return WindowIntent(id: id, target: target, from: from,
                             readsOnArrival: readsOnArrival, finishedBefore: finishedBefore)
     }
