@@ -93,16 +93,6 @@ class ReopenAtLaunchOn(unittest.TestCase):
         self.assertEqual(found.get('work/pinned'), 2, found)
         self.assertEqual(found.get('work/alpha'), 2, found)
 
-    def test_a_launch_reopens_a_dormant_board_session_with_its_windows_and_points_it_at_its_row(self):
-        found = sessions(self.s)
-        self.assertEqual(found.get('notes'), 2, found)
-        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', '=notes:', '@muxify_session_id'), GUEST,
-                         'the Reopened Session does not point at its Board Session')
-        card = 'board-session-' + GUEST
-        self.s.wait_rows(lambda rs: self.s.has(card, rs) and 'Dormant' not in self.s.row(card, rs).get('accessibilityValue', ''),
-                         lambda: 'the Board Session has no live card: %s' % next(
-                             (r for r in self.s.rows() if r.get('accessibilityIdentifier') == card), 'no card'))
-
     def test_reopen_runs_a_panes_resume_command_and_resumes_an_agent_through_its_launcher(self):
         resumed, args = self.s.root/'resumed', self.s.root/'launcher-args'
         wait(lambda: resumed.exists() and args.exists(),

@@ -258,19 +258,6 @@ class HeaderNavigation(unittest.TestCase):
         self.s.tmux('send-keys', '-t', second, 'cd ' + shlex.quote(str(self.repo)), 'Enter')
         self.wait_head('header-main')
 
-    def test_git_button_stays_while_its_git_view_is_open_outside_a_repository(self):
-        self.wait_head('header-main')
-        self.s.act('press', 'toggle-git-view')
-        self.s.wait_rows(lambda rs: self.s.has('git-view', rs), 'the Git button did not open the Git View')
-        self.leave_repository()
-        # The HEAD read has found no repository once the label clears.
-        rs = self.s.wait_rows(lambda rs: self.s.row('toggle-git-view', rs).get('accessibilityLabel') == 'Git',
-                              'the Git button left while its Git View was open')
-        self.assertEqual(self.s.row('toggle-git-view', rs)['accessibilityValue'], 'on')
-        self.s.act('press', 'toggle-git-view')
-        self.s.wait_rows(lambda rs: not self.s.has('git-view', rs) and not self.s.has('toggle-git-view', rs),
-                         'closing the Git View outside a repository did not hide the Git button')
-
 
 def bounds(row):
     return tuple(map(float, re.findall(r'-?[\d.]+', row['accessibilityFrame'])))

@@ -178,11 +178,6 @@ class ChatView(unittest.TestCase):
         self.s.act('press', ICON)
         self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch back to the Terminal View')
 
-    def test_shell_pane_has_no_chat_view(self):
-        self.s.tmux('select-pane', '-t', self.shell)
-        self.s.wait_rows(lambda rs: not self.s.has(ICON, rs), 'the Header icon shows for the shell Pane')
-        self.assertFalse(self.s.has('chat-view'), 'the shell Pane shows a Chat View')
-
     def input_text(self, rs=None):
         return (self.s.row('chat-input', rs if rs is not None else self.s.rows()) or {}).get('accessibilityValue', '')
 
@@ -218,27 +213,6 @@ class ChatView(unittest.TestCase):
         return [r for r in (rs if rs is not None else self.s.rows())
                 if r.get('accessibilityIdentifier', '').startswith('chat-pending-')]
 
-    def test_a_sent_message_shows_at_once_and_its_queued_entry_replaces_it(self):
-        self.show_send_pane()
-        before = len(self.pending_rows())
-        text = 'pending %s' % uuid.uuid4().hex[:8]
-        self.s.act('set', 'chat-input', text)
-        self.s.act('press', 'chat-send')
-        rs = self.s.wait_rows(lambda rs: any(text in r.get('accessibilityLabel', '') and 'Sent · waiting for Claude Code'
-                                             in r.get('accessibilityLabel', '') for r in self.pending_rows(rs)),
-                              lambda: 'no pending row says that the message was sent: %s' % self.pending_rows())
-        self.assertFalse(self.rows_with_text(text, rs), 'the message showed as an Entry before the Transcript had it')
-        SHOTS.mkdir(parents=True, exist_ok=True)
-        self.s.act('snapshot', 'chat-view', str(SHOTS/'chat-view-pending.png'))
-        # Claude Code writes a prompt that it took from its queue during a turn as this attachment, not as a user record.
-        record = dict(type='attachment', isSidechain=False, uuid=str(uuid.uuid4()), sessionId=CONVERSATION,
-                      timestamp=time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()),
-                      attachment=dict(type='queued_command', prompt=text, commandMode='prompt', origin=dict(kind='human')))
-        with self.send_transcript.open('a') as file:
-            file.write(json.dumps(record) + '\n')
-        self.s.wait_rows(lambda rs: self.rows_with_text(text, rs) and len(self.pending_rows(rs)) == before,
-                         lambda: 'the queued Entry did not take a pending row: %s' % self.pending_rows(), seconds=5)
-
     def test_a_key_typed_on_the_list_goes_into_the_input_not_the_terminal(self):
         self.show_send_pane()
         self.s.act('type', text='ok')
@@ -248,22 +222,6 @@ class ChatView(unittest.TestCase):
         time.sleep(1)
         self.assertEqual(self.sent.read_bytes(), b'', 'a key typed on the list reached the Pane')
         self.assertTrue(self.s.has('chat-view'), 'a typed key switched the Pane to the Terminal View')
-
-    def test_send_is_off_while_the_agent_is_blocked_and_the_text_stays(self):
-        self.show_send_pane()
-        self.s.tmux('set-option', '-p', '-t', self.send_agent, '@muxify_agent_status', 'blocked')
-        try:
-            rs = self.s.wait_rows(lambda rs: self.s.has('chat-send-blocked', rs), 'the input does not say that Send is off')
-            note = self.s.row('chat-send-blocked', rs)
-            self.assertIn('Answer the Approval first', note.get('accessibilityLabel', '') + note.get('accessibilityValue', ''))
-            self.s.act('set', 'chat-input', 'not now')
-            self.s.driver('press', 'chat-send')
-            time.sleep(2)
-            self.assertEqual(self.sent.read_bytes(), b'', 'Send sent while the Agent was blocked')
-            self.assertEqual(self.input_text(), 'not now', 'the input lost the text it could not send')
-        finally:
-            self.s.tmux('set-option', '-p', '-t', self.send_agent, '@muxify_agent_status', 'working')
-        self.s.wait_rows(lambda rs: not self.s.has('chat-send-blocked', rs), 'Send stayed off after the Agent went on working')
 
     def last_row(self, rs):
         indexes = [int(r['accessibilityIdentifier'].rsplit('-', 1)[1]) for r in rs

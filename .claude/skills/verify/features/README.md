@@ -2,10 +2,10 @@
 
 This directory maps each user feature of Muxify to the verify suites that prove it and to the source files that those suites guard. Use it to go from changed files to the suites to run. `../scripts/pick-suites.py` reads it for you.
 
-Suites: `harness`
+Suites: `window_close`
 Guards: `scripts/verify/*`
 
-The two lines above are for the harness itself. A change in `scripts/verify/` also runs `make test`, because `make test` runs `scripts/verify/test_run.py`.
+The two lines above are for the harness itself. `make test` checks the runner, the budget and the sandbox with `scripts/verify/test_run.py`, `test_budget.py` and `test_sandbox.py`, with no app. `window_close` is one short suite that launches the app, so a harness change also runs it.
 
 ## Baseline preconditions
 

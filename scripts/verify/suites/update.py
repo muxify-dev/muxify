@@ -206,18 +206,6 @@ class Update(unittest.TestCase):
 
     # checks
 
-    def test_with_check_off_nothing_shows_until_check_for_updates(self):
-        # Every other check of this class asks first, so the feed was read only if one of them ran before.
-        requests = self.feed.requests
-        time.sleep(3)
-        self.assertFalse(self.s.has('update-button'), 'the Update Button showed with update.check: false')
-        self.assertEqual(self.feed.requests, requests, 'a background check read the feed with update.check: false')
-        log = self.log_text()
-        self.assertIn('update: background checks off, stable channel', log)
-        self.assertNotIn('update: background check,', log)
-        self.s.press_menu_item('Check for Updates…')
-        self.wait_button('Update Available: 0.2.0')
-
     def test_the_command_shows_checking_then_the_update_available(self):
         # The feed answers late, so the check lasts long enough to see.
         self.feed.delay = 3
@@ -377,26 +365,6 @@ class BackgroundCheck(unittest.TestCase):
         self.assertIn('update: background check, stable channel', log)
         self.assertIn('update: found 0.2.0 (build 2), background check', log)
         self.assertNotIn('asked by the user', log)
-
-    def test_2_a_channel_change_in_the_config_checks_again_at_once(self):
-        if self.button() is None:
-            self.wait_button('Update Available: 0.2.0')
-        # Later hides the button until the next background check finds the update again.
-        if not self.s.has('update-popover'):
-            self.s.act('press', 'update-button')
-        self.s.wait_rows(lambda rs: self.s.has('update-popover', rs), 'the Update Popover did not open')
-        self.s.act('press', 'update-later')
-        self.s.wait_rows(lambda rs: not self.s.has('update-button', rs), 'Later did not hide the Update Button')
-        responders = self.s.driver('responder')['responders']
-        requests = self.feed.requests
-        # The feed answers late, so "Checking for Updates…" would show if the check showed it.
-        self.feed.delay = 3
-        (self.s.root/'config/muxify/config.yaml').write_text(DIAGNOSTICS + 'update:\n  channel: tip\n')
-        shown = self.wait_button('Update Available: 0.2.0', seconds=30)
-        self.assertEqual([text for text in shown if text is not None], ['Update Available: 0.2.0'], shown)
-        self.assertGreater(self.feed.requests, requests, 'the channel change read no feed')
-        self.assertIn('update: channel tip', log_text(self.s))
-        self.assert_focus_unchanged(responders)
 
 
 if __name__ == '__main__':

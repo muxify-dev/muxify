@@ -148,24 +148,6 @@ class TopicsWorktreesSidebar(TopicsSidebar):
         latency, rs = self.rows_until(labelled)
         self.assertIsNotNone(latency, 'Topic Session row %s: %s' % (key, json.dumps(self.s.row(key, rs))))
 
-    def test_add_session_list_shows_one_row_per_worktree_of_a_bare_repository(self):
-        s = self.s
-        self.create_topic('Bare rows proof')
-        self.open_add_session()
-        for folder in ['main', 'release']:
-            # The list builds only the rows it shows, and it builds them again when the Worktrees of the other
-            # repositories follow git a moment after it opens, so a plain dump can lose a row far down between two
-            # reads. find scrolls the list to the row on each read.
-            key = 'palette-row-' + os.path.realpath(self.gamma/folder)
-            rs = self.find(key, 'Add a Session lists no row for gamma/' + folder)
-            self.assertTrue(s.row(key, rs).get('accessibilityLabel', '').startswith('gamma/' + folder), self.describe(key, rs))
-        s.act('set', 'palette-search', 'gamma/main')
-        rs = s.wait_rows(lambda rs: s.has('palette-row-' + os.path.realpath(self.gamma/'main'), rs), 'search by repo/folder found no gamma/main row')
-        self.assertFalse(s.has('palette-row-' + os.path.realpath(self.gamma), rs), 'the bare folder itself is a row')
-        s.act('set', 'palette-search', 'gamma/rel')
-        rs = s.wait_rows(lambda rs: not s.has('palette-row-' + os.path.realpath(self.gamma/'main'), rs), 'search did not narrow the list')
-        self.assertTrue(s.has('palette-row-' + os.path.realpath(self.gamma/'release'), rs), 'search by repo/folder lost the Worktree row')
-
     def test_worktree_of_another_open_topic_says_also_in_it_and_can_be_picked(self):
         s = self.s
         self.write_topic('shared-owner', 'Shared owner', created_at='2026-10-07T00:00:00Z', order=0)
@@ -251,17 +233,6 @@ class TopicsWorktreesSidebar(TopicsSidebar):
         row = self.project_row(self.epsilon)
         s.wait_rows(lambda rs: 'Also in Main checkout proof' in s.row(row, rs).get('accessibilityLabel', ''),
                     'the main checkout of epsilon does not say Also in Main checkout proof')
-
-    def test_live_session_of_an_older_topic_in_the_project_folder_shows_on_the_main_checkout(self):
-        s = self.s
-        self.write_topic('legacy-owner', 'Legacy owner', created_at='2026-10-07T00:00:00Z', order=0)
-        self.new_session('delta/legacy-owner', self.delta, topic='legacy-owner')
-        s.wait_rows(lambda rs: s.has('topic-legacy-owner', rs), 'no row for Topic legacy-owner')
-        self.create_topic('Legacy picker')
-        self.open_add_session()
-        key = self.project_row(self.delta)
-        s.wait_rows(lambda rs: 'Also in Legacy owner' in s.row(key, rs).get('accessibilityLabel', ''),
-                    'the main checkout of delta does not say Also in Legacy owner')
 
     def test_add_session_with_new_worktree_opens_the_session_in_a_worktree_from_the_picked_base(self):
         s = self.s

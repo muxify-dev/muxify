@@ -285,9 +285,6 @@ class TopicsSidebar(unittest.TestCase):
         ids = self.s.ids(rs)
         return group in ids and key in ids and ids.index(key) > ids.index(group)
 
-    def settled_rows(self, rs):
-        return [key for key in self.topic_rows(rs) if self.grouped(key, 'settled-topics', rs)]
-
     def collapse(self, key):
         """Closes a group row. Waits for the row first: a group whose Topics are still loading has no row yet,
         and it would then appear in its remembered open state after the check decided not to press."""

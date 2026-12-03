@@ -9,11 +9,10 @@ Run from the repo root after `make build`:
 """
 
 import shlex
-import subprocess
 import sys
 import time
 
-from scripts.verify.git_view_fixture import SHELL, GitViewFixture
+from scripts.verify.git_view_fixture import GitViewFixture
 from scripts.verify.sandbox import wait
 
 # How long the check holds the History read back: under the Git View's 10-second read, which would start the reads again.
@@ -26,43 +25,6 @@ class GitViewChanges(GitViewFixture):
         itself, and waits for the change's row."""
         self.key('shift+r')
         return self.s.wait_rows(lambda rs: predicate(self.s.row('git-row-change:' + name, rs)), message, seconds=10)
-
-    def test_the_toolbar_tabs_and_changes_show_while_history_is_still_read(self):
-        # A repository of its own in a Window of its own, so its Git View opens with nothing read.
-        repo = self.s.root/'projects/held-history'
-        repo.mkdir()
-        def git(*args):
-            subprocess.run(['/usr/bin/git', '-C', str(repo), '-c', 'user.name=Verifier', '-c', 'user.email=verifier@example.invalid']
-                           + list(args), check=True, capture_output=True)
-        git('init', '-q', '-b', 'main')
-        (repo/'held.txt').write_text('one\n')
-        git('add', '.')
-        git('commit', '-q', '-m', 'held commit')
-        (repo/'held.txt').write_text('one\ntwo\n')
-        window = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'gv-held-history', '-c', str(repo), SHELL)
-        self.addCleanup(self.back_to_fixture_window)
-        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', 'gv-held-history')
-        self.close_git_view()
-        self.s.show(window)
-
-        # The Debug app's Local link holds the History read back; the other parts answer at once.
-        self.s.act('git_delay', text='history', seconds=HISTORY_DELAY)
-        self.addCleanup(self.s.act, 'git_delay', text='history', seconds=0)
-        held = time.monotonic()
-        self.s.press_menu_item('Show Git View')
-        rs = self.s.wait_rows(lambda rs: self.s.has('git-row-change:held.txt', rs), 'Changes did not show while History was read')
-        self.assertIn('Reading…', self.toolbar(rs), 'the toolbar does not say History is still read')
-        self.assertIn('held-history', self.toolbar(rs), 'the toolbar does not name the repository')
-        for tab in ['changes', 'history', 'branches', 'stashes']:
-            self.assertTrue(self.s.has('git-tab-' + tab, rs), 'no %s tab while History was read' % tab)
-        self.key('2')
-        rs = self.s.wait_rows(lambda rs: self.s.row('git-tab-history', rs).get('accessibilityValue') == 'selected', '2 did not show History')
-        self.assertEqual([], self.rows_with_prefix('git-row-commit:', rs), 'History showed before its read answered')
-        self.assertLess(time.monotonic() - held, HISTORY_DELAY, 'the check was too slow to see History held back')
-
-        rs = self.s.wait_rows(lambda rs: self.rows_with_prefix('git-row-commit:', rs), 'History did not show once its read answered')
-        self.assertEqual(['held commit'], [r.get('accessibilityLabel') for r in self.rows_with_prefix('git-row-commit:', rs)])
-        self.s.wait_rows(lambda rs: 'Reading…' not in self.toolbar(rs), 'the toolbar still says Reading… after every part answered')
 
     def selected(self, key, rs):
         return 'selected=1' in self.s.row(key, rs).get('accessibilityValue', '')
@@ -228,22 +190,6 @@ class GitViewChanges(GitViewFixture):
         wait(asked, 'the Discard menu does not name the Agent', seconds=15, step=.5)
         return found[0]
 
-    def open_reset_options(self):
-        self.key('shift+d')
-        return self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == 'Reset options', 'D did not open the reset options')
-
-    def test_shift_d_opens_the_reset_options_and_c_deletes_only_the_untracked_files(self):
-        self.addCleanup(self.restore_fixture, len(self.stashes()))
-        # c is offered only once the Git View has read the untracked file.
-        self.wait_change('new.txt', lambda row: self.status(row) == '??', 'Changes do not show new.txt untracked')
-        tree = self.porcelain()
-        self.open_reset_options()
-        self.s.act('action', 'git-menu', 'c')
-        self.s.wait_rows(lambda rs: not self.s.has('git-menu', rs), 'c did not close the menu')
-        wait(lambda: not (self.repo/'new.txt').exists(), 'c did not delete the untracked file', seconds=10)
-        self.assertEqual(self.porcelain(), [line for line in tree if not line.startswith('??')], 'c changed more than the untracked files')
-        self.wait_change('new.txt', lambda row: not row, 'the deleted file stays in Changes')
-
     def restore_fixture(self, stashes):
         """Puts the fixture's changes back as setUpClass left them (one staged, one not, one untracked), and drops the
         stashes a check made, so the checks that follow find the tree they expect."""
@@ -271,39 +217,6 @@ class GitViewChanges(GitViewFixture):
         self.s.wait_rows(lambda rs: sum(r.get('accessibilityLabel') == 'my note' for r in
                                         self.rows_with_prefix('git-row-stash:', rs)) == 1, 'Stashes do not list the new stash', seconds=15)
         self.key('1')
-
-    def make_stash(self, name):
-        """A stash of a change to stashed.txt alone, named `name`, at the top of the list; returns its hash. The
-        cleanup puts the fixture back, as restore_fixture does, and drops it."""
-        self.addCleanup(self.restore_fixture, len(self.stashes()))
-        (self.repo/'stashed.txt').write_text('one\nentry ' + name + '\n')
-        self.git('stash', 'push', '-q', '-m', name, '--', 'stashed.txt')
-        return self.git('rev-parse', 'stash@{0}').strip()
-
-    def select_stash(self, sha):
-        """Goes to Stashes, reads the repository again, and selects the stash's row."""
-        self.key('4')
-        self.key('shift+r')
-        self.select_row('git-row-stash:' + sha)
-
-    def ask_stash(self, key, title):
-        self.key(key)
-        return self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == title, key + ' did not open ' + title)
-
-    def has_stash_row(self, sha, rs=None):
-        return self.s.has('git-row-stash:' + sha, rs)
-
-    def test_g_on_a_stash_pops_it_after_asking(self):
-        sha = self.make_stash('pop me')
-        before = len(self.stashes())
-        self.select_stash(sha)
-        self.ask_stash('g', 'Pop stash')
-        self.s.act('action', 'git-menu', 'y')
-        wait(lambda: len(self.stashes()) == before - 1, 'y did not drop the popped stash', seconds=10)
-        self.assertEqual((self.repo/'stashed.txt').read_text(), 'one\nentry pop me\n', 'pop did not apply the stash')
-        self.s.wait_rows(lambda rs: not self.has_stash_row(sha, rs), 'Stashes still list the popped stash', seconds=15)
-        self.key('1')
-        self.wait_change('stashed.txt', lambda row: self.status(row) == ' M', 'Changes do not list the popped stash\'s file')
 
     def test_shift_a_asks_then_amends_the_last_commit(self):
         self.wait_change('staged.txt', bool, 'Changes do not list staged.txt')

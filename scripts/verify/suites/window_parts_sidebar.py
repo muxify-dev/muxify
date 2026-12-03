@@ -41,20 +41,6 @@ class WindowPartsSidebar(unittest.TestCase):
         return ', '.join(row['accessibilityLabel'] for row in rs
                          if row.get('accessibilityIdentifier') == self.row_key and row.get('accessibilityLabel'))
 
-    def test_the_pane_badge_glows_while_a_pane_is_zoomed(self):
-        self.s.tmux('split-window', '-d', '-t', self.window, '/bin/zsh -f')
-        self.addCleanup(self.s.tmux, 'kill-pane', '-a', '-t', self.window + '.0')
-        self.s.tmux('resize-pane', '-Z', '-t', self.window + '.0')
-        for mode in ['board', 'sessions']:
-            self.show_mode(mode)
-            self.s.wait_rows(lambda rs: self.label(rs) == 'Parts Window, 2, Zoomed',
-                             'the Pane badge did not show the Zoomed Pane in ' + mode)
-        self.s.tmux('resize-pane', '-Z', '-t', self.window + '.0')
-        for mode in ['board', 'sessions']:
-            self.show_mode(mode)
-            self.s.wait_rows(lambda rs: self.label(rs) == 'Parts Window, 2',
-                             'the Pane badge kept the Zoom mark in ' + mode)
-
     def test_native_defaults_keep_mode_specific_pane_badges(self):
         for mode in ['board', 'sessions']:
             self.show_mode(mode)

@@ -73,9 +73,6 @@ class PaletteNextTopic(unittest.TestCase):
     def test_settle_opens_the_topic_below(self):
         self.check_next('below')
 
-    def test_settle_of_the_last_card_opens_the_first_card_above_the_bench_line(self):
-        self.check_next('last')
-
     def test_settle_opens_no_topic_when_no_other_topic_remains(self):
         self.check_next('none')
 

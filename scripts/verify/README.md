@@ -148,4 +148,4 @@ Each root has the file `owner.json`. It holds the PID and the start time of the 
 - If a root has no `owner.json`, the sweep deletes it only when the root is older than 60 seconds (`OWNERLESS_GRACE`). A run writes its owner file immediately after it makes its root, so a run that is starting is never swept.
 - If processes of a dead run do not stop, the sweep keeps the root and writes a warning. The next sweep tries again.
 
-`suites/harness.py` checks this: a run whose owner is killed with `-9` is swept, and a live run is not.
+`test_sandbox.py` checks this in `make test`: a run whose owner is killed with `-9` is swept, and a live run is not.

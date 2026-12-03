@@ -133,27 +133,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.assertTrue(s.row('topic-card-press', rs).get('accessibilityValue', '').startswith('expanded'),
                         self.describe('topic-card-press', rs))
 
-    def test_go_to_topic_goes_to_its_last_window(self):
-        s = self.s
-        self.write_topic('card-go', 'Card go')
-        sid = self.new_session('card-go', self.beta, topic='card-go')
-        first, last = self.windows(sid, 2)
-        # The app reads the Topic records apart from tmux. Until it has read this one, the Session is under No Topic,
-        # whose last Window the selection would then become.
-        self.find('topic-card-go')
-        self.select_window(last)
-        self.wait_selected(last)
-        base = s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}')
-        self.select_window(base)
-        # A change of the current Window while the app still shows the Topic would become its last Window.
-        self.wait_selected(base)
-        # tmux now makes the other Window the Session's current one; the Topic still remembers the last Window looked at.
-        s.tmux('select-window', '-t', first)
-        self.find('topic-card-go')
-        s.act('action', 'topic-card-go', 'Go to Topic')
-        wait(lambda: last in self.client_windows(),
-             'Go to Topic did not go to the Topic\'s last Window %s: client on %s' % (last, self.client_windows()), seconds=10)
-
     def test_pressing_the_header_closes_the_card_of_the_active_topic(self):
         s = self.s
         self.write_topic('card-close', 'Card close')

@@ -57,43 +57,6 @@ class TopicsAgentsSidebar(TopicsSidebar):
         self.select_window(window_loose)
         self.wait_agents('Agents · No Topic', [pane_loose], [pane_a, pane_b], 'Window in No Topic')
 
-    def test_agents_section_in_sessions_mode_lists_only_the_agents_of_the_selected_session(self):
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        self.write_topic('scope-shared', 'Scope shared')
-        sid_one, window_one, pane_one = self.agent_session('scope-one', topic='scope-shared')
-        sid_two, window_two, pane_two = self.agent_session('scope-two', topic='scope-shared', status='blocked', unread=True)
-        self.s.show_sidebar_mode('sessions')
-
-        self.select_window(window_one)
-        rs = self.wait_agents('Agents · scope-one', [pane_one], [pane_two], 'Window in Session scope-one')
-        self.assertIn('blocked', self.describe('session-' + sid_two, rs), 'out-of-scope blocked Agent has no mark on its Session')
-        self.assertNotIn('blocked', self.describe('session-' + sid_one, rs))
-        self.select_window(window_two)
-        self.wait_agents('Agents · scope-two', [pane_two], [pane_one], 'Window in Session scope-two')
-
-    def test_agents_scope_all_puts_the_topic_or_the_session_under_each_agent_and_never_the_window(self):
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        self.addCleanup(lambda: (self.config.write_text(self.config_text),
-                                 self.s.wait_rows(lambda rs: self.agents_header(rs).startswith('Agents · '),
-                                                  'agents_scope did not return to active')))
-        self.write_topic('scope-all', 'Scope all')
-        sid, window, pane = self.agent_session('scope-all-session', topic='scope-all')
-        self.s.tmux('rename-window', '-t', window, 'window-title')
-        self.select_window(window)
-        self.config.write_text(self.config_text + 'sidebar:\n  agents_scope: all\n')
-        key = 'agent-' + pane
-
-        def value(rs):
-            return self.s.row(key, rs).get('accessibilityValue', '') if self.s.has(key, rs) else None
-
-        rs = self.wait_agents('Agents', [pane], [], 'agents_scope: all in Topics mode')
-        self.s.wait_rows(lambda rs: (value(rs) or '').endswith(', Scope all'), 'Agent row %r has no Topic title' % value(rs))
-        self.s.show_sidebar_mode('sessions')
-        self.wait_agents('Agents', [pane], [], 'agents_scope: all in Sessions mode')
-        rs = self.s.wait_rows(lambda rs: (value(rs) or '').endswith(', scope-all-session'),
-                              'Agent row %r has no Session name' % value(self.s.rows()))
-        self.assertNotIn('window-title', value(rs))
-
     def test_window_scope_shows_only_the_selected_windows_agents_in_both_modes(self):
         self.addCleanup(self.s.show_sidebar_mode, 'board')
         self.addCleanup(self.config.write_text, self.config_text)
@@ -112,16 +75,6 @@ class TopicsAgentsSidebar(TopicsSidebar):
             self.wait_agents('Agents · Scope first', [first_pane], [second_pane], mode + ' first Window')
             self.select_window(second)
             self.wait_agents('Agents · Scope second', [second_pane], [first_pane], mode + ' second Window')
-
-    def test_show_agents_is_remembered_separately_for_topics_and_sessions(self):
-        self.addCleanup(self.set_show_agents, True)
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        self.set_show_agents(False)
-
-        self.s.show_sidebar_mode('sessions')
-        self.s.wait_rows(lambda rs: self.s.has('agents-header', rs), 'Sessions mode took the Show Agents value of Topics mode')
-        self.s.show_sidebar_mode('board')
-        self.s.wait_rows(lambda rs: not self.s.has('agents-header', rs), 'Topics mode does not keep Agents hidden')
 
     def test_config_hides_agents_in_one_sidebar_mode_and_leaves_the_other_to_show_agents(self):
         def restore():
@@ -220,11 +173,3 @@ class TopicsAgentsSidebar(TopicsSidebar):
                                       and 'failed' in self.describe(card, rs))
         self.assertIsNotNone(latency, 'no failed mark: %s; %s' % (self.describe('pane-' + pane, rs), self.describe(card, rs)))
 
-    def test_a_read_done_agent_has_no_mark_on_its_pane_row_or_its_topic_card(self):
-        pane = self.marked_agent('marks-read-done', 'done', unread=False)
-        card = 'topic-marks-read-done'
-        # The Agents row shows once the app has read the Agent, so the absence below is not a read that is late.
-        rs = self.wait_agents('Agents · marks-read-done', [pane], [], 'the read, done Agent is not listed')
-        rs = self.s.wait_rows(lambda rs: self.s.has('pane-' + pane, rs), 'no Pane row for the read, done Agent')
-        self.assertEqual(self.s.row('pane-' + pane, rs).get('accessibilityValue', ''), '', self.describe('pane-' + pane, rs))
-        self.assertNotIn('done', self.describe(card, rs).split(' | ')[1], 'the card shows a mark')

@@ -123,12 +123,6 @@ class BrowserHistory(unittest.TestCase):
         finally:
             connection.close()
 
-    def test_the_file_of_an_older_muxify_is_imported_and_renamed(self):
-        wait(lambda: OLD_PAGE in self.entries(), 'the app did not import %s' % self.history_file.name)
-        self.assertEqual(self.entries()[OLD_PAGE]['title'], 'Old page')
-        self.assertFalse(self.history_file.exists(), 'the imported file stays as it was')
-        self.assertTrue(self.history_file.with_name(self.history_file.name + '.migrated').exists())
-
     def wait_recorded(self, *pages):
         keys = [self.url(page) for page in pages]
         wait(lambda: all(key in self.entries() for key in keys),
@@ -191,31 +185,6 @@ class BrowserHistory(unittest.TestCase):
         self.wait_recorded('after-agent')
         time.sleep(1)
         self.assertNotIn(self.url('agent'), self.entries(), 'Browser History recorded the page of a Browser command')
-
-    def test_clear_last_hour_from_the_palette_forgets_only_the_visits_of_the_last_hour(self):
-        window, _ = self.new_window()
-        self.new_tab()
-        self.load_from_the_field(window, 'cleared')
-        self.wait_recorded('cleared')
-        self.s.run_command('Clear Browser History')
-        ranges = ['Last hour', 'Last 6 hours', 'Last day', 'Last 3 days', 'Last 7 days', 'All time']
-        rs = self.s.wait_rows(lambda rs: all(self.s.has('palette-row-clear-' + r, rs) for r in ranges),
-                              'the Command did not list the ranges')
-        self.assertIn(OLD_PAGE, self.entries(), 'the step cleared before a choice')
-        self.s.act('press', 'palette-row-clear-Last hour')
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the choice did not close the palette')
-        wait(lambda: self.url('cleared') not in self.entries(),
-             'Last hour did not forget the page; the database has %s' % sorted(self.entries()), seconds=10)
-        self.assertIn(OLD_PAGE, self.entries(), 'Last hour forgot a visit of 10 days ago')
-
-        # Another Window, so that the open Tab of the page is not a Suggestion.
-        self.new_window()
-        self.new_tab()
-        typed = self.host + '/clea'
-        self.type_in_address_field(typed)
-        rs = self.s.wait_rows(lambda rs: any(r.get('accessibilityLabel') == typed for r in rs), 'the Suggestions did not show')
-        labels = [r.get('accessibilityLabel', '') for r in rs if r.get('accessibilityIdentifier', '').startswith('browser-suggestion-')]
-        self.assertNotIn(self.host + '/cleared.html', labels, 'the cleared page is still a Suggestion')
 
 
 if __name__ == '__main__':

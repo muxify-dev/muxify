@@ -1,0 +1,356 @@
+{
+  "browser_history.BrowserHistory.test_clear_last_hour_from_the_palette_forgets_only_the_visits_of_the_last_hour": {
+    "swift": [
+      "ClearBrowserHistoryTests.testTheCommandListsTheRangesAndAllTimeInRedDeletesEveryRow"
+    ],
+    "asserts": "Palette ranges and clear; :53 covers range only; Suggestions from the store"
+  },
+  "browser_history.BrowserHistory.test_the_file_of_an_older_muxify_is_imported_and_renamed": {
+    "swift": [
+      "StateDatabaseTests.testTheImportMovesACurrentAndALegacyBrowserHistoryFileAndRenamesIt"
+    ],
+    "asserts": "Import and .migrated rename; launch wiring trivial"
+  },
+  "chat_view.ChatView.test_a_sent_message_shows_at_once_and_its_queued_entry_replaces_it": {
+    "swift": [
+      "ChatViewTests.testASentMessageShowsAtOnceAsPendingUntilTheUserEntryOfItsTurnComes"
+    ],
+    "asserts": "Pending message then replaced by user entry; TranscriptTests:258 covers queued_command"
+  },
+  "chat_view.ChatView.test_send_is_off_while_the_agent_is_blocked_and_the_text_stays": {
+    "swift": [
+      "ChatViewTests.testSendIsOffWhileTheAgentWaitsForAnAnswerAndTheTextStays"
+    ],
+    "asserts": "Send off with Answer the Approval first and text stays"
+  },
+  "chat_view.ChatView.test_shell_pane_has_no_chat_view": {
+    "swift": [
+      "ChatViewTests.testOnlyAPaneWhereAnAgentRunsAndTheLinkCanReadOffersTheChatView"
+    ],
+    "asserts": "Shell Pane offers no Chat View in the model; header wiring kept by keybind_and_view_menu"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_hook_returns_at_once_when_the_pane_shows_its_terminal_view": {
+    "swift": [
+      "ApprovalRendezvousTests.testNotWatchedReturnsAtOnceWithNoDecisionAndNoSocket"
+    ],
+    "asserts": "Not watched returns at once; ChatViewTests:351 covers who holds hooks"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_plan_card_approve_in_terminal_returns_no_decision_and_shows_the_terminal": {
+    "swift": [
+      "ClaudeApprovalsTests.testAPlanTakesAChangeOrTheTerminalAndNeverAllow"
+    ],
+    "asserts": "Terminal answer gives no decision; ApprovalTests:552 and ChatViewTests:376 cover the view switch"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_several_questions_send_a_label_each_and_join_the_labels_of_a_multi_question": {
+    "swift": [
+      "ClaudeApprovalsTests.testSeveralQuestionsNeedAPickEachAndOnlyAMultiQuestionTakesMore"
+    ],
+    "asserts": "Blue and Small, Large; ApprovalCardTests:62 covers send gating"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_terminal_answer_closes_the_card": {
+    "swift": [
+      "ConversationFeedApprovalTests.testAWatcherGetsTheApprovalWithItsCallAndTheTerminalsResultClosesIt"
+    ],
+    "asserts": "Terminal result closes the approval; ChatViewTests:329 covers card removal"
+  },
+  "chat_view_harness.ChatViewHarness.test_a_shell_command_shows_with_its_bang_and_an_empty_output_has_no_row": {
+    "swift": [
+      "ChatRowItemTests.testACommandItsOutputAndANoticeEachHaveARowAndAnEmptyOutputHasNone"
+    ],
+    "asserts": "Bang text from TranscriptTests:199; empty output gives no row"
+  },
+  "chat_view_harness.ChatViewHarness.test_slash_command_is_a_bubble_and_its_output_a_dim_row_closed_after_three_lines": {
+    "swift": [
+      "TranscriptTests.testClaudeHarnessRecordsGiveCommandOutputAndNoticeEntries"
+    ],
+    "asserts": "Command and ANSI-stripped output; ChatRowItemTests:31 covers three lines"
+  },
+  "chat_view_rows.ChatViewRows.test_scroll_up_loads_older_entries": {
+    "swift": [
+      "ChatViewTests.testAScrollNearTheTopAsksForTheEntriesBeforeTheFirstOnceAndKeepsTheRowInViewInPlace"
+    ],
+    "asserts": "Scroll near top loads older once; ConversationTailTests:212 covers the page size"
+  },
+  "colour_report_terminal.ColourReportTerminal.test_another_screen_that_detaches_leaves_muxifys_colours": {
+    "swift": [
+      "EnvironmentPublisherTests.testAScreensDetachGivesTheTerminalsSessionMuxifysColoursAgain"
+    ],
+    "asserts": "Both: another control Client writes its colours and detaches, the Terminal's Session answers Muxify's colours again; wiring kept by test_a_switch_that_muxify_starts"
+  },
+  "command_palette.CommandPalette.test_backspace_in_the_empty_field_keeps_go_to_and_commands_open": {
+    "swift": [
+      "PaletteKeysTests.testBackspaceInTheEmptyFieldOfTheFirstStepKeepsThePaletteOpen"
+    ],
+    "asserts": "both: backspace in the empty field of the first step keeps the palette open; key wiring is also driven by palette_current_commands.test_topic_steps (keep)"
+  },
+  "command_palette.CommandPalette.test_escape_hides_the_actions_menu_and_a_second_escape_closes_the_palette": {
+    "swift": [
+      "PaletteKeysTests.testEscapeHidesTheActionsMenuBeforeItClosesThePalette"
+    ],
+    "asserts": "both: first escape hides the actions menu, second closes the palette; trivial key wiring"
+  },
+  "command_palette.CommandPalette.test_no_topic_has_no_row_and_a_no_topic_session_has_a_session_row": {
+    "swift": [
+      "GoToTests.testGoToListsOtherLiveTopicsThenCurrentThenDormantBeforeSessionsAndSettled"
+    ],
+    "asserts": "both: no No Topic row in Topics, a No Topic Session (scratch) is a Session row; Go to wiring kept by test_return_on_a_dormant_topic_reopens_it_and_goes_there"
+  },
+  "git_view_branches.GitViewBranches.test_a_checkout_that_changes_would_overwrite_asks_to_autostash": {
+    "swift": [
+      "GitViewKeysTests.testAChangeInTheWayOfACheckoutAsksToAutostashAndEscapeChangesNothing"
+    ],
+    "asserts": "2281 asserts the autostash menu and queued write; GitWritesTests 662/673 run blocked and autostash checkout on real git"
+  },
+  "git_view_branches.GitViewBranches.test_c_in_branches_checks_out_by_name_with_suggestions_and_a_remote_branch_makes_a_tracking_branch": {
+    "swift": [
+      "GitViewKeysTests.testCInBranchesChecksOutTheTypedOrChosenNameAndMakesTrackingBranchesOfRemoteOnes"
+    ],
+    "asserts": "1828 asserts suggestions and the write; GitWritesTests 737 makes a tracking branch on real git"
+  },
+  "git_view_changes.GitViewChanges.test_g_on_a_stash_pops_it_after_asking": {
+    "swift": [
+      "GitViewKeysTests.testSpaceGAndDOnAStashAskBeforeApplyingPoppingAndDropping"
+    ],
+    "asserts": "1595 asserts g asks and queues pop on confirm; GitWritesTests 595 pops on real git"
+  },
+  "git_view_changes.GitViewChanges.test_shift_d_opens_the_reset_options_and_c_deletes_only_the_untracked_files": {
+    "swift": [
+      "GitViewKeysTests.testDOpensLazygitsResetOptionsAndEachRunsAtOnce"
+    ],
+    "asserts": "2396 asserts the reset options and queued c write; GitWritesTests 153 deletes only untracked files on real git"
+  },
+  "git_view_changes.GitViewChanges.test_the_toolbar_tabs_and_changes_show_while_history_is_still_read": {
+    "swift": [
+      "GitViewPartsTests.testTheFrameDrawsBeforeAnyReadAnswersAndAWaitingPaneSaysReadingOnlyAfter200ms"
+    ],
+    "asserts": "3370 (+3400 parts in any order) asserts the frame and Changes show before History answers"
+  },
+  "git_view_diff.GitViewDiff.test_opening_shows_changes_with_their_letters": {
+    "swift": [
+      "GitScriptTests.testTheSnapshotListsEverySection"
+    ],
+    "asserts": "886 asserts the snapshot lists changes with their status letters; opening is driven by every suite setUp"
+  },
+  "git_view_merge_rebase.GitViewMergeRebase.test_a_rebase_that_conflicts_stops_with_the_conflicts_and_staging_them_asks_and_enter_continues_it": {
+    "swift": [
+      "GitViewKeysTests.testStagingTheLastConflictedFileAsksToContinueTheOperation"
+    ],
+    "asserts": "2799 asserts staging the last conflict asks to continue; GitWritesTests 486/243 stop and continue on real git; wiring kept by the merge journey"
+  },
+  "git_view_merge_rebase.GitViewMergeRebase.test_m_aborts_a_conflicted_merge": {
+    "swift": [
+      "GitViewKeysTests.testMOffersContinueSkipAndAbortWhereGitHasThem"
+    ],
+    "asserts": "2698 asserts m offers abort and queues it; GitWritesTests 232 aborts and 808 reads Merging on real git"
+  },
+  "git_view_reset_cherry_pick.GitViewResetCherryPick.test_a_soft_reset_keeps_the_commits_changes_staged": {
+    "swift": [
+      "GitViewKeysTests.testSoftAndMixedResetRunAtOnceEvenWithAnAgentWorking"
+    ],
+    "asserts": "1974 asserts s queues the soft reset at once; GitWritesTests 382 keeps changes staged on real git; key->git wiring kept by branches space check"
+  },
+  "header_navigation.HeaderNavigation.test_git_button_stays_while_its_git_view_is_open_outside_a_repository": {
+    "swift": [
+      "GitViewKeysTests.testAFailedHeadReadDoesNotMarkAFolderOutsideARepository"
+    ],
+    "asserts": "Swift asserts gitViewRefusal(open: true) is nil outside a repository; HeaderGitButton.swift:20 renders it; previous check keeps the wiring"
+  },
+  "palette_goto_tags.PaletteGoToTags.test_the_tags_section_comes_after_topics_and_only_for_a_query": {
+    "swift": [
+      "GoToTests.testATagIsARowForAQueryAndItsFilterListsOnlyItsTopicsOpenAndSettled"
+    ],
+    "asserts": "both: no Tag row on an empty query, sections topics then tags, count trailing, tag chip on the Topic row; wiring kept by test_return_on_a_tag_row_filters_by_the_tag_and_back_removes_the_filter"
+  },
+  "palette_next_topic.PaletteNextTopic.test_settle_of_the_last_card_opens_the_first_card_above_the_bench_line": {
+    "swift": [
+      "BenchTests.testTheNextTopicIsTheNextCardThatShowsElseTheFirstInPlayCard"
+    ],
+    "asserts": "both: settling the last card goes to the first in-play card; wiring kept by test_settle_opens_the_topic_below"
+  },
+  "remote_host_topics.RemoteHostTopics.test_a_config_edit_on_the_host_changes_the_remote_app_window_without_reload_config": {
+    "swift": [
+      "HostEnvironmentLinkTests.testTheHostsConfigComesFromTheServerAndAnEditOnTheHostPushesItWithoutAReload"
+    ],
+    "asserts": "Both: an edit of the Host's config.yaml is pushed to the link without a reload; the store applying a host Config is EnvironmentLinkStoreTests:372; header hide is a trivial render"
+  },
+  "remote_host_topics.RemoteHostTopics.test_a_topic_written_on_the_host_appears_without_a_palette_action": {
+    "swift": [
+      "HostServerTests.testASnapshotSubscriberGetsTheViewWithItsSidebarFirstAndANewItemOnlyWhenAnotherProcessMakesATopic"
+    ],
+    "asserts": "Both: another process makes a Topic and the subscriber gets a new item; wiring kept by test_a_remote_app_window_shows_the_topics_that_muxify_topic_wrote_on_the_host"
+  },
+  "sidebar_swipe.SidebarSwipe.test_the_switch_shows_a_hidden_sidebar_in_the_other_mode": {
+    "swift": [
+      "AppWindowsTests.testSidebarModeSwitchFlipsTheShownModeShowsAHiddenSidebarAndExplainsARemoteAppWindow"
+    ],
+    "asserts": "Swift asserts the switch shows a hidden sidebar in the other mode; view menu check keeps the wiring"
+  },
+  "tmux_events.TmuxEvents.test_control_client_listens_from_the_session_the_terminal_shows_and_makes_none": {
+    "swift": [
+      "EnvironmentPublisherTests.testTheListenerSitsInTheSessionTmuxPicksThenFollowsTheMarkedClientWhereverItSwitches"
+    ],
+    "asserts": "Both: Listener makes no Session, moves to the marked Client's Session and follows switch-client from outside; app wiring kept by colour_report_terminal switch check, which needs it"
+  },
+  "tmux_events.TmuxEvents.test_the_listener_does_not_keep_the_server_running_after_the_last_session_closes": {
+    "swift": [
+      "EnvironmentPublisherTests.testTheServerExitsAfterTheLastSessionClosesAndBothListenersComeBackWithTheNext"
+    ],
+    "asserts": "Both: kill the last Session, the server exits with Listeners attached"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_a_read_done_agent_has_no_mark_on_its_pane_row_or_its_topic_card": {
+    "swift": [
+      "AgentMarkTests.testAReadDoneAgentHasNoMark"
+    ],
+    "asserts": "NotificationsTests:108 also asserts no card mark"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_agents_scope_all_puts_the_topic_or_the_session_under_each_agent_and_never_the_window": {
+    "swift": [
+      "SidebarFormatContextTests.testAgentDefaultsKeepGroupTextAndHideItInScopedSections"
+    ],
+    "asserts": "summary is the group with scope all and title is the pane title; AgentsScopeTests:116 also covers it"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_agents_section_in_sessions_mode_lists_only_the_agents_of_the_selected_session": {
+    "swift": [
+      "AgentsScopeTests.testSessionsModeListsOnlyTheAgentsOfTheSelectedWindowsSession"
+    ],
+    "asserts": "asserts visibleAgents, scope name and blocked mark of the selected Session"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_show_agents_is_remembered_separately_for_topics_and_sessions": {
+    "swift": [
+      "ShowAgentsTests.testEachModeKeepsItsOwnValueAndStartsFromTheSingleEarlierOne"
+    ],
+    "asserts": "per-mode value kept"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_a_new_topic_goes_directly_above_the_line": {
+    "swift": [
+      "BenchLineTests.testANewTopicLandsDirectlyAboveTheLine"
+    ],
+    "asserts": "Same place for a new Topic; New Topic palette wiring proven by cards keep check a_new_topic_goes_directly_above_the_bench_line"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_a_shown_bench_shows_the_benched_card_of_the_location_at_its_place_in_the_list": {
+    "swift": [
+      "BenchTests.testAShownBenchShowsTheLocationsCardAtItsPlaceInTheList"
+    ],
+    "asserts": "Same list order with Bench shown; screen place proven by keep check the_benched_card_of_the_location_keeps_its_place_on_screen"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_bench_puts_a_card_above_the_line_on_top_of_the_bench": {
+    "swift": [
+      "BenchLineTests.testBenchPutsTheCardFirstBelowTheLine"
+    ],
+    "asserts": "Same place first below the line; card Bench wiring proven by keep check bench_of_the_last_card_in_play"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_raise_and_lower_the_bench_line_move_it_past_one_card_and_no_card_changes_order": {
+    "swift": [
+      "BenchLineTests.testRaiseAndLowerChangeOnlyTheLineWhenAnOrderFitsBetweenItsNeighbours"
+    ],
+    "asserts": "Same line move and unchanged card orders (also :102 and :120); buttons in BoardEdge.swift:67 call the store directly, trivial wiring"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_settle_of_the_last_card_in_play_opens_the_first_card_in_play_not_the_hidden_bench": {
+    "swift": [
+      "BenchTests.testTheNextTopicIsTheNextCardThatShowsElseTheFirstInPlayCard"
+    ],
+    "asserts": "Line 86 asserts last In Play card goes to first, not hidden Bench; Then-opens wiring proven by cards keep check next_topic_on_a_dormant_topic"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_the_card_keys_number_only_cards_and_skip_the_bench_line": {
+    "swift": [
+      "BenchTests.testTheBenchLineIsNoCardSoTheKeysNeverGoToIt"
+    ],
+    "asserts": "Keys skip the line (:34) and hints number only shown cards (:261); key wiring proven in quick_switch_hints suite"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_the_card_of_a_benched_location_shows_alone_under_the_hidden_line": {
+    "swift": [
+      "BenchTests.testAHiddenBenchShowsOnlyTheLocationsCardUnderTheLine"
+    ],
+    "asserts": "Same list with a hidden Bench; list rendering proven by the bench keep checks"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_unbench_puts_a_benched_topic_last_above_the_line_and_bench_puts_it_first_below": {
+    "swift": [
+      "TopicServiceCardTests.testUnbenchPutsABenchedTopicLastAboveTheLineAndBenchTopicPutsItFirstBelowIt"
+    ],
+    "asserts": "Same order outcome through the same EnvironmentService the card action calls; card-action wiring proven by keep check bench_of_the_last_card_in_play"
+  },
+  "topics_board_sessions_sidebar.TopicsBoardSessionsSidebar.test_bench_of_an_imported_board_session_removes_its_card_and_its_row": {
+    "swift": [
+      "TopicServiceCardTests.testACardThatAnOlderMuxifyKeptInTmuxIsImportedByARequest"
+    ],
+    "asserts": "Import then Bench removes the card (BenchLineTests:88); wiring proven by keep check unbench_gives_a_card"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_go_to_topic_goes_to_its_last_window": {
+    "swift": [
+      "PaletteCatalogTests.testEntryWindowPrefersTheRememberedWindowThenTheSessionVisitedLastThenAnActiveWindow"
+    ],
+    "asserts": "Remembered window is chosen (also TopicNavigationTests:17); goToTopic client move proven by keep check pressing_another_topics_card_header"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_settled_group_shows_fifteen_newest_then_fifteen_more_and_collapsing_resets": {
+    "swift": [
+      "TopicGroupsTests.testSettledGroupShowsFifteenPerPageAndCollapsingResetsThePages"
+    ],
+    "asserts": "same paging rule"
+  },
+  "topics_option_sidebar.TopicsOptionSidebar.test_move_up_and_move_down_move_the_topic_card_and_save_the_order": {
+    "swift": [
+      "TopicServiceCardTests.testMoveAppliesTheStepOfTheCardAndARefusedStepChangesNothing"
+    ],
+    "asserts": "order saved"
+  },
+  "topics_option_sidebar.TopicsOptionSidebar.test_session_with_unknown_topic_stays_in_no_topic": {
+    "swift": [
+      "TopicsTests.testASessionKeepsItsTmuxNameATopicWithNoLiveSessionIsDormantAndTheRestAreNoTopic"
+    ],
+    "asserts": "window with topic missing is No Topic; AgentsScopeTests:63 also"
+  },
+  "topics_option_sidebar.TopicsOptionSidebar.test_session_without_topic_option_shows_as_the_no_topic_card_when_opened": {
+    "swift": [
+      "HintTests.testTopicsModeCardsArePinnedThenDormantTopicsWithoutNoTopicSessions"
+    ],
+    "asserts": "openedNoTopicSession"
+  },
+  "topics_option_sidebar.TopicsOptionSidebar.test_topics_view_shows_topics_and_no_session_rows": {
+    "swift": [
+      "SidebarPagerTests.testOnlyTheShownPageIsAccessibleAndTakesHits"
+    ],
+    "asserts": "only the shown page is accessible"
+  },
+  "topics_reopen_at_launch.ReopenAtLaunchOn.test_a_launch_reopens_a_dormant_board_session_with_its_windows_and_points_it_at_its_row": {
+    "swift": [
+      "BoardSessionTests.testReopenCreatesTheSessionWithItsWindowsAndPointsItAtTheBoardSession"
+    ],
+    "asserts": "with ReopenAtLaunchTests:40"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_an_empty_tags_format_part_hides_the_tags": {
+    "swift": [
+      "SidebarFormatTests.testTheTagsPartGivesOneItemPerTagAndAnEmptyItemShowsNoTag"
+    ],
+    "asserts": "empty item shows no tag"
+  },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_add_session_list_shows_one_row_per_worktree_of_a_bare_repository": {
+    "swift": [
+      "RepositorySessionPathTests.testBareDotGitRepositoryIsOneSessionPathWhoseWorktreesLeaveOutTheBareEntry"
+    ],
+    "asserts": ":130 asserts rows and repo/folder search"
+  },
+  "topics_worktrees_sidebar.TopicsWorktreesSidebar.test_live_session_of_an_older_topic_in_the_project_folder_shows_on_the_main_checkout": {
+    "swift": [
+      "RepositorySessionPathTests.testALiveSessionInTheSessionPathFolderIsAlsoInItsTopicForTheMainCheckoutAndForAPlainDirectory"
+    ],
+    "asserts": "legacy owner Also in"
+  },
+  "update.BackgroundCheck.test_2_a_channel_change_in_the_config_checks_again_at_once": {
+    "swift": [
+      "UpdateModelTests.testAChannelChangeChecksAtOnceOnTheNewChannel"
+    ],
+    "asserts": "510 asserts the check at once and the channel log; Config reload to model.apply is generic; focus kept by test_1"
+  },
+  "update.Update.test_with_check_off_nothing_shows_until_check_for_updates": {
+    "swift": [
+      "UpdateModelTests.testCheckOffRunsNoBackgroundCheckButCheckForUpdatesStillWorks"
+    ],
+    "asserts": "367 asserts no background check and its log with check off, and that Check for Updates still checks; Sparkle wiring kept by the command check"
+  },
+  "window_parts_sidebar.WindowPartsSidebar.test_the_pane_badge_glows_while_a_pane_is_zoomed": {
+    "swift": [
+      "CommandRunnerTests.testSnapshotReadsWhetherAWindowHasAZoomedPane"
+    ],
+    "asserts": "Swift asserts the zoomed flag is read; SidebarView.swift:1477 renders it (trivial view); bell check keeps tmux-to-row wiring"
+  }
+}

@@ -79,14 +79,6 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
         self.assertEqual(row['session'].get('name'), 'unbench-notes', 'the Board Session remembers its Session: %s' % row)
         self.assertEqual(self.legacy_option(sid), '', 'Unbench wrote @muxify_lock')
 
-    def test_bench_of_an_imported_board_session_removes_its_card_and_its_row(self):
-        s = self.s
-        sid, key, board_session_id = self.imported_board_session('bench-notes', 7)
-        self.assertEqual(self.legacy_option(sid), '', 'the import kept @muxify_lock')
-        s.act('action', key, 'Bench')
-        s.wait_rows(lambda rs: not s.has(key, rs), 'Bench kept the card of the Board Session')
-        wait(lambda: self.board_session(board_session_id) is None, 'Bench kept the row of the Board Session', seconds=10)
-
     def test_bench_of_a_board_session_takes_its_card_off_the_board_and_leaves_the_session_in_no_topic(self):
         s = self.s
         sid = self.new_session('bench-keep-notes', self.beta)

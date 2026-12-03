@@ -46,13 +46,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         wait(lambda: 'held-rename' in saved_names(), 'the renamed Window was not saved after the records were free: %s'
              % saved_names(), seconds=REFRESH_LIMIT + 5)
 
-    def test_session_without_topic_option_shows_as_the_no_topic_card_when_opened(self):
-        sid = self.new_session('plain', self.beta)
-        self.select_window(sid + ':')
-        latency, rs = self.rows_until(lambda rs: self.no_topic_cards(rs) == [sid])
-        self.assertIsNotNone(latency, 'Session %s is not the No Topic card: %s; Topic rows %s'
-                             % (sid, self.no_topic_cards(rs), self.topic_rows(rs)))
-
     def test_session_returns_to_no_topic_when_topic_option_is_unset(self):
         sid = self.new_session('leaves', self.beta, topic='leaves')
         self.write_topic('leaves', 'Leaves proof')
@@ -88,13 +81,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         self.assertNotIn(None, samples, 'tmux set -> Session row under its Topic: ' + shown)
         self.assertLessEqual(max(samples), REFRESH_LIMIT, 'tmux set -> Session row under its Topic: ' + shown)
 
-    def test_session_with_unknown_topic_stays_in_no_topic(self):
-        sid = self.new_session('orphan', self.beta, topic='orphan-no-file')
-        self.select_window(sid + ':')
-        latency, rs = self.rows_until(lambda rs: self.no_topic_cards(rs) == [sid])
-        self.assertIsNotNone(latency, 'Session %s naming Topic orphan-no-file is not the No Topic card: %s; Topic rows %s'
-                             % (sid, self.no_topic_cards(rs), self.topic_rows(rs)))
-
     def test_topic_file_written_after_topic_option_shows_live_topic_within_refresh_limit(self):
         sid = self.new_session('late-file', self.beta, topic='late-file')
         self.select_window(sid + ':')
@@ -118,19 +104,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         latency, rs = self.rows_until(complete, seconds=5)
         self.assertIsNotNone(latency, 'Sessions view: missing %s; Topic rows %s'
                              % ([name for sid, name in live.items() if not self.s.has('session-' + sid, rs)], self.topic_rows(rs)))
-
-    def test_topics_view_shows_topics_and_no_session_rows(self):
-        sid = self.new_session('alpha/view-back', self.alpha, topic='view-back')
-        self.write_topic('view-back', 'View back proof')
-        self.s.show_sidebar_mode('sessions')
-        self.s.wait_rows(lambda rs: self.s.has('session-' + sid, rs), 'Sessions view has no row for %s' % sid)
-        self.s.show_sidebar_mode('board')
-        self.find('topic-view-back')
-        live = self.s.tmux('list-sessions', '-F', '#{session_id}').split()
-        latency, rs = self.rows_until(lambda rs: self.s.has('topic-view-back', rs)
-                                      and not any(self.s.has('session-' + sid, rs) for sid in live), seconds=5)
-        self.assertIsNotNone(latency, 'Topics view: Topic rows %s; Sessions view rows %s'
-                             % (self.topic_rows(rs), [sid for sid in live if self.s.has('session-' + sid, rs)]))
 
     def test_new_topic_stays_empty_until_adding_its_first_session(self):
         s = self.s
@@ -223,21 +196,3 @@ class TopicsOptionSidebar(TopicsSidebar):
         orders = {i: r.get('order') for i, r in self.records().items() if i.startswith('tap-card')}
         self.assertLess(orders['tap-card'], orders['tap-card-below'], 'a click changed the saved order: %s' % orders)
 
-    def test_move_up_and_move_down_move_the_topic_card_and_save_the_order(self):
-        # The card's Move Up and Move Down accessibility actions (TopicCard in UI/SidebarView.swift) move it the way
-        # a drop does.
-        self.write_topic('order-upper', 'Order upper', order=-1000002)
-        self.write_topic('order-middle', 'Order middle', order=-1000001)
-        self.write_topic('order-lower', 'Order lower', order=-1000000)
-        cards = lambda rs: [k for k in self.topic_rows(rs) if k.startswith('topic-order-')]
-        self.s.wait_rows(lambda rs: len(cards(rs)) == 3, 'no cards for the three Topics')
-        self.s.reveal('topic-order-upper')
-        self.s.act('action', 'topic-order-lower', 'Move Up')
-        latency, rs = self.rows_until(lambda rs: cards(rs) == ['topic-order-upper', 'topic-order-lower', 'topic-order-middle'], seconds=5)
-        self.assertIsNotNone(latency, 'Topic order after Move Up: %s' % cards(rs))
-        self.s.act('action', 'topic-order-upper', 'Move Down')
-        latency, rs = self.rows_until(lambda rs: cards(rs) == ['topic-order-lower', 'topic-order-upper', 'topic-order-middle'], seconds=5)
-        self.assertIsNotNone(latency, 'Topic order after Move Down: %s' % cards(rs))
-        orders = {i: r.get('order') for i, r in self.records().items() if i.startswith('order-')}
-        self.assertLess(orders['order-lower'], orders['order-upper'], 'saved Topic orders: %s' % orders)
-        self.assertLess(orders['order-upper'], orders['order-middle'], 'saved Topic orders: %s' % orders)

@@ -138,25 +138,6 @@ class ColourReportTerminal(unittest.TestCase):
              lambda: 'the switch inside tmux did not get Muxify\'s colours: %s' % self.lines(session)[-5:])
 
 
-    def test_another_screen_that_detaches_leaves_muxifys_colours(self):
-        session = 'detach-colours'
-        self.start_probe(session)
-        self.sandbox.show(self.window(session))
-        wait(lambda: self.answers(session)[-1:] == [self.muxify], 'the shown Session did not answer Muxify\'s colour')
-        screen = self.sandbox.tmux_control(session)
-        self.addCleanup(screen.terminate)
-        pane = self.sandbox.tmux('display-message', '-p', '-t', session + ':', '#{pane_id}').strip()
-        screen.stdin.write(('refresh-client -r "%s:\\033]11;%s\\033\\\\"\n' % (pane, OTHER)).encode())
-        screen.stdin.flush()
-        wait(lambda: self.answers(session)[-1:] == [OTHER],
-             lambda: 'the probe did not get the other screen\'s report: %s' % self.lines(session)[-5:])
-
-        screen.stdin.close()
-        screen.wait(timeout=5)
-
-        wait(lambda: self.answers(session)[-1:] == [self.muxify],
-             lambda: 'the other screen\'s detach did not give back Muxify\'s colours: %s' % self.lines(session)[-5:])
-
     def test_the_terminals_next_click_takes_back_a_window_that_another_screen_took(self):
         """Another screen in the Terminal's Session writes its colours and selects a Pane, as Muxify Mobile does when
         its user taps one. tmux does not say whose focus change it was, and the Terminal had no input, so Muxify

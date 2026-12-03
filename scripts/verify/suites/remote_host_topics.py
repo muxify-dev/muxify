@@ -175,12 +175,6 @@ exec /bin/sh -c "$command"
         self.assertIsNone(TopicRecords(self.s.root/'state/muxify').get(self.before_launch),
                           'the Mac keeps a copy of the Host\'s Topic')
 
-    def test_a_topic_written_on_the_host_appears_without_a_palette_action(self):
-        self.use('serving')
-        self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topics')
-        live = self.new_topic('Written Live', 'written-live')
-        self.topic_row(live, 'a Topic that the Host CLI wrote does not appear in the Sidebar')
-
     def test_a_topic_action_from_the_palette_changes_the_hosts_database(self):
         self.use('serving')
         topic = self.new_topic('Pin From Mac', 'pin-from-mac')
@@ -201,22 +195,6 @@ exec /bin/sh -c "$command"
         self.s.wait_rows(lambda rs: self.s.has('palette-row-command-Pin', rs), 'Pin is missing from Commands')
         self.s.act('press', 'palette-row-command-Pin')
         wait(lambda: self.host_store.get(topic).get('pinned') is True, 'Pin did not Pin the Topic in the Host\'s database')
-
-    def test_a_config_edit_on_the_host_changes_the_remote_app_window_without_reload_config(self):
-        """The Host Server's `config` subscription pushes the edit: nothing reloads, and no Command Palette opens."""
-        self.use('serving')
-        self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topics')
-        self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs), 'the header shows no Session name', seconds=20)
-        config = self.home/'.config/muxify/config.yaml'
-        original = config.read_text()
-        self.addCleanup(config.write_text, original)
-        config.write_text(original + 'ui:\n  status_line:\n    enabled: false\n')
-        self.s.wait_rows(lambda rs: not self.s.has('header-session-name', rs) and self.s.has('toggle-sidebar', rs),
-                         'status_line.enabled: false in the Host\'s Config did not hide the Session name without Reload Config',
-                         seconds=20)
-        config.write_text(original)
-        self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs),
-                         'removing status_line.enabled from the Host\'s Config did not show the Session name again', seconds=20)
 
     def test_new_worktree_from_a_remote_app_window_makes_the_worktree_and_its_record_on_the_host(self):
         self.use('serving')

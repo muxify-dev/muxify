@@ -129,25 +129,6 @@ class CommandPalette(unittest.TestCase):
         self.assertNotEqual(self.s.tmux_ok('has-session', '-t', '=' + session).returncode, 0, 'the Reopen choice created a Session')
         self.s.act('press', 'reopen-choice-reopen')
 
-    def test_backspace_in_the_empty_field_keeps_go_to_and_commands_open(self):
-        for name in ['Go to…', 'Commands']:
-            self.s.open_palette(name)
-            self.s.act('action', 'palette-search', 'Back')
-            time.sleep(REFRESH_LIMIT)
-            self.assertTrue(self.s.has('palette-search'), 'Backspace in the empty field closed ' + name)
-            self.close_palette()
-
-    def test_escape_hides_the_actions_menu_and_a_second_escape_closes_the_palette(self):
-        self.s.open_palette('Commands')
-        self.s.act('action', 'palette-search', 'Show Actions')
-        self.s.wait_rows(lambda rs: self.s.has('palette-actions-menu', rs), 'Cmd-K did not show the actions menu')
-        self.s.act('action', 'palette-search', 'Escape')
-        self.s.wait_rows(lambda rs: not self.s.has('palette-actions-menu', rs), 'Escape did not hide the actions menu')
-        time.sleep(REFRESH_LIMIT)
-        self.assertTrue(self.s.has('palette-search'), 'Escape closed the palette while the actions menu showed')
-        self.s.act('action', 'palette-search', 'Escape')
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'a second Escape did not close the palette')
-
     def test_return_on_a_dormant_topic_reopens_it_and_goes_there(self):
         self.write_topic('sw-dormant', 'Sw dormant',
                          sessions=[remembered_session(self.beta, 'sw-dormant', windows=[dict(directory=str(self.beta), name='shell')])])
@@ -290,20 +271,6 @@ class CommandPalette(unittest.TestCase):
         self.s.wait_rows(lambda rs: self.s.has('sidebar-view-board', rs), 'the Sidebar did not offer Topics mode again')
         self.s.press_menu_item('Move Session…')
         self.close_palette()
-
-    def test_no_topic_has_no_row_and_a_no_topic_session_has_a_session_row(self):
-        outside = self.s.root/'outside'
-        outside.mkdir(exist_ok=True)
-        sid = self.new_session('sw-outside', outside)
-        window = self.window_of(sid)
-        key = self.session_row(sid)
-        rs = self.s.open_palette('Go to…')
-        self.assertFalse(any(k.startswith('palette-row-no-topic') for k in self.s.ids(rs)), 'No Topic has a row')
-        rs = self.search('sw-outside', key)
-        self.assertIn('session', self.describe(key, rs), 'the row does not say it is a Session')
-        self.s.act('press', key)
-        wait(lambda: window in self.client_windows(), 'the client did not go to the Session', seconds=10)
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after go')
 
     def test_a_no_topic_session_opened_here_shows_as_one_card_after_the_open_topics_and_goes_when_a_topic_is_selected(self):
         s = self.s

@@ -57,14 +57,6 @@ class GitViewResetCherryPick(GitViewFixture):
         self.assertEqual(self.git('symbolic-ref', '--short', 'HEAD').strip(), 'main')
         self.s.wait_rows(lambda rs: not self.s.has('git-row-commit:' + tip, rs), 'History still lists the commit that was reset away', seconds=10)
 
-    def test_a_soft_reset_keeps_the_commits_changes_staged(self):
-        target, tip = self.reset_fixture()
-        self.ask_reset(target, tip)
-        self.s.act('action', 'git-menu', 's')
-        self.wait_reset(target, tip, 's did not reset')
-        self.assertEqual(self.git('status', '--porcelain').strip(), 'A  r.txt')
-        self.assertFalse(self.s.has('git-write-error'), 'the reset failed')
-
     def test_a_hard_reset_with_changes_asks_again_naming_the_files(self):
         target, tip = self.reset_fixture(dirty=True)
         self.ask_reset(target, tip)

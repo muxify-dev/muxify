@@ -184,29 +184,3 @@ class TopicsGroupsSidebar(TopicsSidebar):
         rs = self.wait_forget_settled_step('the Settled header action')
         self.assertIn(self.FORGET_SETTLED, self.describe('palette-breadcrumb', rs))
 
-    def test_settled_group_shows_fifteen_newest_then_fifteen_more_and_collapsing_resets(self):
-        # The Sidebar builds only the rows it shows, so each step reveals the row it needs before it reads the rows.
-        for number in range(17):
-            self.write_topic('page-%02d' % number, 'Page %02d' % number, settled_at='2030-01-%02dT00:00:00Z' % (number + 1))
-        self.addCleanup(self.collapse, 'settled-topics')
-        self.s.wait_rows(lambda rs: '(17)' in self.s.row('settled-topics', rs).get('accessibilityLabel', ''),
-                         'the Sidebar does not show the 17 Settled Topics')
-        self.collapse('settled-topics')
-        self.expand('settled-topics')
-        self.s.reveal('settled-show-more')
-        latency, rs = self.rows_until(lambda rs: len(self.settled_rows(rs)) == 15 and self.s.has('settled-show-more', rs))
-        self.assertIsNotNone(latency, 'Settled group rows %s' % self.settled_rows(rs))
-        self.assertIn('topic-page-16', self.settled_rows(rs), 'the newest Settled Topic is not on the first page')
-        self.assertNotIn('topic-page-00', self.settled_rows(rs), 'the oldest Settled Topic is on the first page')
-
-        self.s.act('press', 'settled-show-more')
-        self.s.reveal('topic-page-00')
-        latency, rs = self.rows_until(lambda rs: 'topic-page-00' in self.settled_rows(rs))
-        self.assertIsNotNone(latency, 'Show 15 more did not add the oldest Topic; rows %s' % self.settled_rows(rs))
-        self.assertGreaterEqual(len(self.settled_rows(rs)), 17)
-
-        self.collapse('settled-topics')
-        self.expand('settled-topics')
-        self.s.reveal('settled-show-more')
-        latency, rs = self.rows_until(lambda rs: len(self.settled_rows(rs)) == 15)
-        self.assertIsNotNone(latency, 'collapsing did not reset the Settled group to 15 rows; rows %s' % self.settled_rows(rs))

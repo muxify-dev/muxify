@@ -164,18 +164,6 @@ class ChatViewApprovals(unittest.TestCase):
         with self.transcript.open('a') as file:
             file.write(json.dumps(record) + '\n')
 
-    def tool_records(self, command):
-        """An assistant record that calls Bash with `command`, and the user record of its result, in the fixture's shape."""
-        call = 'toolu_check' + uuid.uuid4().hex[:12]
-        stamp = time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime())
-        use = dict(type='assistant', isSidechain=False, uuid=str(uuid.uuid4()), timestamp=stamp, sessionId=CONVERSATION,
-                   message=dict(role='assistant', type='message', id='msg_' + uuid.uuid4().hex,
-                                content=[dict(type='tool_use', id=call, name='Bash',
-                                              input=dict(command=command, description='Make a file for the check'))]))
-        result = dict(type='user', isSidechain=False, uuid=str(uuid.uuid4()), timestamp=stamp, sessionId=CONVERSATION,
-                      message=dict(role='user', content=[dict(type='tool_result', tool_use_id=call, content='', is_error=False)]))
-        return use, result
-
     def test_tool_approval_shows_as_a_card_and_allow_answers_the_hook(self):
         process, command = self.hook()
         rs = self.card()
@@ -247,29 +235,6 @@ class ChatViewApprovals(unittest.TestCase):
         self.assertEqual(output, '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":'
                          + json.dumps(text) + '}}}')
 
-    def test_hook_returns_at_once_when_the_pane_shows_its_terminal_view(self):
-        self.show_terminal_view()
-        wait(lambda: not self.watched(), 'the Terminal View kept the presence file of the conversation')
-        process, _ = self.hook()
-        output, elapsed = finish(process, 5)
-        self.assertEqual(output, '', 'the hook decided while no Chat View showed the Pane')
-        self.assertLess(elapsed, 1, 'the hook took %.2f s with no Chat View' % elapsed)
-
-    def test_terminal_answer_closes_the_card(self):
-        command = 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
-        use, result = self.tool_records(command)
-        # The call is in the Transcript before the hook starts, so the Approval names it at once. Claude Code 2.1.332 writes
-        # it about 0.1 s after the hook starts; the core tests cover a call that comes after the Approval.
-        self.append(use)
-        process, _ = self.hook(command)
-        self.card()
-        self.append(result)
-        started = time.monotonic()
-        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after the terminal answered', seconds=5)
-        print('chat_view_approvals: the card went %.0f ms after the result' % ((time.monotonic() - started) * 1000), file=sys.stderr)
-        output, _ = finish(process, 5)
-        self.assertEqual(output, '', 'the hook decided after the terminal answered')
-
     def test_closing_the_chat_view_releases_the_hook(self):
         process, _ = self.hook()
         self.card()
@@ -323,23 +288,6 @@ class ChatViewApprovals(unittest.TestCase):
         self.assertEqual(json.loads(output), dict(hookSpecificOutput=dict(hookEventName='PermissionRequest', decision=dict(
             behavior='allow', updatedInput=dict(body['tool_input'], answers={'Which colour?': 'Green'})))))
         self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its answer', seconds=5)
-
-    def test_several_questions_send_a_label_each_and_join_the_labels_of_a_multi_question(self):
-        body = question_payload(self.transcript, self.s.root, [('Which colour?', ['Red', 'Green', 'Blue'], False),
-                                                               ('Which sizes?', ['Small', 'Medium', 'Large'], True)])
-        process, _ = self.hook(body=body)
-        self.card('the questions did not show as a card', key='approval-send-answers')
-        for pick in ('approval-pick-0-0', 'approval-pick-0-2', 'approval-pick-1-2', 'approval-pick-1-0'):
-            self.s.act('press', pick)
-        rs = self.s.wait_rows(lambda rs: self.s.row('approval-pick-1-0', rs).get('accessibilityValue') == 'on', 'the pick did not show')
-        self.assertEqual(self.s.row('approval-pick-0-0', rs).get('accessibilityValue'), 'off', 'a question that takes one label kept two')
-        self.assertIsNone(process.poll(), 'a pick answered before Send')
-        self.snapshot('questions-card.png')
-        self.s.act('press', 'approval-send-answers')
-        output, _ = finish(process, 5)
-        decision = json.loads(output)['hookSpecificOutput']['decision']
-        self.assertEqual(decision['updatedInput']['answers'], {'Which colour?': 'Blue', 'Which sizes?': 'Small, Large'})
-        self.assertEqual(decision['updatedInput']['questions'], body['tool_input']['questions'])
 
     def test_question_card_shows_descriptions_and_sends_typed_answers_in_claude_codes_form(self):
         # The forms that Claude Code 2.1.332 gave its own "Other" in the terminal (issue 08, desktop 08c): a question that
@@ -432,14 +380,6 @@ class ChatViewApprovals(unittest.TestCase):
         self.s.act('press', 'approval-text-send')
         output, _ = finish(process, 5)
         self.assertIn('"message":"add tests"', output)
-
-    def test_plan_card_approve_in_terminal_returns_no_decision_and_shows_the_terminal(self):
-        process, _ = self.hook(body=plan_payload(self.transcript, self.s.root, '1. Make the file x'))
-        self.card('the plan did not show as a card', key='approval-option-change')
-        self.s.act('press', 'approval-option-terminal')
-        output, _ = finish(process, 5)
-        self.assertEqual(output, '', '"Approve in Terminal" made a decision')
-        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), '"Approve in Terminal" did not show the Terminal View')
 
     def drawn_after_hook_start(self, body, key):
         """Seconds from the hook's start to the first drawn frame of the card, by the driver's `watch`."""

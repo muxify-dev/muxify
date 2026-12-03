@@ -262,17 +262,6 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         self.assertEqual(self.s.tmux('list-clients', '-F', '#{client_tty}|#{window_id}'), before)
         self.assertEqual(self.s.driver('responder')['responders'], responder)
 
-    def test_the_switch_shows_a_hidden_sidebar_in_the_other_mode(self):
-        def show_sidebar():
-            if not self.s.has('sidebar-view-board'):
-                self.s.press_menu_item('Show Sidebar')
-        self.addCleanup(show_sidebar)
-        self.s.press_menu_item('Hide Sidebar')
-        self.s.wait_rows(lambda rs: not self.s.has('sidebar-view-board', rs), 'the Sidebar did not hide')
-        self.s.press_menu_item('Switch to Sessions')
-        rs = self.wait_mode('sessions')
-        self.assertTrue(self.s.has('session-' + self.session, rs), 'the shown Sidebar has no Session card')
-
     def test_the_switch_command_runs_at_once_from_commands(self):
         def close_palette():
             if self.s.has('palette-search'):

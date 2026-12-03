@@ -1,7 +1,7 @@
 """The sandbox itself: a run that dies leaves nothing behind once the next run starts.
 
-Run from the repo root after `make build`:
-    python3 -m unittest -v scripts.verify.suites.harness
+`make test` runs these, on a real tmux server and no app, so CI checks them too:
+    python3 -m unittest -v scripts.verify.test_sandbox
 """
 
 import json
@@ -17,16 +17,18 @@ from unittest.mock import patch
 
 from scripts.verify.sandbox import BASE, OWNER, OWNERLESS_GRACE, REPO, Sandbox, alive, new_run_id, wait
 
-NAME = __name__.rsplit('.', 1)[-1]
+NAME = 'harness'
 
-# Owns one run with an app and a tmux server, reports them, then waits to be killed.
+# Owns one run with a tmux server and a process in place of the app, reports them, then waits to be killed. `open`
+# starts the app outside this process tree with the run's root in its environment, and so does this process.
 OWNER_PROCESS = '''
-import json, time
+import json, os, subprocess, sys, time
 from scripts.verify.sandbox import Sandbox
 s = Sandbox(%r)
-s.launch()
+app = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'], env=dict(os.environ, **s.app_env),
+                       start_new_session=True)
 s.tmux('new-session', '-d', '-s', 'orphan')
-print(json.dumps(dict(root=str(s.root), app=s.pid, server=int(s.tmux('display-message', '-p', '#{pid}')))), flush=True)
+print(json.dumps(dict(root=str(s.root), app=app.pid, server=int(s.tmux('display-message', '-p', '#{pid}')))), flush=True)
 time.sleep(600)
 ''' % NAME
 

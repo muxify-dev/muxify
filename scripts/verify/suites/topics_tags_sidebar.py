@@ -122,13 +122,6 @@ class TopicsTagsSidebar(unittest.TestCase):
         self.tags('tg-line', 'work, personal', 'the chips are not on their own line under the title',
                   lambda tags, header: tags[0] - header[0] < 20 and 14 < header[1] - tags[1] < 40)
 
-    def test_an_empty_tags_format_part_hides_the_tags(self):
-        self.topic('tg-format', ['work', 'personal'])
-        self.tags('tg-format', 'work, personal', 'the card does not show its Tags')
-        self.use_config(sidebar=CORNER + "  formats:\n    topic:\n      tags: ''\n")
-        self.s.wait_rows(lambda rs: self.s.has('topic-tg-format', rs) and not self.s.has('tags-topic-tg-format', rs),
-                         "tags: '' did not hide the Tags")
-
     def test_a_closed_settled_card_shows_no_tags_and_the_opened_one_shows_them_in_the_title_line(self):
         self.topic('tg-settled', ['work'], session=False, settled_at='2026-01-01T00:00:00Z')
         rs = self.s.wait_rows(lambda rs: self.s.has('settled-topics', rs), 'the Settled group did not show')

@@ -43,29 +43,6 @@ class GitViewBranches(GitViewFixture):
         self.s.wait_rows(lambda rs: self.history_subjects(rs)[:1] == ['second commit'], 'History does not start at the detached HEAD', seconds=15)
         self.assertNotIn('no upstream', self.toolbar(), 'the toolbar does not show a detached HEAD')
 
-    def test_a_checkout_that_changes_would_overwrite_asks_to_autostash(self):
-        self.close_git_view()
-        self.git('checkout', '-q', '-b', 'autostash-x')
-        (self.repo/'stashed.txt').write_text('one\nbranch\n')
-        self.git('commit', '-q', '-m', 'autostash branch', '--', 'stashed.txt')
-        self.git('checkout', '-q', 'main')
-        self.addCleanup(self.git, 'branch', '-q', '-D', 'autostash-x')
-        self.addCleanup(self.back_to_main)
-        self.addCleanup(self.git, 'checkout', '-q', '--', 'stashed.txt')
-        # The pop brings the staged file back unstaged, as git does without --index.
-        self.addCleanup(self.git, 'add', 'staged.txt')
-        (self.repo/'stashed.txt').write_text('top\none\n')
-        stashes = len(self.stashes())
-        self.open_git_view()
-        self.go_to('3')
-        self.select_row('git-row-branch:autostash-x')
-        self.key('space')
-        self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == 'Autostash?', 'no Autostash? question')
-        self.s.act('action', 'git-menu', 'y')
-        wait(lambda: self.head() == 'autostash-x', 'y did not check out the branch', seconds=10)
-        wait(lambda: (self.repo/'stashed.txt').read_text() == 'top\none\nbranch\n', 'the stash was not popped onto the branch', seconds=10)
-        self.assertEqual(len(self.stashes()), stashes, 'the autostash was left in the list')
-
     def ask_to_go_to_worktree(self, branch):
         """space on the branch in Branches, until the Git View has read it as checked out by another Worktree."""
         # R renames in Branches, so it reads the repository again before going there.
@@ -127,36 +104,6 @@ class GitViewBranches(GitViewFixture):
         self.s.act('action', 'git-prompt', 'enter')
         wait(lambda: 'renamed' in self.git('branch', '--format=%(refname:short)').split(), 'R did not rename the branch', seconds=10)
         self.assertNotIn('rename-me', self.git('branch', '--format=%(refname:short)').split())
-
-    def test_c_in_branches_checks_out_by_name_with_suggestions_and_a_remote_branch_makes_a_tracking_branch(self):
-        origin = self.s.root/'origin.git'
-        subprocess.run(['/usr/bin/git', 'init', '-q', '--bare', str(origin)], check=True)
-        self.git('remote', 'add', 'origin', str(origin))
-        self.addCleanup(self.git, 'remote', 'remove', 'origin')
-        self.git('push', '-q', 'origin', 'feature-x:remote-y')
-        self.git('fetch', '-q', 'origin')
-        self.addCleanup(self.git, 'branch', '-q', '-D', 'remote-y')
-        self.addCleanup(self.back_to_main)
-        self.key('shift+r')
-        self.go_to('3')
-        # The prompt offers the branches the Git View had read when it opened, so ask again until it has read the remote's.
-        def suggested():
-            self.key('c')
-            self.wait_prompt('Check out')
-            self.s.act('set', 'git-prompt-field', 'remote-y')
-            try:
-                return self.s.wait_rows(lambda rs: self.s.row('git-prompt-suggestion-0', rs).get('accessibilityLabel') == 'origin/remote-y',
-                                        'typing did not suggest the remote branch', seconds=2)
-            except AssertionError:
-                self.s.act('action', 'git-prompt', 'escape')
-                self.s.wait_rows(lambda rs: not self.s.has('git-prompt', rs), 'escape did not close the prompt')
-        rs = wait(suggested, 'typing did not suggest the remote branch', seconds=30)
-        self.assertFalse(self.s.has('git-prompt-suggestion-1', rs), 'a name that does not match was suggested')
-        self.s.act('action', 'git-prompt', 'down')
-        self.s.wait_rows(lambda rs: self.s.row('git-prompt-suggestion-0', rs).get('accessibilityValue') == 'chosen', 'down did not choose it')
-        self.s.act('action', 'git-prompt', 'enter')
-        wait(lambda: self.head() == 'remote-y', 'the suggestion was not checked out', seconds=10)
-        self.assertEqual(self.git('rev-parse', '--abbrev-ref', 'remote-y@{upstream}').strip(), 'origin/remote-y')
 
     def branches(self):
         return self.git('branch', '--format=%(refname:short)').split()

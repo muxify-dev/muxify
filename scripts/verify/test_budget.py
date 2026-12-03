@@ -97,6 +97,32 @@ class Budget(unittest.TestCase):
             '''}
         self.assertEqual(budget.problems(self.tree(marked, checks=1)), [])
 
+    def test_a_deleted_check_keeps_its_swift_proof(self):
+        root = self.tree({'drag.py': '''
+            class Drag:
+                @e2e('gesture')
+                def test_one(self): pass
+            '''}, checks=1)
+        (root/'Tests').mkdir()
+        (root/'Tests'/'OrderTests.swift').write_text(textwrap.dedent('''
+            @MainActor final class OrderTests: StoreTestCase {
+                func testNewCardsGoLast() {}
+            }
+            extension OrderTests {
+                func testOldCardsStay() throws {}
+            }
+            '''))
+        proven = root/budget.PROVEN
+        entry = dict(swift=['OrderTests.testNewCardsGoLast', 'OrderTests.testOldCardsStay'], asserts='new cards go last')
+        proven.write_text(json.dumps({'drag.Drag.test_order': entry}))
+        self.assertEqual(budget.problems(root), [])
+        proven.write_text(json.dumps({'drag.Drag.test_order': dict(entry, swift=['OrderTests.testGone'])}))
+        [problem] = budget.problems(root)
+        self.assertIn('names OrderTests.testGone as its proof', problem)
+        proven.write_text(json.dumps({'drag.Drag.test_one': entry}))
+        [problem] = budget.problems(root)
+        self.assertIn('drag.Drag.test_one is in scripts/verify/proven.json but is still a check', problem)
+
 
 if __name__ == '__main__':
     unittest.main()

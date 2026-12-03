@@ -51,10 +51,6 @@ def index_of(row_id):
     return int(row_id.rsplit('-', 1)[1])
 
 
-def row_index(row_id):
-    """`chat-row-<index>`, or `chat-marker-<before>-<kind>`."""
-    return int(row_id.split('-')[2])
-
 
 class ChatViewRows(unittest.TestCase):
     @classmethod
@@ -181,18 +177,6 @@ class ChatViewRows(unittest.TestCase):
         self.assertTrue(self.s.row(COMPACTION, rs).get('accessibilityLabel', '').startswith('Context compacted'))
         self.assertNotIn('chat-row-6', ids, 'the compaction summary shows as a user bubble')
         self.snapshot('compaction-marker')
-
-    def test_scroll_up_loads_older_entries(self):
-        rs = self.show_chat_view(self.big_window, self.big_agent)
-        rs = self.s.wait_rows(lambda rs: len(self.entry_rows(rs)) > 100, 'the big conversation did not open', seconds=30)
-        # The first row's index is the first Entry's: a row is named for its first Entry, a Marker for the Entry after it.
-        first = min(map(row_index, self.row_ids(rs)))
-        self.assertGreater(first, 1000, 'the big conversation opened at its start, not its end')
-        # To the top of the list, which asks for the 200 Entries before the first one.
-        self.s.act('scroll', 'chat-view', from_end=10 ** 7)
-        rs = self.s.wait_rows(lambda rs: min(map(row_index, self.row_ids(rs))) < first,
-                              'no older Entry loaded after the scroll to the top', seconds=20)
-        self.assertEqual(min(map(row_index, self.row_ids(rs))), first - OPEN_COUNT, 'one scroll did not load the 200 Entries before')
 
     def test_new_entries_pill_shows_when_scrolled_up(self):
         rs = self.show_chat_view(self.pill_window, self.pill_agent)

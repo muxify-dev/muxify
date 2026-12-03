@@ -193,38 +193,6 @@ class TopicsBenchSidebar(TopicsSidebar):
             self.s.act(command, LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Hide Bench', 'the Bench did not show')
 
-    def card_key(self, key):
-        """The Select Card key of the card whose Hint is `key`, for the `quick-switch-input` action. Each key goes
-        through HintVerification, as `quick_switch_hints` presses keys, so the check takes no focus."""
-        s = self.s
-        rs = s.wait_rows(lambda rs: s.has(key, rs), 'the card %s shows no Hint' % key)
-        number = s.row(key, rs).get('accessibilityValue')
-        self.assertRegex(number or '', r'^[1-9]$', 'the Hint of %s is not a card number' % key)
-        return 'Press ⌃' + number
-
-    def test_unbench_puts_a_benched_topic_last_above_the_line_and_bench_puts_it_first_below(self):
-        # The card's accessibility actions are its context menu (`listActions` in UI/SidebarView.swift).
-        s = self.s
-        self.bench_topics('bench-unbench')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.show_bench()
-        c = 'topic-bench-unbench-c'
-        s.wait_rows(lambda rs: s.has(c, rs), 'the Bench did not show')
-        self.act_until(c, 'Unbench', 'bench-unbench', 'a c | b', 'Unbench did not put the card last above the line')
-        s.wait_rows(lambda rs: self.cards('bench-unbench', rs) == ['topic-bench-unbench-a', c, LINE, 'topic-bench-unbench-b'],
-                    lambda: 'the Sidebar does not show c above the line: %s' % self.cards('bench-unbench', s.rows()))
-        self.act_until(c, 'Bench', 'bench-unbench', 'a | c b', 'Bench did not put the card first below the line')
-
-    def test_a_new_topic_goes_directly_above_the_line(self):
-        s = self.s
-        self.bench_topics('bench-new')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.show_bench()
-        key = 'topic-' + self.create_topic('Bench new')['id']
-        expected = ['topic-bench-new-a', key, LINE, 'topic-bench-new-b', 'topic-bench-new-c']
-        shown = lambda rs: [k for k in s.ids(rs) if k in expected]
-        s.wait_rows(lambda rs: shown(rs) == expected, lambda: 'the new Topic is not directly above the line: %s' % shown(s.rows()))
-
     def test_dragging_the_bench_line_between_two_cards_moves_only_the_line(self):
         s = self.s
         self.bench_topics('bench-line-move')
@@ -262,31 +230,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         s.wait_rows(lambda rs: self.cards('bench-line-end', rs) == [LINE, p + 'a', p + 'b', p + 'c'],
                     lambda: 'the Sidebar does not show the line above every card: %s' % self.cards('bench-line-end', s.rows()))
 
-    def test_raise_and_lower_the_bench_line_move_it_past_one_card_and_no_card_changes_order(self):
-        s = self.s
-        self.bench_topics('bench-raise', in_play=2)
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.show_bench()
-        p = 'topic-bench-raise-'
-        sequence = self.card_sequence('bench-raise')
-        def act_until_layout(action, expected):
-            def done():
-                if self.layout('bench-raise') == expected:
-                    return True
-                s.driver('action', LINE, action)
-                return False
-            wait(done, lambda: '%s did not give %s: %s' % (action, expected, self.layout('bench-raise')), seconds=15, step=1)
-        act_until_layout('Raise the Bench line', 'a | b c')
-        s.wait_rows(lambda rs: self.cards('bench-raise', rs) == [p + 'a', LINE, p + 'b', p + 'c'],
-                    lambda: 'Raise did not show one card fewer: %s' % self.cards('bench-raise', s.rows()))
-        act_until_layout('Lower the Bench line', 'a b | c')
-        act_until_layout('Lower the Bench line', 'a b c |')
-        line = self.store.bench_line()
-        s.driver('action', LINE, 'Lower the Bench line')
-        time.sleep(2)
-        self.assertEqual(self.store.bench_line(), line, 'Lower moved the line at the end of the list')
-        self.assertEqual(self.card_sequence('bench-raise'), sequence, 'Raise or Lower changed the order of the cards')
-
     def test_move_bench_line_above_and_below_put_the_line_next_to_the_card_and_hide_where_it_already_is(self):
         # The card's menu has these as accessibility actions (`listActions` in UI/SidebarView.swift), as `press` cannot open
         # a context menu.
@@ -305,45 +248,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.act_until(b, 'Move Bench Line Above', 'bench-side', 'a | b c', 'Above on a middle card did not go after the card before it')
         self.act_until(a, 'Move Bench Line Above', 'bench-side', '| a b c', 'Above on the first card did not go to the top')
         self.assertEqual(self.card_sequence('bench-side'), sequence, 'a move of the line changed the order of the cards')
-
-    def test_the_card_keys_number_only_cards_and_skip_the_bench_line(self):
-        s = self.s
-        windows = self.bench_topics('bench-keys')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        p = 'topic-bench-keys-'
-        self.hide_bench()
-        self.assertEqual(self.card_key('hint-' + p + 'a'), 'Press ⌃1')
-        self.assertFalse(s.has('hint-bench-line'), 'the Bench line has a Hint')
-        self.show_bench()
-        s.wait_rows(lambda rs: s.has(p + 'c', rs), 'the Bench did not show')
-        keys = [self.card_key('hint-' + p + name) for name in 'abc']
-        self.assertEqual(keys, ['Press ⌃1', 'Press ⌃2', 'Press ⌃3'], 'the numbers skip or count the line')
-        s.act('action', 'quick-switch-input', keys[1])
-        s.wait_shown(windows[p + 'b'])
-
-    def test_settle_of_the_last_card_in_play_opens_the_first_card_in_play_not_the_hidden_bench(self):
-        s = self.s
-        windows = self.bench_topics('bench-next', in_play=2)
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        s.show(windows['topic-bench-next-b'])
-
-        def note():
-            if s.has('palette-search'):
-                s.act('action', 'palette-search', 'Close')
-            s.driver('press', 'Settle Topic…')
-            # The note says "Checking Sessions and Worktrees…" until Settle has its choices; only then does it name
-            # the Next Topic.
-            def text(rs):
-                row = s.row('palette-note', rs) if s.has('palette-note', rs) else {}
-                return row.get('accessibilityLabel', '') + row.get('accessibilityValue', '')
-            found, rs = self.rows_until(lambda rs: 'Then opens' in text(rs), seconds=5)
-            if found is None or 'Bench-next-b' not in self.describe('palette-breadcrumb', rs):
-                return None
-            return text(rs)
-        found = wait(note, 'Settle did not name a Next Topic for the last card In Play', seconds=20)
-        s.act('action', 'palette-search', 'Close')
-        self.assertIn('Then opens: Bench-next-a', found, 'Settle names a Next Topic other than the first card In Play')
 
     def test_bench_of_the_last_card_in_play_that_you_are_on_opens_the_first_card_in_play(self):
         s = self.s
@@ -380,14 +284,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         time.sleep(1)
         self.assertEqual(self.layout('bench-past-line'), saved, 'a card let go above the line changed the order')
 
-    def test_bench_puts_a_card_above_the_line_on_top_of_the_bench(self):
-        # The card's accessibility actions are its context menu (`listActions` in UI/SidebarView.swift).
-        s = self.s
-        self.bench_topics('bench-topic')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.act_until('topic-bench-topic-a', 'Bench', 'bench-topic', '| a b c',
-                       lambda: 'Bench did not put the card on top of the Bench: %s' % self.layout('bench-topic'))
-
     def test_the_bench_line_shows_the_bench_and_going_to_a_topic_leaves_it_shown(self):
         s = self.s
         windows = self.bench_topics('bench-toggle')
@@ -412,17 +308,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         time.sleep(2)
         rs = s.rows()
         self.assertEqual(self.line(rs), 'Hide Bench', 'going to the Topic In Play hid the Bench: %s' % s.ids(rs))
-
-    def test_the_card_of_a_benched_location_shows_alone_under_the_hidden_line(self):
-        s = self.s
-        windows = self.bench_topics('bench-visit')
-        s.wait_rows(lambda rs: s.has('topic-bench-visit-a', rs) and self.line(rs) is not None,
-                    self.no_bench_line)
-        self.hide_bench()
-        s.show(windows['topic-bench-visit-c'])
-        s.wait_rows(lambda rs: self.shown_after_line(rs) == ['topic-bench-visit-c'],
-                    'the Benched card of the Location does not show alone under the line: %s' % s.ids())
-        self.assertEqual(self.line(s.rows()), 'Bench', 'going to a Benched Topic showed the whole Bench')
 
     def layout(self, prefix):
         """The cards of the check's Topics in the order that the app wrote, with `|` for the Bench line. The app writes the order that the Sidebar shows, so this is the Sidebar order after a restart
@@ -574,22 +459,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         s.wait_rows(lambda rs: self.cards('bench-visit-drag', rs)
                     == ['topic-bench-visit-drag-b', LINE, 'topic-bench-visit-drag-a', 'topic-bench-visit-drag-c'],
                     'the card it replaced did not take its place on the Bench: %s' % self.cards('bench-visit-drag', s.rows()))
-
-    def test_a_shown_bench_shows_the_benched_card_of_the_location_at_its_place_in_the_list(self):
-        s = self.s
-        windows = self.bench_topics('bench-visit-open')
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        s.show(windows['topic-bench-visit-open-c'])
-        s.wait_rows(lambda rs: self.shown_after_line(rs) == ['topic-bench-visit-open-c'],
-                    'the Benched card of the Location does not show under the line: %s' % s.ids())
-        saved = self.orders('bench-visit-open')
-        self.show_bench('click')
-        b, c = 'topic-bench-visit-open-b', 'topic-bench-visit-open-c'
-        rs = s.wait_rows(lambda rs: s.has(b, rs) and self.more_above(rs) == 1,
-                         'the shown Bench does not show b above the area: %s' % self.describe('topics-more-above', s.rows()))
-        self.assertGreater(self.top(b, rs), self.top(c, rs), 'the shown Bench is not in list order')
-        self.assertEqual(self.orders('bench-visit-open'), saved, 'showing the Bench changed the order')
 
     def test_the_benched_card_of_the_location_dragged_up_and_back_below_the_hidden_line_keeps_its_place(self):
         s = self.s

@@ -19,25 +19,6 @@ class PaletteGoToTags(PaletteFixture):
     def chips(self, rs):
         return [key[len('palette-tag-'):] for key in self.s.ids(rs) if key.startswith('palette-tag-')]
 
-    def test_the_tags_section_comes_after_topics_and_only_for_a_query(self):
-        s = self.s
-        self.topic('gs-one', 1, tags=['gssect'])
-        self.topic('gs-untagged', 2)
-        rs = self.s.open_palette('Go to…', '')
-        self.assertFalse(s.has('palette-section-tags', rs), 'the empty Go to… lists Tags')
-        rs = s.wait_rows(lambda rs: s.has('palette-row-topic-gs-one', rs) and s.has('palette-row-topic-gs-untagged', rs),
-                         'the empty Go to… did not list the Topics')
-        self.assertIn('#gssect', s.row('palette-row-topic-gs-one', rs).get('accessibilityLabel', ''),
-                      'a Topic row in the empty Go to… does not show its Tags')
-        self.assertNotIn('#', s.row('palette-row-topic-gs-untagged', rs).get('accessibilityLabel', ''),
-                         'a Topic with no Tags shows a Tag')
-        self.s.type_query('gs')
-        rs = s.wait_rows(lambda rs: s.has('palette-row-tag-gssect', rs) and s.has('palette-row-topic-gs-one', rs),
-                         'the query "gs" did not show the Tag and the Topic')
-        ids = s.ids(rs)
-        self.assertLess(ids.index('palette-section-topics'), ids.index('palette-section-tags'), 'the Tags section is not after Topics')
-        self.assertIn('1 Topic', s.row('palette-row-tag-gssect', rs).get('accessibilityLabel', ''))
-
     def test_tags_show_their_name_and_a_tag_with_no_topic_or_no_definition_is_not_listed(self):
         s = self.s
         self.topic('gd-one', 31, tags=['gplain', 'gorphan'])

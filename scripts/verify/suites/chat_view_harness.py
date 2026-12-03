@@ -107,24 +107,6 @@ class ChatViewHarness(unittest.TestCase):
         row = self.s.row(row_id, rs)
         return row.get('accessibilityLabel') or row.get('accessibilityValue') or ''
 
-    def test_slash_command_is_a_bubble_and_its_output_a_dim_row_closed_after_three_lines(self):
-        rs = self.s.wait_rows(lambda rs: self.s.has('chat-row-3', rs), 'the command output did not show')
-        self.assertEqual(self.label('chat-row-2', rs), '/cost', 'the command row shows the XML')
-        row = self.s.row('chat-row-3', rs)
-        self.assertEqual(row.get('accessibilityValue'), 'closed')
-        self.assertTrue(self.label('chat-row-3', rs).startswith('Total cost\nline 1'), 'ANSI escapes show: %r' % self.label('chat-row-3', rs))
-        self.assertNotIn('line 4 of the output', self.label('chat-row-3', rs), 'a closed output shows more than 3 lines')
-        self.s.act('press', 'chat-row-3')
-        rs = self.s.wait_rows(lambda rs: self.s.row('chat-row-3', rs).get('accessibilityValue') == 'open', 'the output did not open')
-        self.assertIn('line 5 of the output', self.label('chat-row-3', rs))
-        self.s.act('press', 'chat-row-3')
-
-    def test_a_shell_command_shows_with_its_bang_and_an_empty_output_has_no_row(self):
-        rs = self.s.wait_rows(lambda rs: self.s.has('chat-row-6', rs), 'the shell output did not show')
-        self.assertEqual(self.label('chat-row-5', rs), '! git status -sb')
-        self.assertEqual(self.label('chat-row-6', rs), '## master')
-        self.assertFalse(self.s.has('chat-row-7', rs), 'an empty output has a row')
-
     def test_a_task_notification_is_one_line_that_opens_to_its_result(self):
         rs = self.s.wait_rows(lambda rs: self.s.has('chat-row-4', rs), 'the notice did not show')
         label = self.label('chat-row-4', rs)

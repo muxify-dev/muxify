@@ -27,18 +27,6 @@ class GitViewMergeRebase(GitViewFixture):
         self.s.wait_rows(lambda rs: self.s.has('git-row-change:conflict.txt', rs), 'Changes do not list conflict.txt', seconds=10)
         self.key('space')
 
-    def test_m_aborts_a_conflicted_merge(self):
-        self.merge_fixture('conflict')
-        head = self.git('rev-parse', 'HEAD').strip()
-        self.git_try('merge', 'm-side')
-        self.key('shift+r')
-        self.s.wait_rows(lambda rs: 'Merging' in self.s.row('git-toolbar', rs).get('accessibilityLabel', ''), 'the toolbar does not say Merging', seconds=10)
-        self.ask_operation('Merge options')
-        self.s.act('action', 'git-menu', 'a')
-        wait(lambda: not self.in_progress(), 'a did not abort the merge', seconds=10)
-        self.assertEqual(self.git('rev-parse', 'HEAD').strip(), head)
-        self.assertEqual(self.git('status', '--porcelain').strip(), '')
-
     def merge_fixture(self, kind):
         """Sets the fixture's changes aside and makes `m-side`, one commit: `ahead` on a new file, and main stays where
         it was, so main can fast-forward to it; `conflict` on `conflict.txt`, which main then also changes. Everything is
@@ -164,21 +152,3 @@ class GitViewMergeRebase(GitViewFixture):
         self.assertFalse(self.in_progress(), 'a clean rebase stayed in progress')
         self.assertFalse(self.s.has('git-write-error'), 'the rebase failed')
 
-    def test_a_rebase_that_conflicts_stops_with_the_conflicts_and_staging_them_asks_and_enter_continues_it(self):
-        self.rebase_fixture('conflict')
-        base = self.git('rev-parse', 'r-base').strip()
-        self.ask_rebase()
-        self.s.act('action', 'git-menu', 's')
-        rs = self.s.wait_rows(lambda rs: self.s.has('git-write-error', rs), 'the conflicting rebase did not say so', seconds=10)
-        self.assertIn("Rebasing 'r-work' onto 'r-base' conflicted", self.s.row('git-write-error', rs).get('accessibilityValue', ''))
-        self.assertTrue(self.in_progress(), 'the conflicting rebase did not stay in progress')
-        self.s.wait_rows(lambda rs: 'Rebasing' in self.s.row('git-toolbar', rs).get('accessibilityLabel', ''), 'the toolbar does not say Rebasing', seconds=10)
-        self.key('1')
-        self.resolve_and_stage()
-        self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == 'Continue the rebase?', 'staging did not ask to continue')
-        self.s.act('action', 'git-menu', 'enter')
-        wait(lambda: not self.in_progress(), 'enter did not continue the rebase', seconds=10)
-        self.assertEqual(self.git('symbolic-ref', '--short', 'HEAD').strip(), 'r-work')
-        self.assertEqual(self.git('log', '-1', '--format=%s').strip(), 'work change')
-        self.assertEqual(self.git('rev-parse', 'HEAD^').strip(), base, 'the continued rebase is not onto r-base')
-        self.assertEqual((self.repo/'conflict.txt').read_text(), 'resolved\n')

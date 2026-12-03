@@ -11,6 +11,9 @@
 3. A fixed `time.sleep` in the harness has an `# absence:` comment on its line or just above it: a sleep is for
    before asserting that something did not happen. A check waits for what it asserts.
 
+4. A check deleted because a Swift test proves the same behaviour is listed in proven.json, with that Swift test. The
+   Swift test must still exist, so the behaviour cannot lose its last proof unseen.
+
 The checks and sleeps from before these rules are listed in budget.json (`unreasoned`, `sleeps`). Each list only
 shrinks: an entry that is no longer true fails, so the list stays exact.
 """
@@ -18,15 +21,18 @@ shrinks: an entry that is no longer true fails, so the list stays exact.
 import ast
 import json
 import pathlib
+import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BUDGET = 'scripts/verify/budget.json'
 SUITES = 'scripts/verify/suites'
-# The harness whose sleeps count: the suites and the modules beside them. test_run.py and this file's tests check
-# the runner and the lint, and launch no app.
+PROVEN = 'scripts/verify/proven.json'
+# The Swift test roots: the app's and the CLI's, and each package's.
+TESTS = ('Tests', 'Packages/*/Tests')
+# The harness whose sleeps count: the suites and the modules beside them. The test_*.py files beside them check the
+# runner, the lint and the sandbox, in `make test`, and launch no app.
 HARNESS = 'scripts/verify'
-NOT_HARNESS = {'scripts/verify/test_run.py', 'scripts/verify/test_budget.py'}
 
 REASONS = {
     'journey': 'a user path across the app, tmux and other processes, that only the whole app proves',
@@ -58,12 +64,31 @@ def reason(method):
     return None
 
 
+SWIFT_CASE = re.compile(r'^(?:@\w+\s+)*(?:final\s+)?class\s+(\w+)\s*:|^extension\s+(\w+)')
+SWIFT_TEST = re.compile(r'^\s+(?:@\w+\s+)*func\s+(test\w+)\s*\(')
+
+
+def swift_tests(root):
+    """Each XCTest method, as TestClass.testMethod, from the class or extension that holds it."""
+    found = set()
+    for path in sorted(path for folder in TESTS for path in root.glob(folder + '/**/*.swift')):
+        case = None
+        for line in path.read_text().splitlines():
+            head = SWIFT_CASE.match(line)
+            if head:
+                case = head.group(1) or head.group(2)
+            test = SWIFT_TEST.match(line)
+            if test and case:
+                found.add('%s.%s' % (case, test.group(1)))
+    return found
+
+
 def unmarked_sleeps(root):
     """For each harness file, the lines of its fixed sleeps that have no absence marker."""
     found = {}
     for path in sorted((root/HARNESS).rglob('*.py')):
         name = path.relative_to(root).as_posix()
-        if name in NOT_HARNESS:
+        if path.parent.name == 'verify' and path.name.startswith('test_'):
             continue
         source = path.read_text()
         lines = source.splitlines()
@@ -113,6 +138,15 @@ def problems(root):
     elif len(found) < budget['checks']:
         out.append('The suites have %d checks and the budget is %d. Set checks to %d in %s, so the room does not '
                    'fill again.' % (len(found), budget['checks'], len(found), BUDGET))
+    proven = json.loads((root/PROVEN).read_text()) if (root/PROVEN).exists() else {}
+    tests = swift_tests(root) if proven else set()
+    for check, entry in sorted(proven.items()):
+        if check in found:
+            out.append('%s is in %s but is still a check. Delete the check, or remove its entry.' % (check, PROVEN))
+        for test in entry['swift']:
+            if test not in tests:
+                out.append('%s names %s as its proof, which is no longer a Swift test. Name the test that proves %r '
+                           'now, or bring the check back.' % (check, test, entry['asserts']))
     sleeps = unmarked_sleeps(root)
     for name in sorted(set(sleeps) | set(budget['sleeps'])):
         have, allowed = len(sleeps.get(name, [])), budget['sleeps'].get(name, 0)

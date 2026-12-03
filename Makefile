@@ -58,8 +58,8 @@ test: project
 	./scripts/check-folder-paths.sh
 	./scripts/check-palette-structure.sh
 	./scripts/check-test-sleeps.sh
-	# The verify runner's and the budget lint's own tests (scripts/verify/test_run.py, test_budget.py). They never launch the app, so they run here, not in make verify.
-	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget
+	# The verify runner's, the budget lint's and the sandbox's own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py). They never launch the app, so they run here, not in make verify.
+	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox
 	# Each e2e check says why it needs the running app, the suites stay within their budget, and no new fixed sleep comes in.
 	python3 -m scripts.verify.budget
 	# xcodebuild's parallel output names a failed test but not why, so a failed run prints each failure's message and
