@@ -58,8 +58,10 @@ test: project
 	./scripts/check-folder-paths.sh
 	./scripts/check-palette-structure.sh
 	./scripts/check-test-sleeps.sh
-	# The verify runner's own tests (scripts/verify/test_run.py). They never launch the app, so they run here, not in make verify.
-	python3 -m unittest scripts.verify.test_run
+	# The verify runner's and the budget lint's own tests (scripts/verify/test_run.py, test_budget.py). They never launch the app, so they run here, not in make verify.
+	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget
+	# Each e2e check says why it needs the running app, the suites stay within their budget, and no new fixed sleep comes in.
+	python3 -m scripts.verify.budget
 	# xcodebuild's parallel output names a failed test but not why, so a failed run prints each failure's message and
 	# line from the result bundle. MUXIFY_TEST_RETRIES (unset or 0: none; CI sets 2) retries a failed test that many
 	# times, and then each test that failed and then passed is named FLAKY (docs/testing.md).

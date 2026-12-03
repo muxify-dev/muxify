@@ -28,6 +28,12 @@ When a Swift test and an e2e check prove the same thing, keep the Swift test
 and remove the check. Only `make test` and `make test-linux` run in CI;
 `make verify` does not.
 
+`make test` enforces this rule with `scripts/verify/budget.py`. Each e2e check
+names why it needs the running app (`@e2e('gesture')`), and the number of
+checks must equal the budget in `scripts/verify/budget.json`. A new e2e check
+raises the budget in its own change, where the reviewer sees it. See "The
+budget" in `scripts/verify/README.md`.
+
 ## Tests run in parallel
 
 All three test bundles are parallelizable, locally and in CI, and xcodebuild

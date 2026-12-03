@@ -31,6 +31,8 @@ import time
 import urllib.parse
 import uuid
 
+from scripts.verify.budget import REASONS
+
 REPO = pathlib.Path(__file__).resolve().parents[2]
 # The tools every run finds, the same on every Mac. The developer's own PATH puts wrappers and version managers first,
 # and a check then runs another binary than the one it was written for, as a `codex` wrapper that adds --no-daemon did.
@@ -599,6 +601,18 @@ def _signal(pid, number):
         os.kill(pid, number)
     except ProcessLookupError:
         pass
+
+
+def e2e(why):
+    """Marks a check with the reason it needs the running app, one of REASONS in budget.py: @e2e('gesture').
+    `make test` reads the mark from the source and fails a check without one; at run time it only sets `check.e2e`."""
+    if why not in REASONS:
+        raise ValueError('%r is not an e2e reason; use one of: %s' % (why, ', '.join(REASONS)))
+
+    def mark(check):
+        check.e2e = why
+        return check
+    return mark
 
 
 def wait(predicate, message, seconds=20, step=.1):

@@ -60,6 +60,7 @@ When a driver command times out, read `logs/app.log` and `driver/stall-<n>.txt` 
 ## Add a check
 
 - Before you add a check, ask whether a Swift test can prove the behavior. If it can, write the Swift test instead. See "Prove each behaviour once" in `docs/testing.md`.
+- Mark each check with the reason it needs the running app: `@e2e('journey')`, `'gesture'`, `'drawing'`, `'focus'` or `'wiring'`. Import `e2e` from `scripts.verify.sandbox`. `REASONS` in `budget.py` says what each reason covers. See "The budget" below.
 - Test one behavior in each check.
 - Name the check for that behavior. Use the terms in `CONTEXT.md`. Example: `test_session_with_unknown_topic_stays_under_no_topic`.
 - Make the fixture state that the check needs in the check. Use Session and Topic names that no other check uses. The check must pass alone and in any order.
@@ -68,11 +69,21 @@ When a driver command times out, read `logs/app.log` and `driver/stall-<n>.txt` 
 - `sandbox.tmux_control(session)` starts a control Client of the check's, as Muxify Mobile is one. Write command lines to its `stdin`. Example: `colour_report_terminal.py` writes another screen's Colour Report with it.
 - Find UI elements by their accessibility identifier. If an element has no identifier, add `.accessibilityIdentifier(...)` to the SwiftUI view.
 - Use generous time limits. The app reads tmux once per second, so a limit under 2 seconds is not reliable.
-- Do not sleep for a fixed time to let the app see a change. Wait for what the app shows: `sandbox.wait_shown(window)` after you move the client, or `sandbox.wait_rows(...)`. Sleep only before you assert that something did not happen.
+- Do not sleep for a fixed time to let the app see a change. Wait for what the app shows: `sandbox.wait_shown(window)` after you move the client, or `sandbox.wait_rows(...)`. Sleep only before you assert that something did not happen, and put an `# absence:` comment on the sleep's line or just above it that names what does not happen.
 - To make the app show a Window before a check, use `sandbox.show(window)`. It asks the app, as `muxify window open` does, and waits until the app shows the Window and the Terminal's Client is in it. The app shows the Window before tmux moves the Client, so `wait_shown` alone can return while tmux still has the Window before. A `switch-client` to the Window that the client is already on does not move the client, so the app stays on an Empty Topic page.
 - `sandbox.select(window)` sends the same `muxify://select` link and does not wait, for a check of what the link does with the App Windows.
 - Reach the app's menus, palettes and Sidebar modes through the sandbox, not a copy in the suite: `sandbox.press_menu_item(title)` chooses a menu item once it is enabled, `sandbox.open_palette(name, query)` opens a palette such as Commands or Go to… and types the query, `sandbox.type_query(query)` types in the open palette, `sandbox.run_command(title)` runs a Command from Commands, and `sandbox.show_sidebar_mode(mode)` shows the Board or the Sessions.
 - If a check fails because of a known app bug, mark it `@unittest.expectedFailure`. Write a one-line comment above it that names the bug. When the bug is fixed, the run reports "unexpected success". Then remove the mark.
+
+## The budget
+
+`make test` runs `python3 -m scripts.verify.budget`, also in CI. It reads the suites as source and launches nothing. It fails when:
+
+- a check has no `@e2e` reason, or a reason that is not in `REASONS`;
+- the number of checks is not `checks` in `budget.json`. When you add a check, raise the number in the same change, so the reviewer sees it. When you remove a check, lower it;
+- a file of the harness has a `time.sleep` without an `# absence:` comment, past the count in `sleeps`.
+
+The checks and sleeps from before this rule are in `budget.json`, in `unreasoned` and `sleeps`. These lists only get shorter: when you give an old check a reason, remove it from `unreasoned`, and when you remove a sleep, lower its count. The lint names each entry that is no longer true. The aim is about 55 checks: user journeys, plus one check for each real gesture, drawing or focus behaviour.
 
 ## Topic records
 

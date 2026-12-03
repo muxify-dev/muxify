@@ -11,7 +11,7 @@ A branch that builds alone can still break `master`. The exhaustive switches, su
 To prove a change in the running app, use the e2e harness in `scripts/verify/`. Do not write your own. Read `scripts/verify/README.md` before you run, add or change a check.
 
 - `make verify` builds the Debug app and runs every suite in `scripts/verify/suites/`. `make verify SUITE=<suite>` runs one suite.
-- Add a check that must stay true to its feature's suite, and commit it with the feature. Keep one-off probes in the run directory.
+- Prove a new behaviour with a Swift test. Add an e2e check only when the behaviour needs the running app, and mark the check with `@e2e('<reason>')`. `make test` fails a check without a reason, a number of checks that differs from `scripts/verify/budget.json`, and a new fixed sleep without an `# absence:` comment. Commit the check with its feature. Keep one-off probes in the run directory.
 - Checks must not take focus from the user. Follow "Do not take focus" in `scripts/verify/README.md`: reach a context-menu behavior through an accessibility action, not through the menu.
 
 ## Views
