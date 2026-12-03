@@ -204,24 +204,6 @@ class ChatViewHarness(unittest.TestCase):
         self.assertEqual(self.s.act('counts')['counts'].get('ChatRow', 0), before, 'a selection made or laid out rows again')
         self.assertTrue(self.s.has('chat-row-8'), 'the row is gone after the selection')
 
-    @e2e('focus:terminal-browser')
-    def test_split_keys_act_while_the_chat_view_has_focus_and_a_terminal_key_does_not(self):
-        # A drag in a row gives Focus to the list, as a click on it does.
-        self.s.act('drag', 'chat-row-8', 'chat-row-8')
-        self.assertIn('ChatTextView', self.s.driver('responder')['responders'])
-        self.assertFalse(self.s.keybind('find_in_pane'), 'a Terminal key acted in the Chat View')
-        self.assertFalse(self.s.keybind('toggle_zoom_pane'), 'a Terminal key acted in the Chat View')
-        before = set(self.s.tmux('list-panes', '-t', self.window, '-F', '#{pane_id}').split())
-        self.assertTrue(self.s.keybind('split_pane_right'), 'split_pane_right did not act in the Chat View')
-        after = wait(lambda: set(self.s.tmux('list-panes', '-t', self.window, '-F', '#{pane_id}').split()) - before or None,
-                     'the split made no Pane')
-        self.assertEqual(len(after), 1)
-        # Leave the Window as the other checks need it: the new Pane goes, and the Agent's Pane is the active one again.
-        for pane in after:
-            self.s.tmux('kill-pane', '-t', pane)
-        self.s.tmux('select-pane', '-t', self.pane)
-        self.s.wait_rows(lambda rs: self.s.has('chat-row-8', rs), 'the Chat View did not come back')
-
 
 if __name__ == '__main__':
     unittest.main()

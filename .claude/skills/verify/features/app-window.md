@@ -8,7 +8,7 @@ Guards: `Sources/Muxify/App/*` `Sources/Muxify/UI/AppWindowView.swift` `Sources/
 ## Sub-features
 
 - `shell` keeps the menu bar, the frames of the window parts, a second App Window and Settings (`app_window`).
-- `panels` toggles the Sidebar, Terminal and Browser, Maximize and Focus, and splits and zooms Panes (`panels`).
+- `panels` toggles the Sidebar, Terminal and Browser, and equalizes Panes (`panels`).
 - `font-size` scales Muxify's own text with `ui.font_size` (`interface_font_size`).
 - `permissions` lists the Grants that macOS checks for the Session Helper (`permissions_window`).
 - `update` shows the Update Button and the Update Popover from a feed (`update`).

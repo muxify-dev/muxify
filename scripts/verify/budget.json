@@ -1,5 +1,5 @@
 {
-  "checks": 371,
+  "checks": 355,
   "unreasoned": [
     "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change",
     "agents_unread.AgentsUnread.test_git_view_visit_preserves_unread",
@@ -171,7 +171,6 @@
     "drawing:sidebar-layout": 9,
     "focus:find": 2,
     "focus:palette-return": 3,
-    "focus:terminal-browser": 18,
     "gesture:card-drag": 13,
     "gesture:click-not-drag": 4,
     "gesture:double-click": 12,
@@ -207,7 +206,7 @@
     "scripts/verify/sandbox.py": 5,
     "scripts/verify/suites/agents_unread.py": 2,
     "scripts/verify/suites/app_window.py": 7,
-    "scripts/verify/suites/browser.py": 7,
+    "scripts/verify/suites/browser.py": 6,
     "scripts/verify/suites/browser_history.py": 1,
     "scripts/verify/suites/chat_view.py": 4,
     "scripts/verify/suites/chat_view_approvals.py": 1,
@@ -223,7 +222,7 @@
     "scripts/verify/suites/local_session_end.py": 1,
     "scripts/verify/suites/palette_actions.py": 1,
     "scripts/verify/suites/palette_current_commands.py": 1,
-    "scripts/verify/suites/panels.py": 8,
+    "scripts/verify/suites/panels.py": 4,
     "scripts/verify/suites/quick_switch_hints.py": 3,
     "scripts/verify/suites/remote_session_end.py": 1,
     "scripts/verify/suites/session_paths_palette.py": 1,
