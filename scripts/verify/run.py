@@ -37,7 +37,7 @@ REPORTS = gate.EVIDENCE/'reports'
 TIMINGS = gate.EVIDENCE/'timings.json'
 # Each suite runs its own app, and each app starts tmux every second. With all 30 suites at once on a
 # 12-core Mac, a process start took 30 times longer and checks failed by chance; 10 at once was faster.
-JOBS = 10
+JOBS = 6
 # A rerun that starts beside this many suites still running saves their tail time, and is nearly alone.
 RERUN_BESIDE = 2
 PROGRESS_TIMEOUT = 120

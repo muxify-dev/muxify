@@ -17,7 +17,7 @@ The full gate takes 7 to 19 minutes and loads the whole Mac. Run focused suites 
 2. While you edit, run only those suites: `make verify SUITE=<suite>`, one or two at a time.
 3. When a check fails, read the evidence in `build/verify/runs/<run-id>/<suite>/` before you change code: `output.log`, `results.json`, and `app-logs/<sandbox-id>/app.log`. Then rerun only that suite.
 4. Treat a FLAKY verdict as a bug. A FLAKY check passed only in a rerun, so it depends on timing. Find the cause. Do not rerun until it shows green.
-5. At the end, before merge, run the full gate once: `make verify`. While the user works at the Mac, run it as `MUXIFY_VERIFY_JOBS=6 make verify`. Use the default of 10 jobs only when the user is away.
+5. At the end, before merge, run the full gate once: `make verify`. Keep the default of 6 jobs: on an idle Mac, 10 jobs took longer and gave more flaky checks.
 6. When the full gate fails, go back to step 2 for the failed suites only. Then run the full gate again. Between two full gates, always change code.
 
 A check that uses a fake hover (`sandbox.act('hover', ...)`) can fail while the user moves the real pointer over the Sandbox's App Window. `interface_font_size` and `hover_labels_sidebar` have such checks. When one of them fails, rerun that suite alone before you treat the failure as a regression, and say so in your report.
