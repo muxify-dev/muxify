@@ -15,7 +15,7 @@ import time
 import unittest
 import uuid
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 from scripts.verify.topic_records import TopicRecords
 
 LAUNCH_ARGS = ['-sidebarVisible', 'YES']
@@ -88,6 +88,7 @@ class ReopenAtLaunchOn(unittest.TestCase):
         wait(lambda: all(sessions(cls.s).get(name) == 2 for name in ('work/pinned', 'work/alpha', 'notes')),
              lambda: 'the Dormant Topics and Board Session were not Reopened with their Windows: %s' % sessions(cls.s), seconds=30)
 
+    @e2e('journey:board')
     def test_a_launch_reopens_every_dormant_topic_with_its_windows(self):
         found = sessions(self.s)
         self.assertEqual(found.get('work/pinned'), 2, found)

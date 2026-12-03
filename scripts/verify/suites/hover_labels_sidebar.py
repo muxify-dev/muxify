@@ -11,7 +11,7 @@ Run from the repo root after `make build`:
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox
+from scripts.verify.sandbox import Sandbox, e2e
 from scripts.verify.topic_records import TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -121,6 +121,7 @@ class HoverLabelsSidebar(unittest.TestCase):
                 texts.append(text)
         return texts
 
+    @e2e('gesture:hover')
     def test_a_cut_off_title_opens_whole_with_the_windows_place_after_a_rest(self):
         for attempt in range(1, TRIES + 1):
             early = self.rows_within_delay('topic-window-' + self.long, lambda rs: True)
@@ -147,6 +148,7 @@ class HoverLabelsSidebar(unittest.TestCase):
         self.assertEqual(len(texts), 1, 'the label repeats a title that fits: %s' % texts)
         self.assertTrue(texts[0].startswith(self.places[self.short] + ' — '), texts)
 
+    @e2e('gesture:hover')
     def test_the_next_row_opens_its_label_at_once(self):
         moved = lambda rs: (self.label(rs) or [''])[0].startswith(self.places[self.short])
         for _ in range(TRIES):

@@ -18,7 +18,7 @@ Run from the repo root after `make build`:
 import json
 import unittest
 
-from scripts.verify.sandbox import frame, wait
+from scripts.verify.sandbox import frame, wait, e2e
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 
@@ -50,6 +50,7 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
         self.find(key, 'no card for the Board Session ' + name)
         return sid, key, board_session_id
 
+    @e2e('journey:board')
     def test_unbench_gives_a_card_last_above_the_bench_line_and_writes_its_board_session(self):
         s = self.s
         self.bench_below_the_line()
@@ -170,6 +171,7 @@ class TopicsBoardSessionsSidebar(TopicsSidebar):
         self.assertNotIn('Guest', s.row(topic, rs).get('accessibilityValue', ''), self.describe(topic, rs))
         self.assertEqual(self.board_session(later_id)['order'], later_position, 'the other Board Session moved')
 
+    @e2e('journey:board')
     def test_a_board_session_that_ends_on_the_same_server_ends_its_card_and_its_row(self):
         s = self.s
         sid, key, board_session_id = self.imported_board_session('kill-guest-notes', 4)

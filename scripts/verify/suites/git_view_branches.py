@@ -11,7 +11,7 @@ import subprocess
 import time
 
 from scripts.verify.git_view_fixture import GitViewFixture, SHELL
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 
 
 class GitViewBranches(GitViewFixture):
@@ -22,6 +22,7 @@ class GitViewBranches(GitViewFixture):
     def history_subjects(self, rs=None):
         return [r.get('accessibilityLabel') for r in self.rows_with_prefix('git-row-commit:', rs)]
 
+    @e2e('seam:git')
     def test_space_on_a_branch_checks_it_out(self):
         self.addCleanup(self.back_to_main)
         self.go_to('3')
@@ -53,6 +54,7 @@ class GitViewBranches(GitViewFixture):
         return self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == 'Go to Worktree?',
                                 'space on a branch of another Worktree did not ask to go there')
 
+    @e2e('journey:worktree')
     def test_confirming_goes_to_a_window_with_a_pane_in_that_worktree(self):
         path = self.add_worktree('other-wt-window')
         session = self.s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'gv-wt-window', '-c', str(path), SHELL)
@@ -69,6 +71,7 @@ class GitViewBranches(GitViewFixture):
         self.assertFalse(self.s.has('palette-search'), 'Go to… opened although a Window has a Pane there')
         self.assertEqual(self.head(), 'main', 'the branch was checked out')
 
+    @e2e('journey:worktree')
     def test_confirming_with_no_window_in_that_worktree_opens_go_to_on_its_session_path_and_starts_nothing(self):
         path = self.add_worktree('other-wt-none')
         sessions = self.s.tmux('list-sessions', '-F', '#{session_name}')

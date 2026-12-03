@@ -5,7 +5,7 @@ import shlex
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 SHELL = '/bin/zsh -f'
 
@@ -51,9 +51,11 @@ class HeaderNavigation(unittest.TestCase):
         """The `status` that the check's Session sets itself; empty when it takes tmux's global one."""
         return self.s.tmux('show-options', '-qv', '-t', '=' + self.name + ':', 'status')
 
+    @e2e('seam:status-line')
     def test_the_terminals_session_has_no_tmux_status_line_while_the_header_shows_it(self):
         wait(lambda: self.status() == 'off', lambda: 'tmux still shows its status line under the header: %r' % self.status())
 
+    @e2e('seam:status-line')
     def test_turning_the_header_status_line_off_gives_tmux_its_status_line_back(self):
         wait(lambda: self.status() == 'off', 'tmux still shows its status line under the header')
         config = self.s.root/'config/muxify/config.yaml'
@@ -61,6 +63,7 @@ class HeaderNavigation(unittest.TestCase):
         config.write_text('ui:\n  status_line:\n    enabled: false\n')
         wait(lambda: self.status() == '', lambda: 'tmux did not get its status line back: %r' % self.status())
 
+    @e2e('seam:tmux-read')
     def test_session_name_follows_tmux_rename(self):
         self.s.tmux('rename-session', '-t', self.name, 'header-renamed')
         rs = self.s.wait_rows(lambda rs: self.s.row('header-session-name', rs).get('accessibilityValue') == 'header-renamed',
@@ -73,6 +76,7 @@ class HeaderNavigation(unittest.TestCase):
         self.addCleanup(config.unlink, missing_ok=True)
         config.write_text('ui:\n  status_line:\n    session:\n      wrap: false\n')
 
+    @e2e('drawing:header-layout')
     def test_session_name_uses_available_space_instead_of_a_fixed_width_cap(self):
         self.show_whole_session_names()
         name = 'session-name-long-enough-to-use-more-than-two-hundred-points'
@@ -83,6 +87,7 @@ class HeaderNavigation(unittest.TestCase):
         _, _, width, _ = bounds(self.s.row('header-session-name', rs))
         self.assertGreater(width, 300, 'Session name is still limited to a fixed width: %s' % width)
 
+    @e2e('drawing:header-layout')
     def test_oversized_session_name_shrinks_without_pushing_controls_out_of_the_header(self):
         self.show_whole_session_names()
         name = 'a-very-long-session-name-' * 40
@@ -111,6 +116,7 @@ class HeaderNavigation(unittest.TestCase):
         terminal_x = bounds(self.s.row('terminal-panel', rs))[0]
         return bounds(self.s.row('header-session-name', rs)), bounds(self.s.row('header-window-' + self.window, rs)), terminal_x
 
+    @e2e('drawing:header-layout')
     def test_window_list_starts_at_the_terminal_edge_after_a_short_session_name(self):
         self.assertTrue(self.s.has('sidebar-panel'), 'the check needs the sidebar shown')
         name, window, terminal_x = self.rename_and_measure('edge')
@@ -122,6 +128,7 @@ class HeaderNavigation(unittest.TestCase):
         name = bounds(self.s.row('header-session-name', rs))
         return name[0] + name[2] > bounds(self.s.row('terminal-panel', rs))[0]
 
+    @e2e('drawing:header-layout')
     def test_session_name_longer_than_the_sidebar_is_cut_to_stay_over_it(self):
         self.assertTrue(self.s.has('sidebar-panel'), 'the check needs the sidebar shown')
         whole = 'a-session-name-that-is-much-longer-than-the-sidebar-is-wide-and-cut-in-the-middle'
@@ -135,6 +142,7 @@ class HeaderNavigation(unittest.TestCase):
         self.assertEqual(self.s.row('header-session-name')['accessibilityValue'], whole,
                          'the cut Session name no longer names the whole Session')
 
+    @e2e('drawing:header-layout')
     def test_session_name_longer_than_the_sidebar_pushes_the_window_list_right_when_it_need_not_fit(self):
         self.assertTrue(self.s.has('sidebar-panel'), 'the check needs the sidebar shown')
         self.show_whole_session_names()
@@ -144,6 +152,7 @@ class HeaderNavigation(unittest.TestCase):
         self.assertGreaterEqual(window[0], name[0] + name[2],
                                 'Window list at %s overlaps the Session name ending at %s' % (window[0], name[0] + name[2]))
 
+    @e2e('drawing:header-layout')
     def test_window_list_follows_the_session_name_while_the_sidebar_is_hidden(self):
         self.s.act('press', 'toggle-sidebar')
         self.addCleanup(lambda: self.s.wait_rows(lambda rs: self.s.has('sidebar-panel', rs), 'sidebar did not come back'))
@@ -153,6 +162,7 @@ class HeaderNavigation(unittest.TestCase):
         gap = window[0] - (name[0] + name[2])
         self.assertTrue(0 <= gap <= 12, 'Window list is %s points after the Session name, not beside it' % gap)
 
+    @e2e('seam:status-line')
     def test_status_line_can_be_disabled_live_without_hiding_git_or_controls(self):
         self.wait_head('header-main')
         config = self.s.root/'config/muxify/config.yaml'
@@ -174,6 +184,7 @@ class HeaderNavigation(unittest.TestCase):
                              'removing status_line.enabled did not restore Session and Window navigation')
         self.assertEqual(self.s.row('header-window-' + self.window, rs)['accessibilityValue'], 'selected')
 
+    @e2e('drawing:header-layout')
     def test_branch_button_opens_git_view_and_is_before_environment_on_the_right(self):
         self.wait_head('header-main')
         rs = self.s.rows()
@@ -190,6 +201,7 @@ class HeaderNavigation(unittest.TestCase):
         self.assertEqual(self.s.row('toggle-git-view', rs)['accessibilityValue'], 'on')
         self.s.act('press', 'toggle-git-view')
 
+    @e2e('seam:tmux-read')
     def test_branch_follows_checkout_without_opening_git_view(self):
         self.wait_head('header-main')
         self.git('checkout', '-b', 'header-feature')
@@ -204,6 +216,7 @@ class HeaderNavigation(unittest.TestCase):
         return self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', self.name + ':',
                            '-n', name, '-c', str(self.repo), SHELL)
 
+    @e2e('seam:tmux-client')
     def test_window_click_switches_and_highlights_it_and_follows_tmux(self):
         second = self.new_window('opencode')
         other = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'other-header-session', SHELL)
@@ -222,6 +235,7 @@ class HeaderNavigation(unittest.TestCase):
                               'header did not follow tmux Window selection')
         self.assertNotEqual(self.s.row('header-window-' + second, rs).get('accessibilityValue'), 'selected')
 
+    @e2e('drawing:header-layout')
     def test_window_list_collapses_when_it_cannot_fit_and_expands_when_it_can(self):
         # Two Windows still need a dropdown when their full names cannot fit. This tests actual
         # available space, rather than a fixed Window-count threshold.
@@ -249,6 +263,7 @@ class HeaderNavigation(unittest.TestCase):
         self.assertEqual(self.s.tmux('display-message', '-p', '-t', self.window, '#{pane_id}'), second)
         return second
 
+    @e2e('seam:tmux-read')
     def test_git_button_hides_when_active_pane_leaves_repository_and_returns_in_one(self):
         self.wait_head('header-main')
         second = self.leave_repository()

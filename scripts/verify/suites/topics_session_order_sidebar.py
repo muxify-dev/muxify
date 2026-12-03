@@ -11,7 +11,7 @@ Run from the repo root after `make build`:
 import time
 import unittest
 
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 
@@ -45,6 +45,7 @@ class TopicsSessionOrderSidebar(TopicsSidebar):
         self.config.write_text(self.config_text + 'topics:\n  session_order: newest_first\n')
         self.wait_order('order-auto', [newer, older], 'topics.session_order: newest_first did not put the newest Session first')
 
+    @e2e('gesture:row-drag')
     def test_a_drag_on_a_session_line_moves_it_within_its_topic(self):
         older, newer = self.two_session_topic('order-pressed')
         self.wait_order('order-pressed', [older, newer], 'the Sessions are not oldest first')

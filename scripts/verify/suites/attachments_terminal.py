@@ -14,7 +14,7 @@ import shlex
 import sys
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 
 PNG = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=')
@@ -120,6 +120,7 @@ finally:
         self.assertTrue(file.is_relative_to(self.remote_tmp), file)
         return file
 
+    @e2e('seam:pasteboard')
     def test_clipboard_image_uploads_before_bracketed_path_paste(self):
         _, output = self.recorder_pane('clipboard-image')
         self.sandbox.act('action', 'client-input', 'Paste Fixture Image')

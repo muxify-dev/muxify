@@ -17,7 +17,7 @@ import time
 import unittest
 from pathlib import Path
 
-from scripts.verify.sandbox import frame, wait
+from scripts.verify.sandbox import frame, wait, e2e
 from scripts.verify.topics_sidebar import REFRESH_LIMIT, SHELL, TopicsSidebar
 
 
@@ -66,6 +66,7 @@ class TopicsDormantSessionSidebar(TopicsSidebar):
                 return False
         wait(reconnected, 'the App Window did not reconnect to the new tmux server', seconds=30)
 
+    @e2e('journey:board')
     def test_a_board_session_comes_back_dormant_at_its_position_above_the_line_and_a_press_reopens_it_with_its_windows(self):
         s = self.s
         self.bench_below_the_line()

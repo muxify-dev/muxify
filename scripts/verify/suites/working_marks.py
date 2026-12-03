@@ -11,7 +11,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox
+from scripts.verify.sandbox import Sandbox, e2e
 
 CONFIG = '''ui:
   pulse: %s
@@ -63,6 +63,7 @@ class WorkingMarks(unittest.TestCase):
         # The Config reload shows in no row, so wait out the reload and the frames it draws.
         time.sleep(2)
 
+    @e2e('perf:redraw')
     def test_moving_working_marks_cost_the_app_no_cpu(self):
         self.addCleanup(self.config.write_text, CONFIG % 'true')
         self.set_pulse(False)

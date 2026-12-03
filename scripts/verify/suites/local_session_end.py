@@ -6,7 +6,7 @@ import signal
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, alive, wait
+from scripts.verify.sandbox import Sandbox, alive, wait, e2e
 
 
 class LocalSessionEnd(unittest.TestCase):
@@ -45,6 +45,7 @@ class LocalSessionEnd(unittest.TestCase):
         self.s.wait_shown(window)
         return window
 
+    @e2e('journey:session-end')
     def test_closing_the_last_window_of_a_session_opens_another_session(self):
         self.s.tmux('new-session', '-d', '-s', 'survivor', '-c', str(self.s.root), '/bin/sh')
         window = self.open_alone('ending')
@@ -55,6 +56,7 @@ class LocalSessionEnd(unittest.TestCase):
         self.assertEqual(self.client()[0], tty, 'tmux did not move the Terminal\'s Client: Muxify started another')
         self.assertTrue(alive(self.s.pid), 'Muxify closed although Sessions are left')
 
+    @e2e('journey:session-end')
     def test_closing_the_last_window_of_the_last_session_closes_muxify(self):
         window = self.open_alone('last')
         for other in self.s.tmux('list-sessions', '-F', '#{session_name}').split():

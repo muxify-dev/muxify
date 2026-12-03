@@ -7,7 +7,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait
+from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e
 from scripts.verify.suites.sidebar_swipe import SwipeSteps
 from scripts.verify.topic_records import TopicRecords
 
@@ -85,12 +85,14 @@ class Diagnostics(unittest.TestCase):
         """The day files in order, so a run across local midnight reads on into the next day's file."""
         return ''.join(path.read_text(errors='replace') for path in sorted(self.logs.glob('muxify-*.log')))
 
+    @e2e('seam:diagnostics')
     def test_launch_is_logged_in_the_sandbox(self):
         today = self.logs/time.strftime('muxify-%Y-%m-%d.log')
         wait(lambda: today.exists() and 'launch: pid %d' % self.s.pid in today.read_text(errors='replace'),
              'no launch line in %s' % today, 10)
         self.assertFalse((self.logs/'muxify.log').exists(), 'the app still writes muxify.log')
 
+    @e2e('seam:diagnostics')
     def test_a_minute_record_says_the_app_was_idle_what_it_showed_and_what_tmux_used(self):
         # The first minute ends a minute after Diagnostics starts at launch. A verify run gives the app no key press,
         # click or scroll: the driver acts through the accessibility tree.
@@ -114,6 +116,7 @@ class Diagnostics(unittest.TestCase):
         self.assertGreaterEqual(float(fields['cpu.tmux.peak']), float(fields['cpu.tmux.avg']), line)
         self.assertNotIn(' resources: ', self.log_text(), 'the app still writes the resources line')
 
+    @e2e('seam:diagnostics')
     def test_a_burst_is_sampled_and_recorded_when_it_ends(self):
         # A busy stall spins a thread off the main thread: a Burst with no freeze. Launch can make a Burst of its own
         # that takes the minute's one Burst sample, so the spin goes on until the Burst's sample is written.
@@ -142,9 +145,11 @@ class Diagnostics(unittest.TestCase):
         self.assertIn('Thread_', sample.read_text(errors='replace'))
         self.assertEqual([], list(self.logs.glob('cpu-*.txt')), 'the app still takes the old cpu- sample')
 
+    @e2e('seam:diagnostics')
     def test_muxify_message_reaches_the_log(self):
         wait(lambda: 'unknown key "sessions.diagnostics_probe"' in self.log_text(), 'no Config problem in the log', 10)
 
+    @e2e('seam:diagnostics')
     def test_freeze_is_logged_with_a_sample_taken_during_it(self):
         # Under load, the driver's first dump at launch freezes the app too, and its sample shows no stall.
         before = {path.name for path in self.logs.glob('freeze-*.txt')}
@@ -234,6 +239,7 @@ class DiagnosticsIdleCost(unittest.TestCase):
             cls.panes.append(pane)
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-agentsVisible', 'YES'])
 
+    @e2e('seam:diagnostics')
     def test_an_idle_swiftui_clock_is_an_idle_burst_with_working_marks_and_a_swiftui_digest(self):
         self.s.wait_rows(lambda rs: all(self.s.has('agent-' + pane, rs) for pane in self.panes),
                          'the Agents section does not list every Working Agent')
@@ -288,6 +294,7 @@ class DiagnosticsSwipeCost(SwipeSteps, unittest.TestCase):
             s.tmux('set-option', '-t', session, '@muxify_topic', topic)
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-sidebarWorkView', 'Topics'])
 
+    @e2e('seam:diagnostics')
     def test_card_rebuilds_on_each_switch_are_a_burst_with_the_switches_card_bodies_and_a_swiftui_digest(self):
         self.s.wait_rows(lambda rs: any(self.s.has('topic-' + topic, rs) for topic in self.topics),
                          'the Sidebar shows none of the %d Topics' % SWIPE_CARDS)

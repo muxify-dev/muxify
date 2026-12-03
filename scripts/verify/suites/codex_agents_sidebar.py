@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import PATH, REPO, Sandbox, wait
+from scripts.verify.sandbox import PATH, REPO, Sandbox, wait, e2e
 
 
 class CodexAgentsSidebar(unittest.TestCase):
@@ -145,6 +145,7 @@ trust_level = "trusted"
             self.assertEqual(agents[pane].get('status'), status)
         return rows
 
+    @e2e('seam:agent-hooks')
     def test_two_default_daemon_clients_have_separate_status(self):
         self.assertNotEqual(self.conversations[0], self.conversations[1])
         self.report(self.conversations[0], 'UserPromptSubmit')
@@ -155,6 +156,7 @@ trust_level = "trusted"
         self.report(self.conversations[1], 'UserPromptSubmit')
         self.wait_statuses(['done', 'working'])
 
+    @e2e('seam:agent-hooks')
     def test_real_daemon_prompt_hook_reports_only_its_conversation(self):
         report = self.home/'.local/state/muxify/codex'/(self.conversations[0]+'.json')
         report.unlink(missing_ok=True)

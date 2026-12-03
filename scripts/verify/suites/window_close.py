@@ -4,7 +4,7 @@ its choosing, and Muxify follows it without a switch of its own."""
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 
 class WindowClose(unittest.TestCase):
@@ -21,6 +21,7 @@ class WindowClose(unittest.TestCase):
         listed = self.s.tmux_ok('list-clients', '-F', '#{client_control_mode}|#{window_id}').stdout
         return next((line.split('|')[1] for line in listed.splitlines() if line.startswith('0|')), None)
 
+    @e2e('seam:tmux-client')
     def test_closing_the_shown_window_stays_on_the_window_tmux_chose(self):
         first = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'closing', '-c', str(self.s.root),
                             '/bin/sh')

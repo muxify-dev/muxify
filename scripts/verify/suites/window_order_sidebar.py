@@ -8,7 +8,7 @@ Run from the repo root after `make build`:
 
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 from scripts.verify.topic_records import TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -59,6 +59,7 @@ class WindowOrderSidebar(unittest.TestCase):
     def current_window(self, sid):
         return self.s.tmux('display-message', '-p', '-t', sid, '#{window_id}')
 
+    @e2e('gesture:row-drag')
     def test_a_drag_on_a_window_row_moves_it_up_within_its_session_in_a_topic_card(self):
         s = self.s
         sid, windows = self.three_windows('order-topic', topic='window-order')
@@ -75,6 +76,7 @@ class WindowOrderSidebar(unittest.TestCase):
                     'the card does not show the new order: %s' % self.row_order('topic-window-', windows))
         self.assertEqual(self.current_window(sid), windows[0], 'the move changed the Session\'s current Window')
 
+    @e2e('gesture:row-drag')
     def test_a_drag_on_a_window_row_moves_it_down_within_its_session_in_a_session_card(self):
         s = self.s
         sid, windows = self.three_windows('order-session')
@@ -90,6 +92,7 @@ class WindowOrderSidebar(unittest.TestCase):
                     'the card does not show the new order: %s' % self.row_order('session-window-', windows))
         self.assertEqual(self.current_window(sid), windows[1], 'the move changed the Session\'s current Window')
 
+    @e2e('gesture:click-not-drag')
     def test_a_click_on_a_window_row_selects_the_window_and_moves_nothing(self):
         s = self.s
         sid, windows = self.three_windows('order-click', topic='window-click')

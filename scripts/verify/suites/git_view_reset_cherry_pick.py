@@ -10,7 +10,7 @@ Run from the repo root after `make build`:
 import subprocess
 
 from scripts.verify.git_view_fixture import GitViewFixture, SHELL
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 
 
 class GitViewResetCherryPick(GitViewFixture):
@@ -120,6 +120,7 @@ class GitViewResetCherryPick(GitViewFixture):
         rs = self.s.wait_rows(lambda rs: self.copied_count(rs) == 0, 'the paste did not clear the copied commits')
         self.assertFalse(self.s.has('git-write-error', rs), 'the cherry-pick failed')
 
+    @e2e('journey:git-loop')
     def test_commits_copied_in_one_worktree_are_pasted_in_the_git_view_of_a_window_in_another(self):
         path = self.add_worktree('pick-wt')
         session = self.s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'gv-pick-wt', '-c', str(path), SHELL)

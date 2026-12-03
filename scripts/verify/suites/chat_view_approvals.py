@@ -30,7 +30,7 @@ import time
 import unittest
 import uuid
 
-from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait
+from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 FIXTURE = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures/claude-2.1.332.jsonl'
@@ -164,6 +164,7 @@ class ChatViewApprovals(unittest.TestCase):
         with self.transcript.open('a') as file:
             file.write(json.dumps(record) + '\n')
 
+    @e2e('seam:agent-hooks')
     def test_tool_approval_shows_as_a_card_and_allow_answers_the_hook(self):
         process, command = self.hook()
         rs = self.card()
@@ -254,6 +255,7 @@ class ChatViewApprovals(unittest.TestCase):
         self.assertEqual(output, '', '"Answer in Terminal" made a decision')
         self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), '"Answer in Terminal" did not show the Terminal View')
 
+    @e2e('perf:approval')
     def test_answer_latency_p95_is_under_500_ms(self):
         # Metric: the time from the press of "Allow once" to the hook's exit. Probe: the driver's press, which answers
         # within about 30 ms, then wait on the hook's process. 20 runs.
@@ -399,6 +401,7 @@ class ChatViewApprovals(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its hook ended', seconds=5)
         return appeared - started
 
+    @e2e('perf:approval')
     def test_a_50_kb_plan_card_costs_less_than_100_ms_more_than_a_tool_card(self):
         # Metric: the time from the hook's start to the first drawn frame of the card. Probe: the driver's `watch` on the
         # card. Baseline: the same probe for a tool card, in the same run. 10 runs each, in turns.
@@ -570,6 +573,7 @@ class CodexChatViewApprovals(unittest.TestCase):
         SHOTS.mkdir(parents=True, exist_ok=True)
         self.s.act('snapshot', key, str(SHOTS/name))
 
+    @e2e('seam:agent-hooks')
     def test_codex_approval_maps_to_the_pane_of_its_conversation(self):
         process, command = self.hook()
         rs = self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs), 'the Codex Approval did not show as a card',

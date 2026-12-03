@@ -11,7 +11,7 @@ Run from the repo root after `make build`:
 """
 
 from scripts.verify.palette_fixture import PaletteFixture, SHELL
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 
 PAGE = '<!doctype html><html><head><meta charset="utf-8"></head><body><p>a page with Focus</p></body></html>'
 
@@ -44,12 +44,14 @@ class FocusPalette(PaletteFixture):
         self.store.place_bench_line(above=1)
         self.s.wait_rows(lambda rs: self.s.has('topics-bench-line', rs), 'the Bench line did not show')
 
+    @e2e('focus:palette-return')
     def test_bench_topic_keeps_focus_in_the_terminal(self):
         self.shown_topic('fp-bench')
         self.focus_terminal()
         self.s.run_command('Bench')
         self.assert_focus('TerminalSurfaceView', 'Bench')
 
+    @e2e('focus:palette-return')
     def test_rename_topic_keeps_focus_in_the_terminal_after_accept(self):
         self.shown_topic('fp-rename')
         self.focus_terminal()
@@ -60,6 +62,7 @@ class FocusPalette(PaletteFixture):
         wait(lambda: self.record('fp-rename').get('title') == 'Renamed fp', 'Accept did not rename the Topic')
         self.assert_focus('TerminalSurfaceView', 'Rename Topic')
 
+    @e2e('focus:palette-return')
     def test_a_command_keeps_focus_in_the_browser_that_had_it(self):
         page = self.s.root/'focus-page.html'
         page.write_text(PAGE)

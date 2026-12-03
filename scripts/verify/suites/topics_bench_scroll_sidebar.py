@@ -10,7 +10,7 @@ Run from the repo root after `make build`:
 import time
 import unittest
 
-from scripts.verify.sandbox import frame, wait
+from scripts.verify.sandbox import frame, wait, e2e
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 LINE = 'topics-bench-line'
@@ -71,6 +71,7 @@ class TopicsBenchScrollSidebar(TopicsSidebar):
             if time.monotonic() > deadline:
                 self.fail('the Board did not come to rest in %d s; bodies in the last %.1f s: %s' % (REST_LIMIT, REST, counts))
 
+    @e2e('perf:redraw')
     def test_a_scroll_of_the_bench_draws_no_benched_card_again(self):
         s = self.s
         bench = self.long_bench('bench-scroll')

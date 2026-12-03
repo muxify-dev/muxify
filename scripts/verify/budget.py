@@ -1,21 +1,24 @@
-"""The e2e budget: what keeps the e2e suites small and their waits honest.
+"""The e2e budget: what keeps the e2e suites to the catalogue and their waits honest.
 
     python3 -m scripts.verify.budget
 
 `make test` runs it, so CI fails a change that breaks it. It reads the suites as source, and launches nothing.
 
-1. Every check says why it needs the running app, with `@e2e('<reason>')` from `sandbox.py`. A behaviour that a
-   Swift test can see gets a Swift test instead ("Prove each behaviour once" in docs/testing.md).
-2. The number of checks equals `checks` in budget.json. A new check past it raises the number in the same change, so
-   the reviewer sees each step up. A removed check lowers it, so the room it leaves does not fill again unseen.
-3. A fixed `time.sleep` in the harness has an `# absence:` comment on its line or just above it: a sleep is for
+1. Every check names the catalogue entry that it proves, with `@e2e('<kind>:<name>')` from `sandbox.py`: a seam, a
+   journey, a gesture, drawing or focus mechanism, or a speed limit of catalogue.json. A behaviour that a Swift test
+   can see gets a Swift test instead ("Which e2e checks exist" in docs/testing.md).
+2. An entry has at most its `limit` of checks. A new behaviour of an entry extends the entry's check; a new kind of
+   seam is a new entry in catalogue.json, in the same change, so the reviewer sees it.
+3. The number of checks equals `checks` in budget.json. A new check raises the number in the same change, and a
+   removed check lowers it, so the room it leaves does not fill again unseen.
+4. A fixed `time.sleep` in the harness has an `# absence:` comment on its line or just above it: a sleep is for
    before asserting that something did not happen. A check waits for what it asserts.
-
-4. A check deleted because a Swift test proves the same behaviour is listed in proven.json, with that Swift test. The
+5. A check deleted because a Swift test proves the same behaviour is listed in proven.json, with that Swift test. The
    Swift test must still exist, so the behaviour cannot lose its last proof unseen.
 
-The checks and sleeps from before these rules are listed in budget.json (`unreasoned`, `sleeps`). Each list only
-shrinks: an entry that is no longer true fails, so the list stays exact.
+What was there before these rules is listed in budget.json: the checks with no entry (`unreasoned`), the entries
+with more checks than their limit (`over`) and the unmarked sleeps (`sleeps`). Each list only shrinks: an entry that
+is no longer exact fails, so the list stays true.
 """
 
 import ast
@@ -27,6 +30,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BUDGET = 'scripts/verify/budget.json'
 SUITES = 'scripts/verify/suites'
+CATALOGUE = 'scripts/verify/catalogue.json'
 PROVEN = 'scripts/verify/proven.json'
 # The Swift test roots: the app's and the CLI's, and each package's.
 TESTS = ('Tests', 'Packages/*/Tests')
@@ -34,18 +38,24 @@ TESTS = ('Tests', 'Packages/*/Tests')
 # runner, the lint and the sandbox, in `make test`, and launch no app.
 HARNESS = 'scripts/verify'
 
-REASONS = {
-    'journey': 'a user path across the app, tmux and other processes, that only the whole app proves',
+# The part of an entry's id before the colon.
+KINDS = {
+    'seam': 'where the app meets a program or a file outside its own code',
+    'journey': 'one user path across many seams, for one main area',
     'gesture': 'a real mouse or trackpad gesture, which an accessibility press skips',
-    'drawing': 'what a frame shows: a place, a size, a layout, a colour',
+    'drawing': 'a layout mechanism: where frames go and what size they are',
     'focus': 'which window or view has the focus, or is key',
-    'wiring': 'a path between tmux, the CLI or a host and the running app, that no Swift test connects',
+    'perf': 'a speed limit of the running app',
 }
 MARKER = '# absence:'
 
 
+def catalogue(root=ROOT):
+    return json.loads((root/CATALOGUE).read_text())
+
+
 def checks(root):
-    """Each check in the suites, by its unittest id, with the reason its @e2e gives or None."""
+    """Each check in the suites, by its unittest id, with the catalogue entry its @e2e names or None."""
     found = {}
     for path in sorted((root/SUITES).glob('*.py')):
         tree = ast.parse(path.read_text(), str(path))
@@ -117,20 +127,43 @@ def marked(lines, lineno):
 
 def problems(root):
     budget = json.loads((root/BUDGET).read_text())
+    entries = catalogue(root)
     found = checks(root)
     unreasoned = set(budget['unreasoned'])
     out = []
-    for check, why in found.items():
-        if why is None and check not in unreasoned:
-            out.append('%s has no @e2e reason. Prove the behaviour with a Swift test instead; when it needs the '
-                       'running app, add @e2e with one of: %s.' % (check, ', '.join(REASONS)))
-        elif why is not None and why not in REASONS:
-            out.append('%s gives @e2e(%r), which is not a reason. Use one of: %s.' % (check, why, ', '.join(REASONS)))
+    for entry in entries:
+        if entry.split(':', 1)[0] not in KINDS:
+            out.append('%s in %s does not start with a kind. Name it <kind>:<name>, with a kind of: %s.'
+                       % (entry, CATALOGUE, ', '.join(KINDS)))
+    for check, entry in found.items():
+        if entry is None and check not in unreasoned:
+            out.append('%s names no catalogue entry. Prove the behaviour with a Swift test instead; when only the '
+                       'running app shows it, extend the check of its entry in %s, or mark it @e2e(\'<entry>\').'
+                       % (check, CATALOGUE))
+        elif entry is not None and entry not in entries:
+            out.append('%s names %s, which is not in %s. Use an entry from the catalogue, or add the entry with its '
+                       'limit in this change.' % (check, entry, CATALOGUE))
     for check in sorted(unreasoned):
         if check not in found:
             out.append('%s is in unreasoned in %s but is no longer a check. Remove it from the list.' % (check, BUDGET))
         elif found[check] is not None:
-            out.append('%s now has an @e2e reason. Remove it from unreasoned in %s.' % (check, BUDGET))
+            out.append('%s now names an entry. Remove it from unreasoned in %s.' % (check, BUDGET))
+    counts = {}
+    for entry in found.values():
+        if entry in entries:
+            counts[entry] = counts.get(entry, 0) + 1
+    over = budget.get('over', {})
+    for entry in sorted(set(counts) | set(over)):
+        have, limit = counts.get(entry, 0), entries.get(entry, {}).get('limit', 0)
+        allowed = max(limit, over.get(entry, 0))
+        if have > allowed:
+            out.append('%s has %d checks and its limit is %d. Extend the existing check with a row, or raise the limit '
+                       'in %s in this change.' % (entry, have, allowed, CATALOGUE))
+        elif entry in over and have < over[entry]:
+            out.append('%s has %d checks and over in %s allows %d. Set it to %d, or remove the entry at its limit '
+                       'of %d or below.' % (entry, have, BUDGET, over[entry], have, limit))
+        elif entry in over and over[entry] <= limit:
+            out.append('%s is at or under its limit of %d. Remove it from over in %s.' % (entry, limit, BUDGET))
     if len(found) > budget['checks']:
         out.append('The suites have %d checks and the budget is %d. Prove the new behaviour with a Swift test, or, '
                    'when it needs the running app, set checks to %d in %s in this change, so the reviewer sees it.'

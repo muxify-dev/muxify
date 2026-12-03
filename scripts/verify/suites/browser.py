@@ -14,7 +14,7 @@ import time
 import unittest
 from urllib.parse import unquote
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 SHELL = '/bin/zsh -f'
 # The app reads tmux once per second.
@@ -190,6 +190,7 @@ class Browser(unittest.TestCase):
 
     # Find in Page
 
+    @e2e('seam:webkit')
     def test_find_counts_matches_and_next_goes_to_the_second(self):
         self.open_page('find=count')
         self.find('Needle')
@@ -231,6 +232,7 @@ class Browser(unittest.TestCase):
         self.find('no such text')
         self.wait_status('Not found', 'Find in Page did not say that nothing matches')
 
+    @e2e('focus:find')
     def test_done_hides_the_find_bar_clears_the_highlight_and_gives_the_page_focus(self):
         self.open_page('find=done')
         self.find('needle')
@@ -242,12 +244,14 @@ class Browser(unittest.TestCase):
 
     # Focus
 
+    @e2e('focus:terminal-browser')
     def test_focus_browser_gives_focus_to_an_iframe_that_fills_the_page(self):
         self.open_page('fill&frame&case=fill')
         self.s.driver('press', 'Focus Browser')
         wait(lambda: 'WKWebView' in self.s.driver('responder')['responders'], 'Focus Browser did not give the page Focus')
         self.wait_page(lambda page: page['active'] == 'IFRAME', 'Focus Browser left the keys in a main frame that cannot scroll')
 
+    @e2e('focus:terminal-browser')
     def test_focus_browser_keeps_focus_in_a_page_that_scrolls(self):
         self.open_page('frame&case=scrolls')
         self.s.driver('press', 'Focus Browser')
@@ -257,6 +261,7 @@ class Browser(unittest.TestCase):
 
     # Vim Keys
 
+    @e2e('seam:webkit')
     def test_j_scrolls_the_page_and_stops(self):
         self.open_page('keys=jjj')
         page = self.wait_sent()
@@ -280,6 +285,7 @@ class Browser(unittest.TestCase):
         page = self.wait_sent()
         self.assertEqual(page['steps'], 'start/second', 'H did not go back, or L did not go forward')
 
+    @e2e('gesture:link-click')
     def test_command_click_opens_the_link_in_a_new_tab(self):
         self.open_page('link=case=opened')
         self.s.act('click', 'browser-panel', command_key=True)
@@ -331,6 +337,7 @@ class Browser(unittest.TestCase):
 
     # Reopen Closed Tab
 
+    @e2e('focus:terminal-browser')
     def test_command_shift_t_reopens_a_closed_tab_with_browser_focus_and_opens_move_with_terminal_focus(self):
         left = self.page.as_uri() + '?tab=shift-t-left'
         url = self.page.as_uri() + '?case=shift-t'
@@ -353,6 +360,7 @@ class Browser(unittest.TestCase):
         self.s.driver('action', 'palette-search', 'Close')
         self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'Move did not close')
 
+    @e2e('focus:terminal-browser')
     def test_command_w_closes_a_tab_with_browser_focus_and_goes_to_ghostty_with_terminal_focus(self):
         # Like a Ghostty cmd+w keybind to tmux: the text shows at the Pane's prompt only if Ghostty got the key.
         ghostty = self.s.root/'config/ghostty/config'
@@ -388,6 +396,7 @@ class Browser(unittest.TestCase):
 
     # Paste Path
 
+    @e2e('focus:terminal-browser')
     def test_paste_path_types_the_raw_path_into_the_text_field_that_has_focus(self):
         folder = self.s.root/'pasted folder'
         folder.mkdir(exist_ok=True)
@@ -408,6 +417,7 @@ class Browser(unittest.TestCase):
         pane = self.s.tmux('display-message', '-p', '-t', 'browser:' + self.id().rsplit('.', 1)[-1][5:], '#{pane_id}')
         self.assertNotIn('pasted folder', self.s.tmux('capture-pane', '-p', '-t', pane), 'Paste Path also typed the path at the prompt')
 
+    @e2e('seam:webkit')
     def test_vim_keys_off_in_the_config_stop_an_open_page(self):
         self.addCleanup(self.reload_config, '')
         self.open_page('every=j')

@@ -21,7 +21,7 @@ import unittest
 import uuid
 
 from scripts.verify import pane_recorder
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 FIXTURES = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures'
@@ -103,6 +103,7 @@ class ChatView(unittest.TestCase):
         return [r for r in (rs if rs is not None else self.s.rows())
                 if r.get('accessibilityIdentifier', '').startswith('chat-row-') and text in r.get('accessibilityLabel', '')]
 
+    @e2e('seam:conversation')
     def test_agent_pane_opens_in_the_chat_view(self):
         rs = self.s.wait_rows(lambda rs: self.rows_with_text(FIRST_USER_TEXT, rs), 'no row shows the first user Entry')
         self.assertTrue(self.s.has('chat-view', rs), 'the dump has no Chat View')
@@ -153,6 +154,7 @@ class ChatView(unittest.TestCase):
         self.s.wait_rows(lambda rs: self.rows_with_text(text, rs), 'the appended Entry did not show within 5 s', seconds=5)
         self.assertLess(time.monotonic() - started, 5)
 
+    @e2e('seam:conversation')
     def test_with_the_setting_off_an_agent_pane_opens_in_the_terminal_view_and_the_switch_still_works(self):
         config = self.s.root/'config/muxify/config.yaml'
         original = config.read_text()
@@ -194,6 +196,7 @@ class ChatView(unittest.TestCase):
         wait(lambda: 'ChatListContainer' in self.responders(), lambda: 'the list does not have Focus: %s' % self.responders())
         self.sent.write_bytes(b'')
 
+    @e2e('seam:conversation')
     def test_text_sent_from_the_input_reaches_the_agents_pane_as_one_paste_and_one_enter(self):
         self.show_send_pane()
         text = 'first line %s\nsecond line' % uuid.uuid4().hex[:8]
@@ -213,6 +216,7 @@ class ChatView(unittest.TestCase):
         return [r for r in (rs if rs is not None else self.s.rows())
                 if r.get('accessibilityIdentifier', '').startswith('chat-pending-')]
 
+    @e2e('focus:chat-input')
     def test_a_key_typed_on_the_list_goes_into_the_input_not_the_terminal(self):
         self.show_send_pane()
         self.s.act('type', text='ok')
@@ -228,6 +232,7 @@ class ChatView(unittest.TestCase):
                    if r.get('accessibilityIdentifier', '').startswith('chat-row-')]
         return 'chat-row-%d' % max(indexes) if indexes else None
 
+    @e2e('perf:large-transcript')
     def test_an_11_mb_transcript_draws_its_last_row_within_500_ms_of_the_switch_and_freezes_nothing(self):
         # Metric: the time from the switch to the drawn last row. Probe: press the Header icon and poll the dump for the
         # last row, the first frame of which the press's watch also reads. The driver answers within about 30 ms.

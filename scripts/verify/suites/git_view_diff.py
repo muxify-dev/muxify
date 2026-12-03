@@ -14,7 +14,7 @@ import sys
 import time
 
 from scripts.verify.git_view_fixture import GitViewFixture, MAIN_COMMITS, SHELL
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import wait, e2e
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 
@@ -57,6 +57,7 @@ class GitViewDiff(GitViewFixture):
         self.s.wait_rows(lambda rs: self.s.row('git-line-1', rs).get('accessibilityLabel') == name + ' line 1',
                          'the diff of %s does not show' % name)
 
+    @e2e('perf:redraw')
     def test_j_draws_no_diff_row_again_and_a_scroll_draws_only_the_rows_it_shows(self):
         self.diagnostics_on()
         self.long_change('drawn.txt')
@@ -173,6 +174,7 @@ class GitViewDiff(GitViewFixture):
         self.s.show(self.window)
         self.assertTrue(self.is_open(), 'the Git View did not stay open in the Window it was left in')
 
+    @e2e('journey:git-loop')
     def test_e_in_the_diff_opens_the_line_under_the_cursor(self):
         self.select_change('tracked.txt')
         self.key('enter')
@@ -184,6 +186,7 @@ class GitViewDiff(GitViewFixture):
         self.assertEqual((file, line), (str(self.repo.resolve()/'tracked.txt'), 3), 'the added line does not open at its number')
         self.leave(new)
 
+    @e2e('journey:git-loop')
     def test_e_in_a_list_opens_the_files_first_changed_line_in_a_new_window_and_closing_it_goes_back_to_the_git_view(self):
         # The Git View's Window is not the Session's last Window.
         later = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', self.session + ':', '-c', str(self.repo), SHELL)
@@ -257,6 +260,7 @@ class GitViewDiff(GitViewFixture):
         finally:
             (self.repo/'moved.txt').rename(self.repo/'new.txt')
 
+    @e2e('journey:git-loop')
     def test_e_opens_the_editor_behind_a_window_gone_to_while_the_diff_was_read(self):
         # git runs a textconv for a patch and not for --numstat, so only the diff of tracked.txt waits 6 seconds.
         self.addCleanup(self.back_to_fixture_window)

@@ -4,7 +4,7 @@ grants by itself, which would prompt for the helper's own, so these checks open 
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import Sandbox
+from scripts.verify.sandbox import Sandbox, e2e
 
 GRANTS = ['local-network', 'accessibility', 'full-disk']
 
@@ -21,6 +21,7 @@ class PermissionsWindow(unittest.TestCase):
         self.s.act('menu', path=['Muxify', 'Permissions…'])
         return self.s.wait_rows(lambda rs: self.s.has('permissions-header', rs), 'Permissions… opened no window')
 
+    @e2e('seam:macos')
     def test_permissions_opens_a_window_with_a_row_for_each_grant(self):
         rows = self.open_window()
         missing = [grant for grant in GRANTS if not self.s.has('permissions-row-' + grant, rows)
@@ -29,6 +30,7 @@ class PermissionsWindow(unittest.TestCase):
         for key in ['permissions-request-accessibility', 'permissions-check-again', 'permissions-on-first-use']:
             self.assertTrue(self.s.has(key, rows), key + ' is missing')
 
+    @e2e('seam:macos')
     def test_the_helper_check_prints_one_line_for_each_grant(self):
         helper = self.s.app/'Contents/Helpers/Muxify Session Helper.app/Contents/MacOS/Muxify Session'
         lines = subprocess.run([str(helper), '--check'], capture_output=True, text=True, timeout=30).stdout.splitlines()

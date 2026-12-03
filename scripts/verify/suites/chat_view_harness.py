@@ -16,7 +16,7 @@ import time
 import unittest
 import uuid
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, wait, e2e
 
 CONVERSATION = '0b7c1a4e-5d62-4f0a-9a34-6c1d2e8f7a90'
 ICON = 'toggle-chat-view'
@@ -200,6 +200,7 @@ class ChatViewHarness(unittest.TestCase):
         rs = s.wait_rows(lambda rs: 'sub-agent' not in self.words('chat-status', rs), 'the Status line still counts a sub-agent', seconds=30)
         self.assertEqual(s.row('chat-status', rs).get('accessibilityRole'), 'AXStaticText', 'the Status line is a button with no sub-agent')
 
+    @e2e('gesture:text-select')
     def test_a_drag_in_a_row_selects_its_text_and_copy_puts_it_on_the_pasteboard(self):
         rs = self.s.wait_rows(lambda rs: self.s.has('chat-row-8', rs), 'the assistant row did not show')
         before = self.s.act('counts')['counts'].get('ChatRow', 0)
@@ -215,6 +216,7 @@ class ChatViewHarness(unittest.TestCase):
         self.assertEqual(self.s.act('counts')['counts'].get('ChatRow', 0), before, 'a selection made or laid out rows again')
         self.assertTrue(self.s.has('chat-row-8'), 'the row is gone after the selection')
 
+    @e2e('focus:terminal-browser')
     def test_split_keys_act_while_the_chat_view_has_focus_and_a_terminal_key_does_not(self):
         # A drag in a row gives Focus to the list, as a click on it does.
         self.s.act('drag', 'chat-row-8', 'chat-row-8')

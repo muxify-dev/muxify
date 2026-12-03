@@ -2,7 +2,7 @@
 
 import unittest
 
-from scripts.verify.sandbox import Sandbox, alive, wait
+from scripts.verify.sandbox import Sandbox, alive, wait, e2e
 
 
 class QuitTerminal(unittest.TestCase):
@@ -16,6 +16,7 @@ class QuitTerminal(unittest.TestCase):
         wait(lambda: s.tmux_ok('list-clients').returncode == 0 and s.tmux('list-clients').strip(),
              'the app did not attach its Terminal')
 
+    @e2e('seam:macos')
     def test_the_quit_keybind_in_the_terminal_quits_the_app(self):
         # The driver performs the keybind on the Terminal itself, as its key does, so libghostty calls back inside it.
         self.s.act('binding', text='quit')

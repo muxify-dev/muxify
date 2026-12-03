@@ -14,7 +14,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame, wait
+from scripts.verify.sandbox import Sandbox, frame, wait, e2e
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 from scripts.verify.topics_sidebar import remembered_session
 
@@ -129,6 +129,7 @@ class CommandPalette(unittest.TestCase):
         self.assertNotEqual(self.s.tmux_ok('has-session', '-t', '=' + session).returncode, 0, 'the Reopen choice created a Session')
         self.s.act('press', 'reopen-choice-reopen')
 
+    @e2e('journey:palette')
     def test_return_on_a_dormant_topic_reopens_it_and_goes_there(self):
         self.write_topic('sw-dormant', 'Sw dormant',
                          sessions=[remembered_session(self.beta, 'sw-dormant', windows=[dict(directory=str(self.beta), name='shell')])])
@@ -142,6 +143,7 @@ class CommandPalette(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after ↩')
         self.assertFalse(self.s.has('reopen-choice-reopen'), '↩ on a Dormant row showed the Reopen choice')
 
+    @e2e('journey:palette')
     def test_typing_sett_finds_a_settled_topic_by_its_title_and_return_shows_its_reopen_choice(self):
         self.write_topic('sw-settled', 'Sw settled', settled_at='2031-01-01T10:00:00Z',
                          sessions=[remembered_session(self.alpha, 'sw-settled', windows=[dict(directory=str(self.alpha), name='shell')])])
@@ -157,6 +159,7 @@ class CommandPalette(unittest.TestCase):
         wait(lambda: 'settled_at' not in self.records().get('sw-settled', {'settled_at': 1}), 'Reopen did not clear settled_at', seconds=15)
         wait(lambda: 'alpha/sw-settled' in self.client_sessions(), 'the client did not go to the reopened Session', seconds=10)
 
+    @e2e('journey:palette')
     def test_launch_row_opens_a_session_with_the_exact_name_in_no_topic(self):
         key = self.session_path_row(self.gamma/'release')
         self.s.open_palette('Go to…')
@@ -171,6 +174,7 @@ class CommandPalette(unittest.TestCase):
         self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', sid)
         self.addCleanup(self.s.show, self.base_window)
 
+    @e2e('journey:palette')
     def test_new_session_on_a_running_session_row_creates_another_in_no_topic(self):
         sid = self.new_session('gamma/main', self.gamma/'main')
         key = self.session_row(sid)
@@ -196,6 +200,7 @@ class CommandPalette(unittest.TestCase):
         self.s.open_palette('Go to…')
         self.search('latecomer', self.session_path_row(late))
 
+    @e2e('seam:terminal')
     def test_paste_path_on_a_session_path_row_types_its_path_at_the_prompt_without_enter(self):
         sid = self.new_session('sw-paste', self.beta)
         window = self.window_of(sid)
@@ -223,6 +228,7 @@ class CommandPalette(unittest.TestCase):
         self.s.act('press', 'Move Session…')
         return self.s.wait_rows(lambda rs: self.s.has('palette-row-new-topic', rs), 'Move did not open')
 
+    @e2e('journey:palette')
     def test_move_makes_a_new_topic_titled_by_the_query_from_the_selected_session(self):
         sid = self.new_session('sw-move-src', self.beta)
         self.s.show(self.window_of(sid))
@@ -309,6 +315,7 @@ class CommandPalette(unittest.TestCase):
         self.s.show(topic_window)
         s.wait_rows(lambda rs: cards(rs) == [], 'selecting a Topic Window did not remove the No Topic card')
 
+    @e2e('journey:palette')
     def test_add_session_names_the_selected_windows_topic_and_moves_a_running_session_into_it(self):
         sid = self.new_session('sw-add-candidate', self.alpha)
         self.write_topic('sw-add-running', 'Sw add running')

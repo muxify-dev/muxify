@@ -38,7 +38,7 @@ import re
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame, wait
+from scripts.verify.sandbox import Sandbox, frame, wait, e2e
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -233,6 +233,7 @@ class InterfaceFontSize(unittest.TestCase):
                 texts.append(text)
         return texts
 
+    @e2e('drawing:font-size')
     def test_at_18_a_topic_cards_title_row_and_a_window_row_grow_by_half_and_show_their_whole_text(self):
         self.addCleanup(self.write_config, '')
         window = self.windows['fs-size'][0]
@@ -252,6 +253,7 @@ class InterfaceFontSize(unittest.TestCase):
         self.assertEqual(self.s.row(card, rs).get('accessibilityLabel'), 'fs-size')
         self.assert_hover_label_shows_only_the_place(row)
 
+    @e2e('drawing:font-size')
     def test_at_18_the_header_and_its_session_name_grow_by_half_and_its_buttons_fit_in_it(self):
         self.addCleanup(self.write_config, '')
         window = self.windows['fs-size'][0]
@@ -383,6 +385,7 @@ class InterfaceFontSize(unittest.TestCase):
     def selected(self, key, rs=None):
         return 'selected=1' in self.s.row(key, rs).get('accessibilityValue', '')
 
+    @e2e('drawing:font-size')
     def test_at_18_a_git_view_list_row_and_the_tab_bar_grow_by_half_and_a_long_file_name_keeps_its_room(self):
         self.addCleanup(self.write_config, '')
         row = GIT_ROW + LONG_NAME
@@ -418,6 +421,7 @@ class InterfaceFontSize(unittest.TestCase):
                                 'the row of %s is %.0f points wide at 12 and %.0f at 18, too narrow for its name'
                                 % (LONG_NAME, small[row][2], large[row][2]))
 
+    @e2e('drawing:font-size')
     def test_at_12_and_18_the_git_view_keys_scrolling_and_a_click_select_the_row_drawn_there(self):
         s = self.s
         self.addCleanup(self.write_config, '')
@@ -570,6 +574,7 @@ class InterfaceFontSize(unittest.TestCase):
                     and row.get('accessibilityValue') == value), None)
         return row and row['accessibilityIdentifier'][len('git-line-'):]
 
+    @e2e('drawing:font-size')
     def test_the_git_view_line_number_gutter_follows_the_terminal_font_size_and_shows_a_5_digit_number_whole(self):
         s = self.s
         self.addCleanup(self.write_config, '')
@@ -656,6 +661,7 @@ class InterfaceFontSize(unittest.TestCase):
                         'the palette, at %s, leaves the App Window, at %s, at %s'
                         % ((x, y, w, h), (app_x, app_y, app_w, app_h), size))
 
+    @e2e('drawing:font-size')
     def test_at_18_a_palette_row_and_the_search_field_grow_by_half_the_title_keeps_its_room_and_the_palette_fits_the_app_window(self):
         s = self.s
         self.addCleanup(self.write_config, '')
@@ -688,6 +694,7 @@ class InterfaceFontSize(unittest.TestCase):
                                 'the row of fs-size is %.0f points wide at 12 and %.0f at 18, too narrow for its title'
                                 % (small[row][2], large[row][2]))
 
+    @e2e('drawing:font-size')
     def test_at_12_and_18_the_palettes_keys_scrolling_and_a_click_choose_the_row_drawn_there(self):
         s = self.s
         self.addCleanup(self.write_config, '')
@@ -758,6 +765,7 @@ class InterfaceFontSize(unittest.TestCase):
         row = self.s.row(key, rs)
         return row.get('accessibilityValue') or row.get('accessibilityLabel')
 
+    @e2e('drawing:font-size')
     def test_at_18_find_in_panes_bar_grows_by_half_shows_its_whole_status_and_fits_over_the_terminal(self):
         s = self.s
         self.addCleanup(self.write_config, '')
@@ -831,6 +839,7 @@ class InterfaceFontSize(unittest.TestCase):
         found = re.search(r'fs-page vw=(\d+)', self.tab_title(rs) or '')
         return found and int(found.group(1))
 
+    @e2e('drawing:font-size')
     def test_at_18_the_browsers_tab_strip_tabs_and_address_field_grow_by_half_and_the_page_keeps_its_zoom(self):
         s = self.s
         self.addCleanup(self.write_config, '')

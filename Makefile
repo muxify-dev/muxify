@@ -60,7 +60,7 @@ test: project
 	./scripts/check-test-sleeps.sh
 	# The verify runner's, the budget lint's and the sandbox's own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py). They never launch the app, so they run here, not in make verify.
 	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox
-	# Each e2e check says why it needs the running app, the suites stay within their budget, and no new fixed sleep comes in.
+	# Each e2e check names its entry of scripts/verify/catalogue.json, each entry stays within its limit, and no new fixed sleep comes in.
 	python3 -m scripts.verify.budget
 	# xcodebuild's parallel output names a failed test but not why, so a failed run prints each failure's message and
 	# line from the result bundle. MUXIFY_TEST_RETRIES (unset or 0: none; CI sets 2) retries a failed test that many
