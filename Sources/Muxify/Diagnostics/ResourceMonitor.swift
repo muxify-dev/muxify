@@ -9,6 +9,9 @@ import OSLog
 /// when it ends, or Diagnostics stops or the app quits while it runs, it writes a `burst` record.
 enum ResourceMonitor {
     private static let queue = DispatchQueue(label: "dev.muxify.resource-monitor", qos: .utility)
+    /// The system log read can take 30 s, so it runs apart from `queue`: the seconds keep coming, and a `closeBurst`
+    /// on the main thread, when Diagnostics stops or the app quits, does not wait for it.
+    private static let systemLogQueue = DispatchQueue(label: "dev.muxify.resource-monitor.system-log", qos: .utility)
     private static let minuteLength: TimeInterval = 60
     private static let burstSampleSeconds = 5
     private static var timer: DispatchSourceTimer?
@@ -20,6 +23,7 @@ enum ResourceMonitor {
     private static var counted: [String: Int] = [:]
     private static var minuteBodies = BodyCounts()
     private static var bursts = BurstDetector()
+    /// Read and set on `systemLogQueue` only.
     private static var systemLogRead = Date()
 
     static func start() {
@@ -32,8 +36,8 @@ enum ResourceMonitor {
             counted = BodyCount.counts
             minuteBodies = BodyCounts()
             bursts = BurstDetector()
-            systemLogRead = Date()
         }
+        systemLogQueue.async { systemLogRead = Date() }
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(100))
         timer.setEventHandler { tick() }
@@ -85,7 +89,7 @@ enum ResourceMonitor {
                                       moving: moving)
             Diagnostics.write(record.record)
         }
-        copySystemLog()
+        systemLogQueue.async { copySystemLog() }
     }
 
     /// Feeds the Burst detector. A Burst takes what was moving from the main thread when it starts, and its samples
