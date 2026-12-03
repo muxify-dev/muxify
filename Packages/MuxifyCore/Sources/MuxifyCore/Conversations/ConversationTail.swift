@@ -16,7 +16,9 @@ final class ConversationTail: @unchecked Sendable {
         var restarted = false
         /// The running sub-agents whose activity is new or changed.
         var activity: [ThreadActivity] = []
-        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && activity.isEmpty }
+        var turns: [TurnSpan] = []
+        fileprivate(set) var revision = 0
+        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && activity.isEmpty && turns.isEmpty }
         fileprivate var grew = false
     }
 
@@ -39,13 +41,14 @@ final class ConversationTail: @unchecked Sendable {
     private var stopped = false
     private var observers: [Int: (Change) -> Void] = [:]
     private var nextObserver = 0
+    private(set) var revision = 0
 
     init(file: URL, kind: AgentKind, opened: @escaping @Sendable () -> Void = {}) {
         self.file = file
         self.kind = kind
         self.opened = opened
         queue = DispatchQueue(label: "dev.muxify.conversation-tail")
-        decoder = TranscriptDecoder(kind: kind)
+        decoder = TranscriptDecoder(kind: kind, collectTurnUpdates: true)
         threads = SubagentThreads(kind: kind, transcript: file)
     }
 
@@ -77,6 +80,14 @@ final class ConversationTail: @unchecked Sendable {
     /// Every Entry and Marker so far. On the tail's queue.
     var entries: [Entry] { decoder.entries }
     var markers: [Marker] { decoder.markers }
+
+    /// On the tail's queue.
+    func turns<S: Sequence>(touching entries: S) -> [TurnSpan] where S.Element == Entry {
+        Set(entries.map(\.turn)).sorted().compactMap { decoder.turns[$0] }
+    }
+
+    var runningTurn: TurnSpan? { decoder.runningTurn }
+
     /// The activity of each running sub-agent so far. On the tail's queue.
     var threadActivity: [ThreadActivity] { activity.current }
 
@@ -101,7 +112,7 @@ final class ConversationTail: @unchecked Sendable {
         // A watch of new folders reads once more, so a file made before the watch began is not missed.
         if watcher?.watch(watchedFolders()) == true { readNewBytes() }
         if hearFile() { readNewBytes() }
-        var change = Change(restarted: restarted)
+        var change = Change(restarted: restarted, turns: decoder.takeTurnUpdates())
         change.grew = decoder.entries.count > announcedEntries || decoder.markers.count > announcedMarkers
         for (index, found) in threads.find(startedBy: decoder.entries) {
             decoder.attach(found, toEntryAt: index)
@@ -112,6 +123,8 @@ final class ConversationTail: @unchecked Sendable {
         announcedEntries = decoder.entries.count
         announcedMarkers = decoder.markers.count
         guard !change.isEmpty else { return }
+        revision += 1
+        change.revision = revision
         for handler in observers.values { handler(change) }
     }
 
@@ -122,7 +135,7 @@ final class ConversationTail: @unchecked Sendable {
     /// A file that got shorter starts again from 0, with a new decoder. Whether it did.
     private func rewindIfShorter() -> Bool {
         guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size]) as? UInt64, size < offset else { return false }
-        decoder = TranscriptDecoder(kind: kind)
+        decoder = TranscriptDecoder(kind: kind, collectTurnUpdates: true)
         threads = SubagentThreads(kind: kind, transcript: file)
         activity = ThreadActivityTracker()
         offset = 0

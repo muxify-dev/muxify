@@ -95,6 +95,30 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    private func turnSpanFrames() throws -> [Data] {
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        let started = try format.parse("2026-12-03T18:27:20.289Z")
+        let ended = try format.parse("2026-12-03T18:27:52.572Z")
+        let now = try format.parse("2026-12-03T18:27:52.634Z")
+        let running = TurnSpan(turn: 1, started: started)
+        let finished = TurnSpan(turn: 1, started: started, ended: ended, durationMs: 32328, end: .done)
+        let entry = ConversationEntry(entry: Entry(index: 0, at: started, role: .user, text: "Run the tests", turn: 1))
+        let head = ConversationHead(agent: .claude, id: "timed", count: 1, status: .working, now: now)
+        let range = ConversationEntriesRequest(conversation: "timed", .range(from: 0, to: 0))
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: HostProtocol.capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation", "turn-spans"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%1"))))),
+            try ProtocolLine.item(id: 1, ConversationItem.head(head)),
+            try ProtocolLine.item(id: 1, ConversationTurn(turn: running)),
+            try ProtocolLine.item(id: 1, ConversationItem.entry(entry)),
+            try ProtocolLine.item(id: 1, ConversationTurn(turn: finished)),
+            try ProtocolLine.item(id: 1, ConversationItem.marker(Marker(before: 1, kind: .compacted, at: now))),
+            try ProtocolLine.request(id: 2, HostRequest.conversationEntries(range)),
+            try ProtocolLine.ok(id: 2, ConversationEntries(entries: [entry], turns: [finished])),
+        ]
+    }
+
     /// The Approvals (`approvals`), pinned in `9-approvals`. The phone copies these frames. A Chat View subscribes with
     /// `watch`; the head lists the open Approval, and its `approval` item comes with its call. The first `answer` wins and
     /// closes it `by: chat`; a later one is refused `answered`, a refusal that is an answer, not a failure. A client that did
@@ -765,7 +789,8 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans"])
+        XCTAssertFalse(HostProtocol.macCapabilities.contains(HostCapability.turnSpans.rawValue))
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -814,6 +839,7 @@ final class ProtocolWireTests: XCTestCase {
         // `try?` would flatten a null item into a failure.
         do { _ = try frame.payload(ProtocolChunk.self); return true } catch {}
         do { _ = try frame.payload(ConversationItem.self); return true } catch {}
+        do { _ = try frame.payload(ConversationTurn.self); return true } catch {}
         do { _ = try frame.payload(FocusEvent.self); return true } catch {}
         do { _ = try frame.payload(TopicDetailItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentItem.self); return true } catch {}
@@ -1041,9 +1067,9 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(10), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(11), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
-                                                                      "10-git-parts"])
+                                                                      "10-git-parts", "11-turn-spans"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1060,7 +1086,14 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try gitPartsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try turnSpanFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                let range = try XCTUnwrap(try ProtocolFrame.decode(try XCTUnwrap(lines.last)))
+                let result = try range.outcome(ConversationEntries.self).get()
+                XCTAssertEqual(result.entries.map(\.entry.turn), [1])
+                XCTAssertEqual(result.turns?.map(\.end), [.done])
+            }
+            if folder.lastPathComponent == "10-git-parts" {
+                XCTAssertEqual(lines, try gitPartsFrames().map { $0.dropLast() }, "the Git View messages still encode as pinned")
             }
             if folder.lastPathComponent == "9-approvals" {
                 XCTAssertEqual(lines, try approvalFrames().map { $0.dropLast() }, "the Approvals' messages still encode as pinned")

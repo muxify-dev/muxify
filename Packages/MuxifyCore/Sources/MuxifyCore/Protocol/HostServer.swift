@@ -169,11 +169,11 @@ public enum HostServer {
             case .subscribe(.focus):
                 host.subscribeFocus(request, nonce: nonce)
             case .subscribe(.conversation(let conversation)):
-                host.subscribe(conversation, approvals: declared(.approvals), for: request, nonce: nonce)
+                host.subscribe(conversation, approvals: declared(.approvals), turnSpans: declared(.turnSpans), for: request, nonce: nonce)
             case .answer(let answer):
                 host.answer(answer, for: request)
             case .conversationEntries(let entries):
-                host.conversationEntries(entries, for: request)
+                host.conversationEntries(entries, turnSpans: declared(.turnSpans), for: request)
             case .say(let say):
                 host.say(say, for: request)
             case .environment(let environmentRequest):
@@ -582,15 +582,30 @@ final class HostEnvironment: @unchecked Sendable {
     /// and Marker as the Agent writes it. Each item is a plain `item`, not an event: events with the same key replace each
     /// other in the writer queue, which would put an Entry of a new conversation before the `head` that resets the client.
     /// The feed calls the sender on a queue of this subscription's own, so a slow client waits for room there.
-    func subscribe(_ conversation: ConversationSubscription, approvals: Bool, for request: ProtocolIncomingRequest, nonce: String?) {
+    func subscribe(_ conversation: ConversationSubscription, approvals: Bool, turnSpans: Bool, for request: ProtocolIncomingRequest,
+                   nonce: String?) {
         Task {
             let publisher = await self.publisher(nonce: nonce)
             delivery.async { [self] in
                 guard !request.isCancelled else { return }
                 if hasState, let snapshot = state.snapshot { conversations.update(snapshot) }
                 let subscription = conversations.subscribe(conversation.target, after: conversation.after, have: conversation.have,
-                                                           approvals: approvals, watch: approvals && conversation.watch) { items in
-                    for item in items where !request.send(item) { return }
+                                                           approvals: approvals, watch: approvals && conversation.watch,
+                                                           turnSpans: turnSpans) { items, turns in
+                    func send(_ item: ConversationItem) -> Bool {
+                        if case .head(var head) = item {
+                            head.now = Date()
+                            return request.send(ConversationItem.head(head))
+                        }
+                        return request.send(item)
+                    }
+                    var remaining = items[...]
+                    if let first = remaining.first, case .head = first {
+                        guard send(first) else { return }
+                        remaining = remaining.dropFirst()
+                    }
+                    for turn in turns where !request.send(ConversationTurn(turn: turn)) { return }
+                    for item in remaining where !send(item) { return }
                 }
                 request.onCancel { subscription.cancel() }
             }
@@ -640,13 +655,13 @@ final class HostEnvironment: @unchecked Sendable {
     }
 
     /// `conversation_entries`: Entries of a conversation that the client holds the id of.
-    func conversationEntries(_ entries: ConversationEntriesRequest, for request: ProtocolIncomingRequest) {
+    func conversationEntries(_ entries: ConversationEntriesRequest, turnSpans: Bool, for request: ProtocolIncomingRequest) {
         let conversations = conversations
         Task {
             do {
                 switch entries.selection {
                 case .range(let from, let to):
-                    request.finish(ConversationEntries(entries: try await conversations.entries(of: entries.conversation, from: from, to: to)))
+                    request.finish(try await conversations.range(of: entries.conversation, from: from, to: to, turnSpans: turnSpans))
                 case .whole(let index):
                     request.finish(ConversationEntries(entries: [try await conversations.entry(of: entries.conversation, at: index)]))
                 }

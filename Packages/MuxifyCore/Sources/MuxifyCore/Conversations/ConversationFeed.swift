@@ -10,6 +10,7 @@ public struct ConversationHead: Equatable, Sendable {
     public var id: String?
     public var count: Int
     public var status: AgentStatus?
+    public var now: Date?
     /// The ids of the open Approvals, for a subscriber that takes them. A client drops an Approval that is not in it.
     public var approvals: [String]
     /// The optional requests the Agent's Chat Adapter takes. Empty for a built-in Agent.
@@ -20,7 +21,7 @@ public struct ConversationHead: Equatable, Sendable {
     public var adapterRestarts: Bool
 
     public init(agent: AgentKind?, id: String?, count: Int, status: AgentStatus?, approvals: [String] = [], verbs: [AdapterVerb] = [],
-                adapterFailure: String? = nil, adapterRestarts: Bool = false) {
+                adapterFailure: String? = nil, adapterRestarts: Bool = false, now: Date? = nil) {
         self.verbs = verbs
         self.adapterFailure = adapterFailure
         self.adapterRestarts = adapterRestarts
@@ -29,6 +30,7 @@ public struct ConversationHead: Equatable, Sendable {
         self.count = count
         self.status = status
         self.approvals = approvals
+        self.now = now
     }
 }
 
@@ -167,8 +169,15 @@ public final class ConversationFeed: @unchecked Sendable {
     /// Chat View shows the Pane.
     public func subscribe(_ target: ConversationTarget, after: Int?, have: String?, approvals: Bool = false, watch: Bool = false,
                           deliver: @escaping @Sendable ([ConversationItem]) -> Void) -> Subscription {
+        subscribe(target, after: after, have: have, approvals: approvals, watch: watch, turnSpans: false) { items, _ in
+            deliver(items)
+        }
+    }
+
+    func subscribe(_ target: ConversationTarget, after: Int?, have: String?, approvals: Bool, watch: Bool, turnSpans: Bool,
+                   deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) -> Subscription {
         let subscription = Subscription(feed: self, target: target, resume: have.flatMap { have in after.map { (after: $0, have: have) } },
-                                        approvals: approvals && watcher != nil, watch: watch, deliver: deliver)
+                                        approvals: approvals && watcher != nil, watch: watch, turnSpans: turnSpans, deliver: deliver)
         lock.lock()
         subscriptions[ObjectIdentifier(subscription)] = subscription
         lock.unlock()
@@ -305,19 +314,25 @@ public final class ConversationFeed: @unchecked Sendable {
     /// Entries `from` to `to`, both included, in index order, cut as the pushed ones are. A `to` past the end stops at the
     /// last Entry. At most `rangeCount` Entries. A conversation of a Chat Adapter is read from it.
     public func entries(of conversation: String, from: Int, to: Int) async throws -> [ConversationEntry] {
+        try await range(of: conversation, from: from, to: to, turnSpans: false).entries
+    }
+
+    func range(of conversation: String, from: Int, to: Int, turnSpans: Bool) async throws -> ConversationEntries {
         guard from >= 0, from <= to else { throw ConversationFeedError.invalidRange("from \(from) to \(to) is not a range of Entries") }
         guard to - from < Self.rangeCount else {
             throw ConversationFeedError.invalidRange("a range holds at most \(Self.rangeCount) Entries, not \(to - from + 1)")
         }
         if let route = adapterRoute(of: conversation) {
             let reply = try await Self.adapting { try await route.process.send(.entries(thread: route.thread, from: from, to: to)) }
-            return (reply.entries ?? []).prefix(Self.rangeCount).map { Self.clipped($0, to: Self.clipBytes) }
+            let entries = (reply.entries ?? []).prefix(Self.rangeCount).map { Self.clipped($0, to: Self.clipBytes) }
+            return ConversationEntries(entries: entries)
         }
         return try await offloaded {
             try self.withTail(of: conversation) { tail in
                 let entries = tail.entries
-                guard from < entries.count else { return [] }
-                return entries[from...min(to, entries.count - 1)].map { Self.clip($0, to: Self.clipBytes) }
+                let slice = entries.dropFirst(from).prefix(to - from + 1)
+                return ConversationEntries(entries: slice.map { Self.clip($0, to: Self.clipBytes) },
+                                           turns: turnSpans ? tail.turns(touching: slice) : nil)
             }
         }
     }
@@ -516,8 +531,9 @@ public final class ConversationFeed: @unchecked Sendable {
         fileprivate let queue = DispatchQueue(label: "dev.muxify.conversation-subscription")
         private let feed: ConversationFeed
         private let target: ConversationTarget
-        private let deliver: @Sendable ([ConversationItem]) -> Void
+        private let send: @Sendable ([ConversationItem], [TurnSpan]) -> Void
         private let takesApprovals: Bool
+        private let takesTurnSpans: Bool
         private let watch: Bool
         /// The open Approvals of the conversation that this subscriber was sent, with the offers they came from, and the
         /// count of Entries when each came: a call after that is new.
@@ -541,6 +557,8 @@ public final class ConversationFeed: @unchecked Sendable {
         private var floor = 0
         private var sentEntries = 0
         private var sentMarkers = 0
+        /// An update queued before the opening read is already in its snapshot.
+        private var openedAtRevision = 0
         /// The earliest time to walk the Transcript folder again for a file that was not found.
         private var nextWalk = Date.distantPast
 
@@ -560,13 +578,18 @@ public final class ConversationFeed: @unchecked Sendable {
         }
 
         fileprivate init(feed: ConversationFeed, target: ConversationTarget, resume: (after: Int, have: String)?, approvals: Bool,
-                         watch: Bool, deliver: @escaping @Sendable ([ConversationItem]) -> Void) {
+                         watch: Bool, turnSpans: Bool, deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) {
             self.feed = feed
             self.target = target
             self.resume = resume
             if case .pane = target { takesApprovals = approvals } else { takesApprovals = false }
             self.watch = watch
-            self.deliver = deliver
+            self.takesTurnSpans = turnSpans
+            self.send = deliver
+        }
+
+        private func deliver(_ items: [ConversationItem], turns: [TurnSpan] = []) {
+            send(items, turns)
         }
 
         /// Ends the follow: no item comes after this returns to its queue.
@@ -714,9 +737,10 @@ public final class ConversationFeed: @unchecked Sendable {
                 guard let self else { return }
                 queue.async { self.changed(change, generation: generation) }
             }
-            deliver(tail.sync { tail in
+            let opening = tail.sync { tail in
                 let entries = tail.entries
-                var start = max(0, entries.count - ConversationFeed.openCount)
+                let recent = max(0, entries.count - ConversationFeed.openCount)
+                var start = recent
                 if let resumed, resumed.have == current.id, resumed.after < entries.count {
                     start = max(start, resumed.after + 1)
                 }
@@ -727,9 +751,18 @@ public final class ConversationFeed: @unchecked Sendable {
                 questions = []
                 let opened = approved(offers, entries: entries)
                 let asked = asking(entries: entries, markers: tail.markers).opened
-                return [.head(head(count: entries.count))] + items(of: tail) + (opened + asked).map(ConversationItem.approval)
+                let openingItems = [.head(head(count: entries.count))] + items(of: tail) + (opened + asked).map(ConversationItem.approval)
                     + tail.threadActivity.map(ConversationItem.threadActivity)
-            })
+                openedAtRevision = tail.revision
+                var turns: [TurnSpan] = []
+                if takesTurnSpans {
+                    // A client that resumes can have all the Entries and still be missing the end of its last turn.
+                    turns = tail.turns(touching: entries[recent...])
+                    if let running = tail.runningTurn, running.turn != turns.last?.turn { turns.append(running) }
+                }
+                return (openingItems, turns)
+            }
+            deliver(opening.0, turns: opening.1)
         }
 
         // MARK: A Chat Adapter
@@ -813,7 +846,8 @@ public final class ConversationFeed: @unchecked Sendable {
                 return again + items(of: tail) + change.activity.map(ConversationItem.threadActivity) + approved(approvals.map(\.offer), entries: entries).map(ConversationItem.approval)
                     + changed + (changed.isEmpty ? [] : [.head(head(count: entries.count))])
             }
-            if !sent.isEmpty { deliver(sent) }
+            let turns = takesTurnSpans && change.revision > openedAtRevision ? change.turns : []
+            if !sent.isEmpty || !turns.isEmpty { deliver(sent, turns: turns) }
         }
 
         // MARK: Approvals
