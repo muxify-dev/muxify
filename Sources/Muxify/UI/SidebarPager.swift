@@ -47,7 +47,6 @@ struct SidebarPager<Topics: View, Sessions: View>: View {
         .onChange(of: motionEnabled, initial: true) { _, motion in slide.update(mode: mode, motionEnabled: motion) }
         #if DEBUG
         .onDisappear { SidebarPagerMotion.forget(slide) }
-        .onChange(of: mode, initial: true) { _, mode in TestDriverCosts.shared.mode = mode }
         #endif
     }
 

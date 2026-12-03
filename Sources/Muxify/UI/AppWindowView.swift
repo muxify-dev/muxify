@@ -9,8 +9,5 @@ struct AppWindowView: View {
     var body: some View {
         ContentView(store: store, configStore: windows.configStore)
             .onChange(of: store.activeEnvironment) { _, _ in windows.updateEnvironment(for: id) }
-            #if DEBUG
-            .overlay(alignment: .bottomTrailing) { IdleClockCost() }
-            #endif
     }
 }

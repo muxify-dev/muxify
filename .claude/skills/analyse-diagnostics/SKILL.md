@@ -42,7 +42,7 @@ Done when each suspect has its digest's leading library and top app frames, its 
 
 - Find each app frame in `Sources/`: `closure_#1_in_X.body.getter` is inside `X`'s body; search for the type and method names.
 - Find each counted view with `grep -rn 'BodyCount.tick("<Name>")' Sources/`; the tick is the first line of its body.
-- In a verify Sandbox's logs, `TestDriver.poll`, `TestDriver.dump` and `TestDriver.value` frames are the harness reading the accessibility tree, and `IdleClockCost` and `CardRebuildCost` (`Sources/Muxify/App/TestDriverCosts.swift`) are the two known patterns brought back on purpose. Name them as such.
+- In a verify Sandbox's logs, `TestDriver.poll`, `TestDriver.dump` and `TestDriver.value` frames are the harness reading the accessibility tree. Name them as such.
 
 Check both known patterns against every suspect:
 
