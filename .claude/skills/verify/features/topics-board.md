@@ -2,7 +2,7 @@
 
 The user groups Sessions into Topics. Each Topic is a card in the Sidebar. Cards above the Bench line are on the Board; cards below it wait on the Bench. Settled Topics go to the Settled group, and Reopen brings them back with their Windows.
 
-Suites: `topics_cards_sidebar` `topics_bench_sidebar` `topics_bench_scroll_sidebar` `topics_board_sessions_sidebar` `topics_dormant_session_sidebar` `topics_groups_sidebar` `topics_option_sidebar` `topics_overflow_sidebar` `topics_reopen_at_launch` `topics_session_order_sidebar` `topics_tags_sidebar` `topics_worktrees_sidebar` `topics_unread`
+Suites: `topics_cards_sidebar` `sidebar_layout` `topics_bench_sidebar` `topics_bench_scroll_sidebar` `topics_board_sessions_sidebar` `topics_dormant_session_sidebar` `topics_groups_sidebar` `topics_option_sidebar` `topics_reopen_at_launch` `topics_session_order_sidebar` `topics_tags_sidebar` `topics_worktrees_sidebar` `topics_unread`
 Guards: `Sources/Muxify/Topics/*` `Sources/Muxify/UI/Bench*` `Sources/Muxify/UI/Board*` `Sources/Muxify/UI/SidebarCard*` `Sources/Muxify/UI/CardTags.swift` `Sources/Muxify/UI/TopicGroupBlock.swift` `Sources/Muxify/UI/TopicMembershipMenu.swift` `Sources/Muxify/UI/DropPlacement+Topics.swift` `Sources/Muxify/UI/ListDrag.swift` `Sources/Muxify/UI/Pill.swift` `Sources/Muxify/Workspace/WorkspaceStore*` `Sources/MuxifyCLI/Topic*` `scripts/verify/topics_sidebar.py` `scripts/verify/topic_records.py`
 
 ## Sub-features
@@ -12,7 +12,7 @@ Guards: `Sources/Muxify/Topics/*` `Sources/Muxify/UI/Bench*` `Sources/Muxify/UI/
 - `board-sessions` puts a Session with no Topic on the Board as a Board Session, and keeps it Dormant at its position after a tmux restart (`topics_board_sessions_sidebar`, `topics_dormant_session_sidebar`).
 - `settled` lists Settled Topics in the Settled group with a Reopen link (`topics_groups_sidebar`).
 - `topic-option` reads the tmux Topic option and the Topic records in the state database (`topics_option_sidebar`).
-- `overflow` shows the `N more below` pill when the Board does not fit (`topics_overflow_sidebar`).
+- `overflow` shows the `N more below` pill when the Board does not fit (`sidebar_layout`).
 - `reopen-at-launch` Reopens Dormant Topics at launch with `topics.reopen_at_launch` (`topics_reopen_at_launch`).
 - `session-order` orders a Topic's Sessions by creation or as the user moved them (`topics_session_order_sidebar`).
 - `tags` shows Tag Marks and Tag chips on cards (`topics_tags_sidebar`).

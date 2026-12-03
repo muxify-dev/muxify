@@ -1,9 +1,10 @@
-"""Where the Sidebar puts its parts: the Settled group at the bottom of the panel, under the Board,
-the Agents section, Pane rows, card title lines and open Session cards that the Config can decide, and the accessibility elements of the
-card lists.
+"""Where the Sidebar puts its parts: the Settled group at the bottom of the panel, under the Board, an open card's
+header, the "more below" pill, the Agents section, Pane rows, card title lines and open Session cards that the Config
+can decide, and the accessibility elements of the card lists.
 
-This suite has its own sandbox with few Topics, so the Board is shorter than the Sidebar. In the
-topics_*_sidebar suites the list grows with every check, and a position would depend on the order of the checks.
+This suite has its own sandbox with few Topics, so the Board is shorter than the Sidebar. In the topics_*_sidebar
+suites the list grows with every check, and a position would depend on the order of the checks. A row that needs a
+longer Board or Settled group adds its Topics, and its clean-up removes them.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.sidebar_layout
@@ -12,10 +13,14 @@ Run from the repo root after `make build`:
 import re
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame, e2e
+from scripts.verify.sandbox import Sandbox, frame, wait, e2e
 from scripts.verify.topic_records import TopicRecords
 
 SHELL = '/bin/zsh -f'
+# The Topics of the fixture that the Board shows while the Settled group is closed.
+BOARD_TOPICS = {'topic-layout-open', 'topic-layout-other'}
+# The height of the band that the "more below" pill lies in (EdgePill.height).
+PILL = 30
 
 
 class SidebarLayout(unittest.TestCase):
@@ -45,8 +50,108 @@ class SidebarLayout(unittest.TestCase):
     def write_config(cls, sidebar):
         cls.config.write_text('sessions:\n  paths:\n    - path: ' + str(cls.project) + '\n' + sidebar)
 
+    def run_rows(self, rows):
+        """Each row in its own subTest. A row's clean-ups run when it ends, so the next row starts from the Topics, the
+        Sessions and the client that the suite's fixture gave."""
+        for name, row in rows:
+            with self.subTest(name):
+                try:
+                    self.board_at_rest()
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def board_at_rest(self):
+        """The Board of the fixture: its two Topics, and the Settled group closed."""
+        self.s.show_sidebar_mode('board')
+        rs = self.s.wait_rows(lambda rs: self.s.has('settled-topics', rs), 'no Settled group')
+        if self.expanded('settled-topics', rs):
+            self.s.act('press', 'settled-topics')
+        self.s.wait_rows(lambda rs: not self.expanded('settled-topics', rs) and set(self.topic_rows(rs)) == BOARD_TOPICS,
+                         lambda: 'the Board does not show only the fixture\'s Topics: %s' % self.topic_rows(self.s.rows()))
+
+    def put_topic(self, topic_id, title, **fields):
+        self.addCleanup(self.store.remove, topic_id)
+        self.store.put(dict(id=topic_id, title=title, slug=topic_id, **fields))
+
+    def expanded(self, key, rs):
+        return self.s.row(key, rs).get('accessibilityValue', '').startswith('expanded')
+
+    def topic_rows(self, rs):
+        """Topic header rows in Sidebar order."""
+        return [key for key in self.s.ids(rs)
+                if key.startswith('topic-') and '-session-' not in key and not key.startswith('topic-window-')
+                and not key.endswith('-more')]
+
+    def open_card(self, key):
+        """Opens a card and lists all its rows. A move of the client can open the card just before the press, and the
+        press then closes it, so the press repeats until the card stays open."""
+        def opened():
+            rs = self.s.wait_rows(lambda rs: self.s.has(key, rs), 'no card ' + key)
+            if self.expanded(key, rs):
+                return rs
+            self.s.act('press', key)
+            try:
+                return self.s.wait_rows(lambda rs: self.expanded(key, rs), key + ' did not open', seconds=2)
+            except AssertionError:
+                return None
+        if self.s.has(key + '-more', wait(opened, key + ' did not open')):
+            self.s.act('press', key + '-more')
+            self.s.wait_rows(lambda rs: not self.s.has(key + '-more', rs), key + ' did not list all its rows')
+
+    def more_below(self, rs):
+        found = re.search(r'(\d+) more below', self.s.row('topics-more-below', rs).get('accessibilityLabel', ''))
+        return int(found.group(1)) if found else None
+
+    def cards_below_list(self, rs):
+        """The cards that end below the Board or in the band of the "more below" pill, which covers them, in list
+        order."""
+        edge, _ = frame(self.s.row('topics-list', rs))
+        return [key for key in self.cards_in_list(rs) if frame(self.s.row(key, rs))[0] < edge + PILL - 1]
+
+    def cards_in_list(self, rs):
+        """The Topic, Board Session and No Topic cards of the Board, in list order."""
+        return [key for key in self.s.ids(rs)
+                if key in self.topic_rows(rs) or (key.startswith(('board-session-', 'no-topic-session-')) and not key.endswith('-more'))]
+
     @e2e('drawing:sidebar-layout')
-    def test_settled_group_sits_at_the_bottom_of_the_panel(self):
+    def test_a_click_tool_reaches_each_card_through_an_element_of_its_own(self):
+        self.run_rows([
+            ('no element in the Topics list covers two Topic cards', lambda: self.assert_no_element_spans_two_cards(
+                'topics-list', ['topic-layout-open', 'topic-layout-other'])),
+            ('no element in the Sessions list covers two Session cards', self.no_element_covers_two_session_cards),
+            ('a closed Topic card takes the click on its title line', self.closed_card_takes_the_click_on_its_title_line),
+        ])
+
+    def no_element_covers_two_session_cards(self):
+        self.addCleanup(self.s.show_sidebar_mode, 'board')
+        self.s.show_sidebar_mode('sessions')
+        self.assert_no_element_spans_two_cards('sessions-list', ['session-' + sid for sid in self.sessions])
+
+    def closed_card_takes_the_click_on_its_title_line(self):
+        key = 'topic-layout-other'
+        if self.expanded(key, self.s.rows()):
+            self.s.act('press', key)
+        row = self.s.row(key, self.closed(key))
+        bottom, top = frame(row)
+        x, y = map(float, re.findall(r'-?[\d.]+', row['accessibilityActivationPoint']))
+        # The title is the first line of a closed card; the summary line is under it, in the lower half.
+        self.assertTrue(bottom + (top - bottom) / 2 < y < top,
+                        'the activation point %.0f is not in the upper half of the header %.0f..%.0f' % (y, bottom, top))
+
+    @e2e('drawing:sidebar-layout')
+    def test_each_group_and_pill_sits_where_it_should(self):
+        self.run_rows([
+            ('the closed Settled group sits at the bottom of the panel', self.closed_group_sits_at_the_bottom),
+            ('an opened group grows up from the bottom with its Topics under its row', self.opened_group_grows_up),
+            ('an open group with more cards than its block keeps its row in view', self.open_group_keeps_its_row_in_view),
+            ('an open card\'s header stays at the top of the list while its rows scroll', self.open_cards_header_stays_at_the_top),
+            ('the "more below" pill counts the hidden cards, scrolls to them and goes away at the end',
+             self.more_below_pill_counts_and_scrolls),
+            ('the "more below" pill slides out with the end of the list', self.more_below_pill_slides_out),
+        ])
+
+    def closed_group_sits_at_the_bottom(self):
         rs = self.s.wait_rows(lambda rs: all(self.s.has(key, rs) for key in ['topics-list', 'topic-layout-open', 'settled-topics']),
                               'the Board does not show the open Topic and the Settled group')
         list_bottom, list_top = frame(self.s.row('topics-list', rs))
@@ -57,6 +162,124 @@ class SidebarLayout(unittest.TestCase):
                         'Settled starts %.0f points away from the end of the Board' % (list_bottom - settled_top))
         self.assertGreater(topic_bottom - settled_top, 100,
                            'the group follows the Topics instead of the bottom of the panel')
+
+    def opened_group_grows_up(self):
+        closed_bottom, _ = frame(self.s.row('settled-topics'))
+        self.addCleanup(lambda: self.expanded('settled-topics', self.s.rows()) and self.s.act('press', 'settled-topics'))
+        self.s.act('press', 'settled-topics')
+        rs = self.s.wait_rows(lambda rs: self.s.has('topic-layout-settled', rs), 'the Settled group did not open')
+        row_bottom, row_top = frame(self.s.row('topic-layout-settled', rs))
+        open_bottom, _ = frame(self.s.row('settled-topics', rs))
+        self.assertLessEqual(row_top, open_bottom + 1, 'the Settled Topic is not under the Settled row')
+        self.assertGreater(open_bottom - closed_bottom, 10, 'the Settled row did not move up when the group opened')
+        # The block of the open group puts 6 points of padding around its cards.
+        self.assertLess(abs(row_bottom - 6 - closed_bottom), 4, 'the opened group does not end at the bottom of the panel')
+
+    def assert_group_row_in_view(self, rs, when):
+        floor = frame(self.s.row('agents-header', rs))[1]
+        ceiling = frame(self.s.row('topics-list', rs))[0]
+        bottom, top = frame(self.s.row('settled-topics', rs))
+        self.assertTrue(floor <= bottom and top <= ceiling,
+                        '%s: the Settled row %s is not between the Board and the Agents section (%s..%s)'
+                        % (when, (bottom, top), floor, ceiling))
+
+    def open_group_keeps_its_row_in_view(self):
+        s = self.s
+        for number in range(12):
+            self.put_topic('layout-in-view-%02d' % number, 'In view %02d' % number,
+                           settled_at='2030-02-%02dT10:00:00Z' % (28 - number))
+        self.addCleanup(lambda: self.expanded('settled-topics', s.rows()) and s.act('press', 'settled-topics'))
+        s.act('press', 'settled-topics')
+        # layout-settled was Settled first, so its card ends the group.
+        last = 'topic-layout-settled'
+        rs = s.wait_rows(lambda rs: self.expanded('settled-topics', rs) and s.has(last, rs) and s.has('topic-layout-in-view-11', rs),
+                         'the Settled header did not open its group of 13 Topics')
+        self.assertLess(frame(s.row(last, rs))[1], frame(s.row('agents-header', rs))[1],
+                        'the 13 Settled cards fit in their block, so the row proves nothing')
+        self.assert_group_row_in_view(rs, 'Settled open')
+        s.reveal(last)
+        rs = s.rows()
+        self.assertGreaterEqual(frame(s.row(last, rs))[0], frame(s.row('agents-header', rs))[1],
+                                'revealing the last Settled card did not scroll it into its block above the Agents section')
+        self.assert_group_row_in_view(rs, 'Settled scrolled to its last card')
+
+    def open_cards_header_stays_at_the_top(self):
+        s = self.s
+        self.put_topic('layout-sticky', 'Layout sticky')
+        sid = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'layout-sticky', '-c', str(self.project), SHELL)
+        self.addCleanup(s.tmux_ok, 'kill-session', '-t', sid)
+        s.tmux('set-option', '-t', sid, '@muxify_topic', 'layout-sticky')
+        for _ in range(59):
+            s.tmux('new-window', '-d', '-t', sid + ':', '-c', str(self.project), SHELL)
+        windows = s.tmux('list-windows', '-t', sid, '-F', '#{window_id}').split()
+        # The clean-ups run last first: the client leaves the Session before it ends.
+        self.addCleanup(s.show, s.tmux('display-message', '-p', '-t', self.sessions[0] + ':', '#{window_id}'))
+        s.show(windows[0])
+        self.open_card('topic-layout-sticky')
+        # reveal scrolls the last row to the top of the list, so the card's header would be far above it.
+        s.reveal('topic-window-' + windows[-1])
+        rs = s.wait_rows(lambda rs: s.has('topic-layout-sticky', rs) and s.has('topics-list', rs), 'the card or the list left the dump')
+        _, list_top = frame(s.row('topics-list', rs))
+        _, header_top = frame(s.row('topic-layout-sticky', rs))
+        self.assertLess(abs(header_top - list_top), 3, 'the header is not at the top of the list: header top %s, list top %s, row %s'
+                        % (header_top, list_top, frame(s.row('topic-window-' + windows[-1], rs))))
+
+    def add_overflow_topics(self, prefix):
+        """30 Topics after the fixture's, more than the Board shows; returns their card ids in list order."""
+        cards = ['topic-layout-%s-%02d' % (prefix, number) for number in range(30)]
+        for card in cards:
+            self.put_topic(card[len('topic-'):], card[-2:])
+        self.s.wait_rows(lambda rs: set(cards) <= set(self.topic_rows(rs)),
+                         lambda: 'the Board does not show the 30 %s Topics: %s' % (prefix, self.topic_rows(self.s.rows())))
+        return cards
+
+    def more_below_pill_counts_and_scrolls(self):
+        s = self.s
+        self.add_overflow_topics('overflow')
+        rs = s.wait_rows(lambda rs: (self.more_below(rs) or 0) > 0, 'a Board of 32 Topics shows no "more below" pill')
+        hidden = self.cards_below_list(rs)
+        self.assertEqual(self.more_below(rs), len(hidden),
+                         'the line %r does not count the cards below the list: %s' % (s.row('topics-more-below', rs), hidden))
+
+        s.act('press', 'topics-more-below')
+        list_top = frame(s.row('topics-list', rs))[1]
+        rs = s.wait_rows(lambda rs: abs(frame(s.row(hidden[0], rs))[1] - list_top) < 12,
+                         'a click on the line did not scroll the first hidden card %s to the top of the list' % hidden[0])
+        self.assertEqual(self.more_below(rs), len(self.cards_below_list(rs)),
+                         'after the click, the line %r does not count the cards below the list' % s.row('topics-more-below', rs))
+        self.assertLess(self.more_below(rs), len(hidden), 'the click did not reduce the count')
+
+        s.reveal(self.topic_rows(rs)[-1])
+        end = s.wait_rows(lambda rs: not s.has('topics-more-below', rs),
+                          'the "more below" pill stays when the list is scrolled to its end')
+        self.assertEqual(frame(s.row('topics-list', end)), frame(s.row('topics-list', rs)),
+                         'the Board changed its size when the line went away, so its cards moved')
+
+    def more_below_pill_slides_out(self):
+        s = self.s
+        self.add_overflow_topics('slide')
+        # The pill slides with the last card. The client goes to a Session with no Topic, whose card then ends the list
+        # under the Bench line, so no Bench line comes after the last card.
+        sid = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'layout-no-topic', '-c', str(self.project), SHELL)
+        self.addCleanup(s.tmux_ok, 'kill-session', '-t', sid)
+        self.addCleanup(s.show, s.tmux('display-message', '-p', '-t', self.sessions[0] + ':', '#{window_id}'))
+        s.show(s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}'))
+        s.wait_rows(lambda rs: self.cards_in_list(rs)[-1:] == ['no-topic-session-' + sid],
+                    lambda: 'the card of the Session with no Topic does not end the list: %s' % self.cards_in_list(s.rows())[-3:])
+
+        def line_drop(rs):
+            """How far the line is below its place at the bottom of the list."""
+            return frame(s.row('topics-list', rs))[0] - frame(s.row('topics-more-below', rs))[0]
+
+        # The list's padding is 4 points below the last card, and the pill's band is 30 points high.
+        s.act('scroll', 'topics-list', from_end=200)
+        s.wait_rows(lambda rs: s.has('topics-more-below', rs) and line_drop(rs) == 0,
+                    'far from the end, the line is not at the bottom of the list')
+        s.act('scroll', 'topics-list', from_end=14)
+        s.wait_rows(lambda rs: s.has('topics-more-below', rs) and abs(line_drop(rs) - 20) <= 1,
+                    'with the last card 10 points below the edge, the line did not move down 20 points with it')
+        s.act('scroll', 'topics-list', from_end=0)
+        s.wait_rows(lambda rs: not s.has('topics-more-below', rs), 'at the end of the list, the line stays')
 
     def move_client(self, sid):
         for tty in self.s.tmux('list-clients', '-F', '#{client_tty}').split():
@@ -128,43 +351,6 @@ class SidebarLayout(unittest.TestCase):
                     and list_bottom <= frame(row)[0] and frame(row)[1] <= list_top
                     and sum(frame(row)[0] <= bottom and top <= frame(row)[1] for bottom, top in cards) > 1]
         self.assertEqual(spanning, [], 'elements in %s cover more than one card' % list_key)
-
-    @e2e('drawing:sidebar-layout')
-    def test_no_element_in_the_topics_list_covers_two_topic_cards(self):
-        self.assert_no_element_spans_two_cards('topics-list', ['topic-layout-open', 'topic-layout-other'])
-
-    @e2e('drawing:sidebar-layout')
-    def test_no_element_in_the_sessions_list_covers_two_session_cards(self):
-        self.s.show_sidebar_mode('sessions')
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        self.assert_no_element_spans_two_cards('sessions-list', ['session-' + sid for sid in self.sessions])
-
-    @e2e('drawing:sidebar-layout')
-    def test_a_click_tool_clicks_a_closed_topic_card_on_its_title_line(self):
-        key = 'topic-layout-other'
-        rs = self.s.wait_rows(lambda rs: self.s.has(key, rs), 'no card for the Topic')
-        if self.s.row(key, rs).get('accessibilityValue', '').startswith('expanded'):
-            self.s.act('press', key)
-        row = self.s.row(key, self.closed(key))
-        bottom, top = frame(row)
-        x, y = map(float, re.findall(r'-?[\d.]+', row['accessibilityActivationPoint']))
-        # The title is the first line of a closed card; the summary line is under it, in the lower half.
-        self.assertTrue(bottom + (top - bottom) / 2 < y < top,
-                        'the activation point %.0f is not in the upper half of the header %.0f..%.0f' % (y, bottom, top))
-
-    @e2e('drawing:sidebar-layout')
-    def test_an_opened_group_grows_up_from_the_bottom_with_its_topics_under_its_row(self):
-        rs = self.s.wait_rows(lambda rs: self.s.has('settled-topics', rs), 'no Settled group')
-        closed_bottom, _ = frame(self.s.row('settled-topics', rs))
-        self.s.act('press', 'settled-topics')
-        self.addCleanup(lambda: self.s.act('press', 'settled-topics'))
-        rs = self.s.wait_rows(lambda rs: self.s.has('topic-layout-settled', rs), 'the Settled group did not open')
-        row_bottom, row_top = frame(self.s.row('topic-layout-settled', rs))
-        open_bottom, _ = frame(self.s.row('settled-topics', rs))
-        self.assertLessEqual(row_top, open_bottom + 1, 'the Settled Topic is not under the Settled row')
-        self.assertGreater(open_bottom - closed_bottom, 10, 'the Settled row did not move up when the group opened')
-        # The block of the open group puts 6 points of padding around its cards.
-        self.assertLess(abs(row_bottom - 6 - closed_bottom), 4, 'the opened group does not end at the bottom of the panel')
 
     def test_sidebar_panes_true_shows_pane_rows_whatever_the_view_menu_says(self):
         rs = self.s.wait_rows(lambda rs: self.s.has('topic-layout-open', rs), 'no row for the open Topic')

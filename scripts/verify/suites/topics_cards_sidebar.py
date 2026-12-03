@@ -428,22 +428,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         rs = s.wait_rows(lambda rs: all(s.has('topic-window-' + w, rs) for w in windows), 'N more did not list the hidden rows')
         self.assertFalse(s.has('topic-card-more-more', rs), 'N more stays after every row shows')
 
-    @e2e('drawing:sidebar-layout')
-    def test_an_open_cards_header_stays_at_the_top_of_the_list_while_its_rows_scroll(self):
-        s = self.s
-        self.write_topic('card-sticky', 'Card sticky')
-        sid = self.new_session('card-sticky', self.beta, topic='card-sticky')
-        windows = self.windows(sid, 60)
-        self.select_window(windows[0])
-        self.expand('topic-card-sticky')
-        # reveal scrolls the last row to the top of the list, so the card's header would be far above it.
-        rs = s.reveal('topic-window-' + windows[-1])
-        rs = s.wait_rows(lambda rs: s.has('topic-card-sticky', rs) and s.has('topics-list', rs), 'the card or the list left the dump')
-        _, list_top = frame(s.row('topics-list', rs))
-        _, header_top = frame(s.row('topic-card-sticky', rs))
-        self.assertLess(abs(header_top - list_top), 3, 'the header is not at the top of the list: header top %s, list top %s, row %s'
-                        % (header_top, list_top, frame(s.row('topic-window-' + windows[-1], rs))))
-
     def test_go_to_session_on_a_session_card_goes_to_the_sessions_active_window(self):
         s = self.s
         self.addCleanup(self.s.show_sidebar_mode, 'board')
