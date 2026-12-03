@@ -2,7 +2,7 @@
 
 The Git View shows the git state of the shown Pane's checkout in the Terminal's place. The user reads Changes and diffs, History and Branches, and runs git operations with single keys: checkout, stash, discard, merge, rebase, reset, cherry-pick, fetch, push and pull.
 
-Suites: `git_view_diff` `git_view_changes` `git_view_branches` `git_view_merge_rebase` `git_view_reset_cherry_pick` `git_view_remotes` `git_view_diagnostics`
+Suites: `git_view_diff` `git_view_changes` `git_view_branches` `git_view_merge_rebase` `git_view_reset_cherry_pick` `git_view_remotes` `diagnostics`
 Guards: `Sources/Muxify/Git/*` `Sources/Muxify/UI/Git*` `Sources/Muxify/UI/HeaderGitButton.swift` `Sources/MuxifyCLI/TopicGit.swift` `scripts/verify/git_view_fixture.py`
 
 ## Sub-features

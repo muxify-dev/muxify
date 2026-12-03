@@ -13,7 +13,7 @@ Guards: `Sources/Muxify/App/*` `Sources/Muxify/UI/AppWindowView.swift` `Sources/
 - `font-size` scales Muxify's own text with `ui.font_size` (`interface_font_size`).
 - `permissions` lists the Grants that macOS checks for the Session Helper (`permissions_window`).
 - `update` shows the Update Button and the Update Popover from a feed (`update`).
-- `diagnostics` writes minute records, Bursts and Freezes to the Diagnostics log (`diagnostics`).
+- `diagnostics` writes minute records, Bursts, Freezes and the Git View's times to the Diagnostics log (`diagnostics`).
 - `remote-host` shows a Host's Topics and Config in a Remote App Window (`remote_host_topics`).
 
 ## How to get to it (user POV)
@@ -41,4 +41,4 @@ Preconditions:
 - `interface_font_size` uses a fake hover on a Window row. A real pointer that moves over the Sandbox's App Window can close the hover label, so the check hovers again until the row's own label opens.
 - The `app_window` menu bar check compares with `scripts/verify/fixtures/app_window_menu_bar.txt`. A menu change updates that file in the same commit.
 - `remote_host_topics` sets `sandbox.debug_host_cli = False` so its Host `muxify` serves. Read "Sandbox guarantees" in `scripts/verify/README.md` before you copy that.
-- `diagnostics` is long, about 98 seconds (measured). Run one check with `-k` while you edit.
+- `diagnostics` is long, about 72 seconds (measured). Run one check with `-k` while you edit.

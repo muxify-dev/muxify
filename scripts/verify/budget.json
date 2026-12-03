@@ -1,5 +1,5 @@
 {
-  "checks": 301,
+  "checks": 294,
   "unreasoned": [
     "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change",
     "agents_unread.AgentsUnread.test_git_view_visit_preserves_unread",
@@ -184,7 +184,6 @@
     "seam:agent-hooks": 4,
     "seam:browser-cli": 5,
     "seam:conversation": 3,
-    "seam:diagnostics": 8,
     "seam:git": 3,
     "seam:host": 5,
     "seam:macos": 7,
