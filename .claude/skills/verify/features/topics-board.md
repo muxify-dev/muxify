@@ -7,7 +7,7 @@ Guards: `Sources/Muxify/Topics/*` `Sources/Muxify/UI/Bench*` `Sources/Muxify/UI/
 
 ## Sub-features
 
-- `topic-cards` moves a Window to a Topic, opens and closes a card, goes to a Topic's Last Window, Forgets a Topic (`topics_cards_sidebar`).
+- `topic-cards` follows the life of a Topic from New Topic to Forget, opens and closes a card, goes to a Topic's Last Window (`topics_cards_sidebar`).
 - `bench` keeps cards below the Bench line, Unbench and Bench, the `more above` control, a smooth Bench scroll (`topics_bench_sidebar`, `topics_bench_scroll_sidebar`).
 - `board-sessions` puts a Session with no Topic on the Board as a Board Session, and keeps it Dormant at its position after a tmux restart (`topics_board_sessions_sidebar`, `topics_dormant_session_sidebar`).
 - `settled` lists Settled Topics in the Settled group with a Reopen link (`topics_groups_sidebar`).

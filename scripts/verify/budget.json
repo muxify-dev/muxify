@@ -1,5 +1,5 @@
 {
-  "checks": 345,
+  "checks": 333,
   "unreasoned": [
     "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change",
     "agents_unread.AgentsUnread.test_git_view_visit_preserves_unread",
@@ -181,7 +181,6 @@
     "journey:git-loop": 5,
     "journey:palette": 6,
     "journey:session-end": 3,
-    "journey:topic-life": 13,
     "journey:worktree": 3,
     "perf:approval": 2,
     "perf:large-transcript": 2,
@@ -230,7 +229,6 @@
     "scripts/verify/suites/tmux_events.py": 2,
     "scripts/verify/suites/topics_bench_scroll_sidebar.py": 1,
     "scripts/verify/suites/topics_bench_sidebar.py": 1,
-    "scripts/verify/suites/topics_cards_sidebar.py": 3,
     "scripts/verify/suites/topics_option_sidebar.py": 1,
     "scripts/verify/suites/topics_session_order_sidebar.py": 1,
     "scripts/verify/suites/topics_tags_sidebar.py": 1,

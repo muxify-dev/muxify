@@ -621,12 +621,29 @@
     ],
     "asserts": "New Topic from Commands goes back to the search, and Close after a title makes no Topic."
   },
+  "palette_actions.PaletteActions.test_move_pane_creates_the_typed_topic_and_keeps_the_other_pane": {
+    "swift": [
+      "PaletteCatalogTests.testMoveOffersOtherOpenTopicsBlocksAnOccupiedOneAndEndsWithNewTopicTitledByTheQuery",
+      "PaletteCatalogTests.testTheWindowScopeOfMoveMovesTheWholeWindowIntoTheNewTopicThatTheQueryTitles",
+      "TopicServiceSessionTests.testMoveToANewTopicAcceptsATitleAndKeepsThePane",
+      "TopicServiceSessionTests.testMovePaneToExistingOrNewTopicKeepsItsProcessAndOtherPanes"
+    ],
+    "asserts": "Move offers New Topic titled by the query and accept sends move(to: newTopic(title)); the service on a real tmux server makes the record with that title, moves the Pane, keeps its process and the other Pane"
+  },
   "palette_actions.PaletteActions.test_move_window_keeps_both_panes_together": {
     "swift": [
       "PaletteCatalogTests.testTheWindowScopeOfMoveMovesTheWholeWindowIntoTheNewTopicThatTheQueryTitles",
       "CLIWindowAndSessionIntegrationTests.testWindowMoveMovesTheCallerPanesWindowIntoTheNamedTopic"
     ],
     "asserts": "The Window scope of Move sends a move of the whole Window (all its Panes) into the new Topic."
+  },
+  "palette_actions.PaletteActions.test_new_window_with_active_tab_moves_the_tab_into_the_new_window": {
+    "swift": [
+      "PaletteCatalogTests.testMovePaneWithTheActiveTabToANewWindowTakesTheTabIntoThatWindow",
+      "TopicServiceSessionTests.testMovePaneToNewWindowStaysInItsSessionAndSetsTheTitle",
+      "BrowserTests.testMovingTabPreservesWebViewAndBackForwardHistory"
+    ],
+    "asserts": "new: Move Pane with the Tab included, to a new Window, sends the Pane move and puts the active Tab in the Browser of the Window the move made, the old Window keeps none; the service makes the new Window in the same Session on tmux; Browser.moveTab keeps the page"
   },
   "palette_choose_unbenched.PaletteChooseUnbenched.test_command_return_on_a_position_gives_the_cards_with_none_their_list_order_and_ends": {
     "swift": [
@@ -687,6 +704,14 @@
       "BenchTests.testSettleOfTheOnlyTopicSaysThatNoTopicOpensNext"
     ],
     "asserts": "Settle of the only Topic says that No Topic opens next."
+  },
+  "palette_next_topic.PaletteNextTopic.test_settle_opens_the_topic_below": {
+    "swift": [
+      "BenchTests.testTheNextTopicIsTheNextCardThatShowsElseTheFirstInPlayCard",
+      "RouterTests.testNextTopicUsesItsEntryWindowAfterTheNextRead",
+      "TopicServiceTests.testSettleKillsOrKeepsEachSessionAsChosen"
+    ],
+    "asserts": "the next Topic after a card is the card below it; after Settle the app goes to the next Topic's entry Window at its next read; Settle kills the chosen Sessions. The journey proves the Settle note and the move to the next (Dormant) Topic in the app"
   },
   "palette_tags.PaletteTags.test_a_lone_hash_in_new_topic_suggests_every_config_tag_in_config_order_with_no_topic_too": {
     "swift": [
@@ -1114,6 +1139,14 @@
       "BenchTests.testPinnedCardsAlwaysShowAndDoNotCountTowardInPlay"
     ],
     "asserts": "Pin moves a lower card to the top with only the pinned rows marked pinned"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_pressing_a_dormant_topic_card_reopens_it_without_the_reopen_choice": {
+    "swift": [
+      "TopicGroupsTests.testGoingToADormantCardReopensItAtOnceWithNoReopenChoice",
+      "TopicStoreTests.testReopenUsesCurrentPinAndDoesNotMoveAnAlreadyReopenedTopicAgain",
+      "TopicServiceTests.testReopenCreatesTheRememberedSessionsAndWindowsOfASettledTopic"
+    ],
+    "asserts": "new: going to a Dormant Topic sends one Reopen request and does not show the Reopen choice page; the store test: Reopen of a Topic does not move its card; the journey proves Reopen creates the remembered Windows in tmux"
   },
   "topics_cards_sidebar.TopicsCardsSidebar.test_rename_palette_renames_the_topic_and_its_session": {
     "swift": [

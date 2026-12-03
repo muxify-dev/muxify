@@ -6,7 +6,7 @@ BrowserPanel exposes Submit so navigation does not take focus.
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait, e2e
+from scripts.verify.sandbox import Sandbox, wait
 from scripts.verify.topic_records import TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -92,23 +92,6 @@ class PaletteActions(unittest.TestCase):
         self.assertEqual(self.s.tmux('list-panes', '-a', '-F', '#{session_id} #{window_id} #{pane_id}'), before)
         self.assertEqual(self.records(), records)
 
-    @e2e('journey:topic-life')
-    def test_move_pane_creates_the_typed_topic_and_keeps_the_other_pane(self):
-        self.open_move()
-        self.s.type_query('Named Pane Topic')
-        rs = self.s.wait_rows(lambda rs: 'Named Pane Topic' in self.s.row('palette-row-new-topic', rs).get('accessibilityLabel', ''),
-                              'New Topic does not show the typed name')
-        row_ids = [key for key in self.s.ids(rs) if key.startswith('palette-row-')]
-        self.assertEqual(row_ids[0], 'palette-row-new-topic', row_ids)
-        self.s.act('action', 'palette-search', 'Accept')
-        record = wait(lambda: next((r for r in self.records() if r.get('title') == 'Named Pane Topic'), None),
-                      'Move did not create the named Topic')
-        wait(lambda: self.pane_window(self.pane) != self.window, 'The Pane did not move')
-        self.s.wait_shown(self.pane_window(self.pane))
-        self.assertEqual(self.pane_window(self.other_pane), self.window)
-        moved_session = self.s.tmux('display-message', '-p', '-t', self.pane, '#{session_id}')
-        self.assertEqual(self.s.tmux('show-options', '-qv', '-t', moved_session, '@muxify_topic'), record['id'])
-
     def test_kill_window_requires_confirm_after_accept_toggle_and_row_press(self):
         self.s.open_palette('Verify Windows')
         key = 'palette-row-window:' + self.window
@@ -147,36 +130,6 @@ class PaletteActions(unittest.TestCase):
         self.s.act('action', 'palette-search', 'Confirm')
         wait(lambda: self.window not in self.s.tmux('list-windows', '-a', '-F', '#{window_id}').splitlines(),
              'The second confirmation did not kill the reviewed Window')
-
-    @e2e('journey:topic-life')
-    def test_new_window_with_active_tab_moves_the_tab_into_the_new_window(self):
-        page = self.s.root/'moved.html'
-        page.write_text('<title>moved</title><p>moved</p>')
-        url = page.as_uri()
-        self.s.press_menu_item('New Tab')
-        self.s.wait_rows(lambda rs: self.s.has('browser-address', rs), 'The Browser address did not show')
-        self.s.act('press', 'Open Location…')
-        self.s.act('focus', 'browser-address')
-        self.s.act('set', 'browser-address', url)
-        self.s.act('action', 'browser-address', 'Submit')
-        wait(lambda: url in self.s.tmux('show-options', '-wqv', '-t', self.window, '@muxify_tabs'), 'The Browser did not load ' + url)
-        self.s.wait_rows(lambda rs: any(r.get('accessibilityIdentifier', '').startswith('browser-tab-title-')
-                                        and r.get('accessibilityValue') == 'moved' for r in rs), 'The page did not finish loading')
-        self.s.open_palette('Commands', 'Move Pane with Active Tab')
-        key = 'palette-row-command-Move Pane with Active Tab'
-        self.s.wait_rows(lambda rs: self.s.has(key, rs), 'Move Pane with Active Tab was missing')
-        self.s.act('press', key)
-        self.s.wait_rows(lambda rs: self.s.row('palette-include-tab', rs).get('accessibilityValue') == 'on',
-                         'The Command did not include the active Tab')
-        self.s.wait_rows(lambda rs: not self.s.has('palette-note', rs), 'Move did not finish reading the active Pane')
-        self.s.act('press', 'palette-row-new-window')
-        moved_window = wait(lambda: (lambda wid: wid if wid != self.window else None)(self.pane_window(self.pane)),
-                            'The Pane did not move into a new Window')
-        self.s.wait_shown(moved_window)
-        wait(lambda: url in self.s.tmux('show-options', '-wqv', '-t', moved_window, '@muxify_tabs'), 'The active Tab did not move')
-        self.assertEqual(self.s.tmux('show-options', '-wqv', '-t', self.window, '@muxify_tabs'), '')
-        self.assertEqual(self.pane_window(self.other_pane), self.window)
-
 
 if __name__ == '__main__':
     unittest.main()
