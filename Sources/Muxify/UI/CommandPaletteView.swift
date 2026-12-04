@@ -17,13 +17,14 @@ struct CommandPaletteOverlay: View {
 /// come in, with the actions in a menu that opens by the selected row.
 struct SpotlightPalette: View {
     @Bindable var palette: CommandPalette
-    @FocusState private var focused: Bool
+    @State private var focused = false
     @Environment(\.agentColors) private var agentColors
     @Environment(\.interfaceFontSize) private var fontSize
 
     private var rowHeight: CGFloat { PaletteMetrics.rowHeight(fontSize) }
     private var headerHeight: CGFloat { PaletteMetrics.headerHeight(fontSize) }
-    private var fieldFont: Font { fontSize.font(24) }
+    private static let designFieldFontSize: CGFloat = 24
+    private var fieldFont: Font { fontSize.font(Self.designFieldFontSize) }
 
     var body: some View {
         let theme = palette.theme
@@ -111,32 +112,36 @@ struct SpotlightPalette: View {
             }
             ZStack(alignment: .leading) {
                 if !palette.acceptsText { ghost(selected) }
-                TextField("", text: $palette.query, prompt: Text(palette.placeholder).foregroundColor(.secondary))
-                    .textFieldStyle(.plain)
-                    .font(fieldFont)
-                    .focused($focused)
-                    .accessibilityIdentifier("palette-search")
-                    .accessibilityAction(named: "Close") { palette.close() }
-                    .accessibilityAction(named: "Escape") { palette.escape() }
-                    .accessibilityAction(named: "Back") { palette.back() }
-                    .accessibilityAction(named: "Show Actions") { palette.toggleActions(for: palette.selected(in: palette.results)) }
-                    .accessibilityAction(named: "Accept") { palette.acceptSelected() }
-                    .accessibilityAction(named: "Confirm") { palette.acceptSelected(commandReturn: true) }
-                    .accessibilityAction(named: "Toggle Choice") { palette.toggleSelected() }
-                    .accessibilityAction(named: "Space") { _ = palette.handleFlow(KeyTrigger(modifiers: [], key: .character(" "))) }
-                    .accessibilityAction(named: "Check All Shown") { _ = palette.handleFlow(KeyTrigger(modifiers: .command, key: .character("a"))) }
-                    // ← with the caret at the start of the text, →, and ⌫ and ⌦ on a chip.
-                    .accessibilityAction(named: "Select Previous Chip") { palette.receiveChipKey(.left(caretAtStart: true)) }
-                    .accessibilityAction(named: "Select Next Chip") { palette.receiveChipKey(.right) }
-                    .accessibilityAction(named: "Select Next Row") { palette.move(1, in: palette.results) }
-                    .accessibilityAction(named: "Remove Selected Chip Backward") {
-                        if palette.fieldChips.contains(where: \.isSelected) { palette.receiveChipKey(.deleteBackward(textIsEmpty: palette.query.isEmpty)) }
-                    }
-                    .accessibilityAction(named: "Remove Selected Chip Forward") { palette.receiveChipKey(.deleteForward) }
+                InputField(text: $palette.query, prompt: palette.placeholder, promptColor: .secondaryLabelColor,
+                           font: .init(size: Self.designFieldFontSize), identifier: "palette-search", isFocused: $focused,
+                           actions: fieldActions)
             }
         }
         .padding(.horizontal, 20)
         .frame(height: fontSize(62))
+    }
+
+    /// The field's keys as named accessibility actions, so the e2e checks press them without typing.
+    private var fieldActions: [InputField.Action] {
+        [
+            .init("Close") { palette.close() },
+            .init("Escape") { palette.escape() },
+            .init("Back") { palette.back() },
+            .init("Show Actions") { palette.toggleActions(for: palette.selected(in: palette.results)) },
+            .init("Accept") { palette.acceptSelected() },
+            .init("Confirm") { palette.acceptSelected(commandReturn: true) },
+            .init("Toggle Choice") { palette.toggleSelected() },
+            .init("Space") { _ = palette.handleFlow(KeyTrigger(modifiers: [], key: .character(" "))) },
+            .init("Check All Shown") { _ = palette.handleFlow(KeyTrigger(modifiers: .command, key: .character("a"))) },
+            // ← with the caret at the start of the text, →, and ⌫ and ⌦ on a chip.
+            .init("Select Previous Chip") { palette.receiveChipKey(.left(caretAtStart: true)) },
+            .init("Select Next Chip") { palette.receiveChipKey(.right) },
+            .init("Select Next Row") { palette.move(1, in: palette.results) },
+            .init("Remove Selected Chip Backward") {
+                if palette.fieldChips.contains(where: \.isSelected) { palette.receiveChipKey(.deleteBackward(textIsEmpty: palette.query.isEmpty)) }
+            },
+            .init("Remove Selected Chip Forward") { palette.receiveChipKey(.deleteForward) },
+        ]
     }
 
     private func controlTitle(_ title: String, _ action: PaletteAction) -> String {

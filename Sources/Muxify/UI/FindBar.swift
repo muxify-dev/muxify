@@ -31,7 +31,7 @@ struct FindBar<Target: Finder>: View {
     let onClose: () -> Void
     var onFieldFocus: (Bool) -> Void = { _ in }
 
-    @FocusState private var fieldFocused: Bool
+    @State private var fieldFocused = false
     @Environment(\.interfaceFontSize) private var fontSize
 
     /// The bar's controls are small at 12, and its field draws its text in the small control font. A system control
@@ -41,12 +41,9 @@ struct FindBar<Target: Finder>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            TextField(placeholder, text: $finder.findQuery)
-                .textFieldStyle(.roundedBorder)
-                .font(fontSize.font(Self.designFieldFontSize))
+            InputField(text: $finder.findQuery, prompt: placeholder, font: .init(size: Self.designFieldFontSize), style: .rounded,
+                       identifier: identifier + "-field", isFocused: $fieldFocused)
                 .frame(maxWidth: fontSize(260))
-                .focused($fieldFocused)
-                .accessibilityIdentifier(identifier + "-field")
             Text(status)
                 .font(fontSize.font(11))
                 .foregroundStyle(.secondary)
@@ -87,9 +84,11 @@ struct FindBar<Target: Finder>: View {
     private func consumeFocusRequest() {
         guard finder.findFieldFocusRequested else { return }
         finder.findFieldFocusRequested = false
-        DispatchQueue.main.async {
+        // AppKit selects a field's text when the field takes Focus. A field that has Focus already selects it here.
+        if fieldFocused {
+            (window()?.firstResponder as? NSText)?.selectAll(nil)
+        } else {
             fieldFocused = true
-            DispatchQueue.main.async { (window()?.firstResponder as? NSText)?.selectAll(nil) }
         }
     }
 }

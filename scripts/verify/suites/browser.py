@@ -404,7 +404,7 @@ class Browser(unittest.TestCase):
         self.open_page('case=address-click', name='address-click')
         self.give_focus('Focus Terminal')
         self.s.act('click', 'browser-address')
-        in_field = lambda: [name for name in self.s.driver('responder')['responders'] if name.endswith('FieldEditor')]
+        in_field = lambda: [e for e in self.s.driver('responder')['editors'] if e.get('identifier') == 'browser-address']
         wait(in_field, 'a click on the address field did not give it Focus: %s' % self.s.driver('responder')['responders'])
         time.sleep(SETTLE)  # absence: the page does not take Focus back from the address field
         self.assertTrue(in_field(), 'the page took Focus from the address field: %s' % self.s.driver('responder')['responders'])

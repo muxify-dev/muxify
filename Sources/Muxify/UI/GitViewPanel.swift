@@ -355,18 +355,15 @@ private struct GitToolbar: View {
 private struct GitFilterField: View {
     @Bindable var gitView: GitView
     let palette: Palette
-    @FocusState private var filterFocused: Bool
+    @State private var filterFocused = false
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
         let _ = BodyCount.tick("GitFilterField")
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(fontSize.font(13)).foregroundStyle(.tertiary)
-            TextField("", text: $gitView.filter, prompt: Text(filterPrompt).foregroundColor(.secondary))
-                .textFieldStyle(.plain)
-                .font(fontSize.font(13))
-                .focused($filterFocused)
-                .onSubmit { gitView.filterDidEnd() }
+            InputField(text: $gitView.filter, prompt: filterPrompt, promptColor: .secondaryLabelColor, font: .init(size: 13),
+                       isFocused: $filterFocused, onSubmit: { gitView.filterDidEnd() })
             if !gitView.filter.isEmpty {
                 Button { gitView.filter = "" } label: {
                     Image(systemName: "xmark.circle.fill").font(fontSize.font(12)).foregroundStyle(.tertiary)
@@ -1974,11 +1971,10 @@ private struct GitCommitBox: View {
     @Bindable var gitView: GitView
     let snapshot: GitSnapshot
     let palette: Palette
-    @FocusState private var field: Field?
+    @State private var summaryFocused = false
+    @FocusState private var descriptionFocused: Bool
     @State private var isShown = false
     @Environment(\.interfaceFontSize) private var fontSize
-
-    private enum Field { case summary, description }
 
     var body: some View {
         let staged = snapshot.changes.filter { $0.groups.contains(.staged) }
@@ -2000,7 +1996,7 @@ private struct GitCommitBox: View {
         }
         .onAppear {
             withAnimation(.spring(duration: 0.28, bounce: 0.2)) { isShown = true }
-            DispatchQueue.main.async { field = .summary }
+            summaryFocused = true
         }
     }
 
@@ -2065,17 +2061,16 @@ private struct GitCommitBox: View {
         }
     }
 
+    private var hasFocus: Bool { summaryFocused || descriptionFocused }
+
     /// The summary in large type over the description, in one field.
     private var editor: some View {
         let count = gitView.commitSummary.count
         return VStack(spacing: 0) {
             HStack(spacing: 10) {
-                TextField("", text: $gitView.commitSummary, prompt: Text("Summary").foregroundColor(.secondary))
-                    .textFieldStyle(.plain)
-                    .font(fontSize.font(15, weight: .semibold))
-                    .focused($field, equals: .summary)
-                    .onSubmit { gitView.commit() }
-                    .accessibilityIdentifier("git-commit-summary")
+                InputField(text: $gitView.commitSummary, prompt: "Summary", promptColor: .secondaryLabelColor,
+                           font: .init(size: 15, weight: .semibold), identifier: "git-commit-summary",
+                           isFocused: $summaryFocused, onSubmit: { gitView.commit() }, onTab: { descriptionFocused = true })
                 if count > 0 {
                     // As lazygit counts it; past 72 it wraps in most tools.
                     Text(verbatim: "\(count)")
@@ -2091,7 +2086,7 @@ private struct GitCommitBox: View {
                 TextEditor(text: $gitView.commitDescription)
                     .font(fontSize.font(13))
                     .scrollContentBackground(.hidden)
-                    .focused($field, equals: .description)
+                    .focused($descriptionFocused)
                     .accessibilityIdentifier("git-commit-description")
                 if gitView.commitDescription.isEmpty {
                     Text("Description (optional)")
@@ -2108,9 +2103,9 @@ private struct GitCommitBox: View {
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(palette.background))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(field == nil ? palette.softSeparator : Color.accentColor.opacity(0.8), lineWidth: field == nil ? 1 : 1.5)
+                .strokeBorder(hasFocus ? Color.accentColor.opacity(0.8) : palette.softSeparator, lineWidth: hasFocus ? 1.5 : 1)
         )
-        .animation(.easeOut(duration: 0.12), value: field)
+        .animation(.easeOut(duration: 0.12), value: hasFocus)
     }
 
     /// What the commit takes: the staged files. Unstaged since the box
@@ -2452,7 +2447,7 @@ private struct GitPromptView: View {
     @Bindable var gitView: GitView
     let prompt: GitPrompt
     let palette: Palette
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
     @State private var isShown = false
     @Environment(\.interfaceFontSize) private var fontSize
 
@@ -2471,7 +2466,7 @@ private struct GitPromptView: View {
         }
         .onAppear {
             withAnimation(.spring(duration: 0.28, bounce: 0.2)) { isShown = true }
-            DispatchQueue.main.async { isFocused = true }
+            isFocused = true
         }
     }
 
@@ -2564,17 +2559,9 @@ private struct GitPromptView: View {
     }
 
     private var field: some View {
-        Group {
-            if prompt.isSecret {
-                SecureField("", text: $gitView.promptText, prompt: Text(prompt.placeholder).foregroundColor(.secondary))
-            } else {
-                TextField("", text: $gitView.promptText, prompt: Text(prompt.placeholder).foregroundColor(.secondary))
-            }
-        }
-        .textFieldStyle(.plain)
-        .font(fontSize.font(13.5))
-        .focused($isFocused)
-        .onSubmit { gitView.submitPrompt() }
+        InputField(text: $gitView.promptText, prompt: prompt.placeholder, promptColor: .secondaryLabelColor, font: .init(size: 13.5),
+                   isSecure: prompt.isSecret, identifier: "git-prompt-field", label: prompt.title, isFocused: $isFocused,
+                   onSubmit: { gitView.submitPrompt() })
         .padding(.horizontal, 12)
         .frame(height: fontSize(38))
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(palette.background))
@@ -2582,8 +2569,6 @@ private struct GitPromptView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(isFocused ? Color.accentColor.opacity(0.8) : palette.softSeparator, lineWidth: isFocused ? 1.5 : 1)
         )
-        .accessibilityIdentifier("git-prompt-field")
-        .accessibilityLabel(prompt.title)
     }
 
     private var footer: some View {

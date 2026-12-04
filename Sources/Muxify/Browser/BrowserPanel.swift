@@ -194,7 +194,7 @@ private struct TabContent: View {
     /// While the address field has Focus: the typed text and its Suggestions.
     @State private var edit: AddressEdit?
     @State private var ports: [Int] = []
-    @FocusState private var addressFocused: Bool
+    @State private var addressFocused = false
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
@@ -303,15 +303,9 @@ private struct TabContent: View {
             Image(systemName: addressIcon)
                 .font(fontSize.font(11, weight: .medium))
                 .foregroundStyle(.secondary)
-            TextField("Search or enter URL", text: $address)
-                .textFieldStyle(.plain)
-                .font(fontSize.font(13))
-                .focused($addressFocused)
-                .onSubmit(submit)
-                .onKeyPress(phases: [.down, .repeat], action: listKey)
-                .accessibilityIdentifier("browser-address")
-                .accessibilityAction(named: "Submit", submit)
-                .onExitCommand(perform: escape)
+            InputField(text: $address, prompt: "Search or enter URL", font: .init(size: 13), identifier: "browser-address",
+                       isFocused: $addressFocused, actions: [.init("Submit", perform: submit)],
+                       onSubmit: submit, onEscape: escape, onVerticalMove: moveSelection)
                 .anchorPreference(key: AddressFieldBounds.self, value: .bounds) { $0 }
         }
         .padding(.horizontal, 10)
@@ -411,20 +405,11 @@ private struct TabContent: View {
     }
 
     /// ↓ and ↑, or ⌃N and ⌃P, select a Suggestion while the list shows.
-    private func listKey(_ press: KeyPress) -> KeyPress.Result {
-        let step: Int
-        if press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]), press.key == .downArrow || press.key == .upArrow {
-            step = press.key == .downArrow ? 1 : -1
-        } else if press.modifiers.intersection([.command, .option, .control, .shift]) == .control,
-                  ["n", "p", "\u{0e}", "\u{10}"].contains(press.key.character) {
-            step = press.key.character == "n" || press.key.character == "\u{0e}" ? 1 : -1
-        } else {
-            return .ignored
-        }
-        guard var next = edit, next.move(step) else { return .ignored }
+    private func moveSelection(_ step: Int) -> Bool {
+        guard var next = edit, next.move(step) else { return false }
         edit = next
         showEdit()
-        return .handled
+        return true
     }
 
     /// ⎋ closes the list first, then gives back the Tab's URL.
