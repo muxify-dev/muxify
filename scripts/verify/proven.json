@@ -434,6 +434,12 @@
     ],
     "asserts": "Opening Go To looks for the Session Paths again, so a folder made after the config loaded becomes a row."
   },
+  "command_palette.CommandPalette.test_a_no_topic_session_opened_here_shows_as_one_card_after_the_open_topics_and_goes_when_a_topic_is_selected": {
+    "swift": [
+      "PaletteBoardTests.testANoTopicSessionOpenedFromGoToShowsAsOneCardAfterTheOpenTopicsAndGoesWhenATopicWindowShows"
+    ],
+    "asserts": "a press on a No Topic Session's Go to\u2026 row moves the Terminal's Client there, the Board lists exactly one No Topic card after the open Topic while the Settled group stays, and showing a Topic Window removes it"
+  },
   "command_palette.CommandPalette.test_backspace_in_the_empty_field_keeps_go_to_and_commands_open": {
     "swift": [
       "PaletteKeysTests.testBackspaceInTheEmptyFieldOfTheFirstStepKeepsThePaletteOpen"
@@ -777,12 +783,36 @@
     ],
     "asserts": "a Config reload with ui.sidebar.font_size keeps ui.font_size, and the ConfigStore problems that the banner shows hold the file path, line 8 and 'ui.sidebar.font_size is gone: use ui.font_size', not dismissed"
   },
+  "palette_actions.PaletteActions.test_cancel_keeps_panes_sessions_and_topics": {
+    "swift": [
+      "PaletteActionsTests.testCancelOfMoveKeepsThePanesTheSessionsAndTheTopics"
+    ],
+    "asserts": "Cancel of Move after a typed title and a scope change sends no request and keeps the Panes and the Topic records"
+  },
+  "palette_actions.PaletteActions.test_commands_can_create_a_tmux_window": {
+    "swift": [
+      "PaletteActionsTests.testNewTmuxWindowMakesAWindowInTheSessionAndTheTerminalGoesToIt"
+    ],
+    "asserts": "New tmux Window makes one Window in the shown Session, and the Terminal's Client and the App Window go to it"
+  },
   "palette_actions.PaletteActions.test_commands_new_topic_back_restores_search_and_cancel_creates_nothing": {
     "swift": [
       "PaletteKeysTests.testNewTopicFromCommandsGoesBackToTheSearchAndCloseAfterATitleMakesNoTopic",
       "PaletteKeysTests.testBackspaceInTheEmptyFieldOfAnActionGoesBackToTheSearchThatStartedIt"
     ],
     "asserts": "New Topic from Commands goes back to the search, and Close after a title makes no Topic."
+  },
+  "palette_actions.PaletteActions.test_kill_window_requires_confirm_after_accept_toggle_and_row_press": {
+    "swift": [
+      "PaletteActionsTests.testKillWindowKillsOnlyOnConfirmAfterAcceptToggleAndARowPress"
+    ],
+    "asserts": "\u21a9, Toggle Choice and a row press on Kill Window's confirm step send nothing; \u2318\u21a9 kills the Window and closes the palette"
+  },
+  "palette_actions.PaletteActions.test_kill_window_reviews_new_panes_before_confirming_again": {
+    "swift": [
+      "PaletteActionsTests.testKillWindowAsksAgainWhenAPaneCameAfterTheReviewAndKillsOnTheNextConfirm"
+    ],
+    "asserts": "a Pane made after the review makes \u2318\u21a9 ask again and keeps the Window; the next \u2318\u21a9 kills it"
   },
   "palette_actions.PaletteActions.test_move_pane_creates_the_typed_topic_and_keeps_the_other_pane": {
     "swift": [
@@ -808,12 +838,24 @@
     ],
     "asserts": "new: Move Pane with the Tab included, to a new Window, sends the Pane move and puts the active Tab in the Browser of the Window the move made, the old Window keeps none; the service makes the new Window in the same Session on tmux; Browser.moveTab keeps the page"
   },
+  "palette_choose_unbenched.PaletteChooseUnbenched.test_choose_unbenched_checks_the_cards_then_gives_each_a_position": {
+    "swift": [
+      "PaletteBoardTests.testChooseUnbenchedChecksTheCardsThenGivesEachCheckedCardAPosition"
+    ],
+    "asserts": "Choose Unbenched lists the cards that are not Pinned in Board order with those above the line checked, #tag narrows, Space and a press check, then each Position step lists the cards left, Back goes back one, and the cards land above the line in Position order"
+  },
   "palette_choose_unbenched.PaletteChooseUnbenched.test_command_return_on_a_position_gives_the_cards_with_none_their_list_order_and_ends": {
     "swift": [
       "PaletteCheckTests.testChooseUnbenchedPutsTheCheckedBenchedCardsAboveTheLineAndCommandReturnAtAPositionEndsIt",
       "PaletteCheckTests.testCommandReturnGivesTheCardsWithNoPositionTheirListOrder"
     ],
     "asserts": "Choose Unbenched puts checked cards above the line; Command-Return on a position gives the rest their list order and ends."
+  },
+  "palette_choose_unbenched.PaletteChooseUnbenched.test_fast_presses_of_move_topic_up_on_the_no_topic_session_unbench_it_and_then_move_it_above_the_last_card": {
+    "swift": [
+      "PaletteBoardTests.testFastPressesOfMoveTopicUpOnTheNoTopicSessionUnbenchItAndThenMoveItAboveTheLastCard"
+    ],
+    "asserts": "two fast \u2325\u2318\u2191 on the opened No Topic Session make it a Board Session last above the line, then step it above the last card"
   },
   "palette_choose_unbenched.PaletteChooseUnbenched.test_move_topic_down_and_up_step_past_the_bench_line_and_keep_the_location": {
     "swift": [
@@ -822,12 +864,72 @@
     ],
     "asserts": "Move Topic Down and Up step the Location card past the Bench Line and keep the Location."
   },
+  "palette_choose_unbenched.PaletteChooseUnbenched.test_move_topic_up_unbenches_the_opened_no_topic_session_and_move_topic_down_is_not_offered": {
+    "swift": [
+      "PaletteBoardTests.testMoveTopicUpUnbenchesTheOpenedNoTopicSessionAndMoveTopicDownIsNotOffered"
+    ],
+    "asserts": "Move Topic Down is not offered on the opened No Topic Session; Move Topic Up makes it a Board Session last above the Bench line and the App Window stays on it"
+  },
   "palette_choose_unbenched.PaletteChooseUnbenched.test_raise_and_lower_the_bench_line_commands_move_the_line_past_one_card": {
     "swift": [
       "BenchTests.testRaiseAndLowerTheBenchLineCommandsMoveTheLinePastOneCard",
       "CLITopicIntegrationTests.testEachBenchVerbMovesItsCardAndARefusedStepExitsOne"
     ],
     "asserts": "Raise and Lower the Bench Line move the line past one card."
+  },
+  "palette_choose_unbenched.PaletteChooseUnbenched.test_replace_from_bench_puts_the_chosen_card_in_its_position_and_goes_to_it": {
+    "swift": [
+      "PaletteBoardTests.testReplaceFromBenchPutsTheChosenCardInThePlaceOfTheActiveTopicAndGoesToIt"
+    ],
+    "asserts": "Replace from Bench is offered only on a card above the line, lists only the Bench, and puts the chosen card in the Active Topic's place and goes to it"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_a_topic_row_shows_its_note_and_its_actions_set_and_clear_it": {
+    "swift": [
+      "PaletteTopicTests.testATopicRowShowsItsNoteWhichNoSearchMatchesAndItsActionsClearAndSetIt"
+    ],
+    "asserts": "a Topic row and a Settled row show the Note, no search matches its text, and the row's Clear and Set Topic Note actions write it, a pasted line break as a space"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_clear_topic_note_shows_only_while_the_active_topic_has_a_note_and_clears_it_at_once": {
+    "swift": [
+      "PaletteTopicTests.testClearTopicNoteClearsTheNoteAtOnceAndIsOfferedOnlyWhileTheTopicHasOne"
+    ],
+    "asserts": "Clear Topic Note clears the Active Topic's Note at once and is not offered once the Topic has none"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_command_return_on_remove_session_from_topic_kills_the_session_after_a_confirm_step": {
+    "swift": [
+      "PaletteTopicTests.testCommandReturnOnRemoveSessionFromTopicKillsTheSessionAfterAConfirmStep"
+    ],
+    "asserts": "\u2318\u21a9 on Remove Session from Topic opens a Kill confirm step that sends nothing; the next \u2318\u21a9 kills the Session and leaves the Topic Empty"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_commands_omit_unavailable_topic_and_tab_actions": {
+    "swift": [
+      "PaletteActionsTests.testOnANoTopicSessionCommandsLeaveOutTheTopicAndTabActions"
+    ],
+    "asserts": "on a No Topic Session Commands does not offer the Topic, Pin, Note and Tab Commands"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_fast_presses_of_move_topic_down_past_the_end_stop_silently": {
+    "swift": [
+      "PaletteBoardTests.testFastPressesOfMoveTopicDownPastTheEndStopWithoutAStepOrAnAlert"
+    ],
+    "asserts": "three fast \u2325\u2318\u2193 step the Active Topic past the last card and across the line, the third sends nothing and shows no alert, the other cards keep their orders, and \u2325\u2318\u2191 then unbenches it"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_fast_presses_of_move_topic_up_each_make_one_step": {
+    "swift": [
+      "PaletteBoardTests.testFastPressesOfMoveTopicUpEachMakeOneStep"
+    ],
+    "asserts": "three fast \u2325\u2318\u2191 make three steps of the Active Topic"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_layout_commands_show_their_shortcut_and_change_the_window": {
+    "swift": [
+      "PaletteActionsTests.testMaximizeTerminalShowsItsShortcutAndShowAndHideBrowserTurnTheWindowsBrowserOnAndOff"
+    ],
+    "asserts": "Maximize Terminal shows \u2325\u2318J, and Show and Hide Browser close Commands and write the Window's Browser on and off in tmux"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_move_scopes_keep_back_and_cancel_without_tmux_changes": {
+    "swift": [
+      "PaletteActionsTests.testEachMoveScopeOpensOnItsScopeAndBackGoesToTheSearchWithoutChangingTmux"
+    ],
+    "asserts": "Move Pane, Window and Session each open on their scope, Back goes back to the search, and nothing changes in tmux or the records"
   },
   "palette_current_commands.PaletteCurrentCommands.test_move_topic_up_and_down_move_the_active_topic_among_the_cards_with_its_pin": {
     "swift": [
@@ -842,6 +944,36 @@
       "CLITopicIntegrationTests.testTopicPinPutsTheTopicFirstAndUnpinPutsItLastAboveTheBenchLine"
     ],
     "asserts": "Commands offer Pin for an unpinned Topic and Unpin for a pinned one."
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_remove_session_from_topic_leaves_the_topic_empty_and_the_session_live": {
+    "swift": [
+      "PaletteTopicTests.testRemoveSessionFromTopicLeavesTheTopicEmptyAndTheSessionLive"
+    ],
+    "asserts": "Remove Session from Topic closes Commands, the Topic remembers no Session and its card says Empty, going to it opens the Empty Topic page, and the Session stays live"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_rename_window_prefills_name_keeps_back_and_saves_current_window": {
+    "swift": [
+      "PaletteActionsTests.testRenameAWindowStartsWithItsNameKeepsBackAndSavesTheNameOfTheWindowItShows"
+    ],
+    "asserts": "Rename a Window starts with the name, Back renames nothing, \u21a9 renames the shown Window in tmux, and it is not offered with no Window"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_set_topic_note_starts_with_the_note_keeps_back_and_an_empty_field_clears_it": {
+    "swift": [
+      "PaletteTopicTests.testSetTopicNoteStartsWithTheNoteKeepsBackAndAnEmptyFieldClearsIt"
+    ],
+    "asserts": "Set Topic Note starts with the Note, \u21a9 writes it, Back keeps it, and \u21a9 in the empty field clears it"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_topic_steps_keep_back_and_cancel_without_writes": {
+    "swift": [
+      "PaletteTopicTests.testTheTopicStepsOfCommandsGoBackToTheSearchAndWriteNothing"
+    ],
+    "asserts": "Add a Session, Settle, Forget and Rename Topic each open their step, Back goes back to the search, and nothing is sent or written"
+  },
+  "palette_goto_tags.PaletteGoToTags.test_return_on_a_tag_row_filters_by_the_tag_and_back_removes_the_filter": {
+    "swift": [
+      "PaletteTagsTests.testReturnOnATagRowInGoToFiltersByTheTagAndBackRemovesTheFilter"
+    ],
+    "asserts": "a press on a Tag row in Go to\u2026 makes the Tag filter, clears the query, lists exactly the Topics with the Tag, Settled too, and Back removes the filter and the breadcrumb"
   },
   "palette_goto_tags.PaletteGoToTags.test_tags_show_their_name_and_a_tag_with_no_topic_or_no_definition_is_not_listed": {
     "swift": [
@@ -900,6 +1032,18 @@
       "PaletteTagsTests.testEditTagsKeepsATagTheConfigNoLongerDefinesAsAChipThatItRemovesButNeverAddsAgain"
     ],
     "asserts": "Edit Tags keeps an undefined Tag as a chip, can remove it, and never offers it again."
+  },
+  "palette_tags.PaletteTags.test_return_in_edit_tags_writes_the_chips_and_the_typed_tags": {
+    "swift": [
+      "PaletteTagsTests.testReturnInEditTagsWritesTheChipsInConfigOrderAndTheTypedTags"
+    ],
+    "asserts": "Edit Tags opens with the Tags as chips in Config order, Space makes a chip, and \u21a9 closes and writes the chips and the typed Tag"
+  },
+  "palette_tags.PaletteTags.test_return_in_new_topic_writes_the_title_and_the_tags": {
+    "swift": [
+      "PaletteTagsTests.testReturnInNewTopicWritesTheTitleAndTheTagsAndGoesOnToAddASession"
+    ],
+    "asserts": "in New Topic Space makes a chip, \u21a9 writes the title and the Tags through the service, and the palette goes on to Add a Session"
   },
   "palette_tags.PaletteTags.test_return_on_a_tag_row_makes_a_chip_and_takes_the_draft_out_of_the_field": {
     "swift": [

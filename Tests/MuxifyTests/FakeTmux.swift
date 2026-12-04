@@ -77,6 +77,11 @@ final class FakeTmux {
         var snapshot = TmuxSnapshot(windows: order.compactMap { id in windows.first { $0.id == id } }, clients: clients,
                                     panes: panes.sorted { (place($0.windowID), $0.index) < (place($1.windowID), $1.index) },
                                     lastWindowID: lastWindowID, serverRunning: serverRunning, serverID: serverID)
+        // A Session with no @muxify_session_id gets the id the real reader gives it (`TmuxSnapshot`'s parse).
+        for index in snapshot.windows.indices where snapshot.windows[index].savedSessionID.isEmpty {
+            let window = snapshot.windows[index]
+            snapshot.windows[index].savedSessionID = "tmux:\(serverID ?? "unknown"):\(window.sessionID):\(window.sessionCreated)"
+        }
         snapshot.browserSocket = browserSocket
         return snapshot
     }
@@ -145,6 +150,52 @@ final class FakeTmux {
         // A Listener whose Session ended attaches again at once.
         if listenerSession == session { listenerSession = nil }
         followListener()
+        tell(.heard)
+    }
+
+    /// `kill-window -t <target>`. A Session ends with its last Window.
+    func killWindow(_ target: String) throws {
+        let window = windows[try windowOf(target)]
+        guard windows.contains(where: { $0.sessionID == window.sessionID && $0.id != window.id }) else {
+            return try killSession(window.sessionID)
+        }
+        windows.removeAll { $0.id == window.id }
+        panes.removeAll { $0.windowID == window.id }
+        if window.isActive, let next = windows.filter({ $0.sessionID == window.sessionID }).min(by: { $0.index < $1.index }) {
+            changeWindow(next.id) { $0.copy(isActive: true) }
+            for client in clients.indices where clients[client].windowID == window.id {
+                clients[client] = TmuxClient(tty: clients[client].tty, sessionID: next.sessionID, windowID: next.id, pid: clients[client].pid,
+                                             isControl: clients[client].isControl, ignoresSize: clients[client].ignoresSize)
+            }
+        }
+        tell(.heard)
+    }
+
+    /// `rename-window -t <target> <name>`.
+    func renameWindow(_ target: String, to name: String) throws {
+        let at = try windowOf(target)
+        windows[at] = windows[at].copy(name: name)
+        tell(.heard)
+    }
+
+    /// `rename-session -t <target> <name>`.
+    func renameSession(_ target: String, to name: String) throws {
+        let session = try sessionOf(target)
+        for at in windows.indices where windows[at].sessionID == session { windows[at] = windows[at].copy(sessionName: name) }
+        tell(.heard)
+    }
+
+    /// `set-option -t <session> <option> <value>`, or with nil `set-option -u`: the Session options that a read lists
+    /// on each of its Windows, `@muxify_topic` and `@muxify_session_id`.
+    func setOption(_ target: String, _ option: String, _ value: String?) throws {
+        let session = try sessionOf(target)
+        for at in windows.indices where windows[at].sessionID == session {
+            switch option {
+            case "@muxify_topic": windows[at].topicID = value
+            case "@muxify_session_id": windows[at].savedSessionID = value ?? ""
+            default: throw Self.unmodelled(["set-option", option])
+            }
+        }
         tell(.heard)
     }
 
@@ -262,6 +313,75 @@ final class FakeTmux {
             _ = try pane(target)
             return ""
         }
+    }
+
+    // MARK: Commands of a request
+
+    /// Runs one tmux command that a request's plan sends, as an argument list, and answers what tmux prints. It knows
+    /// the commands of the plans that the palette's Actions send; another fails, naming it, so that a test never passes
+    /// on a command that changed nothing.
+    func run(_ arguments: [String]) throws -> String {
+        var flags: [String: String] = [:]
+        var switches: Set<String> = []
+        var words: [String] = []
+        var rest = arguments.dropFirst()
+        while let word = rest.popFirst() {
+            if ["-t", "-c", "-n", "-F", "-s"].contains(word), let value = rest.popFirst() {
+                flags[word] = value
+            } else if word.hasPrefix("-"), word.count == 2 {
+                switches.insert(word)
+            } else {
+                words.append(word)
+            }
+        }
+        let target = flags["-t"] ?? ""
+        switch arguments.first {
+        case "new-window" where !switches.contains("-a") && !switches.contains("-b"):
+            let window = try newWindow(target, after: false, path: flags["-c"] ?? "/tmp")
+            if let name = flags["-n"] { try renameWindow(window, to: name) }
+            guard switches.contains("-P") else { return "" }
+            return try format(flags["-F"] ?? "#{session_name}:#{window_index}.#{pane_index}", pane: pane(window)) + "\n"
+        case "display-message" where switches.contains("-p") && words.count == 1:
+            if let tty = flags["-c"] {
+                guard let client = clients.first(where: { $0.tty == tty }) else { throw Self.failed("can't find client: \(tty)") }
+                return try format(words[0], pane: pane(client.windowID)) + "\n"
+            }
+            return try format(words[0], pane: pane(target)) + "\n"
+        case "select-pane":
+            selectPane(try pane(target))
+        case "kill-window":
+            try killWindow(target)
+        case "kill-session":
+            try killSession(target)
+        case "rename-window" where words.count == 1:
+            try renameWindow(target, to: words[0])
+        case "rename-session" where words.count == 1:
+            try renameSession(target, to: words[0])
+        case "set-option" where switches.contains("-u") && words.count == 1:
+            try setOption(target, words[0], nil)
+        case "set-option" where words.count == 2:
+            try setOption(target, words[0], words[1])
+        case "switch-client":
+            _ = try run(.switchClient(client: flags["-c"] ?? "", target: target))
+        default:
+            throw Self.unmodelled(arguments)
+        }
+        return ""
+    }
+
+    /// The fields of a format that a plan asks for, of the Pane at `index` in `panes`.
+    private func format(_ format: String, pane index: Int) throws -> String {
+        let pane = panes[index]
+        let window = windows[try windowOf(pane.windowID)]
+        return format.replacingOccurrences(of: "#{session_id}", with: window.sessionID)
+            .replacingOccurrences(of: "#{window_id}", with: window.id)
+            .replacingOccurrences(of: "#{pane_id}", with: pane.id)
+            .replacingOccurrences(of: "#{session_name}", with: window.sessionName)
+            .replacingOccurrences(of: "#{window_panes}", with: String(window.paneCount))
+    }
+
+    private static func unmodelled(_ arguments: [String]) -> TmuxError {
+        failed("the fake tmux does not model: \(arguments.joined(separator: " "))")
     }
 
     // MARK: The model
@@ -388,6 +508,12 @@ final class FakeTmux {
             let name = parts[0].hasPrefix("=") ? String(parts[0].dropFirst()) : parts[0]
             throw Self.failed(parts.count > 1 ? "can't find session: \(name)" : "can't find window: \(name)")
         }
+        if parts.count > 1, parts[1].hasPrefix("@") {
+            guard let at = windows.firstIndex(where: { $0.sessionID == session && $0.id == parts[1] }) else {
+                throw Self.failed("can't find window: \(parts[1])")
+            }
+            return at
+        }
         if parts.count > 1, let index = Int(parts[1]) {
             guard let at = windows.firstIndex(where: { $0.sessionID == session && $0.index == index }) else {
                 throw Self.failed("can't find window: \(parts[1])")
@@ -433,9 +559,10 @@ final class FakeTmux {
 
 extension TmuxWindow {
     /// The Window with the fields that tmux changes, changed.
-    func copy(index: Int? = nil, isActive: Bool? = nil, paneCount: Int? = nil, activePaneID: String? = nil,
-              isZoomed: Bool? = nil) -> TmuxWindow {
-        .fixture(id: id, sessionID: sessionID, sessionName: sessionName, index: index ?? self.index, name: name,
+    func copy(index: Int? = nil, name: String? = nil, sessionName: String? = nil, isActive: Bool? = nil, paneCount: Int? = nil,
+              activePaneID: String? = nil, isZoomed: Bool? = nil) -> TmuxWindow {
+        .fixture(id: id, sessionID: sessionID, sessionName: sessionName ?? self.sessionName, index: index ?? self.index,
+                 name: name ?? self.name,
                  paneTitle: paneTitle, path: path, command: command, isActive: isActive ?? self.isActive,
                  paneCount: paneCount ?? self.paneCount, hasBell: hasBell, sessionActivity: sessionActivity, agent: agent,
                  storedBrowser: storedBrowser, openRequests: openRequests, homeDirectory: homeDirectory, hostName: hostName,

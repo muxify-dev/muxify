@@ -180,7 +180,7 @@ final class WorkspaceStore {
             showGoFailure("No Window is selected.")
             return
         }
-        sendView(.sendKeys(target: pane, keys: [text], literal: true, client: clientTTY ?? surface?.ttyName)) { [weak self] result in
+        sendView(.sendKeys(target: pane, keys: [text], literal: true, client: clientTTY ?? terminalTTY)) { [weak self] result in
             if case .failure(let error) = result { self?.showGoFailure(String(describing: error)) }
         }
     }
@@ -664,7 +664,7 @@ final class WorkspaceStore {
                           keepingHistory: keepingHistory)
             let token = palette.invocation
             let environment = generation
-            let tty = clientTTY ?? surface?.ttyName
+            let tty = clientTTY ?? terminalTTY
             let link = self.link
             Task {
                 let read: Result<TmuxSnapshot, Error>
@@ -868,7 +868,7 @@ final class WorkspaceStore {
         changingTopic = true
         topicEditGeneration += 1
         // A Remote Environment's client is on the remote server; the local terminal's tty names nothing there.
-        var client = link.isOnThisMac ? clientTTY ?? surface?.ttyName : clientTTY
+        var client = link.isOnThisMac ? clientTTY ?? terminalTTY : clientTTY
         // Reopen at launch leaves the Location where it is, so no client switches to the Topic.
         if case .reopenedAtLaunch = presentation { client = nil }
         let service = environmentService()
@@ -983,7 +983,7 @@ final class WorkspaceStore {
                     // A new tmux Window or Session names no Topic and leaves the Sidebar in its mode.
                     if change.topicID != nil { sidebarMode = .board }
                     moveFocusIntoWindow()
-                    if surface == nil || surface?.processExited == true {
+                    if !terminalRuns {
                         do {
                             if let window = try windows.first(where: { $0.id == id.rawValue })
                                 ?? link.snapshotNow().windows.first(where: { $0.id == id.rawValue }) {
@@ -1001,7 +1001,7 @@ final class WorkspaceStore {
         var changed = false
         if case .changed = response { changed = true }
         // After the last Reopen at launch, an App Window with no Session offers Start a Session… as it would have.
-        refresh(attachIfNeeded: (changed || reopenedLast) && surface == nil)
+        refresh(attachIfNeeded: (changed || reopenedLast) && !hasTerminalView)
     }
 
     /// Writes the remembered Sessions that wait for their write delay, after the writes that already run.
@@ -1239,6 +1239,15 @@ final class WorkspaceStore {
     }
 
     private(set) var surface: TerminalSurfaceView?
+    /// A test's stand-in for the Terminal on this Mac, which needs Ghostty: the tty of a Client that the test attached
+    /// itself. The store then reads, moves and names that Client as it does the Terminal's. Nil in the app.
+    @ObservationIgnored var terminalClientForTesting: String?
+    /// The tty of the Terminal's Client: Ghostty's PTY, or the test's stand-in.
+    private var terminalTTY: String? { surface?.ttyName ?? terminalClientForTesting }
+    /// Whether a Terminal is there, live or with its process ended.
+    private var hasTerminalView: Bool { surface != nil || terminalClientForTesting != nil }
+    /// Whether a Terminal runs: Ghostty's with its process, or the test's stand-in.
+    private var terminalRuns: Bool { surface.map { !$0.processExited } ?? (terminalClientForTesting != nil) }
     private(set) var terminalMessage: String?
     private(set) var activeEnvironment: RemoteEnvironment?
     private(set) var environmentStatus = "Local"
@@ -2004,13 +2013,13 @@ final class WorkspaceStore {
             DispatchQueue.main.async { [weak self] in self?.drainTopicRequests() }
         }
         if serverRunning != snapshot.serverRunning { serverRunning = snapshot.serverRunning }
-        let ownTTY = clientTTY ?? (link.isOnThisMac ? surface?.ttyName : nil)
-        if link.isOnThisMac, surface?.processExited == false {
+        let ownTTY = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil)
+        if link.isOnThisMac, terminalRuns {
             link.updateLocalClient(snapshot.clients.first { $0.tty == ownTTY && !$0.isControl })
         }
         if case .request(.topic, _)? = router.intent { link.reloadTopics() }
         let facts = routingFacts(snapshot: snapshot, allowAttach: attachIfNeeded)
-        if let command = pendingAttachment, facts.ownClientWindow != nil, surface?.processExited == false {
+        if let command = pendingAttachment, facts.ownClientWindow != nil, terminalRuns {
             pendingAttachment = nil
             route(.commandFinished(command, .success, lastStartedRead: lastStartedRead), facts: facts)
         }
@@ -2021,7 +2030,7 @@ final class WorkspaceStore {
             clientSessionEnded = false
         } else if let session = clientSessionID, snapshot.serverRunning, !windows.contains(where: { $0.sessionID == session }) {
             clientSessionEnded = true
-        } else if clientSessionID != nil, !snapshot.serverRunning, surface == nil, clientExitStatus == 0 {
+        } else if clientSessionID != nil, !snapshot.serverRunning, !hasTerminalView, clientExitStatus == 0 {
             // tmux exits with its last Session, and nothing keeps it running; a detach leaves the server running.
             clientSessionEnded = true
         }
@@ -2062,7 +2071,7 @@ final class WorkspaceStore {
 
         if let exitedAfterRead, readNumber > exitedAfterRead {
             self.exitedAfterRead = nil
-            if surface == nil { _ = followEndedSession() }
+            if !hasTerminalView { _ = followEndedSession() }
         }
     }
 
@@ -2370,11 +2379,11 @@ final class WorkspaceStore {
             guard let window = entryWindow(of: group), let id = WindowID(rawValue: window.id) else { return nil }
             return (group, id)
         })
-        let tty = clientTTY ?? (link.isOnThisMac ? surface?.ttyName : nil)
+        let tty = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil)
         let client = snapshot?.clients.first { $0.tty == tty && !$0.isControl }
         return Router.Facts(windows: windows, ownClientWindow: client.flatMap { WindowID(rawValue: $0.windowID) },
                             records: records, entryWindows: entries, boardSessions: Set(boardSessions.map(\.id)),
-                            hasTerminal: surface != nil && surface?.processExited == false,
+                            hasTerminal: terminalRuns,
                             allowAttach: allowAttach, rememberedWindow: snapshot?.lastWindowID.flatMap(WindowID.init(rawValue:)),
                             initialWindow: Self.initialWindow(in: windows).flatMap { WindowID(rawValue: $0.id) }, now: scheduler.now)
     }
@@ -2435,7 +2444,7 @@ final class WorkspaceStore {
 
     private func executeSwitch(to target: Target, intent: Router.IntentID, onFailure: ((Error) -> Void)? = nil) {
         moveFocusIntoWindow()
-        guard let surface, !surface.processExited, let tty = clientTTY ?? (link.isOnThisMac ? surface.ttyName : nil) else {
+        guard terminalRuns, let tty = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil) else {
             if !link.isOnThisMac {
                 let readsOnArrival: Bool
                 if case .window(let pending) = router.intent, pending.id == intent {

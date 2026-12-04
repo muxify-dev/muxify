@@ -144,6 +144,57 @@ final class LinkContractTests: XCTestCase {
         }
     }
 
+    func testARequestThatTheStoresServiceRunsChangesTheServerAndTheRecordsAsOnTheRealServer() async throws {
+        try await contract(covers: []) { side in
+            try side.newSession("work")
+            try side.newSession("other")
+            try await side.connected()
+            let config = Config()
+            let service = try XCTUnwrap(side.link.environmentService(sessionPaths: [], topics: config.topics,
+                                                                     notifications: config.notifications, worktreesRoot: nil))
+            var seen: [String] = []
+            @MainActor func records() async throws -> [String] {
+                try await side.link.writeTopics { contents in
+                    contents.records.map { "record \($0.title ?? "untitled"), \($0.sessions.count) sessions" }
+                        + ["\(contents.boardSessions.count) board sessions"]
+                }
+            }
+            @MainActor func step(_ name: String, _ command: EnvironmentCommand, _ target: EnvironmentTarget?,
+                                 expectedPaneIDs: Set<PaneID>? = nil) async throws {
+                let response = await side.link.run(EnvironmentRequest(command, target: target, expectedPaneIDs: expectedPaneIDs),
+                                                   client: nil, local: service)
+                let answer = switch response {
+                case .changed?: "changed"
+                case .failed(let failure)?: "failed \(failure.kind.rawValue)"
+                case nil: "no answer"
+                default: "another answer"
+                }
+                await side.quiet()
+                let snapshot = try await side.link.snapshot(updating: nil)
+                seen.append("\(name): \(answer)")
+                seen += shape(snapshot) + snapshot.windows.map { window in
+                    "window \(window.id) named \(window.name == "renamed" ? "renamed" : "as made"), topic \(window.topicID == nil ? "none" : "set"), "
+                        + "session id \(window.savedSessionID.hasPrefix("tmux:") ? "of the server" : "of a Board Session")"
+                }
+                seen += try await records()
+            }
+            try await step("create", .create(title: "Ship it", tags: nil), nil)
+            let topic = try await side.link.writeTopics { $0.records.first?.id ?? "" }
+            try await step("new window", .newWindow(command: nil), .window(WindowID(rawValue: "@0")!))
+            try await step("move to the Topic", .move(to: .topic(.id(topic))), .session(SessionID(rawValue: "$1")!))
+            try await step("remove from the Topic", .removeFromTopic, .session(SessionID(rawValue: "$1")!))
+            try await step("unbench", .unbenchTopic, .session(SessionID(rawValue: "$1")!))
+            try await step("rename", .renameWindow(name: "renamed"), .window(WindowID(rawValue: "@0")!))
+            try side.splitWindow("@0")
+            try await step("kill after a new Pane", .killWindow, .window(WindowID(rawValue: "@0")!),
+                           expectedPaneIDs: [PaneID(rawValue: "%0")!])
+            try await step("kill", .killWindow, .window(WindowID(rawValue: "@0")!),
+                           expectedPaneIDs: [PaneID(rawValue: "%0")!, PaneID(rawValue: "%3")!])
+            try await step("kill a Session", .killSession, .session(SessionID(rawValue: "$1")!))
+            return seen
+        }
+    }
+
     func testAFailedReadComesAsUnreachableAndTheNextGoodReadAsAChange() async throws {
         try await contract(covers: [.unreachable]) { side in
             try side.newSession("work")

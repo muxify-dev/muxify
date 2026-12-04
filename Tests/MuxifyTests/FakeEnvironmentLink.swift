@@ -6,8 +6,9 @@ import XCTest
 ///
 /// With `tmux`, a `FakeTmux`, it is a link to that server as `LocalEnvironmentLink` is one to a real server: a read
 /// answers what the server lists, a view command changes it, and each change comes as the event that the real link
-/// sends. With `topics`, a Topic store in a test's folder, a write of the records comes as their `topics` event.
-/// `LinkContractTests` checks both against the real links. Without them, the test sends the events itself, sets the
+/// sends. With `topics`, a Topic store in a test's folder, a write of the records comes as their `topics` event. With
+/// both, it runs the store's Environment requests in a real `EnvironmentService` on them, as `LocalEnvironmentLink` does.
+/// `LinkContractTests` checks all three against the real links. Without them, the test sends the events itself, sets the
 /// features and reads the commands that the store sent: its reads fail `notReady` and its writes of records fail
 /// `unsupported`.
 @MainActor
@@ -201,27 +202,38 @@ final class FakeEnvironmentLink: EnvironmentLink {
     var runsRequests = false
     /// Every Environment request the store sent, in order.
     private(set) var requests: [EnvironmentRequest] = []
-    /// What each request answers.
+    /// What each request answers when the link has no service.
     var requestAnswer: (EnvironmentRequest) -> EnvironmentResponse = { _ in .changed(TopicChange(topicID: nil)) }
 
+    /// Runs the request in the store's service when the link has one, on the main thread; else answers `requestAnswer`.
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
         requests.append(request)
+        if let local { return local.handle(request, client: client) }
         return requestAnswer(request)
     }
 
-    /// What Settle offers for a Topic; nil answers nil, as a link with no service.
+    /// The service on `tmux` and `topics`, as `LocalEnvironmentLink` makes one on its server; nil without both.
+    func environmentService(sessionPaths: [SessionPath], topics config: Config.Topics, notifications: Config.Notifications,
+                            worktreesRoot: String?) -> EnvironmentService? {
+        guard let tmux, let topics else { return nil }
+        return EnvironmentService(paths: topics.paths, server: FakeTmuxRunner(tmux: tmux), sessionPaths: sessionPaths, topics: config,
+                                  notifications: notifications, worktreesRoot: worktreesRoot)
+    }
+
+    /// What Settle offers for a Topic; nil asks the store's service, as the real link does.
     var settleAnswer: [TopicSettleSession]?
 
     func settleChoices(for target: EnvironmentTarget, local: EnvironmentService?) async -> Result<[TopicSettleSession], TopicFailure>? {
-        settleAnswer.map { .success($0) }
+        settleAnswer.map { .success($0) } ?? local?.settleChoices(for: target)
     }
 
-    /// What Forget offers for a Topic; nil answers nil, as a link with no service.
+    /// What Forget offers for a Topic; nil asks the store's service, as the real link does.
     var forgetAnswer: (sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree])?
 
     func forgetChoices(for target: EnvironmentTarget, local: EnvironmentService?)
         async -> Result<(sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree]), TopicFailure>? {
-        forgetAnswer.map { .success($0) }
+        if let forgetAnswer { return .success(forgetAnswer) }
+        return local?.forgetChoices(for: target).map { (sessions: $0.sessions, worktrees: $0.worktrees) }
     }
 
     /// Writes `topics` and sends the event of what the write left before it returns, as the publisher does.
@@ -240,8 +252,6 @@ final class FakeEnvironmentLink: EnvironmentLink {
         topicsMarkedRead.append(ids)
     }
 
-    func environmentService(sessionPaths: [SessionPath], topics: Config.Topics, notifications: Config.Notifications,
-                            worktreesRoot: String?) -> EnvironmentService? { nil }
 
     /// What `runGitNetwork` answers; nil throws `notReady`.
     var gitNetworkAnswer: ((GitNetwork, @escaping GitAsk) async throws -> String)?
@@ -409,18 +419,48 @@ final class FakeEnvironmentLink: EnvironmentLink {
     nonisolated func cleanup() {}
 }
 
+/// `FakeTmux` as a request's service runs tmux: each command goes to the fake on the main thread. A service that a
+/// detached task runs, such as a confirm step's read, waits there for the main thread.
+private final class FakeTmuxRunner: TmuxRunning, @unchecked Sendable {
+    private weak var tmux: FakeTmux?
+
+    @MainActor init(tmux: FakeTmux) { self.tmux = tmux }
+
+    func run(_ arguments: [String]) throws -> String {
+        try onMain { tmux in try tmux.run(arguments) }
+    }
+
+    func snapshot() throws -> TmuxSnapshot {
+        try onMain { tmux in try tmux.snapshot() }
+    }
+
+    private func onMain<T>(_ body: @MainActor (FakeTmux) throws -> T) throws -> T {
+        if Thread.isMainThread { return try MainActor.assumeIsolated { try work(body) } }
+        return try withoutActuallyEscaping(body) { body in
+            try DispatchQueue.main.sync { try MainActor.assumeIsolated { try work(body) } }
+        }
+    }
+
+    @MainActor private func work<T>(_ body: @MainActor (FakeTmux) throws -> T) throws -> T {
+        guard let tmux else { throw TmuxError.notReady }
+        return try body(tmux)
+    }
+}
+
 extension XCTestCase {
     /// A store on `link` that runs its requests there and has subscribed, so it shows what `link.initial` holds.
     /// Its Config, defaults and visits are this test's own; a test that makes a store again gives it the same `visits`.
     @MainActor
-    func store(on link: FakeEnvironmentLink, config: String = "", visits: VisitStore? = nil) -> WorkspaceStore {
+    func store(on link: FakeEnvironmentLink, config: String = "", visits: VisitStore? = nil,
+               scheduler: any Scheduler = SystemScheduler.shared) -> WorkspaceStore {
         let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-fake-link-\(UUID().uuidString).yaml").path
         try? config.write(toFile: path, atomically: true, encoding: .utf8)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
         // A read the store applies asks whether the app is active.
         _ = NSApplication.shared
         link.runsRequests = true
-        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: visits ?? isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: visits ?? isolatedVisits(),
+                                   scheduler: scheduler) { _ in link }
         store.startLinkForTesting()
         return store
     }

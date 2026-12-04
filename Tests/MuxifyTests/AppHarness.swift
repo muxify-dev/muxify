@@ -1,0 +1,267 @@
+import XCTest
+@testable import MuxifyCore
+import MuxifyTestSupport
+
+/// One App Window for a test, without the app, Ghostty or a screen: a `WorkspaceStore` on a fake link to a tmux server
+/// and Topic records in memory (`FakeTmux`, a `TopicStore` in the test's folder), with a virtual clock. The store runs
+/// its requests in a real `EnvironmentService` on them, as on this Mac.
+///
+/// A test makes the state with the fixtures, acts as the user does with the verbs, each of which calls the store's
+/// own method that the view calls, and asserts on what the models and the fakes hold. tmux and the records answer at
+/// once; what the store does later, after a read or a request, a test waits for with `until`.
+@MainActor
+final class AppHarness {
+    let tmux = FakeTmux()
+    let topics: TopicStore
+    let link: FakeEnvironmentLink
+    let clock = VirtualScheduler()
+    let store: WorkspaceStore
+    private(set) var palette: PaletteDriver!
+    private(set) var keys: KeyDriver!
+    /// Every alert the store showed, as its title and text.
+    private(set) var alerts: [String] = []
+
+    /// A store on a server with no Session, with the Config `config` and the Topic records `records`. With
+    /// `benchLineAfter`, the Bench line is directly after that Topic's card; else it is after every card.
+    init(_ test: XCTestCase, config: String = "", topics records: [TopicRecord] = [], benchLineAfter card: String? = nil) throws {
+        let state = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-app-\(UUID().uuidString)")
+        test.addTeardownBlock { try? FileManager.default.removeItem(at: state) }
+        topics = TopicStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"))
+        try topics.write { transaction in
+            for record in records { try Self.put(record, in: &transaction) }
+            if let card { try transaction.moveBenchLine(after: .topic(card)) } else { transaction.benchLine = Self.lineAfterEveryCard }
+        }
+        link = .local(tmux: tmux, topics: topics)
+        store = test.store(on: link, config: config, scheduler: clock)
+        store.showAlert = { [unowned self] title, text in alerts.append(title + ": " + text) }
+        palette = PaletteDriver(app: self)
+        keys = KeyDriver(app: self)
+    }
+
+    // MARK: Fixtures
+
+    /// A Bench line below every card that a test makes, as the e2e records put it.
+    static let lineAfterEveryCard = 1e9
+
+    /// A Topic record as `muxify topic new` writes it: its id is its title and its slug.
+    static func topic(_ id: String, order: Double? = nil, pinned: Bool = false, tags: [String] = [], note: String? = nil,
+                      settledAt: String? = nil) -> TopicRecord {
+        var record = TopicRecord(id: id, title: id, slug: id)
+        record.order = order
+        record.isPinned = pinned
+        record.tags = Set(tags.compactMap(Tag.init(name:)))
+        record.note = note
+        record.settledAt = settledAt
+        return record
+    }
+
+    /// A Session made from outside the app, in `topic` when it names one, with `panes` Panes in its one Window;
+    /// returns that Window's id.
+    @discardableResult
+    func session(_ name: String, topic: String? = nil, panes: Int = 1) throws -> String {
+        let session = tmux.newSession(name)
+        if let topic { try tmux.setOption(session, "@muxify_topic", topic) }
+        let window = try XCTUnwrap(tmux.windows.first { $0.sessionID == session }).id
+        for _ in 1..<max(panes, 1) { try tmux.splitWindow(window) }
+        return window
+    }
+
+    /// Writes a Topic record from outside the app, as `muxify topic new` does, and the link tells the store.
+    func addTopic(_ record: TopicRecord) throws {
+        try topics.write { try Self.put(record, in: &$0) }
+        link.reloadTopics()
+    }
+
+    /// A new Topic goes directly above the Bench line; a record with an order keeps it, as a script writes it.
+    private static func put(_ record: TopicRecord, in transaction: inout TopicTransaction) throws {
+        try transaction.create(record)
+        if let order = record.order { try transaction.update(record.id) { $0.order = order } }
+    }
+
+    /// A Topic with a live Session of the same name that the App Window shows.
+    func showTopic(_ id: String, order: Double? = nil, note: String? = nil, tags: [String] = []) async throws {
+        try addTopic(Self.topic(id, order: order, tags: tags, note: note))
+        try await show(session(id, topic: id))
+    }
+
+    /// Waits until the store has read every Topic record, as it does after launch.
+    func recordsRead(file: StaticString = #filePath, line: UInt = #line) async throws {
+        let ids = Set(try topics.read().records.map(\.id))
+        await until("the store did not read the Topic records", file: file, line: line) { Set(self.store.records.map(\.id)) == ids }
+    }
+
+    // MARK: The Terminal
+
+    /// The App Window shows `window`, as `muxify window open` makes it. The first show attaches the Terminal's Client
+    /// to its Session, as Ghostty does at launch; a later one goes there as a press on its Sidebar row does.
+    func show(_ window: String, file: StaticString = #filePath, line: UInt = #line) async throws {
+        await until("the store never read the Window \(window)", file: file, line: line) { self.storeWindow(window) != nil }
+        if store.terminalClientForTesting == nil {
+            let target = try XCTUnwrap(tmux.windows.first { $0.id == window }, file: file, line: line)
+            try tmux.selectWindow(window)
+            store.terminalClientForTesting = try tmux.attachTerminal(to: target.sessionID).tty
+        } else {
+            store.select(try XCTUnwrap(storeWindow(window), file: file, line: line))
+        }
+        await until("the App Window does not show \(window)", file: file, line: line) { self.store.selectedWindowID == window }
+    }
+
+    /// The Window that the Terminal's Client shows in tmux.
+    var terminalWindow: String? {
+        tmux.clients.first { $0.tty == store.terminalClientForTesting }?.windowID
+    }
+
+    private func storeWindow(_ id: String) -> TmuxWindow? { store.windows.first { $0.id == id } }
+
+    // MARK: What the user sees
+
+    /// The record of the Topic `id` as the state database holds it now.
+    func record(_ id: String) throws -> TopicRecord? {
+        try topics.read().records.first { $0.id == id }
+    }
+
+    /// The Sidebar's Board as it lists it: each card by its Topic's id or as `board session <name>`, the Bench line, the
+    /// opened No Topic Session as `no topic session <session id>`. A Benched card shows only while it is the Location's.
+    var board: [String] {
+        store.board.list.map { item in
+            switch item {
+            case .card(let row):
+                if case .topic(let id) = row.id { return id }
+                return "board session " + row.title
+            case .benchLine: return "bench line"
+            case .noTopicSession(let session): return "no topic session " + session.id.session
+            }
+        }
+    }
+
+    /// Waits until `condition` holds: the store acts on a read of tmux or on a request's answer in a later job of the
+    /// main queue.
+    func until(_ message: @autoclosure () -> String, file: StaticString = #filePath, line: UInt = #line,
+               _ condition: () throws -> Bool) async rethrows {
+        try await eventually(message(), file: file, line: line, until: condition)
+    }
+
+    /// No Environment request went out, and none is starting. The store marks a request at once but sends it in a later
+    /// job, so `link.requests` alone misses a request that a test did not wait for.
+    var sentNothing: Bool { link.requests.isEmpty && !store.changingTopic }
+
+    /// Waits until the store has the answer of its `count`th Environment request, and returns that request.
+    @discardableResult
+    func sent(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async -> EnvironmentRequest? {
+        await until("the store did not finish request \(count): \(link.requests)", file: file, line: line) {
+            self.link.requests.count >= count && !self.store.changingTopic
+        }
+        return link.requests.count >= count ? link.requests[count - 1] : nil
+    }
+}
+
+/// The user's verbs in a Command Palette (ADR 0014), each the store's own method behind the palette's view: open a
+/// palette, type, press a row or one of its actions, accept with ↩ or ⌘↩, go Back with ⌫, cancel with ⎋.
+@MainActor
+struct PaletteDriver {
+    unowned let app: AppHarness
+    private var palette: CommandPalette { app.store.palette }
+
+    enum Name: String {
+        case commands = "Commands"
+        case goTo = "Go to…"
+    }
+
+    /// Opens the palette of the Config by its name, as its keybinding does, and types `query`.
+    func open(_ name: Name, query: String = "", file: StaticString = #filePath, line: UInt = #line) {
+        open(named: name.rawValue, query: query, file: file, line: line)
+    }
+
+    func open(named name: String, query: String = "", file: StaticString = #filePath, line: UInt = #line) {
+        guard let config = app.store.config.commandPalettes.first(where: { $0.name == name }) else {
+            return XCTFail("the Config has no palette \(name)", file: file, line: line)
+        }
+        if palette.isOpen { palette.close() }
+        palette.toggle(config)
+        type(query)
+    }
+
+    /// Replaces the text of the search field, as typing or a paste does.
+    func type(_ text: String) { palette.query = text }
+
+    /// Opens Commands with the Command's title as the query and presses its row, as ↩ on it does.
+    func run(_ command: String, file: StaticString = #filePath, line: UInt = #line) {
+        open(.commands, query: command, file: file, line: line)
+        press("command-" + command, file: file, line: line)
+    }
+
+    /// Whether Commands lists the Command `command` for its title. The palette is closed after.
+    func offers(_ command: String) -> Bool {
+        open(.commands, query: command)
+        defer { close() }
+        return row("command-" + command) != nil
+    }
+
+    var isOpen: Bool { palette.isOpen }
+    var query: String { palette.query }
+    var breadcrumb: String? { palette.breadcrumb }
+    var note: String? { palette.stepNote }
+    var rows: [PickRow<PaletteItem>] { palette.results.rows }
+    var rowIDs: [String] { rows.map(\.id) }
+
+    func row(_ id: String) -> PickRow<PaletteItem>? { rows.first { $0.id == id } }
+
+    /// The row's text as the list shows it: its title, detail and trailing text.
+    func text(of id: String) -> String? {
+        row(id).map { [$0.title.text, $0.detail.text, $0.trailing ?? ""].joined(separator: " ") }
+    }
+
+    /// The Tag chips that the field shows: the Tags of New Topic or Edit Tags, else the Tag filter of a search.
+    var chips: [String] {
+        if let field = palette.flow?.tagField { return field.chipField.chips.map(\.name) }
+        return palette.tagFilter.map { [$0.name] } ?? []
+    }
+
+    /// Whether the row of a check step shows checked.
+    func isChecked(_ id: String) -> Bool? { row(id).flatMap(palette.rowCheck) }
+
+    /// A press of the row: ↩ on it, or a check in a check step.
+    func press(_ id: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let row = row(id) else { return XCTFail("no row \(id) in \(rowIDs)", file: file, line: line) }
+        palette.perform(.jumpTo, on: row)
+    }
+
+    /// One of the row's ⌘K actions, by its title.
+    func act(_ title: String, on id: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let row = row(id) else { return XCTFail("no row \(id) in \(rowIDs)", file: file, line: line) }
+        guard let action = palette.actions(for: row).first(where: { palette.title(of: $0, for: row) == title }) else {
+            return XCTFail("the row \(id) has no action \(title): \(palette.actions(for: row).map { palette.title(of: $0, for: row) })",
+                           file: file, line: line)
+        }
+        palette.perform(action, on: row)
+    }
+
+    /// ↩
+    func accept() { palette.acceptSelected() }
+    /// ⌘↩
+    func confirm() { palette.acceptSelected(commandReturn: true) }
+    /// ⌫ in the empty field.
+    func back() { palette.back() }
+    /// ⎋, or the Cancel button.
+    func close() { palette.close() }
+    /// The space key, before the field takes it.
+    func space() { _ = palette.handleFlow(KeyTrigger(modifiers: [], key: .character(" "))) }
+    /// Space on the highlighted row of a confirm step.
+    func toggleChoice() { palette.toggleSelected() }
+}
+
+/// The keyboard: a keybinding of the Config, by the symbol that the palette shows for it, as the key monitor sends it.
+@MainActor
+struct KeyDriver {
+    unowned let app: AppHarness
+
+    /// Presses the keys of `symbol`, such as ⌥⌘↑, and lets them go.
+    func press(_ symbol: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard let trigger = app.store.config.keybinds.triggers.values.joined().first(where: { $0.symbol == symbol }) else {
+            return XCTFail("no keybinding has the keys \(symbol)", file: file, line: line)
+        }
+        app.store.receiveHintInput(.keyDown(0))
+        XCTAssertTrue(app.store.performConfiguredShortcut(trigger), "\(symbol) did nothing", file: file, line: line)
+        app.store.receiveHintInput(.keyUp(0))
+    }
+}
