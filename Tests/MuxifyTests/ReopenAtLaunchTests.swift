@@ -103,4 +103,41 @@ final class ReopenAtLaunchTests: XCTestCase {
             }
         }
     }
+
+    /// With `worktrees.recreate_on_reopen: false`, Reopen at launch has no consent to make a Worktree again. The Topic stays
+    /// Dormant, and the user sees no alert.
+    @MainActor func testAReopenAtLaunchThatNeedsAWorktreeAgainIsRefusedAndSkippedSilently() async throws {
+        var dormant = TopicRecord(id: "dormant", title: "Dormant")
+        dormant.sessions = [.object(["id": .string("s-dormant"), "name": .string("work/dormant"), "directory": .string("/tmp")])]
+        let none = TmuxSnapshot(windows: [], clients: [], panes: [], serverRunning: true, serverID: "test")
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-reopen-\(UUID().uuidString).yaml").path
+        try "topics:\n  reopen_at_launch: true\nworktrees:\n  recreate_on_reopen: false\n".write(toFile: path, atomically: true, encoding: .utf8)
+        addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
+        _ = NSApplication.shared
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [dormant])), .snapshot(none)]
+        link.snapshotAnswer = none
+        link.runsRequests = true
+        link.requestAnswer = { _ in
+            .failed(TopicFailure(kind: .worktreeRecreationRefused, phase: .nothingChanged, message: "Reopen must make a Worktree again."))
+        }
+        let environment = RemoteEnvironment(name: "reopen-\(UUID().uuidString)", host: "box", username: "user")
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), environment: environment, defaults: isolatedDefaults(),
+                                   visitStore: isolatedVisits()) { _ in link }
+        var alerts: [String] = []
+        store.showAlert = { _, text in alerts.append(text) }
+        store.startLinkForTesting()
+        await eventually("the launch did not Reopen the Dormant Topic") { !link.requests.isEmpty && !store.changingTopic }
+        XCTAssertEqual(link.requests, [EnvironmentRequest(.reopen, target: .topic(.id("dormant")))], "Reopen at launch sends no consent")
+        XCTAssertEqual(alerts, [])
+    }
+
+    func testTheReopenPageNamesTheBranchAndFolderOfEachWorktreeItMakesAgain() {
+        let spec = TopicPlan.WorktreeSpec(repositoryPath: "/work/app", path: "/work/trees/app/ship", branch: "ship")
+        XCTAssertEqual(ReopenChoiceView.warning(for: .init(spec: spec, base: nil, recordID: "r", movedFrom: nil)),
+                       "Makes the Worktree again: checks out ship at /work/trees/app/ship")
+        let moved = TopicPlan.WorktreeSpec(repositoryPath: "/work/app", path: "/work/trees/app/ship-2", branch: "ship")
+        XCTAssertEqual(ReopenChoiceView.warning(for: .init(spec: moved, base: nil, recordID: "r", movedFrom: "/work/trees/app/ship")),
+                       "Makes the Worktree again: checks out ship at /work/trees/app/ship-2, because another checkout has /work/trees/app/ship")
+    }
 }

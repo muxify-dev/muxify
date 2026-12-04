@@ -729,8 +729,17 @@ final class WorkspaceStore {
                 presenting: .leave(nextCard(leaving: .topic(id))))
     }
 
-    func reopenTopic(_ id: String, _ choice: TopicReopening.Choice) {
-        reopen(.topic(.id(id)), choice)
+    /// `allowsRecreating` is the user's click on the Reopen page, which says what Worktree it makes again: it sends the
+    /// consent with the request. Any other way in has no such consent, so with `worktrees.recreate_on_reopen` off, a
+    /// Topic that needs a Worktree again shows that page instead.
+    func reopenTopic(_ id: String, _ choice: TopicReopening.Choice, allowsRecreating: Bool = false) {
+        if !allowsRecreating, !topicConfig.recreateWorktreesOnReopen, remakesWorktrees(id, choice) { return showEmptyTopic(id) }
+        reopen(.topic(.id(id)), choice, recreateWorktrees: allowsRecreating)
+    }
+
+    private func remakesWorktrees(_ id: String, _ choice: TopicReopening.Choice) -> Bool {
+        guard case .success(let reopening)? = reopening(id, choice) else { return false }
+        return reopening.sessions.contains { $0.remade != nil }
     }
 
     /// The Board Session with this id, live or Dormant; nil once its card has left the Board.
@@ -744,13 +753,13 @@ final class WorkspaceStore {
         reopen(.boardSession(id), choice)
     }
 
-    private func reopen(_ target: EnvironmentTarget, _ choice: TopicReopening.Choice) {
+    private func reopen(_ target: EnvironmentTarget, _ choice: TopicReopening.Choice, recreateWorktrees: Bool = false) {
         let command: EnvironmentCommand
         switch choice {
         case .reopen: command = .reopen
         case .startFresh: command = .startFresh
         }
-        perform(EnvironmentRequest(command, target: target))
+        perform(EnvironmentRequest(command, target: target, recreateWorktrees: recreateWorktrees))
     }
 
     /// The open Topic has a Session to create, the same test that makes the empty-Topic view offer the Reopen choice.
@@ -916,6 +925,8 @@ final class WorkspaceStore {
             readGeneration += 1
             readSnapshotPending = true
         case .failed(let failure):
+            // Reopen at launch has no consent but the Config's: a Topic that needs a Worktree again stays Dormant, with no message.
+            if case .reopenedAtLaunch = presentation, failure.kind == .worktreeRecreationRefused { break }
             if let stepped { topicRequests.removeAll { $0.isMove(of: stepped) } }
             if case .newSession(let directory) = presentation { pendingOpenings[directory] = nil }
             if case .newTopic = presentation, failure.phase == .nothingChanged, ownsPalette {
@@ -944,7 +955,11 @@ final class WorkspaceStore {
             case .goTo(let card):
                 if ownsPalette { palette.close() }
                 goToTopic(card)
-            case .forgetSettled, .reopenedAtLaunch:
+            case .reopenedAtLaunch:
+                for worktree in change.madeWorktrees ?? [] {
+                    Diagnostics.write("reopen at launch: made the Worktree \(worktree.path) again on \(worktree.branch)")
+                }
+            case .forgetSettled:
                 break
             case .edit, .newTopic, .newSession:
                 if ownsPalette { palette.close() }
