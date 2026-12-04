@@ -36,6 +36,8 @@ struct TranscriptMemory {
     var handbacks: [String: String] = [:]
     /// The Codex turn that the Entry counter last opened.
     var codexTurnID: String?
+    /// The Codex turn that runs has a user Entry, so the next message that a person sends in it opens a turn of its own.
+    var codexTurnHasPrompt = false
 }
 
 /// How each Agent CLI writes a conversation. These formats are not a public contract, so a record that a decoder does
@@ -183,6 +185,7 @@ enum TranscriptFormat {
             return [.marker(.compacted, at: at)]
         case ("event_msg", "task_started"):
             memory.codexTurnID = payload["turn_id"] as? String
+            memory.codexTurnHasPrompt = false
             return [.turnStart(at: unixDate(payload["started_at"]))]
         case ("event_msg", "task_complete"), ("event_msg", "turn_aborted"):
             let aborted = payload["type"] as? String == "turn_aborted"
@@ -194,19 +197,18 @@ enum TranscriptFormat {
         case ("event_msg", "error"):
             return [.marker(.apiError, at: at)]
         case ("event_msg", "user_message"):
-            return (payload["message"] as? String).map { entry(.user, $0) } ?? []
+            return codexPrompt(at: at, texts: (payload["message"] as? String).map { [$0] } ?? [], &memory)
         case ("event_msg", "agent_message"):
             return (payload["message"] as? String).map { entry(.assistant, $0) } ?? []
         case ("event_msg", "item_completed"):
             guard let item = payload["item"] as? [String: Any] else { return [] }
-            let role: Entry.Role
-            switch item["type"] as? String {
-            case "UserMessage": role = .user
-            case "AgentMessage": role = .assistant
-            default: return []
+            let texts = (item["content"] as? [[String: Any]] ?? []).compactMap { part in
+                (part["type"] as? String)?.lowercased() == "text" ? part["text"] as? String : nil
             }
-            return (item["content"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
-                (part["type"] as? String)?.lowercased() == "text" ? (part["text"] as? String).map { entry(role, $0) } ?? [] : []
+            switch item["type"] as? String {
+            case "UserMessage": return codexPrompt(at: at, texts: texts, &memory)
+            case "AgentMessage": return texts.flatMap { entry(.assistant, $0) }
+            default: return []
             }
         case ("response_item", "function_call"), ("response_item", "custom_tool_call"):
             let name = payload["name"] as? String ?? ""
@@ -222,6 +224,17 @@ enum TranscriptFormat {
         default:
             return []
         }
+    }
+
+    /// Codex gives a message that a person sends while it works to the turn that runs, with no `task_started` before it.
+    /// Such a message opens a turn, as a Claude prompt queued in a turn does, so that it takes a Pending Message. Text that
+    /// Codex writes under a leading tag, such as the answer to its question tool, stays in the turn that runs.
+    private static func codexPrompt(at: Date?, texts: [String], _ memory: inout TranscriptMemory) -> [TranscriptItem] {
+        guard let first = texts.first else { return [] }
+        let entries = texts.map { TranscriptItem.entry(EntryPart(at: at, role: .user, text: $0)) }
+        let sentInTurn = memory.codexTurnHasPrompt && first.range(of: #"^<[a-z][a-z_]*>"#, options: .regularExpression) == nil
+        memory.codexTurnHasPrompt = true
+        return sentInTurn ? [.turnStart(at: at)] + entries : entries
     }
 
     private static func pi(_ record: [String: Any], _ memory: inout TranscriptMemory) -> [TranscriptItem] {

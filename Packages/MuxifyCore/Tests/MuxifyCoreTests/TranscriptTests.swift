@@ -368,6 +368,26 @@ final class TranscriptTests: XCTestCase {
                                       Marker(before: 2, kind: .apiError)])
     }
 
+    /// As in a Codex rollout of 3 Dec: the user sent two messages from the Chat View while Codex worked.
+    func testCodexMessagesSentWhileATurnRunsEachOpenATurnAndATaggedAnswerOpensNone() {
+        func user(_ text: String) -> String {
+            #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"UserMessage","content":[{"type":"text","text":"\#(text)"}]}}}"#
+        }
+        let read = TranscriptReader.conversation(in: jsonLines([
+            #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}"#,
+            user("Install this one onto my ipad"),
+            #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"t1","item":{"type":"AgentMessage","content":[{"type":"text","text":"Installed"}]}}}"#,
+            user("Createa pr pls and merge it"),
+            user("With swuash"),
+            user(#"<send_user_message_question_reply> [{\"answer\":\"Keep waiting\"}]"#),
+            #"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1"}}"#,
+            #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"t2"}}"#,
+            #"{"type":"event_msg","payload":{"type":"user_message","message":"next"}}"#,
+            #"{"type":"event_msg","payload":{"type":"user_message","message":"and this"}}"#,
+        ]), kind: .codex)
+        XCTAssertEqual(read.entries.map(\.turn), [1, 1, 2, 3, 3, 4, 5])
+    }
+
     func testPiAndOpenCodeUserEntriesEachStartATurnAndKeepTheirCallIds() throws {
         let pi = TranscriptReader.conversation(in: jsonLines([
             #"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"a"}]}}"#,
