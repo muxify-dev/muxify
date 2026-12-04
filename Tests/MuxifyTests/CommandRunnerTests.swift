@@ -39,6 +39,23 @@ final class CommandRunnerTests: XCTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(started), scaled(3))
     }
 
+    func testACommandTheKillCannotEndStillTimesOutSoonAfterItsDeadline() throws {
+        // A command that waits in the kernel ignores SIGKILL. A signal that does nothing stands in for that wait.
+        let pidFile = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-unkillable-\(UUID().uuidString)")
+        addTeardownBlock {
+            if let pid = (try? String(contentsOf: pidFile, encoding: .utf8)).flatMap({ Int32($0.trimmingCharacters(in: .whitespacesAndNewlines)) }) {
+                kill(pid, SIGKILL)
+            }
+            try? FileManager.default.removeItem(at: pidFile)
+        }
+        let started = Date()
+        XCTAssertThrowsError(try CommandRunner(signal: { _, _ in 0 }).run(
+            CommandInvocation(executable: "/bin/sh", arguments: ["-c", "echo $$ > \(Tmux.shellQuote(pidFile.path)); exec /bin/sleep 30"]),
+            timeout: 0.2
+        )) { XCTAssertEqual($0 as? TmuxError, .timedOut) }
+        XCTAssertLessThan(Date().timeIntervalSince(started), scaled(3))
+    }
+
     func testCancellationStopsAnInFlightProcessAndPreventsFutureLaunches() {
         let runner = CommandRunner()
         let finished = expectation(description: "cancelled subprocess")

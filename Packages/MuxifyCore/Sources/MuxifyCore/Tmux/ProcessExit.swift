@@ -78,6 +78,9 @@ public struct ProcessExit {
     @discardableResult
     public func wait() -> ProcessTermination { ended.wait() }
 
+    /// The termination, or nil when the process has not exited within `timeout`.
+    public func wait(timeout: TimeInterval) -> ProcessTermination? { ended.wait(timeout: timeout) }
+
     fileprivate final class Ended: @unchecked Sendable {
         private let signal = DispatchSemaphore(value: 0)
         private var termination: ProcessTermination?
@@ -91,6 +94,11 @@ public struct ProcessExit {
             signal.wait()
             return termination!
         }
+
+        func wait(timeout: TimeInterval) -> ProcessTermination? {
+            guard signal.wait(timeout: .now() + timeout) == .success else { return nil }
+            return termination!
+        }
     }
     #else
     fileprivate let process: Process
@@ -99,6 +107,12 @@ public struct ProcessExit {
     @discardableResult
     public func wait() -> ProcessTermination {
         exited.wait()
+        return ProcessTermination(status: process.terminationStatus, reason: process.terminationReason)
+    }
+
+    /// The termination, or nil when the process has not exited within `timeout`.
+    public func wait(timeout: TimeInterval) -> ProcessTermination? {
+        guard exited.wait(timeout: .now() + timeout) == .success else { return nil }
         return ProcessTermination(status: process.terminationStatus, reason: process.terminationReason)
     }
     #endif
