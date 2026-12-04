@@ -4,7 +4,7 @@ while the user was scrolled up.
 
 The fixture is three Sessions, each a `sleep 600` Pane that carries the options of a Claude Code Agent, with a copy of a
 Transcript as its Transcript: the Claude Code fixture with its sub-agent folder beside it, a 0.3 MB file of its records
-for the pill, and an 11 MB file for paging and the scroll's frames. No Agent CLI runs.
+for the pill, and an 11 MB file for paging, its draw after a switch and the scroll's frames. No Agent CLI runs.
 
 Each `snapshot` goes to `$MUXIFY_VERIFY_SNAPSHOTS` when it is set, else to the run directory, for a person to look at.
 
@@ -57,6 +57,7 @@ class ChatViewRows(unittest.TestCase):
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
         cls.addClassCleanup(s.teardown)
         (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\nchat_view:\n  open_agents: true\n')
+        cls.logs = s.root/'logs'
         cls.snapshots = pathlib.Path(os.environ.get('MUXIFY_VERIFY_SNAPSHOTS') or s.root/'snapshots')
         cls.snapshots.mkdir(parents=True, exist_ok=True)
 
@@ -182,7 +183,47 @@ class ChatViewRows(unittest.TestCase):
     # Perf
 
     @e2e('perf:large-transcript')
-    def test_scroll_of_the_11_mb_conversation_lags_no_more_than_the_sidebar(self):
+    def test_the_11_mb_conversation_draws_its_last_row_within_500_ms_of_the_switch_and_scrolls_without_lag(self):
+        """Each row shows the big Agent Pane in the Chat View itself, and its clean-ups run when it ends, so no row
+        depends on another row or check."""
+        for row in [self.the_last_row_draws_within_500_ms_of_the_switch_and_nothing_freezes,
+                    self.a_scroll_lags_no_more_than_the_sidebar]:
+            with self.subTest(row.__name__):
+                try:
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def last_row(self, rs):
+        indexes = [index_of(i) for i in self.entry_rows(rs)]
+        return 'chat-row-%d' % max(indexes) if indexes else None
+
+    def the_last_row_draws_within_500_ms_of_the_switch_and_nothing_freezes(self):
+        # Metric: the time from the switch to the drawn last row. Probe: press the Header icon and poll the dump for the
+        # last row, the first frame of which the press's watch also reads. The driver answers within about 30 ms.
+        opened = time.monotonic()
+        self.show_chat_view(self.big_window, self.big_agent)
+        # The scroll row leaves the list away from its end: start from the end, where the last row draws.
+        self.s.act('scroll', 'chat-view', from_end=0)
+        rs = self.s.wait_rows(lambda rs: self.last_row(rs), 'the big conversation did not open', seconds=30)
+        last = self.last_row(rs)
+        # Not asserted: the first open of the Pane reads the file, which a switch later finds already read.
+        print('chat_view_rows: the first open of the 11 MB Transcript drew %s %.0f ms after the Window was asked for'
+              % (last, (time.monotonic() - opened) * 1000), file=sys.stderr)
+        self.s.act('press', ICON)
+        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
+        log = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))
+        started = time.monotonic()
+        pressed = self.s.act('press', ICON, watch=[last], watch_seconds=.05)
+        wait(lambda: self.s.has(last), 'the last row %s did not draw' % last, seconds=10, step=.005)
+        elapsed = time.monotonic() - started
+        print('chat_view_rows: the 11 MB Transcript drew %s %.0f ms after the switch' % (last, elapsed * 1000), file=sys.stderr)
+        self.assertLess(elapsed, .5, 'the last row drew %.0f ms after the switch' % (elapsed * 1000))
+        self.assertTrue(pressed['frames'].get(last) or self.s.has(last), 'the last row has no frame')
+        after = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))[len(log):]
+        self.assertNotIn('freeze:', after, 'the main thread froze while the Chat View opened:\n' + after)
+
+    def a_scroll_lags_no_more_than_the_sidebar(self):
         # Metric: `seconds` of a scroll of 600 points in 20 steps, one each frame; it grows with each frame's lag. 5 runs.
         rs = self.show_chat_view(self.big_window, self.big_agent)
         rs = self.s.wait_rows(lambda rs: len(self.entry_rows(rs)) > 100, 'the big conversation did not open', seconds=30)

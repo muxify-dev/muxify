@@ -66,7 +66,7 @@ class ChatViewAdapter(unittest.TestCase):
                                                                               if r.get('accessibilityIdentifier', '').startswith('chat-row-')])
         text = 'say %s' % uuid.uuid4().hex[:8]
         self.s.act('set', 'chat-input', text)
-        self.s.act('press', 'chat-send')
+        self.s.press_when_enabled('chat-send')
         # The Adapter got the text as a `say` request, which is no paste into the Pane.
         wait(lambda: any(json.loads(line).get('say', {}).get('text') == text for line in self.requests.read_text().splitlines()),
              lambda: 'the Adapter got no say: %s' % self.requests.read_text())

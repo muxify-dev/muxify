@@ -911,10 +911,12 @@ final class WorkspaceStore {
             if case .forgetSettled = presentation, ownsPalette { palette.close() }
         case .topic, .snapshot, .worktrees:
             break
-        case .readChanged:
+        case .readChanged(let change):
             // A Read change is not shown until a snapshot after it, so the next change waits for that snapshot.
             readGeneration += 1
             readSnapshotPending = true
+            // The change covers each Status that its Agents had then, also one that no read of the store found yet.
+            for (pane, status) in change.agentStatuses { agentStatuses[pane.rawValue] = status }
         case .failed(let failure):
             if let stepped { topicRequests.removeAll { $0.isMove(of: stepped) } }
             if case .newSession(let directory) = presentation { pendingOpenings[directory] = nil }
@@ -1354,7 +1356,7 @@ final class WorkspaceStore {
     @ObservationIgnored private var isRefreshing = false
     /// Something changed while a snapshot was in flight; take another one.
     @ObservationIgnored private var refreshAgain = false
-    /// Each Pane's `@muxify_agent_status` in the last snapshot, to catch changes.
+    /// Each Pane's `@muxify_agent_status` in the last snapshot, or as the last Read change wrote it, to catch changes.
     @ObservationIgnored private var agentStatuses: [String: String] = [:]
     @ObservationIgnored private var activationObserver: Any?
     @ObservationIgnored private var deactivationObserver: Any?

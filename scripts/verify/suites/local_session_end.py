@@ -1,7 +1,11 @@
-"""The end of a Local Session: when its last Window closes, the Terminal opens another Session, and Muxify closes when
-no Session is left."""
+"""The end of a Session: when its last Window closes, the Terminal opens another Session, and Muxify closes when no
+Session is left, in the Local Environment and in a Remote Environment.
+
+The SSH fixture runs remote commands locally, so the Remote Environment's tmux server is the Sandbox server.
+"""
 
 import os
+import shlex
 import signal
 import time
 import unittest
@@ -15,12 +19,35 @@ class LocalSessionEnd(unittest.TestCase):
         cls.s = Sandbox(__name__.rsplit('.', 1)[-1])
         cls.addClassCleanup(cls.s.teardown)
         cls.s.app_env['SHELL'] = '/bin/sh'
+        s = cls.s
+        home = s.root/'remote-home'
+        home.mkdir()
+        remote_tmp = s.root/'remote-tmp'
+        remote_tmp.mkdir()
+        (s.root/'config/muxify/config.yaml').write_text(
+            'remote_environments:\n  - name: Fixture\n    host: unused\n    username: unused\n')
+        fake = s.root/'ssh'
+        fake.write_text('''#!/bin/bash
+unset TMUX TMUX_PANE XDG_CONFIG_HOME XDG_STATE_HOME
+export TMUX_TMPDIR=%s TMPDIR=%s HOME=%s
+for arg do
+    if [ "$arg" = -O ]; then exit 0; fi
+    # The remote PTY of ssh -tt merges stderr into stdout, where the Terminal reads the snapshot that the remote
+    # tmux reports on exit.
+    if [ "$arg" = -tt ]; then exec 2>&1; fi
+    command=$arg
+done
+exec /bin/sh -c "$command"
+''' % tuple(shlex.quote(str(p)) for p in [s.root/'tmux', remote_tmp, home]))
+        fake.chmod(0o755)
+        s.app_env['MUXIFY_TEST_SSH'] = str(fake)
 
     def setUp(self):
         # A check that closes the last Session also closes Muxify, so each check starts its own app when none runs.
         if self.s.pid is None or not alive(self.s.pid):
             self.s.tmux_ok('new-session', '-d', '-s', 'start', '-c', str(self.s.root), '/bin/sh')
-            self.s.launch()
+            # No Remote Environment has this name, so the app starts in the Local Environment.
+            self.s.launch(args=('-selectedEnvironment', 'Local'))
         self.client()
 
     def client(self):
@@ -46,24 +73,36 @@ class LocalSessionEnd(unittest.TestCase):
         return window
 
     @e2e('journey:session-end')
-    def test_closing_the_last_window_of_a_session_opens_another_session(self):
-        self.s.tmux('new-session', '-d', '-s', 'survivor', '-c', str(self.s.root), '/bin/sh')
-        window = self.open_alone('ending')
-        tty, _ = self.client()
-        self.s.tmux('kill-window', '-t', window)
-        sessions = set(self.s.tmux('list-sessions', '-F', '#{session_name}').split())
-        wait(lambda: self.client()[1] in sessions, 'the Terminal did not open another Session after ending closed')
-        self.assertEqual(self.client()[0], tty, 'tmux did not move the Terminal\'s Client: Muxify started another')
-        self.assertTrue(alive(self.s.pid), 'Muxify closed although Sessions are left')
+    def test_the_last_window_of_a_session_closes_and_another_session_shows_or_muxify_quits(self):
+        with self.subTest('a Local Session ends while another is left: the Terminal shows the other'):
+            self.s.tmux('new-session', '-d', '-s', 'journey-survivor', '-c', str(self.s.root), '/bin/sh')
+            window = self.open_alone('journey-ending')
+            tty, _ = self.client()
+            self.s.tmux('kill-window', '-t', window)
+            sessions = set(self.s.tmux('list-sessions', '-F', '#{session_name}').split())
+            wait(lambda: self.client()[1] in sessions, 'the Terminal did not open another Session after journey-ending closed')
+            self.assertEqual(self.client()[0], tty, 'tmux did not move the Terminal\'s Client: Muxify started another')
+            self.assertTrue(alive(self.s.pid), 'Muxify closed although Sessions are left')
+        with self.subTest('the last Local Session ends: Muxify quits'):
+            self.close_the_last_session(self.open_alone('journey-last'))
+        with self.subTest('the last Session of a Remote Environment ends: Muxify quits'):
+            self.s.tmux_ok('new-session', '-d', '-s', 'journey-remote-start', '/bin/sh')
+            self.s.launch(args=('-selectedEnvironment', 'Fixture'))
+            window = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'journey-remote-last', '/bin/sh')
+            tty, _ = self.client()
+            self.s.tmux('switch-client', '-c', tty, '-t', window)
+            wait(lambda: self.s.row('header-session-name').get('accessibilityValue') == 'journey-remote-last',
+                 lambda: 'the app does not show journey-remote-last: it shows %s' % self.s.row('header-session-name'))
+            self.close_the_last_session(window)
 
-    @e2e('journey:session-end')
-    def test_closing_the_last_window_of_the_last_session_closes_muxify(self):
-        window = self.open_alone('last')
+    def close_the_last_session(self, window):
+        """Kills every other Session, then the last Window of the Session left, and waits until Muxify quits."""
+        session = self.s.tmux('display-message', '-p', '-t', window, '#{session_name}')
         for other in self.s.tmux('list-sessions', '-F', '#{session_name}').split():
-            if other != 'last':
+            if other != session:
                 self.s.tmux('kill-session', '-t', '=' + other)
         self.s.tmux('kill-window', '-t', window)
-        wait(lambda: not alive(self.s.pid), 'Muxify did not close after the last Session closed')
+        wait(lambda: not alive(self.s.pid), 'Muxify did not close after the last Session closed', 20)
 
     def test_a_detach_keeps_the_session_and_opens_no_other(self):
         # The next check needs an attached Terminal; setUp starts the app again when it is gone.

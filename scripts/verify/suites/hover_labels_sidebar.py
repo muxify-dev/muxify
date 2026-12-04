@@ -122,7 +122,17 @@ class HoverLabelsSidebar(unittest.TestCase):
         return texts
 
     @e2e('gesture:hover')
-    def test_a_cut_off_title_opens_whole_with_the_windows_place_after_a_rest(self):
+    def test_a_hover_label_opens_after_a_rest_and_the_next_row_opens_at_once(self):
+        rows = [
+            ('a cut-off title opens whole with the Window\'s place after a rest', self.label_opens_after_a_rest),
+            ('the next row opens its label at once', self.next_row_opens_at_once),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                self.rest_off_rows()
+                row()
+
+    def label_opens_after_a_rest(self):
         for attempt in range(1, TRIES + 1):
             early = self.rows_within_delay('topic-window-' + self.long, lambda rs: True)
             if early is not None:
@@ -136,6 +146,16 @@ class HoverLabelsSidebar(unittest.TestCase):
         self.assertEqual(texts[0], LONG, 'the label does not show the full title: %s' % texts)
         self.assertTrue(texts[1].startswith(self.places[self.long] + ' — '), 'the label does not show the place: %s' % texts)
 
+    def next_row_opens_at_once(self):
+        moved = lambda rs: (self.label(rs) or [''])[0].startswith(self.places[self.short])
+        for _ in range(TRIES):
+            self.s.act('hover', 'topic-window-' + self.long)
+            self.s.wait_rows(lambda rs: self.label(rs), 'no hover label', seconds=5)
+            if self.rows_within_delay('topic-window-' + self.short, moved) is not None:
+                return
+            self.s.wait_rows(moved, 'the label did not move to the next row', seconds=5)
+        self.fail('the next row waited its rest delay for its label in %d tries' % TRIES)
+
     def test_a_title_its_format_cuts_off_opens_whole(self):
         self.s.act('hover', 'topic-window-' + self.stretched)
         texts = self.label(self.s.wait_rows(lambda rs: self.label(rs), 'no hover label', seconds=5))
@@ -147,17 +167,6 @@ class HoverLabelsSidebar(unittest.TestCase):
         texts = self.label(self.s.wait_rows(lambda rs: self.label(rs), 'no hover label', seconds=5))
         self.assertEqual(len(texts), 1, 'the label repeats a title that fits: %s' % texts)
         self.assertTrue(texts[0].startswith(self.places[self.short] + ' — '), texts)
-
-    @e2e('gesture:hover')
-    def test_the_next_row_opens_its_label_at_once(self):
-        moved = lambda rs: (self.label(rs) or [''])[0].startswith(self.places[self.short])
-        for _ in range(TRIES):
-            self.s.act('hover', 'topic-window-' + self.long)
-            self.s.wait_rows(lambda rs: self.label(rs), 'no hover label', seconds=5)
-            if self.rows_within_delay('topic-window-' + self.short, moved) is not None:
-                return
-            self.s.wait_rows(moved, 'the label did not move to the next row', seconds=5)
-        self.fail('the next row waited its rest delay for its label in %d tries' % TRIES)
 
     def test_off_suppresses_even_a_cut_off_title_in_both_sidebar_modes(self):
         # The cut-off title is the strictest case: its label opens under every other policy.

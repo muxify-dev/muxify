@@ -1,5 +1,5 @@
-"""The end of a Remote Environment's Session: when its last Window closes, the Terminal opens another Session of that
-Environment, and Muxify closes when no Session is left.
+"""A detach in a Remote Environment keeps its Session and opens no other. That Muxify quits when the last Session of a
+Remote Environment ends is a step of the journey:session-end check in local_session_end.
 
 The SSH fixture runs remote commands locally, so the Remote Environment's tmux server is the Sandbox server.
 """
@@ -8,7 +8,7 @@ import shlex
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, alive, wait, e2e
+from scripts.verify.sandbox import Sandbox, alive, wait
 
 
 class RemoteSessionEnd(unittest.TestCase):
@@ -60,15 +60,6 @@ exec /bin/sh -c "$command"
         wait(lambda: self.s.row('header-session-name').get('accessibilityValue') == session,
              lambda: 'the app does not show %s: it shows %s' % (session, self.s.row('header-session-name')))
         return window
-
-    @e2e('journey:session-end')
-    def test_closing_the_last_window_of_the_last_session_closes_muxify(self):
-        window = self.open_alone('last')
-        for other in self.s.tmux('list-sessions', '-F', '#{session_name}').split():
-            if other != 'last':
-                self.s.tmux('kill-session', '-t', other)
-        self.s.tmux('kill-window', '-t', window)
-        wait(lambda: not alive(self.s.pid), 'Muxify did not close after the last Session closed', 20)
 
     def test_a_detach_keeps_the_session_and_opens_no_other(self):
         self.s.tmux('new-session', '-d', '-s', 'other', '/bin/sh')

@@ -115,6 +115,9 @@ class ChatViewApprovals(unittest.TestCase):
         wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
 
     def setUp(self):
+        self.chat_view_with_no_card()
+
+    def chat_view_with_no_card(self):
         self.s.show(self.window)
         self.show_chat_view()
         self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'a card of an earlier check stayed')
@@ -152,23 +155,6 @@ class ChatViewApprovals(unittest.TestCase):
     def append(self, record):
         with self.transcript.open('a') as file:
             file.write(json.dumps(record) + '\n')
-
-    @e2e('seam:agent-hooks')
-    def test_tool_approval_shows_as_a_card_and_allow_answers_the_hook(self):
-        process, command = self.hook()
-        rs = self.card()
-        title = self.s.row('approval-title', rs)
-        self.assertIn('Allow Bash: ' + command, title.get('accessibilityLabel', '') + title.get('accessibilityValue', ''))
-        for option in ('approval-option-always', 'approval-option-deny', 'approval-option-terminal'):
-            self.assertTrue(self.s.has(option, rs), '%s is missing from the card' % option)
-        note = self.s.row('chat-send-blocked', rs)
-        self.assertIn('Answer the Approval first', note.get('accessibilityLabel', '') + note.get('accessibilityValue', ''),
-                      'Send was on while a card was open')
-        self.snapshot('approval-card.png')
-        self.s.act('press', 'approval-option-allow')
-        output, _ = finish(process, 5)
-        self.assertEqual(output, ALLOW)
-        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its answer', seconds=5)
 
     def test_always_allow_takes_a_second_tap_and_sends_the_suggested_rule(self):
         process, command = self.hook()
@@ -216,7 +202,19 @@ class ChatViewApprovals(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), '"Answer in Terminal" did not show the Terminal View')
 
     @e2e('perf:approval')
-    def test_answer_latency_p95_is_under_500_ms(self):
+    def test_an_approval_answers_within_500_ms_at_p95_and_a_50_kb_plan_card_draws_within_100_ms_of_a_tool_card(self):
+        """Each row starts from the Chat View with no card, and its clean-ups run when it ends, so no row depends on
+        another row or check."""
+        for row in [self.answer_latency_p95_is_under_500_ms,
+                    self.a_50_kb_plan_card_costs_less_than_100_ms_more_than_a_tool_card]:
+            with self.subTest(row.__name__):
+                try:
+                    self.chat_view_with_no_card()
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def answer_latency_p95_is_under_500_ms(self):
         # Metric: the time from the press of "Allow once" to the hook's exit. Probe: the driver's press, which answers
         # within about 30 ms, then wait on the hook's process. 20 runs.
         times = []
@@ -284,8 +282,7 @@ class ChatViewApprovals(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its hook ended', seconds=5)
         return appeared - started
 
-    @e2e('perf:approval')
-    def test_a_50_kb_plan_card_costs_less_than_100_ms_more_than_a_tool_card(self):
+    def a_50_kb_plan_card_costs_less_than_100_ms_more_than_a_tool_card(self):
         # Metric: the time from the hook's start to the first drawn frame of the card. Probe: the driver's `watch` on the
         # card. Baseline: the same probe for a tool card, in the same run. 10 runs each, in turns.
         # The budget is the plan's added time, not a ratio: the tool card's time moves from run to run with the
@@ -454,26 +451,6 @@ class CodexChatViewApprovals(unittest.TestCase):
     def snapshot(self, key, name):
         SHOTS.mkdir(parents=True, exist_ok=True)
         self.s.act('snapshot', key, str(SHOTS/name))
-
-    @e2e('seam:agent-hooks')
-    def test_codex_approval_maps_to_the_pane_of_its_conversation(self):
-        process, command = self.hook()
-        rs = self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs), 'the Codex Approval did not show as a card',
-                              seconds=10)
-        title = self.s.row('approval-title', rs)
-        title = title.get('accessibilityLabel', '') + title.get('accessibilityValue', '')
-        # The sandbox's path makes the command longer than the 80 characters that a title shows; the body has all of it.
-        self.assertTrue(title.startswith('Run `touch ') and title.endswith('…`?'), 'the Codex card\'s title is %r' % title)
-        body = self.s.row('approval-body', rs)
-        self.assertIn(command, body.get('accessibilityLabel', '') + body.get('accessibilityValue', ''))
-        for option in ('approval-option-deny', 'approval-option-terminal'):
-            self.assertTrue(self.s.has(option, rs), '%s is missing from the Codex card' % option)
-        self.assertFalse(self.s.has('approval-option-always', rs), 'Codex takes no "Always allow"')
-        self.snapshot('chat-view', 'codex-tool-card.png')
-        self.s.act('press', 'approval-option-terminal')
-        output, _ = finish(process, 5)
-        self.assertEqual(output, '', '"Answer in Terminal" made a decision')
-        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), '"Answer in Terminal" did not show the Terminal View')
 
     def test_terminal_view_shows_answer_here_and_it_releases_the_hook(self):
         self.show_terminal_view()

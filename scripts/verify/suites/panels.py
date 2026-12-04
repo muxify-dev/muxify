@@ -57,10 +57,6 @@ class Panels(unittest.TestCase):
         wait(lambda: all(self.option(name) == value for name, value in expected.items()),
              '%s: %s' % (message, {name: self.option(name) for name in expected}))
 
-    def client_width(self):
-        widths = self.s.tmux('list-clients', '-F', '#{client_control_mode} #{client_width}').split('\n')
-        return [line.split()[1] for line in widths if line.startswith('0 ')]
-
     def test_terminal_toggle_hides_the_terminal_and_the_browser_fills_its_room(self):
         self.s.act('press', 'toggle-terminal')
         rs = self.wait_panels({'sidebar', 'browser'}, 'the Terminal toggle did not hide the Terminal')
@@ -97,19 +93,6 @@ class Panels(unittest.TestCase):
 
     def active_pane(self):
         return self.s.tmux('display-message', '-p', '-t', self.window, '#{pane_id}')
-
-    @e2e('seam:terminal')
-    def test_the_tmux_client_keeps_its_width_while_the_terminal_is_hidden(self):
-        time.sleep(SETTLE)
-        before = self.client_width()
-        self.s.act('press', 'toggle-terminal')
-        self.wait_panels({'sidebar', 'browser'}, 'the Terminal toggle did not hide the Terminal')
-        time.sleep(SETTLE)
-        self.assertEqual(self.client_width(), before, 'tmux resized the client while the Terminal is hidden')
-        self.s.act('press', 'toggle-terminal')
-        self.wait_panels({'sidebar', 'terminal', 'browser'}, 'the Terminal toggle did not show the Terminal again')
-        time.sleep(SETTLE)
-        self.assertEqual(self.client_width(), before, 'tmux resized the client when the Terminal came back')
 
 
 def horizontal(row):

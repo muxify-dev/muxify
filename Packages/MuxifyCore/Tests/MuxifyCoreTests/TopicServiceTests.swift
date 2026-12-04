@@ -630,27 +630,27 @@ final class TopicServiceTests: TopicServiceTestCase {
         let before = try statuses()
 
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.unread, scope: .topic), target: .topic(.id(id)))),
-                       .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done])), "a working Agent does not become Unread")
+                       .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done], agentStatuses: [done: "done"])), "a working Agent does not become Unread")
         XCTAssertTrue(try topicUnread())
         XCTAssertEqual(try unreadPanes(), [done.rawValue, outside.rawValue], "the Topic's shell Pane does not become Unread")
         XCTAssertEqual(try statuses(), before, "a Topic mark changes no Agent's Status")
 
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .session), target: .pane(done))),
-                       .readChanged(TopicReadChange(paneIDs: [done])), "a Session leaves the Topic Unread as it is")
+                       .readChanged(TopicReadChange(paneIDs: [done], agentStatuses: [done: "done"])), "a Session leaves the Topic Unread as it is")
         XCTAssertTrue(try topicUnread())
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .pane), target: .pane(done))),
                        .readChanged(TopicReadChange()), "nothing to change is a success")
 
-        XCTAssertEqual(service().handle(EnvironmentRequest(.markAllRead)), .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [outside])))
+        XCTAssertEqual(service().handle(EnvironmentRequest(.markAllRead)), .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [outside], agentStatuses: [outside: "failed"])))
         XCTAssertFalse(try topicUnread())
         XCTAssertEqual(try unreadPanes(), [])
 
         try TopicStore(paths: paths).write { try $0.update(id) { $0.settledAt = "2026-10-01T00:00:00Z" } }
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.unread, scope: .topic), target: .topic(.id(id)))),
-                       .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done])), "a Settled Topic named by ref shows its Unread mark in the Settled list")
+                       .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done], agentStatuses: [done: "done"])), "a Settled Topic named by ref shows its Unread mark in the Settled list")
         XCTAssertTrue(try topicUnread())
         XCTAssertEqual(service().handle(EnvironmentRequest(.markRead(.read, scope: .topic), target: .topic(.id(id)))),
-                       .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done])))
+                       .readChanged(TopicReadChange(topicIDs: [id], paneIDs: [done], agentStatuses: [done: "done"])))
         XCTAssertFalse(try topicUnread())
     }
 

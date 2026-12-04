@@ -13,7 +13,7 @@ CATALOGUE = {'gesture:drag': dict(limit=1, proves='a card follows the pointer'),
 
 
 class Budget(unittest.TestCase):
-    def tree(self, suites, checks, unreasoned=(), sleeps=None, over=None, catalogue=CATALOGUE):
+    def tree(self, suites, checks, unreasoned=(), sleeps=None, catalogue=CATALOGUE):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
@@ -21,7 +21,7 @@ class Budget(unittest.TestCase):
         for name, source in suites.items():
             (root/budget.SUITES/name).write_text(textwrap.dedent(source))
         (root/budget.BUDGET).write_text(json.dumps(
-            dict(checks=checks, unreasoned=list(unreasoned), over=over or {}, sleeps=sleeps or {})))
+            dict(checks=checks, unreasoned=list(unreasoned), sleeps=sleeps or {})))
         (root/budget.CATALOGUE).write_text(json.dumps(catalogue))
         return root
 
@@ -68,26 +68,6 @@ class Budget(unittest.TestCase):
         self.assertIn('gesture:drag has 2 checks and its limit is 1', problem)
         raised = dict(CATALOGUE, **{'gesture:drag': dict(limit=2, proves='a card follows the pointer')})
         self.assertEqual(budget.problems(self.tree(suites, checks=2, catalogue=raised)), [])
-
-    def test_an_entry_over_its_limit_from_before_passes_only_at_its_exact_count(self):
-        suites = {'drag.py': '''
-            class Drag:
-                @e2e('gesture:drag')
-                def test_one(self): pass
-                @e2e('gesture:drag')
-                def test_two(self): pass
-            '''}
-        self.assertEqual(budget.problems(self.tree(suites, checks=2, over={'gesture:drag': 2})), [])
-        [problem] = budget.problems(self.tree(suites, checks=2, over={'gesture:drag': 3}))
-        self.assertIn('gesture:drag has 2 checks and over in scripts/verify/budget.json allows 3. Set it to 2', problem)
-        one = {'drag.py': '''
-            class Drag:
-                @e2e('gesture:drag')
-                def test_one(self): pass
-            '''}
-        problems = budget.problems(self.tree(one, checks=1, over={'gesture:drag': 1}))
-        self.assertEqual(problems, ['gesture:drag is at or under its limit of 1. Remove it from over in '
-                                    'scripts/verify/budget.json.'])
 
     def test_a_check_past_the_total_fails_until_the_change_raises_it(self):
         suites = {'tmux.py': '''

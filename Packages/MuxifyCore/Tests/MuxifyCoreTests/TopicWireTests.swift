@@ -72,6 +72,13 @@ final class TopicWireTests: XCTestCase {
         XCTAssertEqual(try json(EnvironmentCommand.note(nil)), #"{"note":{}}"#)
         XCTAssertEqual(try json(EnvironmentResponse.readChanged(TopicReadChange(topicIDs: ["a"], paneIDs: [PaneID(rawValue: "%3")!]))),
             #"{"read_changed":{"pane_ids":["%3"],"topic_ids":["a"]}}"#)
+        let read = TopicReadChange(paneIDs: [PaneID(rawValue: "%3")!], agentStatuses: [PaneID(rawValue: "%3")!: "blocked"])
+        XCTAssertEqual(try json(EnvironmentResponse.readChanged(read)),
+            #"{"read_changed":{"agent_statuses":{"%3":"blocked"},"pane_ids":["%3"],"topic_ids":[]}}"#)
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentResponse.self, from: Data(try json(EnvironmentResponse.readChanged(read)).utf8)),
+                       .readChanged(read))
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentResponse.self, from: Data(#"{"read_changed":{"pane_ids":["%3"],"topic_ids":[]}}"#.utf8)),
+                       .readChanged(TopicReadChange(paneIDs: [PaneID(rawValue: "%3")!])), "an older Host's answer has no Statuses")
         XCTAssertEqual(try json(TopicSummary(id: "a", label: "Fix", pinned: true)), #"{"id":"a","label":"Fix","pinned":true,"tags":[]}"#)
     }
 

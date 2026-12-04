@@ -1942,7 +1942,8 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
 
         let marked = try await run(cli, arguments: ["topic", "mark-unread", "--topic", id, "--json"], environment: environment)
         XCTAssertEqual(marked.status, 0, marked.output)
-        XCTAssertEqual(try readChanged(marked), ["topic_ids": [id], "pane_ids": [done.rawValue]] as NSDictionary)
+        XCTAssertEqual(try readChanged(marked), ["topic_ids": [id], "pane_ids": [done.rawValue],
+                                                 "agent_statuses": [done.rawValue: "done"]] as NSDictionary)
         XCTAssertEqual(try state(), [true, true, false, false], "Mark Unread changes the Topic and each Agent in it that is not working")
 
         for changed in [[id], []] {

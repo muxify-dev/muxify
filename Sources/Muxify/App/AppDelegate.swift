@@ -33,7 +33,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // AppKit restores the App Windows it kept before this call, so the first App Window opens only without them.
         windows.openFirstWindow()
         windows.startPermissionChecks()
-        openURLs = { $0.forEach(windows.handle) }
+        openURLs = { urls in
+            for url in urls {
+                windows.handle(url)
+                #if DEBUG
+                TestDriver.handled(url)
+                #endif
+            }
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

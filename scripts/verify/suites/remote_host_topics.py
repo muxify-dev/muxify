@@ -148,22 +148,37 @@ exec /bin/sh -c "$command"
         return self.s.wait_rows(lambda rs: self.s.has('topic-' + topic, rs), message, seconds=30)
 
     @e2e('seam:host')
-    def test_a_remote_app_window_shows_the_topics_that_muxify_topic_wrote_on_the_host(self):
+    def test_each_service_of_the_host_server_reaches_the_remote_app_window(self):
         self.use('serving')
+        for row in [self.the_window_shows_the_topics_that_muxify_topic_wrote_on_the_host,
+                    self.browser_commands_in_a_host_pane_are_served_by_the_windows_browser_without_taking_focus,
+                    self.the_git_view_shows_the_hosts_changes_and_diff_and_follows_a_change_on_the_host,
+                    self.a_dropped_file_is_pasted_as_a_path_on_the_host]:
+            with self.subTest(row.__name__):
+                try:
+                    self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def row_window(self, name, command='/bin/sh'):
+        """A new Window of the `start` Session for one row, and its Pane. The row's cleanup kills the Window."""
+        window, pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id} #{pane_id}', '-t', '=start:', '-n', name,
+                                   command).split()
+        self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
+        return window, pane
+
+    def the_window_shows_the_topics_that_muxify_topic_wrote_on_the_host(self):
         self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topic')
         self.assertIsNone(TopicRecords(self.s.root/'state/muxify').get(self.before_launch),
                           'the Mac keeps a copy of the Host\'s Topic')
 
-    @e2e('seam:host')
-    def test_browser_commands_in_a_host_pane_are_served_by_the_remote_app_windows_browser_without_taking_focus(self):
-        self.use('serving')
-        self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topics')
+    def browser_commands_in_a_host_pane_are_served_by_the_windows_browser_without_taking_focus(self):
         socket = self.host_server_socket()
         self.assertTrue(socket.startswith(self.s.tmux('display-message', '-p', '#{socket_path}') + '.muxify-browser.'), socket)
         page = self.s.root/'host-page.html'
         page.write_text('<!doctype html><html><head><meta charset="utf-8"><title>Host fixture</title></head><body>Host</body></html>\n')
-        window, pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id} #{pane_id}', '-t', 'start:', '-n', 'agent',
-                                   '/bin/sh').split()
+        window, pane = self.row_window('agent')
         before = self.s.driver('responder')['responders']
 
         tab = json.loads(self.agent_ok(pane, 'browser', 'open', '--json', page.as_uri()))
@@ -220,6 +235,9 @@ exec /bin/sh -c "$command"
         tty = next(line.split()[1] for line in self.s.tmux('list-clients', '-F', '#{client_control_mode} #{client_tty}').splitlines()
                    if line.startswith('0 '))
         self.s.tmux('switch-client', '-c', tty, '-t', window)
+        # The cleanups run last first: the Git View closes, the Client goes back to `start`, then the Session ends.
+        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', session)
+        self.addCleanup(self.s.tmux_ok, 'switch-client', '-c', tty, '-t', '=start:')
         def selected(rs):
             return any(self.s.row(prefix + window, rs).get('accessibilityValue') == 'selected'
                        for prefix in ('session-window-', 'topic-window-'))
@@ -234,12 +252,10 @@ exec /bin/sh -c "$command"
         self.s.act('action', 'git-view', 'q')
         wait(lambda: not self.s.has('git-view'), 'the Git View did not close', seconds=10)
 
-    @e2e('seam:host')
-    def test_the_git_view_shows_the_hosts_changes_and_diff_and_follows_a_change_on_the_host(self):
-        self.use('serving')
-        self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
+    def the_git_view_shows_the_hosts_changes_and_diff_and_follows_a_change_on_the_host(self):
         repo = self.host_repository('host-repo')
         self.open_git_view(repo)
+        self.addCleanup(self.close_git_view)
         # Changes open on the first file, so its diff shows the line written on the Host.
         self.s.wait_rows(lambda rs: self.s.has('git-row-change:host.txt', rs), 'the Git View does not list the Host\'s change',
                          seconds=20)
@@ -250,21 +266,16 @@ exec /bin/sh -c "$command"
         (repo/'z-written-on-host.txt').write_text('later\n')
         self.s.wait_rows(lambda rs: self.s.has('git-row-change:z-written-on-host.txt', rs),
                          'the Git View did not follow a change on the Host', seconds=8)
-        self.close_git_view()
 
     def own_client_tty(self):
         return wait(lambda: next((line.split()[1] for line in self.s.tmux('list-clients', '-F', '#{client_control_mode} #{client_tty}')
                                   .splitlines() if line.startswith('0 ')), None), 'the Terminal\'s Client did not attach')
 
-    @e2e('seam:host')
-    def test_a_dropped_file_is_pasted_as_a_path_on_the_host(self):
-        self.use('serving')
-        self.topic_row(self.before_launch, 'the Host Server does not serve the Remote App Window')
+    def a_dropped_file_is_pasted_as_a_path_on_the_host(self):
         recorder = self.s.root/'record.py'
         recorder.write_text(RECORDER)
         output, ready = self.s.root/'dropped.input', self.s.root/'dropped.ready'
-        pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', '=start:', '-n', 'dropped',
-                           shlex.join([sys.executable, str(recorder), str(output), str(ready)]))
+        _, pane = self.row_window('dropped', shlex.join([sys.executable, str(recorder), str(output), str(ready)]))
         wait(ready.exists, 'the Pane recorder did not start')
         tty = self.own_client_tty()
         self.s.tmux('switch-client', '-c', tty, '-t', pane)

@@ -54,12 +54,30 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         s.wait_shown(cls.session + ':')
 
     def setUp(self):
+        self.show_board()
+
+    def show_board(self):
         self.s.wait_rows(lambda rs: self.s.has('sidebar-view-board', rs), 'the two Sidebar views did not return')
         self.s.act('press', 'sidebar-view-board')
         self.wait_mode('board')
 
     @e2e('gesture:swipe')
-    def test_swipe_switches_views_without_changing_the_window_or_focus(self):
+    def test_a_swipe_switches_the_sidebar_mode_where_it_should_and_only_there(self):
+        rows = [
+            ('over the Sidebar, to Sessions and back, with the Window and Focus kept', self.swipe_over_the_sidebar),
+            ('over the Sidebar after the Git View closes', self.swipe_after_the_git_view_closes),
+            ('over the Agents section', self.swipe_over_the_agents_section),
+            ('beside the Sidebar, which switches nothing', self.swipe_beside_the_sidebar),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                try:
+                    self.show_board()
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def swipe_over_the_sidebar(self):
         before = self.s.tmux('list-clients', '-F', '#{client_tty}|#{window_id}')
         responder = self.s.driver('responder')['responders']
         self.sample('Swipe left')
@@ -73,8 +91,7 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         self.assertEqual(self.s.tmux('list-clients', '-F', '#{client_tty}|#{window_id}'), before)
         self.assertEqual(self.s.driver('responder')['responders'], responder)
 
-    @e2e('gesture:swipe')
-    def test_swipe_works_again_after_the_git_view_closes(self):
+    def swipe_after_the_git_view_closes(self):
         self.s.wait_rows(lambda rs: self.s.has('toggle-git-view', rs), 'the header has no Git View button')
         self.s.act('press', 'toggle-git-view')
         self.s.wait_rows(lambda rs: self.s.row('toggle-git-view', rs).get('accessibilityValue') == 'on', 'the Git View did not open')
@@ -85,15 +102,7 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         self.sample('Swipe right')
         self.wait_mode('board')
 
-    @e2e('gesture:swipe')
-    def test_a_swipe_beside_the_sidebar_does_not_switch_views(self):
-        self.sample('Swipe left beside the Sidebar')
-        time.sleep(1)
-        rs = self.wait_mode('board')
-        self.assertTrue(self.s.has('topic-swipe', rs), 'a swipe over the terminal switched the Sidebar to Sessions')
-
-    @e2e('gesture:swipe')
-    def test_a_swipe_over_the_agents_section_switches_views(self):
+    def swipe_over_the_agents_section(self):
         def hide_agents():
             self.config.write_text('sidebar:\n  agents: false\n')
             self.s.wait_rows(lambda rs: not self.s.has('agents-header', rs), 'the Sidebar kept Agents')
@@ -103,6 +112,12 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         self.sample('Swipe left below the Sidebar views')
         rs = self.wait_mode('sessions')
         self.assertTrue(self.s.has('agents-header', rs), 'Sessions did not keep the Agents section')
+
+    def swipe_beside_the_sidebar(self):
+        self.sample('Swipe left beside the Sidebar')
+        time.sleep(1)  # absence: the Sidebar does not slide to Sessions after a swipe over the Terminal.
+        rs = self.wait_mode('board')
+        self.assertTrue(self.s.has('topic-swipe', rs), 'a swipe over the terminal switched the Sidebar to Sessions')
 
     def test_short_and_cancelled_swipes_spring_back(self):
         for name in ['Short swipe left', 'Cancel swipe left']:

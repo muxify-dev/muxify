@@ -8,6 +8,7 @@ Run from the repo root after `make build`:
 
 import os
 import subprocess
+import time
 import unittest
 
 from scripts.verify.sandbox import wait, e2e
@@ -53,24 +54,96 @@ class TopicsWorktreesSidebar(TopicsSidebar):
         s.act('press', 'palette-row-head')
 
     @e2e('journey:worktree')
-    def test_new_worktree_topic_opens_session_in_git_worktree_on_its_branch(self):
-        record = self.new_topic('Worktree proof', self.alpha_tree['worktree-base'], worktree=True)
-        name = 'alpha/worktree-base/worktree-proof'
-        expected = str(self.worktrees/'alpha/worktree-proof')
+    def test_a_new_worktree_topic_opens_its_session_in_the_worktree_and_the_git_view_goes_there(self):
+        """The user makes a Worktree Topic, then finds its branch in the Git View of the main checkout and goes to the
+        Worktree from there: to its Window while it has one, else to Go to… on its Session Path."""
+        name = 'alpha/worktree-base/journey-worktree'
+        expected = str(self.worktrees/'alpha/journey-worktree')
         paths = (expected, os.path.realpath(expected))
-        self.wait_session(name)
-        def session_fields():
-            """session path, pane path, Topic; None until tmux knows the Pane path, which it reports once the Pane's process runs."""
-            fields = self.s.tmux('display-message', '-p', '-t', '=' + name + ':',
-                                 '#{session_path}|#{pane_current_path}|#{@muxify_topic}').split('|')
-            return fields if fields[1] else None
-        session_path, pane_path, topic = wait(session_fields, 'Session %s has no Pane path' % name, seconds=10)
-        self.assertIn(session_path, paths, 'Session path')
-        self.assertIn(pane_path, paths, 'Pane path')
-        self.assertEqual(topic, record['id'], 'Session %s names the wrong Topic' % name)
-        listing = subprocess.check_output(['/usr/bin/git', '-C', str(self.alpha), 'worktree', 'list'], text=True)
-        self.assertTrue(any(line.startswith(tuple(path + ' ' for path in paths)) and '[worktree-proof]' in line
-                            for line in listing.splitlines()), 'git worktree list:\n' + listing)
+        with self.subTest('a new Worktree Topic opens its Session in the Worktree, on its branch'):
+            record = self.new_topic('Journey worktree', self.alpha_tree['worktree-base'], worktree=True)
+            self.wait_session(name)
+            def session_fields():
+                """session path, pane path, Topic; None until tmux knows the Pane path, which it reports once the Pane's process runs."""
+                fields = self.s.tmux('display-message', '-p', '-t', '=' + name + ':',
+                                     '#{session_path}|#{pane_current_path}|#{@muxify_topic}').split('|')
+                return fields if fields[1] else None
+            session_path, pane_path, topic = wait(session_fields, 'Session %s has no Pane path' % name, seconds=10)
+            self.assertIn(session_path, paths, 'Session path')
+            self.assertIn(pane_path, paths, 'Pane path')
+            self.assertEqual(topic, record['id'], 'Session %s names the wrong Topic' % name)
+            listing = self.alpha_git('worktree', 'list')
+            self.assertTrue(any(line.startswith(tuple(path + ' ' for path in paths)) and '[journey-worktree]' in line
+                                for line in listing.splitlines()), 'git worktree list:\n' + listing)
+        main_window = self.s.tmux('display-message', '-p', '-t', self.new_session('journey-main', self.alpha) + ':', '#{window_id}')
+        with self.subTest("space on the Worktree's branch in the main checkout's Git View goes to the Worktree's Window"):
+            worktree_window = self.s.tmux('display-message', '-p', '-t', '=' + name + ':', '#{window_id}')
+            self.s.show(main_window)
+            self.open_git_view()
+            rs = self.ask_to_go_to_worktree('journey-worktree')
+            self.assertEqual(self.s.row('git-menu-choice-y', rs).get('accessibilityLabel'), 'Go to journey-worktree',
+                             'the question does not name the Worktree that has the branch')
+            self.s.act('action', 'git-menu', 'y')
+            self.s.wait_shown(worktree_window)
+            self.assertFalse(self.s.has('palette-search'), 'Go to… opened although a Window has a Pane there')
+            self.assertEqual(self.alpha_git('branch', '--show-current').strip(), 'main', 'the branch was checked out')
+        with self.subTest('space on the branch of a Worktree with no Window opens Go to… on its Session Path and starts nothing'):
+            # A folder of projects/ is a Session Path, so this Worktree has a Go to… row.
+            path = self.s.root/'projects/zz-journey-no-window'
+            self.alpha_git('worktree', 'add', '-q', '-b', 'zz-journey-no-window', str(path))
+            self.addCleanup(self.alpha_git, 'branch', '-q', '-D', 'zz-journey-no-window')
+            self.addCleanup(self.alpha_git, 'worktree', 'remove', '--force', str(path))
+            self.addCleanup(lambda: self.s.has('palette-search') and self.s.driver('action', 'palette-search', 'Close'))
+            self.s.show(main_window)
+            self.s.wait_rows(lambda rs: self.s.has('git-view', rs), 'the Git View of the main checkout did not show again')
+            sessions = self.s.tmux('list-sessions', '-F', '#{session_name}')
+            self.ask_to_go_to_worktree('zz-journey-no-window')
+            self.s.act('action', 'git-menu', 'y')
+
+            def worktree_rows(rs):
+                return [r for r in rs if r.get('accessibilityIdentifier', '').startswith('palette-row-session-path:')
+                        and r['accessibilityIdentifier'].endswith('zz-journey-no-window')]
+            rs = self.s.wait_rows(lambda rs: self.s.has('palette-search', rs) and worktree_rows(rs),
+                                  'Go to… did not open with a row for the Worktree')
+            rows = worktree_rows(rs)
+            self.assertEqual(len(rows), 1, [i for i in self.s.ids(rs) if i.startswith('palette-row-')])
+            self.assertEqual(rows[0].get('accessibilityValue'), 'selected', 'the Worktree\'s row is not under the cursor')
+            # absence: no Session starts while Go to… waits for the user.
+            time.sleep(1)
+            self.assertEqual(self.s.tmux('list-sessions', '-F', '#{session_name}'), sessions, 'a Session started without the user')
+            self.assertEqual(self.alpha_git('branch', '--show-current').strip(), 'main', 'the branch was checked out')
+
+    def alpha_git(self, *args):
+        return subprocess.check_output(['/usr/bin/git', '-C', str(self.alpha)] + list(args), text=True)
+
+    def open_git_view(self):
+        self.s.press_menu_item('Show Git View')
+        self.s.wait_rows(lambda rs: self.s.has('git-view', rs) and 'Reading…' not in self.s.row('git-toolbar', rs).get('accessibilityLabel', 'Reading…'),
+                         'the Git View did not open and read the repository')
+
+    def git_key(self, name):
+        """Performs a Git View key through its accessibility action (see git_view_fixture.py)."""
+        self.s.act('action', 'git-view', name)
+
+    def ask_to_go_to_worktree(self, branch):
+        """space on the branch in Branches, until the Git View asks to go to the Worktree that has it checked out."""
+        # R reads the repository again in Changes, and renames in Branches, where a Git View shown again can be.
+        self.git_key('1')
+        self.git_key('shift+r')
+        self.git_key('3')
+        self.git_key('3')
+        key = 'git-row-branch:' + branch
+        self.s.wait_rows(lambda rs: self.s.has(key, rs), 'no row ' + key)
+        self.git_key('shift+comma')
+        for _ in range(20):
+            if 'selected=1' in self.s.row(key).get('accessibilityValue', ''):
+                break
+            self.git_key('j')
+        else:
+            self.fail('could not select ' + key)
+        self.git_key('space')
+        return self.s.wait_rows(lambda rs: self.s.row('git-menu', rs).get('accessibilityLabel') == 'Go to Worktree?',
+                                'space on a branch of another Worktree did not ask to go there')
 
     def test_add_session_opens_with_new_worktree_off_after_a_project_added_with_it(self):
         s = self.s

@@ -133,6 +133,13 @@
     ],
     "asserts": "Shell Pane offers no Chat View in the model; header wiring kept by keybind_and_view_menu"
   },
+  "chat_view.ChatView.test_with_the_setting_off_an_agent_pane_opens_in_the_terminal_view_and_the_switch_still_works": {
+    "swift": [
+      "ChatViewTests.testTheOpeningViewIsTheDefaultOfAnOfferingPaneAndTheSwitchWinsOverIt",
+      "ConfigTests.testEachBooleanKeyTakesOnlyABooleanAndKeepsItsDefault"
+    ],
+    "asserts": "an Agent Pane opens in the view that chat_view.open_agents names (off: Terminal View) and the switch wins over it; the key reads as a boolean with default false. The keybind and View menu switch stay proven by chat_view.test_keybind_and_view_menu_switch_the_pane_and_say_what_they_switch_to"
+  },
   "chat_view_approvals.ChatViewApprovals.test_a_long_plan_and_a_second_card_in_a_short_pane_leave_the_list_its_place": {
     "swift": [
       "ChatViewTests.testALongPlanAndASecondCardInAShortPaneLeaveTheListItsPlace"
@@ -553,6 +560,14 @@
     ],
     "asserts": "f in Changes runs the fetch through the link and the Branches part read after it sets the comparison the toolbar counts"
   },
+  "git_view_remotes.GitViewRemotes.test_o_on_a_branch_with_an_upstream_opens_its_pull_request_page_in_the_browser_and_closes_the_popup": {
+    "swift": [
+      "GitViewPartsTests.testOOnABranchSaysWhyItOpensNoPageAndOOnACommitOpensItsPageAndClosesThePopup",
+      "GitScriptTests.testThePullRequestLinkScriptPrintsTheUpstreamRemotesUrlAndTheUpstreamBranch",
+      "GitHostingTests.testBothDefaultPatternsReadOwnerAndRepo"
+    ],
+    "asserts": "o in the Git View opens a page in the Window's Browser (stored Tab URL) and closes the popup Git View (the commit case; the branch case's failures); the upstream script reads the remote URL and upstream branch from real git; GitHosting turns them into the compare?expand=1 link. Not proven again: that the WKWebView takes Focus after o. The old check was not a WebKit seam: its page URL never loads."
+  },
   "git_view_remotes.GitViewRemotes.test_o_on_a_branch_with_no_upstream_a_host_nobody_claims_and_a_url_that_does_not_parse_says_why_and_opens_nothing": {
     "swift": [
       "GitViewPartsTests.testOOnABranchSaysWhyItOpensNoPageAndOOnACommitOpensItsPageAndClosesThePopup",
@@ -604,6 +619,15 @@
       "GitViewKeysTests.testSoftAndMixedResetRunAtOnceEvenWithAnAgentWorking"
     ],
     "asserts": "1974 asserts s queues the soft reset at once; GitWritesTests 382 keeps changes staged on real git; key->git wiring kept by branches space check"
+  },
+  "git_view_reset_cherry_pick.GitViewResetCherryPick.test_commits_copied_in_one_worktree_are_pasted_in_the_git_view_of_a_window_in_another": {
+    "swift": [
+      "GitViewKeysTests.testTheGitViewsOfTwoWindowsOfAStoreShareTheCopiedCommitsOfTheirRepository",
+      "GitViewKeysTests.testCopiedCommitsAreSharedByEveryGitViewOfTheRepositoryAndNotByOtherRepositories",
+      "GitViewKeysTests.testVAsksToCherryPickThroughTheGuardAndRunsTheCopiesOnlyAfterTheAnswer",
+      "GitViewPartsTests.testACherryPickThatSucceedsForgetsTheCopiedCommits"
+    ],
+    "asserts": "The store gives the Git Views of every Window one CopiedCommits (new test: a copy in @1 shows in @2's Git View of a linked Worktree); copies are shared per repository and not across repositories; V asks through the guard and cherry-picks only after y; a cherry-pick that succeeds sends cherryPick(root, commits) and forgets the copies. Not in the journey's proves text."
   },
   "git_view_reset_cherry_pick.GitViewResetCherryPick.test_v_cherry_picks_the_copied_commits_oldest_first_after_asking_and_forgets_them": {
     "swift": [

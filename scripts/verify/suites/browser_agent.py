@@ -100,8 +100,27 @@ class BrowserAgent(unittest.TestCase):
         return json.loads(self.ok(pane, 'tabs', '--json'))
 
     @e2e('seam:browser-cli')
-    def test_open_json_prints_the_tab_that_tabs_lists_as_the_active_tab(self):
-        window, pane = self.window()
+    def test_each_browser_command_acts_on_the_tab_that_the_user_sees(self):
+        for row in [self.open_prints_the_tab_that_tabs_lists_as_active_and_the_window_keeps_it,
+                    self.screenshot_of_the_shown_window_writes_a_png_of_the_page,
+                    self.screenshot_of_a_window_that_the_app_does_not_show_writes_the_page,
+                    self.snapshot_and_eval_without_tab_act_on_the_tab_that_the_user_selected,
+                    self.fill_click_press_and_wait_leave_the_focus_and_a_new_window_link_loads_in_the_same_tab]:
+            with self.subTest(row.__name__):
+                try:
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def row_window(self, name):
+        """A new Window of the fixture Session for one row, and its Pane. The row's cleanup kills the Window, so no
+        row sees the Tabs of another."""
+        window, pane = self.window(name)
+        self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
+        return window, pane
+
+    def open_prints_the_tab_that_tabs_lists_as_active_and_the_window_keeps_it(self):
+        window, pane = self.row_window('open-json')
         tab = self.open(pane, 'open-json')
         self.assertEqual(str(uuid.UUID(tab['id'])).upper(), tab['id'].upper())
         self.assertEqual(tab['url'], self.url('open-json'))
@@ -109,6 +128,48 @@ class BrowserAgent(unittest.TestCase):
         self.assertEqual([(t['id'], t['active']) for t in self.tabs(pane)], [(tab['id'], True)])
         wait(lambda: self.stored_tabs(window) == [self.url('open-json')],
              'the Window does not keep the Tab: %s' % self.stored_tabs(window))
+
+    def screenshot_of_the_shown_window_writes_a_png_of_the_page(self):
+        window, pane = self.row_window('screenshot-shown')
+        self.open(pane, 'screenshot-shown')
+        self.s.show(window)
+        width, height, dark = png_pixels(self.screenshot(pane, 'shown.png'))
+        self.assertGreater(width * height, 10000, 'the PNG is %dx%d' % (width, height))
+        self.assertGreater(dark, 100, 'the PNG shows no text of the page')
+
+    def screenshot_of_a_window_that_the_app_does_not_show_writes_the_page(self):
+        _, pane = self.row_window('screenshot-unshown')
+        self.open(pane, 'screenshot-unshown')
+        _, _, dark = png_pixels(self.screenshot(pane, 'unshown.png'))
+        self.assertGreater(dark, 100, 'the PNG shows no text of the page')
+
+    def snapshot_and_eval_without_tab_act_on_the_tab_that_the_user_selected(self):
+        window, pane = self.row_window('selected')
+        first = self.open(pane, 'selected-first')
+        self.open(pane, 'selected-second')
+        self.assertEqual(self.ok(pane, 'eval', 'location.search'), '"?selected-second"\n')
+        self.s.show(window)
+        self.s.act('click', 'browser-tab-title-' + first['id'])
+        wait(lambda: [t['active'] for t in self.tabs(pane) if t['id'] == first['id']] == [True],
+             'the click did not select the first Tab: %s' % self.tabs(pane))
+        self.assertIn('/url: %s#details' % self.url('selected-first'), self.ok(pane, 'snapshot'))
+        self.assertEqual(self.ok(pane, 'eval', 'location.search'), '"?selected-first"\n')
+
+    def fill_click_press_and_wait_leave_the_focus_and_a_new_window_link_loads_in_the_same_tab(self):
+        window, pane = self.row_window('focus')
+        tab = self.open(pane, 'focus')
+        self.s.show(window)
+        before = self.s.driver('responder')['responders']
+        _, refs = self.refs(pane)
+        self.ok(pane, 'fill', refs['textbox "Name"'], 'focus')
+        self.ok(pane, 'click', refs['button "Save"'])
+        self.ok(pane, 'press', 'a', refs['textbox "Query"'])
+        self.ok(pane, 'wait', '--text', 'Saved focus')
+        self.assertEqual(self.ok(pane, 'click', refs['link "Open in a new window"']), '')
+        self.assertEqual([(t['id'], t['url']) for t in self.tabs(pane)], [(tab['id'], self.url('new-window'))],
+                         'the link opened another Tab, or click returned before the page loaded')
+        self.assertEqual(self.s.driver('responder')['responders'], before)
+        self.assertNotIn('WKWebView', before, 'the Terminal keeps the focus that it had')
 
     def test_eval_runs_in_the_page_and_prints_json(self):
         _, pane = self.window()
@@ -126,22 +187,6 @@ class BrowserAgent(unittest.TestCase):
         out = self.s.root/name
         self.assertEqual(self.ok(pane, 'screenshot', '--out', str(out)).strip(), str(out))
         return out
-
-    @e2e('seam:browser-cli')
-    def test_screenshot_of_the_shown_window_writes_a_png_of_the_page(self):
-        window, pane = self.window()
-        self.open(pane, 'screenshot-shown')
-        self.s.show(window)
-        width, height, dark = png_pixels(self.screenshot(pane, 'shown.png'))
-        self.assertGreater(width * height, 10000, 'the PNG is %dx%d' % (width, height))
-        self.assertGreater(dark, 100, 'the PNG shows no text of the page')
-
-    @e2e('seam:browser-cli')
-    def test_screenshot_of_a_window_that_the_app_does_not_show_writes_the_page(self):
-        _, pane = self.window()
-        self.open(pane, 'screenshot-unshown')
-        _, _, dark = png_pixels(self.screenshot(pane, 'unshown.png'))
-        self.assertGreater(dark, 100, 'the PNG shows no text of the page')
 
     def test_each_pane_reaches_the_active_tab_of_its_own_window(self):
         first_window, first = self.window('own-first')
@@ -178,19 +223,6 @@ class BrowserAgent(unittest.TestCase):
         result = self.muxify(pane, 'snapshot', '--tab', tab['id'])
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('muxify browser wait --load', result.stderr)
-
-    @e2e('seam:browser-cli')
-    def test_without_tab_a_command_acts_on_the_tab_that_the_user_selected(self):
-        window, pane = self.window()
-        first = self.open(pane, 'selected-first')
-        self.open(pane, 'selected-second')
-        self.assertEqual(self.ok(pane, 'eval', 'location.search'), '"?selected-second"\n')
-        self.s.show(window)
-        self.s.act('click', 'browser-tab-title-' + first['id'])
-        wait(lambda: [t['active'] for t in self.tabs(pane) if t['id'] == first['id']] == [True],
-             'the click did not select the first Tab: %s' % self.tabs(pane))
-        self.assertIn('/url: %s#details' % self.url('selected-first'), self.ok(pane, 'snapshot'))
-        self.assertEqual(self.ok(pane, 'eval', 'location.search'), '"?selected-first"\n')
 
     def test_open_with_tab_loads_the_url_in_that_tab(self):
         _, pane = self.window()
@@ -257,23 +289,6 @@ class BrowserAgent(unittest.TestCase):
         self.ok(pane, 'press', 'Enter')
         self.ok(pane, 'wait', '--selector', '#out', '--timeout', '5')
         self.assertEqual(self.ok(pane, 'eval', "document.getElementById('out').textContent"), '"Searched ab"\n')
-
-    @e2e('seam:browser-cli')
-    def test_commands_on_the_shown_window_leave_the_focus_and_a_new_window_link_loads_in_the_same_tab(self):
-        window, pane = self.window()
-        tab = self.open(pane, 'focus')
-        self.s.show(window)
-        before = self.s.driver('responder')['responders']
-        _, refs = self.refs(pane)
-        self.ok(pane, 'fill', refs['textbox "Name"'], 'focus')
-        self.ok(pane, 'click', refs['button "Save"'])
-        self.ok(pane, 'press', 'a', refs['textbox "Query"'])
-        self.ok(pane, 'wait', '--text', 'Saved focus')
-        self.assertEqual(self.ok(pane, 'click', refs['link "Open in a new window"']), '')
-        self.assertEqual([(t['id'], t['url']) for t in self.tabs(pane)], [(tab['id'], self.url('new-window'))],
-                         'the link opened another Tab, or click returned before the page loaded')
-        self.assertEqual(self.s.driver('responder')['responders'], before)
-        self.assertNotIn('WKWebView', before, 'the Terminal keeps the focus that it had')
 
     def test_wait_fails_after_its_timeout_and_on_a_bad_selector(self):
         _, pane = self.window()

@@ -104,7 +104,11 @@ final class GitFileWatcher: GitWatcher {
 
 /// The Git View's watcher in every Environment: the `repository` subscription of the repository's top folder through
 /// the store's link (ADR 0087). FSEvents feeds it for the Local Environment, the Host Server's watch for a Host. Each
-/// event that says the repository changed reports it.
+/// event reports a change, the first event too.
+///
+/// The first event is the subscription's own probe: its later events are changes since that probe only. The Git View
+/// subscribes after it read the repository, so a change between that read and the probe gives no event. The first
+/// event thus reports a change that can be anywhere, and the Git View reads every part after the probe.
 final class RepositoryWatcher: GitWatcher {
     typealias Watch = @MainActor (_ path: String, _ onEvent: @escaping (RepositoryEvent) -> Void) -> EnvironmentSubscription
 
@@ -124,7 +128,7 @@ final class RepositoryWatcher: GitWatcher {
         watched = repository
         subscription = MainActor.assumeIsolated {
             watchRepository(repository.root) { [weak self] event in
-                if event.changed { self?.changed?(event.changedIn) }
+                self?.changed?(event.changed ? event.changedIn : nil)
             }
         }
     }

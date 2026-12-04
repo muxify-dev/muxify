@@ -2,7 +2,7 @@
 
 The Sidebar shows the user's Sessions and Windows. The user swipes between the Topics page and the Sessions page, selects and drags Window rows, and reads a hover label on a row whose title is cut off. When a Session's last Window closes, the Terminal opens another Session. The header shows the Session name and the Windows.
 
-Suites: `sidebar_layout` `sidebar_pager_scroll` `sidebar_swipe` `window_order_sidebar` `window_parts_sidebar` `hover_labels_sidebar` `window_close` `local_session_end` `remote_session_end` `header_navigation` `tmux_events`
+Suites: `sidebar_layout` `sidebar_pager_scroll` `sidebar_swipe` `window_order_sidebar` `window_parts_sidebar` `hover_labels_sidebar` `local_session_end` `remote_session_end` `header_navigation` `tmux_events` `topics_cards_sidebar`
 Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sources/Muxify/UI/HeaderWindowSelector.swift` `Sources/Muxify/UI/Environment*` `Sources/Muxify/UI/RowMark.swift` `Sources/Muxify/UI/ScrollDriver.swift` `Sources/Muxify/UI/SwitchPace.swift` `Sources/Muxify/UI/WindowDragArea.swift` `Sources/Muxify/Tmux/*` `Sources/Muxify/Workspace/WindowNavigation.swift` `Sources/Muxify/Workspace/PaneFinder.swift` `Sources/Muxify/Workspace/FocusRule.swift` `Sources/Muxify/Workspace/ObservedCache.swift` `Sources/Muxify/Workspace/ConnectionCleanup.swift` `Sources/MuxifyCLI/Session*`
 
 ## Sub-features
@@ -11,10 +11,10 @@ Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sourc
 - `pager` swipes between the Topics page and the Sessions page, and scrolls the hidden list to rest (`sidebar_swipe`, `sidebar_pager_scroll`).
 - `window-rows` orders Window rows by drag, and shows the Pane badge and the bell (`window_order_sidebar`, `window_parts_sidebar`).
 - `hover-labels` opens a label with the whole title over a cut-off Window row (`hover_labels_sidebar`).
-- `window-close` follows tmux to the Window it chose after the shown Window closes (`window_close`).
+- `window-close` follows tmux to the Window it chose after the shown Window closes, a row of the `seam:tmux-client` check (`topics_cards_sidebar`).
 - `session-end` opens another Session when the last Window of a Local or Remote Session closes, and closes Muxify after the last Session (`local_session_end`, `remote_session_end`).
 - `header` shows the Session name and the Window list in the titlebar (`header_navigation`).
-- `tmux-events` listens to tmux through one control Client (`tmux_events`).
+- `tmux-events` listens to tmux through one control Client, and a rename, a new or closed Window, a checkout, the active Pane's folder and a Topic option reach the Sidebar and the header (`tmux_events`).
 
 ## How to get to it (user POV)
 
@@ -29,7 +29,7 @@ Preconditions:
 
 - The baseline in `README.md` holds.
 
-- **Run the short suite.** Run `make verify SUITE=window_close`. It takes about 11 seconds (measured). The last lines say `all passed`.
+- **Run the short suite.** Run `make verify SUITE=header_navigation`. The last lines say `all passed`.
 - **Show a Window before a check.** Call `sandbox.show(window)`. It returns when the app shows the Window and the Terminal's Client is in it.
 - **Hover a row without the real pointer.** Call `sandbox.act('hover', 'topic-window-<id>')`, then wait for the `hover-label` element in the rows.
 - **Prove a close.** Kill the Window through `sandbox.tmux('kill-window', '-t', window)`. Wait for the Client with `wait(...)`, then call `sandbox.wait_shown(window)`.

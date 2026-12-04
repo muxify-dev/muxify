@@ -4,10 +4,10 @@ MUXIFY_UPDATE_FEED_URL turns the updater on in the Debug app, which carries the 
 this feed. The Debug app is build 1, so a feed item of build 2 is newer and one of build 1 is not. `Update` runs the
 app with `update.check: false`, so no background check races its checks: they start Check for Updates from the
 Commands palette or the app menu, open the popover with the button's press, and answer with the popover's buttons.
-`BackgroundCheck` runs a second app with the default Config, whose background check at launch, and on a channel
-change in the Config, shows the Update Button by itself without taking Focus. They never press the notes link, which would open a browser. Only one check presses
-Install and Relaunch, on a zip that is not signed with the app's key, which Sparkle refuses before it installs:
-an install that went through would quit the app, start a new copy and take Focus.
+One row turns background checks on in the Config, as a launch with the default Config does: the background check
+shows the Update Button by itself without taking Focus. They never press the notes link, which would open a browser.
+Only one row presses Install and Relaunch, on a zip that is not signed with the app's key, which Sparkle refuses
+before it installs: an install that went through would quit the app, start a new copy and take Focus.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.update
@@ -23,7 +23,7 @@ import threading
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, e2e
+from scripts.verify.sandbox import Sandbox, e2e, wait
 
 RELEASE_NOTES = 'https://github.com/muxify-dev/muxify/releases/tag/v0.2.0'
 SIZE = 12345678
@@ -207,12 +207,100 @@ class Update(unittest.TestCase):
     # checks
 
     @e2e('seam:sparkle')
-    def test_the_command_shows_checking_then_the_update_available(self):
+    def test_sparkle_checks_a_real_feed_and_an_install_that_fails_says_so(self):
+        rows = [
+            ('a check from the Command shows Checking, then the update', self.the_command_shows_checking_then_the_update_available),
+            ('a background check shows the update with no user action', self.a_background_check_shows_the_update_with_no_user_action),
+            ('Install and Relaunch on a wrongly signed zip shows the download, then Update Failed',
+             self.install_and_relaunch_on_a_wrongly_signed_zip_shows_the_download_then_update_failed),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                try:
+                    self.setUp()
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def the_command_shows_checking_then_the_update_available(self):
         # The feed answers late, so the check lasts long enough to see.
         self.feed.delay = 3
         self.s.run_command('Check for Updates')
         self.wait_button('Checking for Updates…', seconds=10)
         self.wait_button('Update Available: 0.2.0')
+
+    def a_background_check_shows_the_update_with_no_user_action(self):
+        """The Config turns background checks on, as at a launch with the default Config: Sparkle's background
+        driver finds the update. A version that no check skipped, so the skip check's answer does not hide it."""
+        self.feed.text = feed(3, '0.3.0', RELEASE_NOTES)
+        config = self.s.root/'config/muxify/config.yaml'
+        checks_off = config.read_text()
+        self.addCleanup(self.s.press_menu_item, 'Reload Config')
+        self.addCleanup(config.write_text, checks_off)
+        responders = self.s.driver('responder')['responders']
+        logged = self.log_text()
+        config.write_text(DIAGNOSTICS)
+        self.s.press_menu_item('Reload Config')
+        shown = []
+        self.s.wait_rows(lambda rs: shown.append(self.button(rs)) or shown[-1] == 'Update Available: 0.3.0',
+                         lambda: 'the Update Button does not show the update: it showed %r' % sorted(set(shown), key=str), 20)
+        self.assertNotIn('Checking for Updates…', shown, 'a background check showed Checking')
+        time.sleep(1)  # absence: a background check opens no popover and moves no Focus
+        self.assertFalse(self.s.has('update-popover'), 'a background check opened the Update Popover')
+        self.assertEqual(self.s.driver('responder')['responders'], responders, 'a background check moved Focus')
+        self.assertEqual(front_app(), self.front, 'a background check brought an app to the front')
+        log = self.log_text()[len(logged):]
+        self.assertIn('update: background check, stable channel', log)
+        self.assertIn('update: found 0.3.0 (build 3), background check', log)
+        self.assertNotIn('asked by the user', log)
+
+    def wait_for_the_installer_to_end(self):
+        """Sparkle's installer refuses the zip, and its launchd jobs, `<bundle id>-sparkle-updater` and
+        `-sparkle-progress`, can end after the app shows Update Failed. A check while a job is there finds the installer,
+        tries to resume it, and fails with "Failed to resume installing update" (Sparkle error 1004). So the next
+        check waits until launchd has neither job."""
+        prefix = self.s.bundle_id + '-sparkle-'
+        wait(lambda: prefix not in subprocess.run(['launchctl', 'list'], capture_output=True, text=True).stdout,
+             'Sparkle\'s installer jobs %s* did not end' % prefix, seconds=20)
+
+    def install_and_relaunch_on_a_wrongly_signed_zip_shows_the_download_then_update_failed(self):
+        self.addCleanup(self.wait_for_the_installer_to_end)
+        self.feed.zip_requests = 0
+        self.feed.zip = wrongly_signed_zip(self.s.root/'wrongly-signed', self.s.bundle_id)
+        self.feed.text = feed(2, '0.2.0', RELEASE_NOTES, enclosure=self.feed.zip_url, size=len(self.feed.zip))
+        installed = {path: hashlib.sha256((self.s.app/path).read_bytes()).hexdigest()
+                     for path in ('Contents/Info.plist', 'Contents/MacOS/MuxifyApp')}
+        pid = self.s.pid
+        logged = self.log_text()
+        self.s.run_command('Check for Updates')
+        self.wait_button('Update Available: 0.2.0')
+        time.sleep(1)  # absence: nothing downloads before Install and Relaunch
+        self.assertEqual(self.feed.zip_requests, 0, 'the zip downloaded before Install and Relaunch')
+        self.open_popover()
+        self.s.act('press', 'update-install')
+        progress = self.s.wait_rows(lambda rs: (self.button(rs) or '').startswith('Downloading'),
+                                    lambda: 'the Update Button shows no download: it shows %r' % self.button(), 20)
+        self.assertRegex(self.button(progress), r'^Downloading(: \d{1,3}%|…)$')
+        self.wait_button('Update Failed', seconds=60)
+        rs = self.open_popover()
+        message = self.s.row('update-failure-message', rs)
+        self.assertIn('improperly signed', message.get('accessibilityValue') or message.get('accessibilityLabel') or '',
+                      message)
+        self.assertTrue(self.s.has('update-ok', rs) and self.s.has('update-retry', rs), 'the popover has no OK and Retry')
+        self.assertEqual(self.feed.zip_requests, 1)
+        # Nothing is installed, and the app keeps running in its own process.
+        self.assertEqual({path: hashlib.sha256((self.s.app/path).read_bytes()).hexdigest() for path in installed},
+                         installed, 'the update changed the app')
+        self.assertEqual(self.s.pid, pid)
+        os.kill(pid, 0)
+        self.s.act('press', 'update-ok')
+        self.wait_hidden()
+        log = self.log_text()[len(logged):]
+        for line in ('update: install and relaunch 0.2.0 (build 2)', 'update: downloading 0.2.0 (build 2)',
+                     'update: failed: The update is improperly signed'):
+            self.assertIn(line, log)
+        self.assertNotIn('update: installed', log)
+
 
     def test_the_popover_shows_the_version_size_release_date_and_release_notes(self):
         self.s.press_menu_item('Check for Updates…')
@@ -252,86 +340,6 @@ class Update(unittest.TestCase):
         self.s.act('press', 'update-retry')
         self.wait_button('Update Available: 0.2.0')
         self.assertGreater(self.feed.requests, requests, 'Retry did not read the feed again')
-
-    @e2e('seam:sparkle')
-    def test_install_and_relaunch_on_a_wrongly_signed_zip_shows_the_download_then_update_failed(self):
-        self.feed.zip = wrongly_signed_zip(self.s.root/'wrongly-signed', self.s.bundle_id)
-        self.feed.text = feed(2, '0.2.0', RELEASE_NOTES, enclosure=self.feed.zip_url, size=len(self.feed.zip))
-        installed = {path: hashlib.sha256((self.s.app/path).read_bytes()).hexdigest()
-                     for path in ('Contents/Info.plist', 'Contents/MacOS/MuxifyApp')}
-        pid = self.s.pid
-        logged = self.log_text()
-        self.s.run_command('Check for Updates')
-        self.wait_button('Update Available: 0.2.0')
-        # Nothing downloads before Install and Relaunch.
-        time.sleep(1)
-        self.assertEqual(self.feed.zip_requests, 0, 'the zip downloaded before Install and Relaunch')
-        self.open_popover()
-        self.s.act('press', 'update-install')
-        progress = self.s.wait_rows(lambda rs: (self.button(rs) or '').startswith('Downloading'),
-                                    lambda: 'the Update Button shows no download: it shows %r' % self.button(), 20)
-        self.assertRegex(self.button(progress), r'^Downloading(: \d{1,3}%|…)$')
-        self.wait_button('Update Failed', seconds=60)
-        rs = self.open_popover()
-        message = self.s.row('update-failure-message', rs)
-        self.assertIn('improperly signed', message.get('accessibilityValue') or message.get('accessibilityLabel') or '',
-                      message)
-        self.assertTrue(self.s.has('update-ok', rs) and self.s.has('update-retry', rs), 'the popover has no OK and Retry')
-        self.assertEqual(self.feed.zip_requests, 1)
-        # Nothing is installed, and the app keeps running in its own process.
-        self.assertEqual({path: hashlib.sha256((self.s.app/path).read_bytes()).hexdigest() for path in installed},
-                         installed, 'the update changed the app')
-        self.assertEqual(self.s.pid, pid)
-        os.kill(pid, 0)
-        self.s.act('press', 'update-ok')
-        self.wait_hidden()
-        log = self.log_text()[len(logged):]
-        for line in ('update: install and relaunch 0.2.0 (build 2)', 'update: downloading 0.2.0 (build 2)',
-                     'update: failed: The update is improperly signed'):
-            self.assertIn(line, log)
-        self.assertNotIn('update: installed', log)
-
-
-class BackgroundCheck(unittest.TestCase):
-    """The default update Config: a background check at launch, the first launch included, and on a channel change."""
-
-    @classmethod
-    def setUpClass(cls):
-        start_app(cls, 'update-background', '')
-
-    def button(self, rs=None):
-        return self.s.row('update-button', rs).get('accessibilityLabel')
-
-    def wait_button(self, text, seconds=20):
-        """Waits for `text`, and returns every text that the Update Button showed on the way."""
-        shown = []
-
-        def showing(rs):
-            text_now = self.button(rs)
-            if text_now not in shown:
-                shown.append(text_now)
-            return text_now == text
-
-        self.s.wait_rows(showing, lambda: 'the Update Button does not show %r: it showed %r' % (text, shown), seconds)
-        return shown
-
-    def assert_focus_unchanged(self, responders):
-        time.sleep(1)
-        self.assertFalse(self.s.has('update-popover'), 'a background check opened the Update Popover')
-        self.assertEqual(self.s.driver('responder')['responders'], responders, 'a background check moved Focus')
-        self.assertEqual(front_app(), self.front, 'a background check brought an app to the front')
-
-    @e2e('seam:sparkle')
-    def test_1_the_launch_shows_the_update_button_with_no_user_action(self):
-        responders = self.s.driver('responder')['responders']
-        shown = self.wait_button('Update Available: 0.2.0')
-        self.assertNotIn('Checking for Updates…', shown)
-        self.assert_focus_unchanged(responders)
-        self.assertGreaterEqual(self.feed.requests, 1)
-        log = log_text(self.s)
-        self.assertIn('update: background check, stable channel', log)
-        self.assertIn('update: found 0.2.0 (build 2), background check', log)
-        self.assertNotIn('asked by the user', log)
 
 
 if __name__ == '__main__':

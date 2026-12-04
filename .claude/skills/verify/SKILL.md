@@ -29,7 +29,7 @@ AGENTS.md also requires `make build` and `make test` to pass when a feature is d
 Run every command from the repo root, without `TMUX` and `TMUX_PANE`:
 
 ```sh
-env -u TMUX -u TMUX_PANE make verify SUITE=window_close
+env -u TMUX -u TMUX_PANE make verify SUITE=header_navigation
 ```
 
 `make verify` builds the Debug app (`make build`), then `scripts/verify/run.py` runs each suite in its own process. Each suite's `setUpClass` makes a `Sandbox` and calls `sandbox.launch()`. That starts the app copy in the background with `open -g`, and returns when the driver sees the App Window's accessibility elements. The suite is ready then. Teardown is automatic: each suite calls `cls.addClassCleanup(sandbox.teardown)`.
