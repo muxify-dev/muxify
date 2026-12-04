@@ -26,6 +26,7 @@ The executor writes a new record for the Worktree and gives its id to the Sessio
 Making a Worktree is a change on disk that the user did not ask for in so many words, so Reopen needs consent. It has it when `worktrees.recreate_on_reopen` is true, which is the default, or when the request says so.
 
 - The Reopen page tells the user, for each Session, which branch it checks out and at which folder. A click on a button of the page is the request, and it always consents.
+- In the app, every other way to Reopen a Topic that needs a Worktree again shows the Reopen page first: a click on a Dormant card, the palette and the Sidebar. So the app never makes a Worktree that the user was not told of, whatever the setting. The setting decides only where no page shows: the CLI, Reopen at launch and the requests of a Host's other clients.
 - `muxify topic reopen` and `muxify topic start-fresh` take `--recreate-worktrees` to consent for one command.
 - Without consent, the plan fails before any change, with the paths and the branches in the message and how to allow it. The failure is `worktree_recreation_refused`. It changes nothing.
 - Reopen at launch has only the setting. With the setting false it skips a Topic that needs a Worktree and says nothing: the Topic stays Dormant, and the user gets it on the Reopen page, with the warning. With the setting true it writes one Diagnostics line for each Worktree it made.

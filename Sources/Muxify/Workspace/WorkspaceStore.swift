@@ -730,10 +730,11 @@ final class WorkspaceStore {
     }
 
     /// `allowsRecreating` is the user's click on the Reopen page, which says what Worktree it makes again: it sends the
-    /// consent with the request. Any other way in has no such consent, so with `worktrees.recreate_on_reopen` off, a
-    /// Topic that needs a Worktree again shows that page instead.
+    /// consent with the request. Any other way in, such as a click on a Dormant card, the palette or the Sidebar, shows
+    /// that page first when the Topic needs a Worktree again, so the app never makes one that the user was not told of.
+    /// `worktrees.recreate_on_reopen` decides only where no page shows: the CLI and Reopen at launch.
     func reopenTopic(_ id: String, _ choice: TopicReopening.Choice, allowsRecreating: Bool = false) {
-        if !allowsRecreating, !topicConfig.recreateWorktreesOnReopen, remakesWorktrees(id, choice) { return showEmptyTopic(id) }
+        if !allowsRecreating, remakesWorktrees(id, choice) { return showEmptyTopic(id) }
         reopen(.topic(.id(id)), choice, recreateWorktrees: allowsRecreating)
     }
 

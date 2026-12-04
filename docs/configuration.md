@@ -1529,11 +1529,12 @@ starts again at the Session's base commit. When another checkout has the folder,
 use the next free folder, `<path>-2`, `<path>-3` and so on, and move the Session's
 folders with it. They stop before any change when git has the branch checked out in
 another folder, or when the base commit is gone. `recreate_on_reopen` is the consent
-for this change to your repository. `true` (the default) lets every Reopen make the
-Worktree again, and says so: the Reopen page, `muxify topic reopen` and the answer of
-a Host name each Worktree that was made. `false` makes each Reopen ask. A click on the
-Reopen page, and `--recreate-worktrees` of `muxify topic reopen` and `muxify topic
-start-fresh`, give the consent for that one request. Reopen at launch (`topics.reopen_at_launch`) skips a
+for this change to your repository where no page asks you first. In the app, a Reopen
+that needs a Worktree again always shows the Reopen page first, and a click there is the
+consent. `true` (the default) lets `muxify topic reopen`, Reopen at launch and a Host's
+other clients make the Worktree again, and they name each Worktree that was made.
+`false` makes them refuse. `--recreate-worktrees` of `muxify topic reopen` and `muxify
+topic start-fresh` gives the consent for that one request. Reopen at launch (`topics.reopen_at_launch`) skips a
 Topic that needs a Worktree again, and the Topic stays Dormant. With `true`, it writes
 one Diagnostics line for each Worktree it made.
 
