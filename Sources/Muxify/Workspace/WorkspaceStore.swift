@@ -1454,12 +1454,13 @@ final class WorkspaceStore {
     /// cards and what the Sidebar shows. The app passes `.standard`; a test, a suite of its own.
     @ObservationIgnored private let defaults: UserDefaults
 
-    /// `link` makes the link to an Active Environment; a store test passes a fake.
+    /// `link` makes the link to an Active Environment; nil makes the app's, on `scheduler`. A store test passes a fake.
     init(configStore: ConfigStore, environment: RemoteEnvironment? = nil, browserHistory: BrowserHistory = .shared,
          defaults: UserDefaults = .standard, visitStore: VisitStore, gitReads: GitReadCaches = GitReadCaches(),
          scheduler: any Scheduler = SystemScheduler.shared,
-         link makeLink: @escaping (RemoteEnvironment?) -> EnvironmentLink = EnvironmentLinks.make) {
+         link makeLink: ((RemoteEnvironment?) -> EnvironmentLink)? = nil) {
         self.scheduler = scheduler
+        let makeLink = makeLink ?? { EnvironmentLinks.make($0, scheduler: scheduler) }
         palette = CommandPalette(scheduler: scheduler)
         pills = Pills(scheduler: scheduler)
         hintHold = HintHold(scheduler: scheduler)

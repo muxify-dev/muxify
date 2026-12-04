@@ -245,20 +245,20 @@ final class NotificationsTests: XCTestCase {
             }
             return TmuxSnapshot(windows: [window], clients: [], panes: panes, serverRunning: true, serverID: "test")
         }
-        let link = FakeEnvironmentLink()
+        let tmux = FakeTmux(snapshot("done", unread: true, "working"))
+        let link = FakeEnvironmentLink(tmux: tmux)
         link.initial = [.topics(TopicContents(records: [TopicRecord(id: "a", title: "A")])), .snapshot(snapshot("done", unread: true, "working"))]
-        link.snapshotAnswer = snapshot("done", unread: true, "working")
         let pane = PaneID(rawValue: "%1")!
         // The Agent was blocked when the Read was written.
         link.requestAnswer = { _ in
-            link.snapshotAnswer = snapshot("blocked", unread: false, "working")
+            tmux.load(snapshot("blocked", unread: false, "working"))
             return .readChanged(TopicReadChange(paneIDs: [pane], agentStatuses: [pane: "blocked"]))
         }
         let store = store(on: link, config: "notifications:\n  manual_read: true\n")
         store.changeRead(.read, in: .pane("%1"))
         await eventually("Mark Read sent nothing") { link.requests.count == 1 && !store.changingTopic }
         link.send(.snapshot(snapshot("blocked", unread: false, "working")))
-        link.snapshotAnswer = snapshot("blocked", unread: false, "done")
+        tmux.load(snapshot("blocked", unread: false, "done"))
         link.send(.snapshot(snapshot("blocked", unread: false, "done")))
         // The store sends its tmux commands in order, so the later update's mark comes after any mark of the first Agent.
         func marked(_ id: String) -> Bool { link.commands.contains(.setAgentUnread([PaneUnread(pane: id, unread: true)])) }

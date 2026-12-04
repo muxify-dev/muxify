@@ -34,18 +34,23 @@ final class TmuxConnection: @unchecked Sendable {
     /// Where the Terminal's command on this Mac writes its tmux Client's exit status, as a Remote Environment's writes
     /// SSH's: Ghostty's own is that of `login`.
     private let localExitFile: URL?
+    /// The server on this Mac that the connection runs on: the app's, or a test's throwaway server.
+    private let localServer: TmuxServer
 
     init(environment: RemoteEnvironment?, sshExecutable: String = "/usr/bin/ssh") throws {
         remote = try environment.map { try RemoteSSH(environment: $0, sshExecutable: sshExecutable) }
         localMarkerOption = nil
         switchOnListener = nil
         localExitFile = environment == nil ? Self.makeLocalExitFile() : nil
+        localServer = .app
     }
 
-    /// The connection to this Mac's server. `clientMarker` is the App Window's Client marker option.
+    /// The connection to this Mac's server, `server`. `clientMarker` is the App Window's Client marker option.
     /// `switchOnListener` runs a `switchClient` on the App Window's Listener, as `EnvironmentPublisher.switchClient`
     /// does, and returns false when there is none.
-    init(clientMarker: String? = nil, switchOnListener: ((_ client: String, _ target: String) throws -> Bool)? = nil) {
+    init(server: TmuxServer = .app, clientMarker: String? = nil,
+         switchOnListener: ((_ client: String, _ target: String) throws -> Bool)? = nil) {
+        localServer = server
         remote = nil
         localMarkerOption = clientMarker
         self.switchOnListener = switchOnListener
@@ -60,7 +65,7 @@ final class TmuxConnection: @unchecked Sendable {
 
     func invocation(_ args: [String]) throws -> CommandInvocation {
         if let remote { return remote.command(args) }
-        return try TmuxServer.app.invocation(args)
+        return try localServer.invocation(args)
     }
 
     func run(_ args: [String]) throws -> String {
@@ -166,7 +171,7 @@ final class TmuxConnection: @unchecked Sendable {
     }
 
     func snapshot() throws -> TmuxSnapshot {
-        guard let remote else { return stamped(try TmuxServer.app.snapshot(using: run)) }
+        guard let remote else { return stamped(try localServer.snapshot(using: run)) }
         guard (try? runner.run(remote.control("check"), timeout: 1)) != nil else { throw TmuxError.notReady }
         let marker = try run(["show-option", "-sqv", remote.markerOption])
             .trimmingCharacters(in: .newlines).components(separatedBy: Tmux.separator)

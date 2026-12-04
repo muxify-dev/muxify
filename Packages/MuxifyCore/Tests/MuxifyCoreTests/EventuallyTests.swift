@@ -41,25 +41,6 @@ final class EventuallyTests: XCTestCase {
         XCTAssertEqual(ran, [1, 2])
     }
 
-    #if canImport(Darwin)
-    func testSettleRunsTheMainQueueUntilTheWorkStopsQueuingMore() {
-        var ran: [String] = []
-        func chain(_ depth: Int) {
-            ran.append("block \(depth)")
-            if depth < 5 { DispatchQueue.main.async { chain(depth + 1) } }
-        }
-        DispatchQueue.main.async { chain(1) }
-        Task { @MainActor in
-            ran.append("task")
-            await Task.yield()
-            ran.append("task after a yield")
-        }
-        settle()
-        XCTAssertEqual(ran.filter { $0.hasPrefix("block") }, (1...5).map { "block \($0)" })
-        XCTAssertEqual(ran.filter { $0.hasPrefix("task") }, ["task", "task after a yield"])
-    }
-    #endif
-
     func testATimeoutReportsTheMessageWhereTheTestWaited() {
         let failures = Failures()
         let start = Date()

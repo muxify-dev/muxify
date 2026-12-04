@@ -107,8 +107,8 @@ final class HostEnvironmentLink: EnvironmentLink {
     }
 
     /// The link of the app: the Host Server on a channel of the Sessions-only link's master.
-    static func overSSH(environment: RemoteEnvironment, sshExecutable: String) -> HostEnvironmentLink {
-        let inner = SessionsOnlyEnvironmentLink(environment: environment, sshExecutable: sshExecutable)
+    static func overSSH(environment: RemoteEnvironment, sshExecutable: String, scheduler: any Scheduler) -> HostEnvironmentLink {
+        let inner = SessionsOnlyEnvironmentLink(environment: environment, sshExecutable: sshExecutable, scheduler: scheduler)
         let baseURL = HostCLI.baseURL(environment: ProcessInfo.processInfo.environment)
         let name = environment.name
         return HostEnvironmentLink(
@@ -131,7 +131,7 @@ final class HostEnvironmentLink: EnvironmentLink {
             hostCLIVersion: { path in
                 (try? inner.connection?.runScript(RemoteSSH.hostCLIVersionScript(at: path), arguments: [], timeout: 10))?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-            })
+            }, scheduler: scheduler)
     }
 
     // MARK: What it serves

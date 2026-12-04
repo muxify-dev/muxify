@@ -565,6 +565,8 @@ final class ChatViewTests: XCTestCase {
     }
 
     private func chatView(on link: FakeEnvironmentLink) -> ChatView {
+        // A Chat View runs on the store's link, which the store connected before.
+        try? link.connect()
         let chat = ChatView(windowID: "@1")
         chat.watcher = { target, after, have, watch, onItems in link.watchConversation(target, after: after, have: have, watch: watch, onItems) }
         chat.reader = { request in try await link.conversationEntries(request) }

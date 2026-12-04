@@ -59,6 +59,7 @@ test: project
 	./scripts/check-palette-structure.sh
 	./scripts/check-test-sleeps.sh
 	./scripts/check-clock.sh
+	./scripts/check-link-contracts.sh
 	# The verify runner's, the budget lint's and the sandbox's own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py). They never launch the app, so they run here, not in make verify.
 	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox
 	# Each e2e check names its entry of scripts/verify/catalogue.json, each entry stays within its limit, and no new fixed sleep comes in.

@@ -110,22 +110,6 @@ public func waitForTheMainQueue(file: StaticString = #filePath, line: UInt = #li
     eventually("the main queue did not run the work queued on it", file: file, line: line) { ran }
 }
 
-#if canImport(Darwin)
-/// Runs the main queue until it is empty: also the work that the work queues, such as a task on the main actor that a
-/// VirtualScheduler's `advance` resumed. It never waits: each pass of the main run loop runs what is ready now, and
-/// it returns after a pass that found nothing. So it has no timeout, and work that keeps queuing more keeps it
-/// running. Call it on the main thread, from synchronous code, as `waitForTheMainQueue()`.
-@available(*, noasync, message: "an async test awaits the main actor instead")
-public func settle(file: StaticString = #filePath, line: UInt = #line) {
-    guard !withUnsafeCurrentTask(body: { $0 != nil }) else {
-        return XCTFail("settle was called in a task, where the main queue cannot run: call it from synchronous code, "
-                       + "such as a synchronous setUp or test", file: file, line: line)
-    }
-    // A timeout of 0 runs only what is ready; the main queue is one of the main run loop's sources.
-    while CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource {}
-}
-#endif
-
 /// Waits until no new item has come for `quiet` seconds, for up to `timeout` seconds, both times the time scale, and
 /// returns the items it saw last. `items` gives every item so far; a longer collection means a new item. On timeout,
 /// when items still come, it reports `message` through `fail` and returns what it saw.
