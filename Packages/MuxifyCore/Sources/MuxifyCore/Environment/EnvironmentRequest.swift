@@ -539,9 +539,12 @@ public struct EnvironmentRequest: Codable, Hashable, Sendable {
     /// The Request id of a write that a Host Server applies one time, however often it is sent (ADR 0093). Only a
     /// client that declared the `request` capability sends it; nil for every other caller.
     public var request: RequestID?
+    /// The person who sends a Reopen or a Start Fresh says that it may make a removed Worktree again, whatever
+    /// `worktrees.recreate_on_reopen` is. The wire key is optional, and an older peer ignores it: no key means no consent.
+    public var recreateWorktrees: Bool
 
     public init(_ command: EnvironmentCommand, target: EnvironmentTarget? = nil, caller: TopicCaller? = nil, expectedSessionIDs: [String]? = nil,
-                expectedPaneIDs: Set<PaneID>? = nil, request: RequestID? = nil) {
+                expectedPaneIDs: Set<PaneID>? = nil, request: RequestID? = nil, recreateWorktrees: Bool = false) {
         version = Self.currentVersion
         self.command = command
         self.target = target
@@ -549,12 +552,49 @@ public struct EnvironmentRequest: Codable, Hashable, Sendable {
         self.expectedSessionIDs = expectedSessionIDs
         self.expectedPaneIDs = expectedPaneIDs
         self.request = request
+        self.recreateWorktrees = recreateWorktrees
     }
 
     private enum CodingKeys: String, CodingKey {
         case version, command, target, caller, request
         case expectedSessionIDs = "expected_session_ids"
         case expectedPaneIDs = "expected_pane_ids"
+        case recreateWorktrees = "recreate_worktrees"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        version = try values.decode(Int.self, forKey: .version)
+        command = try values.decode(EnvironmentCommand.self, forKey: .command)
+        target = try values.decodeIfPresent(EnvironmentTarget.self, forKey: .target)
+        caller = try values.decodeIfPresent(TopicCaller.self, forKey: .caller)
+        expectedSessionIDs = try values.decodeIfPresent([String].self, forKey: .expectedSessionIDs)
+        expectedPaneIDs = try values.decodeIfPresent(Set<PaneID>.self, forKey: .expectedPaneIDs)
+        request = try values.decodeIfPresent(RequestID.self, forKey: .request)
+        recreateWorktrees = try values.decodeIfPresent(Bool.self, forKey: .recreateWorktrees) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(version, forKey: .version)
+        try values.encode(command, forKey: .command)
+        try values.encodeIfPresent(target, forKey: .target)
+        try values.encodeIfPresent(caller, forKey: .caller)
+        try values.encodeIfPresent(expectedSessionIDs, forKey: .expectedSessionIDs)
+        try values.encodeIfPresent(expectedPaneIDs, forKey: .expectedPaneIDs)
+        try values.encodeIfPresent(request, forKey: .request)
+        if recreateWorktrees { try values.encode(true, forKey: .recreateWorktrees) }
+    }
+}
+
+/// A Worktree that Reopen made again, as the answer tells the caller.
+public struct MadeWorktree: Codable, Hashable, Sendable {
+    public var path: String
+    public var branch: String
+
+    public init(path: String, branch: String) {
+        self.path = path
+        self.branch = branch
     }
 }
 
@@ -597,9 +637,13 @@ public struct TopicChange: Codable, Hashable, Sendable {
     public var worktreeID: String?
     /// What the Worktree's sync or preDelete hooks printed.
     public var output: String?
+    /// The Worktrees that a Reopen or a Start Fresh made again, which the caller reports. Nil when it made none, and in an
+    /// answer from an older Host.
+    public var madeWorktrees: [MadeWorktree]?
 
     public init(topicID: String?, created: Bool = false, shown: Location? = nil, session: SessionID? = nil, sessionName: String? = nil,
-                window: WindowID? = nil, pane: PaneID? = nil, stopped: [PaneID]? = nil, worktreeID: String? = nil, output: String? = nil) {
+                window: WindowID? = nil, pane: PaneID? = nil, stopped: [PaneID]? = nil, worktreeID: String? = nil, output: String? = nil,
+                madeWorktrees: [MadeWorktree]? = nil) {
         self.topicID = topicID
         self.created = created
         self.shown = shown
@@ -610,10 +654,12 @@ public struct TopicChange: Codable, Hashable, Sendable {
         self.stopped = stopped
         self.worktreeID = worktreeID
         self.output = output
+        self.madeWorktrees = madeWorktrees
     }
 
     private enum CodingKeys: String, CodingKey {
         case created, shown, session, window, pane, stopped, output
+        case madeWorktrees = "made_worktrees"
         case topicID = "topic_id"
         case sessionName = "session_name"
         case worktreeID = "worktree_id"
@@ -675,6 +721,8 @@ public struct TopicFailure: Error, Codable, Hashable, Sendable, CustomStringConv
         public static let worktreeHasChanges = Kind(rawValue: "worktree_has_changes")
         public static let worktreeSetupInvalid = Kind(rawValue: "worktree_setup_invalid")
         public static let worktreeNameInvalid = Kind(rawValue: "worktree_name_invalid")
+        /// Reopen must make a Worktree again, and neither the request nor the Config allows it.
+        public static let worktreeRecreationRefused = Kind(rawValue: "worktree_recreation_refused")
         public static let hookFailed = Kind(rawValue: "hook_failed")
         /// The Request id names an earlier write with another command or other arguments (the CLI's exit status 3).
         public static let requestClash = Kind(rawValue: "request_clash")

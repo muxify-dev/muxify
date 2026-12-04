@@ -23,6 +23,15 @@ final class CLIVerbsTests: XCTestCase {
         }
     }
 
+    func testAReopenThatMadeWorktreesAgainNamesEachOneAfterTheTopicsIdAndInJson() throws {
+        let change = TopicChange(topicID: "5c1e", madeWorktrees: [MadeWorktree(path: "/w/app/ship-2", branch: "ship")])
+        XCTAssertEqual(try RequestInvocation.reply(to: .changed(change), output: .text).stdout,
+                       "5c1e\nMade the Worktree /w/app/ship-2 again on ship\n", "the id stays on the first line")
+        XCTAssertEqual(try RequestInvocation.reply(to: .changed(TopicChange(topicID: "5c1e")), output: .text).stdout, "5c1e\n")
+        let json = try RequestInvocation.reply(to: .changed(change), output: .json).stdout
+        XCTAssertTrue(json.contains(#""made_worktrees":[{"branch":"ship","path":"/w/app/ship-2"}]"#), json)
+    }
+
     func testRequestVerbsOfUnitTwoBuildTheirCommandOrNameTheProblem() throws {
         let inside = ["TMUX_PANE": "%7", "XDG_STATE_HOME": "/state", "HOME": "/home/me"]
         let paths = MuxifyPaths(environment: inside, home: "/home/me")
@@ -34,10 +43,12 @@ final class CLIVerbsTests: XCTestCase {
             (["topic", "rename", "New title"], request(.rename(title: "New title"))),
             (["topic", "open"], request(.open)),
             (["topic", "open", "--topic", "Fix"], request(.open, target: .topic(.named("Fix")))),
-            (["topic", "reopen", "--topic", "Fix"], request(.reopen, target: .topic(.named("Fix")))),
-            (["topic", "reopen", "--board-session", "board-1"], request(.reopen, target: .boardSession("board-1"))),
-            (["topic", "start-fresh", "--topic", "Fix"], request(.startFresh, target: .topic(.named("Fix")))),
-            (["topic", "start-fresh", "--board-session", "board-1"], request(.startFresh, target: .boardSession("board-1"))),
+            (["topic", "reopen", "--topic", "Fix"], request(.reopen(), target: .topic(.named("Fix")))),
+            (["topic", "reopen", "--board-session", "board-1"], request(.reopen(), target: .boardSession("board-1"))),
+            (["topic", "start-fresh", "--topic", "Fix"], request(.startFresh(), target: .topic(.named("Fix")))),
+            (["topic", "start-fresh", "--board-session", "board-1"], request(.startFresh(), target: .boardSession("board-1"))),
+            (["topic", "reopen", "--topic", "Fix", "--recreate-worktrees"], request(.reopen(recreateWorktrees: true), target: .topic(.named("Fix")))),
+            (["topic", "start-fresh", "--recreate-worktrees", "--topic", "Fix"], request(.startFresh(recreateWorktrees: true), target: .topic(.named("Fix")))),
             (["session", "remove-from-topic"], request(.removeSessionFromTopic(kill: false, removeWorktree: false))),
             (["session", "remove-from-topic", "--kill", "--remove-worktree", "--session", "$4"],
              request(.removeSessionFromTopic(kill: true, removeWorktree: true), target: .session(SessionID(rawValue: "$4")!))),

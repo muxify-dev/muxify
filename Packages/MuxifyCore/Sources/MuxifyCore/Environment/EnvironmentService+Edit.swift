@@ -103,10 +103,15 @@ extension EnvironmentService {
             phase = .selectionFailed
             let selection = edit.selection == .made ? made.map { .paneID($0.pane.rawValue) } ?? .unchanged : edit.selection
             let shown = try executor.show(selection, client: client) ?? planned.shown
+            let remade = edit.commands.compactMap { command -> MadeWorktree? in
+                guard case .restoreWorktree(let worktree) = command else { return nil }
+                return MadeWorktree(path: worktree.spec.path, branch: worktree.spec.branch)
+            }
             return .changed(TopicChange(topicID: edit.completion?.topicID ?? edit.record?.id,
                                         created: planned.madeByRequest || (edit.record != nil && read == nil), shown: shown,
                                         session: made?.session ?? planned.session, sessionName: made?.sessionName ?? planned.sessionName,
-                                        window: made?.window ?? planned.window, pane: made?.pane, stopped: planned.stopped))
+                                        window: made?.window ?? planned.window, pane: made?.pane, stopped: planned.stopped,
+                                        madeWorktrees: remade.isEmpty ? nil : remade))
         } catch {
             return .failed(failure(error, phase: phase))
         }
@@ -331,7 +336,8 @@ extension EnvironmentService {
             guard case .topic(let ref) = request.target else { throw TopicRequestError.noTarget }
             let topic = try ref.resolve(in: records, open: false)
             return Planned(edit: try TopicReopenPlan(topic: topic, records: records, windows: snapshot.windows, sessionPaths: sessionPaths,
-                                                     folders: .onDisk, choice: choice).edit)
+                                                     folders: .onDisk, remakesWorktrees: request.recreateWorktrees || topics.recreateWorktreesOnReopen,
+                                                     choice: choice).edit)
         }
     }
 

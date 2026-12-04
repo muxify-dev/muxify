@@ -44,7 +44,7 @@ final class TopicLifecycleTests: XCTestCase {
         XCTAssertEqual(updated.sessions.first?["id"], .string("$2"))
         let empty = try XCTUnwrap(updated.remembering(snapshot([]), order: .oldestFirst, previously: [window(2, name: "debug+2/fix")]))
         XCTAssertTrue(empty.sessions.isEmpty)
-        let reopened = try TopicReopenPlan(topic: empty, records: [empty], windows: [], sessionPaths: [], folders: .empty).edit
+        let reopened = try TopicReopenPlan(topic: empty, records: [empty], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
         XCTAssertTrue(reopened.commands.isEmpty)
         XCTAssertEqual(reopened.selection, .emptyTopic("topic"))
     }
@@ -72,7 +72,7 @@ final class TopicLifecycleTests: XCTestCase {
         let saved = try remembered()
         var other = window(9)
         other.topicID = nil
-        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [other], sessionPaths: [], folders: .empty).edit
+        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [other], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
         let names = edit.commands.compactMap { command -> String? in
             if case .reopenSession(let name, _, _) = command { return name }; return nil
         }
@@ -105,7 +105,7 @@ final class TopicLifecycleTests: XCTestCase {
         let settled = try XCTUnwrap(TopicSettlePlan(topic: topic, snapshot: live, sessionPaths: [], choices: []).edit.record)
         var kept = window(name: "debug")
         kept.topicID = nil
-        let edit = try TopicReopenPlan(topic: settled, records: [settled], windows: [kept], sessionPaths: [], folders: .empty).edit
+        let edit = try TopicReopenPlan(topic: settled, records: [settled], windows: [kept], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
         let saved = try XCTUnwrap(edit.savedCompletionRecord?.sessions.first)
         XCTAssertNotEqual(saved["id"], .string(kept.sessionRecordID))
         XCTAssertEqual(saved["name"], .string("debug/fix"))
@@ -123,13 +123,13 @@ final class TopicLifecycleTests: XCTestCase {
             TmuxPane(id: "%3", windowID: "@1", index: 2, isActive: true, path: "/work/game", command: "zsh", agent: "", agentStatus: "", unread: false)]
         live.commandLines = PaneCommandLines().updating(for: live) { "710 710 ttys011 node server.js\n" }
         let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
-        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty).edit
+        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
         XCTAssertTrue(edit.commands.contains(.tmux(["select-layout", "-t", "=debug/fix:$", source.layout])))
         XCTAssertTrue(edit.commands.contains(.sendKeys(target: "=debug/fix:$.+1", keys: ["claude --resume 'abc'"], literal: true)))
         XCTAssertTrue(edit.commands.contains(.sendKeys(target: "=debug/fix:$.+2", keys: ["node server.js"], literal: true)))
         XCTAssertFalse(edit.commands.contains(.sendKeys(target: "=debug/fix:$.+2", keys: ["Enter"], literal: false)))
         XCTAssertTrue(edit.commands.contains(.tmux(source.storedBrowser.setOptionArgs(windowID: "=debug/fix:$"))))
-        let fresh = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, choice: .startFresh).edit
+        let fresh = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true, choice: .startFresh).edit
         XCTAssertFalse(fresh.commands.contains { if case .sendKeys = $0 { return true }; return false })
     }
 
@@ -150,7 +150,7 @@ final class TopicLifecycleTests: XCTestCase {
             "710 710 ttys010 vakhter run -- claude\n711 711 ttys011 bun /home/me/.local/bin/membr\n712 712 ttys012 bun /home/me/.local/bin/membr\n"
         }
         let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
-        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty).edit
+        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
         let typed = edit.commands.compactMap { command -> String? in
             if case .sendKeys(let target, let keys, _) = command { return target + " " + keys.joined(separator: " ") }
             return nil
@@ -206,7 +206,7 @@ final class TopicLifecycleTests: XCTestCase {
         XCTAssertNil(gone.movedFrom)
         XCTAssertFalse(gone.recordID.isEmpty)
 
-        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: folders).edit
+        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: folders, remakesWorktrees: true).edit
         let planned = edit.commands.compactMap { command -> TopicPlan.RemadeWorktree? in
             if case .restoreWorktree(let worktree) = command { return worktree }; return nil
         }
@@ -223,6 +223,22 @@ final class TopicLifecycleTests: XCTestCase {
         XCTAssertNil(record.sessions[2]["worktree_id"], "a Session that needs no Worktree gets no record")
         XCTAssertEqual(record.sessions[3]["worktree_id"], .string(planned[1].recordID))
         XCTAssertTrue(edit.commands.contains(.reopenSession(name: "debug/fix", directory: "/w/ship-3/web", windowName: "shell")))
+
+        for choice in [TopicReopening.Choice.reopen, .startFresh] {
+            XCTAssertThrowsError(try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: folders,
+                                                     remakesWorktrees: false, choice: choice)) { error in
+                guard case TopicRequestError.worktreesNotRemade(let refused) = error else { return XCTFail("\(error)") }
+                XCTAssertEqual(refused.map(\.spec), [moved.spec, gone.spec])
+                
+                XCTAssertEqual("\(error)", "Reopen must make a Worktree again, and the Config does not allow it: the branch ship at /w/ship-3 "
+                               + "(another checkout has /w/ship); the branch ship at /w/gone. Allow it for this request with --recreate-worktrees, "
+                               + "or for all requests with worktrees.recreate_on_reopen: true in the Config.")
+            }
+        }
+        var plain = topic
+        plain.sessions = [worktreeSession("here/fix", path: "/w/here", directory: "/w/here", created: true)]
+        XCTAssertNoThrow(try TopicReopenPlan(topic: plain, records: [plain], windows: [], sessionPaths: [], folders: folders, remakesWorktrees: false),
+                         "a Topic that needs no Worktree needs no consent")
     }
 
     func testALauncherThatIsNotAPlainNameIsQuoted() {

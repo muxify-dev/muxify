@@ -1082,6 +1082,39 @@ final class TopicServiceWorktreeTests: TopicServiceTestCase {
         XCTAssertEqual(session["worktree_id"], .string(try XCTUnwrap(service.worktreeRecords().first?.id)))
     }
 
+    func testReopenMakesAWorktreeAgainOnlyWithTheRequestsOrTheConfigsConsent() throws {
+        let app = try repository()
+        let (id, worktree, _) = try settledWithRemovedWorktree(of: app)
+        var topics = Config.Topics()
+        topics.recreateWorktreesOnReopen = false
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app], topics: topics)
+        let before = try records()
+        for command in [EnvironmentCommand.reopen, .startFresh] {
+            let failed = try failure(service.handle(EnvironmentRequest(command, target: .topic(.id(id)))))
+            XCTAssertEqual(failed.kind, .worktreeRecreationRefused, "\(command)")
+            XCTAssertEqual(failed.phase, .nothingChanged, "\(command)")
+            for part in ["the branch ship at " + worktree, "--recreate-worktrees", "worktrees.recreate_on_reopen"] {
+                XCTAssertTrue(failed.message.contains(part), "\(command): \(failed.message)")
+            }
+            XCTAssertEqual(try records(), before, "\(command)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: worktree), "\(command)")
+        }
+        let reopened = try change(service.handle(EnvironmentRequest(.reopen, target: .topic(.id(id)), recreateWorktrees: true)))
+        XCTAssertEqual(reopened.madeWorktrees, [MadeWorktree(path: worktree, branch: "ship")], "the answer names the Worktree that Reopen made")
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], in: worktree), "ship")
+    }
+
+    func testStartFreshMakesAWorktreeAgainWhenTheConfigAllowsItAndAReopenThatMakesNoneReportsNone() throws {
+        let app = try repository()
+        let (id, worktree, _) = try settledWithRemovedWorktree(of: app)
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app])
+        let fresh = try change(service.handle(EnvironmentRequest(.startFresh, target: .topic(.id(id)))))
+        XCTAssertEqual(fresh.madeWorktrees, [MadeWorktree(path: worktree, branch: "ship")], "the Config's default allows it")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: worktree))
+        let plain = try change(service.handle(EnvironmentRequest(.create(title: "Plain"))))
+        XCTAssertNil(plain.madeWorktrees)
+    }
+
     func testReopenRefusesAndChangesNothingWhenTheBranchIsCheckedOutInAnotherFolder() throws {
         let app = try repository()
         let (id, worktree, _) = try settledWithRemovedWorktree(of: app)

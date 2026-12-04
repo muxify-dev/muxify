@@ -34,8 +34,9 @@ struct RequestInvocation: Equatable {
         case tag(TopicTagChange)
         case rename(title: String)
         /// A Dormant or Settled Topic has no Pane, so these take only `--topic`, or a Dormant Board Session by its id.
-        case reopen
-        case startFresh
+        /// `recreateWorktrees` is `--recreate-worktrees`: the request itself allows making a removed Worktree again.
+        case reopen(recreateWorktrees: Bool = false)
+        case startFresh(recreateWorktrees: Bool = false)
         /// `topic` is an open Topic's id or label. `session` chooses its destination Session; `newSession` makes one.
         case moveWindow(topic: String, session: String?, newSession: Bool)
         /// Before or after another Window of the same Session.
@@ -126,6 +127,14 @@ struct RequestInvocation: Equatable {
         }
 
         var needsTarget: Bool { !targets.isEmpty }
+
+        /// True for `topic reopen` and `topic start-fresh` with `--recreate-worktrees`.
+        var recreatesWorktrees: Bool {
+            switch self {
+            case .reopen(let recreates), .startFresh(let recreates): return recreates
+            default: return false
+            }
+        }
 
         /// What `--request` means for this command. A new command does not compile until it chooses.
         var requestPolicy: RequestPolicy {
@@ -437,7 +446,8 @@ extension RequestInvocation {
                 // when they ask for it. A new Worktree's Session is shown unless --no-open says not to, and a Remove
                 // that kills the caller's Session moves its terminal first.
                 return service.handle(EnvironmentRequest(try self.request(sessionPaths: config.sessionPaths, service: service),
-                                                         target: try requestTarget(), caller: caller.map(TopicCaller.pane)), client: callerClient)
+                                                         target: try requestTarget(), caller: caller.map(TopicCaller.pane),
+                                                         recreateWorktrees: command.recreatesWorktrees), client: callerClient)
             }
             do {
                 response = try handle()
@@ -517,7 +527,10 @@ extension RequestInvocation {
             case .changed(let change) where change.worktreeID != nil:
                 if let output = change.output { line(output.trimmingCharacters(in: .newlines)) }
                 if let name = change.sessionName { line(name) }
-            case .changed(let change): if let id = change.topicID ?? change.window?.rawValue ?? change.sessionName { line(id) }
+            case .changed(let change):
+                if let id = change.topicID ?? change.window?.rawValue ?? change.sessionName { line(id) }
+                // After the id, so that a script that reads the first line keeps reading the Topic's id.
+                for worktree in change.madeWorktrees ?? [] { line("Made the Worktree \(worktree.path) again on \(worktree.branch)") }
             case .worktrees(let worktrees):
                 // One line each: name, branch, state, path, the Sessions that use it, and its Topic.
                 for worktree in worktrees {

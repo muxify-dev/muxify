@@ -75,7 +75,8 @@ public struct PendingRequest: Equatable, Sendable {
         verb = "environment " + key
         let canonical = EnvironmentCanonical(command: environment.command, target: environment.target, caller: environment.caller,
                                              expectedSessionIDs: environment.expectedSessionIDs,
-                                             expectedPaneIDs: environment.expectedPaneIDs.map { $0.map(\.rawValue).sorted() })
+                                             expectedPaneIDs: environment.expectedPaneIDs.map { $0.map(\.rawValue).sorted() },
+                                             recreateWorktrees: environment.recreateWorktrees)
         arguments = String(decoding: (try? encoder.encode(canonical)) ?? Data(), as: UTF8.self)
     }
 
@@ -86,6 +87,8 @@ public struct PendingRequest: Equatable, Sendable {
         let expectedSessionIDs: [String]?
         /// Sorted: a set has no order of its own.
         let expectedPaneIDs: [String]?
+        /// Written only when true, so the Request ids of earlier Requests keep their fingerprints.
+        let recreateWorktrees: Bool
 
         func encode(to encoder: Encoder) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
@@ -94,12 +97,14 @@ public struct PendingRequest: Equatable, Sendable {
             try values.encode(caller, forKey: .caller)
             try values.encode(expectedSessionIDs, forKey: .expectedSessionIDs)
             try values.encode(expectedPaneIDs, forKey: .expectedPaneIDs)
+            if recreateWorktrees { try values.encode(true, forKey: .recreateWorktrees) }
         }
 
         private enum CodingKeys: String, CodingKey {
             case command, target, caller
             case expectedSessionIDs = "expected_session_ids"
             case expectedPaneIDs = "expected_pane_ids"
+            case recreateWorktrees = "recreate_worktrees"
         }
     }
 }

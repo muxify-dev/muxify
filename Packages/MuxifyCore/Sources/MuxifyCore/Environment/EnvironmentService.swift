@@ -272,6 +272,7 @@ public struct EnvironmentService: Sendable {
             case .topicMembershipChanged: return .topicMembershipChanged
             case .sessionUnavailable: return .sourceUnavailable
             case .baseUnavailable, .worktreeBaseMissing, .worktreeHasChanges: return .gitFailed
+            case .worktreesNotRemade: return .worktreeRecreationRefused
             case .branchUnavailable: return .branchUnavailable
             case .branchCheckedOut: return .branchCheckedOut
             case .chooseSession: return .chooseSession
@@ -512,6 +513,8 @@ public enum TopicRequestError: Error, CustomStringConvertible {
     case baseUnavailable(ref: String, worktree: String)
     case worktreeBaseMissing(base: String, worktree: String)
     case worktreeHasChanges(String)
+    /// Reopen must make these Worktrees again, and neither the request nor the Config allows it.
+    case worktreesNotRemade([TopicPlan.RemadeWorktree])
     case sessionUnavailable(String)
     case targetAndTopics
     case undefinedTags([Tag])
@@ -552,6 +555,12 @@ public enum TopicRequestError: Error, CustomStringConvertible {
             return "The Worktree \(worktree) and its branch are gone, and the repository does not have their base commit \(base). Muxify did not make the Worktree again."
         case .worktreeHasChanges(let worktree):
             return "The Worktree \(worktree) has uncommitted changes. Commit or remove them, or keep the Worktree."
+        case .worktreesNotRemade(let worktrees):
+            let list = worktrees.map { worktree in
+                "the branch \(worktree.spec.branch) at \(worktree.spec.path)" + (worktree.movedFrom.map { " (another checkout has \($0))" } ?? "")
+            }
+            return "Reopen must make a Worktree again, and the Config does not allow it: \(list.joined(separator: "; ")). "
+                + "Allow it for this request with --recreate-worktrees, or for all requests with worktrees.recreate_on_reopen: true in the Config."
         case .sessionUnavailable(let name): return "No tmux Session has the name \(name)."
         case .targetAndTopics: return "The request names a target and a list of Topics. Name only one of them."
         case .removedForm(let message): return message

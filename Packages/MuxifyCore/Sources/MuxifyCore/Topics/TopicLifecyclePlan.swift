@@ -328,7 +328,7 @@ struct TopicReopenPlan {
     public let edit: TopicEdit
 
     public init(topic: TopicRecord, records: [TopicRecord], windows: [TmuxWindow], sessionPaths: [SessionPath],
-         folders: WorktreeFolders, choice: TopicReopening.Choice = .reopen) throws {
+         folders: WorktreeFolders, remakesWorktrees: Bool, choice: TopicReopening.Choice = .reopen) throws {
         guard !windows.contains(where: { $0.topicID == topic.id }) else { throw TopicEditFailure.destinationUnavailable }
         let reopening = try TopicReopening(topic: topic, records: records, windows: windows, sessionPaths: sessionPaths,
                                            folders: folders, choice: choice)
@@ -343,12 +343,17 @@ struct TopicReopenPlan {
             return
         }
         var commands: [TopicPlan.Command] = []
-        var remade: Set<TopicPlan.RemadeWorktree> = []
+        var remade: [TopicPlan.RemadeWorktree] = []
         for session in reopening.sessions {
-            if let worktree = session.remade, remade.insert(worktree).inserted { commands.append(.restoreWorktree(worktree)) }
+            if let worktree = session.remade, !remade.contains(worktree) {
+                remade.append(worktree)
+                commands.append(.restoreWorktree(worktree))
+            }
             commands += Self.creating(session.name, in: session.directory, windows: session.windows,
                                       options: [("@muxify_topic", topic.id), ("@muxify_session_id", session.id)])
         }
+        // Making a Worktree again changes the user's repository, so it needs consent before anything changes.
+        guard remade.isEmpty || remakesWorktrees else { throw TopicRequestError.worktreesNotRemade(remade) }
         var reopened = topic
         reopened.slug = slug
         reopened.settledAt = nil
