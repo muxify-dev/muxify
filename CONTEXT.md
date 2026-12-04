@@ -119,7 +119,7 @@ One checkout of a repository at its own path, such as a folder inside a bare rep
 _Avoid_: checkout, clone, Session Path (when you mean one checkout)
 
 **Muxify Worktree**:
-A Worktree that Muxify made and remembers, so it can list and remove it. Its record is on the machine that has the Worktree: a Remote Environment's are kept by its Host CLI. A Topic may own it, or none.
+A Worktree that Muxify made and remembers, so it can list and remove it. Its record is on the machine that has the Worktree: a Remote Environment's are kept by its Host CLI. A Topic may own it, or none. When the user removes it, the Topic keeps its Remembered Sessions, and Reopen makes the Worktree again from its branch, when `worktrees.recreate_on_reopen` or the request allows it.
 _Avoid_: managed worktree, created worktree
 
 **Worktree setup**:
@@ -155,7 +155,7 @@ To mark a Topic as done. It leaves the Sidebar, its Sessions are killed or leave
 _Avoid_: close, archive, resolve, complete
 
 **Reopen**:
-To bring a Settled or Dormant Topic, or a Dormant Board Session, back and create its remembered Sessions again, with their Windows, Panes, Tabs and Agents.
+To bring a Settled or Dormant Topic, or a Dormant Board Session, back and create its remembered Sessions again, with their Windows, Panes, Tabs and Agents. When a Remembered Session's Muxify Worktree is gone, Reopen and Start Fresh make it again first, at its folder or at the next free one, and report it.
 _Avoid_: restore (also for bringing back every Topic after a restart, which is Reopen done by Muxify at launch; it never Reopens a Settled Topic), unsettle, resume
 
 **Remembered Session**:

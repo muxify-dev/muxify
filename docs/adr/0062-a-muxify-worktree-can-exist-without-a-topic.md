@@ -20,7 +20,7 @@ The folder is no longer the proof. The default root stays `$XDG_STATE_HOME/muxif
 
 ## Removal
 
-Remove Worktree runs preDelete before `git worktree remove`. It refuses a Worktree that a live Session or Pane uses unless `--kill` (⌘↩) kills them, and refuses a dirty Worktree or a failed preDelete unless `--force`. `--force` never skips the record. Removal drops the Topic's remembered Session too, so Reopen does not make the Worktree again. Branches are never deleted. Settle, Forget and Remove from Topic keep [ADR 0038](0038-worktree-creation-and-cleanup-are-explicit.md)'s rules and get no `--force`.
+Remove Worktree runs preDelete before `git worktree remove`. It refuses a Worktree that a live Session or Pane uses unless `--kill` (⌘↩) kills them, and refuses a dirty Worktree or a failed preDelete unless `--force`. `--force` never skips the record. Removal keeps the Topic's remembered Session and drops its `worktree_id`, so Reopen makes the Worktree again ([ADR 0125](0125-removing-a-worktree-keeps-the-remembered-sessions-and-reopen-makes-it-again-with-consent.md)). Branches are never deleted. Settle, Forget and Remove from Topic keep [ADR 0038](0038-worktree-creation-and-cleanup-are-explicit.md)'s rules and get no `--force`.
 
 ## Remote Environments
 
