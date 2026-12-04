@@ -816,6 +816,30 @@ final class TopicServiceWorktreeTests: TopicServiceTestCase {
         }
     }
 
+    func testRemovingAWorktreeKeepsTheSessionsOfItsTopicsWithoutTheRecordsId() throws {
+        let app = try repository()
+        let session = try addNewWorktree(of: app, start: .head, title: "Ship")
+        let id = try XCTUnwrap(records().first?.id)
+        let worktree = try XCTUnwrap(session["worktree_path"]?.string)
+        let recordID = try XCTUnwrap(session["worktree_id"]?.string)
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app])
+        var choices = try service.settleChoices(for: .topic(.id(id))).get()
+        for index in choices.indices { choices[index].disposition = .kill }
+        _ = try change(service.handle(EnvironmentRequest(.settle(choices: choices), target: .topic(.id(id)))))
+        try assertThrowawayServer()
+        let settled = try XCTUnwrap(records().first { $0.id == id }?.sessions.first)
+
+        let removed = try change(service.handle(EnvironmentRequest(.removeWorktree(worktree, kill: false, force: false))))
+        XCTAssertEqual(removed.worktreeID, recordID)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree))
+        XCTAssertEqual(try service.worktreeRecords(), [], "the record goes with the Worktree")
+        let kept = try XCTUnwrap(records().first { $0.id == id })
+        XCTAssertNotNil(kept.settledAt, "the Topic stays Settled")
+        var expected = try XCTUnwrap(settled.object)
+        expected["worktree_id"] = nil
+        XCTAssertEqual(kept.sessions, [.object(expected)], "the Session keeps its folder, branch and base and loses only the record's id")
+    }
+
     @discardableResult
     private func git(_ arguments: [String], in directory: String) throws -> String {
         try Shell.run("/usr/bin/git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"] + arguments, directory: directory)
@@ -992,6 +1016,117 @@ final class TopicServiceWorktreeTests: TopicServiceTestCase {
         XCTAssertEqual(try records(), before)
         XCTAssertFalse(FileManager.default.fileExists(atPath: worktree))
         XCTAssertEqual(try git(["branch", "--list", "ship"], in: app.folder.path), "")
+        XCTAssertEqual(try sessions(of: id), [])
+    }
+
+    private func settledWithRemovedWorktree(of app: SessionPath) throws -> (id: String, worktree: String, base: String) {
+        let session = try addNewWorktree(of: app, start: .head, title: "Ship")
+        let id = try XCTUnwrap(records().first?.id)
+        let worktree = try XCTUnwrap(session["worktree_path"]?.string)
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app])
+        var choices = try service.settleChoices(for: .topic(.id(id))).get()
+        for index in choices.indices { choices[index].disposition = .kill }
+        _ = try change(service.handle(EnvironmentRequest(.settle(choices: choices), target: .topic(.id(id)))))
+        _ = try change(service.handle(EnvironmentRequest(.removeWorktree(worktree, kill: false, force: false))))
+        XCTAssertEqual(try service.worktreeRecords(), [])
+        return (id, worktree, try XCTUnwrap(session["base"]?.string))
+    }
+
+    func testReopenMakesTheWorktreeAgainForASessionBelowItAndWritesAndLinksANewRecord() throws {
+        let app = try repository()
+        try FileManager.default.createDirectory(atPath: app.folder.path + "/web", withIntermediateDirectories: true)
+        try "page".write(toFile: app.folder.path + "/web/index.txt", atomically: true, encoding: .utf8)
+        try git(["add", "web"], in: app.folder.path)
+        try git(["commit", "-q", "-m", "web"], in: app.folder.path)
+        let (id, worktree, base) = try settledWithRemovedWorktree(of: app)
+        try TopicStore(paths: paths).write { try $0.update(id) { topic in
+            var fields = topic.sessions[0].object ?? [:]
+            fields["directory"] = .string(worktree + "/web")
+            topic.sessions[0] = .object(fields)
+        } }
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app])
+        _ = try change(service.handle(EnvironmentRequest(.reopen, target: .topic(.id(id)))))
+        try assertThrowawayServer()
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], in: worktree), "ship")
+        let session = try XCTUnwrap(records().first { $0.id == id }?.sessions.first)
+        XCTAssertEqual(session["worktree_path"], .string(worktree))
+        XCTAssertEqual(session["directory"], .string(worktree + "/web"))
+        let record = try XCTUnwrap(service.worktreeRecords().first)
+        XCTAssertEqual(session["worktree_id"], .string(record.id), "the Session is linked to the record that Reopen wrote")
+        XCTAssertEqual([record.path, record.branch, record.base], [worktree, "ship", base])
+        XCTAssertEqual(Folder.local(record.repository), app.folder)
+        let live = try XCTUnwrap(server.snapshot().windows.first { $0.topicID == id })
+        XCTAssertEqual(Folder.local(live.sessionPath), Folder.local(worktree + "/web"), "the Session starts in its own folder below the Worktree")
+    }
+
+    func testReopenMakesTheWorktreeAtTheNextFreeFolderWhenAnotherCheckoutTookItsFolder() throws {
+        let app = try repository()
+        let (id, worktree, _) = try settledWithRemovedWorktree(of: app)
+        try git(["worktree", "add", "-q", "-b", "other", worktree], in: app.folder.path)
+        try FileManager.default.createDirectory(atPath: worktree + "-2", withIntermediateDirectories: true)
+        try "mine".write(toFile: worktree + "-2/notes.txt", atomically: true, encoding: .utf8)
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app])
+        _ = try change(service.handle(EnvironmentRequest(.reopen, target: .topic(.id(id)))))
+        try assertThrowawayServer()
+        let moved = worktree + "-3"
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], in: moved), "ship")
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], in: worktree), "other", "the other checkout stays")
+        XCTAssertEqual(try String(contentsOfFile: worktree + "-2/notes.txt", encoding: .utf8), "mine")
+        let session = try XCTUnwrap(records().first { $0.id == id }?.sessions.first)
+        XCTAssertEqual(session["worktree_path"], .string(moved))
+        XCTAssertEqual(session["directory"], .string(moved))
+        XCTAssertEqual(session["windows"]?.array?.first?["directory"], .string(moved))
+        XCTAssertEqual(try service.worktreeRecords().map(\.path), [moved])
+        XCTAssertEqual(session["worktree_id"], .string(try XCTUnwrap(service.worktreeRecords().first?.id)))
+    }
+
+    func testReopenMakesAWorktreeAgainOnlyWithTheRequestsOrTheConfigsConsent() throws {
+        let app = try repository()
+        let (id, worktree, _) = try settledWithRemovedWorktree(of: app)
+        var topics = Config.Topics()
+        topics.recreateWorktreesOnReopen = false
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app], topics: topics)
+        let before = try records()
+        for command in [EnvironmentCommand.reopen, .startFresh] {
+            let failed = try failure(service.handle(EnvironmentRequest(command, target: .topic(.id(id)))))
+            XCTAssertEqual(failed.kind, .worktreeRecreationRefused, "\(command)")
+            XCTAssertEqual(failed.phase, .nothingChanged, "\(command)")
+            for part in ["the branch ship at " + worktree, "--recreate-worktrees", "worktrees.recreate_on_reopen"] {
+                XCTAssertTrue(failed.message.contains(part), "\(command): \(failed.message)")
+            }
+            XCTAssertEqual(try records(), before, "\(command)")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: worktree), "\(command)")
+        }
+        let reopened = try change(service.handle(EnvironmentRequest(.reopen, target: .topic(.id(id)), recreateWorktrees: true)))
+        XCTAssertEqual(reopened.madeWorktrees, [MadeWorktree(path: worktree, branch: "ship")], "the answer names the Worktree that Reopen made")
+        XCTAssertEqual(try git(["symbolic-ref", "--short", "HEAD"], in: worktree), "ship")
+    }
+
+    func testStartFreshMakesAWorktreeAgainWhenTheConfigAllowsItAndAReopenThatMakesNoneReportsNone() throws {
+        let app = try repository()
+        let (id, worktree, _) = try settledWithRemovedWorktree(of: app)
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app])
+        let fresh = try change(service.handle(EnvironmentRequest(.startFresh, target: .topic(.id(id)))))
+        XCTAssertEqual(fresh.madeWorktrees, [MadeWorktree(path: worktree, branch: "ship")], "the Config's default allows it")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: worktree))
+        let plain = try change(service.handle(EnvironmentRequest(.create(title: "Plain"))))
+        XCTAssertNil(plain.madeWorktrees)
+    }
+
+    func testReopenRefusesAndChangesNothingWhenTheBranchIsCheckedOutInAnotherFolder() throws {
+        let app = try repository()
+        let (id, worktree, _) = try settledWithRemovedWorktree(of: app)
+        let elsewhere = root.appendingPathComponent("elsewhere").path
+        try git(["worktree", "add", "-q", elsewhere, "ship"], in: app.folder.path)
+        let before = try records()
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app])
+        let failed = try failure(service.handle(EnvironmentRequest(.reopen, target: .topic(.id(id)))))
+        XCTAssertEqual(failed.kind, .branchCheckedOut)
+        XCTAssertEqual(failed.phase, .nothingChanged)
+        XCTAssertTrue(failed.message.contains("ship") && failed.message.contains(elsewhere), failed.message)
+        XCTAssertEqual(try records(), before)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree))
+        XCTAssertEqual(try service.worktreeRecords(), [])
         XCTAssertEqual(try sessions(of: id), [])
     }
 

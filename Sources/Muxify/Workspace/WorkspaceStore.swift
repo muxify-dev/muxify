@@ -729,8 +729,20 @@ final class WorkspaceStore {
                 presenting: .leave(nextCard(leaving: .topic(id))))
     }
 
+    /// Reopens the Topic, or shows its Reopen page instead when Reopen must make a Worktree again.
     func reopenTopic(_ id: String, _ choice: TopicReopening.Choice) {
+        if remakesWorktrees(id, choice) { return showEmptyTopic(id) }
         reopen(.topic(.id(id)), choice)
+    }
+
+    /// The Reopen page's buttons: the page named each Worktree that Reopen makes again, so the click consents.
+    func reopenTopicWithConsent(_ id: String, _ choice: TopicReopening.Choice) {
+        reopen(.topic(.id(id)), choice, recreateWorktrees: true)
+    }
+
+    private func remakesWorktrees(_ id: String, _ choice: TopicReopening.Choice) -> Bool {
+        guard case .success(let reopening)? = reopening(id, choice) else { return false }
+        return reopening.sessions.contains { $0.remade != nil }
     }
 
     /// The Board Session with this id, live or Dormant; nil once its card has left the Board.
@@ -744,13 +756,13 @@ final class WorkspaceStore {
         reopen(.boardSession(id), choice)
     }
 
-    private func reopen(_ target: EnvironmentTarget, _ choice: TopicReopening.Choice) {
+    private func reopen(_ target: EnvironmentTarget, _ choice: TopicReopening.Choice, recreateWorktrees: Bool = false) {
         let command: EnvironmentCommand
         switch choice {
         case .reopen: command = .reopen
         case .startFresh: command = .startFresh
         }
-        perform(EnvironmentRequest(command, target: target))
+        perform(EnvironmentRequest(command, target: target, recreateWorktrees: recreateWorktrees))
     }
 
     /// The open Topic has a Session to create, the same test that makes the empty-Topic view offer the Reopen choice.
@@ -771,7 +783,7 @@ final class WorkspaceStore {
         guard let topic = records.first(where: { $0.id == id }) else { return nil }
         return Result {
             try TopicReopening(topic: topic, records: records, windows: windows, sessionPaths: sessionPaths,
-                               existingDirectories: TopicReopening.existingWorktrees(of: topic), choice: choice)
+                               folders: .onDisk, choice: choice)
         }
     }
 
@@ -830,6 +842,13 @@ final class WorkspaceStore {
         case forgetSettled
         /// Reopen at launch: the Location stays. Once the last one finishes, the App Window attaches as at any launch.
         case reopenedAtLaunch(BoardCardID)
+
+        /// A failure that ends the request with no message: Reopen at launch has only the Config's consent, so a Topic
+        /// that needs a Worktree again stays Dormant until the user opens its Reopen page.
+        func endsQuietly(_ failure: TopicFailure) -> Bool {
+            if case .reopenedAtLaunch = self { return failure.kind == .worktreeRecreationRefused }
+            return false
+        }
     }
 
     /// The one path for every Topic edit that the user asks for in the app. The app's unsaved memory goes to disk and to tmux first,
@@ -916,6 +935,7 @@ final class WorkspaceStore {
             readGeneration += 1
             readSnapshotPending = true
         case .failed(let failure):
+            if presentation.endsQuietly(failure) { break }
             if let stepped { topicRequests.removeAll { $0.isMove(of: stepped) } }
             if case .newSession(let directory) = presentation { pendingOpenings[directory] = nil }
             if case .newTopic = presentation, failure.phase == .nothingChanged, ownsPalette {
@@ -944,7 +964,11 @@ final class WorkspaceStore {
             case .goTo(let card):
                 if ownsPalette { palette.close() }
                 goToTopic(card)
-            case .forgetSettled, .reopenedAtLaunch:
+            case .reopenedAtLaunch:
+                for worktree in change.madeWorktrees ?? [] {
+                    Diagnostics.write("reopen at launch: made the Worktree \(worktree.path) again on \(worktree.branch)")
+                }
+            case .forgetSettled:
                 break
             case .edit, .newTopic, .newSession:
                 if ownsPalette { palette.close() }

@@ -47,8 +47,8 @@ struct ReopenChoiceView: View {
                     }
                     Text((session.directory as NSString).abbreviatingWithTildeInPath)
                         .font(fontSize.font(.caption)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                    if session.createsWorktree {
-                        Text("Creates the Worktree again").font(fontSize.font(.caption)).foregroundStyle(.orange)
+                    if let worktree = session.remade {
+                        Text(Self.warning(for: worktree)).font(fontSize.font(.caption)).foregroundStyle(.orange)
                     }
                     ForEach(Array(session.windows.enumerated()), id: \.offset) { _, window in
                         windowLine(window, in: session)
@@ -61,6 +61,12 @@ struct ReopenChoiceView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .topLeading)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
+    }
+
+    static func warning(for worktree: TopicPlan.RemadeWorktree) -> String {
+        func shown(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
+        let moved = worktree.movedFrom.map { ", because \(shown($0)) holds something else" } ?? ""
+        return "Makes the Worktree again: checks out \(worktree.spec.branch) at \(shown(worktree.spec.path))" + moved
     }
 
     private func windowLine(_ window: TopicReopening.Window, in session: TopicReopening.Session) -> some View {

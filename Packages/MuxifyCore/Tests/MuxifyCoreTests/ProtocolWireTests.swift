@@ -810,6 +810,29 @@ final class ProtocolWireTests: XCTestCase {
                        "a set of Panes is in one order")
     }
 
+    func testTheRecreateWorktreesKeyIsOptionalAndCountsInTheRequestsFingerprint() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let consenting = EnvironmentRequest(.reopen, target: .topic(.id("t")), recreateWorktrees: true)
+        let line = String(decoding: try encoder.encode(consenting), as: UTF8.self)
+        XCTAssertEqual(line, #"{"command":{"reopen":{}},"recreate_worktrees":true,"target":{"topic":{"id":"t"}},"version":2}"#)
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentRequest.self, from: Data(line.utf8)), consenting)
+
+        let plain = EnvironmentRequest(.reopen, target: .topic(.id("t")))
+        let plainLine = String(decoding: try encoder.encode(plain), as: UTF8.self)
+        XCTAssertEqual(plainLine, #"{"command":{"reopen":{}},"target":{"topic":{"id":"t"}},"version":2}"#, "no key unless the person consents")
+        XCTAssertFalse(try JSONDecoder().decode(EnvironmentRequest.self, from: Data(plainLine.utf8)).recreateWorktrees)
+        XCTAssertFalse(try JSONDecoder().decode(EnvironmentRequest.self, from: Data(#"{"command":{"reopen":{}},"later":1,"version":2}"#.utf8)).recreateWorktrees)
+
+        var asked = plain
+        asked.request = Self.requestID
+        var consented = consenting
+        consented.request = Self.requestID
+        let asking = try XCTUnwrap(PendingRequest(asked)), consent = try XCTUnwrap(PendingRequest(consented))
+        XCTAssertNotEqual(asking.arguments, consent.arguments, "the same Request id with other consent is a clash")
+        XCTAssertFalse(asking.arguments.contains("recreate_worktrees"), "a Request without consent keeps its earlier fingerprint")
+    }
+
     func testTheTopicSubscriptionIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         let request = HostRequest.subscribe(.topic(TopicSubscription(id: "t")))

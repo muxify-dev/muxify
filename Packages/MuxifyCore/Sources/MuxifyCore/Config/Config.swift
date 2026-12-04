@@ -158,6 +158,10 @@ public struct Config: Equatable {
         /// When Muxify launches, it Reopens every Dormant open Topic, once per launch per Environment. False: Dormant
         /// Topics stay Dormant until the user goes to them.
         public var reopenAtLaunch = false
+        /// `worktrees.recreate_on_reopen`: where no Reopen page asks first (the CLI, Reopen at launch, a Host's other
+        /// clients), Reopen and Start Fresh make a Muxify Worktree again when its folder is gone. False: they refuse,
+        /// unless the request says `--recreate-worktrees`, and Reopen at launch leaves the Topic Dormant.
+        public var recreateWorktreesOnReopen = true
 
         public init() {}
     }
@@ -463,6 +467,10 @@ public struct Config: Equatable {
         #   # A project's .worktree.json worktreePath replaces it. The default is
         #   # $XDG_STATE_HOME/muxify/worktrees.
         #   root_path: ~/worktrees
+        #   # The CLI and Reopen at launch make a removed Worktree again from its
+        #   # branch. false: the CLI needs --recreate-worktrees, and Reopen at launch
+        #   # skips the Topic. The app always shows the Reopen page first.
+        #   recreate_on_reopen: true
         #
         # command_palettes:
         #   # A palette opens with its sources selected: topics, sessions (with
@@ -1053,6 +1061,12 @@ private struct ConfigReader {
                     continue
                 }
                 config.worktreesRoot = path
+            case "recreate_on_reopen":
+                guard value.tag == Yams.Tag(.bool), let recreates = value.bool else {
+                    problem(at: value, "worktrees.recreate_on_reopen: expected a boolean")
+                    continue
+                }
+                config.topics.recreateWorktreesOnReopen = recreates
             default: problem(at: key, "unknown key \"worktrees.\(name)\"")
             }
         }

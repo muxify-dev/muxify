@@ -1502,7 +1502,8 @@ branch row checks out that branch. **Remove Worktree**, or `muxify worktree remo
 lists the Muxify Worktrees of the App Window's Environment. ↩ removes one that no
 Session uses; ⌘↩ also stops the Sessions that use it. The Force row removes it with
 changes, or after a failed preDelete hook. The branch always stays, and a Topic
-forgets its Sessions in the removed Worktree. Both Actions work in a Remote
+keeps its Sessions in the removed Worktree, so that Reopen makes the Worktree
+again. Both Actions work in a Remote
 Environment too, where git runs on its machine. `muxify worktree list` lists them.
 
 New Worktrees go in `<root>/<repository>/<name>`:
@@ -1510,6 +1511,7 @@ New Worktrees go in `<root>/<repository>/<name>`:
 ```yaml
 worktrees:
   root_path: ~/worktrees    # default: $XDG_STATE_HOME/muxify/worktrees
+  recreate_on_reopen: true  # default
 ```
 
 `root_path` is absolute or starts with `~/`, the home of the Environment's machine.
@@ -1519,6 +1521,22 @@ of its state database on this Mac, `$XDG_STATE_HOME/muxify/muxify.db`, which als
 holds the records of the Worktrees on its Remote Environments. An older Muxify kept one `worktrees/<id>.json` file per Worktree; the
 first run after the update imports each file and renames it `<id>.json.migrated`.
 The Worktrees' folders stay where they are.
+
+Reopen and Start Fresh make a Worktree again when a Session's folder is gone, for
+example after Remove Worktree: they check out the Session's branch at its
+`worktree_path`, write a new record and link the Session to it. A branch that is gone
+starts again at the Session's base commit. When something else is in the folder, they
+use the next free folder, `<path>-2`, `<path>-3` and so on, and move the Session's
+folders with it. They stop before any change when git has the branch checked out in
+another folder, or when the base commit is gone. `recreate_on_reopen` is the consent
+for this change to your repository where no page asks you first. In the app, a Reopen
+that needs a Worktree again always shows the Reopen page first, and a click there is the
+consent. `true` (the default) lets `muxify topic reopen`, Reopen at launch and a Host's
+other clients make the Worktree again, and they name each Worktree that was made.
+`false` makes them refuse. `--recreate-worktrees` of `muxify topic reopen` and `muxify
+topic start-fresh` gives the consent for that one request. Reopen at launch (`topics.reopen_at_launch`) skips a
+Topic that needs a Worktree again, and the Topic stays Dormant. With `true`, it writes
+one Diagnostics line for each Worktree it made.
 
 A project sets up its new Worktrees in `.worktree.json`, in the checkout the Worktree
 starts from or in the main working tree. It is JSON with comments and trailing commas:

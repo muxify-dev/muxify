@@ -329,9 +329,10 @@ enum CLIVerbs {
         CLIVerb(path: .worktreeRemove, synopsis: "<name|path|id> [--kill] [--force] [--json]",
                 options: [.flag("--kill"), .flag("--force"), .flag("--json")],
                 help: """
-                Removes a Muxify Worktree after its preDelete hooks, and the Topic's
-                memory of its Sessions. The branch stays. It fails when a live Session
-                uses the Worktree, when it has changes, or when a hook fails.
+                Removes a Muxify Worktree after its preDelete hooks. The branch stays.
+                A Topic keeps its Sessions in the Worktree, so Reopen makes the Worktree
+                again on that branch. It fails when a live Session uses the Worktree,
+                when it has changes, or when a hook fails.
                   --kill   stop the Sessions that use it; this terminal moves first
                   --force  remove it with changes, or after a failed hook
                 """) { parsed in
@@ -713,7 +714,8 @@ enum CLIVerbs {
             default: throw CLIError.usage
             }
         },
-        CLIVerb(path: .topicReopen, synopsis: "(--topic <id|label> | --board-session <id>) [--json]", options: [.flag("--json")],
+        CLIVerb(path: .topicReopen, synopsis: "(--topic <id|label> | --board-session <id>) [--recreate-worktrees] [--json]",
+                options: [.flag("--json"), .flag("--recreate-worktrees")],
                 targets: [.topic, .boardSession, .window, .pane],
                 help: """
                 Makes the remembered Sessions, Windows, Tabs and Agents of a Dormant or
@@ -723,10 +725,20 @@ enum CLIVerbs {
                 stays at its place. environment show gives the id,
                 on the Board Session's "dormant session" line. A live Board Session does not
                 change.
+                When a Session's Worktree is gone, for example after worktree remove, the
+                command makes it again: it checks out the Session's branch at its folder, or
+                at the next free folder when something else is in it. A branch that is gone
+                starts again at the Session's base commit. Making a Worktree again needs
+                consent: --recreate-worktrees gives it for this command, and
+                worktrees.recreate_on_reopen in the Config (true by default) gives it for
+                every command. Without consent, the command fails and changes nothing.
+                The command prints "Made the Worktree <path> again on <branch>" for each
+                Worktree it made.
                 """) { parsed in
-            .request(try RequestInvocation(try reopening(.reopen, parsed), parsed: parsed))
+            .request(try RequestInvocation(try reopening(.reopen(recreateWorktrees: parsed.flag("--recreate-worktrees")), parsed), parsed: parsed))
         },
-        CLIVerb(path: .topicStartFresh, synopsis: "(--topic <id|label> | --board-session <id>) [--json]", options: [.flag("--json")],
+        CLIVerb(path: .topicStartFresh, synopsis: "(--topic <id|label> | --board-session <id>) [--recreate-worktrees] [--json]",
+                options: [.flag("--json"), .flag("--recreate-worktrees")],
                 targets: [.topic, .boardSession, .window, .pane],
                 help: """
                 Makes one Session with one shell Window in each Session Path that a
@@ -735,8 +747,11 @@ enum CLIVerbs {
                 with its name and folder and one shell Window, as Start Fresh on its card
                 does. Its card stays at its place. A live Board
                 Session does not change, and the command fails.
+                When a Session's Worktree is gone, the command makes it again, with the same
+                consent and report as topic reopen: --recreate-worktrees, or
+                worktrees.recreate_on_reopen in the Config.
                 """) { parsed in
-            .request(try RequestInvocation(try reopening(.startFresh, parsed), parsed: parsed))
+            .request(try RequestInvocation(try reopening(.startFresh(recreateWorktrees: parsed.flag("--recreate-worktrees")), parsed), parsed: parsed))
         },
         CLIVerb(path: .topicPin, synopsis: boardCardTarget + " [--json]", options: [.flag("--json")],
                 targets: [.topic, .session, .boardSession, .window, .pane],

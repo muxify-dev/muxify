@@ -39,6 +39,7 @@ final class ConfigTests: XCTestCase {
             (["ui", "focus_marker"], \.focusMarker, false, false),
             (["ui", "pulse"], \.pulse, true, false),
             (["topics", "reopen_at_launch"], \.topics.reopenAtLaunch, false, false),
+            (["worktrees", "recreate_on_reopen"], \.topics.recreateWorktreesOnReopen, true, false),
             (["sidebar", "titles", "wrap"], \.sidebar.wrapsTitles, true, false),
         ]
         /// `keys` as nested mappings that end in `text`, with `sibling` beside the last key.

@@ -42,10 +42,9 @@ struct TopicExecutor {
         do {
             for command in commands {
                 switch command {
-                case .restoreWorktree(let worktree, let base):
-                    guard !FileManager.default.fileExists(atPath: worktree.path) else { continue }
-                    try TopicWorktrees.restore(worktree, base: base)
-                    postCreates[worktree.path] = try setUpRestored(worktree, base: base)
+                case .restoreWorktree(let remade):
+                    try TopicWorktrees.restore(remade.spec, base: remade.base)
+                    postCreates[remade.spec.path] = try setUpRestored(remade)
                 case .removeCleanWorktree(let worktree):
                     let snapshot = try server.snapshot()
                     guard snapshot.serverRunning else { throw TmuxError.notReady }
@@ -63,7 +62,8 @@ struct TopicExecutor {
                                                                     "-n", windowName]))
                     reopenedSessionIDs.append(session.session.rawValue)
                     made = made ?? session
-                    if let postCreate = postCreates.removeValue(forKey: directory) {
+                    if let key = postCreates.keys.first(where: { directory == $0 || directory.hasPrefix($0 + "/") }),
+                       let postCreate = postCreates.removeValue(forKey: key) {
                         reportColours(to: session.pane.rawValue)
                         try server.run(["send-keys", "-t", session.pane.rawValue, "-l", postCreate])
                         try server.run(["send-keys", "-t", session.pane.rawValue, "Enter"])
@@ -98,16 +98,20 @@ struct TopicExecutor {
     private var worktrees: MuxifyWorktrees { MuxifyWorktrees(scripts: LocalScripts()) }
     private var records: MuxifyWorktreeStore { MuxifyWorktreeStore(paths: paths) }
 
-    /// A Worktree that Reopen made again is a new folder: it gets its sync again, and the command that runs its
-    /// postCreate hooks (ADR 0062). Its record stays.
-    private func setUpRestored(_ worktree: TopicPlan.WorktreeSpec, base: String?) throws -> String? {
+    private func setUpRestored(_ remade: TopicPlan.RemadeWorktree) throws -> String? {
+        let worktree = remade.spec
         let repository = try worktrees.repository(at: worktree.repositoryPath)
+        let head = try Shell.run(GitBinary.shared.executable, ["rev-parse", "HEAD"], directory: worktree.path)
+        let record = MuxifyWorktreeRecord(id: remade.recordID, repository: repository.main, name: (worktree.path as NSString).lastPathComponent,
+                                          path: worktree.path, branch: worktree.branch,
+                                          base: remade.base ?? head.trimmingCharacters(in: .whitespacesAndNewlines))
+        for other in try records.all() where other.id != record.id && Folder.local(other.path) == Folder.local(record.path) {
+            try records.remove(other.id)
+        }
+        try records.write(record)
         guard let folder = repository.setupFolder else { return nil }
         _ = try worktrees.sync(repository.setup, from: folder, to: worktree.path)
         guard !repository.setup.postCreate.isEmpty else { return nil }
-        let record = (try? records.all())?.first { $0.path == worktree.path }
-            ?? MuxifyWorktreeRecord(repository: repository.main, name: (worktree.path as NSString).lastPathComponent,
-                                    path: worktree.path, branch: worktree.branch, base: base ?? "")
         return try worktrees.postCreateCommand(record, hooks: repository.setup.postCreate, setupFile: folder + "/" + WorktreeSetup.fileName)
     }
 

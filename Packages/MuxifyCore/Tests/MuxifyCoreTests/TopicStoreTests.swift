@@ -290,7 +290,7 @@ final class TopicStoreTests: XCTestCase {
         XCTAssertTrue(settled.isPinned, "Settle keeps the Pin")
 
         let reopen = try TopicReopenPlan(topic: settled, records: try records(store), windows: [], sessionPaths: [],
-                                         existingDirectories: []).edit
+                                         folders: .empty, remakesWorktrees: true).edit
         try store.write { try $0.apply(TopicRecordChange(before: settled, after: XCTUnwrap(reopen.savedCompletionRecord))) }
         XCTAssertEqual(try shown(store), ["p", "t", "a"], "Reopen brings the Topic back last among the Pinned Topics")
     }
@@ -315,7 +315,7 @@ final class TopicStoreTests: XCTestCase {
         XCTAssertEqual(try file()["note"], .null, "the Settled record has no Note")
 
         let reopen = try TopicReopenPlan(topic: settled, records: try records(store), windows: [], sessionPaths: [],
-                                         existingDirectories: []).edit
+                                         folders: .empty, remakesWorktrees: true).edit
         try store.write { try $0.apply(TopicRecordChange(before: settled, after: XCTUnwrap(reopen.savedCompletionRecord))) }
         XCTAssertNil(try records(store).first?.note, "a Reopened Topic starts without a Note")
 
@@ -355,7 +355,7 @@ final class TopicStoreTests: XCTestCase {
             if remembered { topic.sessions = [.object(["id": .string("s"), "name": .string("app"), "directory": .string("/work/app")])] }
             let initial = [first, topic, last]
             let plan = try TopicReopenPlan(topic: topic, records: initial, windows: [], sessionPaths: [],
-                                          existingDirectories: [], choice: choice).edit
+                                          folders: .empty, remakesWorktrees: true, choice: choice).edit
             var transaction = TopicTransaction(records: initial)
             if let saved = plan.savedCompletionRecord {
                 try transaction.apply(TopicRecordChange(before: topic, after: saved))
