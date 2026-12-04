@@ -328,7 +328,7 @@ The file in which an Agent's own CLI stores one conversation. Muxify reads it an
 _Avoid_: log, history, session file
 
 **Entry**:
-One message, tool call or tool result in an Agent's conversation, with an index that never changes. A turn holds many Entries.
+One message, tool call or tool result in an Agent's conversation, with an index that never changes. A turn holds many Entries. Each message that a person sent opens a turn, also one sent while the Agent works.
 _Avoid_: line, record, event, turn, message (when you mean the Entry)
 
 **Pending Message**:
