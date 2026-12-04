@@ -30,8 +30,13 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         public var name: String
         public var active: Bool
         @EncodesNull public var mark: AgentMark?
+        /// The Window's Browser Tabs (ADR 0127): empty for a Window with no Tabs. An older Host CLI leaves the key out.
+        public var browserTabs: [TabSummary]?
 
-        private enum CodingKeys: String, CodingKey { case id, index, name, active, mark }
+        private enum CodingKeys: String, CodingKey {
+            case id, index, name, active, mark
+            case browserTabs = "browser_tabs"
+        }
     }
 
     /// One live Session, as Sessions mode shows it.
@@ -161,7 +166,9 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         case noTopic = "no_topic"
     }
 
-    public init(contents: TopicContents, tmux: TmuxSnapshot, topics: Config.Topics, notifications: Config.Notifications) {
+    /// `tabs` gives each Window its Browser Tabs; without it, no Window has the key.
+    public init(contents: TopicContents, tmux: TmuxSnapshot, topics: Config.Topics, notifications: Config.Notifications,
+                tabs: ((TmuxWindow) -> [TabSummary])? = nil) {
         let marks = AgentMarks(tmux.agents, notifications: notifications)
         let list = Board(records: contents.records, benchLine: contents.benchLine, boardSessions: contents.boardSessions, windows: tmux.windows,
                               marks: marks, topics: topics)
@@ -176,7 +183,8 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
             Session(id: window.sessionID, name: window.sessionName, activity: window.sessionActivity,
                     mark: marks.sessions[window.sessionID].map(CardMark.agent), topic: topic(of: window),
                     windows: tmux.windows.filter { $0.sessionID == window.sessionID }.sorted { $0.index < $1.index }.map { member in
-                        Window(id: member.id, index: member.index, name: member.name, active: member.isActive, mark: marks.windows[member.id])
+                        Window(id: member.id, index: member.index, name: member.name, active: member.isActive, mark: marks.windows[member.id],
+                               browserTabs: tabs?(member))
                     })
         }
         pinned = list.pinned.map(Card.init)

@@ -26,17 +26,24 @@ public struct TopicDetail: Codable, Hashable, Sendable {
         public var active: Bool
         @EncodesNull public var mark: AgentMark?
         public var panes: [PaneSummary]
+        /// The Window's Browser Tabs (ADR 0127): empty for a Window with no Tabs. An older Host CLI leaves the key out.
+        public var browserTabs: [TabSummary]?
 
-        public init(id: String, index: Int, name: String, active: Bool, mark: AgentMark?, panes: [PaneSummary]) {
+        public init(id: String, index: Int, name: String, active: Bool, mark: AgentMark?, panes: [PaneSummary],
+                    browserTabs: [TabSummary]? = nil) {
             self.id = id
             self.index = index
             self.name = name
             self.active = active
             self.mark = mark
             self.panes = panes
+            self.browserTabs = browserTabs
         }
 
-        private enum CodingKeys: String, CodingKey { case id, index, name, active, mark, panes }
+        private enum CodingKeys: String, CodingKey {
+            case id, index, name, active, mark, panes
+            case browserTabs = "browser_tabs"
+        }
     }
 
     public struct Session: Codable, Hashable, Sendable {
@@ -92,9 +99,9 @@ public struct TopicDetail: Codable, Hashable, Sendable {
     }
 
     /// `branches` reads each Worktree's branch now; a Worktree it cannot read keeps the branch the record remembers.
-    /// The Sessions are in the order that the Sidebar shows them.
+    /// The Sessions are in the order that the Sidebar shows them. `tabs` gives each Window its Browser Tabs.
     public init(record: TopicRecord, label: String, snapshot: TmuxSnapshot, sessionPaths: [SessionPath], topics: Config.Topics,
-                notifications: Config.Notifications, branches: TopicBranches) {
+                notifications: Config.Notifications, branches: TopicBranches, tabs: ((TmuxWindow) -> [TabSummary])? = nil) {
         let marks = AgentMarks(snapshot.agents, notifications: notifications)
         let windows = snapshot.windows.filter { $0.topicID == record.id }
         let sessionIDs = TopicSessionOrder.firstWindows(windows, record: record, order: topics.sessionOrder).map(\.sessionID)
@@ -111,7 +118,8 @@ public struct TopicDetail: Codable, Hashable, Sendable {
                            worktree: worktree,
                            windows: members.map { window in
                                Window(id: window.id, index: window.index, name: window.name, active: window.isActive, mark: marks.windows[window.id],
-                                      panes: snapshot.panes.filter { $0.windowID == window.id }.map(PaneSummary.init))
+                                      panes: snapshot.panes.filter { $0.windowID == window.id }.map(PaneSummary.init),
+                                      browserTabs: tabs?(window))
                            })
         }
         self.init(id: record.id, label: label, title: record.title, slug: record.slug, createdAt: record.createdAt, note: record.note,

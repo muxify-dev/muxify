@@ -1368,6 +1368,51 @@ final class HostServerTests: DescriptorCheckedTestCase {
         }
     }
 
+    func testAChangeOfOnlyTheTabsPushesThemInTheSnapshotAndTopicItemsAndAnotherChangeReadsNoTitleAgain() async throws {
+        try TopicStore(paths: paths).write { try $0.create(TopicRecord(id: "t", title: "Topic")) }
+        try tmux.run(["set-option", "-t", "=work:", "@muxify_topic", "t"])
+        let window = try tmuxOutput(["display-message", "-p", "-t", "=work:", "#{window_id}"])
+        let history = BrowserHistoryStore(paths: paths)
+        try history.save([HistoryEntry(key: "https://github.com", url: "https://github.com/", title: "GitHub", topics: [])], removing: [])
+        let client = try await connect(capabilities: ["snapshot", "board", "bench-line", "topic-detail"])
+        let snapshots = subscribeSnapshot(client)
+        let topic = subscribe(client, topic: "t")
+        func snapshotTabs() -> [TabSummary]? { snapshots.items.last?.snapshot.sessions.first?.windows.first?.browserTabs }
+        func topicTabs() -> [TabSummary]? { topic.detail?.sessions.first?.windows.first?.browserTabs }
+
+        await eventually("no first items") { !snapshots.items.isEmpty && topic.detail != nil }
+        XCTAssertEqual(snapshotTabs(), [], "a Window with no Tabs has the key, empty")
+        XCTAssertEqual(topicTabs(), [])
+
+        try tmux.run(["set-option", "-w", "-t", window, Tmux.tabsOption, "https://github.com/"])
+        try tmux.run(["set-option", "-w", "-t", window, Tmux.openOption, "example.com"])
+        let opened = [TabSummary(url: "https://github.com/", title: "GitHub", active: false),
+                      TabSummary(url: "https://example.com", title: "", active: true)]
+        await eventually("a change of only the Tabs pushed no snapshot item with them") { snapshotTabs() == opened }
+        await eventually("a change of only the Tabs pushed no topic item with them") { topicTabs() == opened }
+
+        // Browser History learns other titles. A push for a change that leaves the Tabs as they were reads none of them.
+        try history.save([HistoryEntry(key: "https://github.com", url: "https://github.com/", title: "GitHub renamed", topics: []),
+                          HistoryEntry(key: "https://example.com", url: "https://example.com", title: "Example", topics: [])], removing: [])
+        try tmux.run(["rename-window", "-t", window, "renamed"])
+        await eventually("a rename pushed no snapshot item") { snapshots.items.last?.snapshot.sessions.first?.windows.first?.name == "renamed" }
+        await eventually("a rename pushed no topic item") { topic.detail?.sessions.first?.windows.first?.name == "renamed" }
+        XCTAssertEqual(snapshotTabs(), opened, "a change of something else read the titles again")
+        XCTAssertEqual(topicTabs(), opened)
+
+        // A change of the Tabs reads only the URL with no title: GitHub keeps the title that was read first.
+        try tmux.run(["set-option", "-w", "-t", window, Tmux.activeTabOption, "0"])
+        try tmux.run(["set-option", "-wu", "-t", window, Tmux.openOption])
+        try tmux.run(["set-option", "-w", "-t", window, Tmux.tabsOption, "https://github.com/ https://example.com"])
+        let changed = [TabSummary(url: "https://github.com/", title: "GitHub", active: true),
+                       TabSummary(url: "https://example.com", title: "Example", active: false)]
+        await eventually("a change of the Tabs did not push its titles") { snapshotTabs() == changed && topicTabs() == changed }
+
+        let shown = try await client.call(HostRequest.environment(EnvironmentRequest(.show, target: .topic(.id("t")))), as: EnvironmentResponse.self)
+        guard case .topic(let detail) = shown else { return XCTFail("unexpected \(shown)") }
+        XCTAssertEqual(detail.sessions.first?.windows.first?.browserTabs, changed, "show answers the Tabs that the item has")
+    }
+
     // MARK: - Upload
 
     func testA200KiBUploadArrivesIntactInChunksOfAtMost64KiB() async throws {

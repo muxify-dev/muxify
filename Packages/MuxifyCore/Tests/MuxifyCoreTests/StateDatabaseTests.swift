@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+import MuxifyTestSupport
 
 final class StateDatabaseTests: XCTestCase {
     private var root: URL!
@@ -391,6 +392,27 @@ final class StateDatabaseTests: XCTestCase {
         try history.save([entry], removing: [])
         XCTAssertEqual(stored.agentTabs(opening: requests, history: history).map(\.title), ["", "Reference"])
         XCTAssertEqual(stored.agentTabs(opening: requests, history: nil).map(\.title), ["", ""])
+    }
+
+    func testTabSummariesReadBrowserHistoryOnlyForAURLWithNoTitleWhenItsWindowsTabsChange() throws {
+        let history = BrowserHistoryStore(paths: paths)
+        let github = "https://github.com/", example = "https://example.com/"
+        func entry(_ url: String, _ title: String) -> HistoryEntry { HistoryEntry(key: TabURL.matchKey(url), url: url, title: title, topics: []) }
+        func window(_ urls: [String], active: Int = 0) -> TmuxWindow {
+            TmuxWindow.fixture(id: "@1", storedBrowser: StoredBrowser(tabURLs: urls, activeTab: active))
+        }
+        try history.save([entry(github, "GitHub")], removing: [])
+        let summaries = TabSummaries(paths: paths)
+        func titles(_ window: TmuxWindow, history: Bool = true) -> [String] { summaries.tabs(of: window, history: history).map(\.title) }
+
+        XCTAssertEqual(summaries.tabs(of: window([github, example]), history: true),
+                       [TabSummary(url: github, title: "GitHub", active: true), TabSummary(url: example, title: "", active: false)])
+        try history.save([entry(github, "GitHub renamed"), entry(example, "Example")], removing: [])
+        XCTAssertEqual(titles(window([github, example])), ["GitHub", ""], "the same Tabs read nothing")
+        XCTAssertEqual(titles(window([github, example], active: 1)), ["GitHub", "Example"], "a change reads only the URL with no title")
+        XCTAssertEqual(titles(window([example])), ["Example"])
+        XCTAssertEqual(titles(window([github, example])), ["GitHub renamed", "Example"], "a URL that left every Tab is read again")
+        XCTAssertEqual(titles(window([github, example]), history: false), ["", ""], "with Browser History off, no titles")
     }
 
     func testTheImportMovesACurrentAndALegacyBrowserHistoryFileAndRenamesIt() throws {

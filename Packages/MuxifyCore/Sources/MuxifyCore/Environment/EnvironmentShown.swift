@@ -29,9 +29,11 @@ public struct EnvironmentShown: Codable, Equatable, Sendable {
         self.capabilities = capabilities
     }
 
-    /// The `snapshot` item of the Environment that `contents` and `tmux` show, under `config`.
-    public init(contents: TopicContents, tmux: TmuxSnapshot, config: Config) {
-        self.init(snapshot: EnvironmentSnapshot(contents: contents, tmux: tmux, topics: config.topics, notifications: config.notifications),
+    /// The `snapshot` item of the Environment that `contents` and `tmux` show, under `config`. `tabs` gives each
+    /// Window its Browser Tabs.
+    public init(contents: TopicContents, tmux: TmuxSnapshot, config: Config, tabs: ((TmuxWindow) -> [TabSummary])? = nil) {
+        self.init(snapshot: EnvironmentSnapshot(contents: contents, tmux: tmux, topics: config.topics, notifications: config.notifications,
+                                                tabs: tabs),
                   sidebar: Sidebar(config.sidebar))
     }
 

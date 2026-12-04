@@ -19,11 +19,14 @@ public struct EnvironmentService: Sendable {
     /// The Request that the command line runs through this service; nil for every other caller. The store writes
     /// its ledger row, and a new Topic takes its id.
     public let request: PendingRequest?
+    /// Gives each Window of `show` and `environment show` its Browser Tabs (ADR 0127). The Host CLI and the Host
+    /// Server give it; with nil, as in the app, the answers have no Tabs.
+    public let tabs: (@Sendable (TmuxWindow) -> [TabSummary])?
     let store: TopicStore
 
     public init(paths: MuxifyPaths, server: any TmuxRunning = TmuxServer.local, sessionPaths: [SessionPath] = [],
                 topics: Config.Topics = Config.Topics(), notifications: Config.Notifications = Config.Notifications(),
-                worktreesRoot: String? = nil, request: PendingRequest? = nil) {
+                worktreesRoot: String? = nil, request: PendingRequest? = nil, tabs: (@Sendable (TmuxWindow) -> [TabSummary])? = nil) {
         self.paths = paths
         self.server = server
         self.sessionPaths = sessionPaths
@@ -31,6 +34,7 @@ public struct EnvironmentService: Sendable {
         self.notifications = notifications
         self.worktreesRoot = worktreesRoot
         self.request = request
+        self.tabs = tabs
         store = TopicStore(paths: paths, request: request)
     }
 
@@ -191,7 +195,8 @@ public struct EnvironmentService: Sendable {
             let topic = try openTopic(request.target, caller: request.caller, records: records, snapshot: snapshot, client: client)
             let branches = TopicBranches(records: [topic]) { try? String(contentsOfFile: $0, encoding: .utf8) }
             return .topic(TopicDetail(record: topic, label: TopicLabels(records).label(of: topic), snapshot: snapshot,
-                                      sessionPaths: sessionPaths, topics: topics, notifications: notifications, branches: branches))
+                                      sessionPaths: sessionPaths, topics: topics, notifications: notifications, branches: branches,
+                                      tabs: tabs))
         } catch {
             return .failed(failure(error, phase: .nothingChanged))
         }
@@ -201,7 +206,8 @@ public struct EnvironmentService: Sendable {
     func environmentShow() -> EnvironmentResponse {
         do {
             let tmux = try serverSnapshot()
-            return .snapshot(EnvironmentSnapshot(contents: try store.read(), tmux: tmux, topics: topics, notifications: notifications))
+            return .snapshot(EnvironmentSnapshot(contents: try store.read(), tmux: tmux, topics: topics, notifications: notifications,
+                                                 tabs: tabs))
         } catch {
             return .failed(failure(error, phase: .nothingChanged))
         }
