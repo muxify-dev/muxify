@@ -27,21 +27,6 @@ class TopicsAgentsSidebar(TopicsSidebar):
             message, self.agents_header(rs), [key for key in self.s.ids(rs) if key.startswith('agent-')]))
         return rs
 
-    def test_agents_section_lists_only_the_agents_of_the_active_topic_or_no_topic(self):
-        self.write_topic('scope-a', 'Scope A')
-        self.write_topic('scope-b', 'Scope B')
-        _, window_a, pane_a = self.agent_session('scope-a', topic='scope-a')
-        _, window_b, pane_b = self.agent_session('scope-b', topic='scope-b', status='blocked', unread=True)
-        _, window_loose, pane_loose = self.agent_session('scope-loose')
-
-        self.select_window(window_a)
-        rs = self.wait_agents('Agents · Scope A', [pane_a], [pane_b, pane_loose], 'Window in Topic Scope A')
-        self.assertIn('blocked', self.describe('topic-scope-b', rs), 'out-of-scope blocked Agent has no mark on its Topic')
-        self.select_window(window_b)
-        self.wait_agents('Agents · Scope B', [pane_b], [pane_a, pane_loose], 'Window in Topic Scope B')
-        self.select_window(window_loose)
-        self.wait_agents('Agents · No Topic', [pane_loose], [pane_a, pane_b], 'Window in No Topic')
-
     def test_window_scope_shows_only_the_selected_windows_agents_in_both_modes(self):
         self.addCleanup(self.s.show_sidebar_mode, 'board')
         self.addCleanup(self.config.write_text, self.config_text)

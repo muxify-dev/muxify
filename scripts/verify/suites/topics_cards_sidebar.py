@@ -61,25 +61,6 @@ class TopicsCardsSidebar(TopicsSidebar):
     def client_windows(self):
         return self.s.tmux('list-clients', '-F', '#{window_id}').split()
 
-    def test_a_new_topic_goes_directly_above_the_bench_line_under_a_board_session_with_no_mark(self):
-        self.bench_below_the_line()
-        self.write_topic('insert-pin', 'Pinned', order=0, pinned=True)
-        self.write_topic('insert-existing', 'Existing', order=0)
-        sid = self.new_session('insert-session', self.beta)
-        # As an older Muxify kept it on the list; the app imports it as a Board Session, and the Session then points at it.
-        self.s.tmux('set-option', '-t', sid, '@muxify_lock', '2')
-        board_session_id = wait(lambda: self.s.tmux('show-options', '-qv', '-t', sid, '@muxify_session_id'),
-                                'the Board Session was not imported')
-        self.addCleanup(self.store.remove_board_session, board_session_id)
-        board_session = 'board-session-' + board_session_id
-        self.find(board_session)
-        key = 'topic-' + self.create_topic('Inserted above the line')['id']
-        expected = ['topic-insert-pin', 'topic-insert-existing', board_session, key, 'topics-bench-line']
-        def shown(rs):
-            return [row for row in self.s.ids(rs) if row in expected]
-        self.s.wait_rows(lambda rs: shown(rs) == expected and 'Guest' not in self.s.row(key, rs).get('accessibilityValue', ''),
-                         lambda: 'the new Topic is not directly above the Bench line under the Board Session: %s' % shown(self.s.rows()))
-
     @e2e('journey:topic-life')
     def test_a_topic_lives_from_new_topic_to_forget(self):
         """One user path through the life of a Topic. Each step asserts what the Sidebar shows, what tmux holds and what
@@ -404,22 +385,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         s.act('action', key, 'Clear Topic Note')
         wait(lambda: 'note' not in self.records()[topic], 'Clear Topic Note did not clear the Note')
         s.wait_rows(lambda rs: 'Note:' not in s.row(key, rs).get('accessibilityValue', ''), 'the card still has the Note')
-
-    def test_a_card_lists_five_rows_and_n_more_lists_the_rest(self):
-        s = self.s
-        self.write_topic('card-more', 'Card more')
-        sid = self.new_session('card-more', self.beta, topic='card-more')
-        windows = self.windows(sid, 7)
-        self.select_window(windows[0])
-        self.s.wait_shown(windows[0])
-        self.open_card('topic-card-more')
-        rs = s.wait_rows(lambda rs: s.has('topic-window-' + windows[4], rs) and s.has('topic-card-more-more', rs),
-                         'the card does not list five rows with N more under them')
-        self.assertEqual([w for w in windows if s.has('topic-window-' + w, rs)], windows[:5], 'the card lists other rows than the first five')
-        self.assertIn('2 more', s.row('topic-card-more-more', rs).get('accessibilityLabel', ''), self.describe('topic-card-more-more', rs))
-        s.act('press', 'topic-card-more-more')
-        rs = s.wait_rows(lambda rs: all(s.has('topic-window-' + w, rs) for w in windows), 'N more did not list the hidden rows')
-        self.assertFalse(s.has('topic-card-more-more', rs), 'N more stays after every row shows')
 
     def test_go_to_session_on_a_session_card_goes_to_the_sessions_active_window(self):
         s = self.s

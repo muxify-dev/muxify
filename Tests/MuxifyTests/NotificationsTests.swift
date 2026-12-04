@@ -266,6 +266,29 @@ final class NotificationsTests: XCTestCase {
         XCTAssertFalse(marked("%1"), "the blocked Status that the Read covered made the Agent Unread again")
     }
 
+    /// The Commands Mark Read and Mark Unread say in their row what they act on: the Window, or only its Zoomed Pane.
+    @MainActor func testTheReadCommandsNameTheWindowOrOnlyItsZoomedPane() async {
+        let tty = "/dev/ttys042"
+        func snapshot(zoomed: Bool) -> TmuxSnapshot {
+            let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "app/topic", name: "editor", topicID: "a",
+                                            activePaneID: "%1", isZoomed: zoomed)
+            let panes = [("%1", "Shown task"), ("%2", "Hidden task")].map { id, title in
+                TmuxPane(id: id, windowID: "@1", title: title, command: "sleep", agent: "claude", agentStatus: "done", unread: true)
+            }
+            return TmuxSnapshot(windows: [window], clients: [TmuxClient(tty: tty, sessionID: "$1", windowID: "@1")], panes: panes,
+                                serverRunning: true, serverID: "test", ownClientTTY: tty)
+        }
+        // The App Window's own client names the Window it shows, as on a Host.
+        let link = FakeEnvironmentLink(isOnThisMac: false)
+        link.initial = [.topics(TopicContents(records: [TopicRecord(id: "a", title: "A")])), .snapshot(snapshot(zoomed: true))]
+        let store = store(on: link)
+        await eventually("the Zoomed Pane is not the target") { store.currentReadTarget == .pane("%1") }
+        XCTAssertEqual(store.currentReadSummary, "Zoomed Pane: Shown task")
+        link.send(.snapshot(snapshot(zoomed: false)))
+        await eventually("the Window is not the target once the Zoom ends") { store.currentReadTarget == .window("@1") }
+        XCTAssertEqual(store.currentReadSummary, "Window: editor")
+    }
+
     func testMarkReadOfAZoomedPaneSaysInItsPillWhatTheZoomHides() throws {
         let refused = try XCTUnwrap(Pill(readRefusal: .onlyHiddenByZoom(hiddenPanes: 1), in: .pane("%1")))
         XCTAssertEqual([refused.kind.rawValue, refused.title, refused.value],

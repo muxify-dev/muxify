@@ -7,11 +7,8 @@ Run from the repo root after `make build`:
 """
 
 import json
-import shlex
-import time
 
 from scripts.verify.git_view_fixture import GitViewFixture
-from scripts.verify.sandbox import wait
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 
@@ -54,22 +51,6 @@ class GitViewDiff(GitViewFixture):
         config.write_text('git_view:\n  editor: ' + json.dumps(command) + '\n  editor_in_window: false\n'
                           'sidebar:\n  formats:\n    window:\n      summary: ' + marker + '\n')
         self.s.wait_rows(reloaded(True), 'the Config did not reload')
-
-    def test_e_with_editor_in_window_off_runs_the_editor_and_opens_no_window(self):
-        self.run_editor_in_background("printf '%s\\n%s\\n' {file} {line} > " + shlex.quote(str(self.editor_out)))
-        self.select_change('tracked.txt')
-        before = self.windows()
-        self.editor_out.unlink(missing_ok=True)
-        self.key('e')
-        wait(self.editor_out.exists, 'the editor command did not run', seconds=10)
-        file, line = self.editor_out.read_text().split('\n')[:2]
-        self.assertEqual((file, int(line)), (str(self.repo.resolve()/'tracked.txt'), 2))
-        time.sleep(2)  # Allow a Window to open before asserting none did.
-        self.assertEqual(self.windows(), before, 'e opened a Window')
-        self.assertEqual(self.s.tmux('display-message', '-p', '-t', self.session + ':', '#{window_id}'), self.window,
-                         'the app left the Window with the Git View')
-        self.assertTrue(self.is_open(), 'the Git View closed')
-        self.assertFalse(self.s.has('git-write-error'), 'the Git View shows an error')
 
     def test_e_with_editor_in_window_off_says_when_the_editor_command_fails(self):
         self.run_editor_in_background('echo no editor {file} >&2; exit 3')

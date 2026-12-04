@@ -1,4 +1,11 @@
 {
+  "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change": {
+    "swift": [
+      "SidebarFormatContextTests.testAgentFormatUsesItsOwnPaneWhileAnotherPaneIsActive",
+      "SidebarFormatContextTests.testCustomAgentFormatsOfTheConfigFollowTheModeInAScopedSectionAndAnEmptySummaryShowsNone"
+    ],
+    "asserts": "with agents_scope: window an Agent's format uses its own Pane while another Pane is active, in each mode, and the Agents header names the Window by its own Window format"
+  },
   "agent_formats_sidebar.AgentFormatsSidebar.test_custom_formats_keep_summary_in_scoped_sections": {
     "swift": [
       "SidebarFormatContextTests.testCustomAgentFormatsOfTheConfigFollowTheModeInAScopedSectionAndAnEmptySummaryShowsNone"
@@ -51,6 +58,15 @@
     ],
     "asserts": "Mark Read (\u21e7\u2318R) targets the shown Window, a Window read changes only its own Agents, not the other Window or Session, and a later update in it becomes Unread"
   },
+  "agents_unread.AgentsUnread.test_row_targets_clear_only_their_agents_and_keep_the_blocked_mark": {
+    "swift": [
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts",
+      "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt",
+      "TopicServiceTests.testMarkReadChangesTheTopicUnreadOnlyForATopicAndEachAgentInItsScope",
+      "EnvironmentSnapshotTests.testTheMarkIsBlockedOrFailedThenUnreadThenTheAgentMark"
+    ],
+    "asserts": "Mark Read on an Agent, Window or Topic row sends its own place, reads only the Agents in it, changes no Status, and a read blocked Agent keeps its Topic's blocked mark"
+  },
   "agents_unread.AgentsUnread.test_session_row_reads_only_that_session": {
     "swift": [
       "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt",
@@ -64,6 +80,16 @@
       "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt"
     ],
     "asserts": "Agent, Window, Session and Topic rows' Mark Read and Mark Unread send the request of their own place, and each place changes only its Agents"
+  },
+  "agents_unread.AgentsUnread.test_zoom_shortcuts_and_command_summary_use_only_the_shown_pane": {
+    "swift": [
+      "NotificationsTests.testReadScopeUsesTheWindowOrOnlyItsZoomedPane",
+      "NotificationsTests.testTheReadCommandsNameTheWindowOrOnlyItsZoomedPane",
+      "NotificationsTests.testMarkReadOfAZoomedPaneSaysInItsPillWhatTheZoomHides",
+      "ReadDecisionTests.testReadOfAZoomedPaneCountsTheUnreadPanesItLeaves",
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts"
+    ],
+    "asserts": "on a Zoomed Window Mark Read and Unread act on the Zoomed Pane only, the pill counts the hidden Unread Pane, the Command rows say Zoomed Pane: or Window:, and the shortcuts are \u21e7\u2318R and \u21e7\u2318U"
   },
   "app_window.AppWindow.test_a_select_link_acts_in_the_app_window_and_opens_no_other": {
     "swift": [
@@ -95,6 +121,16 @@
       "BrowserAgentCommandTests.testOpenGoesThroughTheAppWhenItServes"
     ],
     "asserts": "a plain open sends the app the same open request as --json, so the app opens the active Tab that the next command reads"
+  },
+  "browser_history.BrowserHistory.test_a_typed_letter_completes_the_host_and_return_opens_it": {
+    "swift": [
+      "AddressEditTests.testATypedLetterCompletesTheHostAndSelectsTheAddedText",
+      "AddressEditTests.testTheListHidesWhileTheTextIsTheURLOfTheTab",
+      "SuggestionRankerTests.testAHostThatTheQueryStartsComesBeforeItsPagesAndAWordMatchComesAfterEveryStartMatch",
+      "BrowserHistoryTests.testATitleChangeUpdatesTheEntryOfThePage",
+      "BrowserHistoryTests.testAFinishedLoadIsTypedFromTheFieldAndALinkOtherwise"
+    ],
+    "asserts": "a typed letter completes the host and Return opens it, the host comes before its pages and the search row is last, the list hides on the Tab's URL, and loads record their titles"
   },
   "browser_history.BrowserHistory.test_clear_last_hour_from_the_palette_forgets_only_the_visits_of_the_last_hour": {
     "swift": [
@@ -140,6 +176,15 @@
     ],
     "asserts": "an Agent Pane opens in the view that chat_view.open_agents names (off: Terminal View) and the switch wins over it; the key reads as a boolean with default false. The keybind and View menu switch stay proven by chat_view.test_keybind_and_view_menu_switch_the_pane_and_say_what_they_switch_to"
   },
+  "chat_view_adapter.ChatViewAdapter.test_the_adapters_entries_show_and_a_say_replaces_the_pending_message": {
+    "swift": [
+      "ChatViewTests.testASayReplacesThePasteAndTheEntryWithItsIndexTakesThePendingMessage",
+      "ChatViewTests.testANamedAgentOffersTheChatViewOnlyWhenItsPaneNamesItsAdapter",
+      "ChatAdapterTests.testAPaneOfANamedAgentFollowsThroughItsAdapter",
+      "ChatAdapterTests.testRangeAndWholeReadsAndSayGoToTheAdapter"
+    ],
+    "asserts": "a Pane that names its Adapter opens the Chat View with the real fake_adapter.py's Entries, and the input goes as a Say, not a paste, whose Entry takes the pending message"
+  },
   "chat_view_approvals.ChatViewApprovals.test_a_long_plan_and_a_second_card_in_a_short_pane_leave_the_list_its_place": {
     "swift": [
       "ChatViewTests.testALongPlanAndASecondCardInAShortPaneLeaveTheListItsPlace"
@@ -152,6 +197,22 @@
       "ConversationFeedApprovalTests.testAlwaysAllowAnswersWithTheSuggestionsAndWithoutThemAllowOnceAllows"
     ],
     "asserts": "the issue-07 suggestions give the Always allow effects text, and an always answer through the feed decides allow with updatedPermissions equal to the suggestions"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_answer_in_terminal_gives_the_approval_back_and_shows_the_terminal_view": {
+    "swift": [
+      "ChatViewTests.testAnAnswerGoesWithItsTextAndARefusalTakesTheCardAway",
+      "ApprovalRendezvousTests.testATerminalAnswerClosesTheApprovalAndTheHookReturnsNoDecision",
+      "ClaudeApprovalsTests.testAnswersBecomeTheHookOutputs"
+    ],
+    "asserts": "Answer in Terminal switches the Pane to its Terminal View and the hook returns with no decision"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_closing_the_chat_view_releases_the_hook": {
+    "swift": [
+      "ChatViewTests.testOnlyAChatViewInTheTerminalsPlaceHoldsTheHooksAndTheOldHoldEndsAfterTheNewOneStarts",
+      "ApprovalRendezvousTests.testTheHookReturnsWhenTheLastWatcherLeaves",
+      "ApprovalRendezvousTests.testAChangeToListReleasesTheHookAndClosesByTerminal"
+    ],
+    "asserts": "the Terminal View stops holding the hooks, and the hook then returns with no decision within a second"
   },
   "chat_view_approvals.ChatViewApprovals.test_hook_returns_at_once_when_the_pane_shows_its_terminal_view": {
     "swift": [
@@ -197,6 +258,17 @@
     ],
     "asserts": "the question Approval has its text and Answer in Terminal, one single-pick question answers at the tap without Send, the pick reaches the hook as answers, and the answer closes the card by chat"
   },
+  "chat_view_approvals.ChatViewApprovals.test_question_card_shows_descriptions_and_sends_typed_answers_in_claude_codes_form": {
+    "swift": [
+      "ClaudeApprovalsTests.testQuestionPayloadBecomesAQuestionApprovalWithItsQuestions",
+      "ClaudeApprovalsTests.testATypedAnswerTakesTheFormOfClaudeCodesOwnOther",
+      "ClaudeApprovalsTests.testAPickedLabelAnswersTheQuestionWithTheInputAndItsAnswers",
+      "ApprovalCardTests.testOtherTakesThePlaceOfThePickOfAQuestionThatTakesOneAnswer",
+      "ApprovalCardTests.testSeveralQuestionsWaitForALabelEachBeforeSendIsOn",
+      "ChatViewTests.testAQuestionsPicksAndTypedAnswersGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView"
+    ],
+    "asserts": "a question card keeps each option's description and offers Other on each question, waits for Send, and sends picks and typed answers in Claude Code's own form with the questions as input"
+  },
   "chat_view_approvals.ChatViewApprovals.test_several_questions_send_a_label_each_and_join_the_labels_of_a_multi_question": {
     "swift": [
       "ClaudeApprovalsTests.testSeveralQuestionsNeedAPickEachAndOnlyAMultiQuestionTakesMore"
@@ -223,6 +295,23 @@
     ],
     "asserts": "a Codex question offers only Answer in Terminal with no hook waiting, its body holds the question, and the function_call_output of its call closes it by terminal"
   },
+  "chat_view_approvals.CodexChatViewApprovals.test_terminal_view_shows_answer_here_and_it_releases_the_hook": {
+    "swift": [
+      "ChatViewTests.testAHeldCodexApprovalOffersAnswerHereOnlyOnATerminalView",
+      "CodexFeedApprovalTests.testAllowAnswersTheHookAndAnswerHereFromAListingTerminalViewReleasesIt"
+    ],
+    "asserts": "a Terminal View offers Answer here for a Codex Approval that a Chat View holds, and it gives the Approval back to the terminal with no decision and closes it by terminal"
+  },
+  "chat_view_harness.ChatViewHarness.test_a_run_of_tool_calls_is_one_group_that_opens_and_stays_open_as_it_grows": {
+    "swift": [
+      "ChatToolGroupsTests.testARunOfTwoOrMoreToolRowsBecomesOneGroupKeyedByItsFirstEntryAndOneToolRowStaysOne",
+      "ChatToolGroupsTests.testAGroupKeepsItsKeyAsTheRunGrows",
+      "ChatToolGroupsTests.testFlattenGivesAGroupsHeaderAndOnlyWhileItIsOpenItsIndentedMembers",
+      "ChatToolGroupsTests.testTheClosedLabelCountsTheToolsAndNamesEachOnceWithItsCountInTheOrderTheyCame",
+      "ChatToolGroupsTests.testTheLabelNamesTheRunningToolAndItsSummaryAndDoesNotCountIt"
+    ],
+    "asserts": "a run of tool calls is one group, keyed by its first Entry so it stays open as it grows, whose label counts the tools and names the running one, and which opens to its member rows"
+  },
   "chat_view_harness.ChatViewHarness.test_a_shell_command_shows_with_its_bang_and_an_empty_output_has_no_row": {
     "swift": [
       "ChatRowItemTests.testACommandItsOutputAndANoticeEachHaveARowAndAnEmptyOutputHasNone"
@@ -242,6 +331,17 @@
     ],
     "asserts": "Command and ANSI-stripped output; ChatRowItemTests:31 covers three lines"
   },
+  "chat_view_harness.ChatViewHarness.test_the_status_line_counts_the_running_sub_agents_and_its_list_opens_one": {
+    "swift": [
+      "ChatViewTests.testTheStatusLineCountsTheSubagentsThatRunAndTheLatestActivityOfEachWins",
+      "ChatSubagentsTests.testTheListHasEachRunningSubagentInOrderWithItsNameAndWhatItUses",
+      "ChatSubagentsTests.testARunningRowSaysWhatItUsesAsAToolGroupDoesAndAFinishedOneSaysItsToolsAndTime",
+      "ChatSubagentsTests.testTheStatusWordsCountAndSayNothingWithNone",
+      "ConversationFeedTests.testABackgroundSubagentGivesItsActivityAsItsTranscriptGrowsAndNoneAfterItsNoticeCame",
+      "ChatViewTests.testAThreadOpensOverItsParentGoesBackAndANewConversationOfThePaneClosesIt"
+    ],
+    "asserts": "the Status line counts the running sub-agents until their notices come, the list names each with what it uses, and a pick opens its thread with a way back"
+  },
   "chat_view_rows.ChatViewRows.test_compaction_shows_as_a_marker": {
     "swift": [
       "ChatRowItemTests.testANoticeRowOpensToItsResultAtAPressAndACompactionIsAMarkerLine",
@@ -254,6 +354,19 @@
       "ChatViewTests.testAScrollNearTheTopAsksForTheEntriesBeforeTheFirstOnceAndKeepsTheRowInViewInPlace"
     ],
     "asserts": "Scroll near top loads older once; ConversationTailTests:212 covers the page size"
+  },
+  "chat_view_rows.ChatViewRows.test_thread_row_opens_the_sub_agent_chat": {
+    "swift": [
+      "ChatViewTests.testAThreadOpensOverItsParentGoesBackAndANewConversationOfThePaneClosesIt"
+    ],
+    "asserts": "a thread opens the sub-agent's conversation over its parent, and back shows the parent's Entries again"
+  },
+  "chat_view_rows.ChatViewRows.test_tool_call_and_result_are_one_closed_row": {
+    "swift": [
+      "ChatViewTests.testACallAndItsResultMakeOneRowAResultWithNoCallItsOwnAndAMarkerSitsBeforeTheEntryItNames",
+      "ChatRowItemTests.testAToolCallAndItsResultAreOneClosedRowThatAPressOpensToTheResult"
+    ],
+    "asserts": "a tool call and its result are one row, closed without the result, that a press opens to the result and closes again"
   },
   "client_terminal.ClientTerminal.test_newer_input_in_a_plain_client_on_the_same_session_keeps_the_answer_local": {
     "swift": [
@@ -505,6 +618,14 @@
       "GitViewNavigationTests.testClosingTheGitViewEndsTheComparison"
     ],
     "asserts": "closing the open Git View clears the base, and it opens again with none"
+  },
+  "git_view_diff.GitViewDiff.test_e_with_editor_in_window_off_runs_the_editor_and_opens_no_window": {
+    "swift": [
+      "GitViewPartsTests.testEWithEditorInWindowOffRunsTheEditorWithTheFileAndLineAndOpensNoWindow",
+      "GitViewConfigTests.testOpenEditorRunsTheCommandInTheFolderItTakes",
+      "GitViewConfigTests.testTheEditorRunsInAWindowUnlessEditorInWindowIsFalse"
+    ],
+    "asserts": "with editor_in_window: false, e runs the editor command in the repository with the file and its first changed line, sends tmux no command, and the Git View stays open with no error"
   },
   "git_view_diff.GitViewDiff.test_opening_shows_changes_with_their_letters": {
     "swift": [
@@ -975,6 +1096,21 @@
     ],
     "asserts": "after a Config reload the store's Window row has the per-mode title and summary and the Pane row its Formats, in Board and Sessions"
   },
+  "sidebar_layout.SidebarLayout.test_session_cards_one_keeps_only_the_location_card_open": {
+    "swift": [
+      "TopicsTests.testSessionCardsOneKeepsOnlyTheLocationsCardOpenUntilTheNextMove",
+      "TopicsTests.testSessionCardsAnyOpensTheLocationsCardAndKeepsTheOthers",
+      "ConfigTests.testSessionCardsDefaultToAnyAndAcceptOne"
+    ],
+    "asserts": "session_cards defaults to any, which keeps every visited card open; one keeps only the Location's card, and a card toggled by hand stays so until the next move"
+  },
+  "sidebar_layout.SidebarLayout.test_sidebar_agents_false_removes_the_agents_section": {
+    "swift": [
+      "ShowAgentsTests.testTheConfigOfOneModeHidesItsAgentsOverShowAgentsAndLeavesTheOtherMode",
+      "ConfigTests.testSidebarViewsDefaultToTrueAndAcceptBooleans"
+    ],
+    "asserts": "sidebar.agents: false hides the Agents section in both modes over Show Agents, and with no value Show Agents decides"
+  },
   "sidebar_layout.SidebarLayout.test_titles_wrap_false_keeps_a_long_card_title_on_one_line": {
     "swift": [
       "SidebarRenderingTests.testTitlesWrapFalseFromTheConfigKeepsTheSidebarsLongCardTitleOnOneLine",
@@ -1043,6 +1179,12 @@
       "AgentsScopeTests.testSessionsModeListsOnlyTheAgentsOfTheSelectedWindowsSession"
     ],
     "asserts": "asserts visibleAgents, scope name and blocked mark of the selected Session"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_agents_section_lists_only_the_agents_of_the_active_topic_or_no_topic": {
+    "swift": [
+      "AgentsScopeTests.testTopicsModeListsOnlyTheAgentsOfTheActiveTopicOrNoTopic"
+    ],
+    "asserts": "the Agents section lists only the active Topic's or No Topic's Agents, its header names the scope, and an out-of-scope blocked Agent marks its Topic"
   },
   "topics_agents_sidebar.TopicsAgentsSidebar.test_config_hides_agents_in_one_sidebar_mode_and_leaves_the_other_to_show_agents": {
     "swift": [
@@ -1160,6 +1302,19 @@
       "PaletteCatalogTests.testMoveOffersOtherOpenTopicsBlocksAnOccupiedOneAndEndsWithNewTopicTitledByTheQuery"
     ],
     "asserts": "New Topic from the only Window of a board session takes its place"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_a_card_lists_five_rows_and_n_more_lists_the_rest": {
+    "swift": [
+      "PaneRowsTests.testACardListsFiveRowsUnlessTheUserAsksOrTheSelectedWindowIsFurtherDown"
+    ],
+    "asserts": "a card lists five rows unless the user asks for all or the selected Window is further down"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_a_new_topic_goes_directly_above_the_bench_line_under_a_board_session_with_no_mark": {
+    "swift": [
+      "BenchLineTests.testANewTopicLandsDirectlyAboveTheLine",
+      "BenchLineTests.testAnImportedLegacyLockIsABoardSessionAboveTheLineAndANewTopicLandsUnderIt"
+    ],
+    "asserts": "a legacy @muxify_lock Session imports as a Board Session last above the line, its Session points at it, and a new Topic lands directly above the line under it"
   },
   "topics_cards_sidebar.TopicsCardsSidebar.test_a_session_made_in_the_empty_topic_the_user_looks_at_becomes_the_shown_window": {
     "swift": [
@@ -1446,6 +1601,13 @@
     ],
     "asserts": "510 asserts the check at once and the channel log; Config reload to model.apply is generic; focus kept by test_1"
   },
+  "update.Update.test_an_unreachable_feed_shows_update_failed_and_retry_checks_again": {
+    "swift": [
+      "UpdateModelTests.testAFailureShowsUpdateFailedWithItsMessage",
+      "UpdateModelTests.testRetryAcknowledgesTheFailureAndChecksAgain"
+    ],
+    "asserts": "a failed check shows Update Failed with its message, and Retry acknowledges it and checks again, which can show the update"
+  },
   "update.Update.test_each_check_and_its_result_go_to_the_diagnostics_log": {
     "swift": [
       "UpdateModelTests.testCheckForUpdatesStartsACheckAndLogsIt",
@@ -1471,5 +1633,13 @@
       "CommandRunnerTests.testSnapshotReadsWhetherAWindowHasAZoomedPane"
     ],
     "asserts": "Swift asserts the zoomed flag is read; SidebarView.swift:1477 renders it (trivial view); bell check keeps tmux-to-row wiring"
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_the_searched_pane_shows_the_find_colors_until_done_closes_the_bar_and_leaves_copy_mode": {
+    "swift": [
+      "PaneSearchTests.testTheSearchedPaneShowsTheStylesUntilCancelLeavesCopyMode",
+      "PaneFinderTests.testCloseCancelsTheFindInThePaneThatTheSearchRanIn",
+      "PaneFinderTests.testTheSearchUsesTheDefaultFindColorsAsTmuxStyles"
+    ],
+    "asserts": "The search gives the searched Pane the default ui.find_colors as its copy-mode match styles, and Done cancels the find in that Pane, which leaves copy mode and takes the styles off"
   }
 }

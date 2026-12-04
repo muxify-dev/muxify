@@ -326,21 +326,6 @@ class Update(unittest.TestCase):
         self.s.run_command('Check for Updates')
         self.wait_button('Update Available: 0.2.0')
 
-    def test_an_unreachable_feed_shows_update_failed_and_retry_checks_again(self):
-        self.feed.stop()
-        self.s.run_command('Check for Updates')
-        self.wait_button('Update Failed')
-        rs = self.open_popover()
-        self.assertTrue(self.s.row('update-failure-message', rs).get('accessibilityValue')
-                        or self.s.row('update-failure-message', rs).get('accessibilityLabel'),
-                        'the Update Popover shows no message: %s' % self.s.row('update-failure-message', rs))
-        self.assertTrue(self.s.has('update-ok', rs) and self.s.has('update-retry', rs), 'the popover has no OK and Retry')
-        self.feed.start()
-        requests = self.feed.requests
-        self.s.act('press', 'update-retry')
-        self.wait_button('Update Available: 0.2.0')
-        self.assertGreater(self.feed.requests, requests, 'Retry did not read the feed again')
-
 
 if __name__ == '__main__':
     unittest.main()

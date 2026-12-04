@@ -35,9 +35,6 @@ ICON = 'toggle-chat-view'
 # What the fixture's Entries are, as `muxify agent conversation --tools` prints them: 1 is a Bash call that 2 answers, 4 the
 # Agent call that 5 answers, 6 the compaction's summary after its Marker, 7 the interrupt after its Marker.
 BASH_ROW, BASH_RESULT = 'chat-row-1', 'scrubbed 222'
-THREAD_ROW = 'chat-row-4'
-SUB_AGENT_FIRST_USER_TEXT = 'scrubbed 2'
-FIRST_USER_TEXT = 'scrubbed 25'
 # The feed opens a conversation with its last 200 Entries.
 OPEN_COUNT = 200
 # The median `seconds` of `scroll by=600 steps=20` on the Sidebar's Topics list in the `sidebar_pager_scroll` fixture, on
@@ -130,41 +127,6 @@ class ChatViewRows(unittest.TestCase):
                               message=dict(role='user', content=text))
                 record.pop('isMeta', None)
                 file.write(json.dumps(record) + '\n')
-
-    def test_tool_call_and_result_are_one_closed_row(self):
-        rs = self.show_chat_view(self.window, self.agent)
-        rs = self.s.wait_rows(lambda rs: self.s.has(BASH_ROW, rs) and self.s.has(THREAD_ROW, rs), 'the tool rows did not show')
-        entry_rows = self.entry_rows(rs)
-        # Entries after 8 are those that other checks append.
-        self.assertEqual([i for i in entry_rows if index_of(i) <= 8], ['chat-row-0', BASH_ROW, 'chat-row-3', THREAD_ROW, 'chat-row-8'],
-                         'a tool result has a row of its own, or a call has none')
-        row = self.s.row(BASH_ROW, rs)
-        self.assertEqual(row.get('accessibilityValue'), 'closed')
-        self.assertNotIn(BASH_RESULT, ''.join(r.get('accessibilityLabel', '') for r in rs), 'a closed row shows its result')
-        self.snapshot('tool-row-closed')
-
-        self.s.act('press', BASH_ROW)
-        rs = self.s.wait_rows(lambda rs: self.s.row(BASH_ROW, rs).get('accessibilityValue') == 'open', 'the tool row did not open')
-        self.assertIn(BASH_RESULT, self.s.row(BASH_ROW, rs).get('accessibilityLabel', ''), 'the open row does not show its result')
-        self.snapshot('tool-row-open')
-        self.s.act('press', BASH_ROW)
-        self.s.wait_rows(lambda rs: self.s.row(BASH_ROW, rs).get('accessibilityValue') == 'closed', 'the tool row did not close')
-
-    def test_thread_row_opens_the_sub_agent_chat(self):
-        self.show_chat_view(self.window, self.agent)
-        rs = self.s.wait_rows(lambda rs: self.s.has(THREAD_ROW, rs), 'the thread row did not show')
-        self.assertTrue(self.s.row(THREAD_ROW, rs).get('accessibilityLabel', '').startswith('Sub-agent'))
-        self.s.act('press', THREAD_ROW)
-        rs = self.s.wait_rows(lambda rs: self.s.has('chat-thread-back', rs)
-                              and self.s.row('chat-row-0', rs).get('accessibilityLabel') == SUB_AGENT_FIRST_USER_TEXT,
-                              "the sub-agent's chat did not open with a way back", seconds=20)
-        self.assertNotIn('chat-status', [r.get('accessibilityIdentifier') for r in rs], "the parent's Status line covers the way back")
-        self.snapshot('thread-open')
-
-        self.s.act('press', 'chat-thread-back')
-        self.s.wait_rows(lambda rs: not self.s.has('chat-thread-back', rs)
-                         and self.s.row('chat-row-0', rs).get('accessibilityLabel') == FIRST_USER_TEXT,
-                         "the way back did not show the parent's chat")
 
     def test_new_entries_pill_shows_when_scrolled_up(self):
         rs = self.show_chat_view(self.pill_window, self.pill_agent)

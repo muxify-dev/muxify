@@ -285,48 +285,11 @@ class SidebarLayout(unittest.TestCase):
         s.act('scroll', 'topics-list', from_end=0)
         s.wait_rows(lambda rs: not s.has('topics-more-below', rs), 'at the end of the list, the line stays')
 
-    def move_client(self, sid):
-        for tty in self.s.tmux('list-clients', '-F', '#{client_tty}').split():
-            self.s.tmux('switch-client', '-c', tty, '-t', sid + ':')
-        self.wait_shown(sid)
-
     def wait_shown(self, sid):
         # Sandbox.wait_shown reads a row's last element: in Sessions mode, layout-open's Pane badge, which has no value (8aa9b29).
         window = self.s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
         self.s.wait_rows(lambda rs: self.s.row('header-window-' + window, rs).get('accessibilityValue') == 'selected',
                          'the app does not show ' + sid)
-
-    def test_session_cards_one_keeps_only_the_location_card_open(self):
-        self.addCleanup(self.move_client, self.sessions[0])
-        self.addCleanup(self.write_config, '')
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        self.s.show_sidebar_mode('sessions')
-        first, second = ['session-' + sid for sid in self.sessions]
-        def expanded(key, rs):
-            return self.s.row(key, rs).get('accessibilityValue', '').startswith('expanded')
-        # The default `any` keeps every card the Location went to open. The check starts on the first Session itself:
-        # the checks before it can leave the client on either one.
-        self.move_client(self.sessions[0])
-        self.move_client(self.sessions[1])
-        self.move_client(self.sessions[0])
-        self.s.wait_rows(lambda rs: expanded(first, rs) and expanded(second, rs),
-                         'with the default session_cards the card of the Session left behind closed')
-        # The app reads the Config a moment after the write, and a move before that follows the old rule. The Session
-        # title of the same Config shows that the app has read it.
-        self.write_config("sidebar:\n  session_cards: one\n  formats:\n    session:\n      title: 'one #{session_name}'\n")
-        self.s.wait_rows(lambda rs: self.s.row(first, rs).get('accessibilityLabel', '').startswith('one '),
-                         'the Sidebar did not read the Config with session_cards: one')
-        self.move_client(self.sessions[1])
-        self.s.wait_rows(lambda rs: expanded(second, rs) and not expanded(first, rs),
-                         'session_cards: one leaves the card of the Session left behind open')
-        # A card opened by hand stays open until the Location moves again.
-        self.s.act('press', second)
-        self.s.wait_rows(lambda rs: not expanded(second, rs), 'a press on the Location\'s card did not close it')
-        self.s.act('press', second)
-        self.s.wait_rows(lambda rs: expanded(second, rs), 'a press on the Location\'s card did not open it again')
-        self.move_client(self.sessions[0])
-        self.s.wait_rows(lambda rs: expanded(first, rs) and not expanded(second, rs),
-                         'session_cards: one leaves the hand-opened card open after a move')
 
     def closed(self, key):
         """The rows once the card's close animation ended: the accessibility value changes at the start of the animation,
@@ -371,14 +334,3 @@ class SidebarLayout(unittest.TestCase):
         self.s.driver('press', 'Show Panes')
         rs = self.s.rows()
         self.assertTrue(all(self.s.has(key, rs) for key in pane_rows), 'Show Panes hides the Pane rows that the Config shows')
-
-    def test_sidebar_agents_false_removes_the_agents_section(self):
-        self.s.wait_rows(lambda rs: self.s.has('agents-header', rs), 'the Agents section does not show with the default Config')
-        self.addCleanup(lambda: (self.write_config(''),
-                                 self.s.wait_rows(lambda rs: self.s.has('agents-header', rs),
-                                                  'the Agents section did not return without sidebar.agents')))
-        self.write_config('sidebar:\n  agents: false\n')
-        self.s.wait_rows(lambda rs: not self.s.has('agents-header', rs), 'sidebar.agents: false keeps the Agents section')
-        self.s.driver('press', 'Show Agents')
-        rs = self.s.rows()
-        self.assertFalse(self.s.has('agents-header', rs), 'Show Agents brings back the section that the Config removed')

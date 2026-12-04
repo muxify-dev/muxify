@@ -84,7 +84,9 @@ final class SidebarFormatContextTests: XCTestCase {
         ]
         let records = [TopicRecord(id: "topic", title: "Task", slug: "task")]
         let agents = Agent.list(panes: panes, windows: [window])
-        let model = BoardModel(records: records, windows: [window], config: Config(),
+        var config = Config()
+        config.sidebar.agentsScope = .init(.window)
+        let model = BoardModel(records: records, windows: [window], config: config,
                                 selection: TopicSelection(), location: WindowID(rawValue: window.id).map(Location.window), agents: agents)
         let contexts = SidebarFormatContexts(model: model, windows: [window], panes: panes, agents: agents,
                                              branches: TopicBranches(), records: records, sessionPaths: [], tabCounts: [:])
@@ -94,6 +96,11 @@ final class SidebarFormatContextTests: XCTestCase {
         let text = formats.text(for: .agent, in: try XCTUnwrap(contexts.panes["%1"]), mode: .board)
         XCTAssertEqual(text.title, "Task / shell")
         XCTAssertEqual(text.summary, "Agent task / /agent / working")
+        // The Agents header names the Window, not its active Pane, with the title of the Window's own format.
+        guard case .window(let id, _) = model.agentsScope else { return XCTFail("the Window scope is \(model.agentsScope)") }
+        XCTAssertEqual(id, window.id)
+        formats.window.title = .init(try SidebarFormat("#{window_index}:#{window_name}"))
+        XCTAssertEqual(formats.windowRow(in: try XCTUnwrap(contexts.windows[id]), mode: .board).text.title, "2:shell")
     }
 
     func testRemoteContextsDoNotExposeLocalBranches() throws {

@@ -3475,14 +3475,21 @@ final class GitViewPartsTests: XCTestCase {
         ["changes": .changes(changes), "branches": .branches(branches), "history": .log(history), "stashes": .stashes(stashes)]
     }
 
-    /// A Git View opened on `/repo`, whose header last read HEAD `main`, with its reads held.
-    private func openGitView(features: EnvironmentFeatures = .all) -> (WorkspaceStore, FakeEnvironmentLink, GitView) {
+    /// A Git View opened on `/repo`, whose header last read HEAD `main`, with its reads held. `config` is the text of its
+    /// Config file; nil is no file.
+    private func openGitView(features: EnvironmentFeatures = .all, config: String? = nil) -> (WorkspaceStore, FakeEnvironmentLink, GitView) {
         let link = FakeEnvironmentLink(isOnThisMac: false, features: features)
         link.gitAnswer = { [unowned self] read in
             try await withCheckedThrowingContinuation { self.held[read.name] = $0 }
         }
         link.probeAnswer = { [unowned self] _ in self.probe }
-        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(),
+        var path = "/nonexistent/muxify/config.yaml"
+        if let config {
+            path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-git-view-\(UUID().uuidString).yaml").path
+            try? config.write(toFile: path, atomically: true, encoding: .utf8)
+            addTeardownBlock { [path] in try? FileManager.default.removeItem(atPath: path) }
+        }
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(),
                                    visitStore: isolatedVisits()) { _ in link }
         store.startLinkForTesting()
         let tty = "/dev/ttys042"
@@ -3785,6 +3792,25 @@ final class GitViewPartsTests: XCTestCase {
         }
         XCTAssertEqual(link.gitWrites.last, .checkout(root: "/repo", kind: .branch, target: "main", autostash: false, base: nil))
         XCTAssertEqual(checkedOut, ["branches", "changes", "history", "stashes"])
+    }
+
+    /// With `editor_in_window: false`, `e` runs the editor command in the repository with the file and its first changed
+    /// line, and opens no Window: the Git View stays open, with no error.
+    func testEWithEditorInWindowOffRunsTheEditorWithTheFileAndLineAndOpensNoWindow() async {
+        let (store, link, gitView) = openGitView(config: "git_view:\n  editor: 'ed {file} {line}'\n  editor_in_window: false\n")
+        defer { withExtendedLifetime(store) {} }
+        for name in ["changes", "branches", "history", "stashes"] { await answer(name, with: .success(answers[name]!)) }
+        link.gitWriteAnswer = { _ in "" }
+        await answer("change", with: .success(.text("\n\u{1E}unstaged\ndiff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n")))
+        await eventually("the diff did not show") { gitView.editorTarget?.line == 2 }
+        let commands = link.commands
+        gitView.perform(.edit)
+        await answer("fileExists", with: .success(.text("present")))
+        await eventually("e ran no editor") { !link.gitWrites.isEmpty }
+        XCTAssertEqual(link.gitWrites, [.openEditor(root: "/repo", command: "ed '/repo/a.txt' 2")])
+        XCTAssertEqual(link.commands, commands, "e sent tmux a command, as a new Window")
+        XCTAssertTrue(gitView.isOpen)
+        XCTAssertNil(gitView.writeError)
     }
 
     func testABranchThatGitRefusesToDeleteAsNotMergedAsksToForceAndYForceDeletesIt() async {

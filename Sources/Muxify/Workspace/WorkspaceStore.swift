@@ -1497,9 +1497,7 @@ final class WorkspaceStore {
         }
         installKeyMonitor()
         terminalHost.onFirstResponderChange = { [weak self] in self?.readFocusedPanel() }
-        paneFinder.view = { [weak self] command, completion in self?.sendView(command, completion: completion) ?? false }
-        paneFinder.windowID = { [weak self] in self?.selectedWindowID }
-        paneFinder.styles = { [weak self] in self?.findStyles ?? PaneSearch.Styles(match: "", current: "") }
+        connectPaneFinder()
         // Coming back to Muxify reads the Agents in the Window on screen.
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -1530,7 +1528,15 @@ final class WorkspaceStore {
     func startLinkForTesting() {
         guard !started, !isShuttingDown else { return }
         started = true
+        connectPaneFinder()
         startConnection()
+    }
+
+    /// Find in Pane runs its searches on this store's Environment, in the selected Window, with `ui.find_colors`.
+    private func connectPaneFinder() {
+        paneFinder.view = { [weak self] command, completion in self?.sendView(command, completion: completion) ?? false }
+        paneFinder.windowID = { [weak self] in self?.selectedWindowID }
+        paneFinder.styles = { [weak self] in self?.findStyles ?? PaneSearch.Styles(match: "", current: "") }
     }
 
     // MARK: - Environments
