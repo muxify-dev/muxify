@@ -5,8 +5,24 @@ import XCTest
 /// Which rows the Chat View makes from the Entries of the feed, and the words on them.
 final class ChatRowItemTests: XCTestCase {
     private func entry(_ index: Int, _ role: Entry.Role, _ text: String = "", tool: String? = nil, call: String? = nil,
-                       notice: Entry.Notice? = nil) -> ConversationEntry {
-        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, notice: notice, turn: 1))
+                       notice: Entry.Notice? = nil, turn: Int = 1) -> ConversationEntry {
+        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, notice: notice, turn: turn))
+    }
+
+    @MainActor
+    func testTurnLineFollowsTheLastEntryEvenWhenItsToolResultIsJoinedToAnEarlierRow() throws {
+        let started = Date(timeIntervalSince1970: 0)
+        let finished = TurnSpan(turn: 1, started: started, ended: started.addingTimeInterval(32), end: .done)
+        let running = TurnSpan(turn: 2, started: started)
+        let entries = [entry(0, .toolCall, tool: "Bash", call: "c"), entry(1, .assistant, "Waiting"),
+                       entry(2, .toolResult, "ok", call: "c"), entry(3, .user, "next", turn: 2)]
+        let markers = [Marker(before: 3, kind: .compacted)]
+        let rows = ChatRowItem.rows(entries: entries, markers: markers, turns: [1: finished, 2: running])
+        XCTAssertEqual(rows.map(\.id), ["chat-row-0", "chat-row-1", "chat-turn-1", "chat-marker-3-compacted", "chat-row-3"])
+        let item = try XCTUnwrap(rows.first { $0.id == "chat-turn-1" })
+        let row = ChatRowView(item: item, isOpen: false, fontSize: 13) { _ in XCTFail("a turn line took a press") }
+        XCTAssertEqual(row.accessibilityRole(), .staticText)
+        XCTAssertTrue(row.accessibilityLabel()?.hasPrefix("Worked 32 s · ") == true)
     }
 
     func testACommandItsOutputAndANoticeEachHaveARowAndAnEmptyOutputHasNone() {

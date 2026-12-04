@@ -811,9 +811,9 @@ final class HostEnvironmentLink: EnvironmentLink {
     }
 
     /// The server's `conversation_entries`, a Host Read: one whose channel ends fails, and the Chat View asks again later.
-    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> ConversationEntries {
         guard features.contains(.conversation) else { throw EnvironmentLinkError.unsupported("The Chat View") }
-        return try await call(HostRequest.conversationEntries(request), as: ConversationEntries.self).entries
+        return try await call(HostRequest.conversationEntries(request), as: ConversationEntries.self)
     }
 
     /// The server's `answer`. Its Request id makes a resend after a lost channel apply once.

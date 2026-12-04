@@ -128,6 +128,9 @@ struct ChatConversation: Equatable {
     var entries: [ConversationEntry] = []
     /// In the order of their `before`.
     var markers: [Marker] = []
+    var turns: [Int: TurnSpan] = [:]
+    var clockOffset: TimeInterval = 0
+    var statusReceivedAt: Date?
     /// What each running sub-agent does now, by thread id: the latest `thread_activity` item of each.
     var activity: [String: ThreadActivity] = [:]
     /// A load of older Entries is on its way, so a scroll near the top asks for nothing more.
@@ -143,27 +146,38 @@ struct ChatConversation: Equatable {
 
     /// Takes what the feed sent: a new conversation id starts again, an Entry with the index of one held replaces it, and an
     /// Entry past a gap after the last one starts the list at it, since the feed sends only the last Entries of a long gap.
-    mutating func apply(_ items: [ConversationItem]) {
+    mutating func apply(_ items: [ConversationItem], receivedAt: Date) {
         for item in items {
             switch item {
             case .head(let new):
-                if new.id != head?.id {
+                let changedConversation = new.id != head?.id || new.agent != head?.agent
+                if changedConversation {
                     entries = []
                     markers = []
+                    turns = [:]
                     activity = [:]
                     olderFailed = false
                 }
+                if changedConversation || new.status != head?.status { statusReceivedAt = receivedAt }
+                clockOffset = ChatTiming.clockOffset(hostNow: new.now, receivedAt: receivedAt)
                 // The head names every open Approval, of a new conversation too: an `approval` item may come just before it.
                 approvals.removeAll { !new.approvals.contains($0.id) }
                 // A Transcript that got shorter: the Entries from `count` on are gone.
+                let shortened = entries.last.map { $0.entry.index >= new.count } == true
                 entries.removeAll { $0.entry.index >= new.count }
                 markers.removeAll { $0.before > new.count }
+                if shortened {
+                    let lastTurn = entries.last?.entry.turn ?? 0
+                    turns = turns.filter { $0.key < lastTurn }
+                }
                 head = new
             case .entry(let new):
                 insert([new])
             case .marker(let marker):
                 guard !markers.contains(marker) else { continue }
                 markers.insert(marker, at: markers.firstIndex { $0.before > marker.before } ?? markers.endIndex)
+            case .turn(let turn):
+                turns[turn.turn] = turn
             case .approval(let approval):
                 if let at = approvals.firstIndex(where: { $0.id == approval.id }) { approvals[at] = approval } else { approvals.append(approval) }
             case .approvalClosed(let closed):
@@ -205,7 +219,7 @@ struct ChatConversation: Equatable {
 final class ChatView {
     /// The target, `after`, `have`, and `watch`, which holds the hooks of the Pane's Approvals.
     typealias Watcher = (ConversationTarget, Int?, String?, Bool, @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
-    typealias Reader = (ConversationEntriesRequest) async throws -> [ConversationEntry]
+    typealias Reader = (ConversationEntriesRequest) async throws -> ConversationEntries
     typealias Answerer = (ApprovalAnswer) async throws -> ApprovalAnswerResult
     typealias Runner = @MainActor (ViewCommand) async throws -> String
     typealias Sayer = (ConversationSay) async throws -> Int?
@@ -269,6 +283,7 @@ final class ChatView {
     var head: ConversationHead? { shown.head }
     var entries: [ConversationEntry] { shown.entries }
     var markers: [Marker] { shown.markers }
+    var turns: [Int: TurnSpan] { shown.turns }
     var activity: [String: ThreadActivity] { shown.activity }
     /// The sub-agent whose conversation shows, nil for the Pane's.
     var thread: ThreadRef? { shown.thread?.ref }
@@ -314,7 +329,8 @@ final class ChatView {
     private func subscribeAgain(at index: Int) {
         let conversation = stack[index]
         let again = ChatConversation(serial: nextSerial(), thread: conversation.thread, head: conversation.head,
-                                     entries: conversation.entries, markers: conversation.markers, activity: conversation.activity,
+                                     entries: conversation.entries, markers: conversation.markers, turns: conversation.turns,
+                                     clockOffset: conversation.clockOffset, statusReceivedAt: conversation.statusReceivedAt, activity: conversation.activity,
                                      approvals: conversation.approvals)
         stack[index] = again
         let held = again.head?.id.flatMap { id in again.entries.last.map { (after: $0.entry.index, have: id) } }
@@ -347,14 +363,14 @@ final class ChatView {
     }
 
     /// Takes what the feed sent for the Pane's conversation.
-    func receive(_ items: [ConversationItem]) {
-        receive(items, into: stack[0].serial)
+    func receive(_ items: [ConversationItem], at receivedAt: Date = .now) {
+        receive(items, into: stack[0].serial, at: receivedAt)
     }
 
-    private func receive(_ items: [ConversationItem], into serial: Int) {
+    private func receive(_ items: [ConversationItem], into serial: Int, at receivedAt: Date = .now) {
         guard let at = stack.firstIndex(where: { $0.serial == serial }) else { return }
         var conversation = stack[at]
-        conversation.apply(items)
+        conversation.apply(items, receivedAt: receivedAt)
         guard conversation != stack[at] else { return }
         stack[at] = conversation
         if at == 0 {
@@ -406,14 +422,16 @@ final class ChatView {
         let request = ConversationEntriesRequest(conversation: id, .range(from: max(0, first - ConversationFeed.rangeCount), to: first - 1))
         let serial = conversation.serial
         Task { [weak self] in
-            let older: [ConversationEntry]?
-            do { older = try await reader(request) } catch { older = nil }
+            let older = try? await reader(request)
             self?.update(serial, id: id) { conversation in
                 conversation.loadingOlder = false
                 guard let older else { return conversation.olderFailed = true }
                 // Only Entries before the first held one: the list may have started again at a gap meanwhile.
                 guard let first = conversation.entries.first?.entry.index else { return }
-                conversation.entries = older.filter { $0.entry.index < first } + conversation.entries
+                conversation.entries = older.entries.filter { $0.entry.index < first } + conversation.entries
+                for olderTurn in older.turns ?? [] where conversation.turns[olderTurn.turn] == nil {
+                    conversation.turns[olderTurn.turn] = olderTurn
+                }
             }
         }
     }
@@ -425,7 +443,7 @@ final class ChatView {
               let reader else { return }
         let serial = conversation.serial
         Task { [weak self] in
-            guard let whole = try? await reader(ConversationEntriesRequest(conversation: id, .whole(index: index))).first,
+            guard let whole = try? await reader(ConversationEntriesRequest(conversation: id, .whole(index: index))).entries.first,
                   whole.entry.index == index else { return }
             self?.update(serial, id: id) { conversation in
                 guard let at = conversation.entries.firstIndex(where: { $0.entry.index == index }) else { return }
@@ -442,11 +460,16 @@ final class ChatView {
 
     // MARK: What it says besides the Entries
 
-    /// The Agent of the Pane and its Status, then how many of its sub-agents still run, for the line above the list.
-    var statusLine: String? {
-        guard let agent = stack[0].head?.agent else { return nil }
-        let line = stack[0].head?.status.map { "\(agent.displayName) · \($0.rawValue)" } ?? agent.displayName
-        return ChatSubagents.words(count: activeSubagents.count).map { line + " · " + $0 } ?? line
+    func statusLine(at now: Date, activeCount: Int) -> String? {
+        let pane = stack[0]
+        guard let agent = pane.head?.agent else { return nil }
+        var line = agent.displayName
+        if let status = pane.head?.status {
+            let since = ChatTiming.statusSince(status, entries: pane.entries, markers: pane.markers, turns: pane.turns)
+            let text = ChatTiming.since(since, now: now, clockOffset: pane.clockOffset, fallback: pane.statusReceivedAt)
+            line += " · \(status.rawValue) · \(text)"
+        }
+        return ChatSubagents.words(count: activeCount).map { line + " · " + $0 } ?? line
     }
 
     /// The sub-agents of the Pane's conversation that still run, counted from every Entry that the view holds, also the

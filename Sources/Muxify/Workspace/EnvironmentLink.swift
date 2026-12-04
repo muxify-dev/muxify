@@ -303,8 +303,8 @@ protocol EnvironmentLink: AnyObject {
     func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription
     /// `conversation_entries`: a range of at most `ConversationFeed.rangeCount` Entries of the conversation with the id that a
-    /// `head` named, cut as the pushed ones are, or one whole Entry. A link without `.conversation` throws `unsupported`.
-    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry]
+    /// `head` named, with its Turn Spans when available, or one whole Entry. A link without `.conversation` throws `unsupported`.
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> ConversationEntries
     /// `answer`: picks an option of an open Approval. A refusal says that another answer won or that the Approval closed.
     /// A link without `.approvals` throws `unsupported`.
     func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult

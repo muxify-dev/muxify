@@ -110,9 +110,9 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation", "turn-spans"])),
             try ProtocolLine.request(id: 1, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%1"))))),
             try ProtocolLine.item(id: 1, ConversationItem.head(head)),
-            try ProtocolLine.item(id: 1, ConversationTurn(turn: running)),
+            try ProtocolLine.item(id: 1, ConversationItem.turn(running)),
             try ProtocolLine.item(id: 1, ConversationItem.entry(entry)),
-            try ProtocolLine.item(id: 1, ConversationTurn(turn: finished)),
+            try ProtocolLine.item(id: 1, ConversationItem.turn(finished)),
             try ProtocolLine.item(id: 1, ConversationItem.marker(Marker(before: 1, kind: .compacted, at: now))),
             try ProtocolLine.request(id: 2, HostRequest.conversationEntries(range)),
             try ProtocolLine.ok(id: 2, ConversationEntries(entries: [entry], turns: [finished])),
@@ -790,7 +790,6 @@ final class ProtocolWireTests: XCTestCase {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
                                                    "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans"])
-        XCTAssertFalse(HostProtocol.macCapabilities.contains(HostCapability.turnSpans.rawValue))
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -839,7 +838,6 @@ final class ProtocolWireTests: XCTestCase {
         // `try?` would flatten a null item into a failure.
         do { _ = try frame.payload(ProtocolChunk.self); return true } catch {}
         do { _ = try frame.payload(ConversationItem.self); return true } catch {}
-        do { _ = try frame.payload(ConversationTurn.self); return true } catch {}
         do { _ = try frame.payload(FocusEvent.self); return true } catch {}
         do { _ = try frame.payload(TopicDetailItem.self); return true } catch {}
         do { _ = try frame.payload(EnvironmentItem.self); return true } catch {}
@@ -907,7 +905,7 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts"],
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans"],
                        "the Mac declares it, so the server serves it")
     }
 

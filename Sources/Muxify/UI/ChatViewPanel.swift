@@ -16,6 +16,7 @@ struct ChatViewPanel: View {
     private var planHeight: CGFloat { height > 0 ? height * 0.4 : fontSize(320) }
 
     var body: some View {
+        let active = chatView.activeSubagents
         VStack(spacing: 0) {
             if let thread = chatView.thread {
                 HStack(spacing: 8) {
@@ -35,13 +36,18 @@ struct ChatViewPanel: View {
                 .padding(.horizontal, 12)
                 .frame(height: fontSize(28))
                 Divider()
-            } else if let status = chatView.statusLine {
-                statusLine(status, active: chatView.activeSubagents)
+            } else if chatView.head?.agent != nil {
+                TimelineView(.periodic(from: .now, by: 30)) { _ in
+                    if let status = chatView.statusLine(at: .now, activeCount: active.count) {
+                        statusLine(status, active: active)
+                    }
+                }
                 Divider()
             }
             ListAndCards {
                 ZStack {
-                    ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, activity: chatView.activity, pending: chatView.pendingRows,
+                    ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, turns: chatView.turns,
+                                 activity: chatView.activity, pending: chatView.pendingRows,
                                  anchorKey: chatView.anchorKey,
                                  fontSize: fontSize(13))
                     if let empty = chatView.emptyState {
@@ -73,7 +79,7 @@ struct ChatViewPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
-        .onChange(of: chatView.activeSubagents.isEmpty) { _, none in if none { listsSubagents = false } }
+        .onChange(of: active.isEmpty) { _, none in if none { listsSubagents = false } }
         .background(Color(nsColor: .windowBackgroundColor))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-view")

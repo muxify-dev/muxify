@@ -209,16 +209,16 @@ final class FakeEnvironmentLink: EnvironmentLink {
 
     /// Every `conversation_entries` the store asked for.
     private(set) var conversationRequests: [ConversationEntriesRequest] = []
-    private var conversationAnswers: [CheckedContinuation<[ConversationEntry], Error>] = []
+    private var conversationAnswers: [CheckedContinuation<ConversationEntries, Error>] = []
 
     /// Waits for `answerConversationRequest`, as a request on a channel waits for the server's answer.
-    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> ConversationEntries {
         conversationRequests.append(request)
         return try await withCheckedThrowingContinuation { conversationAnswers.append($0) }
     }
 
     /// Answers the oldest `conversation_entries` that waits.
-    func answerConversationRequest(_ result: Result<[ConversationEntry], Error>) {
+    func answerConversationRequest(_ result: Result<ConversationEntries, Error>) {
         guard !conversationAnswers.isEmpty else { return }
         conversationAnswers.removeFirst().resume(with: result)
     }

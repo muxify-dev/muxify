@@ -444,6 +444,8 @@ public final class ChatAdapterProcess: @unchecked Sendable {
             follower.deliver(.item(item))
         case .marker, .approval, .approvalClosed, .threadActivity:
             follower.deliver(.item(item))
+        case .turn:
+            break
         }
     }
 

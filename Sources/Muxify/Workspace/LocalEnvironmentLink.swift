@@ -166,17 +166,17 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         nonisolated(unsafe) let onItems = onItems
-        let subscription = conversations.subscribe(target, after: after, have: have, approvals: true, watch: watch) { items in
+        let subscription = conversations.subscribe(target, after: after, have: have, approvals: true, watch: watch, turnSpans: true) { items in
             DispatchQueue.main.async { onItems(items) }
         }
         return EnvironmentSubscription { subscription.cancel() }
     }
 
     /// Reads the Transcript off the main thread (the feed does), from the tail that a subscription holds when one does.
-    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> ConversationEntries {
         switch request.selection {
-        case .range(let from, let to): return try await conversations.entries(of: request.conversation, from: from, to: to)
-        case .whole(let index): return [try await conversations.entry(of: request.conversation, at: index)]
+        case .range(let from, let to): return try await conversations.range(of: request.conversation, from: from, to: to, turnSpans: true)
+        case .whole(let index): return ConversationEntries(entries: [try await conversations.entry(of: request.conversation, at: index)])
         }
     }
 
