@@ -31,9 +31,9 @@ struct ApprovalCard: View {
     /// The plan's text, made once for the Approval: each redraw of the Chat View makes the card again, and each made the
     /// plan's lines again.
     @State private var planText = PlanText.Memo()
-    @FocusState private var fieldHasFocus: Bool
+    @State private var fieldHasFocus = false
     /// The question whose "Other…" field has Focus.
-    @FocusState private var otherHasFocus: String?
+    @State private var otherHasFocus: String?
 
     init(approval: Approval, answering: Bool, failure: String?, planHeight: CGFloat, text: Binding<String>, answer: @escaping (Pick) -> Void) {
         self.approval = approval
@@ -149,11 +149,10 @@ struct ApprovalCard: View {
 
     /// The field of a typed answer, as Claude Code's own "Type something": ↩ sends the answers once each question has one.
     private func otherField(_ question: Approval.Question) -> some View {
-        TextField("Your answer", text: Binding { picks.typed[question.id] ?? "" } set: { picks.type($0, of: question.id) })
-            .textFieldStyle(.roundedBorder)
-            .focused($otherHasFocus, equals: question.id)
-            .onSubmit { if picks.complete { answer(.answers(picks.answer)) } }
-            .accessibilityIdentifier("approval-other-text-\(question.id)")
+        InputField(text: Binding { picks.typed[question.id] ?? "" } set: { picks.type($0, of: question.id) }, prompt: "Your answer",
+                   font: .init(size: NSFont.systemFontSize), style: .rounded, identifier: "approval-other-text-\(question.id)",
+                   isFocused: Binding { otherHasFocus == question.id } set: { otherHasFocus = $0 ? question.id : otherHasFocus == question.id ? nil : otherHasFocus },
+                   onSubmit: { if picks.complete { answer(.answers(picks.answer)) } })
             // The field appears at the tap on "Other…": it takes Focus once it is in the window.
             .task { otherHasFocus = question.id }
     }
@@ -234,11 +233,9 @@ struct ApprovalCard: View {
     private func field(for option: Approval.Option) -> some View {
         let sends = Self.sends(text, in: approval)
         return HStack(spacing: 8) {
-            TextField(approval.kind == .plan ? "What should change?" : "Tell the Agent why (optional)", text: $text)
-                .textFieldStyle(.roundedBorder)
-                .focused($fieldHasFocus)
-                .onSubmit { if sends { answer(.option(option, text: text)) } }
-                .accessibilityIdentifier("approval-text")
+            InputField(text: $text, prompt: approval.kind == .plan ? "What should change?" : "Tell the Agent why (optional)",
+                       font: .init(size: NSFont.systemFontSize), style: .rounded, identifier: "approval-text", isFocused: $fieldHasFocus,
+                       onSubmit: { if sends { answer(.option(option, text: text)) } })
             Button(option.label.trimmingCharacters(in: CharacterSet(charactersIn: "…"))) { answer(.option(option, text: text)) }
                 .tint(option.style == .destructive ? .red : nil)
                 .disabled(!sends)

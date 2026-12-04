@@ -634,8 +634,10 @@ enum TestDriver {
             // field's frame, all in the field's points. An editor taller than its field draws text the field cuts off.
             let editors: [[String: String]] = NSApp.windows.filter(\.isVisible).compactMap { window in
                 guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return nil }
+                let field = editor.delegate as? NSTextField
                 return ["frame": NSStringFromRect(editor.frame), "visible": NSStringFromRect(editor.visibleRect),
-                        "field": NSStringFromRect((editor.delegate as? NSTextField)?.frame ?? .zero)]
+                        "field": NSStringFromRect(field?.frame ?? .zero),
+                        "identifier": field?.cell?.accessibilityIdentifier() ?? field?.accessibilityIdentifier() ?? ""]
             }
             return ["rows": [], "pressed": true, "responders": classes, "editors": editors]
         }

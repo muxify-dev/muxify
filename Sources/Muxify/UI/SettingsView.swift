@@ -341,12 +341,12 @@ private struct WordList: View {
             }
             let rest = choices.filter { !words.contains($0) }
             if choices.isEmpty {
-                TextField("Add", text: $custom).frame(width: 120).controlSize(.small)
-                    .onSubmit {
-                        let word = custom.trimmingCharacters(in: .whitespaces)
-                        if !word.isEmpty { change(words + [word]) }
-                        custom = ""
-                    }
+                InputField(text: $custom, prompt: "Add", font: .init(size: NSFont.smallSystemFontSize), style: .rounded, onSubmit: {
+                    let word = custom.trimmingCharacters(in: .whitespaces)
+                    if !word.isEmpty { change(words + [word]) }
+                    custom = ""
+                })
+                .frame(width: 120).controlSize(.small)
             } else if !rest.isEmpty {
                 Menu {
                     ForEach(rest, id: \.self) { word in Button(word) { change(words + [word]) } }
@@ -440,11 +440,7 @@ private struct DraftField: View {
     @State private var text = ""
 
     var body: some View {
-        TextField("", text: $text, prompt: Text(prompt))
-            .labelsHidden()
-            .textFieldStyle(.roundedBorder)
-            .fixedSize(horizontal: false, vertical: true)
-            .font(.system(.body, design: .monospaced))
+        InputField(text: $text, prompt: prompt, font: .init(size: NSFont.systemFontSize, monospaced: true), style: .rounded)
             .onAppear { text = value ?? "" }
             .onChange(of: text) { _, new in if new != (value ?? "") { change(new) } }
             .onChange(of: value) { _, new in
