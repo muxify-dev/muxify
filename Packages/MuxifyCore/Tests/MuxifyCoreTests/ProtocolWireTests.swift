@@ -810,7 +810,6 @@ final class ProtocolWireTests: XCTestCase {
                        "a set of Panes is in one order")
     }
 
-    /// ADR 0086: the consent key is optional, an older peer ignores it, and an absent key is no consent.
     func testTheRecreateWorktreesKeyIsOptionalAndCountsInTheRequestsFingerprint() throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

@@ -729,13 +729,15 @@ final class WorkspaceStore {
                 presenting: .leave(nextCard(leaving: .topic(id))))
     }
 
-    /// `allowsRecreating` is the user's click on the Reopen page, which says what Worktree it makes again: it sends the
-    /// consent with the request. Any other way in, such as a click on a Dormant card, the palette or the Sidebar, shows
-    /// that page first when the Topic needs a Worktree again, so the app never makes one that the user was not told of.
-    /// `worktrees.recreate_on_reopen` decides only where no page shows: the CLI and Reopen at launch.
-    func reopenTopic(_ id: String, _ choice: TopicReopening.Choice, allowsRecreating: Bool = false) {
-        if !allowsRecreating, remakesWorktrees(id, choice) { return showEmptyTopic(id) }
-        reopen(.topic(.id(id)), choice, recreateWorktrees: allowsRecreating)
+    /// Reopens the Topic, or shows its Reopen page instead when Reopen must make a Worktree again.
+    func reopenTopic(_ id: String, _ choice: TopicReopening.Choice) {
+        if remakesWorktrees(id, choice) { return showEmptyTopic(id) }
+        reopen(.topic(.id(id)), choice)
+    }
+
+    /// The Reopen page's buttons: the page named each Worktree that Reopen makes again, so the click consents.
+    func reopenTopicWithConsent(_ id: String, _ choice: TopicReopening.Choice) {
+        reopen(.topic(.id(id)), choice, recreateWorktrees: true)
     }
 
     private func remakesWorktrees(_ id: String, _ choice: TopicReopening.Choice) -> Bool {
@@ -840,6 +842,13 @@ final class WorkspaceStore {
         case forgetSettled
         /// Reopen at launch: the Location stays. Once the last one finishes, the App Window attaches as at any launch.
         case reopenedAtLaunch(BoardCardID)
+
+        /// A failure that ends the request with no message: Reopen at launch has only the Config's consent, so a Topic
+        /// that needs a Worktree again stays Dormant until the user opens its Reopen page.
+        func endsQuietly(_ failure: TopicFailure) -> Bool {
+            if case .reopenedAtLaunch = self { return failure.kind == .worktreeRecreationRefused }
+            return false
+        }
     }
 
     /// The one path for every Topic edit that the user asks for in the app. The app's unsaved memory goes to disk and to tmux first,
@@ -926,8 +935,7 @@ final class WorkspaceStore {
             readGeneration += 1
             readSnapshotPending = true
         case .failed(let failure):
-            // Reopen at launch has no consent but the Config's: a Topic that needs a Worktree again stays Dormant, with no message.
-            if case .reopenedAtLaunch = presentation, failure.kind == .worktreeRecreationRefused { break }
+            if presentation.endsQuietly(failure) { break }
             if let stepped { topicRequests.removeAll { $0.isMove(of: stepped) } }
             if case .newSession(let directory) = presentation { pendingOpenings[directory] = nil }
             if case .newTopic = presentation, failure.phase == .nothingChanged, ownsPalette {

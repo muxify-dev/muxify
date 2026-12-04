@@ -1019,8 +1019,6 @@ final class TopicServiceWorktreeTests: TopicServiceTestCase {
         XCTAssertEqual(try sessions(of: id), [])
     }
 
-    /// A Settled Topic `Ship` whose Worktree `app/ship` was removed with `muxify worktree remove`: its branch `ship` and its
-    /// Session stay, and the Session lost its record's id.
     private func settledWithRemovedWorktree(of app: SessionPath) throws -> (id: String, worktree: String, base: String) {
         let session = try addNewWorktree(of: app, start: .head, title: "Ship")
         let id = try XCTUnwrap(records().first?.id)

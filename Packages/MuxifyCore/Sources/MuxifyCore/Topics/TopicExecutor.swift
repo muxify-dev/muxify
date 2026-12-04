@@ -98,9 +98,6 @@ struct TopicExecutor {
     private var worktrees: MuxifyWorktrees { MuxifyWorktrees(scripts: LocalScripts()) }
     private var records: MuxifyWorktreeStore { MuxifyWorktreeStore(paths: paths) }
 
-    /// A Worktree that Reopen made again is a new folder with a new record (ADR 0062): it replaces the record that the
-    /// Session had, and any other that names the folder. It gets its sync again, and the command that runs its
-    /// postCreate hooks.
     private func setUpRestored(_ remade: TopicPlan.RemadeWorktree) throws -> String? {
         let worktree = remade.spec
         let repository = try worktrees.repository(at: worktree.repositoryPath)

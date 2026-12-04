@@ -95,9 +95,6 @@ enum TopicWorktrees {
                                directory: worktree.repositoryPath)) != nil
     }
 
-    /// Makes the Worktree again in a folder that is gone or empty. A branch that still exists is checked out as it is. A
-    /// branch that is gone starts again at `base`, so the recorded `base` stays true; with no `base`, at the HEAD
-    /// of the repository folder.
     public static func restore(_ worktree: TopicPlan.WorktreeSpec, base: String?) throws {
         let listed = try Shell.run(GitBinary.shared.executable, ["worktree", "list", "--porcelain"], directory: worktree.repositoryPath)
         let folder = Folder.local(worktree.path)
@@ -113,8 +110,6 @@ enum TopicWorktrees {
         _ = try Shell.run(GitBinary.shared.executable, arguments, directory: worktree.repositoryPath)
     }
 
-    /// The folder where git has `worktree`'s branch checked out, other than the Worktree's own folder, which Reopen
-    /// makes again.
     private static func checkedOutElsewhere(_ worktree: TopicPlan.WorktreeSpec) throws -> String? {
         let own = Folder.local(worktree.path)
         let listed = try Shell.run(GitBinary.shared.executable, ["worktree", "list", "--porcelain"], directory: worktree.repositoryPath)

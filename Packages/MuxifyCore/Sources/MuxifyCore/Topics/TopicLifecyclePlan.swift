@@ -116,7 +116,7 @@ public struct TopicReopening: Hashable {
         public let name: String
         public let directory: String
         public let branch: String?
-        /// The Worktree that Reopen makes again for this Session, when its folder is gone or another checkout took it.
+        /// The Worktree that Reopen makes again for this Session, when its folder is gone or holds something else.
         /// `directory` is already inside it. Nil when the Session needs none.
         public let remade: TopicPlan.RemadeWorktree?
         public let windows: [Window]
@@ -179,7 +179,7 @@ public struct TopicReopening: Hashable {
         var claimed: Set<String> = []
         sessions = try topic.sessions.map { remembered in
             let worktree = try Self.remade(remembered, folders: folders, made: &remade, claimed: &claimed)
-            let session = Self.rewriting(remembered, for: worktree)
+            let session = Self.relinked(remembered, to: worktree)
             guard let savedID = session["id"]?.string, !savedID.isEmpty, let savedName = session["name"]?.string,
                   let directory = session["directory"]?.string, !directory.isEmpty else { throw TopicEditFailure.invalidSessionPath }
             // Keep leaves the original alive. A recreated Session must not alias its identity.
@@ -209,10 +209,6 @@ public struct TopicReopening: Hashable {
         return saved.map { window($0, directory: directory) }
     }
 
-    /// The Worktree that Reopen makes again for `session`, or nil when `folders` shows it needs none. A folder that is
-    /// gone, or empty, gets it at `worktree_path`. A folder that another checkout took gets it at the next free
-    /// `<worktree_path>-2`, `-3`, ... when Muxify made the Worktree; the user's own checkout stays where it is. Sessions
-    /// of one `worktree_path` share one Worktree, so `made` keeps it; `claimed` holds the folders that Reopen makes.
     private static func remade(_ session: JSONValue, folders: WorktreeFolders, made: inout [String: TopicPlan.RemadeWorktree],
                                claimed: inout Set<String>) throws -> TopicPlan.RemadeWorktree? {
         guard let path = session["worktree_path"]?.string, let repository = session["repository_path"]?.string else { return nil }
@@ -244,9 +240,7 @@ public struct TopicReopening: Hashable {
         return path + "-\(number)"
     }
 
-    /// `session` as it is once Reopen makes `worktree`: linked to the record of the new Worktree, and with each folder
-    /// below the old `worktree_path` moved below the new one.
-    static func rewriting(_ session: JSONValue, for worktree: TopicPlan.RemadeWorktree?) -> JSONValue {
+    static func relinked(_ session: JSONValue, to worktree: TopicPlan.RemadeWorktree?) -> JSONValue {
         guard let worktree, var fields = session.object else { return session }
         fields[TopicWorktrees.idKey] = .string(worktree.recordID)
         guard let old = worktree.movedFrom else { return .object(fields) }
@@ -352,13 +346,12 @@ struct TopicReopenPlan {
             commands += Self.creating(session.name, in: session.directory, windows: session.windows,
                                       options: [("@muxify_topic", topic.id), ("@muxify_session_id", session.id)])
         }
-        // Making a Worktree again changes the user's repository, so it needs consent before anything changes.
         guard remade.isEmpty || remakesWorktrees else { throw TopicRequestError.worktreesNotRemade(remade) }
         var reopened = topic
         reopened.slug = slug
         reopened.settledAt = nil
         for (index, session) in reopening.sessions.enumerated() {
-            guard var fields = TopicReopening.rewriting(reopened.sessions[index], for: session.remade).object else { continue }
+            guard var fields = TopicReopening.relinked(reopened.sessions[index], to: session.remade).object else { continue }
             fields["id"] = .string(session.id)
             fields["name"] = .string(session.name)
             fields["base_name"] = .string(session.baseName)

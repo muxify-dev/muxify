@@ -63,11 +63,9 @@ struct ReopenChoiceView: View {
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
     }
 
-    /// What the page says before the click, which is the consent: the branch and folder of the Worktree it makes again,
-    /// and the folder it left when another checkout had it.
     static func warning(for worktree: TopicPlan.RemadeWorktree) -> String {
         func shown(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }
-        let moved = worktree.movedFrom.map { ", because another checkout has \(shown($0))" } ?? ""
+        let moved = worktree.movedFrom.map { ", because \(shown($0)) holds something else" } ?? ""
         return "Makes the Worktree again: checks out \(worktree.spec.branch) at \(shown(worktree.spec.path))" + moved
     }
 

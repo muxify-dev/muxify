@@ -104,8 +104,6 @@ final class ReopenAtLaunchTests: XCTestCase {
         }
     }
 
-    /// With `worktrees.recreate_on_reopen: false`, Reopen at launch has no consent to make a Worktree again. The Topic stays
-    /// Dormant, and the user sees no alert.
     @MainActor func testAReopenAtLaunchThatNeedsAWorktreeAgainIsRefusedAndSkippedSilently() async throws {
         var dormant = TopicRecord(id: "dormant", title: "Dormant")
         dormant.sessions = [.object(["id": .string("s-dormant"), "name": .string("work/dormant"), "directory": .string("/tmp")])]
@@ -138,6 +136,6 @@ final class ReopenAtLaunchTests: XCTestCase {
                        "Makes the Worktree again: checks out ship at /work/trees/app/ship")
         let moved = TopicPlan.WorktreeSpec(repositoryPath: "/work/app", path: "/work/trees/app/ship-2", branch: "ship")
         XCTAssertEqual(ReopenChoiceView.warning(for: .init(spec: moved, base: nil, recordID: "r", movedFrom: "/work/trees/app/ship")),
-                       "Makes the Worktree again: checks out ship at /work/trees/app/ship-2, because another checkout has /work/trees/app/ship")
+                       "Makes the Worktree again: checks out ship at /work/trees/app/ship-2, because /work/trees/app/ship holds something else")
     }
 }

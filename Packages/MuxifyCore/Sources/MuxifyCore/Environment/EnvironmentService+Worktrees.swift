@@ -144,8 +144,6 @@ extension EnvironmentService {
         return only
     }
 
-    /// Every Topic keeps its Sessions in the removed Worktree, each without the id of its record. A Session that is
-    /// Dormant or Settled still has its `worktree_path`, `branch` and base, so Reopen makes the Worktree again.
     private func unlinkSessions(from record: MuxifyWorktreeRecord) throws {
         let records = try store.read().records
         for topic in records {

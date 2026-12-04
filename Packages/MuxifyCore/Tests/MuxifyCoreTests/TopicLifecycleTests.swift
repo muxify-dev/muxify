@@ -162,7 +162,6 @@ final class TopicLifecycleTests: XCTestCase {
         ], "the Launcher resumes the Agent, the Resume Command runs, and a Claude mark with no conversation is typed by its command line")
     }
 
-    /// A remembered Session in the Worktree `path`, working in `directory`, with one Window and one Pane there.
     private func worktreeSession(_ name: String, path: String, directory: String, created: Bool, recordID: String? = nil) -> JSONValue {
         var fields: [String: JSONValue] = [
             "id": .string("id-" + name), "name": .string(name), "directory": .string(directory), "repository_path": .string("/work/game"),
@@ -231,7 +230,7 @@ final class TopicLifecycleTests: XCTestCase {
                 XCTAssertEqual(refused.map(\.spec), [moved.spec, gone.spec])
                 
                 XCTAssertEqual("\(error)", "Reopen must make a Worktree again, and the Config does not allow it: the branch ship at /w/ship-3 "
-                               + "(another checkout has /w/ship); the branch ship at /w/gone. Allow it for this request with --recreate-worktrees, "
+                               + "(/w/ship holds something else); the branch ship at /w/gone. Allow it for this request with --recreate-worktrees, "
                                + "or for all requests with worktrees.recreate_on_reopen: true in the Config.")
             }
         }

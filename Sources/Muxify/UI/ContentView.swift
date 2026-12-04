@@ -446,7 +446,7 @@ private struct TerminalArea: View {
                 switch (store.reopening(id, .reopen), store.reopening(id, .startFresh)) {
                 case (.success(let reopen)?, .success(let startFresh)?) where !reopen.sessions.isEmpty && topic.state != .empty:
                     ReopenChoiceView(store: store, reopen: reopen.sessions, startFresh: startFresh.sessions) {
-                        store.reopenTopic(id, $0, allowsRecreating: true)
+                        store.reopenTopicWithConsent(id, $0)
                     }
                 case (.failure(let error)?, _):
                     Text("This Topic cannot be reopened. \(String(describing: error))")

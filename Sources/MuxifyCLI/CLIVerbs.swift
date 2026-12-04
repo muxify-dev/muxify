@@ -727,7 +727,7 @@ enum CLIVerbs {
                 change.
                 When a Session's Worktree is gone, for example after worktree remove, the
                 command makes it again: it checks out the Session's branch at its folder, or
-                at the next free folder when another checkout has it. A branch that is gone
+                at the next free folder when something else is in it. A branch that is gone
                 starts again at the Session's base commit. Making a Worktree again needs
                 consent: --recreate-worktrees gives it for this command, and
                 worktrees.recreate_on_reopen in the Config (true by default) gives it for

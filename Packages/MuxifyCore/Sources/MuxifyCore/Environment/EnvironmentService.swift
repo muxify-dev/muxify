@@ -557,7 +557,7 @@ public enum TopicRequestError: Error, CustomStringConvertible {
             return "The Worktree \(worktree) has uncommitted changes. Commit or remove them, or keep the Worktree."
         case .worktreesNotRemade(let worktrees):
             let list = worktrees.map { worktree in
-                "the branch \(worktree.spec.branch) at \(worktree.spec.path)" + (worktree.movedFrom.map { " (another checkout has \($0))" } ?? "")
+                "the branch \(worktree.spec.branch) at \(worktree.spec.path)" + (worktree.movedFrom.map { " (\($0) holds something else)" } ?? "")
             }
             return "Reopen must make a Worktree again, and the Config does not allow it: \(list.joined(separator: "; ")). "
                 + "Allow it for this request with --recreate-worktrees, or for all requests with worktrees.recreate_on_reopen: true in the Config."

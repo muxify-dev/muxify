@@ -1525,7 +1525,7 @@ The Worktrees' folders stay where they are.
 Reopen and Start Fresh make a Worktree again when a Session's folder is gone, for
 example after Remove Worktree: they check out the Session's branch at its
 `worktree_path`, write a new record and link the Session to it. A branch that is gone
-starts again at the Session's base commit. When another checkout has the folder, they
+starts again at the Session's base commit. When something else is in the folder, they
 use the next free folder, `<path>-2`, `<path>-3` and so on, and move the Session's
 folders with it. They stop before any change when git has the branch checked out in
 another folder, or when the base commit is gone. `recreate_on_reopen` is the consent

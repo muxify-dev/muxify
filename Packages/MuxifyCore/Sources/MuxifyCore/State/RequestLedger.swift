@@ -87,7 +87,6 @@ public struct PendingRequest: Equatable, Sendable {
         let expectedSessionIDs: [String]?
         /// Sorted: a set has no order of its own.
         let expectedPaneIDs: [String]?
-        /// Written only when true, so the Request ids of earlier Requests keep their fingerprints.
         let recreateWorktrees: Bool
 
         func encode(to encoder: Encoder) throws {

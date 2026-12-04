@@ -34,7 +34,6 @@ struct RequestInvocation: Equatable {
         case tag(TopicTagChange)
         case rename(title: String)
         /// A Dormant or Settled Topic has no Pane, so these take only `--topic`, or a Dormant Board Session by its id.
-        /// `recreateWorktrees` is `--recreate-worktrees`: the request itself allows making a removed Worktree again.
         case reopen(recreateWorktrees: Bool = false)
         case startFresh(recreateWorktrees: Bool = false)
         /// `topic` is an open Topic's id or label. `session` chooses its destination Session; `newSession` makes one.
@@ -128,7 +127,6 @@ struct RequestInvocation: Equatable {
 
         var needsTarget: Bool { !targets.isEmpty }
 
-        /// True for `topic reopen` and `topic start-fresh` with `--recreate-worktrees`.
         var recreatesWorktrees: Bool {
             switch self {
             case .reopen(let recreates), .startFresh(let recreates): return recreates
@@ -529,7 +527,6 @@ extension RequestInvocation {
                 if let name = change.sessionName { line(name) }
             case .changed(let change):
                 if let id = change.topicID ?? change.window?.rawValue ?? change.sessionName { line(id) }
-                // After the id, so that a script that reads the first line keeps reading the Topic's id.
                 for worktree in change.madeWorktrees ?? [] { line("Made the Worktree \(worktree.path) again on \(worktree.branch)") }
             case .worktrees(let worktrees):
                 // One line each: name, branch, state, path, the Sessions that use it, and its Topic.

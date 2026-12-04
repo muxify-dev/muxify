@@ -132,7 +132,7 @@ public enum TopicPlan {
         public var setup = Setup.none
     }
 
-    /// A Worktree that Reopen makes again for a remembered Session whose folder is gone, or taken by another checkout.
+    /// A Worktree that Reopen makes again for a remembered Session whose folder is gone, or holds something else.
     public struct RemadeWorktree: Hashable, Sendable {
         /// Where git makes it, on the remembered branch. `spec.path` is the remembered `worktree_path`, or the next
         /// free folder after it when `movedFrom` is set.
@@ -141,7 +141,7 @@ public enum TopicPlan {
         public let base: String?
         /// Its Muxify Worktree record's id: the Session's own `worktree_id` when it has one, else a new one.
         public let recordID: String
-        /// The remembered `worktree_path`, when another checkout sits there.
+        /// The remembered `worktree_path`, when something else holds that folder.
         public let movedFrom: String?
     }
 
