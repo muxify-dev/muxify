@@ -165,10 +165,8 @@ class GitViewFixture(unittest.TestCase):
         # The editor writes its file and line to a file, then stays, as a real editor would.
         cls.editor_out = s.root/'editor.out'
         command = "printf '%s\\n%s\\n' {file} {line} > " + shlex.quote(str(cls.editor_out)) + '; sleep 60'
-        # Every folder of projects/ is a Session Path, so a Worktree beside the fixture has a Go to… row.
         (s.root/'config/muxify/config.yaml').write_text('git_view:\n  editor: ' + json.dumps(command) + '\n'
-                                                       '  services:\n    git.muxify.test: github:git.muxify.test\n'
-                                                       'sessions:\n  paths:\n    - path: ' + str(s.root/'projects') + '/*\n')
+                                                       '  services:\n    git.muxify.test: github:git.muxify.test\n')
         s.launch(LAUNCH_ARGS)
         s.wait_shown(cls.window)
 
@@ -238,13 +236,22 @@ class GitViewFixture(unittest.TestCase):
         """Turns Diagnostics on until the check ends, so the driver counts the bodies drawn."""
         config = self.s.root/'config/muxify/config.yaml'
         original = config.read_text()
-        self.addCleanup(config.write_text, original)
         log = lambda: ''.join(path.read_text(errors='replace') for path in (self.s.root/'logs').glob('muxify-*.log'))
-        # An earlier check may have turned it on already: wait for this Config's own line, or its reload would come
-        # during the count.
+        off = lambda: sum(1 for line in log().splitlines() if line.endswith(' off'))
+
+        def turn_off():
+            # The app reads the Config every 2 seconds and applies only what the file holds then, so an off that the
+            # next check overwrote with on before that read never reaches the app. Wait for the app's own off line,
+            # so the next check starts from Diagnostics off.
+            before = off()
+            config.write_text(original)
+            wait(lambda: off() > before, 'Diagnostics did not turn off', 10)
+
         turned_on = lambda: log().count('on: pid %d' % self.s.pid)
         before = turned_on()
+        self.addCleanup(turn_off)
         config.write_text(original + 'diagnostics:\n  enabled: true\n')
+        # Wait for this Config's own line, or its reload would come during the count.
         wait(lambda: turned_on() > before, 'Diagnostics did not turn on', 10)
 
     def toolbar(self, rs=None):
@@ -273,16 +280,34 @@ class GitViewFixture(unittest.TestCase):
     def back_to_main(self):
         self.git('checkout', '-q', 'main')
 
-    def add_worktree(self, name):
-        """A Worktree of the fixture beside it, with a new branch of the same name checked out in it."""
-        path = self.repo.parent/('fixture-' + name)
-        self.git('worktree', 'add', '-q', '-b', name, str(path))
-        self.addCleanup(self.git, 'branch', '-q', '-D', name)
-        self.addCleanup(self.git, 'worktree', 'remove', '--force', str(path))
-        return path
-
     def back_to_fixture_window(self):
         self.s.show(self.window)
+
+    def windows(self):
+        """The Windows of the fixture's Session."""
+        return set(self.s.tmux('list-windows', '-t', self.session + ':', '-F', '#{window_id}').split())
+
+    def press_e(self):
+        """Performs e, and returns the Window it opened and the file and line the editor command got. The app
+        switches to the new Window."""
+        self.editor_out.unlink(missing_ok=True)
+        before = self.windows()
+        self.key('e')
+        wait(lambda: self.windows() - before, 'e did not open a Window', seconds=10)
+        (new,) = self.windows() - before
+        self.s.wait_shown(new)
+        wait(self.editor_out.exists, 'the editor command did not run', seconds=10)
+        file, line = self.editor_out.read_text().split('\n')[:2]
+        self.assertEqual(self.s.tmux('display-message', '-p', '-t', new, '#{session_id}'), self.session, 'e opened a Window in another Session')
+        self.assertEqual(self.s.tmux('display-message', '-p', '-t', new, '#{pane_current_path}'), str(self.repo.resolve()),
+                         'the editor does not run in the repository root')
+        return new, file, int(line)
+
+    def leave(self, new):
+        """Closes the editor's Window and goes back to the one with the Git View, which is as it was left."""
+        self.s.tmux('kill-window', '-t', new)
+        self.s.show(self.window)
+        self.assertTrue(self.is_open(), 'the Git View did not stay open in the Window it was left in')
 
     def prompt_label(self, rs=None):
         return self.s.row('git-prompt', rs).get('accessibilityLabel')

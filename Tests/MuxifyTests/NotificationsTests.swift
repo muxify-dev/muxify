@@ -234,6 +234,38 @@ final class NotificationsTests: XCTestCase {
         }
     }
 
+    /// With Manual Read, an Agent asks for an Approval and the user reads it before the store reads the blocked Status.
+    /// The Read covers that Status, so the store does not make the Agent Unread again. A later update still makes an
+    /// Agent Unread.
+    @MainActor func testAReadCoversTheStatusThatTheStoreDidNotReadYet() async {
+        let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "app/topic", topicID: "a", activePaneID: "%1")
+        func snapshot(_ first: String, unread: Bool, _ second: String) -> TmuxSnapshot {
+            let panes = [("%1", first, unread), ("%2", second, false)].map { id, status, unread in
+                TmuxPane(id: id, windowID: "@1", command: "sleep", agent: "claude", agentStatus: status, unread: unread)
+            }
+            return TmuxSnapshot(windows: [window], clients: [], panes: panes, serverRunning: true, serverID: "test")
+        }
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: [TopicRecord(id: "a", title: "A")])), .snapshot(snapshot("done", unread: true, "working"))]
+        link.snapshotAnswer = snapshot("done", unread: true, "working")
+        let pane = PaneID(rawValue: "%1")!
+        // The Agent was blocked when the Read was written.
+        link.requestAnswer = { _ in
+            link.snapshotAnswer = snapshot("blocked", unread: false, "working")
+            return .readChanged(TopicReadChange(paneIDs: [pane], agentStatuses: [pane: "blocked"]))
+        }
+        let store = store(on: link, config: "notifications:\n  manual_read: true\n")
+        store.changeRead(.read, in: .pane("%1"))
+        await eventually("Mark Read sent nothing") { link.requests.count == 1 && !store.changingTopic }
+        link.send(.snapshot(snapshot("blocked", unread: false, "working")))
+        link.snapshotAnswer = snapshot("blocked", unread: false, "done")
+        link.send(.snapshot(snapshot("blocked", unread: false, "done")))
+        // The store sends its tmux commands in order, so the later update's mark comes after any mark of the first Agent.
+        func marked(_ id: String) -> Bool { link.commands.contains(.setAgentUnread([PaneUnread(pane: id, unread: true)])) }
+        await eventually("the other Agent's done update did not make it Unread") { marked("%2") }
+        XCTAssertFalse(marked("%1"), "the blocked Status that the Read covered made the Agent Unread again")
+    }
+
     func testMarkReadOfAZoomedPaneSaysInItsPillWhatTheZoomHides() throws {
         let refused = try XCTUnwrap(Pill(readRefusal: .onlyHiddenByZoom(hiddenPanes: 1), in: .pane("%1")))
         XCTAssertEqual([refused.kind.rawValue, refused.title, refused.value],

@@ -11,17 +11,26 @@ Run from the repo root after `make build`:
 
 import contextlib
 import json
+import sys
 import time
 import unittest
 
-from scripts.verify.sandbox import frame, wait, e2e
+from scripts.verify.sandbox import REPO, frame, wait, e2e
 from scripts.verify.topics_sidebar import REFRESH_LIMIT, SHELL, TopicsSidebar, remembered_session
+
+COLOUR_PROBE = REPO/'scripts/verify/fixtures/colour_probe.py'
 
 AGENT_WINDOW = ('#{session_name}|#{@muxify_topic}|#{window_id}|#{pane_id}|#{pane_pid}|#{pane_current_command}|'
                 '#{@muxify_agent}|#{@muxify_agent_status}|#{@muxify_agent_conversation}|#{@muxify_tabs}|'
                 '#{@muxify_active_tab}|#{@muxify_browser}')
 AGENT_WINDOW_FIELDS = ['session', 'topic', 'window', 'pane', 'pane_pid', 'command', 'agent', 'status', 'conversation',
                        'tabs', 'active_tab', 'browser']
+
+
+def is_light(colour):
+    """Whether tmux takes the `rgb:rrrr/gggg/bbbb` background for a light colour scheme."""
+    red, green, blue = (int(part[:2], 16) for part in colour[len('rgb:'):].split('/'))
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 127
 
 
 @contextlib.contextmanager
@@ -322,22 +331,6 @@ class TopicsCardsSidebar(TopicsSidebar):
             self.s.tmux('new-window', '-d', '-t', sid + ':', '-c', str(self.beta), SHELL)
         return self.s.tmux('list-windows', '-t', sid, '-F', '#{window_id}').split()
 
-    @e2e('seam:tmux-client')
-    def test_pressing_another_topics_card_header_goes_to_the_topic_and_opens_its_card(self):
-        s = self.s
-        self.write_topic('card-press', 'Card press')
-        sid = self.new_session('card-press', self.beta, topic='card-press')
-        window = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
-        base = s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}')
-        self.select_window(base)
-        self.s.wait_shown(base)
-        s.wait_rows(lambda rs: s.has('topic-card-press', rs), 'the Topic has no card')
-        s.act('press', 'topic-card-press')
-        s.wait_shown(window)
-        rs = s.wait_rows(lambda rs: s.has('topic-window-' + window, rs), 'pressing the header did not open the card')
-        self.assertTrue(s.row('topic-card-press', rs).get('accessibilityValue', '').startswith('expanded'),
-                        self.describe('topic-card-press', rs))
-
     def test_pressing_the_header_closes_the_card_of_the_active_topic(self):
         s = self.s
         self.write_topic('card-close', 'Card close')
@@ -445,18 +438,168 @@ class TopicsCardsSidebar(TopicsSidebar):
              seconds=10)
 
     @e2e('seam:tmux-client')
-    def test_a_click_on_another_session_card_goes_to_the_sessions_active_window(self):
+    def test_the_app_moves_the_terminals_client_and_follows_tmux_when_tmux_moves_it(self):
+        """One row for each way the app moves the Terminal's Client, and for each way tmux moves it. Each row makes its
+        own Sessions and puts the Client on the Window it starts from. The cleanups after each row kill those Sessions,
+        which moves the Client back to base, so no row depends on another row or check."""
+        for row in [self.a_click_on_a_header_window_switches_to_it_and_the_header_follows_tmux,
+                    self.a_press_on_a_pane_row_makes_that_pane_active,
+                    self.a_press_on_another_topics_card_header_goes_to_its_window_and_opens_the_card,
+                    self.a_click_on_another_session_card_goes_to_its_active_window,
+                    self.a_switch_that_muxify_starts_answers_with_muxifys_colours,
+                    self.after_the_shown_window_closes_the_app_stays_on_the_window_tmux_chose]:
+            with self.subTest(row.__name__):
+                try:
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def terminal_window(self):
+        """The Window of the Terminal's Client; the app's control Clients are not it."""
+        listed = self.s.tmux('list-clients', '-F', '#{client_control_mode}|#{window_id}')
+        return next((line.split('|')[1] for line in listed.splitlines() if line.startswith('0|')), None)
+
+    def a_click_on_a_header_window_switches_to_it_and_the_header_follows_tmux(self):
         s = self.s
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        sid = self.new_session('card-session-click', self.beta)
+        sid = self.new_session('client-header', self.beta)
         first, second = self.windows(sid, 2)
+        s.show(first)
+        s.wait_rows(lambda rs: s.has('header-window-' + second, rs), 'the header does not list the second Window')
+        s.act('click', 'header-window-' + second)
+        wait(lambda: self.terminal_window() == second,
+             lambda: 'a click on the header Window did not move the Client to %s: it is on %s' % (second, self.terminal_window()))
+        s.wait_rows(lambda rs: s.row('header-window-' + second, rs).get('accessibilityValue') == 'selected',
+                    'the header does not select the clicked Window')
+        self.select_window(first)
+        s.wait_rows(lambda rs: s.row('header-window-' + first, rs).get('accessibilityValue') == 'selected',
+                    'the header did not follow tmux to the first Window')
+
+    def show_panes(self, shown, probe):
+        """Sets View > Show Panes. probe is a Pane row that shows only while it is on."""
+        if self.s.has(probe) != shown:
+            self.s.press_menu_item('Show Panes')
+        self.s.wait_rows(lambda rs: self.s.has(probe, rs) == shown,
+                         'Show Panes is not %s: no change to %s' % ('on' if shown else 'off', probe))
+
+    def a_press_on_a_pane_row_makes_that_pane_active(self):
+        s = self.s
+        self.write_topic('client-pane', 'Client pane')
+        sid = self.new_session('client-pane', self.beta, topic='client-pane')
+        window, first = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id} #{pane_id}').split()
+        second = s.tmux('split-window', '-t', window, '-P', '-F', '#{pane_id}', '-c', str(self.beta), SHELL)
+        active = lambda pane: s.tmux('display-message', '-p', '-t', pane, '#{pane_active}') == '1'
+        s.show(window)
+        self.addCleanup(self.show_panes, False, 'pane-' + first)
+        self.show_panes(True, 'pane-' + first)
+        self.assertTrue(active(second), 'fixture: the new split is not the active Pane')
+        s.act('press', 'pane-' + first)
+        wait(lambda: active(first), 'a press on pane-%s did not make it the active Pane' % first)
+        s.wait_rows(lambda rs: s.row('pane-' + first, rs).get('accessibilityValue') == 'active',
+                    'the Pane row does not follow the active Pane')
+
+    def a_press_on_another_topics_card_header_goes_to_its_window_and_opens_the_card(self):
+        s = self.s
+        self.write_topic('client-card', 'Client card')
+        sid = self.new_session('client-card', self.beta, topic='client-card')
+        window = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
+        s.show(s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}'))
+        self.find('topic-client-card', 'the Topic has no card')
+        s.act('press', 'topic-client-card')
+        wait(lambda: self.terminal_window() == window,
+             lambda: 'a press on the card header did not move the Client to %s: it is on %s' % (window, self.terminal_window()))
+        s.wait_shown(window)
+        rs = s.wait_rows(lambda rs: s.has('topic-window-' + window, rs), 'a press on the header did not open the card')
+        self.assertTrue(self.expanded('topic-client-card', rs), self.describe('topic-client-card', rs))
+
+    def a_click_on_another_session_card_goes_to_its_active_window(self):
+        s = self.s
+        self.addCleanup(s.show_sidebar_mode, 'board')
+        sid = self.new_session('client-session', self.beta)
+        _, second = self.windows(sid, 2)
         s.tmux('select-window', '-t', second)
-        base = s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}')
-        self.select_window(base)
-        wait(lambda: base in self.client_windows(), 'the client did not move to ' + base, seconds=10)
-        self.s.show_sidebar_mode('sessions')
+        s.show(s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}'))
+        s.show_sidebar_mode('sessions')
         self.find('session-' + sid)
         s.act('click', 'session-' + sid)
-        wait(lambda: second in self.client_windows(),
-             'a click on the Session card did not go to its active Window %s: client on %s' % (second, self.client_windows()),
-             seconds=10)
+        wait(lambda: self.terminal_window() == second,
+             lambda: 'a click on the Session card did not move the Client to its active Window %s: it is on %s'
+             % (second, self.terminal_window()))
+
+    def probe_session(self, name):
+        """A Session whose Pane runs fixtures/colour_probe.py; returns its log, one line per notice and per answer."""
+        log = self.s.root/(name + '.log')
+        log.touch()
+        sid = self.s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', name, '-x', '80', '-y', '24',
+                          '%s %s %s' % (sys.executable, COLOUR_PROBE, log))
+        self.addCleanup(self.end_session, sid)
+        return log
+
+    def a_switch_that_muxify_starts_answers_with_muxifys_colours(self):
+        """ADR 0095. tmux 3.8 tells a program with mode 2031 of the new colour scheme at the switch, and the program
+        asks at once, as Claude Code does. Muxify runs its switch on the Listener after its Colour Report, so the answer
+        at the notice is Muxify's. Another screen in the probe's Session reports a colour of the other kind first, so
+        the switch changes the colour scheme and sends a notice."""
+        s = self.s
+        lines = lambda log: log.read_text().splitlines()
+        answers = lambda log: [line.split()[1] for line in lines(log) if line.startswith('answer ')]
+        window = lambda session: s.tmux('display-message', '-p', '-t', session + ':', '#{window_id}')
+        # tmux answers black for a Pane that no screen reported, and Muxify's default themes are never black.
+        shown = self.probe_session('client-colour-shown')
+        s.show(window('client-colour-shown'))
+        def settled():
+            got = answers(shown)[-3:]
+            return got[-1] if len(got) == 3 and len(set(got)) == 1 and got[-1] != 'rgb:0000/0000/0000' else None
+        muxify = wait(settled, lambda: 'the shown Session answered no settled colour: %s' % lines(shown)[-5:])
+
+        log = self.probe_session('client-colour-switch')
+        screen = s.tmux_control('client-colour-switch')
+        self.addCleanup(screen.terminate)
+        wait(lambda: answers(log), 'the probe did not start')
+        other = 'rgb:0000/0000/0000' if is_light(muxify) else 'rgb:ffff/ffff/ffff'
+        pane = s.tmux('display-message', '-p', '-t', 'client-colour-switch:', '#{pane_id}')
+        def report(colour):
+            screen.stdin.write(('refresh-client -r "%s:\\033]11;%s\\033\\\\"\n' % (pane, colour)).encode())
+            screen.stdin.flush()
+        # tmux answers black, a dark colour scheme, for a Pane that no screen reported. With a light Muxify, the other
+        # screen's black would then change nothing and send no notice. So the screen reports Muxify's colour first.
+        report(muxify)
+        wait(lambda: answers(log)[-1:] == [muxify], lambda: 'the probe did not get the screen\'s first colour: %s' % lines(log)[-5:])
+        start = len(lines(log))
+        report(other)
+        wait(lambda: 'notice' in lines(log)[start:] and answers(log)[-1:] == [other],
+             lambda: 'the probe was not told the other screen\'s colour scheme: %s' % lines(log)[-5:])
+        before = len(lines(log))
+
+        s.show(window('client-colour-switch'))
+
+        def at_notice():
+            after = lines(log)[before:]
+            notice = after.index('notice') if 'notice' in after else None
+            return next((line for line in after[notice:] if line.startswith('answer ')), None) if notice is not None else None
+        answer = wait(at_notice, lambda: 'the switch sent the program no notice of Muxify\'s colour scheme: %s'
+                      % lines(log)[before:][-5:])
+        self.assertEqual(answer, 'answer ' + muxify, 'the program that asked at the switch\'s notice got other colours')
+        wait(lambda: answers(log)[-1:] == [muxify],
+             lambda: 'the switch that Muxify started did not keep Muxify\'s colours: %s' % lines(log)[before:][-5:])
+
+    def after_the_shown_window_closes_the_app_stays_on_the_window_tmux_chose(self):
+        s = self.s
+        sid = self.new_session('client-close', self.beta)
+        first, second, third = self.windows(sid, 3)
+        # Shown in this order, tmux's last Window is the third, while the closed Window's earlier index neighbour is
+        # the first: a Muxify that picks by index would move the Client away from tmux's choice.
+        for window in (first, third, second):
+            s.show(window)
+        flags = s.tmux('list-windows', '-t', sid, '-F', '#{window_id} #{window_last_flag}')
+        self.assertIn(third + ' 1', flags.splitlines(), 'tmux\'s last Window is not the third: %s' % flags)
+        s.tmux('kill-window', '-t', second)
+        wait(lambda: self.terminal_window() == third,
+             lambda: 'tmux did not move the Client to %s: it is on %s' % (third, self.terminal_window()))
+        s.wait_shown(third)
+        seen = set()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            seen.add(self.terminal_window())
+            # absence: the app does not move the Client away from tmux's choice after the close.
+            time.sleep(.1)
+        self.assertEqual(seen, {third}, 'the Client left tmux\'s choice %s after the close' % third)

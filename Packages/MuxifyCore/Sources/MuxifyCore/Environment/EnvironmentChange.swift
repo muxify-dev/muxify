@@ -138,6 +138,22 @@ public struct EnvironmentState: Equatable {
         }
     }
 
+    /// Puts the Sessions of `snapshot` in place of these Sessions, as the server showed them: without the stamp of the
+    /// snapshot's reader on each Window. Each Session keeps the command lines that these events gave it, because the
+    /// reader of `snapshot` reads them on its own schedule. True when the Sessions changed.
+    @discardableResult
+    public mutating func takeSessions(of snapshot: TmuxSnapshot) -> Bool {
+        var snapshot = snapshot
+        for index in snapshot.windows.indices { snapshot.windows[index].sourceID = "" }
+        var next = Self.sessions(in: snapshot)
+        for (id, session) in sessions where next[id] != nil {
+            next[id]?.commandLines = session.commandLines
+        }
+        guard next != sessions else { return false }
+        sessions = next
+        return true
+    }
+
     /// The events that bring this state to `snapshot`: a Session that differs, one that is gone, and the server when
     /// it differs. With `all`, every Session and the server.
     public func changes(to snapshot: TmuxSnapshot, home: String, hostName: String = Tmux.hostName,

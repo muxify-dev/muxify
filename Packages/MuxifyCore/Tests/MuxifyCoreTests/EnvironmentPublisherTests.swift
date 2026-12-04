@@ -121,6 +121,96 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         try await expectOnly("topic first", from: recorder, "a write by the publisher's own process")
     }
 
+    func testAChangeBackToTheLastReadIsAnEventAfterTheSubscriberReadTheChangeBetween() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "exec sleep 600"])
+        let work = "session " + (try sessionID("work"))
+        // No Listener: no notification makes a read between the steps, as none came when tmux's format subscription
+        // did not see the mark that was gone for less than its second.
+        let recorder = Recorder()
+        let publisher = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),
+                                             delivery: DispatchQueue(label: "test.environment-events"),
+                                             startControlClient: { _, _, _, _ in throw TmuxError.notReady })
+        publishers.append(publisher)
+        publisher.start(recorder.add)
+        await publisher.read()
+        try server.run(["set-option", "-p", "-t", "work:", Tmux.agentUnreadOption, "1"])
+        await publisher.read()
+        recorder.clear()
+
+        // Muxify reads the Agent, and only the store reads the server before the Agent is Unread again.
+        try server.run(["set-option", "-pu", "-t", "work:", Tmux.agentUnreadOption])
+        publisher.subscriberRead(try server.snapshot())
+        try server.run(["set-option", "-p", "-t", "work:", Tmux.agentUnreadOption, "1"])
+        await publisher.read()
+        XCTAssertEqual(recorder.keys, [work], "the Agent that is Unread again did not reach the subscriber")
+
+        recorder.clear()
+        publisher.subscriberRead(try server.snapshot())
+        await publisher.read()
+        XCTAssertEqual(recorder.keys, [], "a read of the server as the subscriber read it sent events")
+    }
+
+    func testAChangeBackComesAboutASecondAfterTheSubscriberReadTheStateBetweenAndNotOnlyAtTheWholeRead() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "exec sleep 600"])
+        let work = "session " + (try sessionID("work"))
+        // A Listener that tells nothing, as tmux's format subscription tells nothing of a mark that was gone for less
+        // than its check: only the whole read every 5 s and the read after the subscriber's read find the change.
+        let recorder = Recorder()
+        let publisher = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),
+                                             delivery: DispatchQueue(label: "test.environment-events"),
+                                             startControlClient: { invocation, environment, _, onExit in
+                                                 try PipeControlClient.start(invocation, environment, { _ in }, onExit)
+                                             })
+        publishers.append(publisher)
+        publisher.start(recorder.add)
+        try await settle(recorder, controlClients: 1)
+        // Three times, so that the whole read does not come within the limit each time by chance.
+        for _ in 0..<3 {
+            try server.run(["set-option", "-p", "-t", "work:", Tmux.agentUnreadOption, "1"])
+            await publisher.read()
+            recorder.clear()
+            try server.run(["set-option", "-pu", "-t", "work:", Tmux.agentUnreadOption])
+            publisher.subscriberRead(try server.snapshot())
+            try server.run(["set-option", "-p", "-t", "work:", Tmux.agentUnreadOption, "1"])
+            let start = Date()
+            await eventually("the Agent that is Unread again did not reach the subscriber") { recorder.keys == [work] }
+            XCTAssertLessThan(Date().timeIntervalSince(start), scaled(2), "the change back came only with the whole read")
+            // The mark goes again for the next round, and the publisher reads that itself.
+            try server.run(["set-option", "-pu", "-t", "work:", Tmux.agentUnreadOption])
+            await publisher.read()
+        }
+    }
+
+    func testAChangeBackComesAboutASecondAfterTheReadThatFoundTheStateBetweenAndNotOnlyAtTheWholeRead() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "exec sleep 600"])
+        let work = "session " + (try sessionID("work"))
+        // A Listener that tells nothing, as tmux's format subscription tells nothing of an option that was unset for
+        // less than its check, even when the publisher's own read found it unset.
+        let recorder = Recorder()
+        let publisher = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),
+                                             delivery: DispatchQueue(label: "test.environment-events"),
+                                             startControlClient: { invocation, environment, _, onExit in
+                                                 try PipeControlClient.start(invocation, environment, { _ in }, onExit)
+                                             })
+        publishers.append(publisher)
+        publisher.start(recorder.add)
+        try await settle(recorder, controlClients: 1)
+        // Three times, so that the whole read does not come within the limit each time by chance.
+        for _ in 0..<3 {
+            try server.run(["set-option", "-p", "-t", "work:", Tmux.agentUnreadOption, "1"])
+            await publisher.read()
+            try server.run(["set-option", "-pu", "-t", "work:", Tmux.agentUnreadOption])
+            await publisher.read()
+            recorder.clear()
+            try server.run(["set-option", "-p", "-t", "work:", Tmux.agentUnreadOption, "1"])
+            let start = Date()
+            await eventually("the Agent that is Unread again did not reach the subscriber") { recorder.keys == [work] }
+            XCTAssertLessThan(Date().timeIntervalSince(start), scaled(2), "the change back came only with the whole read")
+            try server.run(["set-option", "-pu", "-t", "work:", Tmux.agentUnreadOption])
+            await publisher.read()
+        }
+    }
+
     func testAMoveOfTheBenchLineByAnotherProcessSendsItsKeyAndTheEventStateKeepsTheOrder() async throws {
         try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
         try await eventually("the Pane does not run its program") {

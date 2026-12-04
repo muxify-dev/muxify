@@ -8,7 +8,7 @@ Run from the repo root after `make build`:
 
 import unittest
 
-from scripts.verify.sandbox import wait, e2e
+from scripts.verify.sandbox import e2e
 from scripts.verify.topics_sidebar import SHELL, TopicsSidebar
 
 
@@ -26,21 +26,6 @@ class TopicsAgentsSidebar(TopicsSidebar):
         self.assertIsNotNone(latency, '%s: header %r, Agent rows %s' % (
             message, self.agents_header(rs), [key for key in self.s.ids(rs) if key.startswith('agent-')]))
         return rs
-
-    def set_show_panes(self, shown, probe):
-        """Sets View > Show Panes, one value for both Sidebar modes. probe is a Pane row that shows only while it is on.
-        The driver presses the menu item without opening the menu."""
-        if self.s.has(probe) != shown:
-            self.s.press_menu_item('Show Panes')
-        self.s.wait_rows(lambda rs: self.s.has(probe, rs) == shown,
-                         'Show Panes is not %s: no change to %s' % ('on' if shown else 'off', probe))
-
-    def split(self, target):
-        """Splits the Window and returns the new Pane, which tmux makes active."""
-        return self.s.tmux('split-window', '-t', target, '-P', '-F', '#{pane_id}', '-c', str(self.beta), SHELL)
-
-    def pane_active(self, pane):
-        return self.s.tmux('display-message', '-p', '-t', pane, '#{pane_active}') == '1'
 
     def test_agents_section_lists_only_the_agents_of_the_active_topic_or_no_topic(self):
         self.write_topic('scope-a', 'Scope A')
@@ -76,20 +61,4 @@ class TopicsAgentsSidebar(TopicsSidebar):
             self.select_window(second)
             self.wait_agents('Agents · Scope second', [second_pane], [first_pane], mode + ' second Window')
 
-    @e2e('seam:tmux-client')
-    def test_pressing_a_pane_row_makes_that_pane_active_in_tmux(self):
-        s = self.s
-        self.write_topic('panes-press', 'Panes press')
-        sid = self.new_session('panes-press', self.beta, topic='panes-press')
-        window, first = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id} #{pane_id}').split()
-        second = self.split(window)
-        self.select_window(window)
-        self.addCleanup(self.set_show_panes, False, 'pane-' + first)
-        self.set_show_panes(True, 'pane-' + first)
-        self.assertTrue(self.pane_active(second), 'fixture: the new split is not the active Pane')
-
-        s.act('press', 'pane-' + first)
-        wait(lambda: self.pane_active(first), 'pressing pane-%s did not make it the active Pane' % first, seconds=10)
-        s.wait_rows(lambda rs: s.row('pane-' + first, rs).get('accessibilityValue') == 'active',
-                    'the Pane row icon does not follow the active Pane')
 

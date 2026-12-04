@@ -794,7 +794,8 @@ class InterfaceFontSize(unittest.TestCase):
         small, large = frames[12], frames[18]
         self.assertGreaterEqual(bounds(s.row('terminal-panel'))[2], FIND_BAR_WIDTH * 1.5 + FIND_BAR_MARGIN,
                                 'the Terminal is too narrow for the check')
-        self.assertAlmostEqual(small['terminal-find-bar'][3], FIND_BAR_HEIGHT, delta=ROUNDING)
+        self.assertAlmostEqual(small['terminal-find-bar'][3], FIND_BAR_HEIGHT, delta=ROUNDING,
+                               msg='the find bar is %.0f points high at 12, with these frames: %s' % (small['terminal-find-bar'][3], small))
         self.assert_text_grows_by_half('terminal-find-bar', 0, small['terminal-find-bar'][3], large['terminal-find-bar'][3])
         self.assert_text_grows_by_half('terminal-find-bar', 0, small['terminal-find-bar'][2], large['terminal-find-bar'][2],
                                        side='wide')

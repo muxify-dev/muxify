@@ -3,6 +3,8 @@
 import os
 import pathlib
 import shlex
+import signal
+import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, wait, e2e
@@ -15,6 +17,12 @@ class ClientTerminal(unittest.TestCase):
         cls.addClassCleanup(cls.sandbox.teardown)
         cls.sandbox.app_env['SHELL'] = '/bin/sh'
         cls.sandbox.app_env['MUXIFY_TERMINAL'] = 'not-muxify'
+        # A Session Path row in Go to… gives the Paste Path row its path.
+        cls.paste_path = cls.sandbox.root/'projects/pasted'
+        cls.paste_path.mkdir(parents=True)
+        (cls.sandbox.root/'config/muxify/config.yaml').write_text(
+            'sessions:\n  paths:\n    - path: ' + str(cls.sandbox.root/'projects') + '/*\n'
+            'command_palettes:\n  - {name: Go to…, keybinding: cmd+p, sources: [topics, sessions]}\n')
         cls.sandbox.tmux('new-session', '-d', '-s', 'client', '-c', str(cls.sandbox.root), '/bin/sh',
                          ';', 'set-option', '-g', 'default-shell', '/bin/sh',
                          ';', 'set-option', '-g', 'update-environment',
@@ -46,55 +54,149 @@ class ClientTerminal(unittest.TestCase):
         return next(((key, value) for key, value in self.markers().items()
                      if len(value) == 5 and (key, value[0]) not in previous and int(value[0]) in clients), None)
 
-    def setUp(self):
+    @e2e('seam:terminal')
+    def test_the_ghostty_surface_attaches_a_client_that_takes_keys_and_runs_the_bundled_muxify(self):
+        for name, row in [
+            ('the Client marks itself and says MUXIFY_TERMINAL=1 to its Session', self.client_identifies_itself),
+            ('Reattach gives the new Client the marker, and a detach removes it', self.reattach_and_detach_move_the_marker),
+            ('a new Pane runs the bundled muxify with the bundled Ghostty resources', self.new_pane_uses_the_bundle),
+            ('Paste Path types the path at the Pane\'s prompt, without Enter', self.paste_path_types_at_the_prompt),
+            ('the Client keeps its width while the Terminal is hidden', self.client_keeps_its_width),
+            ('Reattach attaches the Client after a Local Inventory read timed out', self.reattach_after_an_inventory_timeout),
+        ]:
+            with self.subTest(name):
+                row()
+
+    def attach(self):
+        """Attaches a new Client with Reattach Client, and returns its marker option and the marker's fields:
+        pid, tty, …, 'local'. Each row starts from its own Client, so no row depends on the Client of another."""
         previous = {(key, value[0]) for key, value in self.markers().items()}
         self.sandbox.act('action', 'client-input', 'Reattach Client')
-        self.option, self.fields = wait(lambda: self.marker_of_a_new_client(previous),
-                                       'Muxify did not register its Client')
-        self.assertEqual(len(self.fields), 5)
-        self.assertEqual(self.fields[4], 'local')
-        self.muxify_pid = int(self.fields[0])
-        wait(lambda: self.muxify_pid in self.clients(), 'marked Client did not attach')
-        self.assertEqual(self.clients()[self.muxify_pid]['tty'], self.fields[1])
+        option, fields = wait(lambda: self.marker_of_a_new_client(previous), 'Muxify did not register its Client')
+        wait(lambda: int(fields[0]) in self.clients(), 'the marked Client did not attach')
+        return option, fields
 
-    @e2e('seam:terminal')
-    def test_terminal_identifies_itself_when_attaching_to_an_existing_server(self):
-        session = self.sandbox.tmux('display-message', '-p', '-c', self.fields[1], '#{session_id}')
-        self.assertEqual(self.sandbox.tmux('show-environment', '-t', session, 'MUXIFY_TERMINAL'),
-                         'MUXIFY_TERMINAL=1')
+    def client_identifies_itself(self):
+        _, fields = self.attach()
+        self.assertEqual(fields[4], 'local')
+        self.assertEqual(self.clients()[int(fields[0])]['tty'], fields[1])
+        session = self.sandbox.tmux('display-message', '-p', '-c', fields[1], '#{session_id}')
+        self.assertEqual(self.sandbox.tmux('show-environment', '-t', session, 'MUXIFY_TERMINAL'), 'MUXIFY_TERMINAL=1')
 
-    @e2e('seam:terminal')
-    def test_new_pane_uses_bundled_cli_and_resources(self):
-        sandbox, fields = self.sandbox, self.fields
+    def reattach_and_detach_move_the_marker(self):
+        sandbox = self.sandbox
+        option, fields = self.attach()
+        sandbox.act('action', 'client-input', 'Reattach Client')
+        replacement = wait(lambda: self.marker_of_a_new_client({(option, fields[0])}), 'the replacement Client did not register')
+        wait(lambda: fields[0] not in [value[0] for value in self.markers().values()], 'the old marker survived Reattach')
+        socket = sandbox.tmux('display-message', '-p', '#{socket_path}')
+        self.assertTrue(pathlib.Path(socket).resolve().is_relative_to(sandbox.root.resolve()))
+        sandbox.tmux('detach-client', '-t', replacement[1][1])
+        wait(lambda: replacement[0] not in self.markers(), 'the marker survived the detach')
+
+    def new_pane_uses_the_bundle(self):
+        sandbox = self.sandbox
+        _, fields = self.attach()
         previous_pane = sandbox.tmux('display-message', '-p', '-c', fields[1], '#{pane_id}')
         sandbox.act('action', 'client-input', 'New Window')
         def new_pane():
             pane = sandbox.tmux('display-message', '-p', '-c', fields[1], '#{pane_id}')
             return pane if pane != previous_pane else None
         pane = wait(new_pane, 'Muxify did not create a Window')
-
-        marker = sandbox.root/'terminal-marker'
-        self.pane_command(pane, 'printf \'%s\' "$MUXIFY_TERMINAL" > ' + shlex.quote(str(marker)))
-        self.assertEqual(wait(lambda: marker.read_text().strip(), 'Pane did not report its terminal marker'), '1')
-        result = sandbox.root/'cli-path'
-        self.pane_command(pane, 'command -v muxify > ' + shlex.quote(str(result)))
-        cli = wait(lambda: result.read_text().strip(), 'Pane did not resolve muxify')
-        self.assertEqual(pathlib.Path(cli).resolve(), (sandbox.app/'Contents/Resources/bin/muxify').resolve())
-        variables = sandbox.root/'bin-variables'
-        self.pane_command(pane, 'printf \'%s\\n%s\\n\' "$GHOSTTY_BIN_DIR" "$PATH" > ' + shlex.quote(str(variables)))
-        bin_dir, path = wait(lambda: variables.read_text().splitlines(), 'Pane did not report its PATH')
-        self.assertEqual(pathlib.Path(bin_dir).resolve(), (sandbox.app/'Contents/Resources/bin').resolve())
+        self.addCleanup(sandbox.tmux_ok, 'kill-pane', '-t', pane)
+        report = sandbox.root/'bundle-report'
+        self.pane_command(pane, 'printf \'%s\\n\' "$MUXIFY_TERMINAL" "$(command -v muxify)" "$GHOSTTY_BIN_DIR" "$PATH" '
+                                '"$GHOSTTY_RESOURCES_DIR" "$TERMINFO" > ' + shlex.quote(str(report)) + '.tmp; '
+                                'muxify --help >> ' + shlex.quote(str(report)) + '.tmp; '
+                                'mv ' + shlex.quote(str(report)) + '.tmp ' + shlex.quote(str(report)))
+        terminal, cli, bin_dir, path, resources, terminfo, *help_text = wait(
+            lambda: report.read_text().splitlines(), 'the Pane did not report its terminal')
+        self.assertEqual(terminal, '1')
+        bundled = (sandbox.app/'Contents/Resources').resolve()
+        self.assertEqual(pathlib.Path(cli).resolve(), bundled/'bin/muxify')
+        self.assertEqual(pathlib.Path(bin_dir).resolve(), bundled/'bin')
         app_executables = (sandbox.app/'Contents/MacOS').resolve()
         self.assertNotIn(app_executables, [pathlib.Path(entry).resolve() for entry in path.split(':') if entry], path)
-        self.pane_command(pane, 'muxify --help > ' + shlex.quote(str(sandbox.root/'cli-help')))
-        help_text = wait(lambda: (sandbox.root/'cli-help').read_text().strip(), 'bundled CLI did not return help')
-        self.assertIn('usage: muxify browser open', help_text)
-        resources = sandbox.root/'resources'
-        self.pane_command(pane, 'printf \'%s\\n%s\\n\' "$GHOSTTY_RESOURCES_DIR" "$TERMINFO" > ' + shlex.quote(str(resources)))
-        paths = wait(lambda: resources.read_text().splitlines(), 'Pane did not report Ghostty resources')
-        self.assertEqual(pathlib.Path(paths[0]).resolve(), (sandbox.app/'Contents/Resources/ghostty').resolve())
-        self.assertEqual(pathlib.Path(paths[1]).resolve(), (sandbox.app/'Contents/Resources/terminfo').resolve())
-        self.assertTrue((pathlib.Path(paths[1])/'78/xterm-ghostty').is_file())
+        self.assertIn('usage: muxify browser open', '\n'.join(help_text))
+        self.assertEqual(pathlib.Path(resources).resolve(), bundled/'ghostty')
+        self.assertEqual(pathlib.Path(terminfo).resolve(), bundled/'terminfo')
+        self.assertTrue((pathlib.Path(terminfo)/'78/xterm-ghostty').is_file())
+
+    def paste_path_types_at_the_prompt(self):
+        sandbox = self.sandbox
+        self.attach()
+        session = sandbox.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'paste', '-c', str(sandbox.root), '/bin/sh')
+        self.addCleanup(sandbox.tmux_ok, 'kill-session', '-t', session)
+        window = sandbox.tmux('display-message', '-p', '-t', session + ':', '#{window_id}')
+        sandbox.show(window)
+        pane = sandbox.tmux('display-message', '-p', '-t', window, '#{pane_id}')
+        wait(lambda: sandbox.tmux('capture-pane', '-p', '-t', pane).strip(), 'the shell in the paste Session did not start')
+        key = 'palette-row-session-path:' + str(self.paste_path)
+        sandbox.open_palette('Go to…')
+        # Session Path rows follow the folders a moment after the palette opens, so the query is typed again.
+        wait(lambda: sandbox.has(key, sandbox.type_query('projects/pasted')), 'Go to… has no row ' + key)
+        sandbox.act('action', key, 'Paste Path')
+        sandbox.wait_rows(lambda rs: not sandbox.has('palette-search', rs), 'the palette did not close after Paste Path')
+        path = str(self.paste_path)
+        wait(lambda: path in sandbox.tmux('capture-pane', '-p', '-t', pane), 'Paste Path did not type the path in the Pane')
+        # absence: the path gets no Enter, so the shell runs nothing and the path stays at the prompt.
+        time.sleep(2)
+        screen = sandbox.tmux('capture-pane', '-p', '-t', pane)
+        self.assertTrue([line for line in screen.splitlines() if line.strip()][-1].rstrip().endswith(path),
+                        'the path is not waiting at the prompt: %r' % screen)
+
+    def client_keeps_its_width(self):
+        sandbox = self.sandbox
+        self.attach()
+        # The Terminal hides only beside a Browser. One tmux call, so the app never reads the Window without it.
+        window = sandbox.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', 'client:', '-n', 'width', '/bin/sh',
+                              *[arg for option, value in [('@muxify_tabs', 'data:text/html,width'),
+                                                          ('@muxify_active_tab', '0'), ('@muxify_browser', 'on')]
+                                for arg in (';', 'set-option', '-w', '-t', 'client:width', option, value)])
+        self.addCleanup(sandbox.tmux_ok, 'kill-window', '-t', window)
+        sandbox.show(window)
+        sandbox.wait_rows(lambda rs: sandbox.has('terminal-panel', rs) and sandbox.has('browser-panel', rs),
+                          'the Window does not show its Terminal and its Browser')
+        width = lambda: [line.split()[1] for line in sandbox.tmux(
+            'list-clients', '-F', '#{client_control_mode} #{client_width}').splitlines() if line.startswith('0 ')]
+        last = [None]
+        def steady():
+            """The width when it is the same as one read before, so the Client is done with a resize."""
+            now, previous = width(), last[0]
+            last[0] = now
+            return now if now and now == previous else None
+        before = wait(steady, 'the Client width did not settle', step=1.0)
+        sandbox.act('press', 'toggle-terminal')
+        sandbox.wait_rows(lambda rs: not sandbox.has('terminal-panel', rs), 'the Terminal toggle did not hide the Terminal')
+        # absence: tmux does not resize the Client while the Terminal is hidden.
+        time.sleep(2)
+        self.assertEqual(width(), before, 'tmux resized the Client while the Terminal is hidden')
+        sandbox.act('press', 'toggle-terminal')
+        sandbox.wait_rows(lambda rs: sandbox.has('terminal-panel', rs), 'the Terminal toggle did not show the Terminal again')
+        # absence: tmux does not resize the Client when the Terminal comes back.
+        time.sleep(2)
+        self.assertEqual(width(), before, 'tmux resized the Client when the Terminal came back')
+
+    def reattach_after_an_inventory_timeout(self):
+        sandbox = self.sandbox
+        self.attach()
+        socket = sandbox.tmux('display-message', '-p', '#{socket_path}')
+        self.assertTrue(pathlib.Path(socket).resolve().is_relative_to(sandbox.root.resolve()))
+        server = int(sandbox.tmux('display-message', '-p', '#{pid}'))
+        for pid, client in self.clients().items():
+            if client['control'] == '0':
+                sandbox.tmux('detach-client', '-t', client['tty'])
+        sandbox.wait_rows(lambda rs: any(r.get('accessibilityLabel') == 'Reattach' for r in rs),
+                          'the detached Client has no Reattach button')
+        os.kill(server, signal.SIGSTOP)
+        try:
+            sandbox.wait_rows(lambda rs: 'timed out' in sandbox.row('header-environment-selector', rs).get('accessibilityHelp', ''),
+                              'the Local Inventory read did not time out')
+        finally:
+            os.kill(server, signal.SIGCONT)
+        sandbox.act('press', 'Reattach')
+        wait(lambda: any(client['control'] == '0' for client in self.clients().values()),
+             'the Terminal Client did not attach after the Local Inventory read timed out')
 
     def test_muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started(self):
         sandbox = self.sandbox
@@ -112,14 +214,3 @@ class ClientTerminal(unittest.TestCase):
                          'Pane did not resolve muxify')
         self.assertIn(app_executables, path.split(':'), 'the Pane did not get the older build\'s PATH')
         self.assertEqual(cli, '', 'muxify resolved to the app in Contents/MacOS: %s' % os.listdir(app_executables))
-
-    @e2e('seam:terminal')
-    def test_marker_names_the_new_client_on_reattach_and_is_removed_on_detach(self):
-        sandbox, option, pid = self.sandbox, self.option, self.fields[0]
-        sandbox.act('action', 'client-input', 'Reattach Client')
-        replacement = wait(lambda: self.marker_of_a_new_client({(option, pid)}), 'replacement Client did not register')
-        wait(lambda: pid not in [value[0] for value in self.markers().values()], 'old marker survived reattach')
-        socket = sandbox.tmux('display-message', '-p', '#{socket_path}')
-        self.assertTrue(pathlib.Path(socket).resolve().is_relative_to(sandbox.root.resolve()))
-        sandbox.tmux('detach-client', '-t', replacement[1][1])
-        wait(lambda: replacement[0] not in self.markers(), 'marker survived detach')

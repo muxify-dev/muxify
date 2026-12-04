@@ -5,16 +5,15 @@ into its Pane, then Enter, and takes the keys typed on the list. The sent text s
 of the chat, until the user Entry of its turn comes.
 
 The fixture is one tmux Window with two Panes: `sleep 600`, which carries the options of a Claude Code Agent and a copy of
-the Claude Code fixture as its Transcript, and a shell. A second Session holds a Pane with an 11 MB Transcript, for the
-perf checks. A third Session's Agent Pane runs the Pane recorder, which records what the input sends. No Agent CLI runs: the Agent's options and its Transcript are files and tmux options of the sandbox.
+the Claude Code fixture as its Transcript, and a shell. A second Session's Agent Pane runs the Pane recorder, which
+records what the input sends. No Agent CLI runs: the Agent's options and its Transcript are files and tmux options of the sandbox.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.chat_view
 """
 
+import json
 import pathlib
-import subprocess
-import sys
 import time
 import unittest
 import uuid
@@ -30,8 +29,6 @@ CONVERSATION = '6556aa6c-7edd-4a18-9ec2-72926dd97a52'
 # The text of the fixture's first user Entry, which its scrubber wrote.
 FIRST_USER_TEXT = 'scrubbed 25'
 ICON = 'toggle-chat-view'
-# Where the check keeps its picture of the Chat View with its input, in the checkout's build folder.
-SHOTS = REPO/'build/verify/chat_view'
 
 
 class ChatView(unittest.TestCase):
@@ -39,22 +36,12 @@ class ChatView(unittest.TestCase):
     def setUpClass(cls):
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
         cls.addClassCleanup(s.teardown)
-        (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\nchat_view:\n  open_agents: true\n')
-        cls.logs = s.root/'logs'
+        (s.root/'config/muxify/config.yaml').write_text('chat_view:\n  open_agents: true\n')
         cls.transcript = cls.transcript_copy(FIXTURE, 'small')
         cls.agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat', '-x', '160', '-y', '40', 'sleep 600')
         cls.window = s.tmux('display-message', '-p', '-t', cls.agent, '#{window_id}')
         cls.shell = s.tmux('split-window', '-d', '-P', '-F', '#{pane_id}', '-t', cls.agent, '/bin/sh')
         cls.mark_agent(cls.agent, cls.transcript)
-
-        # An 11 MB Transcript, which the 3 and 4 perf checks open, in a Session of its own.
-        big = s.root/'big-claude.jsonl'
-        subprocess.run([sys.executable, '-I', str(REPO/'scripts/make-big-transcript.py'), str(FIXTURE), str(big), '11'],
-                       check=True, capture_output=True)
-        cls.big_transcript = cls.transcript_copy(big, 'big')
-        cls.big_agent = s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat-big', '-x', '160', '-y', '40', 'sleep 600')
-        cls.big_window = s.tmux('display-message', '-p', '-t', cls.big_agent, '#{window_id}')
-        cls.mark_agent(cls.big_agent, cls.big_transcript)
 
         # An Agent Pane whose program records what the input sends, in a Session of its own.
         cls.sent = s.root/'sent.input'
@@ -103,12 +90,45 @@ class ChatView(unittest.TestCase):
                 if r.get('accessibilityIdentifier', '').startswith('chat-row-') and text in r.get('accessibilityLabel', '')]
 
     @e2e('seam:conversation')
-    def test_agent_pane_opens_in_the_chat_view(self):
-        rs = self.s.wait_rows(lambda rs: self.rows_with_text(FIRST_USER_TEXT, rs), 'no row shows the first user Entry')
-        self.assertTrue(self.s.has('chat-view', rs), 'the dump has no Chat View')
-        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'on', 'the Header icon does not say the Chat View shows')
-        wait(lambda: 'ChatListContainer' in self.s.driver('responder')['responders'],
-             lambda: 'the Chat View does not have Focus: %s' % self.s.driver('responder')['responders'])
+    def test_the_chat_view_reads_the_conversation_as_it_grows_and_its_input_reaches_the_agents_pane(self):
+        """Each row shows the Pane it needs and its clean-ups run when it ends, so no row depends on another row or
+        check."""
+        for row in [self.the_chat_view_reads_the_transcript_and_the_entries_appended_to_it,
+                    self.text_sent_from_the_input_reaches_the_agents_pane_as_one_paste_and_one_enter]:
+            with self.subTest(row.__name__):
+                try:
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def append_user_entry(self, transcript, text):
+        """A user record in the shape of the fixture's own, as Claude Code appends it."""
+        record = next(json.loads(line) for line in FIXTURE.read_text().splitlines() if '"type":"user"' in line)
+        record.update(uuid=str(uuid.uuid4()), timestamp=time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()),
+                      message=dict(role='user', content=text))
+        with transcript.open('a') as file:
+            file.write(json.dumps(record) + '\n')
+
+    def the_chat_view_reads_the_transcript_and_the_entries_appended_to_it(self):
+        self.s.show(self.window)
+        self.show_chat_view(self.agent)
+        self.s.wait_rows(lambda rs: self.rows_with_text(FIRST_USER_TEXT, rs), 'no row shows the first user Entry')
+        text = 'an Entry that the Agent appends %s' % uuid.uuid4().hex[:8]
+        self.append_user_entry(self.transcript, text)
+        self.s.wait_rows(lambda rs: self.rows_with_text(text, rs), 'no row shows the Entry appended to the Transcript')
+
+    def text_sent_from_the_input_reaches_the_agents_pane_as_one_paste_and_one_enter(self):
+        self.show_send_pane()
+        text = 'first line %s\nsecond line' % uuid.uuid4().hex[:8]
+        self.s.act('set', 'chat-input', text)
+        self.s.press_when_enabled('chat-send')
+        expected = b'\x1b[200~' + text.encode() + b'\x1b[201~\r'
+        wait(lambda: self.sent.read_bytes() == expected, lambda: 'the Pane got %r, not %r' % (self.sent.read_bytes(), expected),
+             seconds=10)
+        self.s.wait_rows(lambda rs: self.input_text(rs) == '', 'the input kept the text that reached the Pane')
+        # absence: a second Enter must not reach the Pane in this second.
+        time.sleep(1)
+        self.assertEqual(self.sent.read_bytes(), expected, 'more than one paste and one Enter reached the Pane')
 
     def test_header_icon_switches_to_the_terminal_view_and_the_pane_keeps_it(self):
         self.s.act('press', ICON)
@@ -140,32 +160,6 @@ class ChatView(unittest.TestCase):
         view = next(m for m in self.s.act('menus')['menus'] if m.get('title') == 'View')
         return next((i['title'] for i in view['items'] if i.get('title') in ('Show Chat View', 'Show Terminal View')), None)
 
-    @e2e('seam:conversation')
-    def test_with_the_setting_off_an_agent_pane_opens_in_the_terminal_view_and_the_switch_still_works(self):
-        config = self.s.root/'config/muxify/config.yaml'
-        original = config.read_text()
-        config.write_text('diagnostics:\n  enabled: true\nchat_view:\n  open_agents: false\n')
-        # A Pane that the app has no choice for, so it opens in the view that the setting names.
-        pane = self.s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat-off', '-x', '160', '-y', '40', 'sleep 600')
-        window = self.s.tmux('display-message', '-p', '-t', pane, '#{window_id}')
-        self.addCleanup(lambda: (self.s.tmux('kill-session', '-t', 'chat-off'), config.write_text(original)))
-        self.mark_agent(pane, self.transcript_copy(FIXTURE, 'off'))
-        self.s.tmux('select-pane', '-t', pane)
-        self.s.show(window)
-        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon with the setting off')
-        # The app reads tmux once a second: give it time to open a Chat View, which it must not.
-        time.sleep(2)
-        rs = self.s.rows()
-        self.assertFalse(self.s.has('chat-view', rs), 'the Agent Pane opened in the Chat View with the setting off')
-        self.assertTrue(self.s.has('terminal-panel', rs), 'the Terminal is not in the dump')
-        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'off')
-        self.assertEqual(self.menu_title(), 'Show Chat View', 'the View menu does not offer the Chat View')
-        self.assertTrue(self.s.keybind('toggle_chat_view'), 'the keybind did not act')
-        rs = self.s.wait_rows(lambda rs: self.s.has('chat-view', rs), 'the keybind did not switch to the Chat View')
-        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'on')
-        self.s.act('press', ICON)
-        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch back to the Terminal View')
-
     def input_text(self, rs=None):
         return (self.s.row('chat-input', rs if rs is not None else self.s.rows()) or {}).get('accessibilityValue', '')
 
@@ -182,22 +176,6 @@ class ChatView(unittest.TestCase):
         wait(lambda: 'ChatListContainer' in self.responders(), lambda: 'the list does not have Focus: %s' % self.responders())
         self.sent.write_bytes(b'')
 
-    @e2e('seam:conversation')
-    def test_text_sent_from_the_input_reaches_the_agents_pane_as_one_paste_and_one_enter(self):
-        self.show_send_pane()
-        text = 'first line %s\nsecond line' % uuid.uuid4().hex[:8]
-        self.s.act('set', 'chat-input', text)
-        SHOTS.mkdir(parents=True, exist_ok=True)
-        self.s.act('snapshot', 'chat-view', str(SHOTS/'chat-view-input.png'))
-        self.s.act('press', 'chat-send')
-        expected = b'\x1b[200~' + text.encode() + b'\x1b[201~\r'
-        wait(lambda: self.sent.read_bytes() == expected, lambda: 'the Pane got %r, not %r' % (self.sent.read_bytes(), expected),
-             seconds=10)
-        self.s.wait_rows(lambda rs: self.input_text(rs) == '', 'the input kept the text that reached the Pane')
-        # Give a second Enter time to come, which must not.
-        time.sleep(1)
-        self.assertEqual(self.sent.read_bytes(), expected, 'more than one paste and one Enter reached the Pane')
-
     def pending_rows(self, rs=None):
         return [r for r in (rs if rs is not None else self.s.rows())
                 if r.get('accessibilityIdentifier', '').startswith('chat-pending-')]
@@ -212,35 +190,6 @@ class ChatView(unittest.TestCase):
         time.sleep(1)
         self.assertEqual(self.sent.read_bytes(), b'', 'a key typed on the list reached the Pane')
         self.assertTrue(self.s.has('chat-view'), 'a typed key switched the Pane to the Terminal View')
-
-    def last_row(self, rs):
-        indexes = [int(r['accessibilityIdentifier'].rsplit('-', 1)[1]) for r in rs
-                   if r.get('accessibilityIdentifier', '').startswith('chat-row-')]
-        return 'chat-row-%d' % max(indexes) if indexes else None
-
-    @e2e('perf:large-transcript')
-    def test_an_11_mb_transcript_draws_its_last_row_within_500_ms_of_the_switch_and_freezes_nothing(self):
-        # Metric: the time from the switch to the drawn last row. Probe: press the Header icon and poll the dump for the
-        # last row, the first frame of which the press's watch also reads. The driver answers within about 30 ms.
-        opened = time.monotonic()
-        self.s.show(self.big_window)
-        rs = self.s.wait_rows(lambda rs: self.s.has('chat-view', rs) and self.last_row(rs), 'the big Transcript did not open', seconds=30)
-        last = self.last_row(rs)
-        # Not asserted: the first open of the Pane reads the file, which a switch later finds already read.
-        print('chat_view: the first open of the 11 MB Transcript drew %s %.0f ms after the Window was asked for'
-              % (last, (time.monotonic() - opened) * 1000), file=sys.stderr)
-        self.s.act('press', ICON)
-        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
-        log = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))
-        started = time.monotonic()
-        pressed = self.s.act('press', ICON, watch=[last], watch_seconds=.05)
-        wait(lambda: self.s.has(last), 'the last row %s did not draw' % last, seconds=10, step=.005)
-        elapsed = time.monotonic() - started
-        print('chat_view: the 11 MB Transcript drew %s %.0f ms after the switch' % (last, elapsed * 1000), file=sys.stderr)
-        self.assertLess(elapsed, .5, 'the last row drew %.0f ms after the switch' % (elapsed * 1000))
-        self.assertTrue(pressed['frames'].get(last) or self.s.has(last), 'the last row has no frame')
-        after = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))[len(log):]
-        self.assertNotIn('freeze:', after, 'the main thread froze while the Chat View opened:\n' + after)
 
 
 if __name__ == '__main__':

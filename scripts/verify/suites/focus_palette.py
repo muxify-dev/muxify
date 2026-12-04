@@ -45,28 +45,42 @@ class FocusPalette(PaletteFixture):
         self.s.wait_rows(lambda rs: self.s.has('topics-bench-line', rs), 'the Bench line did not show')
 
     @e2e('focus:palette-return')
-    def test_bench_topic_keeps_focus_in_the_terminal(self):
-        self.shown_topic('fp-bench')
+    def test_a_command_gives_focus_back_to_the_side_that_had_it(self):
+        rows = [
+            ('Bench, a Command that runs at once, with Terminal Focus', self.bench_keeps_focus_in_the_terminal),
+            ('Rename Topic, a Command with a typed value, with Terminal Focus', self.rename_keeps_focus_in_the_terminal),
+            ('Show Bench with Browser Focus', self.show_bench_keeps_focus_in_the_browser),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                try:
+                    # Each row starts from the fixture state of a new check: the Bench line under every card, no
+                    # palette, the Board on base.
+                    self.setUp()
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def bench_keeps_focus_in_the_terminal(self):
+        self.shown_topic('fpr-bench')
         self.focus_terminal()
         self.s.run_command('Bench')
         self.assert_focus('TerminalSurfaceView', 'Bench')
 
-    @e2e('focus:palette-return')
-    def test_rename_topic_keeps_focus_in_the_terminal_after_accept(self):
-        self.shown_topic('fp-rename')
+    def rename_keeps_focus_in_the_terminal(self):
+        self.shown_topic('fpr-rename')
         self.focus_terminal()
         self.s.run_command('Rename Topic')
         self.s.wait_rows(lambda rs: 'Rename' in self.text('palette-breadcrumb', rs), 'Rename Topic did not open its step')
-        self.s.act('set', 'palette-search', 'Renamed fp')
+        self.s.act('set', 'palette-search', 'Renamed fpr')
         self.s.act('action', 'palette-search', 'Accept')
-        wait(lambda: self.record('fp-rename').get('title') == 'Renamed fp', 'Accept did not rename the Topic')
+        wait(lambda: self.record('fpr-rename').get('title') == 'Renamed fpr', 'Accept did not rename the Topic')
         self.assert_focus('TerminalSurfaceView', 'Rename Topic')
 
-    @e2e('focus:palette-return')
-    def test_a_command_keeps_focus_in_the_browser_that_had_it(self):
+    def show_bench_keeps_focus_in_the_browser(self):
         page = self.s.root/'focus-page.html'
         page.write_text(PAGE)
-        name = 'fp-browser'
+        name = 'fpr-browser'
         # One tmux call, so the app never reads the Window without its Browser options.
         options = [arg for option, value in [('@muxify_tabs', page.as_uri()), ('@muxify_active_tab', '0'), ('@muxify_browser', 'on')]
                    for arg in (';', 'set-option', '-w', '-t', 'base:' + name, option, value)]
@@ -74,7 +88,7 @@ class FocusPalette(PaletteFixture):
         window = self.s.tmux('display-message', '-p', '-t', 'base:' + name, '#{window_id}')
         self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
         self.addCleanup(self.select, self.base)
-        self.bench('fp-browser')
+        self.bench('fpr-browser')
         self.addCleanup(self.s.run_command, 'Hide Bench')
         self.select(window)
         self.s.press_menu_item('Focus Browser')

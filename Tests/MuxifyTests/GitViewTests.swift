@@ -2118,6 +2118,25 @@ final class GitViewKeysTests: XCTestCase {
         XCTAssertEqual(views[0].copiedCommits, [])
     }
 
+    @MainActor
+    func testTheGitViewsOfTwoWindowsOfAStoreShareTheCopiedCommitsOfTheirRepository() {
+        let link = FakeEnvironmentLink()
+        let store = store(on: link)
+        var main = snapshot
+        main.commonDirectory = "/repo/.git"
+        var linked = snapshot
+        linked.root = "/repo-linked"
+        linked.commonDirectory = "/repo/.git"
+        let views = [("@1", main), ("@2", linked)].map { id, snapshot in
+            let view = store.gitView(for: id)
+            view.apply(snapshot)
+            view.perform(.tab(.history))
+            return view
+        }
+        views[0].perform(.copyCommit)
+        XCTAssertEqual(views[1].copiedCommits, ["c2"], "the other Window's Git View, in another Worktree, does not see the copy")
+    }
+
     func testVAsksToCherryPickThroughTheGuardAndRunsTheCopiesOnlyAfterTheAnswer() {
         let gitView = GitView(windowID: "@1")
         gitView.apply(snapshot)
@@ -3267,15 +3286,18 @@ final class RepositoryWatcherTests: XCTestCase {
         XCTAssertEqual(readParts.last, GitView.Part.every)
     }
 
-    func testTheFirstEventReportsNothingAndEachChangeReports() {
+    /// The first event is the subscription's own probe, which comes after the Git View's read: it reports a change that
+    /// can be anywhere.
+    func testTheFirstEventReportsAChangeAnywhereAndEachChangeReports() {
         let watcher = makeWatcher()
-        watcher.start(repository) { _ in self.changes += 1 }
+        var places: [RepositoryEvent.Place?] = []
+        watcher.start(repository) { places.append($0) }
         XCTAssertEqual(subscriptions.map(\.path), ["/repo"], "it does not subscribe to the repository's top folder")
-        subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: false))
-        XCTAssertEqual(changes, 0, "the first event, the whole state, reported a change")
-        subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: true))
+        subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: false, changedIn: .workingTree))
+        XCTAssertEqual(places, [nil], "the first event reported no change that can be anywhere")
+        subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: true, changedIn: .workingTree))
         subscriptions[0].onEvent(RepositoryEvent(head: "feature", repository: true, changed: true))
-        XCTAssertEqual(changes, 2)
+        XCTAssertEqual(places, [nil, .workingTree, nil])
         // The same repository again keeps its subscription; another one replaces it.
         watcher.start(repository) { _ in self.changes += 1 }
         XCTAssertEqual(subscriptions.count, 1)
@@ -3285,7 +3307,57 @@ final class RepositoryWatcherTests: XCTestCase {
         watcher.stop()
         XCTAssertTrue(subscriptions[1].cancelled, "a stopped watcher keeps its subscription")
         subscriptions[1].onEvent(RepositoryEvent(head: "main", repository: true, changed: true))
-        XCTAssertEqual(changes, 2, "a stopped watcher reported a change")
+        XCTAssertEqual(changes, 0, "a stopped watcher reported a change")
+    }
+
+    /// The Git View subscribes after it read the repository. A file written between that read and the subscription's
+    /// first probe is in the probe, so no event tells of it. The Git View must still read it, through the Host Server's
+    /// watch and through the Local Environment's alike.
+    func testAFileWrittenBetweenTheReadAndTheFirstProbeIsRead() throws {
+        // The Host Server's watch, whose 2-second probe and git directory watch do not see a new untracked file before
+        // the test's wait ends: only its first probe can.
+        let host: RepositoryWatcher.Watch = { path, onEvent in
+            let watch = MuxifyCore.RepositoryWatch(path: path, probeInterval: 600) { event in
+                DispatchQueue.main.async { onEvent(event) }
+            }
+            watch.start()
+            return EnvironmentSubscription { watch.stop() }
+        }
+        let local: RepositoryWatcher.Watch = { path, onEvent in
+            let watch = LocalRepositoryWatch(path: path, onEvent: onEvent)
+            watch.start()
+            return EnvironmentSubscription { watch.stop() }
+        }
+        for (name, watch) in [("Host", host), ("Local", local)] {
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-watch-" + UUID().uuidString)
+                .resolvingSymlinksInPath()
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let git = Process()
+            git.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            git.arguments = ["init", "-q", folder.path]
+            try git.run()
+            git.waitUntilExit()
+            XCTAssertEqual(git.terminationStatus, 0)
+
+            let gitView = GitView(windowID: "@1")
+            self.gitView = gitView
+            gitView.watcher = RepositoryWatcher(watch)
+            gitView.changeTiming = (settle: 0.01, spacing: 0.01)
+            var parts: [Set<GitView.Part>] = []
+            gitView.readAfterChange = { read, done in
+                parts.append(read)
+                done()
+            }
+            var snapshot = GitSnapshot(root: folder.path, repositoryName: folder.lastPathComponent, head: "main")
+            snapshot.commonDirectory = folder.path + "/.git"
+            gitView.apply(snapshot)
+            try "new\n".write(to: folder.appendingPathComponent("a.txt"), atomically: false, encoding: .utf8)
+            gitView.startWatching()
+            eventually("\(name): the file written before the first probe started no read") { !parts.isEmpty }
+            XCTAssertEqual(parts.first, GitView.Part.every, name)
+            gitView.stopWatching()
+        }
     }
 
     func testAnOpenGitViewReadsWhenTheRepositoryChangesAndASuspendedOneSubscribesToNothing() {
@@ -3305,13 +3377,13 @@ final class RepositoryWatcherTests: XCTestCase {
         XCTAssertTrue(subscriptions.isEmpty, "a Git View that never opened subscribes")
         gitView.startWatching()
         XCTAssertEqual(subscriptions.count, 1)
+        // The first event, the subscription's own probe, reads once: a change before it gives no event.
         subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: false))
-        // absence: the first event, the whole state, starts no read.
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
-        XCTAssertEqual(reads, 0, "the first event started a read")
+        eventually("the first event started no read") { reads > 0 }
+        XCTAssertEqual(reads, 1, "the first event started no read")
         subscriptions[0].onEvent(RepositoryEvent(head: "main", repository: true, changed: true))
-        eventually("a change started no read") { reads > 0 }
-        XCTAssertEqual(reads, 1, "a change started no read")
+        eventually("a change started no read") { reads > 1 }
+        XCTAssertEqual(reads, 2, "a change started no read")
         gitView.suspend()
         XCTAssertTrue(subscriptions[0].cancelled, "a suspended Git View keeps its subscription")
     }

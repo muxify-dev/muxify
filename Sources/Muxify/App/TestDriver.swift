@@ -7,7 +7,7 @@ import os
 /// The script writes `command.json` (with a fresh nonce) into the folder
 /// named by MUXIFY_TEST_DRIVER; a timer on the main run loop answers each new
 /// nonce in `result.json`. Commands: dump, press, set, focus, action, drag, hover, snapshot, responder, copy_selection, scroll, stall,
-/// git_delay, binding, keybind, counts, menus, menu, each with the option `reveal` that scrolls the target into view first, and `watch` that reads
+/// git_delay, binding, keybind, counts, links, menus, menu, each with the option `reveal` that scrolls the target into view first, and `watch` that reads
 /// frames of elements in each drawn frame after it. None of
 /// them activates the app, opens a menu or moves the pointer, so a run never takes focus.
 enum TestDriver {
@@ -19,6 +19,15 @@ enum TestDriver {
     /// How long the Local link holds a Git View read back before it runs, by the read's case name, as `git_delay` set
     /// it: a slow read, for a check that the Git View shows the other parts without it.
     private(set) static var gitDelays: [String: TimeInterval] = [:]
+    /// The `muxify://` links that the app has handled, latest last, for `links`. LaunchServices hands a link to the app
+    /// some time after `open` returns, so a check that sent one knows only from this list that the app took it.
+    private static var links: [String] = []
+
+    /// Call after the app handled a `muxify://` link.
+    static func handled(_ url: URL) {
+        guard isRunning else { return }
+        links = (links + [url.absoluteString]).suffix(100)
+    }
 
     /// Call before anything else at launch: it must see TMUX before
     /// AppEnvironment clears it, and must refuse before the first tmux call.
@@ -512,6 +521,7 @@ enum TestDriver {
         if name == "snapshot" { return ["rows": [], "pressed": snapshot(of: target, to: text)] }
         if name == "hover" { return ["rows": [], "pressed": hover(target)] }
         if name == "scroll" { return ["rows": [], "pressed": scroll(target, fromEnd: command["from_end"] as? Double ?? 0)] }
+        if name == "links" { return ["rows": [], "pressed": true, "links": links] }
         if name == "counts" {
             let counts = BodyCount.counts
             if command["reset"] as? Bool == true { BodyCount.reset() }
@@ -687,6 +697,7 @@ enum TestDriver {
         static let setValue = NSSelectorFromString("setAccessibilityValue:")
         static let setFocused = NSSelectorFromString("setAccessibilityFocused:")
         static let press = NSSelectorFromString("accessibilityPerformPress")
+        static let isEnabled = NSSelectorFromString("isAccessibilityEnabled")
         static let rowKeys = ["accessibilityRole", "accessibilityIdentifier", "accessibilityLabel",
                               "accessibilityTitle", "accessibilityValue", "accessibilityHelp"]
     }
@@ -700,6 +711,14 @@ enum TestDriver {
         if let button = object as? NSButton ?? (object as? NSButtonCell)?.controlView as? NSButton, button.isEnabled {
             button.performClick(nil)
             return true
+        }
+        // SwiftUI drops a press on a control that its last drawn frame shows disabled, also when the state that enables it
+        // changed already. So the press says that it did not hit, and the check can press again after the next frame. An
+        // AppKit view of our own, such as a Chat View row, is not a SwiftUI element: it says that it is disabled and takes
+        // the press.
+        if !(object is NSView), object.responds(to: Selectors.isEnabled),
+           object.value(forKey: "accessibilityEnabled") as? Bool == false {
+            return false
         }
         if object.responds(to: Selectors.press) {
             typealias Press = @convention(c) (NSObject, Selector) -> Bool

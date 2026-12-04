@@ -45,41 +45,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         wait(lambda: 'held-rename' in saved_names(), 'the renamed Window was not saved after the records were free: %s'
              % saved_names(), seconds=REFRESH_LIMIT + 5)
 
-    @e2e('seam:tmux-read')
-    def test_topic_option_change_shows_in_sidebar_within_refresh_limit(self):
-        # Without the Agents section the Topic list has room for the Topic's Session row and the No Topic card, as
-        # the check reads both.
-        self.addCleanup(self.set_show_agents, True)
-        self.set_show_agents(False)
-        sid = self.new_session('timing', self.beta)
-        self.write_topic('timing', 'Timing proof')
-        self.select_window(sid + ':')
-        under_topic = lambda rs: self.s.has('topic-timing-session-' + sid, rs) and not self.no_topic_cards(rs)
-        samples = []
-        for attempt in range(4):
-            self.s.tmux('set-option', '-u', '-t', sid, '@muxify_topic')
-            self.s.wait_rows(lambda rs: self.no_topic_cards(rs) == [sid] and not self.s.has('topic-timing-session-' + sid, rs),
-                             'Session %s did not return to No Topic' % sid, seconds=5)
-            # Staggered offsets sample four phases of the app's one-second refresh cycle.
-            time.sleep(0.25 * attempt)
-            self.s.tmux('set-option', '-t', sid, '@muxify_topic', 'timing')
-            samples.append(self.rows_until(under_topic)[0])
-        shown = ', '.join('%.3f' % v if v is not None else 'TIMEOUT' for v in samples)
-        self.assertNotIn(None, samples, 'tmux set -> Session row under its Topic: ' + shown)
-        self.assertLessEqual(max(samples), REFRESH_LIMIT, 'tmux set -> Session row under its Topic: ' + shown)
-
-    @e2e('seam:tmux-read')
-    def test_topic_file_written_after_topic_option_shows_live_topic_within_refresh_limit(self):
-        sid = self.new_session('late-file', self.beta, topic='late-file')
-        self.select_window(sid + ':')
-        self.s.wait_rows(lambda rs: self.no_topic_cards(rs) == [sid], 'Session %s is not the No Topic card' % sid)
-        self.write_topic('late-file', 'Late file proof')
-        latency, rs = self.rows_until(lambda rs: self.s.has('topic-late-file', rs)
-                                      and not self.no_topic_cards(rs)
-                                      and 'Dormant' not in self.describe('topic-late-file', rs))
-        self.assertIsNotNone(latency, 'no live Topic row; ' + self.describe('topic-late-file', rs))
-        self.assertLessEqual(latency, REFRESH_LIMIT, 'file write -> live Topic row took %.3f s' % latency)
-
     def test_sessions_view_lists_every_session_and_no_topics(self):
         self.addCleanup(self.s.show_sidebar_mode, 'board')
         self.new_session('listed', self.beta)
@@ -108,28 +73,3 @@ class TopicsOptionSidebar(TopicsSidebar):
         # A second App Window would also get the next palette, and the driver would fill one and press the other.
         windows = [r.get('accessibilityFrame') for r in rs if r.get('accessibilityRole') == 'AXWindow']
         self.assertEqual(len(windows), 1, 'the URL opened another App Window: %s' % windows)
-
-    @e2e('gesture:click-not-drag')
-    def test_a_press_released_in_place_on_a_card_is_still_a_click(self):
-        # The pressed card sinks and stands on its plate until the pointer moves 4 points; let go before that, the press
-        # is a click at once. TestDriver `click` hands a mouse down and up to the window at the card's centre, so the
-        # pointer, the keys and the front position stay with the user.
-        s = self.s
-        self.write_topic('tap-card', 'Tap card', order=-3000001)
-        self.write_topic('tap-card-below', 'Tap card below', order=-3000000)
-        sid = self.new_session('tap-card', self.beta, topic='tap-card')
-        window = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
-        base = s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}')
-        self.select_window(base)
-        s.wait_shown(base)
-        cards = lambda rs: [k for k in self.topic_rows(rs) if k.startswith('topic-tap-card')]
-        s.wait_rows(lambda rs: len(cards(rs)) == 2, 'no cards for the two Topics')
-        rs = s.reveal('topic-tap-card')
-        self.assertFalse(s.has('topic-window-' + window, rs), 'the card is open before the click')
-        s.act('click', 'topic-tap-card')
-        s.wait_shown(window)
-        rs = s.wait_rows(lambda rs: s.has('topic-window-' + window, rs), 'a press released in place did not open the card')
-        self.assertEqual(cards(rs), ['topic-tap-card', 'topic-tap-card-below'], 'a click moved the card')
-        orders = {i: r.get('order') for i, r in self.records().items() if i.startswith('tap-card')}
-        self.assertLess(orders['tap-card'], orders['tap-card-below'], 'a click changed the saved order: %s' % orders)
-

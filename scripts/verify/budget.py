@@ -16,9 +16,8 @@
 5. A check deleted because a Swift test proves the same behaviour is listed in proven.json, with that Swift test. The
    Swift test must still exist, so the behaviour cannot lose its last proof unseen.
 
-What was there before these rules is listed in budget.json: the checks with no entry (`unreasoned`), the entries
-with more checks than their limit (`over`) and the unmarked sleeps (`sleeps`). Each list only shrinks: an entry that
-is no longer exact fails, so the list stays true.
+What was there before these rules is listed in budget.json: the checks with no entry (`unreasoned`) and the
+unmarked sleeps (`sleeps`). Each list only shrinks: an entry that is no longer exact fails, so the list stays true.
 """
 
 import ast
@@ -152,18 +151,11 @@ def problems(root):
     for entry in found.values():
         if entry in entries:
             counts[entry] = counts.get(entry, 0) + 1
-    over = budget.get('over', {})
-    for entry in sorted(set(counts) | set(over)):
-        have, limit = counts.get(entry, 0), entries.get(entry, {}).get('limit', 0)
-        allowed = max(limit, over.get(entry, 0))
-        if have > allowed:
+    for entry, have in sorted(counts.items()):
+        limit = entries[entry]['limit']
+        if have > limit:
             out.append('%s has %d checks and its limit is %d. Extend the existing check with a row, or raise the limit '
-                       'in %s in this change.' % (entry, have, allowed, CATALOGUE))
-        elif entry in over and have < over[entry]:
-            out.append('%s has %d checks and over in %s allows %d. Set it to %d, or remove the entry at its limit '
-                       'of %d or below.' % (entry, have, BUDGET, over[entry], have, limit))
-        elif entry in over and over[entry] <= limit:
-            out.append('%s is at or under its limit of %d. Remove it from over in %s.' % (entry, limit, BUDGET))
+                       'in %s in this change.' % (entry, have, limit, CATALOGUE))
     if len(found) > budget['checks']:
         out.append('The suites have %d checks and the budget is %d. Prove the new behaviour with a Swift test, or, '
                    'when it needs the running app, set checks to %d in %s in this change, so the reviewer sees it.'

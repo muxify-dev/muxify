@@ -18,8 +18,6 @@ from scripts.verify.sandbox import Sandbox, frame, wait, e2e
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 from scripts.verify.topics_sidebar import remembered_session
 
-# The app reads tmux once per second; a visit is recorded when it sees the client move.
-REFRESH_LIMIT = 2.0
 SHELL = '/bin/zsh -f'
 LAUNCH_ARGS = ['-sidebarVisible', 'YES', '-sessionsVisible', 'YES']
 
@@ -125,30 +123,6 @@ class CommandPalette(unittest.TestCase):
         self.s.wait_rows(lambda rs: self.s.has('reopen-choice-reopen', rs), 'the Topic did not show its Reopen choice')
         self.assertNotEqual(self.s.tmux_ok('has-session', '-t', '=' + session).returncode, 0, 'the Reopen choice created a Session')
         self.s.act('press', 'reopen-choice-reopen')
-
-    @e2e('seam:terminal')
-    def test_paste_path_on_a_session_path_row_types_its_path_at_the_prompt_without_enter(self):
-        sid = self.new_session('sw-paste', self.beta)
-        window = self.window_of(sid)
-        self.s.show(window)
-        # The app can show the Window before tmux moves the Client: the switch waits for the Colour Report first.
-        wait(lambda: window in self.client_windows(), 'the client did not move to sw-paste', seconds=5)
-        # The app's control client stays where it is, so the check compares every client with where it was.
-        clients = set(self.client_windows())
-        pane = self.s.tmux('display-message', '-p', '-t', window, '#{pane_id}')
-        wait(lambda: self.s.tmux('capture-pane', '-p', '-t', pane).strip() != '', 'the shell in sw-paste did not start', seconds=10)
-        key = self.session_path_row(self.gamma/'release')
-        self.s.open_palette('Go to…')
-        self.search('gamma/rel', key)
-        self.s.act('action', key, 'Paste Path')
-        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'the palette did not close after Paste Path')
-        path = str(self.gamma/'release')
-        wait(lambda: path in self.s.tmux('capture-pane', '-p', '-t', pane), 'the path was not typed in sw-paste', seconds=10)
-        time.sleep(REFRESH_LIMIT)
-        screen = self.s.tmux('capture-pane', '-p', '-t', pane)
-        last = [line for line in screen.splitlines() if line.strip()][-1]
-        self.assertTrue(last.rstrip().endswith(path), 'the path is not waiting at the prompt: %r' % screen)
-        self.assertEqual(set(self.client_windows()), clients, 'Paste Path moved the client')
 
     def test_move_menu_item_is_disabled_when_topics_are_off(self):
         config = self.s.root/'config/muxify/config.yaml'

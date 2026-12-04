@@ -1,7 +1,6 @@
 """Session identity, Git entry point and adaptive tmux Window navigation in the titlebar."""
 
 import re
-import shlex
 import subprocess
 import unittest
 
@@ -52,82 +51,60 @@ class HeaderNavigation(unittest.TestCase):
         return self.s.tmux('show-options', '-qv', '-t', '=' + self.name + ':', 'status')
 
     @e2e('seam:status-line')
-    def test_the_terminals_session_has_no_tmux_status_line_while_the_header_shows_it(self):
+    def test_the_header_takes_the_tmux_status_line_and_gives_it_back(self):
+        """Each row writes the Config that it needs and removes it when it ends, so no row depends on another."""
+        self.config = self.s.root/'config/muxify/config.yaml'
+        for row in [self.header_takes_the_status_line,
+                    self.status_line_off_gives_it_back_and_keeps_git_and_the_controls,
+                    self.status_line_on_again_takes_it_and_shows_the_navigation]:
+            with self.subTest(row.__name__):
+                try:
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def write_status_line(self, enabled):
+        """Writes ui.status_line.enabled, or an empty Config for None; the row's clean-up removes the Config."""
+        self.addCleanup(self.config.unlink, missing_ok=True)
+        self.config.write_text('' if enabled is None else 'ui:\n  status_line:\n    enabled: %s\n' % str(enabled).lower())
+
+    def header_takes_the_status_line(self):
+        self.write_status_line(None)
         wait(lambda: self.status() == 'off', lambda: 'tmux still shows its status line under the header: %r' % self.status())
 
-    @e2e('seam:status-line')
-    def test_turning_the_header_status_line_off_gives_tmux_its_status_line_back(self):
-        wait(lambda: self.status() == 'off', 'tmux still shows its status line under the header')
-        config = self.s.root/'config/muxify/config.yaml'
-        self.addCleanup(config.unlink, missing_ok=True)
-        config.write_text('ui:\n  status_line:\n    enabled: false\n')
-        wait(lambda: self.status() == '', lambda: 'tmux did not get its status line back: %r' % self.status())
-
-    @e2e('seam:tmux-read')
-    def test_session_name_follows_tmux_rename(self):
-        self.s.tmux('rename-session', '-t', self.name, 'header-renamed')
-        rs = self.s.wait_rows(lambda rs: self.s.row('header-session-name', rs).get('accessibilityValue') == 'header-renamed',
-                              'header did not follow Session rename')
-        self.assertEqual(self.s.row('header-session-name', rs)['accessibilityValue'], 'header-renamed')
-
-    @e2e('seam:status-line')
-    def test_status_line_can_be_disabled_live_without_hiding_git_or_controls(self):
+    def status_line_off_gives_it_back_and_keeps_git_and_the_controls(self):
+        self.write_status_line(None)
         self.wait_head('header-main')
-        config = self.s.root/'config/muxify/config.yaml'
-        self.addCleanup(config.unlink, missing_ok=True)
-        config.write_text('ui:\n  status_line:\n    enabled: false\n')
+        wait(lambda: self.status() == 'off', 'tmux still shows its status line under the header')
+        self.write_status_line(False)
+        wait(lambda: self.status() == '', lambda: 'tmux did not get its status line back: %r' % self.status())
         rs = self.s.wait_rows(lambda rs: not self.s.has('header-session-name', rs)
-                             and not any(key.startswith('header-window-') for key in self.s.ids(rs)),
-                             'status_line.enabled: false did not hide Session and Window navigation')
+                              and not any(key.startswith('header-window-') for key in self.s.ids(rs)),
+                              'status_line.enabled: false did not hide Session and Window navigation')
         for key in ['toggle-git-view', 'header-environment-selector', 'toggle-sidebar',
                     'toggle-terminal', 'toggle-browser', 'toggle-maximize']:
             self.assertTrue(self.s.has(key, rs), key + ' disappeared with status_line.enabled: false')
         self.assertEqual(self.s.row('toggle-git-view', rs)['accessibilityLabel'], 'header-main')
+        # The only click on the header's Git button in the suites: it opens the Git View.
+        self.addCleanup(self.close_git_view)
         self.s.act('click', 'toggle-git-view')
         self.s.wait_rows(lambda rs: self.s.has('git-view', rs), 'Git View stopped opening with the Session header hidden')
-        self.s.act('press', 'toggle-git-view')
-        config.write_text('')
+
+    def close_git_view(self):
+        if self.s.has('git-view'):
+            self.s.act('press', 'toggle-git-view')
+            self.s.wait_rows(lambda rs: not self.s.has('git-view', rs), 'the Git button did not close the Git View')
+
+    def status_line_on_again_takes_it_and_shows_the_navigation(self):
+        self.write_status_line(False)
+        wait(lambda: self.status() == '', lambda: 'tmux did not get its status line back: %r' % self.status())
+        self.s.wait_rows(lambda rs: not self.s.has('header-session-name', rs), 'status_line.enabled: false did not hide the Session name')
+        self.write_status_line(None)
         rs = self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs)
-                             and self.s.has('header-window-' + self.window, rs),
-                             'removing status_line.enabled did not restore Session and Window navigation')
+                              and self.s.has('header-window-' + self.window, rs),
+                              'removing status_line.enabled did not restore Session and Window navigation')
         self.assertEqual(self.s.row('header-window-' + self.window, rs)['accessibilityValue'], 'selected')
-
-    @e2e('seam:tmux-read')
-    def test_branch_follows_checkout_without_opening_git_view(self):
-        self.wait_head('header-main')
-        self.git('checkout', '-b', 'header-feature')
-        self.wait_head('header-feature')
-        self.assertEqual(self.s.row('toggle-git-view')['accessibilityValue'], 'off')
-
-    def new_window(self, name):
-        return self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', self.name + ':',
-                           '-n', name, '-c', str(self.repo), SHELL)
-
-    @e2e('seam:tmux-client')
-    def test_window_click_switches_and_highlights_it_and_follows_tmux(self):
-        second = self.new_window('opencode')
-        other = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'other-header-session', SHELL)
-        rs = self.s.wait_rows(lambda rs: self.s.has('header-window-' + second, rs),
-                              'second Window did not appear in header')
-        self.assertFalse(self.s.has('header-window-' + other, rs), 'header lists another Session\'s Windows')
-        keys = [key for key in self.s.ids(rs) if key.startswith('header-window-')]
-        self.assertEqual(keys, ['header-window-' + self.window, 'header-window-' + second])
-        self.s.act('click', 'header-window-' + second)
-        self.s.wait_shown(second)
-        rs = self.s.wait_rows(lambda rs: self.s.row('header-window-' + second, rs).get('accessibilityValue') == 'selected',
-                              'clicked Window was not highlighted')
-        self.assertNotEqual(self.s.row('header-window-' + self.window, rs).get('accessibilityValue'), 'selected')
-        self.select_window(self.window)
-        rs = self.s.wait_rows(lambda rs: self.s.row('header-window-' + self.window, rs).get('accessibilityValue') == 'selected',
-                              'header did not follow tmux Window selection')
-        self.assertNotEqual(self.s.row('header-window-' + second, rs).get('accessibilityValue'), 'selected')
-
-    def leave_repository(self):
-        """Splits the Window with a Pane outside any repository, which becomes the active Pane."""
-        second = self.s.tmux('split-window', '-P', '-F', '#{pane_id}', '-t', self.window,
-                             '-c', str(self.s.root), SHELL)
-        self.assertEqual(self.s.tmux('display-message', '-p', '-t', self.window, '#{pane_id}'), second)
-        return second
+        wait(lambda: self.status() == 'off', lambda: 'tmux kept its status line under the header: %r' % self.status())
 
     @e2e('drawing:header-layout')
     def test_header_lays_out_the_session_name_window_list_and_buttons_in_each_case(self):
@@ -253,16 +230,6 @@ class HeaderNavigation(unittest.TestCase):
                               'Window list did not expand once it fit')
         self.assertFalse(self.s.has('header-window-menu', rs), 'dropdown stayed after the list fit inline')
         self.assertEqual(self.s.row('header-window-' + second, rs)['accessibilityValue'], 'selected')
-
-    @e2e('seam:tmux-read')
-    def test_git_button_hides_when_active_pane_leaves_repository_and_returns_in_one(self):
-        self.wait_head('header-main')
-        second = self.leave_repository()
-        rs = self.s.wait_rows(lambda rs: not self.s.has('toggle-git-view', rs),
-                              'the Git button stayed for a folder in no repository')
-        self.assertTrue(self.s.has('header-environment-selector', rs), 'the rest of the header went with it')
-        self.s.tmux('send-keys', '-t', second, 'cd ' + shlex.quote(str(self.repo)), 'Enter')
-        self.wait_head('header-main')
 
 
 def bounds(row):

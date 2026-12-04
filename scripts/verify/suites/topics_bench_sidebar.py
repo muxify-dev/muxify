@@ -12,7 +12,7 @@ import time
 import unittest
 
 from scripts.verify.sandbox import frame, wait, e2e
-from scripts.verify.topics_sidebar import TopicsSidebar
+from scripts.verify.topics_sidebar import SHELL, TopicsSidebar
 
 LINE = 'topics-bench-line'
 # The band of the "more above" pill at 12 (`EdgePill.designHeight` in UI/TopicsListEdge.swift).
@@ -98,14 +98,22 @@ class TopicsBenchSidebar(TopicsSidebar):
         return [key for key in bench if self.s.has(key, rs) and bottom < self.top(key, rs) < top]
 
     @e2e('drawing:scroll-place')
-    def test_the_benched_card_of_the_location_keeps_its_place_on_screen_when_the_bench_shows(self):
+    def test_a_scroll_or_a_jump_keeps_the_cards_in_play_in_place_and_puts_its_target_under_the_line(self):
+        self.run_rows([
+            ('the Bench shown on the Benched card of the Location', 'place-open-far', self.location_card_keeps_its_place),
+            ('a click on more above', 'place-more-above', self.more_above_scrolls_the_nearest_hidden_card),
+            ('a Jump To a Benched card out of view', 'place-jump', self.jump_scrolls_the_benched_card_under_the_pill),
+            ('a scroll of a long Bench', 'place-scroll', self.scroll_keeps_the_cards_in_play_in_place),
+        ])
+
+    def location_card_keeps_its_place(self, prefix):
         s = self.s
-        windows, bench = self.far_bench('bench-open-far')
+        windows, bench = self.far_bench(prefix)
         z = bench[-1]
         self.hide_bench()
         s.show(windows[z])
         rs = s.wait_rows(lambda rs: self.shown_after_line(rs) == [z],
-                         'the Benched card of the Location does not show alone under the line: %s' % self.shown_after_line(s.rows()))
+                         lambda: 'the Benched card of the Location does not show alone under the line: %s' % self.shown_after_line(s.rows()))
         before = {key: self.top(key, rs) for key in (z, LINE)}
         # A click, as in show_bench('click'): after the driver's press the card's keeping scroll lands late or never.
         shown = s.act('click', LINE, watch=[z, LINE], watch_seconds=1)
@@ -123,6 +131,43 @@ class TopicsBenchSidebar(TopicsSidebar):
                         'a drawn frame showed %s above its old place or below the pill: %s, before %s' % (z, tops, before[z]))
         self.assertEqual(self.more_above(rs), len(bench) - 1, 'the "more above" pill does not count the cards before it')
 
+    def more_above_scrolls_the_nearest_hidden_card(self, prefix):
+        s = self.s
+        windows, bench = self.far_bench(prefix)
+        z = bench[-1]
+        self.hide_bench()
+        s.show(windows[z])
+        s.wait_rows(lambda rs: self.shown_after_line(rs) == [z], 'the Benched card of the Location does not show under the line')
+        self.show_bench('click')
+        s.wait_rows(lambda rs: self.more_above(rs) == len(bench) - 1, 'the "more above" pill does not count the cards before z')
+        s.act('press', 'topics-more-above')
+        rs = s.wait_rows(lambda rs: abs(self.under_pill(bench[-2], rs)) <= 1,
+                         lambda: 'the click did not scroll %s under the pill: %s' % (bench[-2], self.under_pill(bench[-2], s.rows())))
+        self.assertEqual(self.more_above(rs), len(bench) - 2, 'the pill does not count one card less after the click')
+
+    def jump_scrolls_the_benched_card_under_the_pill(self, prefix):
+        s = self.s
+        windows, bench = self.far_bench(prefix)
+        z = bench[-1]
+        s.show(windows['topic-%s-a' % prefix])
+        self.show_bench()
+        s.wait_rows(lambda rs: s.has(z, rs) and self.top(z, rs) < frame(s.row('topics-list', rs))[0],
+                    'the last Benched card is in view')
+        s.show(windows[z])
+        s.wait_rows(lambda rs: abs(self.under_pill(z, rs)) <= 1,
+                    lambda: 'the Jump To did not scroll %s under the pill: %s' % (z, self.under_pill(z, s.rows())))
+
+    def scroll_keeps_the_cards_in_play_in_place(self, prefix):
+        s = self.s
+        bench = self.long_bench(prefix)
+        fixed = ['topic-%s-a' % prefix, LINE]
+        rs = s.rows()
+        before = self.tops(fixed + [bench[0]], rs)
+        s.act('scroll', 'topics-list', from_end=10)
+        rs = s.wait_rows(lambda rs: self.tops([bench[0]], rs)[bench[0]] > before[bench[0]] + 100,
+                         lambda: 'the Bench did not scroll: %s' % self.tops([bench[0]], s.rows()))
+        self.assert_in_place(fixed, before, rs)
+
     def test_the_bench_shown_on_a_card_in_play_opens_at_its_top(self):
         s = self.s
         windows, bench = self.far_bench('bench-open-top')
@@ -133,34 +178,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         rs = s.wait_rows(lambda rs: s.has(bench[0], rs), 'the Bench did not show its first card')
         self.assertAlmostEqual(self.under_line(bench[0], rs), 0, delta=1, msg='the first Benched card is not directly under the line')
         self.assertIsNone(self.more_above(rs), 'a Bench at its top shows a "more above" pill')
-
-    @e2e('drawing:scroll-place')
-    def test_a_click_on_more_above_scrolls_the_nearest_hidden_card_under_the_line(self):
-        s = self.s
-        windows, bench = self.far_bench('bench-more-above')
-        z = bench[-1]
-        self.hide_bench()
-        s.show(windows[z])
-        s.wait_rows(lambda rs: self.shown_after_line(rs) == [z], 'the Benched card of the Location does not show under the line')
-        self.show_bench('click')
-        s.wait_rows(lambda rs: self.more_above(rs) == len(bench) - 1, 'the "more above" pill does not count the cards before z')
-        s.act('press', 'topics-more-above')
-        rs = s.wait_rows(lambda rs: abs(self.under_pill(bench[-2], rs)) <= 1,
-                         'the click did not scroll %s under the pill: %s' % (bench[-2], self.under_pill(bench[-2], s.rows())))
-        self.assertEqual(self.more_above(rs), len(bench) - 2, 'the pill does not count one card less after the click')
-
-    @e2e('drawing:scroll-place')
-    def test_a_jump_to_a_benched_card_out_of_view_scrolls_it_under_the_line(self):
-        s = self.s
-        windows, bench = self.far_bench('bench-jump')
-        z = bench[-1]
-        s.show(windows['topic-bench-jump-a'])
-        self.show_bench()
-        rs = s.wait_rows(lambda rs: s.has(z, rs) and self.top(z, rs) < frame(s.row('topics-list', rs))[0],
-                         'the last Benched card is in view')
-        s.show(windows[z])
-        s.wait_rows(lambda rs: abs(self.under_pill(z, rs)) <= 1,
-                    'the Jump To did not scroll %s under the pill: %s' % (z, self.under_pill(z, s.rows())))
 
     def tops(self, keys, rs):
         return {key: frame(self.s.row(key, rs))[1] for key in keys}
@@ -201,17 +218,6 @@ class TopicsBenchSidebar(TopicsSidebar):
             self.s.act(command, LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Hide Bench', 'the Bench did not show')
 
-    @e2e('journey:board')
-    def test_bench_of_the_last_card_in_play_that_you_are_on_opens_the_first_card_in_play(self):
-        s = self.s
-        windows = self.bench_topics('bench-leave', in_play=2)
-        s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
-        self.hide_bench()
-        s.show(windows['topic-bench-leave-b'])
-        self.act_until('topic-bench-leave-b', 'Bench', 'bench-leave', 'a | b c',
-                       lambda: 'Bench did not put the card on top of the Bench: %s' % self.layout('bench-leave'))
-        s.wait_shown(windows['topic-bench-leave-a'])
-
     def test_the_bench_line_shows_the_bench_and_going_to_a_topic_leaves_it_shown(self):
         s = self.s
         windows = self.bench_topics('bench-toggle')
@@ -245,16 +251,6 @@ class TopicsBenchSidebar(TopicsSidebar):
         cards.append((self.store.bench_line(), '|'))
         return ' '.join(name for _, name in sorted(cards))
 
-    def act_until(self, key, action, prefix, expected, message):
-        """Runs the card's accessibility action until the written order is `expected`. While another change of the
-        Topics runs, as the last check's clean-up, the card's actions are disabled."""
-        def done():
-            if self.layout(prefix) == expected:
-                return True
-            self.s.driver('action', key, action)
-            return False
-        wait(done, message, seconds=15, step=1)
-
     def cards(self, prefix, rs):
         """The cards of the check's Topics and the Bench line, in Sidebar order."""
         return [key for key in self.s.ids(rs) if key.startswith('topic-' + prefix) and '-session-' not in key or key == LINE]
@@ -283,41 +279,79 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertLess(mark[1], line[0], 'the trade mark reaches the line')
 
     @e2e('gesture:click-not-drag')
-    def test_a_click_on_a_card_of_the_shown_bench_does_not_move_it(self):
+    def test_a_press_released_in_place_is_a_click_on_every_draggable_row_and_card(self):
+        self.run_rows([
+            ('a Window row in a Topic card', 'click-window', self.click_on_a_window_row),
+            ('a Topic card In Play', 'click-card', self.click_on_a_card_in_play),
+            ('a card of the shown Bench', 'click-bench', self.click_on_a_card_of_the_shown_bench),
+            ('a swipe on a shown Bench of one card', 'click-swipe', self.swipe_on_a_shown_bench_of_one_card),
+        ])
+
+    def click_on_a_window_row(self, prefix):
         s = self.s
-        windows = self.bench_topics('bench-click')
+        topic = prefix + '-t'
+        self.write_topic(topic, topic.capitalize(), order=-3000002)
+        sid = self.new_session('beta/' + topic, self.beta, topic=topic)
+        windows = [s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')]
+        windows += [s.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', sid + ':', '-c', str(self.beta), SHELL)
+                    for _ in range(2)]
+        tmux_order = lambda: s.tmux('list-windows', '-t', sid, '-F', '#{window_id}').split()
+        rows = lambda rs: [w for w in windows if s.has('topic-window-' + w, rs)]
+        s.show(windows[0])
+        # The app can list the Session under No Topic before it reads the Topic option, and the Window rows then move
+        # into the Topic card. A click while they move is lost or hits the next row, so wait for the card's Session.
+        s.wait_rows(lambda rs: s.has('topic-%s-session-%s' % (topic, sid), rs) and rows(rs) == windows,
+                    lambda: 'the Topic card does not list the Session and its Windows: %s' % rows(s.rows()))
+        s.act('click', 'topic-window-' + windows[2])
+        s.wait_shown(windows[2])
+        self.assertEqual(tmux_order(), windows, 'a click moved a Window')
+
+    def click_on_a_card_in_play(self, prefix):
+        # The pressed card sinks and stands on its plate until the pointer moves 4 points; let go before that, the press
+        # is a click at once.
+        s = self.s
+        card, below = prefix + '-a', prefix + '-b'
+        self.write_topic(card, card.capitalize(), order=-3000001)
+        self.write_topic(below, below.capitalize(), order=-3000000)
+        sid = self.new_session('beta/' + card, self.beta, topic=card)
+        window = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
+        # On base the app shows no Window of the card, so the card is closed before the click.
+        s.show(s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}'))
+        cards = lambda rs: [k for k in self.topic_rows(rs) if k.startswith('topic-%s-' % prefix)]
+        s.wait_rows(lambda rs: len(cards(rs)) == 2, 'no cards for the two Topics')
+        rs = s.reveal('topic-' + card)
+        self.assertFalse(s.has('topic-window-' + window, rs), 'the card is open before the click')
+        s.act('click', 'topic-' + card)
+        s.wait_shown(window)
+        rs = s.wait_rows(lambda rs: s.has('topic-window-' + window, rs), 'a press released in place did not open the card')
+        self.assertEqual(cards(rs), ['topic-' + card, 'topic-' + below], 'a click moved the card')
+        orders = self.orders(prefix)
+        self.assertLess(orders[card], orders[below], 'a click changed the saved order: %s' % orders)
+
+    def click_on_a_card_of_the_shown_bench(self, prefix):
+        s = self.s
+        windows = self.bench_topics(prefix)
         s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
         self.show_bench()
-        order = ['topic-bench-click-a', LINE, 'topic-bench-click-b', 'topic-bench-click-c']
-        rs = s.wait_rows(lambda rs: self.cards('bench-click', rs) == order,
-                         'the Bench did not show in list order: %s' % self.cards('bench-click', s.rows()))
-        gap_from_b_to_c = lambda rs: frame(s.row('topic-bench-click-b', rs))[0] - frame(s.row('topic-bench-click-c', rs))[1]
+        a, b, c = ('topic-%s-%s' % (prefix, name) for name in 'abc')
+        order = [a, LINE, b, c]
+        rs = s.wait_rows(lambda rs: self.cards(prefix, rs) == order,
+                         lambda: 'the Bench did not show in list order: %s' % self.cards(prefix, s.rows()))
+        gap_from_b_to_c = lambda rs: frame(s.row(b, rs))[0] - frame(s.row(c, rs))[1]
         before = gap_from_b_to_c(rs)
-        s.act('click', 'topic-bench-click-c')
-        s.wait_shown(windows['topic-bench-click-c'])
-        rs = s.wait_rows(lambda rs: self.cards('bench-click', rs) == order,
-                         'the click changed the order the Sidebar shows: %s' % self.cards('bench-click', s.rows()))
+        s.act('click', c)
+        s.wait_shown(windows[c])
+        rs = s.wait_rows(lambda rs: self.cards(prefix, rs) == order,
+                         lambda: 'the click changed the order the Sidebar shows: %s' % self.cards(prefix, s.rows()))
         self.assertAlmostEqual(gap_from_b_to_c(rs), before, delta=1, msg='the clicked card moved')
 
-    @e2e('drawing:scroll-place')
-    def test_scrolling_a_long_bench_leaves_the_cards_in_play_in_place(self):
+    def swipe_on_a_shown_bench_of_one_card(self, prefix):
         s = self.s
-        bench = self.long_bench('bench-scroll')
-        fixed = ['topic-bench-scroll-a', LINE]
-        rs = s.rows()
-        before = self.tops(fixed + [bench[0]], rs)
-        s.act('scroll', 'topics-list', from_end=10)
-        rs = s.wait_rows(lambda rs: self.tops([bench[0]], rs)[bench[0]] > before[bench[0]] + 100,
-                         'the Bench did not scroll: %s' % self.tops([bench[0]], s.rows()))
-        self.assert_in_place(fixed, before, rs)
-
-    @e2e('gesture:click-not-drag')
-    def test_a_swipe_on_a_shown_bench_of_one_card_does_not_move_it(self):
-        s = self.s
-        self.bench_topics('bench-one', in_play=2)
-        c = 'topic-bench-one-c'
+        self.bench_topics(prefix, in_play=2)
+        c = 'topic-%s-c' % prefix
         self.show_bench()
-        rs = s.wait_rows(lambda rs: self.shown_after_line(rs) == [c], 'the Bench does not show one card: %s' % self.shown_after_line(s.rows()))
+        rs = s.wait_rows(lambda rs: self.shown_after_line(rs) == [c],
+                         lambda: 'the Bench does not show one card: %s' % self.shown_after_line(s.rows()))
         before = self.top(c, rs)
         # A swipe up past the end, which bounces a list that bounces.
         swiped = s.act('scroll', 'topics-list', wheel=True, by=200, steps=10, watch=[c, 'topics-more-above'], watch_seconds=1)

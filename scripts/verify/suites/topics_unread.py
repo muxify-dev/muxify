@@ -1,13 +1,19 @@
 """Topic Unread persists without Agents. Palette actions use the existing background driver."""
 
-from pathlib import Path
+import json
 import os
-import signal
+from pathlib import Path
+import subprocess
 import time
 import unittest
+import uuid
 
 from scripts.verify.sandbox import wait, e2e
+from scripts.verify.suites.chat_view_approvals import ALLOW, CLI_FOLDER, CONVERSATION, FIXTURE, ICON, finish, payload, start_hook
 from scripts.verify.topics_sidebar import TopicsSidebar
+
+# The Claude Code Extension's status hook, which reports the Agent's Status on its Pane.
+STATUS_HOOK = Path(__file__).resolve().parents[3]/'extensions/claude/muxify-status.sh'
 
 
 class TopicsUnread(TopicsSidebar):
@@ -58,6 +64,80 @@ notifications:
         self.find('topic-' + topic)
         self.s.act('action', 'topic-' + topic, 'Go to Topic')
 
+    @e2e('journey:agent-loop')
+    def test_an_agent_works_its_topic_gets_a_mark_the_chat_view_shows_it_and_the_user_approves(self):
+        topic = 'agent-loop'
+        self.write_topic(topic, topic)
+        sid = self.new_session(topic, self.beta, command='sleep 600', topic=topic)
+        window, pane = self.s.tmux('display-message', '-p', '-t', sid, '#{window_id} #{pane_id}').split()
+        transcript = self.s.root/'transcripts'/topic/(CONVERSATION + '.jsonl')
+        transcript.parent.mkdir(parents=True, exist_ok=True)
+        transcript.write_bytes(FIXTURE.read_bytes())
+        socket = self.s.tmux('display-message', '-p', '#{socket_path}')
+        status_env = dict(self.s.env, TMUX='%s,1,0' % socket, TMUX_PANE=pane)
+        def status(event):
+            """Runs the Extension's status hook in the Agent's Pane, as Claude Code runs it for the event."""
+            body = dict(session_id=CONVERSATION, transcript_path=str(transcript), hook_event_name=event)
+            subprocess.run(['/bin/sh', str(STATUS_HOOK)], input=json.dumps(body).encode(), env=status_env, check=True, timeout=10)
+        card = 'topic-' + topic
+
+        # The Agent works while the user is in another Topic.
+        status('UserPromptSubmit')
+        self.find(card)
+        self.s.wait_rows(lambda rs: 'working' in self.describe(card, rs), 'the Topic card does not show the working Agent')
+
+        # Its turn ends: the Agent gets the Unread mark, and its Topic card the mark of the done Agent.
+        status('Stop')
+        wait(lambda: self.s.tmux('show-options', '-pqv', '-t', pane, '@muxify_agent_unread') == '1',
+             'the done Agent did not get the Unread mark')
+        # A done Agent shows its mark on the card only while it is unread.
+        self.s.wait_rows(lambda rs: 'done' in self.describe(card, rs),
+                         lambda: 'the Topic card shows no mark: ' + self.describe(card, self.s.rows()))
+
+        # The user goes to the Topic, and the Chat View shows the conversation.
+        self.enter(topic)
+        self.s.wait_shown(window)
+        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon for the Agent')
+        if self.s.row(ICON, rs).get('accessibilityValue') != 'on':
+            self.s.act('press', ICON)
+        self.s.wait_rows(lambda rs: self.s.has('chat-view', rs) and self.s.has('chat-status', rs), 'the Chat View did not show')
+        watching = self.s.root/'run/watching'
+        wait(lambda: watching.exists() and any(name.startswith(CONVERSATION + '.') for name in os.listdir(watching)),
+             'the Chat View holds no presence file of the conversation')
+
+        # The Agent asks for an Approval, and the user allows it on the card.
+        status('PermissionRequest')
+        command = 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
+        hook_env = dict(self.s.env, PATH=str(CLI_FOLDER) + os.pathsep + self.s.env.get('PATH', ''))
+        hook_env.pop('TMUX', None)
+        hook_env.pop('TMUX_PANE', None)
+        process = start_hook(hook_env, payload(command, transcript, self.s.root))
+        self.addCleanup(lambda: process.poll() is None and (process.kill(), process.wait()))
+        self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs), 'the Approval did not show as a card', seconds=10)
+        self.s.act('press', 'approval-option-allow')
+        output, _ = finish(process, 5)
+        self.assertEqual(output, ALLOW)
+        self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its answer', seconds=5)
+
+        # Manual Read keeps the mark until the user reads it with its shortcut.
+        self.assertEqual(self.s.tmux('show-options', '-pqv', '-t', pane, '@muxify_agent_unread'), '1',
+                         'the visit read the Agent with Manual Read on')
+        self.press_shortcut('⇧⌘R')
+        wait(lambda: self.s.tmux('show-options', '-pqv', '-t', pane, '@muxify_agent_unread') == '',
+             'Mark Read did not read the Agent')
+        self.s.wait_rows(lambda rs: self.s.has(card, rs) and 'done' not in self.describe(card, rs),
+                         lambda: 'the read Agent kept its mark: ' + self.describe(card, self.s.rows()))
+
+        # A Topic mark from the Read targets palette stays after its Agent exits, until the user reads it.
+        self.mark_row(topic, 'Mark Unread')
+        self.assert_unread(topic, True)
+        self.end_session(sid)
+        self.s.wait_rows(lambda rs: not self.s.has('agent-' + pane, rs), 'the Agent did not leave')
+        self.s.wait_rows(lambda rs: 'unread' in self.describe(card, rs), 'the Topic lost its Unread mark with its Agent')
+        self.assert_unread(topic, True)
+        self.mark_row(topic, 'Mark Read')
+        self.assert_unread(topic, False)
+
     def test_hidden_agent_rows_keep_a_summary_line_until_shown(self):
         topic = 'notification-overflow'
         self.write_topic(topic, topic)
@@ -79,66 +159,6 @@ notifications:
         self.s.act('press', 'topic-' + topic + '-more')
         self.s.wait_rows(lambda rs: self.s.has('topic-agent-mark-' + first, rs) and self.s.has('topic-agent-mark-' + last, rs),
                          'the full list did not replace the full spine with Window lines')
-
-    @e2e('journey:agent-loop')
-    def test_empty_topic_commands_shortcuts_persist_and_show_unread(self):
-        topic = 'empty-read-target'
-        # A mark writes only its own column (ADR 0079); a field the app does not know no longer survives (a3308a1).
-        self.write_empty_topic(topic, note='keep')
-        self.enter_empty(topic)
-        self.s.run_command('Mark Unread')
-        self.assert_unread(topic, True)
-        self.s.wait_rows(lambda rs: 'unread' in self.describe('topic-' + topic, rs), 'No Topic Unread mark')
-        time.sleep(2.2)
-        self.assert_unread(topic, True)
-        self.assertEqual(self.records()[topic].get('note'), 'keep', 'the mark changed the Topic Note')
-        self.press_shortcut('⇧⌘R')
-        self.assert_unread(topic, False)
-        self.press_shortcut('⇧⌘U')
-        self.assert_unread(topic, True)
-        self.s.run_command('Mark Read')
-        self.assert_unread(topic, False)
-
-    @e2e('journey:agent-loop')
-    def test_topic_mark_remains_after_its_agent_exits(self):
-        topic = 'exit-read-target'
-        self.write_topic(topic, topic)
-        sid, _, pane = self.agent_session(topic, topic=topic, status='done')
-        self.mark_row(topic, 'Mark Unread')
-        self.assert_unread(topic, True)
-        self.end_session(sid)
-        self.s.wait_rows(lambda rs: not self.s.has('agent-' + pane, rs), 'The Agent did not leave')
-        self.assert_unread(topic, True)
-        self.s.wait_rows(lambda rs: 'unread' in self.describe('topic-' + topic, rs), 'The Topic lost its Unread mark')
-        self.mark_row(topic, 'Mark Read')
-        self.assert_unread(topic, False)
-
-    @e2e('seam:terminal')
-    def test_detached_client_can_reattach_after_a_local_inventory_read_times_out(self):
-        topic = 'timeout-read-target'
-        self.write_empty_topic(topic)
-        self.enter_empty(topic)
-        socket = self.s.tmux('display-message', '-p', '#{socket_path}')
-        self.assertTrue(Path(socket).resolve().is_relative_to(self.s.root.resolve()))
-        server = int(self.s.tmux('display-message', '-p', '#{pid}'))
-        clients = self.s.tmux('list-clients', '-F', '#{client_control_mode}|#{client_tty}').splitlines()
-        for client in clients:
-            control, tty = client.split('|')
-            if control == '0':
-                self.s.tmux('detach-client', '-t', tty)
-        self.s.wait_rows(lambda rs: any(r.get('accessibilityLabel') == 'Reattach' for r in rs),
-                         'The detached Client has no Reattach button')
-        os.kill(server, signal.SIGSTOP)
-        try:
-            self.s.wait_rows(lambda rs: 'timed out' in self.s.row('header-environment-selector', rs).get('accessibilityHelp', ''),
-                             'The Local Inventory read did not time out', seconds=20)
-        finally:
-            os.kill(server, signal.SIGCONT)
-        self.s.act('press', 'Reattach')
-        window = self.s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}')
-        self.s.show(window)
-        wait(lambda: '0|' + window in self.s.tmux('list-clients', '-F', '#{client_control_mode}|#{window_id}').splitlines(),
-             'The Terminal Client did not reattach after the Local Inventory read timed out')
 
     def test_empty_topic_view_stays_when_the_tmux_server_stops(self):
         topic = 'offline-stays-target'

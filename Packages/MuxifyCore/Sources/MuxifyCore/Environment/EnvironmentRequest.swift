@@ -800,15 +800,39 @@ public struct TopicReadChange: Codable, Hashable, Sendable {
     public var topicIDs: [String]
     /// The Agent Panes whose Unread changed.
     public var paneIDs: [PaneID]
+    /// The Status that each Agent of `paneIDs` had when the change was written. The app reads tmux only about once a
+    /// second, so a Status that it did not read yet can be older than a Read: the app compares the next Statuses with
+    /// these, and thus does not show an update that the Read covered as Unread again.
+    public var agentStatuses: [PaneID: String]
 
-    public init(topicIDs: [String] = [], paneIDs: [PaneID] = []) {
+    public init(topicIDs: [String] = [], paneIDs: [PaneID] = [], agentStatuses: [PaneID: String] = [:]) {
         self.topicIDs = topicIDs
         self.paneIDs = paneIDs
+        self.agentStatuses = agentStatuses
     }
 
     private enum CodingKeys: String, CodingKey {
         case topicIDs = "topic_ids"
         case paneIDs = "pane_ids"
+        case agentStatuses = "agent_statuses"
+    }
+
+    // The Statuses go as an object keyed by Pane id. An answer of an older Host has none.
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        topicIDs = try values.decode([String].self, forKey: .topicIDs)
+        paneIDs = try values.decode([PaneID].self, forKey: .paneIDs)
+        let statuses = try values.decodeIfPresent([String: String].self, forKey: .agentStatuses) ?? [:]
+        agentStatuses = Dictionary(uniqueKeysWithValues: statuses.compactMap { key, status in PaneID(rawValue: key).map { ($0, status) } })
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(topicIDs, forKey: .topicIDs)
+        try values.encode(paneIDs, forKey: .paneIDs)
+        if !agentStatuses.isEmpty {
+            try values.encode(Dictionary(uniqueKeysWithValues: agentStatuses.map { ($0.key.rawValue, $0.value) }), forKey: .agentStatuses)
+        }
     }
 }
 

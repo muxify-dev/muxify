@@ -47,8 +47,8 @@ it begins and ends:
 
 - Core Animation moves both Working marks, in layers that SwiftUI places once.
   With an Agent at work, a SwiftUI clock kept the main thread busy almost all
-  the time. The `working_marks` verify suite checks that the app stays idle
-  while Working marks move.
+  the time. A row of the `perf_redraw` verify suite checks that the app stays
+  idle while Working marks move.
 - The Sidebar pager hosts the Board page and the Sessions page each in its own
   `NSHostingView` (`SidebarPages`). A swipe sets their layers' transform and
   opacity, and the settle is a `CASpringAnimation` (`SidebarSlide`). SwiftUI

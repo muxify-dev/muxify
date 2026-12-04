@@ -209,6 +209,10 @@ extension EnvironmentService {
             if !changed.paneIDs.isEmpty {
                 if phase == .nothingChanged { phase = .changesStarted }
                 try executor.run(changed.paneIDs.map { .tmux(AgentUnread.command(change == .unread, paneID: $0.rawValue)) }, client: client)
+                let ids = Set(changed.paneIDs.map(\.rawValue))
+                changed.agentStatuses = Dictionary(uniqueKeysWithValues: snapshot.panes.compactMap { pane in
+                    ids.contains(pane.id) ? PaneID(rawValue: pane.id).map { ($0, pane.agentStatus) } : nil
+                })
             }
             return .readChanged(changed)
         } catch {

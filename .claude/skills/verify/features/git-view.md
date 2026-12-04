@@ -2,7 +2,7 @@
 
 The Git View shows the git state of the shown Pane's checkout in the Terminal's place. The user reads Changes and diffs, History and Branches, and runs git operations with single keys: checkout, stash, discard, merge, rebase, reset, cherry-pick, fetch, push and pull.
 
-Suites: `git_view_diff` `git_view_changes` `git_view_branches` `git_view_merge_rebase` `git_view_reset_cherry_pick` `git_view_remotes` `diagnostics`
+Suites: `git_view_diff` `git_view_changes` `git_view_branches` `git_view_loop` `git_view_remotes` `diagnostics` `perf_redraw`
 Guards: `Sources/Muxify/Git/*` `Sources/Muxify/UI/Git*` `Sources/Muxify/UI/HeaderGitButton.swift` `Sources/MuxifyCLI/TopicGit.swift` `scripts/verify/git_view_fixture.py`
 
 ## Sub-features
@@ -10,9 +10,9 @@ Guards: `Sources/Muxify/Git/*` `Sources/Muxify/UI/Git*` `Sources/Muxify/UI/Heade
 - `open-diff` opens the Git View, shows Changes with their letters, a file's diff, History, and a comparison with a marked base (`git_view_diff`).
 - `changes` discards, resets, stashes and pops, with the Agent guard (`git_view_changes`).
 - `branches` checks out a branch or a commit, renames a branch, and goes to another Worktree (`git_view_branches`).
-- `merge-rebase` merges, fast-forwards and rebases, and continues or aborts after a conflict (`git_view_merge_rebase`).
-- `reset-cherry-pick` runs soft, mixed and hard resets, and pastes copied commits (`git_view_reset_cherry_pick`).
+- `loop` walks the Git View's journey: a change opened in the editor, staged and committed, a new branch, and a merge that conflicts and is concluded (`git_view_loop`).
 - `remotes` fetches, pushes and pulls, and asks for a passphrase hidden (`git_view_remotes`).
+- `redraw` checks that j in Changes and in a diff, and a scroll of a diff, draw only the rows they change (rows of `perf_redraw`).
 
 ## How to get to it (user POV)
 
@@ -32,6 +32,6 @@ Preconditions:
 
 ## Gotchas
 
-- All six suites share `git_view_fixture.py`. A change there runs all six.
+- All five suites share `git_view_fixture.py`. A change there runs all five.
 - `git_view_remotes` serves its remote from the Sandbox. It needs no network.
 - A Git View change that also changes text sizes can break `interface_font_size`, which measures Git View rows at size 18.

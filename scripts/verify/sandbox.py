@@ -462,8 +462,13 @@ class Sandbox:
         """Asks this run's app copy to show the Window, as `muxify window open` does, and waits until it does. A
         switch-client to the Window that the Client is already on does not move it, so the app keeps an Empty Topic
         page that it shows over that Window. The app shows the Window before its switch-client reaches tmux, so this
-        also waits until the Terminal's Client is there: a check that reads tmux next reads it after the move."""
-        self.select(window)
+        also waits until the Terminal's Client is there: a check that reads tmux next reads it after the move.
+
+        It first waits until the app has taken the link. When the app shows the Window already, nothing else changes,
+        and a link still on its way would bring an App Window to the front in a later step."""
+        link = self.select(window)
+        token = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)['verify'][0]
+        wait(lambda: any(token in taken for taken in self.driver('links')['links']), 'the app did not take the link %s' % link)
         self.wait_shown(window)
         target = self.tmux_ok('display-message', '-p', '-t', window, '#{window_id}').stdout.strip()
         clients = lambda: self.tmux_ok('list-clients', '-F', '#{client_control_mode} #{window_id}').stdout.splitlines()
@@ -471,10 +476,12 @@ class Sandbox:
              lambda: 'tmux did not move the Terminal\'s Client to %s: %s' % (target, clients()))
 
     def select(self, window):
-        """Sends this run's app copy the `muxify://select` link of the Window, and does not wait for it. -a sends the
-        URL to this copy by its path, and -g keeps it behind."""
-        url = 'muxify://select?window=' + urllib.parse.quote(window, safe='')
+        """Sends this run's app copy the `muxify://select` link of the Window, does not wait for it, and returns the link.
+        -a sends the URL to this copy by its path, and -g keeps it behind. The app ignores the `verify` item, which
+        makes each link one that the driver's `links` can name."""
+        url = 'muxify://select?' + urllib.parse.urlencode({'window': window, 'verify': uuid.uuid4().hex})
         subprocess.run(['open', '-g', '-a', str(self.app), url], check=True, capture_output=True)
+        return url
 
     def wait_shown(self, target, seconds=10):
         """Waits until the app shows the tmux Window: the App Window's title names its Session, and its Sidebar row,
@@ -519,6 +526,12 @@ class Sandbox:
         """Chooses the menu item by its title, without opening the menu. The app enables an item a moment after its
         App Window or the state the item follows changes, so the press waits until the item is enabled."""
         wait(lambda: self.driver('press', title)['pressed'], 'the menu item %s stays disabled' % title)
+
+    def press_when_enabled(self, target):
+        """Presses the element once the app has drawn it enabled. A press just after the change that enables it, such as
+        a `set` of the text that Send needs, can find the element that the last frame drew disabled. The press then does
+        nothing and says that it did not hit, so it goes again."""
+        wait(lambda: self.driver('press', target)['pressed'], '%s stays disabled' % target)
 
     def open_palette(self, name, query=None):
         """Opens the palette `name`, such as Commands or Go to…, from its View menu item, and with `query` types the

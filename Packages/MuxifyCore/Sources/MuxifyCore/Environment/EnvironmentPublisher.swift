@@ -17,6 +17,9 @@ import Musl
 /// - one format subscription of the Listener that loops over every Session, Window and Pane (tmux 3.2), which tmux
 ///   checks each second and which sees the changes that have no notification: options, Agent Status, splits, a Pane's
 ///   program and folder;
+/// - one read, a subscription check after the Sessions that the reads compare with last changed, by its own read or by
+///   its in-process subscriber's read: the subscription does not tell of a change back to the state of tmux's last
+///   check, such as an option unset and set again within one second;
 /// - `PRAGMA data_version` every 0.25 s, for another connection's writes, and each write made through `write`;
 /// - a whole read every 5 s.
 ///
@@ -68,6 +71,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private var sent = EnvironmentState()
     private var sentSessions = false
     private var sentTopics = false
+    /// When the read after the last change of the Sessions is due, while one is.
+    private var followUpDue: DispatchTime?
     private var timer: DispatchSourceTimer?
     private var ticks = 0
     private var client: TmuxControlClient?
@@ -124,6 +129,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     static let ticksPerWholeRead = 20
     static let ticksPerAttachCheck = 4
     static let notificationDelay: TimeInterval = 0.05
+    /// How often tmux checks the format subscription, with a margin.
+    static let subscriptionCheck: TimeInterval = 1.1
     static let readTimeout: TimeInterval = 5
 
     /// `startControlClient` starts the control Client; the app passes one on a pty. Events go to the handler on
@@ -225,6 +232,34 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     public func topicsRead() async {
         await withCheckedContinuation { continuation in
             queue.async { self.readTopics { continuation.resume() } }
+        }
+    }
+
+    /// An in-process subscriber that reads the server itself read `snapshot`. The next reads compare the Sessions with
+    /// it, not with the publisher's own last read. Thus a change that only the subscriber read, such as an Agent's Read
+    /// mark that Muxify wrote, is still an event when the server goes back to what the publisher read last.
+    public func subscriberRead(_ snapshot: TmuxSnapshot) {
+        queue.async { [self] in
+            guard sentSessions, sent.takeSessions(of: snapshot) else { return }
+            followUp()
+        }
+    }
+
+    /// The Sessions that the next reads compare with changed. tmux may not have checked the format subscription since,
+    /// so a change back would make no notification: one read comes a check after the last such change.
+    private func followUp() {
+        let due = DispatchTime.now() + Self.subscriptionCheck
+        let scheduled = followUpDue != nil
+        followUpDue = due
+        if !scheduled { readFollowingUp(at: due) }
+    }
+
+    private func readFollowingUp(at time: DispatchTime) {
+        queue.asyncAfter(deadline: time) { [self] in
+            guard let due = followUpDue else { return }
+            if due > .now() { return readFollowingUp(at: due) }
+            followUpDue = nil
+            if handler != nil { readSessions() }
         }
     }
 
@@ -437,6 +472,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         let changes = sent.changes(to: snapshot, home: home, ownClient: ownClient, all: !sentSessions)
         sentSessions = true
         sent.apply(changes)
+        if changes.contains(where: { if case .session = $0 { true } else { false } }) { followUp() }
         if snapshot.serverRunning { leftoverGone = true }
         earlierScreens = screens
         screens = Set(snapshot.clients.filter { $0.isControl && !$0.ignoresSize }.map(\.name))

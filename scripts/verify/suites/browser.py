@@ -1,5 +1,6 @@
 """Find in Page and Vim Keys in the Browser, and Focus between the Terminal and the Browser: how Focus moves, and which
 keybinds act with each side's Focus (Reopen Closed Tab, Close Tab, the split keys, Paste Path, the Chat View).
+The focus:find check also has a row for Find in Pane over the Terminal, so one check proves both find bars.
 
 The checks dispatch keys inside the page, because the driver must not type keys (README: "Do not take focus").
 A Vim Key dispatched there still reaches WebKit as the key it stands for, so the page scrolls for real.
@@ -175,8 +176,8 @@ class Browser(unittest.TestCase):
         option = lambda name: self.s.tmux('show-options', '-wqv', '-t', self.window, name)
         return option('@muxify_tabs').split(), option('@muxify_active_tab')
 
-    def find_status(self, rs=None):
-        row = self.s.row('browser-find-status', rs)
+    def find_status(self, rs=None, key='browser-find-status'):
+        row = self.s.row(key, rs)
         return row.get('accessibilityValue') or row.get('accessibilityLabel') or row.get('accessibilityTitle') or ''
 
     def find(self, query):
@@ -198,12 +199,50 @@ class Browser(unittest.TestCase):
     # Find in Page
 
     @e2e('seam:webkit')
-    def test_find_counts_matches_and_next_goes_to_the_second(self):
-        self.open_page('find=count')
+    def test_find_vim_keys_and_the_config_act_in_a_real_page(self):
+        rows = [
+            ('Find in Page counts the matches and Next goes to the second', self.find_counts_matches_and_next_goes_to_the_second),
+            ('j scrolls the page and stops', self.j_scrolls_the_page_and_stops),
+            ('browser.vim_keys off stops an open page', self.vim_keys_off_in_the_config_stop_an_open_page),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                try:
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def open_row_page(self, query, name):
+        """Opens the fixture page with the query in a new Window called `name`. The row's cleanup kills the Window."""
+        self.open_page(query, name=name)
+        self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', self.window)
+
+    def find_counts_matches_and_next_goes_to_the_second(self):
+        self.open_row_page('find=count', 'find-count')
         self.find('Needle')
         self.wait_status('1 of 4', 'Find in Page did not count the matches')
         self.s.act('press', 'browser-find-next')
         self.wait_status('2 of 4', 'Find Next did not go to the second match')
+        self.s.act('press', 'browser-find-done')
+        self.s.wait_rows(lambda rs: not self.s.has('browser-find-field', rs), 'Done did not hide the find bar')
+
+    def j_scrolls_the_page_and_stops(self):
+        self.open_row_page('keys=jjj', 'vim-j')
+        page = self.wait_sent()
+        time.sleep(1)  # absence: the page does not scroll on after the last j went up
+        self.assertEqual(page['native'], '3', 'jjj did not press Down Arrow three times')
+        self.assertNotIn(page['steps'], ('top', 'bottom'), 'jjj did not scroll the page by three steps')
+        self.assertEqual(self.page_state()['y'], page['steps'], 'the page kept scrolling after the last j went up')
+
+    def vim_keys_off_in_the_config_stop_an_open_page(self):
+        self.addCleanup(self.reload_config, '')
+        self.open_row_page('every=j', 'vim-off')
+        self.wait_page(lambda page: int(page['y']) > 0, 'j did not scroll the page')
+        self.reload_config('browser:\n  vim_keys: false\n')
+        time.sleep(SETTLE / 2)  # absence: the reload reaches the open page before the next read
+        before = self.page_state()['y']
+        time.sleep(SETTLE / 2)  # absence: j does not scroll the open page with browser.vim_keys off
+        self.assertEqual(self.page_state()['y'], before, 'j still scrolled the open page with browser.vim_keys off')
 
     def test_find_scrolls_to_a_match_below_the_page(self):
         self.open_page('find=scroll')
@@ -240,8 +279,40 @@ class Browser(unittest.TestCase):
         self.wait_status('Not found', 'Find in Page did not say that nothing matches')
 
     @e2e('focus:find')
-    def test_done_hides_the_find_bar_clears_the_highlight_and_gives_the_page_focus(self):
-        self.open_page('find=done')
+    def test_a_find_bar_keeps_its_sides_focus_and_done_gives_it_back(self):
+        rows = [
+            ('Find in Pane over the Terminal', self.find_in_pane_keeps_the_terminals_focus),
+            ('Find in Page over the Browser', self.find_in_page_done_gives_the_page_focus),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                row()
+
+    def find_in_pane_keeps_the_terminals_focus(self):
+        # A Window with no Browser whose Pane history holds three needles, as in the find_in_pane_terminal suite.
+        output = self.s.root/'find-in-pane.txt'
+        output.write_text(''.join('needle %d\n' % n if n % 100 == 0 else 'line %d\n' % n for n in range(1, 301)))
+        pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{pane_id}', '-t', self.session + ':', '-n', 'find-in-pane',
+                           'cat %s; exec sleep 100000' % output)
+        window = self.s.tmux('display-message', '-p', '-t', pane, '#{window_id}')
+        self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
+        wait(lambda: 'needle 300' in self.s.tmux('capture-pane', '-p', '-t', pane), 'the Pane did not print its output')
+        self.s.show(window)
+        self.give_focus('Focus Terminal')
+        self.s.act('action', 'terminal-panel', 'Find in Pane')
+        self.s.wait_rows(lambda rs: self.s.has('terminal-find-field', rs), 'Find in Pane did not show the find bar')
+        self.s.act('focus', 'terminal-find-field')
+        self.s.act('set', 'terminal-find-field', 'needle')
+        status = lambda rs: self.find_status(rs, 'terminal-find-status')
+        self.s.wait_rows(lambda rs: status(rs) == '1 of 3',
+                         lambda: 'Find in Pane did not find the needles: the status is %r' % status(self.s.rows()))
+        responders = self.s.driver('responder')['responders']
+        self.assertNotIn('TerminalSurfaceView', responders, 'the find field does not have Focus')
+        self.s.act('press', 'terminal-find-done')
+        self.wait_focus(TERMINAL, 'Done did not give Focus back to the Terminal')
+
+    def find_in_page_done_gives_the_page_focus(self):
+        self.open_page('find=done', name='find-done')
         self.find('needle')
         self.wait_page(lambda page: page['hl'] == '4', 'the page does not highlight the matches')
         self.s.act('press', 'browser-find-done')
@@ -522,15 +593,6 @@ class Browser(unittest.TestCase):
 
     # Vim Keys
 
-    @e2e('seam:webkit')
-    def test_j_scrolls_the_page_and_stops(self):
-        self.open_page('keys=jjj')
-        page = self.wait_sent()
-        time.sleep(1)
-        self.assertEqual(page['native'], '3', 'jjj did not press Down Arrow three times')
-        self.assertNotIn(page['steps'], ('top', 'bottom'), 'jjj did not scroll the page by three steps')
-        self.assertEqual(self.page_state()['y'], page['steps'], 'the page kept scrolling after the last j went up')
-
     def test_g_g_goes_to_the_top_after_shift_g_goes_to_the_bottom(self):
         self.open_page('keys=G,gg')
         page = self.wait_sent()
@@ -587,17 +649,6 @@ class Browser(unittest.TestCase):
         self.wait_sent()
         time.sleep(1)
         self.assertEqual(self.page_state()['y'], '0', 'j scrolled although the page used the key')
-
-    @e2e('seam:webkit')
-    def test_vim_keys_off_in_the_config_stop_an_open_page(self):
-        self.addCleanup(self.reload_config, '')
-        self.open_page('every=j')
-        self.wait_page(lambda page: int(page['y']) > 0, 'j did not scroll the page')
-        self.reload_config('browser:\n  vim_keys: false\n')
-        time.sleep(SETTLE / 2)
-        before = self.page_state()['y']
-        time.sleep(SETTLE / 2)
-        self.assertEqual(self.page_state()['y'], before, 'j still scrolled the open page with browser.vim_keys off')
 
 
 if __name__ == '__main__':
