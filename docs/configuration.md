@@ -1502,7 +1502,8 @@ branch row checks out that branch. **Remove Worktree**, or `muxify worktree remo
 lists the Muxify Worktrees of the App Window's Environment. ↩ removes one that no
 Session uses; ⌘↩ also stops the Sessions that use it. The Force row removes it with
 changes, or after a failed preDelete hook. The branch always stays, and a Topic
-forgets its Sessions in the removed Worktree. Both Actions work in a Remote
+keeps its Sessions in the removed Worktree, so that Reopen makes the Worktree
+again. Both Actions work in a Remote
 Environment too, where git runs on its machine. `muxify worktree list` lists them.
 
 New Worktrees go in `<root>/<repository>/<name>`:

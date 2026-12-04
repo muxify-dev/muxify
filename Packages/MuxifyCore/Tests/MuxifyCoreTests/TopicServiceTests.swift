@@ -816,6 +816,30 @@ final class TopicServiceWorktreeTests: TopicServiceTestCase {
         }
     }
 
+    func testRemovingAWorktreeKeepsTheSessionsOfItsTopicsWithoutTheRecordsId() throws {
+        let app = try repository()
+        let session = try addNewWorktree(of: app, start: .head, title: "Ship")
+        let id = try XCTUnwrap(records().first?.id)
+        let worktree = try XCTUnwrap(session["worktree_path"]?.string)
+        let recordID = try XCTUnwrap(session["worktree_id"]?.string)
+        let service = EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, app])
+        var choices = try service.settleChoices(for: .topic(.id(id))).get()
+        for index in choices.indices { choices[index].disposition = .kill }
+        _ = try change(service.handle(EnvironmentRequest(.settle(choices: choices), target: .topic(.id(id)))))
+        try assertThrowawayServer()
+        let settled = try XCTUnwrap(records().first { $0.id == id }?.sessions.first)
+
+        let removed = try change(service.handle(EnvironmentRequest(.removeWorktree(worktree, kill: false, force: false))))
+        XCTAssertEqual(removed.worktreeID, recordID)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: worktree))
+        XCTAssertEqual(try service.worktreeRecords(), [], "the record goes with the Worktree")
+        let kept = try XCTUnwrap(records().first { $0.id == id })
+        XCTAssertNotNil(kept.settledAt, "the Topic stays Settled")
+        var expected = try XCTUnwrap(settled.object)
+        expected["worktree_id"] = nil
+        XCTAssertEqual(kept.sessions, [.object(expected)], "the Session keeps its folder, branch and base and loses only the record's id")
+    }
+
     @discardableResult
     private func git(_ arguments: [String], in directory: String) throws -> String {
         try Shell.run("/usr/bin/git", ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgSign=false"] + arguments, directory: directory)

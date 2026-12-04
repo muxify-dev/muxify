@@ -87,7 +87,7 @@ extension EnvironmentService {
             phase = .changesStarted
             try worktrees.remove(record, force: force)
             try worktreeStore.remove(record.id)
-            try forgetSessions(in: record)
+            try unlinkSessions(from: record)
             for arguments in kills { try server.run(arguments) }
             return .changed(TopicChange(topicID: nil, worktreeID: record.id, output: output.isEmpty ? nil : output))
         } catch {
@@ -144,13 +144,19 @@ extension EnvironmentService {
         return only
     }
 
-    /// The open Topics stop remembering their Sessions in the removed Worktree, so Reopen does not make it again.
-    private func forgetSessions(in record: MuxifyWorktreeRecord) throws {
+    /// Every Topic keeps its Sessions in the removed Worktree, each without the id of its record. A Session that is
+    /// Dormant or Settled still has its `worktree_path`, `branch` and base, so Reopen makes the Worktree again.
+    private func unlinkSessions(from record: MuxifyWorktreeRecord) throws {
         let records = try store.read().records
         for topic in records {
             var after = topic
-            after.sessions.removeAll { $0[TopicWorktrees.idKey]?.string == record.id || $0["worktree_path"]?.string == record.path }
-            guard after.sessions.count != topic.sessions.count else { continue }
+            after.sessions = topic.sessions.map { session in
+                guard session[TopicWorktrees.idKey]?.string == record.id || session["worktree_path"]?.string == record.path,
+                      var fields = session.object else { return session }
+                fields[TopicWorktrees.idKey] = nil
+                return .object(fields)
+            }
+            guard after.sessions != topic.sessions else { continue }
             try store.write { _ = try $0.apply(TopicRecordChange(before: topic, after: after)) }
         }
     }

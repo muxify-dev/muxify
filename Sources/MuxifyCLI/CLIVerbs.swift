@@ -329,9 +329,10 @@ enum CLIVerbs {
         CLIVerb(path: .worktreeRemove, synopsis: "<name|path|id> [--kill] [--force] [--json]",
                 options: [.flag("--kill"), .flag("--force"), .flag("--json")],
                 help: """
-                Removes a Muxify Worktree after its preDelete hooks, and the Topic's
-                memory of its Sessions. The branch stays. It fails when a live Session
-                uses the Worktree, when it has changes, or when a hook fails.
+                Removes a Muxify Worktree after its preDelete hooks. The branch stays.
+                A Topic keeps its Sessions in the Worktree, so Reopen makes the Worktree
+                again on that branch. It fails when a live Session uses the Worktree,
+                when it has changes, or when a hook fails.
                   --kill   stop the Sessions that use it; this terminal moves first
                   --force  remove it with changes, or after a failed hook
                 """) { parsed in

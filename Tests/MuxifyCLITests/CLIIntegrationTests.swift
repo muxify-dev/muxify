@@ -1404,7 +1404,7 @@ final class CLIWorktreeIntegrationTests: CLIIntegrationTestCase {
                        "the Session has more than one Window, or its Window runs the command in place of the shell")
     }
 
-    func testATopicsWorktreeGetsARecordAndRemoveMakesTheTopicForgetIt() async throws {
+    func testATopicsWorktreeGetsARecordAndRemoveKeepsTheTopicsSessionWithoutTheRecordsId() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
         let repository = try makeRepository("app", setup: Self.setup, sandbox: sandbox)
@@ -1423,8 +1423,10 @@ final class CLIWorktreeIntegrationTests: CLIIntegrationTestCase {
 
         let removed = try await run(cli, arguments: ["worktree", "remove", "worktree-topic", "--kill"], environment: environment, in: repository)
         XCTAssertEqual(removed.status, 0, removed.output)
-        XCTAssertEqual(try XCTUnwrap(sandbox.records().only).sessions.filter { $0["worktree_path"]?.string != nil }, [],
-                       "the Topic still remembers the removed Worktree")
+        let sessions = try XCTUnwrap(sandbox.records().only).sessions
+        XCTAssertEqual(sessions.count, 1, "the Topic lost its Session with the Worktree")
+        XCTAssertNil(sessions.first?["worktree_id"], "the Session still names the removed record")
+        XCTAssertNotNil(sessions.first?["worktree_path"]?.string, "the Session forgot its Worktree, so Reopen cannot make it again")
     }
 }
 
