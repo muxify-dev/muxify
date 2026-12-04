@@ -26,6 +26,7 @@ final class TmuxEvents {
     /// Tells the current client's callbacks from those of one already replaced.
     private var clientToken = UUID()
     private var nextStart = Date.distantPast
+    private let scheduler: any Scheduler
     /// The Client that the Listener follows, by its name (`#{client_name}`, its tty), and the Session it shows.
     private var followed: (client: String, session: String?)?
     /// The Session the Listener sits in, from its own `%session-changed`; nil until it attached.
@@ -36,11 +37,15 @@ final class TmuxEvents {
     /// Read on the main thread.
     var isRunning: Bool { client?.isRunning == true }
 
+    init(scheduler: any Scheduler = SystemScheduler.shared) {
+        self.scheduler = scheduler
+    }
+
     /// Attaches to the Session that tmux picks; it makes no Session, so the server still exits with the last one.
     /// Notifications cover every Session, so the client hears all of them from there, and it moves to the Session of
     /// the Client it follows. Call on the main thread.
     func start(invocation: ([String]) throws -> CommandInvocation) {
-        guard !isRunning, Date() >= nextStart,
+        guard !isRunning, scheduler.now >= nextStart,
               // `-E`: the Listener gives the Session it sits in none of its environment (`update-environment`).
               let invocation = try? invocation(["-C", "attach-session", "-E", "-f", "no-output,ignore-size"])
         else { return }
@@ -61,7 +66,7 @@ final class TmuxEvents {
                 guard let self, self.clientToken == token else { return }
                 // A Listener that attached starts again at once while the server runs; one that never attached waits
                 // a moment before the next start.
-                self.nextStart = self.listenerSession == nil ? Date().addingTimeInterval(1) : .distantPast
+                self.nextStart = self.listenerSession == nil ? self.scheduler.now.addingTimeInterval(1) : .distantPast
                 self.client = nil
                 self.listenerSession = nil
                 self.requestedSession = nil

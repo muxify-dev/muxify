@@ -25,10 +25,11 @@ final class HostServerChannel: @unchecked Sendable {
     /// The exit status of the channel's process once it ended, waiting up to `timeout`; nil while it runs, or for a
     /// channel with no process. Blocks, so call it off the main thread.
     func exitStatus(waiting timeout: TimeInterval) -> Int32? {
+        // clock: a blocking poll of a real process off the main thread, where the main actor's Scheduler cannot run.
         let deadline = Date().addingTimeInterval(timeout)
         while true {
             if let status = status() { return status }
-            guard Date() < deadline else { return nil }
+            guard Date() < deadline else { return nil } // clock: the same poll's deadline.
             Thread.sleep(forTimeInterval: 0.02)
         }
     }

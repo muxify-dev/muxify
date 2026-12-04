@@ -169,6 +169,7 @@ final class MovingTerminalActivityGlyphView: NSView {
         let period = TerminalActivityIndicator.period
         // Begin now, not when the transaction commits, or the glyph lags the clock by the wait for the commit.
         let now = CACurrentMediaTime()
+        // clock: Core Animation runs the glyph on the real media clock, so its shared phase comes from the real time.
         let offset = TerminalActivityIndicator.phase(at: Date()) * period
         for (index, block) in blocks.enumerated() {
             let values = (0..<count).map { head in TerminalActivityGlyph.opacity(stepsBehindHead: (head - index + count) % count) }

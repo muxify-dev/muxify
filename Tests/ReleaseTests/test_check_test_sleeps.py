@@ -136,6 +136,18 @@ private func pause(_ seconds: TimeInterval) {
         self.assertEqual(sorted(line.split(": ")[0] for line in result.stdout.splitlines()),
                          [f"{SUPPORT}/TmuxWindowFixture.swift:2", "Tests/MuxifyTests/Eventually.swift:2"])
 
+    def test_the_virtual_scheduler_and_its_tests_are_exempt(self):
+        sleep = "func wait() async throws {\n    try await scheduler.sleep(for: .seconds(1))\n}\n"
+        self.write("Tests/MuxifyTests/VirtualScheduler.swift", sleep)
+        self.write("Tests/MuxifyTests/VirtualSchedulerTests.swift", sleep)
+        self.assertEqual(self.lint().returncode, 0)
+
+        self.write("Tests/MuxifyTests/HarnessTests.swift", sleep)
+        result = self.lint()
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual([line.split(": ")[0] for line in result.stdout.splitlines()],
+                         ["Tests/MuxifyTests/HarnessTests.swift:2"])
+
 
 class CheckTestSleepsSearchTests(unittest.TestCase):
     def test_it_exits_2_when_it_cannot_search(self):

@@ -103,6 +103,7 @@ enum PTYWatch {
 
     static func start() {
         guard timer == nil else { return }
+        // clock: the census counts the real PTYs every 5 minutes, on its own queue, off the main actor.
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 10, repeating: 300, leeway: .seconds(10))
         timer.setEventHandler {

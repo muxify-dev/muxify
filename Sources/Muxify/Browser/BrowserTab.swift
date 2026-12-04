@@ -53,6 +53,8 @@ final class BrowserTab: NSObject, Identifiable {
     /// When a main-frame navigation last started, committed, finished or failed. A Browser command waits for a
     /// time without one, because a page can go on to another page with JavaScript after its load.
     @ObservationIgnored private(set) var navigationActivity = Date.distantPast
+    /// The clock of `navigationActivity` and of the waits for the page (BrowserAgentPage).
+    @ObservationIgnored let scheduler: any Scheduler
 
     @ObservationIgnored private var loadedWebView: WKWebView?
     @ObservationIgnored private var loadedPageView: NSView?
@@ -98,7 +100,8 @@ final class BrowserTab: NSObject, Identifiable {
     }()
 
     /// A `restored` Tab shows a page that the user loaded before, so its first load is not a new visit.
-    init(url: URL?, interactionState: Any? = nil, restored: Bool = false) {
+    init(url: URL?, interactionState: Any? = nil, restored: Bool = false, scheduler: any Scheduler = SystemScheduler.shared) {
+        self.scheduler = scheduler
         pendingURL = url
         pendingInteractionState = interactionState
         urlString = url?.absoluteString ?? ""
@@ -144,11 +147,11 @@ final class BrowserTab: NSObject, Identifiable {
         if let pendingInteractionState {
             self.pendingInteractionState = nil
             pendingURL = nil
-            navigationActivity = Date()
+            navigationActivity = scheduler.now
             webView.interactionState = pendingInteractionState
         } else if let pendingURL {
             self.pendingURL = nil
-            navigationActivity = Date()
+            navigationActivity = scheduler.now
             Self.start(pendingURL, in: webView)
         }
         return webView
@@ -234,7 +237,7 @@ final class BrowserTab: NSObject, Identifiable {
         historyLoads.next = typed ? .typed : nil
         let changed = url.absoluteString != urlString
         urlString = url.absoluteString
-        navigationActivity = Date()
+        navigationActivity = scheduler.now
         if let loadedWebView {
             Self.start(url, in: loadedWebView)
         } else {
@@ -355,32 +358,32 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
-        navigationActivity = Date()
+        navigationActivity = scheduler.now
         historyLoads.start(navigation.map(ObjectIdentifier.init))
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        navigationActivity = Date()
+        navigationActivity = scheduler.now
         visitedURL = nil
         finder?.reset()
         findStatus = .idle
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        navigationActivity = Date()
+        navigationActivity = scheduler.now
         guard let visit = historyLoads.finish(navigation.map(ObjectIdentifier.init), byAgent: agentCommands > 0), let url = webView.url else { return }
         visitedURL = url.absoluteString
         onVisit?(url, webView.title ?? "", visit)
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        navigationActivity = Date()
+        navigationActivity = scheduler.now
         historyLoads.fail(navigation.map(ObjectIdentifier.init))
         Diagnostics.report("browser failed \(webView.url?.absoluteString ?? "-"): \(error.localizedDescription)")
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        navigationActivity = Date()
+        navigationActivity = scheduler.now
         historyLoads.fail(navigation.map(ObjectIdentifier.init))
         Diagnostics.report("browser failed to start \(webView.url?.absoluteString ?? "-"): \(error.localizedDescription)")
     }
@@ -391,7 +394,7 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
         let isMainFrame = navigationAction.targetFrame?.isMainFrame == true
-        if isMainFrame { navigationActivity = Date() }
+        if isMainFrame { navigationActivity = scheduler.now }
         guard let url = navigationAction.request.url, let scheme = url.scheme?.lowercased() else {
             decisionHandler(.allow)
             return

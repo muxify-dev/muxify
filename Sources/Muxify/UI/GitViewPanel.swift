@@ -860,13 +860,13 @@ private struct GitListRow: View {
                 Spacer(minLength: 4)
                 copiedMark(commit, onAccent: onAccent)
                 baseMark(item, onAccent: onAccent)
-                Text(GitRepository.age(of: commit.date)).font(fontSize.font(11)).foregroundStyle(secondary)
+                Text(GitRepository.age(of: commit.date, now: gitView.scheduler.now)).font(fontSize.font(11)).foregroundStyle(secondary)
             case .stash(let stash):
                 Text(stash.ref).font(mono).foregroundStyle(secondary)
                 Text(GitNavigatorText.stashTitle(stash.message)).font(fontSize.font(13)).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 4)
                 baseMark(item, onAccent: onAccent)
-                Text(GitRepository.age(of: stash.date)).font(fontSize.font(11)).foregroundStyle(secondary)
+                Text(GitRepository.age(of: stash.date, now: gitView.scheduler.now)).font(fontSize.font(11)).foregroundStyle(secondary)
             case .branch(let branch):
                 if branch.isHead {
                     Image(systemName: "checkmark")
@@ -884,7 +884,7 @@ private struct GitListRow: View {
                 Spacer(minLength: 4)
                 baseMark(item, onAccent: onAccent)
                 if let date = branch.date {
-                    Text(GitRepository.age(of: date)).font(fontSize.font(11)).foregroundStyle(secondary)
+                    Text(GitRepository.age(of: date, now: gitView.scheduler.now)).font(fontSize.font(11)).foregroundStyle(secondary)
                 }
                 // A click goes into its commits.
                 Image(systemName: "chevron.right").font(fontSize.font(10, weight: .bold)).foregroundStyle(secondary)
@@ -1074,8 +1074,8 @@ enum GitNavigatorText {
         }
     }
 
-    static func relative(_ date: Date) -> String {
-        relativeFormatter.localizedString(for: date, relativeTo: Date())
+    static func relative(_ date: Date, now: Date) -> String {
+        relativeFormatter.localizedString(for: date, relativeTo: now)
     }
 
     private static let relativeFormatter: RelativeDateTimeFormatter = {
@@ -1786,7 +1786,7 @@ private struct GitCard: View {
             HStack(spacing: 8) {
                 avatar(commit.initials, name: commit.author)
                 Text(commit.author).font(fontSize.font(13, weight: .semibold))
-                Text("committed \(GitNavigatorText.relative(commit.date))").font(fontSize.font(13)).foregroundStyle(.secondary)
+                Text("committed \(GitNavigatorText.relative(commit.date, now: gitView.scheduler.now))").font(fontSize.font(13)).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
                 hashChip(commit.sha)
@@ -1836,7 +1836,7 @@ private struct GitCard: View {
                                 Text(String(commit.sha.prefix(7))).font(fontSize.font(11, design: .monospaced)).foregroundStyle(.tertiary)
                                 Text(commit.subject).font(fontSize.font(13)).lineLimit(1)
                                 Spacer(minLength: 8)
-                                Text(GitRepository.age(of: commit.date)).font(fontSize.font(11)).foregroundStyle(.tertiary)
+                                Text(GitRepository.age(of: commit.date, now: gitView.scheduler.now)).font(fontSize.font(11)).foregroundStyle(.tertiary)
                             }
                             .frame(height: fontSize(22))
                             .contentShape(Rectangle())
@@ -1891,7 +1891,7 @@ private struct GitCard: View {
             HStack(spacing: 8) {
                 Image(systemName: "archivebox").font(fontSize.font(13)).foregroundStyle(.secondary)
                 Text(stash.message.components(separatedBy: ": ").first ?? "").font(fontSize.font(13, weight: .semibold))
-                Text("stashed \(GitNavigatorText.relative(stash.date))").font(fontSize.font(13)).foregroundStyle(.secondary)
+                Text("stashed \(GitNavigatorText.relative(stash.date, now: gitView.scheduler.now))").font(fontSize.font(13)).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
                 GitTag(text: stash.ref, style: .gray, palette: palette)

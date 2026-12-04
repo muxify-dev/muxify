@@ -27,22 +27,24 @@ final class HoverLabels {
         return panel
     }()
     private var owner: HoverAnchor?
-    private var pending: DispatchWorkItem?
+    private var pending: Scheduled?
     private var closedAt = Date.distantPast
+    /// The clock of the row the label serves, from its view's environment.
+    private var scheduler: any Scheduler = SystemScheduler.shared
 
-    func enter(_ anchor: HoverAnchor, detail: String, onlyWhenCutOff: Bool, fontSize: InterfaceFontSize) {
+    func enter(_ anchor: HoverAnchor, detail: String, onlyWhenCutOff: Bool, fontSize: InterfaceFontSize,
+               scheduler: any Scheduler) {
         owner = anchor
         pending?.cancel()
+        self.scheduler = scheduler
         let show = { [weak self, weak anchor] in
             guard let self, let anchor, self.owner === anchor else { return }
             self.show(anchor, detail: detail, onlyWhenCutOff: onlyWhenCutOff, fontSize: fontSize)
         }
-        if panel.isVisible || Date().timeIntervalSince(closedAt) < Self.coolDown {
+        if panel.isVisible || scheduler.now.timeIntervalSince(closedAt) < Self.coolDown {
             show()
         } else {
-            let work = DispatchWorkItem(block: show)
-            pending = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + Self.delay, execute: work)
+            pending = scheduler.after(.seconds(Self.delay), show)
         }
     }
 
@@ -51,7 +53,7 @@ final class HoverLabels {
         owner = nil
         pending?.cancel()
         guard panel.isVisible else { return }
-        closedAt = Date()
+        closedAt = scheduler.now
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
     }
@@ -150,6 +152,7 @@ private struct HoverLabelModifier: ViewModifier {
     @State private var anchor = HoverAnchor()
     @State private var hovering = false
     @Environment(\.interfaceFontSize) private var fontSize
+    @Environment(\.scheduler) private var scheduler
 
     func body(content: Content) -> some View {
         content
@@ -168,7 +171,8 @@ private struct HoverLabelModifier: ViewModifier {
 
     private func update() {
         if hovering && enabled {
-            HoverLabels.shared.enter(anchor, detail: detail, onlyWhenCutOff: onlyWhenCutOff, fontSize: fontSize)
+            HoverLabels.shared.enter(anchor, detail: detail, onlyWhenCutOff: onlyWhenCutOff, fontSize: fontSize,
+                                     scheduler: scheduler)
         }
         else { HoverLabels.shared.leave(anchor) }
     }

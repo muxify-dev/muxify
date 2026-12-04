@@ -54,6 +54,7 @@ enum Diagnostics {
         write("\(configured ? "on" : "launch"): pid \(getpid()), Muxify \(info?["CFBundleShortVersionString"] as? String ?? "-") "
             + "(\(info?["CFBundleVersion"] as? String ?? "-")), macOS \(ProcessInfo.processInfo.operatingSystemVersionString), "
             + "\(NSScreen.screens.count) screens")
+        // clock: crash reports carry real dates.
         let since = opened.previousWrite ?? Date().addingTimeInterval(-7 * 24 * 3600)
         for report in reports(named: Bundle.main.executableURL?.lastPathComponent ?? "MuxifyApp", since: since) {
             write("report since the last run: \(report.path)")

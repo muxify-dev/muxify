@@ -56,6 +56,7 @@ enum DisplayLinkProbe {
             Diagnostics.write("display links: NSAnimation has no _displayLink or startAnimation on this macOS, so the probe is off")
             return
         }
+        // clock: the probe sweeps in the common run loop modes, also while a menu tracks, which no Scheduler timer does.
         let timer = Timer(timeInterval: 5, repeats: true) { _ in sweep() }
         RunLoop.main.add(timer, forMode: .common)
         sweepTimer = timer

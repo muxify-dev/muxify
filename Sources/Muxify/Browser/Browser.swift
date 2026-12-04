@@ -40,9 +40,13 @@ final class Browser {
     /// The Topic of the Window, for the History entries of its pages.
     @ObservationIgnored var topicID: () -> String? = { nil }
     let history: BrowserHistory
+    /// The clock of its Tabs' page waits.
+    private let scheduler: any Scheduler
 
-    init(windowID: String, stored: StoredBrowser, discoversLocalServers: Bool = true, history: BrowserHistory = .shared) {
+    init(windowID: String, stored: StoredBrowser, discoversLocalServers: Bool = true, history: BrowserHistory = .shared,
+         scheduler: any Scheduler = SystemScheduler.shared) {
         self.windowID = windowID
+        self.scheduler = scheduler
         self.discoversLocalServers = discoversLocalServers
         self.history = history
         layout = stored.layout
@@ -247,7 +251,7 @@ final class Browser {
     }
 
     private func makeTab(_ url: URL?, interactionState: Any? = nil, restored: Bool = false) -> BrowserTab {
-        let tab = BrowserTab(url: url, interactionState: interactionState, restored: restored)
+        let tab = BrowserTab(url: url, interactionState: interactionState, restored: restored, scheduler: scheduler)
         bind(tab)
         return tab
     }

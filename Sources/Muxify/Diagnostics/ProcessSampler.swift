@@ -35,7 +35,7 @@ enum ProcessSampler {
             defer { running = true }
             return !running
         }) else { return nil }
-        return "\(reason)-\(stamp.string(from: Date())).txt"
+        return "\(reason)-\(stamp.string(from: Date())).txt" // clock: a sample file is named by the real time.
     }
 
     /// Runs the claimed sample to its end and digests it on the calling thread, then lets the next one run.
@@ -103,6 +103,7 @@ enum ProcessSampler {
                   let modified = values.contentModificationDate else { return nil }
             return SampleRetention.File(name: url.lastPathComponent, modified: modified, bytes: Int64(values.fileSize ?? 0))
         }
+        // clock: the samples' ages count from their real modification dates.
         for name in SampleRetention.doomed(files, now: Date()) {
             try? FileManager.default.removeItem(at: Diagnostics.folder.appendingPathComponent(name))
         }

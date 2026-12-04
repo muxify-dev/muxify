@@ -116,11 +116,14 @@ final class BrowserHistory {
     private var removedKeys: Set<String> = []
     /// Writes and clears of the table, in the order they were asked for.
     private let io = DispatchQueue(label: "dev.muxify.browser-history", qos: .utility)
+    private let scheduler: any Scheduler
 
-    init(paths: MuxifyPaths, capacity: Int = BrowserHistory.capacity, writeDelay: TimeInterval = 2) {
+    init(paths: MuxifyPaths, capacity: Int = BrowserHistory.capacity, writeDelay: TimeInterval = 2,
+         scheduler: any Scheduler = SystemScheduler.shared) {
         store = BrowserHistoryStore(paths: paths)
         self.capacity = capacity
         self.writeDelay = writeDelay
+        self.scheduler = scheduler
     }
 
     func setEnabled(_ enabled: Bool) {
@@ -144,13 +147,14 @@ final class BrowserHistory {
     }
 
     /// None while it is off, so the address field works as it did before Browser History: no list, no completion.
-    func suggestions(for query: String, live: LiveRows, activeTopic: String?, now: Date = Date()) -> [Suggestion] {
+    func suggestions(for query: String, live: LiveRows, activeTopic: String?, now: Date? = nil) -> [Suggestion] {
         guard isEnabled else { return [] }
-        return SuggestionRanker.rank(query, index: index, live: live, activeTopic: activeTopic, now: now)
+        return SuggestionRanker.rank(query, index: index, live: live, activeTopic: activeTopic, now: now ?? scheduler.now)
     }
 
-    func record(url: URL, title: String, visit: HistoryVisit, topic: String?, at now: Date = Date()) {
+    func record(url: URL, title: String, visit: HistoryVisit, topic: String?, at time: Date? = nil) {
         guard isEnabled, HistoryVisit.isRecordable(url) else { return }
+        let now = time ?? scheduler.now
         let key = TabURL.matchKey(url.absoluteString)
         var entry = entries[key] ?? HistoryEntry(key: key, url: url.absoluteString, title: "", topics: [])
         entry.add(HistoryEntry.Visit(at: now, weight: visit.weight))
@@ -183,9 +187,10 @@ final class BrowserHistory {
 
     /// Forgets the visits of `range` in memory and in the table at once, also while Browser History is off. An entry
     /// with no visit left goes. All time deletes every row.
-    func clear(_ range: ClearRange, now: Date = Date()) {
+    func clear(_ range: ClearRange, now: Date? = nil) {
         // The pending changes reach the table first, so that the clear there covers them as it does in memory.
         write()
+        let now = now ?? scheduler.now
         let since = range.duration.map { now - $0 }
         if isEnabled {
             entries = since.map { since in
@@ -215,7 +220,10 @@ final class BrowserHistory {
     private func changed() {
         guard !writeScheduled else { return }
         writeScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + writeDelay) { [weak self] in self?.write() }
+        // Used on the main thread only (above).
+        MainActor.assumeIsolated {
+            scheduler.after(.seconds(writeDelay)) { [weak self] in self?.write() }
+        }
     }
 
     private func write() {
@@ -240,7 +248,7 @@ final class BrowserHistory {
     private func read() -> [String: HistoryEntry] {
         io.sync {}
         do {
-            let cutoff = Date() - HistoryEntry.recentSpan
+            let cutoff = scheduler.now - HistoryEntry.recentSpan
             let list = try store.entries().map { entry in
                 var entry = entry
                 entry.fold(before: cutoff)

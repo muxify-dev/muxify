@@ -14,7 +14,7 @@ struct PanelDivider: NSViewRepresentable {
     let onDrag: (CGFloat) -> Void
     let onDragEnded: () -> Void
 
-    func makeNSView(context: Context) -> PanelDividerView { PanelDividerView() }
+    func makeNSView(context: Context) -> PanelDividerView { PanelDividerView(scheduler: context.environment.scheduler) }
 
     func updateNSView(_ view: PanelDividerView, context: Context) {
         view.onDrag = onDrag
@@ -35,6 +35,14 @@ final class PanelDividerView: NSView {
     private var dragOriginX: CGFloat?
     /// The cursor from before the pointer entered the strip; nil while outside.
     private var cursorBeforeHover: NSCursor?
+    private let scheduler: any Scheduler
+
+    init(scheduler: any Scheduler) {
+        self.scheduler = scheduler
+        super.init(frame: .zero)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     deinit {
         if let monitor { NSEvent.removeMonitor(monitor) }
@@ -116,7 +124,7 @@ final class PanelDividerView: NSView {
                 cursorBeforeHover = NSCursor.current
                 // WebKit may still be answering a move from before the pointer
                 // got here and set the page's cursor; take it back once it has.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                scheduler.after(.milliseconds(100)) { [weak self] in
                     if self?.cursorBeforeHover != nil { NSCursor.resizeLeftRight.set() }
                 }
             }

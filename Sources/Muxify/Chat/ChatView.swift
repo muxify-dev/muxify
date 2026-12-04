@@ -274,8 +274,11 @@ final class ChatView {
     private var pendings: [String: [PendingMessage]] = [:]
     @ObservationIgnored private var lastPendingID = 0
 
-    init(windowID: String) {
+    @ObservationIgnored private let scheduler: any Scheduler
+
+    init(windowID: String, scheduler: any Scheduler = SystemScheduler.shared) {
         self.windowID = windowID
+        self.scheduler = scheduler
     }
 
     /// The conversation that shows.
@@ -621,6 +624,7 @@ final class ChatView {
             }
             return
         }
+        let scheduler = scheduler
         Task { [weak self] in
             var failure: String?
             var pasted = false
@@ -628,7 +632,7 @@ final class ChatView {
                 _ = try await runner(.paste(pane: paneID, text: text))
                 pasted = true
                 // An Agent can take an Enter that comes with the paste as part of it.
-                try await Task.sleep(for: Self.enterDelay)
+                try await scheduler.sleep(for: Self.enterDelay)
                 if let stop = self?.enterStop(for: paneID) { throw stop }
                 _ = try await runner(.sendKeys(target: paneID, keys: ["Enter"], literal: false, client: nil))
             } catch {

@@ -134,7 +134,7 @@ final class RepositorySessionPathTests: XCTestCase {
     }
 
     private func shown(_ rows: [SessionPathRow]) -> [String] {
-        PaletteCatalog(windows: [], agents: []).addSessionList(topic: "target", query: "", rows: rows, rules: .standard).rows.map { "\($0.title.text) | \($0.detail.text) | \($0.id)" }
+        PaletteCatalog(windows: [], agents: [], now: Date()).addSessionList(topic: "target", query: "", rows: rows, rules: .standard).rows.map { "\($0.title.text) | \($0.detail.text) | \($0.id)" }
     }
 
     func testWorktreeOfLiveSessionsInOtherOpenTopicsCanBePickedAndSaysAlsoInThoseTopics() {
@@ -153,7 +153,7 @@ final class RepositorySessionPathTests: XCTestCase {
                                      "game_server/release | /work/game_server/release | /work/game_server/release"])
         XCTAssertEqual(SessionPathRows.build(sessionPaths: [gameServer], windows: windows, records: [other], addingTo: other).count, 2,
                        "Add a Session keeps paths available even when the Topic uses them")
-        XCTAssertEqual(PaletteCatalog(windows: [], agents: []).addSessionList(topic: "target", query: "game_server/rel", rows: rows, rules: .standard).rows.map(\.title.text),
+        XCTAssertEqual(PaletteCatalog(windows: [], agents: [], now: Date()).addSessionList(topic: "target", query: "game_server/rel", rows: rows, rules: .standard).rows.map(\.title.text),
                        ["game_server/release"], "typing repo/folder finds the Worktree's row")
     }
 

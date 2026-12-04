@@ -7,8 +7,9 @@ import MuxifyTestSupport
     private var logged: [String] = []
     private var checks = 0
 
-    private func model(buildChannel: Config.Update.Channel = .stable) -> UpdateModel {
-        let model = UpdateModel(buildChannel: buildChannel, log: { [unowned self] in logged.append($0) })
+    private func model(buildChannel: Config.Update.Channel = .stable,
+                       scheduler: any Scheduler = SystemScheduler.shared) -> UpdateModel {
+        let model = UpdateModel(buildChannel: buildChannel, scheduler: scheduler, log: { [unowned self] in logged.append($0) })
         model.startCheck = { [unowned self] in checks += 1 }
         return model
     }
@@ -333,15 +334,15 @@ import MuxifyTestSupport
     // MARK: Background checks
 
     private var backgroundChecks = 0
-    private var clock = Date(timeIntervalSince1970: 1_790_000_000)
+    /// Runs the hourly schedule as the time moves on.
+    private lazy var clock = VirtualScheduler(now: Date(timeIntervalSince1970: 1_790_000_000))
 
     private func backgroundModel(starts: Bool = true, buildChannel: Config.Update.Channel = .stable) -> UpdateModel {
-        let model = model(buildChannel: buildChannel)
+        let model = model(buildChannel: buildChannel, scheduler: clock)
         model.startBackgroundCheck = { [unowned self] in
             backgroundChecks += 1
             return starts
         }
-        model.now = { [unowned self] in clock }
         return model
     }
 
@@ -367,7 +368,7 @@ import MuxifyTestSupport
     func testCheckOffRunsNoBackgroundCheckButCheckForUpdatesStillWorks() {
         let model = backgroundModel()
         model.apply(Config.Update(check: false))
-        clock += 3 * 24 * 60 * 60
+        clock.advance(by: .seconds(3 * 24 * 60 * 60))
         model.backgroundCheckIfDue()
         XCTAssertEqual(backgroundChecks, 0)
         XCTAssertEqual(logged, ["update: background checks off, stable channel"])
@@ -381,14 +382,14 @@ import MuxifyTestSupport
         let model = backgroundModel()
         model.apply(Config.Update())
         model.backgroundCheckFinished(noUpdate)
-        clock += 23 * 60 * 60
+        clock.advance(by: .seconds(23 * 60 * 60))
         model.backgroundCheckIfDue()
         XCTAssertEqual(backgroundChecks, 1)
-        clock += 60 * 60
+        clock.advance(by: .seconds(60 * 60))
         model.backgroundCheckIfDue()
         XCTAssertEqual(backgroundChecks, 2)
         model.backgroundCheckFinished(noUpdate)
-        clock += 24 * 60 * 60
+        clock.advance(by: .seconds(24 * 60 * 60))
         model.backgroundCheckIfDue()
         XCTAssertEqual(backgroundChecks, 3)
     }
@@ -405,7 +406,7 @@ import MuxifyTestSupport
         XCTAssertEqual(answers, [.later])
         XCTAssertNil(model.buttonText)
         model.backgroundCheckFinished(nil)
-        clock += 24 * 60 * 60
+        clock.advance(by: .seconds(24 * 60 * 60))
         model.backgroundCheckIfDue()
         XCTAssertEqual(backgroundChecks, 2)
         model.found(offer) { _ in }
@@ -418,20 +419,20 @@ import MuxifyTestSupport
         model.backgroundCheckFinished(noUpdate)
         XCTAssertEqual(model.state, .idle)
         XCTAssertEqual(logged.last, "update: no newer build, background check")
-        clock += 24 * 60 * 60
+        clock.advance(by: .seconds(24 * 60 * 60))
         model.backgroundCheckIfDue()
         model.backgroundCheckFinished(offline)
         XCTAssertEqual(model.state, .idle)
         XCTAssertEqual(logged.last, "update: background check failed: An error occurred in retrieving update information."
                        + " (SUSparkleErrorDomain 2001)")
         // The driver's not-found and error calls in a background check are acknowledged at once, never shown.
-        clock += 24 * 60 * 60
+        clock.advance(by: .seconds(24 * 60 * 60))
         model.backgroundCheckIfDue()
         var acknowledged = 0
         model.notFound { acknowledged += 1 }
         XCTAssertEqual(model.state, .idle)
         model.backgroundCheckFinished(noUpdate)
-        clock += 24 * 60 * 60
+        clock.advance(by: .seconds(24 * 60 * 60))
         model.backgroundCheckIfDue()
         model.failed(offline) { acknowledged += 1 }
         XCTAssertEqual(model.state, .idle)
@@ -477,7 +478,9 @@ import MuxifyTestSupport
         XCTAssertEqual(backgroundChecks, 0)
         XCTAssertEqual(logged.last, "update: no background check, the Update Button shows Checking for Updates…")
         model.notFound {}
-        clock += 24 * 60 * 60
+        // A check falls due while "No Updates Available" still shows, before its 5 s run out.
+        model.backgroundCheckSeconds = 1
+        clock.advance(by: .seconds(2))
         model.backgroundCheckIfDue()
         XCTAssertEqual(backgroundChecks, 0)
 
@@ -498,7 +501,7 @@ import MuxifyTestSupport
         model.apply(Config.Update())
         XCTAssertEqual(backgroundChecks, 1)
         model.apply(Config.Update(check: false))
-        clock += 24 * 60 * 60
+        clock.advance(by: .seconds(24 * 60 * 60))
         model.backgroundCheckIfDue()
         XCTAssertEqual(backgroundChecks, 1)
         // Turning them on starts the schedule with a check at once.

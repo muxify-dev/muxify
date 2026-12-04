@@ -23,8 +23,8 @@ enum ResourceMonitor {
     private static var counted: [String: Int] = [:]
     private static var minuteBodies = BodyCounts()
     private static var bursts = BurstDetector()
-    /// Read and set on `systemLogQueue` only.
-    private static var systemLogRead = Date()
+    /// Read and set on `systemLogQueue` only, from `start()` on.
+    private static var systemLogRead = Date.distantPast
 
     static func start() {
         guard timer == nil else { return }
@@ -37,7 +37,8 @@ enum ResourceMonitor {
             minuteBodies = BodyCounts()
             bursts = BurstDetector()
         }
-        systemLogQueue.async { systemLogRead = Date() }
+        systemLogQueue.async { systemLogRead = Date() } // clock: the system log's entries carry real dates.
+        // clock: the monitor samples the real process each second, on its own queue, off the main actor.
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + 1, repeating: 1, leeway: .milliseconds(100))
         timer.setEventHandler { tick() }
@@ -70,6 +71,7 @@ enum ResourceMonitor {
         let secondBodies = BodyCounts(from: counted, to: counts)
         counted = counts
         minuteBodies += secondBodies
+        // clock: a Burst's second ends at the real time, on the monitor's queue.
         if let second = BurstSecond(from: previous, to: now, end: Date(), input: secondInput, bodies: secondBodies) {
             watchBursts(second)
         }

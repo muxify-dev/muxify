@@ -33,19 +33,20 @@ struct Pill: Equatable {
 @MainActor @Observable
 final class Pills {
     private(set) var shown: Pill?
-    @ObservationIgnored private var hideWork: DispatchWorkItem?
+    @ObservationIgnored private var hideWork: Scheduled?
+    @ObservationIgnored private let scheduler: any Scheduler
+
+    init(scheduler: any Scheduler = SystemScheduler.shared) {
+        self.scheduler = scheduler
+    }
 
     func show(_ pill: Pill) {
         hideWork?.cancel()
         withAnimation(.spring(duration: 0.4, bounce: 0.35)) { shown = pill }
-        let work = DispatchWorkItem { [weak self] in
-            MainActor.assumeIsolated {
-                guard let self, self.shown?.id == pill.id else { return }
-                withAnimation(.easeIn(duration: 0.2)) { self.shown = nil }
-            }
+        hideWork = scheduler.after(.seconds(pill.kind.life)) { [weak self] in
+            guard let self, shown?.id == pill.id else { return }
+            withAnimation(.easeIn(duration: 0.2)) { self.shown = nil }
         }
-        hideWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + pill.kind.life, execute: work)
     }
 }
 
@@ -81,6 +82,7 @@ private struct PillView: View {
     let pill: Pill
     let theme: PaletteTheme
     @Environment(\.interfaceFontSize) private var fontSize
+    @Environment(\.scheduler) private var scheduler
     @State private var showsCheck = false
     @State private var bounces = 0
 
@@ -119,9 +121,9 @@ private struct PillView: View {
         .accessibilityValue(pill.kind.rawValue + ": " + pill.value)
         .task {
             guard pill.kind == .confirmation else { return }
-            try? await Task.sleep(for: .milliseconds(120))
+            try? await scheduler.sleep(for: .milliseconds(120))
             withAnimation(.easeOut(duration: 0.3)) { showsCheck = true }
-            try? await Task.sleep(for: .milliseconds(380))
+            try? await scheduler.sleep(for: .milliseconds(380))
             bounces += 1
         }
     }

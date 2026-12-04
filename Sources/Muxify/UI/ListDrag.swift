@@ -410,7 +410,9 @@ final class ListDrag<ID: Hashable> {
     /// The press on `id` ended: a click if the item did not lift. A lifted item glides to where it lands, and `onDrop`
     /// gets its placement once it is there; with no placement, or across the divider on no item, it glides back. On a
     /// trade target, the two items pass each other, and `onTrade` gets the target once they are in place.
-    func end(_ id: ID, onTap: () -> Void, onDrop: @escaping (DropPlacement<ID>) -> Void, onTrade: @escaping (ID) -> Void) {
+    /// `scheduler` is the clock of the wait for the list after a trade: the view's.
+    func end(_ id: ID, scheduler: any Scheduler = SystemScheduler.shared, onTap: () -> Void,
+             onDrop: @escaping (DropPlacement<ID>) -> Void, onTrade: @escaping (ID) -> Void) {
         timer?.cancel()
         switch phase {
         case .pressing(id):
@@ -420,7 +422,7 @@ final class ListDrag<ID: Hashable> {
             NSCursor.pop()
             pointer = nil
             if let target = tradeTarget {
-                trade(id, with: target, onTrade: onTrade)
+                trade(id, with: target, scheduler: scheduler, onTrade: onTrade)
                 return
             }
             let placement = placement
@@ -436,14 +438,14 @@ final class ListDrag<ID: Hashable> {
                 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                 // The list shows the new order at once or after tmux answers; `show` then ends the drag.
                 onDrop(placement)
-                waitForTheList(of: id)
+                waitForTheList(of: id, scheduler: scheduler)
             }
         default:
             break
         }
     }
 
-    private func trade(_ id: ID, with target: ID, onTrade: @escaping (ID) -> Void) {
+    private func trade(_ id: ID, with target: ID, scheduler: any Scheduler, onTrade: @escaping (ID) -> Void) {
         withTransaction(Transaction(animation: nil)) { tradeProgress = 0 }
         withAnimation(.spring(duration: 0.25)) {
             phase = .trading(id, with: target)
@@ -455,13 +457,13 @@ final class ListDrag<ID: Hashable> {
             guard let self, phase == .trading(id, with: target) else { return }
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
             onTrade(target)
-            waitForTheList(of: id)
+            waitForTheList(of: id, scheduler: scheduler)
         }
     }
 
-    private func waitForTheList(of id: ID) {
+    private func waitForTheList(of id: ID, scheduler: any Scheduler) {
         timer = Task { [weak self] in
-            try? await Task.sleep(for: Self.settleLimit)
+            try? await scheduler.sleep(for: Self.settleLimit)
             guard let self, !Task.isCancelled, dragged == id else { return }
             withAnimation(.spring(duration: 0.3)) {
                 self.phase = .idle
@@ -500,6 +502,7 @@ private struct ListDragHandle<ID: Hashable>: ViewModifier {
     /// The pointer moved on an item that cannot move: the press is neither a click nor a drag.
     @State private var cancelled = false
     @GestureState private var isPressed = false
+    @Environment(\.scheduler) private var scheduler
 
     /// How far the pointer moves before the press is a drag; a press that moves less is still a click.
     private static var slop: CGFloat { 4 }
@@ -541,7 +544,7 @@ private struct ListDragHandle<ID: Hashable>: ViewModifier {
             cancelled = false
             return
         }
-        drag.end(id, onTap: onTap, onDrop: onDrop, onTrade: onTrade)
+        drag.end(id, scheduler: scheduler, onTap: onTap, onDrop: onDrop, onTrade: onTrade)
     }
 }
 

@@ -638,7 +638,7 @@ final class GitView {
     @ObservationIgnored private var opening: Opening?
     /// The diff the Git View waits to show, and what its `git_view` line times it from, by system uptime.
     @ObservationIgnored private var awaitedDiff: (id: String, since: GitViewRecord.Since, start: TimeInterval)?
-    @ObservationIgnored private var readingWork: DispatchWorkItem?
+    @ObservationIgnored private var readingWork: Scheduled?
     /// The read of the selection's diff, by its request's id, which a read for another diff stops.
     @ObservationIgnored private var diffRead: (id: String, task: Task<Void, Never>?)?
     /// Git commands that change the repository, run one at a time.
@@ -675,7 +675,7 @@ final class GitView {
     @ObservationIgnored private var wantsEditor = false
     /// Changes shown with all of their lines.
     @ObservationIgnored private var wholeFiles = Set<String>()
-    @ObservationIgnored private var refreshTimer: Timer?
+    @ObservationIgnored private var refreshTimer: Scheduled?
     @ObservationIgnored private var activationObserver: Any?
     /// What the repository probe saw last, which the timer and app activation compare with the next one.
     @ObservationIgnored private var lastProbe: RepositoryProbe?
@@ -692,7 +692,7 @@ final class GitView {
     @ObservationIgnored private var isWatching = false
     @ObservationIgnored private var watchedRepository: GitWatchedRepository?
     /// The read waiting for the changes to settle, or for the spacing since the last one.
-    @ObservationIgnored private var changeWork: DispatchWorkItem?
+    @ObservationIgnored private var changeWork: Scheduled?
     /// When the first change not yet read came.
     @ObservationIgnored private var changedSince: TimeInterval?
     /// The parts the changes not yet read can have changed.
@@ -706,8 +706,12 @@ final class GitView {
     var fontSize: CGFloat { max(11, (GhosttyRuntime.shared.fontSize ?? 13) - 1) }
     var colors: GitColors { GitColors(store?.theme) }
 
-    init(windowID: String) {
+    /// The clock of its delays and timers, and of the ages its rows show.
+    @ObservationIgnored let scheduler: any Scheduler
+
+    init(windowID: String, scheduler: any Scheduler = SystemScheduler.shared) {
         self.windowID = windowID
+        self.scheduler = scheduler
     }
 
     /// Its Window is the Location, so it's on screen when open. Never on an
@@ -763,9 +767,7 @@ final class GitView {
         readingWork?.cancel()
         saysReading = false
         guard changesPart.isWaiting || branchesPart.isWaiting || historyPart.isWaiting || stashesPart.isWaiting else { return }
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.saysReading = true } }
-        readingWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+        readingWork = scheduler.after(.milliseconds(200)) { [weak self] in self?.saysReading = true }
     }
 
     /// HEAD as the toolbar shows it: the Changes part's, or before it arrives, what the header's last HEAD read of the
@@ -843,9 +845,7 @@ final class GitView {
 
     private func startRefreshing() {
         stopRefreshing()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readIfProbeChanged() }
-        }
+        refreshTimer = scheduler.every(.seconds(10)) { [weak self] in self?.readIfProbeChanged() }
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.readIfProbeChanged() } }
@@ -876,7 +876,7 @@ final class GitView {
     }
 
     private func stopRefreshing() {
-        refreshTimer?.invalidate()
+        refreshTimer?.cancel()
         refreshTimer = nil
         if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
         activationObserver = nil
@@ -920,7 +920,7 @@ final class GitView {
     private func repositoryChanged(_ place: RepositoryEvent.Place?) {
         guard isWatching else { return }
         changedParts.formUnion(place == .workingTree ? [.changes] : Part.every)
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = scheduler.now.timeIntervalSinceReferenceDate
         let since = changedSince ?? now
         changedSince = since
         if changeWork != nil, now - since >= changeTiming.spacing { return }
@@ -929,9 +929,7 @@ final class GitView {
 
     private func readChange(after delay: TimeInterval) {
         changeWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.readChange() } }
-        changeWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+        changeWork = scheduler.after(.seconds(delay)) { [weak self] in self?.readChange() }
     }
 
     /// One read at a time, each starting at least the spacing after the last; changes during a read read again
@@ -939,7 +937,7 @@ final class GitView {
     private func readChange() {
         changeWork = nil
         guard isWatching, changedSince != nil, !isReadingChange else { return }
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = scheduler.now.timeIntervalSinceReferenceDate
         if let lastChangeRead, now - lastChangeRead < changeTiming.spacing {
             return readChange(after: changeTiming.spacing - (now - lastChangeRead))
         }

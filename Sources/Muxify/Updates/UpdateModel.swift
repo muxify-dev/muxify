@@ -113,15 +113,15 @@ final class UpdateModel {
     @ObservationIgnored var startBackgroundCheck: () -> Bool = { false }
     /// How long after a background check the next one is due.
     @ObservationIgnored var backgroundCheckSeconds: TimeInterval = 24 * 60 * 60
-    /// The clock that says when a background check is due. The schedule looks every hour, by the wall clock, so
-    /// a Mac that slept through the 24 hours checks soon after it wakes.
-    @ObservationIgnored var now: () -> Date = Date.init
+    /// The clock that says when a background check is due, and runs the schedule. The schedule looks every hour, by
+    /// the wall clock, so a Mac that slept through the 24 hours checks soon after it wakes.
+    @ObservationIgnored private let scheduler: any Scheduler
     /// The local Config's `update` section, nil until the updater applies it at launch.
     @ObservationIgnored private var settings: Config.Update?
     @ObservationIgnored private var lastBackgroundCheck: Date?
     /// A background check is running and has shown nothing yet: its result goes only to the Diagnostics log.
     @ObservationIgnored private var checksInBackground = false
-    @ObservationIgnored private var schedule: Timer?
+    @ObservationIgnored private var schedule: Scheduled?
     @ObservationIgnored private var reply: ((UpdateChoice) -> Void)?
     @ObservationIgnored private var acknowledge: (() -> Void)?
     /// The update that Install and Relaunch chose, for the Diagnostics log of its download and install.
@@ -132,8 +132,10 @@ final class UpdateModel {
     /// The build's own channel, which a Config without `update.channel` reads.
     private let buildChannel: Config.Update.Channel
 
-    init(buildChannel: Config.Update.Channel = .stable, log: @escaping (String) -> Void = { Diagnostics.write($0) }) {
+    init(buildChannel: Config.Update.Channel = .stable, scheduler: any Scheduler = SystemScheduler.shared,
+         log: @escaping (String) -> Void = { Diagnostics.write($0) }) {
         self.buildChannel = buildChannel
+        self.scheduler = scheduler
         self.log = log
     }
 
@@ -238,7 +240,7 @@ final class UpdateModel {
         guard previous?.check != update.check || previous?.channel != channel else { return }
         guard update.check else {
             log("update: background checks off, \(channel.rawValue) channel")
-            schedule?.invalidate()
+            schedule?.cancel()
             schedule = nil
             return
         }
@@ -246,10 +248,7 @@ final class UpdateModel {
             log("update: channel \(channel.rawValue)")
         } else {
             log("update: background checks on, every 24 hours, \(channel.rawValue) channel")
-            schedule = Timer.scheduledTimer(withTimeInterval: 60 * 60, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.backgroundCheckIfDue() }
-            }
-            schedule?.tolerance = 5 * 60
+            schedule = scheduler.every(.seconds(60 * 60)) { [weak self] in self?.backgroundCheckIfDue() }
         }
         checkInBackground()
     }
@@ -257,7 +256,7 @@ final class UpdateModel {
     /// One look of the schedule: a background check when 24 hours passed since the last one.
     func backgroundCheckIfDue() {
         guard settings?.check == true else { return }
-        if let lastBackgroundCheck, now().timeIntervalSince(lastBackgroundCheck) < backgroundCheckSeconds { return }
+        if let lastBackgroundCheck, scheduler.now.timeIntervalSince(lastBackgroundCheck) < backgroundCheckSeconds { return }
         checkInBackground()
     }
 
@@ -265,7 +264,7 @@ final class UpdateModel {
     /// leaves out when the user skipped that version; it never shows "Checking for Updates…", "No Updates
     /// Available" or "Update Failed", and never opens the Update Popover.
     private func checkInBackground() {
-        lastBackgroundCheck = now()
+        lastBackgroundCheck = scheduler.now
         guard state == .idle else {
             log("update: no background check, the Update Button shows \(buttonText ?? "")")
             return
@@ -318,7 +317,7 @@ final class UpdateModel {
         state = .notFound
         notFoundShown += 1
         let shown = notFoundShown
-        DispatchQueue.main.asyncAfter(deadline: .now() + notFoundSeconds) { [weak self] in
+        scheduler.after(.seconds(notFoundSeconds)) { [weak self] in
             guard let self, self.state == .notFound, self.notFoundShown == shown else { return }
             self.finishNotFound()
         }

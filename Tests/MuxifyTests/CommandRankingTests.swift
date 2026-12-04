@@ -18,7 +18,7 @@ final class CommandRankingTests: XCTestCase {
     }
 
     private func list(_ query: String, hiding hidden: [PaletteCommand], runs: [PaletteCommand: Date] = [:]) -> PickList<PaletteItem> {
-        let catalog = PaletteCatalog(windows: [], agents: [], commands: PaletteCommand.allCases.filter { !hidden.contains($0) }, commandRuns: runs)
+        let catalog = PaletteCatalog(windows: [], agents: [], now: Date(), commands: PaletteCommand.allCases.filter { !hidden.contains($0) }, commandRuns: runs)
         return catalog.list([.commands], query: query, rules: .standard)
     }
 

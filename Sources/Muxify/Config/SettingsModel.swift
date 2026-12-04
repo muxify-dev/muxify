@@ -34,8 +34,11 @@ final class SettingsModel {
     /// Read on the main thread once, so a check off it does not ask AppKit.
     nonisolated(unsafe) private static let fontFamilies = SidebarTypography.fontFamilies
 
-    init(configStore: ConfigStore) {
+    @ObservationIgnored private let scheduler: any Scheduler
+
+    init(configStore: ConfigStore, scheduler: any Scheduler = SystemScheduler.shared) {
         self.configStore = configStore
+        self.scheduler = scheduler
         revert()
     }
 
@@ -115,8 +118,9 @@ final class SettingsModel {
         check?.cancel()
         let draft = draft
         let path = path
+        let scheduler = scheduler
         check = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await scheduler.sleep(for: .milliseconds(250))
             guard !Task.isCancelled else { return }
             let result = await Task.detached { Self.check(draft, path: path) }.value
             guard !Task.isCancelled else { return }

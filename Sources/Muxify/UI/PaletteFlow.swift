@@ -296,7 +296,7 @@ extension CommandPalette {
     /// while the field holds no whole number of 1 or more.
     var forgetSettledChoice: (days: Int, now: Date, topics: [TopicRecord])? {
         guard let store, let days = Int(query.trimmingCharacters(in: .whitespaces)), days >= 1 else { return nil }
-        let now = Date()
+        let now = scheduler.now
         return (days, now, SettledAge.settled(olderThan: days, in: store.records, now: now, calendar: .autoupdatingCurrent))
     }
 

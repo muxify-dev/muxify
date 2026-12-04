@@ -125,6 +125,7 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
 
     func git(_ read: GitRead) async throws -> GitAnswer {
         #if DEBUG
+        // clock: a verify run's git_delay holds the read back in real time, as the TestDriver does (Debug only).
         if let delay = TestDriver.gitDelays[read.name] { try await Task.sleep(for: .seconds(delay)) }
         #endif
         return try await EnvironmentLinks.readGit(read)
