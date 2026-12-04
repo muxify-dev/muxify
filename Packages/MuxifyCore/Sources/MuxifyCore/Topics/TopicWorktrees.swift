@@ -95,11 +95,10 @@ enum TopicWorktrees {
                                directory: worktree.repositoryPath)) != nil
     }
 
-    /// Makes the Worktree again when its folder is gone. A branch that still exists is checked out as it is. A
+    /// Makes the Worktree again in a folder that is gone or empty. A branch that still exists is checked out as it is. A
     /// branch that is gone starts again at `base`, so the recorded `base` stays true; with no `base`, at the HEAD
-    /// of the SessionPath.
+    /// of the repository folder.
     public static func restore(_ worktree: TopicPlan.WorktreeSpec, base: String?) throws {
-        guard !FileManager.default.fileExists(atPath: worktree.path) else { return }
         let listed = try Shell.run(GitBinary.shared.executable, ["worktree", "list", "--porcelain"], directory: worktree.repositoryPath)
         let folder = Folder.local(worktree.path)
         // git lists real paths, and a stale entry is removed by the path that git knows it by.
@@ -114,6 +113,19 @@ enum TopicWorktrees {
         _ = try Shell.run(GitBinary.shared.executable, arguments, directory: worktree.repositoryPath)
     }
 
+    /// The folder where git has `worktree`'s branch checked out, other than the Worktree's own folder, which Reopen
+    /// makes again.
+    private static func checkedOutElsewhere(_ worktree: TopicPlan.WorktreeSpec) throws -> String? {
+        let own = Folder.local(worktree.path)
+        let listed = try Shell.run(GitBinary.shared.executable, ["worktree", "list", "--porcelain"], directory: worktree.repositoryPath)
+        var path: String?
+        for line in listed.split(separator: "\n") {
+            if line.hasPrefix("worktree ") { path = String(line.dropFirst("worktree ".count)) }
+            if line == "branch refs/heads/" + worktree.branch, let path, Folder(path: path, real: path) != own { return path }
+        }
+        return nil
+    }
+
     private static func branchExists(_ worktree: TopicPlan.WorktreeSpec) -> Bool {
         (try? Shell.run(GitBinary.shared.executable, ["show-ref", "--verify", "--quiet", "refs/heads/" + worktree.branch],
                         directory: worktree.repositoryPath)) != nil
@@ -124,12 +136,17 @@ enum TopicWorktrees {
     static func check(_ commands: [TopicPlan.Command]) throws {
         for command in commands {
             switch command {
-            case .restoreWorktree(let worktree, let base?):
-                guard !FileManager.default.fileExists(atPath: worktree.path), !branchExists(worktree) else { continue }
-                guard (try? Shell.run(GitBinary.shared.executable, ["rev-parse", "--verify", "--quiet", "--end-of-options", base + "^{commit}"],
-                                      directory: worktree.repositoryPath)) != nil else {
-                    throw TopicRequestError.worktreeBaseMissing(base: base, worktree: worktree.path)
+            case .restoreWorktree(let remade):
+                let worktree = remade.spec
+                guard branchExists(worktree) else {
+                    guard let base = remade.base else { continue }
+                    guard (try? Shell.run(GitBinary.shared.executable, ["rev-parse", "--verify", "--quiet", "--end-of-options", base + "^{commit}"],
+                                          directory: worktree.repositoryPath)) != nil else {
+                        throw TopicRequestError.worktreeBaseMissing(base: base, worktree: worktree.path)
+                    }
+                    continue
                 }
+                if let path = try checkedOutElsewhere(worktree) { throw TopicRequestError.branchCheckedOut(branch: worktree.branch, worktree: path) }
             case .removeMergedWorktree(let worktree), .removeCleanWorktree(let worktree):
                 // An explicit mode, so that a status.showUntrackedFiles=no setting does not hide the untracked files
                 // that make git worktree remove refuse.

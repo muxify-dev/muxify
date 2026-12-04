@@ -771,7 +771,7 @@ final class WorkspaceStore {
         guard let topic = records.first(where: { $0.id == id }) else { return nil }
         return Result {
             try TopicReopening(topic: topic, records: records, windows: windows, sessionPaths: sessionPaths,
-                               existingDirectories: TopicReopening.existingWorktrees(of: topic), choice: choice)
+                               folders: .onDisk, choice: choice)
         }
     }
 

@@ -116,10 +116,9 @@ public struct TopicReopening: Hashable {
         public let name: String
         public let directory: String
         public let branch: String?
-        /// The Worktree at `directory` is gone, so it is created again on `branch`.
-        public let createsWorktree: Bool
-        /// The commit where the Topic's branch started. When `branch` is gone too, the new branch starts here.
-        public let base: String?
+        /// The Worktree that Reopen makes again for this Session, when its folder is gone or another checkout took it.
+        /// `directory` is already inside it. Nil when the Session needs none.
+        public let remade: TopicPlan.RemadeWorktree?
         public let windows: [Window]
     }
 
@@ -165,7 +164,7 @@ public struct TopicReopening: Hashable {
     public let sessions: [Session]
 
     public init(topic: TopicRecord, records: [TopicRecord], windows: [TmuxWindow], sessionPaths: [SessionPath],
-                existingDirectories: Set<String>, choice: Choice) throws {
+                folders: WorktreeFolders, choice: Choice) throws {
         guard !topic.sessions.isEmpty else {
             slug = nil
             sessions = []
@@ -176,7 +175,11 @@ public struct TopicReopening: Hashable {
         let liveNames = Set(windows.map(\.sessionName))
         var taken = liveNames.union(topic.sessions.compactMap { $0["name"]?.string })
         var identities = Set(windows.map(\.sessionRecordID))
-        sessions = try topic.sessions.map { session in
+        var remade: [String: TopicPlan.RemadeWorktree] = [:]
+        var claimed: Set<String> = []
+        sessions = try topic.sessions.map { remembered in
+            let worktree = try Self.remade(remembered, folders: folders, made: &remade, claimed: &claimed)
+            let session = Self.rewriting(remembered, for: worktree)
             guard let savedID = session["id"]?.string, !savedID.isEmpty, let savedName = session["name"]?.string,
                   let directory = session["directory"]?.string, !directory.isEmpty else { throw TopicEditFailure.invalidSessionPath }
             // Keep leaves the original alive. A recreated Session must not alias its identity.
@@ -188,11 +191,9 @@ public struct TopicReopening: Hashable {
                     topic: savedName.hasSuffix("/" + slug) ? slug : nil, taken: taken)
                 : savedName
             taken.insert(name)
-            let createsWorktree = session["worktree_path"]?.string.map { !existingDirectories.contains($0) } ?? false
             let branch = session["branch"]?.string.flatMap { $0.isEmpty ? nil : $0 }
-            if createsWorktree, branch == nil { throw TopicEditFailure.invalidSessionPath }
             return Session(id: id, repositoryPath: session["repository_path"]?.string, baseName: SessionNaming.base(of: name, topic: topic), name: name, directory: directory, branch: branch,
-                           createsWorktree: createsWorktree, base: session[TopicWorktrees.baseKey]?.string,
+                           remade: worktree,
                            windows: Self.windows(of: session, directory: directory, choice: choice))
         }
     }
@@ -208,9 +209,72 @@ public struct TopicReopening: Hashable {
         return saved.map { window($0, directory: directory) }
     }
 
-    /// The remembered Worktrees that are still on disk, which Reopen uses as they are.
-    public static func existingWorktrees(of topic: TopicRecord) -> Set<String> {
-        Set(topic.sessions.compactMap { $0["worktree_path"]?.string }.filter { FileManager.default.fileExists(atPath: $0) })
+    /// The Worktree that Reopen makes again for `session`, or nil when `folders` shows it needs none. A folder that is
+    /// gone, or empty, gets it at `worktree_path`. A folder that another checkout took gets it at the next free
+    /// `<worktree_path>-2`, `-3`, ... when Muxify made the Worktree; the user's own checkout stays where it is. Sessions
+    /// of one `worktree_path` share one Worktree, so `made` keeps it; `claimed` holds the folders that Reopen makes.
+    private static func remade(_ session: JSONValue, folders: WorktreeFolders, made: inout [String: TopicPlan.RemadeWorktree],
+                               claimed: inout Set<String>) throws -> TopicPlan.RemadeWorktree? {
+        guard let path = session["worktree_path"]?.string, let repository = session["repository_path"]?.string else { return nil }
+        if let shared = made[path] { return shared }
+        let branch = session["branch"]?.string.flatMap { $0.isEmpty ? nil : $0 }
+        var target = path
+        switch folders.at(path) {
+        case .missing:
+            break
+        case .checkout(let current):
+            guard let branch, current != branch, TopicWorktrees.isCreated(session) else { return nil }
+            target = free(after: path, folders: folders, claimed: claimed)
+        case .other:
+            guard TopicWorktrees.isCreated(session) else { return nil }
+            target = free(after: path, folders: folders, claimed: claimed)
+        }
+        guard let branch else { throw TopicEditFailure.invalidSessionPath }
+        claimed.insert(target)
+        let worktree = TopicPlan.RemadeWorktree(
+            spec: .init(repositoryPath: repository, path: target, branch: branch), base: session[TopicWorktrees.baseKey]?.string,
+            recordID: session[TopicWorktrees.idKey]?.string ?? UUID().uuidString.lowercased(), movedFrom: target == path ? nil : path)
+        made[path] = worktree
+        return worktree
+    }
+
+    private static func free(after path: String, folders: WorktreeFolders, claimed: Set<String>) -> String {
+        var number = 2
+        while folders.at(path + "-\(number)") != .missing || claimed.contains(path + "-\(number)") { number += 1 }
+        return path + "-\(number)"
+    }
+
+    /// `session` as it is once Reopen makes `worktree`: linked to the record of the new Worktree, and with each folder
+    /// below the old `worktree_path` moved below the new one.
+    static func rewriting(_ session: JSONValue, for worktree: TopicPlan.RemadeWorktree?) -> JSONValue {
+        guard let worktree, var fields = session.object else { return session }
+        fields[TopicWorktrees.idKey] = .string(worktree.recordID)
+        guard let old = worktree.movedFrom else { return .object(fields) }
+        let new = worktree.spec.path
+        // tmux reports real paths, so a Window's folder is compared with the old Worktree by its real path.
+        let oldReal = Folder.local(old).real
+        func moved(_ value: JSONValue?) -> JSONValue? {
+            guard let path = value?.string else { return value }
+            let real = Folder.local(path).real
+            if real == oldReal { return .string(new) }
+            return real.hasPrefix(oldReal + "/") ? .string(new + real.dropFirst(oldReal.count)) : value
+        }
+        for key in ["worktree_path", "directory"] { fields[key] = moved(fields[key]) }
+        fields["windows"] = fields["windows"].map { windows in
+            .array((windows.array ?? []).map { window in
+                guard var window = window.object else { return window }
+                window["directory"] = moved(window["directory"])
+                window["panes"] = window["panes"].map { panes in
+                    .array((panes.array ?? []).map { pane in
+                        guard var pane = pane.object else { return pane }
+                        pane["directory"] = moved(pane["directory"])
+                        return .object(pane)
+                    })
+                }
+                return .object(window)
+            })
+        }
+        return .object(fields)
     }
 
     static func window(_ window: JSONValue, directory: String) -> Window {
@@ -264,10 +328,10 @@ struct TopicReopenPlan {
     public let edit: TopicEdit
 
     public init(topic: TopicRecord, records: [TopicRecord], windows: [TmuxWindow], sessionPaths: [SessionPath],
-         existingDirectories: Set<String>, choice: TopicReopening.Choice = .reopen) throws {
+         folders: WorktreeFolders, choice: TopicReopening.Choice = .reopen) throws {
         guard !windows.contains(where: { $0.topicID == topic.id }) else { throw TopicEditFailure.destinationUnavailable }
         let reopening = try TopicReopening(topic: topic, records: records, windows: windows, sessionPaths: sessionPaths,
-                                           existingDirectories: existingDirectories, choice: choice)
+                                           folders: folders, choice: choice)
         guard let slug = reopening.slug, let home = reopening.sessions.first else {
             var reopened: TopicRecord?
             if topic.settledAt != nil {
@@ -279,11 +343,9 @@ struct TopicReopenPlan {
             return
         }
         var commands: [TopicPlan.Command] = []
+        var remade: Set<TopicPlan.RemadeWorktree> = []
         for session in reopening.sessions {
-            if session.createsWorktree, let branch = session.branch, let repository = session.repositoryPath {
-                commands.append(.restoreWorktree(.init(repositoryPath: repository, path: session.directory, branch: branch),
-                                                 base: session.base))
-            }
+            if let worktree = session.remade, remade.insert(worktree).inserted { commands.append(.restoreWorktree(worktree)) }
             commands += Self.creating(session.name, in: session.directory, windows: session.windows,
                                       options: [("@muxify_topic", topic.id), ("@muxify_session_id", session.id)])
         }
@@ -291,7 +353,7 @@ struct TopicReopenPlan {
         reopened.slug = slug
         reopened.settledAt = nil
         for (index, session) in reopening.sessions.enumerated() {
-            guard var fields = reopened.sessions[index].object else { continue }
+            guard var fields = TopicReopening.rewriting(reopened.sessions[index], for: session.remade).object else { continue }
             fields["id"] = .string(session.id)
             fields["name"] = .string(session.name)
             fields["base_name"] = .string(session.baseName)
@@ -370,8 +432,8 @@ extension TopicReopening.Session {
         guard let directory = boardSession.session["directory"]?.string, !directory.isEmpty else { throw TopicEditFailure.invalidSessionPath }
         try SessionNaming.validate(boardSession.name)
         let name = SessionNaming.available(boardSession.name, taken: Set(windows.map(\.sessionName)))
-        self.init(id: boardSession.id, repositoryPath: nil, baseName: name, name: name, directory: directory, branch: nil, createsWorktree: false,
-                  base: nil, windows: TopicReopening.windows(of: boardSession.session, directory: directory, choice: choice))
+        self.init(id: boardSession.id, repositoryPath: nil, baseName: name, name: name, directory: directory, branch: nil, remade: nil,
+                  windows: TopicReopening.windows(of: boardSession.session, directory: directory, choice: choice))
     }
 }
 

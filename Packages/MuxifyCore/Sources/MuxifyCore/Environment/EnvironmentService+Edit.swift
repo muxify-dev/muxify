@@ -331,7 +331,7 @@ extension EnvironmentService {
             guard case .topic(let ref) = request.target else { throw TopicRequestError.noTarget }
             let topic = try ref.resolve(in: records, open: false)
             return Planned(edit: try TopicReopenPlan(topic: topic, records: records, windows: snapshot.windows, sessionPaths: sessionPaths,
-                                                     existingDirectories: TopicReopening.existingWorktrees(of: topic), choice: choice).edit)
+                                                     folders: .onDisk, choice: choice).edit)
         }
     }
 

@@ -47,7 +47,7 @@ struct ReopenChoiceView: View {
                     }
                     Text((session.directory as NSString).abbreviatingWithTildeInPath)
                         .font(fontSize.font(.caption)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.head)
-                    if session.createsWorktree {
+                    if session.remade != nil {
                         Text("Creates the Worktree again").font(fontSize.font(.caption)).foregroundStyle(.orange)
                     }
                     ForEach(Array(session.windows.enumerated()), id: \.offset) { _, window in
