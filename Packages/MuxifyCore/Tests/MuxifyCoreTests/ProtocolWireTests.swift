@@ -119,6 +119,56 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    /// The Browser Tabs of each Window in the `snapshot` and `topic` items, pinned in `12-browser-tabs-in-push`. They are
+    /// an optional key, with no capability: a Window with no Tabs has an empty list, and the queued opens are applied.
+    private func browserTabsPushFrames() throws -> [Data] {
+        let titles = ["https://github.com/": "GitHub"]
+        let tabs = { (window: TmuxWindow) in
+            window.storedBrowser.agentTabs(opening: window.openRequests).map { TabSummary(url: $0.url, title: titles[$0.url] ?? "", active: $0.active) }
+        }
+        let browsing = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "work", sessionActivity: 1763100000,
+                                          storedBrowser: StoredBrowser(tabURLs: ["https://github.com/", "about:blank"], activeTab: 1),
+                                          openRequests: ["example.com"], topicID: "t1")
+        let plain = TmuxWindow.fixture(id: "@2", sessionID: "$1", sessionName: "work", index: 1, name: "logs", isActive: false,
+                                       sessionActivity: 1763100000, topicID: "t1")
+        let tmux = TmuxSnapshot(windows: [browsing, plain], clients: [], panes: [], serverRunning: true)
+        var record = TopicRecord(id: "t1", title: "Ship")
+        record.order = 1
+        let config = Config()
+        let detail = TopicDetail(record: record, label: "Ship", snapshot: tmux, sessionPaths: [], topics: config.topics,
+                                 notifications: config.notifications, branches: TopicBranches(records: [record]) { _ in nil }, tabs: tabs)
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: HostProtocol.capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["snapshot", "topic-detail", "board", "bench-line"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.snapshot)),
+            try ProtocolLine.item(id: 1, EnvironmentShown(contents: TopicContents(records: [record]), tmux: tmux, config: config, tabs: tabs)),
+            try ProtocolLine.request(id: 2, HostRequest.subscribe(.topic(TopicSubscription(id: "t1")))),
+            try ProtocolLine.item(id: 2, EnvironmentResponse.topic(detail)),
+        ]
+    }
+
+    func testAWindowsBrowserTabsAreAnOptionalKeyThatAnOlderHostLeavesOut() throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        let older = #"{"active":true,"id":"@1","index":0,"mark":null,"name":"shell"}"#
+        var window = try JSONDecoder().decode(EnvironmentSnapshot.Window.self, from: Data(older.utf8))
+        XCTAssertNil(window.browserTabs, "no key: the Host does not push Tabs")
+        XCTAssertEqual(String(decoding: try encoder.encode(window), as: UTF8.self), older)
+        window.browserTabs = []
+        XCTAssertEqual(String(decoding: try encoder.encode(window), as: UTF8.self),
+                       #"{"active":true,"browser_tabs":[],"id":"@1","index":0,"mark":null,"name":"shell"}"#)
+        window.browserTabs = [TabSummary(url: "https://github.com/", title: "GitHub", active: true)]
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentSnapshot.Window.self, from: encoder.encode(window)), window)
+        XCTAssertEqual(String(decoding: try encoder.encode(window.browserTabs), as: UTF8.self),
+                       #"[{"active":true,"title":"GitHub","url":"https://github.com/"}]"#)
+
+        let topicWindow = TopicDetail.Window(id: "@1", index: 0, name: "shell", active: true, mark: nil, panes: [], browserTabs: [])
+        let encoded = String(decoding: try encoder.encode(topicWindow), as: UTF8.self)
+        XCTAssertTrue(encoded.contains(#""browser_tabs":[]"#), encoded)
+        let fromOlder = try JSONDecoder().decode(TopicDetail.Window.self, from: Data(encoded.replacingOccurrences(of: #","browser_tabs":[]"#, with: "").utf8))
+        XCTAssertNil(fromOlder.browserTabs)
+    }
+
     /// The Approvals (`approvals`), pinned in `9-approvals`. The phone copies these frames. A Chat View subscribes with
     /// `watch`; the head lists the open Approval, and its `approval` item comes with its call. The first `answer` wins and
     /// closes it `by: chat`; a later one is refused `answered`, a refusal that is an answer, not a failure. A client that did
@@ -1088,9 +1138,9 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(11), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(12), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
-                                                                      "10-git-parts", "11-turn-spans"])
+                                                                      "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1107,7 +1157,13 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try turnSpanFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try browserTabsPushFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                let snapshot = try XCTUnwrap(try ProtocolFrame.decode(lines[3])).payload(EnvironmentShown.self)
+                XCTAssertEqual(snapshot.snapshot.sessions.first?.windows.map { $0.browserTabs?.map(\.url) },
+                               [["https://github.com/", "https://example.com"], []])
+            }
+            if folder.lastPathComponent == "11-turn-spans" {
+                XCTAssertEqual(lines, try turnSpanFrames().map { $0.dropLast() }, "the turn spans' messages still encode as pinned")
                 let range = try XCTUnwrap(try ProtocolFrame.decode(try XCTUnwrap(lines.last)))
                 let result = try range.outcome(ConversationEntries.self).get()
                 XCTAssertEqual(result.entries.map(\.entry.turn), [1])

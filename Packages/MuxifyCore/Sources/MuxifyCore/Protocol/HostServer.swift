@@ -353,6 +353,9 @@ final class HostEnvironment: @unchecked Sendable {
     let uploads: HostUploads
     /// The `topic` subscriptions, which read again on each change of the publisher.
     private let details: HostTopicDetails
+    /// The Browser Tabs of each Window in the `snapshot` and `topic` items and the `show` answers, with the titles
+    /// that Browser History had (ADR 0127).
+    private let tabs: TabSummaries
     /// The `conversation` subscriptions: the Agents' Entries, one tail for each Transcript. It follows the Panes of the
     /// publisher's state, so a subscription costs no read of tmux.
     private let conversations: ConversationFeed
@@ -365,7 +368,9 @@ final class HostEnvironment: @unchecked Sendable {
         self.config = config
         self.log = log
         uploads = HostUploads(directory: context.temporaryDirectory)
-        details = HostTopicDetails { [context] topics in await Self.details(of: topics, context: context, log: log) }
+        let tabs = TabSummaries(paths: context.paths)
+        self.tabs = tabs
+        details = HostTopicDetails { [context] topics in await Self.details(of: topics, context: context, tabs: tabs, log: log) }
         conversations = ConversationFeed(roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: URL(fileURLWithPath: context.home)),
                                          approvals: context.approvals, ledger: context.paths,
                                          log: { log("muxify server: \($0)") })
@@ -505,7 +510,7 @@ final class HostEnvironment: @unchecked Sendable {
 
     /// What `environment { show }` answers for each Topic, read with the Host's Config. A Topic that is not open is
     /// gone; one that cannot be read now has no entry.
-    private static func details(of topics: Set<String>, context: HostServerContext, log: @escaping (String) -> Void) async
+    private static func details(of topics: Set<String>, context: HostServerContext, tabs: TabSummaries, log: @escaping (String) -> Void) async
         -> [String: HostTopicDetails.Read] {
         let config: Config
         do { config = try await context.config() } catch {
@@ -515,7 +520,7 @@ final class HostEnvironment: @unchecked Sendable {
         return await background {
             let service = EnvironmentService(paths: context.paths, server: context.tmux, sessionPaths: config.sessionPaths,
                                              topics: config.topics, notifications: config.notifications,
-                                             worktreesRoot: config.worktreesRoot)
+                                             worktreesRoot: config.worktreesRoot, tabs: tabs.reader(history: config.browser.history))
             var found: [String: HostTopicDetails.Read] = [:]
             for topic in topics.sorted() {
                 let response = service.handle(EnvironmentRequest(.show, target: .topic(.id(topic))))
@@ -765,7 +770,7 @@ final class HostEnvironment: @unchecked Sendable {
     /// Each client gets the form of its `BoardForm`, so a change that its form does not show sends it nothing.
     private func sendSnapshot(first: Int? = nil) {
         guard hasState, let config = snapshotConfig, let tmux = state.snapshot else { return }
-        let whole = EnvironmentShown(contents: state.topicContents, tmux: tmux, config: config)
+        let whole = EnvironmentShown(contents: state.topicContents, tmux: tmux, config: config, tabs: tabs.reader(history: config.browser.history))
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var shown: [BoardForm: WireView] = [:]
@@ -811,13 +816,13 @@ final class HostEnvironment: @unchecked Sendable {
                 return request.fail(ProtocolError(.failed, Self.message(error)))
             }
             let publisher = await self.publisher(nonce: nonce)
-            let context = context
+            let context = context, tabs = tabs.reader(history: config.browser.history)
             guard reads || request.startMutation() else { return }
             let handle = {
                 await Self.background {
                     let service = EnvironmentService(paths: context.paths, server: context.tmux, sessionPaths: config.sessionPaths,
                                                      topics: config.topics, notifications: config.notifications,
-                                                     worktreesRoot: config.worktreesRoot, request: pending)
+                                                     worktreesRoot: config.worktreesRoot, request: pending, tabs: tabs)
                     let client = nonce.flatMap { Self.ownClient(on: context.tmux, nonce: $0) }
                     return service.handle(environmentRequest, client: client?.tty)
                 }

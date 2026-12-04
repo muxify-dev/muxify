@@ -439,7 +439,8 @@ extension RequestInvocation {
             sidebar = EnvironmentShown.Sidebar(config.sidebar)
             func handle() throws -> EnvironmentResponse {
                 let service = EnvironmentService(paths: paths, server: TmuxServer.local, sessionPaths: config.sessionPaths, topics: config.topics,
-                                                 notifications: config.notifications, worktreesRoot: config.worktreesRoot, request: request)
+                                                 notifications: config.notifications, worktreesRoot: config.worktreesRoot, request: request,
+                                                 tabs: TabSummaries(paths: paths).reader(history: config.browser.history))
                 // No client: no terminal switches to the result, because a command changes what the user sees only
                 // when they ask for it. A new Worktree's Session is shown unless --no-open says not to, and a Remove
                 // that kills the caller's Session moves its terminal first.
