@@ -9,6 +9,7 @@ struct ChatListView: NSViewRepresentable {
     let chatView: ChatView
     let entries: [ConversationEntry]
     let markers: [Marker]
+    let turns: [Int: TurnSpan]
     /// What each running sub-agent does now, by thread id.
     let activity: [String: ThreadActivity]
     let pending: [ChatRowItem]
@@ -25,7 +26,7 @@ struct ChatListView: NSViewRepresentable {
     func updateNSView(_ container: ChatListContainer, context: Context) {
         container.chatView = chatView
         chatView.keyView = container
-        container.show(entries, markers, activity: activity, pending: pending, of: anchorKey, fontSize: fontSize)
+        container.show(entries, markers, turns: turns, activity: activity, pending: pending, of: anchorKey, fontSize: fontSize)
     }
 }
 
@@ -126,7 +127,8 @@ final class ChatListContainer: NSView {
 
     /// Shows the rows of the conversation that `key` names. A new one starts its list again, at the place the Chat View kept
     /// for it. The same one keeps the rows that did not change.
-    func show(_ entries: [ConversationEntry], _ markers: [Marker], activity: [String: ThreadActivity], pending: [ChatRowItem], of key: String?, fontSize: CGFloat) {
+    func show(_ entries: [ConversationEntry], _ markers: [Marker], turns: [Int: TurnSpan] = [:],
+              activity: [String: ThreadActivity], pending: [ChatRowItem], of key: String?, fontSize: CGFloat) {
         if key != shownKey || fontSize != self.fontSize {
             if key != shownKey {
                 pendingAnchor = chatView.anchor(for: key)
@@ -139,7 +141,8 @@ final class ChatListContainer: NSView {
             rows.forEach { $0.removeFromSuperview() }
             rows = []
         }
-        folded = ChatToolGroups.grouped(ChatSubagents.settled(ChatRowItem.rows(entries: entries, markers: markers), activity: activity)) + pending
+        let items = ChatRowItem.rows(entries: entries, markers: markers, turns: turns)
+        folded = ChatToolGroups.grouped(ChatSubagents.settled(items, activity: activity)) + pending
         render(keeping: currentKeep(), entries: entries)
     }
 
@@ -182,7 +185,7 @@ final class ChatListContainer: NSView {
             chatView.loadWhole(entry.entry.index)
         case .commandOutput(let entry), .notice(let entry):
             if toggle(item), entry.clipped != nil { chatView.loadWhole(entry.entry.index) }
-        case .pending:
+        case .pending, .turn:
             break
         case .tool(let call, let result):
             if toggle(item) { [call, result].compactMap { $0 }.filter { $0.clipped != nil }.forEach { chatView.loadWhole($0.entry.index) } }

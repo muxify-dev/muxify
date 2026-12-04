@@ -51,6 +51,7 @@ public enum ConversationItem: Equatable, Sendable {
     case head(ConversationHead)
     case entry(ConversationEntry)
     case marker(Marker)
+    case turn(TurnSpan)
     case approval(Approval)
     case approvalClosed(ApprovalClosed)
     /// What a running sub-agent does now. The latest one for a thread replaces the ones before.
@@ -168,9 +169,10 @@ public final class ConversationFeed: @unchecked Sendable {
     /// `approvals`, a Pane's subscriber also gets the Approvals of its conversation, and `watch` holds their hooks: a
     /// Chat View shows the Pane.
     public func subscribe(_ target: ConversationTarget, after: Int?, have: String?, approvals: Bool = false, watch: Bool = false,
+                          turnSpans: Bool = false,
                           deliver: @escaping @Sendable ([ConversationItem]) -> Void) -> Subscription {
-        subscribe(target, after: after, have: have, approvals: approvals, watch: watch, turnSpans: false) { items, _ in
-            deliver(items)
+        subscribe(target, after: after, have: have, approvals: approvals, watch: watch, turnSpans: turnSpans) { items, turns in
+            deliver(items + turns.map(ConversationItem.turn))
         }
     }
 
@@ -317,7 +319,7 @@ public final class ConversationFeed: @unchecked Sendable {
         try await range(of: conversation, from: from, to: to, turnSpans: false).entries
     }
 
-    func range(of conversation: String, from: Int, to: Int, turnSpans: Bool) async throws -> ConversationEntries {
+    public func range(of conversation: String, from: Int, to: Int, turnSpans: Bool) async throws -> ConversationEntries {
         guard from >= 0, from <= to else { throw ConversationFeedError.invalidRange("from \(from) to \(to) is not a range of Entries") }
         guard to - from < Self.rangeCount else {
             throw ConversationFeedError.invalidRange("a range holds at most \(Self.rangeCount) Entries, not \(to - from + 1)")
@@ -814,7 +816,7 @@ public final class ConversationFeed: @unchecked Sendable {
                 case .entry(let entry): follow.count = max(follow.count, entry.entry.index + 1)
                 case .approval(let approval): feed.opened(approval: approval.id, by: follow.process)
                 case .approvalClosed(let closed): feed.opened(approval: closed.id, by: nil)
-                case .head, .marker, .threadActivity: break
+                case .head, .marker, .threadActivity, .turn: break
                 }
                 deliver([item])
             case .unavailable(let reason, let restarting):

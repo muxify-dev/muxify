@@ -128,13 +128,35 @@ final class ChatViewTests: XCTestCase {
         XCTAssertNil(chat.emptyState, "before the first head the view says nothing")
         chat.receive([head(nil, count: 0, agent: .claude, status: .working)])
         XCTAssertEqual(chat.emptyState, "No turn yet")
-        XCTAssertEqual(chat.statusLine, "Claude Code · working")
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: 0), "Claude Code · working · just now")
         chat.receive([head(nil, count: 0, agent: nil, status: nil)])
         XCTAssertEqual(chat.emptyState, "Agent ended")
-        XCTAssertNil(chat.statusLine)
+        XCTAssertNil(chat.statusLine(at: .now, activeCount: 0))
         chat.receive([head("a", count: 1, agent: .codex, status: .blocked), entry(0, .user, "hi")])
         XCTAssertNil(chat.emptyState, "a list with rows has no empty state")
-        XCTAssertEqual(chat.statusLine, "Codex · blocked")
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: 0), "Codex · blocked · just now")
+    }
+
+    func testStatusTimeUsesTheHostClockAndChangesWhenHeldActivityChanges() {
+        let chat = ChatView(windowID: "@1")
+        let now = Date(timeIntervalSince1970: 10_000)
+        let hostNow = now.addingTimeInterval(-3600)
+        let started = hostNow.addingTimeInterval(-420)
+        let prompt = ConversationEntry(entry: Entry(index: 0, at: started.addingTimeInterval(60), role: .user, text: "go", turn: 1))
+        chat.receive([.head(ConversationHead(agent: .claude, id: "a", count: 1, status: .working, now: hostNow)),
+                      .entry(prompt), .turn(TurnSpan(turn: 1, started: started))], at: now)
+        XCTAssertEqual(chat.statusLine(at: now, activeCount: 0), "Claude Code · working · 7 min ago")
+        XCTAssertEqual(chat.statusLine(at: now.addingTimeInterval(60), activeCount: 0), "Claude Code · working · 8 min ago")
+
+        let done = ConversationHead(agent: .claude, id: "a", count: 1, status: .done, now: hostNow)
+        chat.receive([.head(done)], at: now)
+        XCTAssertEqual(chat.statusLine(at: now, activeCount: 0), "Claude Code · done · 6 min ago")
+        chat.receive([.marker(Marker(before: 1, kind: .aborted, at: hostNow.addingTimeInterval(-120)))], at: now)
+        XCTAssertEqual(chat.statusLine(at: now, activeCount: 0), "Claude Code · done · 2 min ago")
+
+        chat.receive([.head(ConversationHead(agent: .named("membr"), id: "b", count: 0, status: .working, now: hostNow))], at: now)
+        XCTAssertTrue(chat.turns.isEmpty)
+        XCTAssertEqual(chat.statusLine(at: now.addingTimeInterval(60), activeCount: 0), "membr · working · 1 min ago")
     }
 
     func testTheStatusLineCountsTheSubagentsThatRunAndTheLatestActivityOfEachWins() {
@@ -145,7 +167,7 @@ final class ChatViewTests: XCTestCase {
                       .entry(made(2, .toolResult, "Async agent launched successfully.", tool: "Agent", call: "c1")),
                       .entry(made(3, .toolCall, "{}", tool: "Agent", call: "c2", thread: second)),
                       .entry(made(4, .toolResult, "Async agent launched successfully.", tool: "Agent", call: "c2"))])
-        XCTAssertEqual(chat.statusLine, "Claude Code · working · 2 sub-agents active")
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagents.count), "Claude Code · working · just now · 2 sub-agents active")
 
         chat.receive([.threadActivity(ThreadActivity(thread: "a1", tools: 1, now: .init(tool: "Bash", summary: "ls"))),
                       .threadActivity(ThreadActivity(thread: "a1", tools: 2))])
@@ -154,10 +176,11 @@ final class ChatViewTests: XCTestCase {
 
         let notice = Entry.Notice(status: "completed", summary: "done", taskID: "a1")
         chat.receive([head("p", count: 6), .entry(ConversationEntry(entry: Entry(index: 5, at: nil, role: .notice, text: "", notice: notice, turn: 1)))])
-        XCTAssertEqual(chat.statusLine, "Claude Code · working · 1 sub-agent active")
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagents.count), "Claude Code · working · just now · 1 sub-agent active")
 
         chat.receive([head("q", count: 0)])
-        XCTAssertEqual(chat.statusLine, "Claude Code · working", "a new conversation kept the sub-agents of the old one")
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagents.count), "Claude Code · working · just now",
+                       "a new conversation kept the sub-agents of the old one")
         XCTAssertEqual(chat.activity, [:])
     }
 
@@ -178,8 +201,8 @@ final class ChatViewTests: XCTestCase {
     // MARK: Rows
 
     private func made(_ index: Int, _ role: Entry.Role, _ text: String = "text", tool: String? = nil, call: String? = nil,
-                      thread: ThreadRef? = nil, meta: Entry.Meta? = nil) -> ConversationEntry {
-        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, threads: thread.map { [$0] } ?? [], meta: meta, turn: 1))
+                      thread: ThreadRef? = nil, meta: Entry.Meta? = nil, turn: Int = 1) -> ConversationEntry {
+        ConversationEntry(entry: Entry(index: index, at: nil, role: role, tool: tool, text: text, call: call, threads: thread.map { [$0] } ?? [], meta: meta, turn: turn))
     }
 
     func testACallAndItsResultMakeOneRowAResultWithNoCallItsOwnAndAMarkerSitsBeforeTheEntryItNames() {
@@ -219,8 +242,8 @@ final class ChatViewTests: XCTestCase {
 
     // MARK: Paging
 
-    private func entries(_ range: ClosedRange<Int>) -> [ConversationEntry] {
-        range.map { made($0, $0.isMultiple(of: 2) ? .user : .assistant, "Entry \($0)") }
+    private func entries(_ range: ClosedRange<Int>, turn: Int = 1) -> [ConversationEntry] {
+        range.map { made($0, $0.isMultiple(of: 2) ? .user : .assistant, "Entry \($0)", turn: turn) }
     }
 
     private func settle(until done: () -> Bool) async {
@@ -231,7 +254,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         chat.follow("%1")
-        link.sendConversation([head("a", count: 400)] + entries(200...399).map(ConversationItem.entry))
+        link.sendConversation([head("a", count: 400)] + entries(200...399, turn: 2).map(ConversationItem.entry))
         let list = ChatListContainer(chatView: chat)
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
         list.show(chat.entries, chat.markers, activity: chat.activity, pending: [], of: chat.anchorKey, fontSize: 13)
@@ -247,9 +270,16 @@ final class ChatViewTests: XCTestCase {
             .first { $0.frame.maxY > clip.bounds.origin.y })
         let distance = firstInView.frame.minY - clip.bounds.origin.y
 
-        link.answerConversationRequest(.success(entries(0...199)))
+        let started = Date(timeIntervalSince1970: 100)
+        let ended = started.addingTimeInterval(32)
+        let older = TurnSpan(turn: 1, started: started, ended: ended, end: .done)
+        let live = TurnSpan(turn: 2, started: started, ended: ended, end: .aborted)
+        link.sendConversation([.turn(live)])
+        let page = ConversationEntries(entries: entries(0...198) + entries(199...199, turn: 2), turns: [older, TurnSpan(turn: 2, started: started)])
+        link.answerConversationRequest(.success(page))
         await settle { chat.entries.count == 400 }
         XCTAssertEqual(chat.entries.first?.entry.index, 0)
+        XCTAssertEqual(chat.turns, [1: older, 2: live])
         list.show(chat.entries, chat.markers, activity: chat.activity, pending: [], of: chat.anchorKey, fontSize: 13)
         let moved = try XCTUnwrap(scrollView.documentView?.subviews.compactMap { $0 as? ChatRowView }
             .first { $0.item.id == firstInView.item.id })
@@ -277,7 +307,8 @@ final class ChatViewTests: XCTestCase {
 
         link.sendConversation([head("p", count: 3, status: .blocked), entry(2, .assistant, "while it looks")], subscription: 0)
         XCTAssertEqual(chat.thread, thread, "a head of the same conversation closed the thread")
-        XCTAssertEqual(chat.statusLine, "Claude Code · blocked · 1 sub-agent active", "the Status line does not follow the Pane while a thread shows")
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagents.count), "Claude Code · blocked · just now · 1 sub-agent active",
+                       "the Status line does not follow the Pane while a thread shows")
 
         chat.back()
         XCTAssertNil(chat.thread)

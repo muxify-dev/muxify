@@ -154,14 +154,15 @@ class ChatViewHarness(unittest.TestCase):
 
     def test_the_status_line_counts_the_running_sub_agents_and_its_list_opens_one(self):
         s = self.s
+        working = r'^Claude Code · working · (?:just now|\d+ (?:min|h|d) ago)'
         rs = s.wait_rows(lambda rs: s.has('chat-status', rs), 'the Status line did not show')
-        self.assertEqual(self.words('chat-status', rs), 'Claude Code · working')
+        self.assertRegex(self.words('chat-status', rs), working + '$')
         self.assertEqual(s.row('chat-status', rs).get('accessibilityRole'), 'AXStaticText', 'the Status line is a button with no sub-agent')
 
         self.start_subagent('ca11e7', 'sa-1', 'Find callers')
         self.start_subagent('f1d0c4', 'sa-2', 'Check the docs')
         rs = s.wait_rows(lambda rs: '2 sub-agents active' in self.words('chat-status', rs), 'the Status line did not count 2 sub-agents', seconds=30)
-        self.assertEqual(self.words('chat-status', rs), 'Claude Code · working · 2 sub-agents active')
+        self.assertRegex(self.words('chat-status', rs), working + ' · 2 sub-agents active$')
         self.assertEqual(s.row('chat-status', rs).get('accessibilityRole'), 'AXButton', 'the Status line is no button with sub-agents')
         # The thread row says what the Host sent of the sub-agent's Transcript: the running tool and its summary.
         rs = s.wait_rows(lambda rs: 'now using Bash' in ''.join(self.label(r['accessibilityIdentifier'], rs) for r in rs
@@ -183,7 +184,7 @@ class ChatViewHarness(unittest.TestCase):
 
         self.end_subagent('ca11e7')
         rs = s.wait_rows(lambda rs: '1 sub-agent active' in self.words('chat-status', rs), 'the notice did not end the sub-agent', seconds=30)
-        self.assertEqual(self.words('chat-status', rs), 'Claude Code · working · 1 sub-agent active')
+        self.assertRegex(self.words('chat-status', rs), working + ' · 1 sub-agent active$')
         self.end_subagent('f1d0c4')
         rs = s.wait_rows(lambda rs: 'sub-agent' not in self.words('chat-status', rs), 'the Status line still counts a sub-agent', seconds=30)
         self.assertEqual(s.row('chat-status', rs).get('accessibilityRole'), 'AXStaticText', 'the Status line is a button with no sub-agent')

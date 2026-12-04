@@ -21,6 +21,7 @@ enum ChatRow: Equatable {
     case commandOutput(ConversationEntry)
     /// A background task that finished: one line, and its result when it is opened.
     case notice(ConversationEntry)
+    case turn(TurnSpan)
     /// A message that the user sent, which the Transcript does not have yet, with what became of it.
     case pending(text: String, status: String)
 }
@@ -38,18 +39,27 @@ struct ChatRowItem: Equatable {
 
     /// The rows of the Entries and Markers that a conversation holds. A Marker sits before the Entry its `before` names; one
     /// outside the Entries held is not drawn, as the Entry it explains is not there.
-    static func rows(entries: [ConversationEntry], markers: [Marker]) -> [ChatRowItem] {
+    static func rows(entries: [ConversationEntry], markers: [Marker], turns: [Int: TurnSpan] = [:]) -> [ChatRowItem] {
         guard let first = entries.first?.entry.index, let last = entries.last?.entry.index else { return [] }
         let shown = markers.filter { $0.before >= first && $0.before <= last + 1 }
         var rows: [ChatRowItem] = []
         rows.reserveCapacity(entries.count + shown.count)
         var callRows: [String: [Int]] = [:]
+        var lastIndexOfTurn: [Int: Int] = [:]
+        for item in entries where turns[item.entry.turn]?.ended != nil {
+            lastIndexOfTurn[item.entry.turn] = item.entry.index
+        }
         var next = 0
         func marker(_ marker: Marker) -> ChatRowItem {
             ChatRowItem(id: "chat-marker-\(marker.before)-\(marker.kind.rawValue)", index: marker.before, row: .marker(marker.kind, entry: nil))
         }
         for entry in entries {
             let body = entry.entry
+            defer {
+                if lastIndexOfTurn[body.turn] == body.index, let turn = turns[body.turn] {
+                    rows.append(ChatRowItem(id: "chat-turn-\(turn.turn)", index: body.index, row: .turn(turn)))
+                }
+            }
             while next < shown.count, shown[next].before <= body.index {
                 rows.append(marker(shown[next]))
                 next += 1
@@ -240,7 +250,7 @@ final class ChatRowView: NSView {
         case .notice(let entry): !entry.entry.text.isEmpty
         case .commandOutput(let entry): entry.clipped != nil || OutputLines.shown(entry.entry.text, isOpen: false).isCut
         case .user(let entry), .assistant(let entry), .command(let entry): entry.clipped != nil
-        case .pending: false
+        case .pending, .turn: false
         }
     }
 
@@ -255,6 +265,9 @@ final class ChatRowView: NSView {
                                                                         .paragraphStyle: right])
             return [Block(text: style.text(text, style.body, .secondaryLabelColor), style: .pendingBubble, singleLine: false),
                     Block(text: line, style: .plain, singleLine: true)]
+        case .turn(let turn):
+            guard let line = ChatTiming.turnLine(turn) else { return [] }
+            return [Block(text: style.text(line, style.small, .tertiaryLabelColor), style: .marker, singleLine: true)]
         case .command(let entry):
             return [Block(text: clippedText(style.text(entry.entry.text, style.mono), entry, style), style: .bubble, singleLine: false)]
         case .commandOutput(let entry):

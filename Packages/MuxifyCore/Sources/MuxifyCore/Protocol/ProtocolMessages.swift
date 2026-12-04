@@ -25,7 +25,8 @@ public enum HostProtocol {
     /// What the Mac uses of a Host Server's capabilities.
     public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
                                                    HostCapability.conversation.rawValue,
-                                                   HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue]
+                                                   HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
+                                                   HostCapability.turnSpans.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -627,12 +628,11 @@ public struct ConversationSaid: Codable, Equatable, Sendable {
     }
 }
 
-/// The one JSON key that names an item of the `conversation` subscription: `head`, `entry`, `marker`, and with
-/// `approvals` also `approval` and `approval_closed`. `thread_activity` needs no capability: a client that does not know
-/// the item drops it, as it drops an Entry role it does not know.
+/// A `conversation` item has one JSON key. `approval` and `approval_closed` require `approvals`.
+/// `turn` requires `turn-spans`.
 extension ConversationItem: Codable {
     private enum CodingKeys: String, CodingKey {
-        case head, entry, marker, approval
+        case head, entry, marker, turn, approval
         case approvalClosed = "approval_closed"
         case threadActivity = "thread_activity"
     }
@@ -662,6 +662,8 @@ extension ConversationItem: Codable {
             self = .entry(entry)
         } else if let marker = try values.decodeIfPresent(MarkerBody.self, forKey: .marker) {
             self = .marker(Marker(before: marker.before, kind: marker.kind, at: ConversationWireTime.parse(marker.at)))
+        } else if let turn = try values.decodeIfPresent(TurnSpan.self, forKey: .turn) {
+            self = .turn(turn)
         } else if let approval = try values.decodeIfPresent(Approval.self, forKey: .approval) {
             self = .approval(approval)
         } else if let closed = try values.decodeIfPresent(ApprovalClosed.self, forKey: .approvalClosed) {
@@ -681,6 +683,7 @@ extension ConversationItem: Codable {
         case .entry(let entry): try values.encode(entry, forKey: .entry)
         case .marker(let marker):
             try values.encode(MarkerBody(before: marker.before, kind: marker.kind, at: marker.at.map(ConversationWireTime.format)), forKey: .marker)
+        case .turn(let turn): try values.encode(turn, forKey: .turn)
         case .approval(let approval): try values.encode(approval, forKey: .approval)
         case .approvalClosed(let closed): try values.encode(closed, forKey: .approvalClosed)
         case .threadActivity(let activity):

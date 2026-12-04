@@ -156,7 +156,7 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         EnvironmentSubscription {}
     }
 
-    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> [ConversationEntry] {
+    func conversationEntries(_ request: ConversationEntriesRequest) async throws -> ConversationEntries {
         throw EnvironmentLinkError.unsupported("The Chat View")
     }
 
