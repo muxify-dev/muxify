@@ -102,6 +102,6 @@ docker run --rm --name "$container" ${options[@]+"${options[@]}"} \
 status=0
 wait $! || status=$?
 if [ "$retries" != 0 ]; then
-  "$ROOT/scripts/report-flaky-tests.py" --linux "$ROOT/build/test-linux"
+  "$ROOT/scripts/report-flaky-tests.py" --linux "$ROOT/build/test-linux" || { [ "$status" -ne 0 ] || status=1; }
 fi
 exit "$status"

@@ -19,7 +19,7 @@ import unittest
 import uuid
 
 from scripts.verify import pane_recorder
-from scripts.verify.sandbox import Sandbox, wait, e2e
+from scripts.verify.sandbox import Sandbox, wait, e2e, scaled
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 FIXTURES = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures'
@@ -127,7 +127,7 @@ class ChatView(unittest.TestCase):
              seconds=10)
         self.s.wait_rows(lambda rs: self.input_text(rs) == '', 'the input kept the text that reached the Pane')
         # absence: a second Enter must not reach the Pane in this second.
-        time.sleep(1)
+        time.sleep(scaled(1))
         self.assertEqual(self.sent.read_bytes(), expected, 'more than one paste and one Enter reached the Pane')
 
     def input_text(self, rs=None):
@@ -156,8 +156,8 @@ class ChatView(unittest.TestCase):
         self.s.act('type', text='ok')
         wait(lambda: 'ChatInputTextView' in self.responders(), lambda: 'the input did not take Focus: %s' % self.responders())
         self.s.wait_rows(lambda rs: self.input_text(rs) == 'ok', lambda: 'the input has %r, not the typed keys' % self.input_text())
-        # The keys must not reach the terminal, also later.
-        time.sleep(1)
+        # absence: the keys do not reach the terminal, also later.
+        time.sleep(scaled(1))
         self.assertEqual(self.sent.read_bytes(), b'', 'a key typed on the list reached the Pane')
         self.assertTrue(self.s.has('chat-view'), 'a typed key switched the Pane to the Terminal View')
 

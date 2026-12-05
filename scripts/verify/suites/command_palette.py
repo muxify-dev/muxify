@@ -11,7 +11,6 @@ Run from the repo root after `make build`:
 
 import os
 import subprocess
-import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, wait, e2e
@@ -84,15 +83,6 @@ class CommandPalette(unittest.TestCase):
         row = self.s.row(key, rs)
         return '%s: %s | %s' % (key, row.get('accessibilityLabel', ''), row.get('accessibilityValue', ''))
 
-    def rows_until(self, predicate, seconds=10):
-        start = time.monotonic()
-        rs = []
-        while time.monotonic() - start < seconds:
-            rs = self.s.rows()
-            if predicate(rs):
-                return time.monotonic() - start, rs
-        return None, rs
-
     def close_palette(self):
         # A palette that a check's last press closes can still be in the dump, and gone at the action.
         if self.s.has('palette-search'):
@@ -105,7 +95,7 @@ class CommandPalette(unittest.TestCase):
         def searched():
             self.s.act('focus', 'palette-search')
             self.s.act('set', 'palette-search', text)
-            return self.rows_until(lambda rs: self.s.has(key, rs), seconds=3)[0] is not None
+            return self.s.rows_until(lambda rs: self.s.has(key, rs), seconds=3)[0] is not None
         wait(searched, 'no row %s for %r' % (key, text), seconds=20)
         return self.s.rows()
 

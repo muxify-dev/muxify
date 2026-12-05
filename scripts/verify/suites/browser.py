@@ -20,7 +20,7 @@ import unittest
 import uuid
 from urllib.parse import unquote
 
-from scripts.verify.sandbox import Sandbox, wait, e2e
+from scripts.verify.sandbox import Sandbox, wait, e2e, scaled
 
 SHELL = '/bin/zsh -f'
 # The app reads tmux once per second.
@@ -210,7 +210,7 @@ class Browser(unittest.TestCase):
     def j_scrolls_the_page_and_stops(self):
         self.open_row_page('keys=jjj', 'vim-j')
         page = self.wait_sent()
-        time.sleep(1)  # absence: the page does not scroll on after the last j went up
+        time.sleep(scaled(1))  # absence: the page does not scroll on after the last j went up
         self.assertEqual(page['native'], '3', 'jjj did not press Down Arrow three times')
         self.assertNotIn(page['steps'], ('top', 'bottom'), 'jjj did not scroll the page by three steps')
         self.assertEqual(self.page_state()['y'], page['steps'], 'the page kept scrolling after the last j went up')
@@ -220,9 +220,15 @@ class Browser(unittest.TestCase):
         self.open_row_page('every=j', 'vim-off')
         self.wait_page(lambda page: int(page['y']) > 0, 'j did not scroll the page')
         self.reload_config('browser:\n  vim_keys: false\n')
-        time.sleep(SETTLE / 2)  # absence: the reload reaches the open page before the next read
+        # The reload has reached the open page once two reads of its scroll, half a settle apart, are the same.
+        last = [None]
+        def still():
+            y, previous = self.page_state()['y'], last[0]
+            last[0] = y
+            return y == previous
+        wait(still, 'j still scrolled the open page with browser.vim_keys off', seconds=10, step=SETTLE / 2)
         before = self.page_state()['y']
-        time.sleep(SETTLE / 2)  # absence: j does not scroll the open page with browser.vim_keys off
+        time.sleep(scaled(SETTLE / 2))  # absence: j does not scroll the open page with browser.vim_keys off
         self.assertEqual(self.page_state()['y'], before, 'j still scrolled the open page with browser.vim_keys off')
 
     @e2e('focus:find')
@@ -353,7 +359,7 @@ class Browser(unittest.TestCase):
         self.s.act('click', 'browser-address')
         in_field = lambda: [e for e in self.s.driver('responder')['editors'] if e.get('identifier') == 'browser-address']
         wait(in_field, 'a click on the address field did not give it Focus: %s' % self.s.driver('responder')['responders'])
-        time.sleep(SETTLE)  # absence: the page does not take Focus back from the address field
+        time.sleep(scaled(SETTLE))  # absence: the page does not take Focus back from the address field
         self.assertTrue(in_field(), 'the page took Focus from the address field: %s' % self.s.driver('responder')['responders'])
 
     def focus_browser_gives_focus_to_an_iframe_that_fills_the_page(self):
@@ -364,7 +370,7 @@ class Browser(unittest.TestCase):
     def focus_browser_keeps_focus_in_a_page_that_scrolls(self):
         self.open_page('frame&case=scrolls', name='page-scrolls')
         self.give_focus('Focus Browser')
-        time.sleep(1)  # absence: Focus Browser does not move focus into the iframe of a page that scrolls
+        time.sleep(scaled(1))  # absence: Focus Browser does not move focus into the iframe of a page that scrolls
         self.assertEqual(self.page_state()['active'], 'BODY', 'Focus Browser moved focus out of a main frame that scrolls')
 
     def the_focus_marker_follows_focus(self):
@@ -410,7 +416,7 @@ class Browser(unittest.TestCase):
         panes = lambda: self.s.tmux('list-panes', '-t', self.window, '-F', '#{pane_left} #{pane_top}').splitlines()
         self.give_focus('Focus Browser')
         self.assertFalse(self.s.keybind('split_pane_right'), 'split_pane_right acted while the Browser has Focus')
-        time.sleep(SETTLE)  # absence: split_pane_right makes no Pane while the Browser has Focus
+        time.sleep(scaled(SETTLE))  # absence: split_pane_right makes no Pane while the Browser has Focus
         self.assertEqual(len(panes()), 1, 'split_pane_right changed the Panes while the Browser has Focus')
         self.give_focus('Focus Terminal')
         self.assertTrue(self.s.keybind('split_pane_right'), 'split_pane_right did not act while the Terminal has Focus')

@@ -11,7 +11,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import wait, e2e
+from scripts.verify.sandbox import wait, e2e, scaled
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 
@@ -126,7 +126,7 @@ class TopicsWorktreesSidebar(TopicsSidebar):
             self.assertEqual(len(rows), 1, [i for i in self.s.ids(rs) if i.startswith('palette-row-')])
             self.assertEqual(rows[0].get('accessibilityValue'), 'selected', 'the Worktree\'s row is not under the cursor')
             # absence: no Session starts while Go to… waits for the user.
-            time.sleep(1)
+            time.sleep(scaled(1))
             self.assertEqual(self.s.tmux('list-sessions', '-F', '#{session_name}'), sessions, 'a Session started without the user')
             self.assertEqual(self.alpha_git('branch', '--show-current').strip(), 'main', 'the branch was checked out')
 

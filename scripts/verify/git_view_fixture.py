@@ -118,7 +118,7 @@ import shlex
 import subprocess
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, frame, wait
 
 SHELL = '/bin/zsh -f'
 LAUNCH_ARGS = ['-sidebarVisible', 'YES', '-sessionsVisible', 'YES']
@@ -222,14 +222,29 @@ class GitViewFixture(unittest.TestCase):
     def select_change(self, name):
         self.select_row('git-row-change:' + name)
 
+    def selected_row(self, rs):
+        """The identifier of the Git View row that is the selection, or None."""
+        return next((row['accessibilityIdentifier'] for row in self.rows_with_prefix('git-row-', rs)
+                     if 'selected=1' in row.get('accessibilityValue', '')), None)
+
     def select_row(self, key):
-        """Moves the selection to a row of the list shown: to the top with <, then down with j."""
+        """Moves the selection to a row of the list shown: to the top with <, then down with j. After each key it waits
+        for a dump that shows the move: the app draws a key's move after the key, so a dump read at once can show the
+        selection before it, and a j for a stale dump moves the selection past the row."""
+        def at_top(rs):
+            rows = self.rows_with_prefix('git-row-', rs)
+            return rows and self.selected_row(rs) == max(rows, key=lambda row: frame(row)[1])['accessibilityIdentifier']
         self.s.wait_rows(lambda rs: self.s.has(key, rs), 'no row ' + key)
         self.key('shift+comma')
+        rs = self.s.wait_rows(at_top, lambda: 'shift+comma did not select the top row: %s is selected'
+                              % self.selected_row(self.s.rows()))
         for _ in range(20):
-            if 'selected=1' in self.s.row(key).get('accessibilityValue', ''):
+            before = self.selected_row(rs)
+            if before == key:
                 return
             self.key('j')
+            rs = self.s.wait_rows(lambda rs: self.selected_row(rs) not in (None, before),
+                                  'j did not move the selection from %s on to %s' % (before, key))
         self.fail('could not select ' + key)
 
     def toolbar(self, rs=None):

@@ -14,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from scripts.verify.sandbox import frame, wait, e2e
+from scripts.verify.sandbox import frame, wait, e2e, scaled
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 LINE = 'topics-bench-line'
@@ -65,11 +65,11 @@ class PerfRedraw(TopicsSidebar):
 
     def at_rest(self):
         """Waits until the app runs no counted body for REST seconds, so what an earlier step drew is not counted."""
-        deadline = time.monotonic() + REST_LIMIT
+        deadline = time.monotonic() + scaled(REST_LIMIT)
         while True:
             self.s.driver('counts', reset=True)
             # absence: no counted body runs for REST seconds.
-            time.sleep(REST)
+            time.sleep(scaled(REST))
             counts = self.s.driver('counts')['counts']
             if not counts:
                 return
@@ -78,11 +78,11 @@ class PerfRedraw(TopicsSidebar):
 
     def counts_until_rest(self):
         """The bodies counted since the last reset, once no body ran for REST seconds; then resets the counts."""
-        deadline = time.monotonic() + REST_LIMIT
+        deadline = time.monotonic() + scaled(REST_LIMIT)
         counts = self.s.driver('counts')['counts']
         while True:
             # absence: no more counted body runs for REST seconds.
-            time.sleep(REST)
+            time.sleep(scaled(REST))
             later = self.s.driver('counts')['counts']
             if later == counts or time.monotonic() > deadline:
                 self.s.driver('counts', reset=True)
@@ -103,7 +103,7 @@ class PerfRedraw(TopicsSidebar):
     def close_git_view(self):
         if self.s.has('git-view'):
             self.key('q')
-            wait(lambda: not self.s.has('git-view'), 'the Git View did not close', seconds=10)
+            self.s.wait_rows(lambda rs: not self.s.has('git-view', rs), 'the Git View did not close', seconds=10)
 
     def key(self, name):
         """Performs a Git View key through its accessibility action."""
@@ -252,7 +252,7 @@ class PerfRedraw(TopicsSidebar):
         """The share of one core the app used over SPAN seconds."""
         start, began = self.cpu_seconds(), time.monotonic()
         # absence: the app uses no CPU for what the marks do over SPAN seconds.
-        time.sleep(SPAN)
+        time.sleep(scaled(SPAN))
         return (self.cpu_seconds() - start) / (time.monotonic() - began)
 
     def summary_shows(self, pane, marker, present=True):

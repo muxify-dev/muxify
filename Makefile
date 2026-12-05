@@ -60,19 +60,22 @@ test: project
 	./scripts/check-test-sleeps.sh
 	./scripts/check-clock.sh
 	./scripts/check-link-contracts.sh
-	# The verify runner's, the budget lint's and the sandbox's own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py). They never launch the app, so they run here, not in make verify.
-	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox
-	# Each e2e check names its entry of scripts/verify/catalogue.json, each entry stays within its limit, and no new fixed sleep comes in.
+	# The verify runner's, the budget lint's, the sandbox's and the known-flake records' own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py, scripts/test_known_flakes.py). They never launch the app, so they run here, not in make verify.
+	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox scripts.test_known_flakes
+	# Each e2e check names its entry of scripts/verify/catalogue.json, each entry stays within its limit, no new fixed sleep comes in, and each suite has a time limit in scripts/verify/timing.json.
 	python3 -m scripts.verify.budget
+	# Each known-flake record is whole, at a real test, and seen within its window (scripts/known_flakes.py).
+	python3 -m scripts.known_flakes
 	# xcodebuild's parallel output names a failed test but not why, so a failed run prints each failure's message and
 	# line from the result bundle. MUXIFY_TEST_RETRIES (unset or 0: none; CI sets 2) retries a failed test that many
-	# times, and then each test that failed and then passed is named FLAKY (docs/testing.md).
+	# times, and then each test that failed and then passed is named FLAKY (docs/testing.md). A FLAKY test fails the
+	# run unless its known-flake record (scripts/known_flakes.py) excuses it.
 	retries="$${MUXIFY_TEST_RETRIES:-0}"; \
 	case "$$retries" in ''|*[!0-9]*) echo "MUXIFY_TEST_RETRIES is a number of retries, not $$retries" >&2; exit 2;; esac; \
 	retry=; [ "$$retries" -eq 0 ] || retry="-retry-tests-on-failure -test-iterations $$((retries + 1))"; \
 	status=0; $(XCODEBUILD_TEST) $$retry || status=$$?; \
 	[ "$$status" -eq 0 ] || ./scripts/print-test-failures.py; \
-	[ "$$retries" -eq 0 ] || ./scripts/report-flaky-tests.py; \
+	[ "$$retries" -eq 0 ] || ./scripts/report-flaky-tests.py || { [ "$$status" -ne 0 ] || status=1; }; \
 	exit $$status
 
 # Times the Git View's reads on each repository of REPOS="<path> <path> …": a Release build of MuxifyCore's GitBench
@@ -126,7 +129,8 @@ test-update:
 SUITE ?= $(basename $(notdir $(wildcard scripts/verify/suites/*.py)))
 
 # Runs the suites, then the gate. With SUITE= it is a subset run, which never satisfies the gate.
-# ARGS="--repeat N --shuffle" runs the selection N times, each time in a random check order.
+# Each run checks the checks of a suite in a random order. ARGS="--seed N" repeats the order of the run with seed N,
+# and ARGS="--repeat N" runs the selection N times.
 verify: build
 	python3 -m scripts.verify.run $(ARGS) $(SUITE); status=$$?; ./scripts/unregister-build-copies.sh "$(INSTALL_DIR)" >/dev/null; exit $$status
 

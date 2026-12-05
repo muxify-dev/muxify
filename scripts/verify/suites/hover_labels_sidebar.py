@@ -11,7 +11,7 @@ Run from the repo root after `make build`:
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, e2e
+from scripts.verify.sandbox import Sandbox, e2e, known_flake, scaled
 from scripts.verify.topic_records import TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -81,7 +81,8 @@ class HoverLabelsSidebar(unittest.TestCase):
 
     def assert_no_label_after_rest(self, key):
         self.s.act('hover', key)
-        time.sleep(DELAY + 0.3)  # Allow a label to open before asserting it stays absent.
+        # absence: no label opens after the rest delay, with time for one to open.
+        time.sleep(scaled(DELAY + 0.3))
         self.assertIsNone(self.label(self.s.rows()), 'a disabled label opened on ' + key)
 
     def rest_off_rows(self):
@@ -90,7 +91,7 @@ class HoverLabelsSidebar(unittest.TestCase):
         # a dump without the label.
         self.s.act('hover', 'agents-header')
         self.s.wait_rows(lambda rs: self.label(rs) is None, 'the label stays open off the rows', seconds=5)
-        time.sleep(0.5)
+        time.sleep(scaled(0.5))
 
     def rows_within_delay(self, key, predicate):
         """Hovers `key` and polls dumps until one holds `predicate`, for as long as the rest delay cannot have ended:
@@ -121,6 +122,18 @@ class HoverLabelsSidebar(unittest.TestCase):
                 texts.append(text)
         return texts
 
+    @known_flake(
+        symptom=r'no (hover label|truncated tooltip|initial tooltip)',
+        cause='The fake hover of the driver and the real pointer feed the same hover tracking of the App Window: a real '
+              'mouse move, or a window that macOS moves over the App Window, ends the fake hover before its label '
+              'opens. It shows only in full runs, while the user works; the suite alone has not failed so far.',
+        certainty='guess',
+        remedy='Run the suite alone (make verify SUITE=hover_labels_sidebar) while nobody moves the pointer over the '
+               "Sandbox's App Window. When it fails alone too, or with another message, it is a regression of the "
+               'hover labels: read app-logs and fix it.',
+        reruns=1,
+        seen='2026-12-05 run 20261205-121741-ff9e23',
+    )
     @e2e('gesture:hover')
     def test_a_hover_label_opens_after_a_rest_shows_what_the_row_cuts_off_and_follows_the_policy(self):
         rows = [

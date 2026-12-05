@@ -10,7 +10,7 @@ Run from the repo root after `make build`:
 import time
 
 from scripts.verify.git_view_fixture import GitViewFixture, SHELL
-from scripts.verify.sandbox import wait, e2e
+from scripts.verify.sandbox import wait, e2e, scaled
 
 BRANCH = 'loop-side'
 MESSAGE = 'loop commit'
@@ -72,7 +72,7 @@ class GitViewLoop(GitViewFixture):
         self.assertFalse(self.is_open(), 'the new Window shows a Git View')
         self.s.tmux('kill-window', '-t', new)
         self.s.wait_shown(self.window)
-        time.sleep(2)  # absence: the app does not leave the Window with the Git View after the editor closed.
+        time.sleep(scaled(2))  # absence: the app does not leave the Window with the Git View after the editor closed.
         self.assertEqual(self.s.tmux('display-message', '-p', '-t', self.session + ':', '#{window_id}'), self.window,
                          'the app left the Window with the Git View after the editor closed')
         self.assertTrue(self.is_open(), 'the Git View did not stay open in the Window it was left in')
@@ -131,7 +131,7 @@ class GitViewLoop(GitViewFixture):
         self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', new)
         self.assertEqual(self.editor_out.read_text().split('\n')[0], str(self.repo.resolve()/'tracked.txt'))
         # absence: the app goes to a new Window at its next read of tmux, about once a second, and must not go to the editor's.
-        time.sleep(2)
+        time.sleep(scaled(2))
         self.s.wait_shown(elsewhere, seconds=2)
         self.s.tmux_ok('kill-window', '-t', new)
         self.git_try('config', '--unset', 'diff.slow.textconv')

@@ -9,15 +9,12 @@ import shlex
 import signal
 import subprocess
 import threading
-import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, alive, wait, e2e
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
-# The app reads tmux and the Topic records once per second.
-REFRESH_LIMIT = 2.0
 # tmux 3.7c keeps a control client whose input closes while the server writes
 # notifications to it, and then its server cannot exit. A flood of Window
 # renames across the kill makes that race likely.
@@ -59,6 +56,7 @@ class TmuxEvents(unittest.TestCase):
         while not stop.is_set():
             n += 1
             self.s.tmux_ok('rename-window', '-t', 'main', 'w%d' % n)
+            self.renames += 1
 
     @e2e('seam:tmux-read')
     def test_a_change_made_in_tmux_reaches_the_sidebar_and_the_header(self):
@@ -106,16 +104,6 @@ class TmuxEvents(unittest.TestCase):
                               lambda: 'the header does not show Git HEAD %s: %r' % (expected, self.s.row('toggle-git-view')))
         return rs
 
-    def rows_until(self, predicate, seconds=10):
-        """Polls the UI as fast as the driver answers; (seconds until predicate held or None, last rows)."""
-        start = time.monotonic()
-        rs = []
-        while time.monotonic() - start < seconds:
-            rs = self.s.rows()
-            if predicate(rs):
-                return time.monotonic() - start, rs
-        return None, rs
-
     def a_session_rename_reaches_the_header(self):
         _, window = self.row_session('read-rename')
         self.s.tmux('rename-session', '-t', window, 'read-renamed')
@@ -152,7 +140,7 @@ class TmuxEvents(unittest.TestCase):
 
     def a_topic_option_moves_the_session_to_its_topic_card(self):
         """The option names a Topic with no record first, so the Session stays in No Topic until the record comes.
-        Then the option goes and comes back. Each change shows within the refresh limit."""
+        Then the option goes and comes back. How soon each change shows is the perf_tmux_refresh suite's."""
         _, window = self.row_session('read-topic')
         sid = self.s.tmux('display-message', '-p', '-t', window, '#{session_id}')
         topic, card = 'read-topic', 'topic-read-topic-session-' + sid
@@ -164,15 +152,13 @@ class TmuxEvents(unittest.TestCase):
         self.s.tmux('set-option', '-t', sid, '@muxify_topic', topic)
         self.s.wait_rows(no_topic, 'Session %s with a Topic that has no record is not the No Topic card' % sid)
         self.store.put(dict(id=topic, title='Read topic', slug=topic))
-        latency, rs = self.rows_until(under_topic)
-        self.assertIsNotNone(latency, 'the record did not put Session %s on a live Topic card: %s' % (sid, self.s.ids(rs)))
-        self.assertLessEqual(latency, REFRESH_LIMIT, 'record write -> live Topic card took %.3f s' % latency)
+        self.s.wait_rows(under_topic, lambda: 'the record did not put Session %s on a live Topic card: %s'
+                         % (sid, self.s.ids(self.s.rows())), seconds=10)
         self.s.tmux('set-option', '-u', '-t', sid, '@muxify_topic')
         self.s.wait_rows(no_topic, 'Session %s did not go back to No Topic' % sid, seconds=5)
         self.s.tmux('set-option', '-t', sid, '@muxify_topic', topic)
-        latency, rs = self.rows_until(under_topic)
-        self.assertIsNotNone(latency, 'Session %s did not go under its Topic: %s' % (sid, self.s.ids(rs)))
-        self.assertLessEqual(latency, REFRESH_LIMIT, 'tmux set -> Session row under its Topic took %.3f s' % latency)
+        self.s.wait_rows(under_topic, lambda: 'Session %s did not go under its Topic: %s' % (sid, self.s.ids(self.s.rows())),
+                         seconds=10)
 
     def a_command_from_outside_tmux_works_while_the_control_client_is_newest(self):
         # tmux gives a command from outside tmux the client with the newest activity. A control client that starts
@@ -199,19 +185,20 @@ class TmuxEvents(unittest.TestCase):
         client = wait(lambda: (self.control_clients() or [None])[0], 'app did not start a tmux control client')
         server = int(self.s.tmux('display-message', '-p', '#{pid}'))
         stop = threading.Event()
+        self.renames = 0
         renamers = [threading.Thread(target=self.rename_until, args=(stop,)) for _ in range(RENAMERS)]
         for renamer in renamers:
             renamer.start()
-        time.sleep(.3)
+        self.addCleanup(lambda: (stop.set(), [renamer.join() for renamer in renamers]))
+        wait(lambda: self.renames, 'no rename reached tmux')
 
         os.kill(self.s.pid, signal.SIGKILL)
         wait(lambda: not alive(self.s.pid), 'app %d still runs after SIGKILL' % self.s.pid, seconds=5)
-        time.sleep(1)
+        # The renames go on until the client is gone, so tmux still writes to the client of the dead app.
+        wait(lambda: not alive(client), 'control client %d still runs after the app was killed' % client, seconds=5)
         stop.set()
         for renamer in renamers:
             renamer.join()
-
-        wait(lambda: not alive(client), 'control client %d still runs after the app was killed' % client, seconds=5)
         self.s.tmux_ok('kill-server')
         wait(lambda: not alive(server), 'tmux server %d still runs after kill-server' % server, seconds=5)
 

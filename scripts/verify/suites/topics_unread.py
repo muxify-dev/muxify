@@ -8,7 +8,7 @@ import unittest
 import uuid
 
 from scripts.verify.sandbox import wait, e2e
-from scripts.verify.suites.chat_view_approvals import ALLOW, CLI_FOLDER, CONVERSATION, FIXTURE, ICON, finish, payload, start_hook
+from scripts.verify.approval_hooks import ALLOW, CLI_FOLDER, CONVERSATION, FIXTURE, ICON, finish, payload, start_hook
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 # The Claude Code Extension's status hook, which reports the Agent's Status on its Pane.

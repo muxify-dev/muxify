@@ -11,7 +11,7 @@ import re
 import time
 import unittest
 
-from scripts.verify.sandbox import frame, wait, e2e
+from scripts.verify.sandbox import frame, wait, e2e, scaled
 from scripts.verify.topics_sidebar import SHELL, TopicsSidebar
 
 LINE = 'topics-bench-line'
@@ -401,7 +401,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.assertFalse(dragged['frames'].get(b), 'the Bench opened while the pointer was above the line')
         self.assertEqual(self.line(s.rows()), 'Bench', 'the Bench shows after the drop')
         # absence: the card let go above the line does not change the order that the app writes.
-        time.sleep(1)
+        time.sleep(scaled(1))
         self.assertEqual(self.layout(prefix), saved, 'a card let go above the line changed the order')
 
     def in_play_let_go_on_no_card(self, prefix):
@@ -416,7 +416,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         s.wait_rows(lambda rs: self.cards(prefix, rs) == before and self.line(rs) == 'Bench',
                     lambda: 'the Bench that the drag opened did not hide again: %s' % self.cards(prefix, s.rows()))
         # absence: the card let go on no card does not change the order that the app writes.
-        time.sleep(1)
+        time.sleep(scaled(1))
         self.assertEqual(self.orders(prefix), saved, 'a card let go on no card changed the order')
 
     def in_play_held_back_above_the_hidden_line(self, prefix):
@@ -481,7 +481,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         s.act('drag', a, LINE)
         s.act('drag', b, LINE, edge='bottom')
         # absence: a card let go on the line does not move.
-        time.sleep(2)
+        time.sleep(scaled(2))
         self.assertEqual(self.cards(prefix, s.rows()), before, 'a card let go on the line moved')
         self.assertEqual(self.orders(prefix), saved, 'a card let go on the line changed the order')
 
@@ -498,7 +498,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         # While another change of the Topics runs, as the clean-up of the row before, the card's drag does nothing.
         for _ in range(2):
             s.act('drag', b, a)
-            if self.rows_until(lambda rs: traded(), seconds=5)[0] is not None:
+            if self.s.rows_until(lambda rs: traded(), seconds=5)[0] is not None:
                 break
         self.assertTrue(traded(), 'the drag did not save b, a, c: %s' % orders())
         s.wait_rows(lambda rs: self.cards(prefix, rs) == [b, LINE],
@@ -519,7 +519,7 @@ class TopicsBenchSidebar(TopicsSidebar):
         saved = self.orders(prefix)
         s.act('drag', c, c, via=a)
         # absence: the card let go below the line does not move.
-        time.sleep(2)
+        time.sleep(scaled(2))
         self.assertEqual(self.cards(prefix, s.rows()), before, 'the card let go below the line moved')
         self.assertEqual(self.orders(prefix), saved, 'the card let go below the line changed the order')
 

@@ -11,14 +11,14 @@ The terms in this skill are from `CONTEXT.md`: Topic, Session, Window, Pane, App
 
 ## The loop
 
-The full gate takes 7 to 19 minutes and loads the whole Mac. Run focused suites while you edit, and run the full gate once, at the end.
+A merge waits for a partial run: the suites that `pick-suites.py` names for the changed files. The full run, every suite, takes 3 to 9 minutes and loads the whole Mac, so it runs on `master` after the merge and does not block it. `docs/test-strategy.md` says what runs when, and why.
 
 1. Pick the suites. Run `.claude/skills/verify/scripts/pick-suites.py`. It reads the changed files against `master` and prints each matched feature with its suites. From these, choose the one or two suites whose subject your change touches. When it prints `no feature guards <path>`, grep `scripts/verify/suites/` for the feature's terms.
 2. While you edit, run only those suites: `make verify SUITE=<suite>`, one or two at a time.
 3. When a check fails, read the evidence in `build/verify/runs/<run-id>/<suite>/` before you change code: `output.log`, `results.json`, and `app-logs/<sandbox-id>/app.log`. Then rerun only that suite.
-4. Treat a FLAKY verdict as a bug. A FLAKY check passed only in a rerun, so it depends on timing. Find the cause. Do not rerun until it shows green.
-5. At the end, before merge, run the full gate once: `make verify`. Keep the default of 6 jobs: on an idle Mac, 10 jobs took longer and gave more flaky checks.
-6. When the full gate fails, go back to step 2 for the failed suites only. Then run the full gate again. Between two full gates, always change code.
+4. Treat a FLAKY verdict as a bug. A FLAKY check passed only in a rerun, so it depends on timing. Find the cause. Do not rerun until it shows green. Before you treat a failed or FLAKY check as a regression, read its known-flake record: `@known_flake(...)` beside its `@e2e(...)`, or a harness record in `scripts/verify/sandbox.py`. `run.py` prints it under the check's line. A FLAKY check with no record that excuses it fails the run and the gate ("Known flakes" in `scripts/verify/README.md`). When it is a known flake, follow its remedy, and write the `seen` value that `run.py` prints into the record.
+5. Before the merge, rebase onto the current `master`, and run every suite that `pick-suites.py` names: `make verify SUITE="<suite> <suite> ..."`. All must pass. Keep the default of 6 jobs: on an idle Mac, 10 jobs took longer and gave more flaky checks. The perf suites (`perf_*`), which hold the speed limits, run last, each alone.
+6. After the merge, start the full run on `master`: `make verify`. When `doctor.sh` shows that another run is busy, skip it: that run, or the next one, covers your merge. When the full run fails, tell the user the run id and the failed checks. Between two runs of a failed suite, always change code.
 
 A check that uses a fake hover (`sandbox.act('hover', ...)`) can fail while the user moves the real pointer over the Sandbox's App Window. `interface_font_size` and `hover_labels_sidebar` have such checks. When one of them fails, rerun that suite alone before you treat the failure as a regression, and say so in your report.
 
@@ -55,7 +55,8 @@ Each feature file in `features/` names its suites, the source files that they gu
 ## Evidence
 
 - A run through `make verify` keeps its proof in `build/verify/runs/<run-id>/`: `run.json`, and per suite `output.log`, `results.json` and `app-logs/<sandbox-id>/`. Reruns go to `<suite>.rerun/` and `<suite>.alone/`. The page `build/verify/reports/<run-id>.html` shows each check. Nothing deletes these.
-- The first output line names the run id: `run <run-id>: N suites, J jobs, evidence in ...`. The last lines give the verdicts and `report: <path>`.
+- A suite that passes but takes longer than its limit in `scripts/verify/timing.json` gets a `SLOW` line, and `run.json` keeps it in `slow`. Now this is only a warning. Give each `SLOW` suite in your report ("The time limits" in `scripts/verify/README.md`).
+- The first output line names the run id and the seed of its random check order: `run <run-id>: N suites, J jobs, seed S, evidence in ...`. `make verify ARGS="--seed S"` runs the same order again. A check that fails in one order and passes in another is an order bug: fix the check that leaves its state behind. The last lines give the verdicts and `report: <path>`.
 - In your report, give the run id, the suites, the verdict of each failed or FLAKY check, and the evidence path.
 - Prove what the user sees: rows in a dump, tmux state, a file the app wrote. A screen picture comes from `sandbox.act('snapshot', ...)`, never from a screen capture.
 - Only a full run counts for the gate. `make verify-gate` passes when the last full run passed on exactly the files of now. Docs, agent files and tool scratch folders do not count (`UNREAD` in `scripts/verify/gate.py`).

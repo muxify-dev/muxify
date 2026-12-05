@@ -224,9 +224,10 @@ final class BrowserPageTests: XCTestCase {
       addEventListener('keydown', (event) => { if (!event.defaultPrevented) passed++; });
       // Only WebKit makes a trusted key, so it counts the keys that Vim Keys pressed in place of a letter.
       addEventListener('keydown', (event) => { if (event.isTrusted) native++; });
+      // WebKit's animated scroll for Home or End can stop a point short of its end, so each end takes 2 points.
       const position = () => {
         const bottom = document.scrollingElement.scrollHeight - innerHeight;
-        return scrollY < 1 ? 'top' : Math.abs(scrollY - bottom) < 2 ? 'bottom' : String(Math.round(scrollY));
+        return scrollY < 2 ? 'top' : Math.abs(scrollY - bottom) < 2 ? 'bottom' : String(Math.round(scrollY));
       };
       const send = (key, type) => (document.activeElement || document.body).dispatchEvent(
         new KeyboardEvent(type, { key, bubbles: true, cancelable: true, composed: true }));

@@ -25,7 +25,7 @@ import unittest
 import uuid
 
 from scripts.verify.sandbox import PATH, REPO, Sandbox, wait, e2e
-from scripts.verify.suites.chat_view_approvals import (
+from scripts.verify.approval_hooks import (
     ALLOW, CLI_FOLDER, CODEX_CONVERSATION, CODEX_FIXTURE, CODEX_HOOK, CODEX_STATUS, CONVERSATION, FIXTURE, ICON,
     codex_payload, finish, payload, start_hook)
 
@@ -218,10 +218,13 @@ trust_level = "trusted"
         self.show_chat_view(self.claude_window, CONVERSATION)
         command = 'touch %s' % (self.s.root/('x-' + uuid.uuid4().hex[:8]))
         process = self.held(start_hook(self.claude_env, payload(command, self.claude_transcript, self.s.root)))
-        rs = self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs), 'the Approval did not show as a card',
-                              seconds=10)
-        title = self.s.row('approval-title', rs)
-        self.assertIn('Allow Bash: ' + command, title.get('accessibilityLabel', '') + title.get('accessibilityValue', ''))
+        def title(rs):
+            row = self.s.row('approval-title', rs)
+            return row.get('accessibilityLabel', '') + row.get('accessibilityValue', '')
+        # A dump can come between the frame that draws the card's options and the one that draws its title.
+        self.s.wait_rows(lambda rs: self.s.has('approval-option-allow', rs) and 'Allow Bash: ' + command in title(rs),
+                         lambda: 'the Approval did not show as a card titled with its command: the title is %r'
+                         % title(self.s.rows()), seconds=10)
         self.s.act('press', 'approval-option-allow')
         output, _ = finish(process, 5)
         self.assertEqual(output, ALLOW)
@@ -255,12 +258,13 @@ trust_level = "trusted"
         process.stdin.write(json.dumps(codex_payload(command, self.fake_transcript, self.s.root)).encode())
         process.stdin.close()
         self.held(process)
-        rs = self.s.wait_rows(lambda rs: self.s.has('approval-option-terminal', rs), 'the Codex Approval did not show as a card',
-                              seconds=10)
         # The title shows a command of up to 80 characters; the body has a longer one whole.
-        text = ''.join(self.s.row(key, rs).get(part, '') for key in ('approval-title', 'approval-body')
-                       for part in ('accessibilityLabel', 'accessibilityValue'))
-        self.assertIn(command, text, 'the Codex card does not name the command of its hook')
+        def text(rs):
+            return ''.join(self.s.row(key, rs).get(part, '') for key in ('approval-title', 'approval-body')
+                           for part in ('accessibilityLabel', 'accessibilityValue'))
+        self.s.wait_rows(lambda rs: self.s.has('approval-option-terminal', rs) and command in text(rs),
+                         lambda: 'the Codex Approval did not show as a card that names the command of its hook: %r'
+                         % text(self.s.rows()), seconds=10)
         self.s.act('press', 'approval-option-terminal')
         output, _ = finish(process, 5)
         self.assertEqual(output, '', '"Answer in Terminal" made a decision')

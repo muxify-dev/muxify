@@ -27,7 +27,7 @@ Run from the repo root after `make build`:
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame, wait, e2e
+from scripts.verify.sandbox import Sandbox, e2e, frame, scaled, wait
 
 SHELL = '/bin/zsh -f'
 # More Sessions than the Sidebar shows, so the last one's card is far down the Sessions list.
@@ -65,10 +65,18 @@ class SidebarPagerScroll(unittest.TestCase):
         self.assertFalse(self.s.has('sessions-list', rs), 'the Sessions list shows, so its page is not the hidden one')
 
         self.s.show(self.windows[-1])
-        # An animated scroll glides for 0.15 s. Wait past it, then count what starts after it.
-        time.sleep(2)
+        # An animated scroll glides for 0.15 s. Wait until no scroll starts for a second, then count what starts after.
+        # A list that never reaches its target starts one each frame, so it never comes to rest.
+        last = [None]
+        def resting():
+            count, before = len(self.scroll_animations()), last[0]
+            last[0] = count
+            return count == before
+        wait(resting, lambda: 'the hidden Sessions list never stops starting scroll animations: %s'
+             % self.scroll_animations()[-1:], seconds=10, step=1.0)
         settled = len(self.scroll_animations())
-        time.sleep(2)
+        # absence: the hidden list starts no scroll animation after it came to rest.
+        time.sleep(scaled(2))
         later = self.scroll_animations()[settled:]
         self.assertEqual(0, len(later), 'the hidden Sessions list still starts scroll animations 2 s after it scrolled, '
                          '%d in 2 s; the last: %s' % (len(later), later[-1:]))

@@ -13,7 +13,7 @@ CATALOGUE = {'gesture:drag': dict(limit=1, proves='a card follows the pointer'),
 
 
 class Budget(unittest.TestCase):
-    def tree(self, suites, checks, sleeps=None, catalogue=CATALOGUE):
+    def tree(self, suites, checks, sleeps=None, catalogue=CATALOGUE, limits=None):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
@@ -23,6 +23,8 @@ class Budget(unittest.TestCase):
         (root/budget.BUDGET).write_text(json.dumps(
             dict(checks=checks, sleeps=sleeps or {})))
         (root/budget.CATALOGUE).write_text(json.dumps(catalogue))
+        (root/budget.TIMING).write_text(json.dumps(
+            {name[:-3]: 30 for name in suites} if limits is None else limits))
         return root
 
     def test_a_check_that_names_an_entry_within_its_limit_passes(self):
@@ -111,6 +113,25 @@ class Budget(unittest.TestCase):
             '''}
         self.assertEqual(budget.problems(self.tree(marked, checks=1)), [])
 
+    def test_a_speed_limit_lives_only_in_a_perf_suite_and_a_perf_suite_has_only_speed_limits(self):
+        catalogue = dict(CATALOGUE, **{'perf:approval': dict(limit=1, proves='an approval answers within 500 ms')})
+        speed = '''
+            class Approval:
+                @e2e('perf:approval')
+                def test_answers_within_500_ms(self): pass
+            '''
+        drag = '''
+            class Drag:
+                @e2e('gesture:drag')
+                def test_one(self): pass
+            '''
+        self.assertEqual(budget.problems(self.tree({'perf_approval.py': speed}, checks=1, catalogue=catalogue)), [])
+        [problem] = budget.problems(self.tree({'chat_view.py': speed}, checks=1, catalogue=catalogue))
+        self.assertIn('chat_view.Approval.test_answers_within_500_ms names perf:approval, a speed limit, in a suite that '
+                      'runs beside other suites', problem)
+        [problem] = budget.problems(self.tree({'perf_drag.py': drag}, checks=1, catalogue=catalogue))
+        self.assertIn('perf_drag.Drag.test_one names gesture:drag in a perf suite', problem)
+
     def test_a_deleted_check_keeps_its_swift_proof(self):
         root = self.tree({'drag.py': '''
             class Drag:
@@ -136,6 +157,20 @@ class Budget(unittest.TestCase):
         proven.write_text(json.dumps({'drag.Drag.test_one': entry}))
         [problem] = budget.problems(root)
         self.assertIn('drag.Drag.test_one is in scripts/verify/proven.json but is still a check', problem)
+
+    def test_each_suite_has_a_time_limit_and_each_limit_names_a_suite(self):
+        suites = {'drag.py': '''
+            class Drag:
+                @e2e('gesture:drag')
+                def test_one(self): pass
+            '''}
+        self.assertEqual(budget.problems(self.tree(suites, checks=1, limits=dict(drag=30))), [])
+        [problem] = budget.problems(self.tree(suites, checks=1, limits={}))
+        self.assertIn('drag has no time limit in scripts/verify/timing.json. Add "drag"', problem)
+        [problem] = budget.problems(self.tree(suites, checks=1, limits=dict(drag=30, tap=20)))
+        self.assertIn('scripts/verify/timing.json names tap, which is not a suite', problem)
+        [problem] = budget.problems(self.tree(suites, checks=1, limits=dict(drag=2.5)))
+        self.assertIn('gives drag the limit 2.5. Give a whole number of seconds above 0', problem)
 
 
 if __name__ == '__main__':

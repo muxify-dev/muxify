@@ -15,7 +15,7 @@ import sys
 import time
 import unittest
 
-from scripts.verify.sandbox import REPO, frame, wait, e2e
+from scripts.verify.sandbox import REPO, frame, wait, e2e, scaled
 from scripts.verify.topics_sidebar import REFRESH_LIMIT, SHELL, TopicsSidebar, remembered_session
 
 COLOUR_PROBE = REPO/'scripts/verify/fixtures/colour_probe.py'
@@ -241,7 +241,7 @@ class TopicsCardsSidebar(TopicsSidebar):
             typed = lambda: [p[0] for p in panes() if 'sleep 6061' in s.tmux('capture-pane', '-p', '-t', p[0])]
             wait(lambda: len(typed()) == 1, 'Reopen did not type the program in one Pane')
             # absence: Reopen does not start the program it only typed.
-            time.sleep(REFRESH_LIMIT)
+            time.sleep(scaled(REFRESH_LIMIT))
             now = panes()
             self.assertEqual(typed(), [now[1][0]], 'Reopen typed the program in the wrong Pane: %s' % now)
             self.assertEqual([p[1] for p in now], ['1', '0', '0'], 'the remembered active Pane is not active: %s' % now)
@@ -252,7 +252,7 @@ class TopicsCardsSidebar(TopicsSidebar):
                         'Reopen did not show the remembered Tabs')
             s.press_menu_item('Focus Terminal')
             # absence: the Browser does not write other Tabs back onto the Window.
-            time.sleep(REFRESH_LIMIT)
+            time.sleep(scaled(REFRESH_LIMIT))
             self.assertEqual(s.tmux('show-options', '-wqv', '-t', agent_window, '@muxify_tabs').split(), tabs)
             self.assertEqual(s.tmux('show-options', '-wqv', '-t', agent_window, '@muxify_active_tab'), '1')
             self.assertEqual(s.tmux('show-options', '-wqv', '-t', agent_window, '@muxify_browser'), 'on')
@@ -466,7 +466,7 @@ class TopicsCardsSidebar(TopicsSidebar):
              lambda: 'tmux did not move the Client to %s: it is on %s' % (third, self.terminal_window()))
         s.wait_shown(third)
         seen = set()
-        deadline = time.monotonic() + 3
+        deadline = time.monotonic() + scaled(3)
         while time.monotonic() < deadline:
             seen.add(self.terminal_window())
             # absence: the app does not move the Client away from tmux's choice after the close.

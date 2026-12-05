@@ -136,6 +136,9 @@ final class BrowserTab: NSObject, Identifiable {
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isInspectable = true
+        #if DEBUG
+        if TestDriver.isRunning { Self.keepVisibleBehindOtherWindows(webView) }
+        #endif
         webView.navigationDelegate = self
         webView.uiDelegate = self
         loadedWebView = webView
@@ -156,6 +159,19 @@ final class BrowserTab: NSObject, Identifiable {
         }
         return webView
     }
+
+    #if DEBUG
+    /// A verify run keeps its App Windows behind the user's windows. WebKit then reports every page hidden and
+    /// runs its timers at most once a second, so a check waits seconds for a page's timer. Without occlusion
+    /// detection, WebKit counts a page in a window on screen as visible, covered or not.
+    private static func keepVisibleBehindOtherWindows(_ webView: WKWebView) {
+        let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+        guard webView.responds(to: selector) else { return }
+        // The setter takes a BOOL, not an object, so NSObject.perform is not safe here.
+        typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+        unsafeBitCast(webView.method(for: selector), to: Setter.self)(webView, selector, false)
+    }
+    #endif
 
     /// The back and forward list and scroll position, for Reopen Closed Tab.
     /// Nil for a Tab whose page was never shown, which has only its URL.

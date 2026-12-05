@@ -82,7 +82,7 @@ final class HostedWindow {
     /// SwiftUI builds the accessibility elements of a hosting view only for an assistive app, which sets this
     /// attribute on the app. Set in the test process, it makes SwiftUI build them here, as the e2e checks read them.
     private static var accessibilityBuilt = false
-    private static func buildAccessibility() {
+    static func buildAccessibility() {
         guard !accessibilityBuilt else { return }
         accessibilityBuilt = true
         let setter = NSSelectorFromString("accessibilitySetValue:forAttribute:")

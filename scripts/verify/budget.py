@@ -15,6 +15,11 @@
    before asserting that something did not happen. A check waits for what it asserts.
 5. A check deleted because a Swift test proves the same behaviour is listed in proven.json, with that Swift test. The
    Swift test must still exist, so the behaviour cannot lose its last proof unseen.
+6. A speed limit (`perf:`) is a check of a perf suite, a suite whose name starts with PERF, and a perf suite has only
+   speed limits. run.py runs a perf suite alone, after every other suite, so a speed limit measures the app and not
+   the load of the suites beside it.
+7. Every suite has a time limit in timing.json, a whole number of seconds, and timing.json names only suites that
+   exist. run.py warns when a suite takes longer than its limit ("The time limits" in README.md).
 
 The unmarked sleeps that were there before rule 4 are counted in budget.json (`sleeps`). The counts only go down: a
 count that is no longer exact fails, so the list stays true.
@@ -31,6 +36,7 @@ BUDGET = 'scripts/verify/budget.json'
 SUITES = 'scripts/verify/suites'
 CATALOGUE = 'scripts/verify/catalogue.json'
 PROVEN = 'scripts/verify/proven.json'
+TIMING = 'scripts/verify/timing.json'
 # The Swift test roots: the app's and the CLI's, and each package's.
 TESTS = ('Tests', 'Packages/*/Tests')
 # The harness whose sleeps count: the suites and the modules beside them. The test_*.py files beside them check the
@@ -47,6 +53,8 @@ KINDS = {
     'perf': 'a speed limit of the running app',
 }
 MARKER = '# absence:'
+# The name of a perf suite starts with this. run.py runs each one alone.
+PERF = 'perf_'
 
 
 def catalogue(root=ROOT):
@@ -124,6 +132,27 @@ def marked(lines, lineno):
     return False
 
 
+def time_limits(root=ROOT):
+    """The time limit in seconds of each suite, by its name."""
+    return json.loads((root/TIMING).read_text())
+
+
+def timing_problems(root):
+    suites = {path.stem for path in (root/SUITES).glob('*.py')}
+    limits = time_limits(root)
+    out = []
+    for suite in sorted(suites - set(limits)):
+        out.append('%s has no time limit in %s. Add "%s" with about 1.5 times its median seconds in run.json of '
+                   'passed runs, rounded up ("The time limits" in scripts/verify/README.md).' % (suite, TIMING, suite))
+    for suite in sorted(set(limits) - suites):
+        out.append('%s names %s, which is not a suite in %s. Remove its entry, or rename it with the suite.'
+                   % (TIMING, suite, SUITES))
+    for suite, limit in sorted(limits.items()):
+        if suite in suites and not (type(limit) is int and limit > 0):
+            out.append('%s gives %s the limit %r. Give a whole number of seconds above 0.' % (TIMING, suite, limit))
+    return out
+
+
 def problems(root):
     budget = json.loads((root/BUDGET).read_text())
     entries = catalogue(root)
@@ -141,6 +170,15 @@ def problems(root):
         elif entry is not None and entry not in entries:
             out.append('%s names %s, which is not in %s. Use an entry from the catalogue, or add the entry with its '
                        'limit in this change.' % (check, entry, CATALOGUE))
+    for check, entry in found.items():
+        suite = check.split('.', 1)[0]
+        if entry in entries and entry.startswith('perf:') and not suite.startswith(PERF):
+            out.append('%s names %s, a speed limit, in a suite that runs beside other suites. Move it to a suite '
+                       'whose name starts with %s, which runs alone; keep the behaviour part here, without its time '
+                       'bound.' % (check, entry, PERF))
+        elif entry in entries and suite.startswith(PERF) and not entry.startswith('perf:'):
+            out.append('%s names %s in a perf suite, which runs alone and last. Move it to a suite whose name does '
+                       'not start with %s.' % (check, entry, PERF))
     counts = {}
     for entry in found.values():
         if entry in entries:
@@ -176,7 +214,7 @@ def problems(root):
         elif have < allowed:
             out.append('%s has %d unmarked sleeps and %s allows %d. Set it to %d in sleeps, or remove the entry at 0.'
                        % (name, have, BUDGET, allowed, have))
-    return out
+    return out + timing_problems(root)
 
 
 def main():

@@ -7,7 +7,7 @@ import signal
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait, e2e
+from scripts.verify.sandbox import Sandbox, wait, e2e, scaled
 
 
 class ClientTerminal(unittest.TestCase):
@@ -159,7 +159,7 @@ class ClientTerminal(unittest.TestCase):
         path = str(self.paste_path)
         wait(lambda: path in sandbox.tmux('capture-pane', '-p', '-t', pane), 'Paste Path did not type the path in the Pane')
         # absence: the path gets no Enter, so the shell runs nothing and the path stays at the prompt.
-        time.sleep(2)
+        time.sleep(scaled(2))
         screen = sandbox.tmux('capture-pane', '-p', '-t', pane)
         self.assertTrue([line for line in screen.splitlines() if line.strip()][-1].rstrip().endswith(path),
                         'the path is not waiting at the prompt: %r' % screen)
@@ -188,12 +188,12 @@ class ClientTerminal(unittest.TestCase):
         sandbox.act('press', 'toggle-terminal')
         sandbox.wait_rows(lambda rs: not sandbox.has('terminal-panel', rs), 'the Terminal toggle did not hide the Terminal')
         # absence: tmux does not resize the Client while the Terminal is hidden.
-        time.sleep(2)
+        time.sleep(scaled(2))
         self.assertEqual(width(), before, 'tmux resized the Client while the Terminal is hidden')
         sandbox.act('press', 'toggle-terminal')
         sandbox.wait_rows(lambda rs: sandbox.has('terminal-panel', rs), 'the Terminal toggle did not show the Terminal again')
         # absence: tmux does not resize the Client when the Terminal comes back.
-        time.sleep(2)
+        time.sleep(scaled(2))
         self.assertEqual(width(), before, 'tmux resized the Client when the Terminal came back')
 
     def reattach_after_an_inventory_timeout(self):

@@ -16,7 +16,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait, e2e
+from scripts.verify.sandbox import Sandbox, wait, e2e, scaled
 from scripts.verify.suites.update import FeedServer, feed
 
 LAUNCH_ARGS = ['-sidebarVisible', 'YES']
@@ -125,7 +125,7 @@ class GestureDoubleClick(unittest.TestCase):
 
     def assert_stays(self, before, place):
         # absence: the App Window does not zoom, minimize or move after the double-click.
-        time.sleep(1.5)
+        time.sleep(scaled(1.5))
         windows = self.app_windows()
         self.assertEqual(len(windows), 1, 'a double-click on %s left %d App Windows' % (place, len(windows)))
         self.assertTrue(same_frame(self.frame(windows[0]), before), 'a double-click on %s moved the App Window from %s to %s'
@@ -233,7 +233,7 @@ class GestureDoubleClick(unittest.TestCase):
                 start = value(key)
                 self.s.act('click', key, count=2)
                 # absence: the second click does not leave the toggle turned once.
-                time.sleep(1)
+                time.sleep(scaled(1))
                 wait(lambda: value(key) == start, lambda: 'two clicks on %s left it %s, not %s' % (key, value(key), start), 10)
                 self.assertTrue(same_frame(self.frame(), before), 'a double-click on %s moved the App Window from %s to %s'
                                 % (key, before, self.frame()))
@@ -288,7 +288,7 @@ class GestureDoubleClick(unittest.TestCase):
         visible = self.visible_frame(before[index])
         self.wait_frame(visible, 'the double-clicked App Window did not zoom to the screen', index)
         # absence: the other App Window does not zoom.
-        time.sleep(1)
+        time.sleep(scaled(1))
         self.assertEqual(changed(), [index], 'a double-click on one App Window\'s header changed the frames of %s' % changed())
         x, y, width, height = before[index]
         self.assertTrue(x <= point[0] <= x + width and y <= point[1] <= y + height,

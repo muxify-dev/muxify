@@ -6,7 +6,8 @@ import os
 /// Lets scripts/verify drive a Debug build through its accessibility tree.
 /// The script writes `command.json` (with a fresh nonce) into the folder
 /// named by MUXIFY_TEST_DRIVER; a timer on the main run loop answers each new
-/// nonce in `result.json`. Commands: dump, press, set, focus, action, drag, hover, snapshot, responder, copy_selection, scroll, stall,
+/// nonce in `result.json`, and names the nonce in `taken` as it starts it. A `dump` with `hold` waits in the app until
+/// the dump changes (`Changed`). Commands: dump, press, set, focus, action, drag, hover, snapshot, responder, copy_selection, scroll, stall,
 /// git_delay, binding, keybind, counts, links, menus, menu, each with the option `reveal` that scrolls the target into view first, and `watch` that reads
 /// frames of elements in each drawn frame after it. None of
 /// them activates the app, opens a menu or moves the pointer, so a run never takes focus.
@@ -22,6 +23,13 @@ enum TestDriver {
     /// The `muxify://` links that the app has handled, latest last, for `links`. LaunchServices hands a link to the app
     /// some time after `open` returns, so a check that sent one knows only from this list that the app took it.
     private static var links: [String] = []
+    /// MUXIFY_VERIFY_TIME_SCALE, which the harness also scales its own deadlines by: the driver's own waits for a busy
+    /// app, as a drag's wait for its destination, last this many times longer. Unset or below 1 means 1.
+    private static let timeScale: Double = {
+        let value = ProcessInfo.processInfo.environment["MUXIFY_VERIFY_TIME_SCALE"]?.trimmingCharacters(in: .whitespaces) ?? ""
+        guard let scale = Double(value), scale.isFinite, scale >= 1 else { return 1 }
+        return scale
+    }()
 
     /// Call after the app handled a `muxify://` link.
     static func handled(_ url: URL) {
@@ -106,8 +114,15 @@ enum TestDriver {
               let nonce = command["nonce"] as? String, nonce != lastNonce
         else { return }
         lastNonce = nonce
+        // A check that acts while a command runs, as one that starts a `watch` and then the change it watches, waits
+        // for this file to name its nonce.
+        try? nonce.write(to: folder.appendingPathComponent("taken"), atomically: true, encoding: .utf8)
         if command["reveal"] as? Bool == true, let target = command["target"] as? String, !target.isEmpty {
             pending = Reveal(nonce: nonce, target: target, command: command)
+            return
+        }
+        if command["command"] as? String == "dump", let hold = command["hold"] as? Double {
+            pending = Changed(nonce: nonce, after: command["after"] as? Int, hold: hold)
             return
         }
         if let watched = command["watch"] as? [String], !watched.isEmpty {
@@ -184,9 +199,46 @@ enum TestDriver {
         }
     }
 
+    /// The rows of the last dump that a `Changed` read, and its generation, which grows each time a dump differs from
+    /// the one before. The harness sends back the generation that it saw.
+    private static var changedRows: [[String: String]] = []
+    private static var generation = 0
+
+    /// A `dump` with `hold`: the harness's wait on the UI. It answers as soon as the dump differs from the one of
+    /// generation `after`, which the harness saw last, or at once with no `after`. So the harness reads a dump only when
+    /// the UI changed. It dumps again every 0.1 s, or after twice the time that the last dump took, when that is longer,
+    /// so a slow dump leaves the main thread free most of the time. After `hold` seconds it answers the same dump, as
+    /// the harness's predicate can also read tmux or a file.
+    private final class Changed: Steps {
+        let nonce: String
+        private let after: Int?
+        private let until: Date
+        private var next = Date.distantPast
+
+        init(nonce: String, after: Int?, hold: TimeInterval) {
+            self.nonce = nonce
+            self.after = after
+            until = Date().addingTimeInterval(hold)
+        }
+
+        func step() -> [String: Any]? {
+            let started = Date()
+            guard started >= next else { return nil }
+            let rows = TestDriver.dump().map(\.row)
+            if rows != changedRows {
+                changedRows = rows
+                generation += 1
+            }
+            let now = Date()
+            if generation != after || now >= until { return ["rows": rows, "pressed": true, "generation": generation] }
+            next = now.addingTimeInterval(max(0.1, 2 * now.timeIntervalSince(started)))
+            return nil
+        }
+    }
+
     /// A `click`, `drag` or `hover` that comes while the Sidebar slides between Topics and Sessions waits until the
     /// page is at rest: these aim at the centre of the target's frame, and a dump mid-slide gives a frame that the
-    /// row has left by the time the event comes. After two seconds the command runs anyway.
+    /// row has left by the time the event comes. After two seconds, times the time scale, the command runs anyway.
     private final class Settle: Steps {
         let nonce: String
         private let command: [String: Any]
@@ -200,7 +252,7 @@ enum TestDriver {
 
         func step() -> [String: Any]? {
             if let drag { return drag.step() }
-            if SidebarPagerMotion.isMoving, Date().timeIntervalSince(started) < 2 { return nil }
+            if SidebarPagerMotion.isMoving, Date().timeIntervalSince(started) < 2 * TestDriver.timeScale { return nil }
             guard ["drag", "click"].contains(command["command"] as? String) else { return TestDriver.run(command) }
             drag = Drag(nonce: nonce, command: command)
             return nil
@@ -238,8 +290,8 @@ enum TestDriver {
         private var heldUntil: Date?
         private var heldRows: [[String: String]]?
         /// When the drag came to `via`. It waits there half a second, so the Bench that it opens comes to rest, and then
-        /// until the destination shows, for at most `viaWait` seconds: a busy Mac shows a Benched card late, and a drag
-        /// that let go before it showed would let go on the line.
+        /// until the destination shows, for at most `viaWait` seconds times the time scale: a busy Mac shows a Benched
+        /// card late, and a drag that let go before it showed would let go on the line.
         private var arrivedAtVia: Date?
         private static let viaRest: TimeInterval = 0.5
         private static let viaWait: TimeInterval = 5
@@ -318,7 +370,7 @@ enum TestDriver {
                 let arrived = arrivedAtVia ?? Date()
                 arrivedAtVia = arrived
                 let waited = Date().timeIntervalSince(arrived)
-                if waited < Self.viaRest || found == nil && waited < Self.viaWait {
+                if waited < Self.viaRest || found == nil && waited < Self.viaWait * TestDriver.timeScale {
                     moves = [(.leftMouseDragged, held)]
                     return step()
                 }

@@ -23,7 +23,7 @@ import threading
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, e2e, wait
+from scripts.verify.sandbox import Sandbox, e2e, wait, scaled
 
 RELEASE_NOTES = 'https://github.com/muxify-dev/muxify/releases/tag/v0.2.0'
 SIZE = 12345678
@@ -249,7 +249,7 @@ class Update(unittest.TestCase):
         self.s.wait_rows(lambda rs: shown.append(self.button(rs)) or shown[-1] == 'Update Available: 0.3.0',
                          lambda: 'the Update Button does not show the update: it showed %r' % sorted(set(shown), key=str), 20)
         self.assertNotIn('Checking for Updates…', shown, 'a background check showed Checking')
-        time.sleep(1)  # absence: a background check opens no popover and moves no Focus
+        time.sleep(scaled(1))  # absence: a background check opens no popover and moves no Focus
         self.assertFalse(self.s.has('update-popover'), 'a background check opened the Update Popover')
         self.assertEqual(self.s.driver('responder')['responders'], responders, 'a background check moved Focus')
         self.assertEqual(front_app(), self.front, 'a background check brought an app to the front')
@@ -278,7 +278,7 @@ class Update(unittest.TestCase):
         logged = self.log_text()
         self.s.run_command('Check for Updates')
         self.wait_button('Update Available: 0.2.0')
-        time.sleep(1)  # absence: nothing downloads before Install and Relaunch
+        time.sleep(scaled(1))  # absence: nothing downloads before Install and Relaunch
         self.assertEqual(self.feed.zip_requests, 0, 'the zip downloaded before Install and Relaunch')
         self.open_popover()
         self.s.act('press', 'update-install')

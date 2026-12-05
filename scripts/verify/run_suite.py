@@ -4,8 +4,10 @@
 
 run.py starts one of these for each suite. <out-dir>/results.json lists every check with its status
 (pass, fail, error, skip, timeout or not-run), its seconds and its error. An id selects a check, or
-every check in a class or module. The Sandbox of the suite copies its app logs to <out-dir>, because
-run.py names that folder in MUXIFY_VERIFY_EVIDENCE.
+every check in a class or module, and the checks of its class that run before it in the order of SEED: a
+rerun of a check that fails only after another check keeps that check before it, so it fails again. The
+Sandbox of the suite copies its app logs to <out-dir>, because run.py names that folder in
+MUXIFY_VERIFY_EVIDENCE.
 
 SIGTERM is the progress timeout of run.py: the check that runs gets the status timeout and the
 stack where it waited, the class cleanups tear the Sandbox down, and results.json is written.
@@ -41,7 +43,16 @@ def checks(suite):
 
 
 def selected(test, wanted):
-    return not wanted or any(test.id() == id or test.id().startswith(id + '.') for id in wanted)
+    return any(test.id() == id or test.id().startswith(id + '.') for id in wanted)
+
+
+def replayed(found, wanted):
+    """The checks of found up to the last wanted check of each class, in their order: the wanted checks and what ran
+    before them in their class, which shares its Sandbox. A class with no wanted check does not run."""
+    if not wanted:
+        return found
+    last = {type(test): index for index, test in enumerate(found) if selected(test, wanted)}
+    return [test for index, test in enumerate(found) if index <= last.get(type(test), -1)]
 
 
 def shuffled(found, seed):
@@ -147,9 +158,10 @@ def main(argv):
     try:
         module = importlib.import_module(module_name)
         progress()
-        found = [test for test in checks(unittest.defaultTestLoader.loadTestsFromModule(module)) if selected(test, wanted)]
+        found = list(checks(unittest.defaultTestLoader.loadTestsFromModule(module)))
         if seed is not None:
             found = shuffled(found, seed)
+        found = replayed(found, wanted)
         state['expected'] = [test.id() for test in found]
         progress()
         runner.run(unittest.TestSuite(found))

@@ -1,6 +1,6 @@
-"""The Chat View's rows: a tool call and its result are one closed row, a Claude Code Agent call is a thread row that opens
-the sub-agent's chat with a way back, a scroll to the top loads older Entries, and "↓ N new" counts what the Agent wrote
-while the user was scrolled up.
+"""The speed of the Chat View on an 11 MB conversation: its last row draws soon after a switch to the Chat View, and a
+scroll lags no more than the Sidebar's. A perf suite: `make verify` runs it alone, after every other suite
+(scripts/verify/README.md). `ChatViewTests` proves the rows themselves.
 
 The fixture is three Sessions, each a `sleep 600` Pane that carries the options of a Claude Code Agent, with a copy of a
 Transcript as its Transcript: the Claude Code fixture with its sub-agent folder beside it, a 0.3 MB file of its records
@@ -9,7 +9,7 @@ for the pill, and an 11 MB file for paging, its draw after a switch and the scro
 Each `snapshot` goes to `$MUXIFY_VERIFY_SNAPSHOTS` when it is set, else to the run directory, for a person to look at.
 
 Run from the repo root after `make build`:
-    python3 -m unittest -v scripts.verify.suites.chat_view_rows
+    python3 -m unittest -v scripts.verify.suites.perf_large_transcript
 """
 
 import os
@@ -21,7 +21,7 @@ import sys
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait, e2e
+from scripts.verify.sandbox import Sandbox, wait, e2e, scaled
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
 FIXTURES = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures'
@@ -46,7 +46,7 @@ def index_of(row_id):
 
 
 
-class ChatViewRows(unittest.TestCase):
+class PerfLargeTranscript(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
@@ -141,7 +141,7 @@ class ChatViewRows(unittest.TestCase):
         rs = self.s.wait_rows(lambda rs: self.last_row(rs), 'the big conversation did not open', seconds=30)
         last = self.last_row(rs)
         # Not asserted: the first open of the Pane reads the file, which a switch later finds already read.
-        print('chat_view_rows: the first open of the 11 MB Transcript drew %s %.0f ms after the Window was asked for'
+        print('perf_large_transcript: the first open of the 11 MB Transcript drew %s %.0f ms after the Window was asked for'
               % (last, (time.monotonic() - opened) * 1000), file=sys.stderr)
         self.s.act('press', ICON)
         self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
@@ -150,8 +150,8 @@ class ChatViewRows(unittest.TestCase):
         pressed = self.s.act('press', ICON, watch=[last], watch_seconds=.05)
         wait(lambda: self.s.has(last), 'the last row %s did not draw' % last, seconds=10, step=.005)
         elapsed = time.monotonic() - started
-        print('chat_view_rows: the 11 MB Transcript drew %s %.0f ms after the switch' % (last, elapsed * 1000), file=sys.stderr)
-        self.assertLess(elapsed, .5, 'the last row drew %.0f ms after the switch' % (elapsed * 1000))
+        print('perf_large_transcript: the 11 MB Transcript drew %s %.0f ms after the switch' % (last, elapsed * 1000), file=sys.stderr)
+        self.assertLess(elapsed, scaled(.5), 'the last row drew %.0f ms after the switch' % (elapsed * 1000))
         self.assertTrue(pressed['frames'].get(last) or self.s.has(last), 'the last row has no frame')
         after = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))[len(log):]
         self.assertNotIn('freeze:', after, 'the main thread froze while the Chat View opened:\n' + after)
@@ -165,7 +165,7 @@ class ChatViewRows(unittest.TestCase):
             self.s.act('scroll', 'chat-view', from_end=3000)
             runs.append(self.s.act('scroll', 'chat-view', by=600, steps=20)['seconds'])
         median = statistics.median(runs)
-        print('chat_view_rows: scroll of 600 points in 20 steps: %s s, median %.3f s, baseline %.3f s'
+        print('perf_large_transcript: scroll of 600 points in 20 steps: %s s, median %.3f s, baseline %.3f s'
               % ([round(r, 3) for r in runs], median, BASELINE_SCROLL_SECONDS), file=sys.stderr)
         self.assertLessEqual(median, 1.5 * BASELINE_SCROLL_SECONDS, 'the scroll lags: %s' % runs)
 
