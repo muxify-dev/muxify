@@ -12,7 +12,7 @@ struct ClientVerification: ViewModifier {
                 .accessibilityIdentifier("client-input")
                 .accessibilityActions {
                     Button("Client input") {
-                        store.surface?.insertText(" ", replacementRange: NSRange(location: NSNotFound, length: 0))
+                        (store.terminal as? NSTextInputClient)?.insertText(" ", replacementRange: NSRange(location: NSNotFound, length: 0))
                     }
                     Button("Reattach Client") { store.reattach() }
                     Button("New Window") { store.ghosttyNewTab() }
@@ -40,7 +40,7 @@ struct ClientVerification: ViewModifier {
             guard let path = try? String(contentsOf: root.appendingPathComponent("paste-file"), encoding: .utf8) else { return }
             pasteboard.writeObjects([URL(fileURLWithPath: path) as NSURL])
         }
-        _ = store.surface?.pasteAttachments(from: pasteboard)
+        _ = (store.terminal as? TerminalSurfaceView)?.pasteAttachments(from: pasteboard)
     }
     #endif
 }

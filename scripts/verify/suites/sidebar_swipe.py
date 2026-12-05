@@ -118,26 +118,3 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         rs = self.wait_mode('board')
         self.assertTrue(self.s.has('topic-swipe', rs), 'a swipe over the terminal switched the Sidebar to Sessions')
 
-    def test_short_and_cancelled_swipes_spring_back(self):
-        for name in ['Short swipe left', 'Cancel swipe left']:
-            with self.subTest(sample=name):
-                self.sample(name)
-                self.wait_mode('board')
-        self.sample('Swipe left')
-        self.wait_mode('sessions')
-        for name in ['Short swipe right', 'Cancel swipe right']:
-            with self.subTest(sample=name):
-                self.sample(name)
-                self.wait_mode('sessions')
-
-    def test_a_short_quick_flick_switches_views(self):
-        self.sample('Flick left')
-        self.wait_mode('sessions')
-        self.sample('Flick right')
-        self.wait_mode('board')
-
-    def test_vertical_scrolling_stays_in_its_list_even_if_it_turns_horizontal(self):
-        for name in ['Vertical scroll', 'Vertical then horizontal']:
-            with self.subTest(sample=name):
-                self.sample(name)
-                self.wait_mode('board')

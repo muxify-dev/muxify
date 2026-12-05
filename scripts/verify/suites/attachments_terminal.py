@@ -118,6 +118,12 @@ finally:
 
     @e2e('seam:pasteboard')
     def test_clipboard_image_uploads_before_bracketed_path_paste(self):
+        for row in [self.an_image_uploads_before_its_bracketed_path_paste, self.a_failed_upload_shows_its_error_and_pastes_nothing]:
+            with self.subTest(row.__name__):
+                self.setUp()
+                row()
+
+    def an_image_uploads_before_its_bracketed_path_paste(self):
         _, output = self.recorder_pane('clipboard-image')
         self.sandbox.act('action', 'client-input', 'Paste Fixture Image')
         file = self.pasted_path(output)
@@ -125,7 +131,7 @@ finally:
         self.assertEqual(file.name, 'Screenshot.png')
         self.assertEqual(file.parent.stat().st_mode & 0o777, 0o700)
 
-    def test_failed_upload_shows_error_and_pastes_nothing(self):
+    def a_failed_upload_shows_its_error_and_pastes_nothing(self):
         sandbox = self.sandbox
         _, output = self.recorder_pane('failed-upload')
         (sandbox.root/'upload-fail').touch()
@@ -134,3 +140,7 @@ finally:
                                  'upload failure was not shown')
         self.assertTrue(sandbox.has('attachment-status', rows))
         self.assertFalse(output.exists(), 'a failed upload pasted into the Pane')
+
+
+if __name__ == '__main__':
+    unittest.main()

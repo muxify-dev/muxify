@@ -1,4 +1,5 @@
-"""The Git View's journey: a change opened in the editor, staged, committed, a branch, and a merge that conflicts.
+"""The Git View's journey: a change opened in the editor, also from a scrolled diff, staged, committed, a branch, and a
+merge that conflicts.
 
 The Git View's keys and accessibility identifiers are in git_view_fixture.py.
 
@@ -86,6 +87,26 @@ class GitViewLoop(GitViewFixture):
         new, file, line = self.press_e()
         self.assertEqual((file, line), (str(self.repo.resolve()/'tracked.txt'), 3), 'the added line does not open at its number')
         self.leave(new)
+
+        # Open in the editor from a scrolled diff: a swipe takes the cursor's line above the top, so j starts from the
+        # top of the diff, not from the cursor out of sight.
+        long = self.repo/'loop-long.txt'
+        long.write_text(''.join('loop-long.txt line %d\n' % n for n in range(1, 301)))
+        self.addCleanup(long.unlink, missing_ok=True)
+        # The keys are in the diff: the Git View opened again reads the new file and has the keys in Changes.
+        self.close_git_view()
+        self.open_git_view()
+        self.select_change('loop-long.txt')
+        self.key('enter')
+        self.s.wait_rows(lambda rs: self.s.row('git-line-1', rs).get('accessibilityLabel') == 'loop-long.txt line 1',
+                         'the diff of loop-long.txt does not show')
+        self.s.act('scroll', 'git-line-1', wheel=True, by=150, steps=3)
+        self.key('j')
+        new, file, line = self.press_e()
+        self.assertEqual(file, str(self.repo.resolve()/'loop-long.txt'), 'e opened another file')
+        self.assertGreater(line, 3, 'j went on from the cursor out of sight, not from the top of the diff')
+        self.leave(new)
+        long.unlink()
 
         # Open in the editor while the diff is read, and go to another Window meanwhile: the editor opens behind it.
         # git runs a textconv for a patch and not for --numstat, so only the diff of tracked.txt waits.

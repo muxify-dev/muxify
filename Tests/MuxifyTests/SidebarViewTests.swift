@@ -160,6 +160,35 @@ final class SidebarViewTests: XCTestCase {
         XCTAssertEqual(app.store.selectedWindowID, window, "a press on the header went to another Window")
     }
 
+    func testHiddenAgentRowsKeepASummaryLineUntilShown() async throws {
+        // With manual_read on, a visit keeps the shown Agent Unread, so its line keeps its mark.
+        try await show(config: "notifications:\n  manual_read: true\n")
+        try app.addTopic(AppHarness.topic("overflow", order: 5))
+        let first = try app.session("overflow", topic: "overflow")
+        let session = try XCTUnwrap(app.sessionOf(first))
+        let pane = try XCTUnwrap(app.tmux.panes.first { $0.windowID == first }).id
+        try app.tmux.start("sleep", in: pane)
+        for (option, value) in [("@muxify_agent", "claude"), ("@muxify_agent_status", "done"), (Tmux.agentUnreadOption, "1")] {
+            try app.tmux.setPaneOption(pane, option, value)
+        }
+        for _ in 0..<5 { _ = try app.tmux.run(["new-window", "-d", "-t", session]) }
+        let ids = try app.tmux.run(["new-window", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-t", session])
+            .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ").map(String.init)
+        let (last, blocked) = (ids[0], ids[1])
+        try app.tmux.start("sleep", in: blocked)
+        try app.tmux.setPaneOption(blocked, "@muxify_agent", "claude")
+        try app.tmux.setPaneOption(blocked, "@muxify_agent_status", "blocked")
+        try await app.show(first)
+        await open("topic-overflow")
+        await until("the hidden Agents have no summary line") { $0.element("topic-overflow-more")?.text.contains("blocked") == true }
+        XCTAssertNotNil(sidebar.element("topic-agent-mark-" + first), "the shown Agent line went")
+        XCTAssertNil(sidebar.element("topic-agent-mark-" + last), "the hidden Agent has its own line")
+        XCTAssertTrue(sidebar.press("topic-overflow-more"))
+        await until("the full list did not show a line for each Agent") {
+            $0.element("topic-agent-mark-" + first) != nil && $0.element("topic-agent-mark-" + last) != nil
+        }
+    }
+
     func testTheFooterLineBesideSettleHasTheTopicsMenu() async throws {
         try await show()
         try app.addTopic(AppHarness.topic("card-area", order: 5))

@@ -63,9 +63,28 @@ class ClientTerminal(unittest.TestCase):
             ('Paste Path types the path at the Pane\'s prompt, without Enter', self.paste_path_types_at_the_prompt),
             ('the Client keeps its width while the Terminal is hidden', self.client_keeps_its_width),
             ('Reattach attaches the Client after a Local Inventory read timed out', self.reattach_after_an_inventory_timeout),
+            ('muxify in a Pane never runs the app on a server that an older build started',
+             self.muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started),
         ]:
             with self.subTest(name):
                 row()
+
+    def muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started(self):
+        sandbox = self.sandbox
+        # Before the bundled CLI, libghostty gave the tmux client Contents/MacOS in PATH. A client that is
+        # not attached gives its PATH to the Pane that new-session makes, and APFS ignores case.
+        app_executables = str(sandbox.app/'Contents/MacOS')
+        sandbox.tmux('new-session', '-d', '-s', 'older-build', '-c', str(sandbox.root),
+                     env=dict(PATH='/usr/bin:/bin:' + app_executables))
+        self.addCleanup(sandbox.tmux, 'kill-session', '-t', 'older-build')
+        pane = sandbox.tmux('display-message', '-p', '-t', 'older-build:', '#{pane_id}')
+
+        result = sandbox.root/'older-build-muxify'
+        self.pane_command(pane, 'printf \'%s\\n%s\\n\' "$PATH" "$(command -v muxify)" > ' + shlex.quote(str(result)))
+        path, cli = wait(lambda: (lambda lines: lines if len(lines) == 2 else None)(result.read_text().split('\n')[:2]),
+                         'Pane did not resolve muxify')
+        self.assertIn(app_executables, path.split(':'), 'the Pane did not get the older build\'s PATH')
+        self.assertEqual(cli, '', 'muxify resolved to the app in Contents/MacOS: %s' % os.listdir(app_executables))
 
     def attach(self):
         """Attaches a new Client with Reattach Client, and returns its marker option and the marker's fields:
@@ -198,19 +217,3 @@ class ClientTerminal(unittest.TestCase):
         wait(lambda: any(client['control'] == '0' for client in self.clients().values()),
              'the Terminal Client did not attach after the Local Inventory read timed out')
 
-    def test_muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started(self):
-        sandbox = self.sandbox
-        # Before the bundled CLI, libghostty gave the tmux client Contents/MacOS in PATH. A client that is
-        # not attached gives its PATH to the Pane that new-session makes, and APFS ignores case.
-        app_executables = str(sandbox.app/'Contents/MacOS')
-        sandbox.tmux('new-session', '-d', '-s', 'older-build', '-c', str(sandbox.root),
-                     env=dict(PATH='/usr/bin:/bin:' + app_executables))
-        self.addCleanup(sandbox.tmux, 'kill-session', '-t', 'older-build')
-        pane = sandbox.tmux('display-message', '-p', '-t', 'older-build:', '#{pane_id}')
-
-        result = sandbox.root/'older-build-muxify'
-        self.pane_command(pane, 'printf \'%s\\n%s\\n\' "$PATH" "$(command -v muxify)" > ' + shlex.quote(str(result)))
-        path, cli = wait(lambda: (lambda lines: lines if len(lines) == 2 else None)(result.read_text().split('\n')[:2]),
-                         'Pane did not resolve muxify')
-        self.assertIn(app_executables, path.split(':'), 'the Pane did not get the older build\'s PATH')
-        self.assertEqual(cli, '', 'muxify resolved to the app in Contents/MacOS: %s' % os.listdir(app_executables))

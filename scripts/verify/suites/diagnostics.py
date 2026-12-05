@@ -88,7 +88,7 @@ class Diagnostics(unittest.TestCase):
     @e2e('seam:diagnostics')
     def test_writes_each_kind_of_record_to_the_diagnostics_log(self):
         """Each row makes the event that it needs and waits for its own record, so no row depends on another. The
-        minute row is last: the first minute record comes a minute after launch, while the rows before it run. The
+        freeze row also proves that the display-link probe is off unless the Config turns it on. The minute row is last: the first minute record comes a minute after launch, while the rows before it run. The
         name sorts this check after test_the_config_turns_it_off_and_on_without_a_restart: each minute the app reads
         the system log for up to 35 seconds, and a Config that turns Diagnostics off in that time freezes the app
         until the read ends (reported as an app bug)."""
@@ -135,6 +135,10 @@ class Diagnostics(unittest.TestCase):
         # sample takes about a second to start recording, and the app starts it a second into a freeze.
         self.s.act('stall', seconds=4)
         wait(lambda: 'freeze: main thread busy for 4.' in self.log_text(), 'no freeze line in the log', 10)
+        # While the display-link probe runs, a freeze line ends with the leaked display links it counted, beside its own
+        # `animation #` and `display link` lines (sidebar_pager_scroll). This Config does not turn it on.
+        probe = [line for line in self.log_text().splitlines() if ' animation #' in line or ' display link' in line]
+        self.assertEqual([], probe, 'the display-link probe wrote lines with no diagnostics.display_links')
         # Under load, sample can start recording seconds after the app starts it, when the first stall has ended.
         # Stalling on until the sample is written keeps the main thread in the stall while it records.
         deadline = time.monotonic() + 20
@@ -182,15 +186,7 @@ class Diagnostics(unittest.TestCase):
         # The Sandbox's server is the app's only Local server, so it is the one the tmux group reads.
         self.assertGreater(float(fields['mem.tmux']), 0, fields)
 
-    def test_display_link_probe_is_off_unless_the_config_turns_it_on(self):
-        wait(lambda: 'launch: pid %d' % self.s.pid in self.log_text(), 'no launch line in the log', 10)
-        # While the probe runs, a freeze line ends with the leaked display links it counted, beside its own
-        # `animation #` and `display link` lines (sidebar_pager_scroll).
-        self.s.act('stall', seconds=1.3)
-        wait(lambda: 'freeze: main thread busy for 1.' in self.log_text(), 'no freeze line in the log', 10)
-        probe = [line for line in self.log_text().splitlines() if ' animation #' in line or ' display link' in line]
-        self.assertEqual([], probe, 'the display-link probe wrote lines with no diagnostics.display_links')
-
+    @e2e('seam:config')
     def test_the_config_turns_it_off_and_on_without_a_restart(self):
         wait(lambda: 'launch: pid %d' % self.s.pid in self.log_text(), 'no launch line in the log', 10)
         self.addCleanup(self.config.write_text, CONFIG % 'true')

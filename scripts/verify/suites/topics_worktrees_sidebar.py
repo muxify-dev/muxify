@@ -55,6 +55,23 @@ class TopicsWorktreesSidebar(TopicsSidebar):
 
     @e2e('journey:worktree')
     def test_a_new_worktree_topic_opens_its_session_in_the_worktree_and_the_git_view_goes_there(self):
+        rows = [
+            ('a Worktree Topic opens in its Worktree, and the Git View of the main checkout goes there',
+             self.worktree_topic_opens_in_its_worktree_and_the_git_view_goes_there),
+            ('Add Session Path starts with New Worktree off after a Session Path that used it',
+             self.add_session_opens_with_new_worktree_off_after_a_project_added_with_it),
+            ('a branch that exists gives the new Worktree the next free name, and the Topic keeps its slug',
+             self.existing_branch_allocates_a_new_worktree_name_without_changing_the_topic_slug),
+        ]
+        for name, row in rows:
+            with self.subTest(name):
+                try:
+                    self.setUp()
+                    row()
+                finally:
+                    self.doCleanups()
+
+    def worktree_topic_opens_in_its_worktree_and_the_git_view_goes_there(self):
         """The user makes a Worktree Topic, then finds its branch in the Git View of the main checkout and goes to the
         Worktree from there: to its Window while it has one, else to Go to… on its Session Path."""
         name = 'alpha/worktree-base/journey-worktree'
@@ -145,7 +162,7 @@ class TopicsWorktreesSidebar(TopicsSidebar):
         return self.s.wait_rows(lambda rs: self.s.row('git-menu', rs).get('accessibilityLabel') == 'Go to Worktree?',
                                 'space on a branch of another Worktree did not ask to go there')
 
-    def test_add_session_opens_with_new_worktree_off_after_a_project_added_with_it(self):
+    def add_session_opens_with_new_worktree_off_after_a_project_added_with_it(self):
         s = self.s
         self.write_topic('add-reset', 'Add reset proof', created_at='2026-10-07T00:00:00Z', order=0)
         self.new_session('beta/add-reset', self.beta, topic='add-reset')
@@ -169,7 +186,7 @@ class TopicsWorktreesSidebar(TopicsSidebar):
         self.assertEqual(s.row('palette-new-worktree', rs).get('accessibilityValue'), 'off',
                          'New Worktree stayed on after the Session Path that used it')
 
-    def test_existing_branch_allocates_a_new_worktree_name_without_changing_the_topic_slug(self):
+    def existing_branch_allocates_a_new_worktree_name_without_changing_the_topic_slug(self):
         s = self.s
         self.write_topic('add-clash', 'Add clash proof', created_at='2026-10-07T00:00:00Z', order=0)
         self.new_session('beta/add-clash', self.beta, topic='add-clash')

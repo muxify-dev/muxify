@@ -123,27 +123,5 @@ notifications:
         self.mark_row(topic, 'Mark Read')
         self.assert_unread(topic, False)
 
-    def test_hidden_agent_rows_keep_a_summary_line_until_shown(self):
-        topic = 'notification-overflow'
-        self.write_topic(topic, topic)
-        sid, first, pane = self.agent_session(topic, topic=topic, status='done', unread=True)
-        for _ in range(5):
-            self.s.tmux('new-window', '-d', '-t', sid + ':', '/bin/zsh -f')
-        last, blocked = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id} #{pane_id}',
-                                   '-t', sid + ':', 'sleep 600').split()
-        for key, value in [('agent', 'claude'), ('agent_status', 'blocked')]:
-            self.s.tmux('set-option', '-p', '-t', blocked, '@muxify_' + key, value)
-        self.open_card('topic-' + topic)
-        self.s.wait_rows(lambda rs: self.s.has('topic-window-' + first, rs), 'the first Window did not appear')
-        self.enter(topic)
-        self.s.wait_shown(first)
-        self.s.wait_rows(lambda rs: self.s.has('topic-' + topic + '-more', rs)
-                         and 'blocked' in self.describe('topic-' + topic, rs), 'the overflow fixture is incomplete')
-        self.assertTrue(self.s.has('topic-agent-mark-' + first), 'the visible Agent line disappeared')
-        self.s.wait_rows(lambda rs: 'blocked' in self.describe('topic-' + topic + '-more', rs), 'hidden Agents have no summary line')
-        self.s.act('press', 'topic-' + topic + '-more')
-        self.s.wait_rows(lambda rs: self.s.has('topic-agent-mark-' + first, rs) and self.s.has('topic-agent-mark-' + last, rs),
-                         'the full list did not replace the full spine with Window lines')
-
 if __name__ == '__main__':
     unittest.main()

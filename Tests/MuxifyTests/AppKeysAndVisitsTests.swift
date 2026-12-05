@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import MuxifyCore
 import MuxifyTestSupport
@@ -56,6 +58,27 @@ final class AppKeysAndVisitsTests: XCTestCase {
         }
     }
 
+    func testTheTerminalToggleHidesTheTerminalAndTellsTmuxThatTheBrowserIsAlone() async throws {
+        let app = try AppHarness(self)
+        let window = try app.session("panels")
+        try await app.show(window)
+        app.store.toggle(.browser)
+        XCTAssertEqual(app.store.panelLayout.shown, .both, "the Browser toggle did not show the Browser")
+        app.store.toggle(.terminal)
+        XCTAssertEqual(app.store.panelLayout.shown, .browser, "the Terminal toggle did not hide the Terminal")
+        // The store writes a Window's Browser state onto the tmux Window 300 ms after the last change.
+        app.clock.advance(by: .milliseconds(300))
+        await app.until("the tmux Window does not say that the Browser is alone") {
+            app.tmux.windows.first { $0.id == window }?.storedBrowser.layout.shown == .browser
+        }
+        app.store.toggle(.terminal)
+        XCTAssertEqual(app.store.panelLayout.shown, .both, "the Terminal toggle did not show the Terminal again")
+        app.clock.advance(by: .milliseconds(300))
+        await app.until("the tmux Window does not say that both sides show") {
+            app.tmux.windows.first { $0.id == window }?.storedBrowser.layout.shown == .both
+        }
+    }
+
     // MARK: Read keys
 
     func testRemappedReadUnreadAndAllReadKeysActOnTheShownWindowAndTheEnvironment() async throws {
@@ -81,6 +104,27 @@ final class AppKeysAndVisitsTests: XCTestCase {
         await app.until("⌃⌥A did not read every Agent") { !self.unread(app, pane) && !self.unread(app, other) }
     }
 
+    func testWithManualReadingNavigationKeepsUnreadAndMarkReadReadsOnlyTheShownWindowInSessions() async throws {
+        let app = try AppHarness(self, config: "notifications:\n  manual_read: true\n", topics: [Topic.topic("manual-topic")])
+        let (first, one) = try agentSession(app, "manual-one", topic: "manual-topic")
+        let (_, two) = try agentSession(app, "manual-two", topic: "manual-topic", status: "failed")
+        let (_, other) = try agentSession(app, "manual-other")
+        try await app.show(first)
+        app.store.goToTopic(.topic("manual-topic"))
+        await app.until("Go to Topic did not show the Topic's Window") { app.store.selectedWindowID == first }
+        app.clock.advance(by: .seconds(3))
+        await waitForTheMainQueueAsync()
+        XCTAssertTrue(unread(app, one) && unread(app, two), "a visit read an Agent with manual_read on")
+        XCTAssertTrue(app.menu.choose("View", "Switch to Sessions"))
+        await app.until("Commands does not offer Mark Read: \(app.store.currentReadTarget.map { "\($0)" } ?? "no target")") {
+            app.palette.offers("Mark Read")
+        }
+        app.palette.run("Mark Read")
+        await app.until("Mark Read did not read the shown Window's Agent") { !self.unread(app, one) }
+        XCTAssertTrue(unread(app, two), "Mark Read read another Window of the Topic")
+        XCTAssertTrue(unread(app, other), "Mark Read read an Agent of another Topic")
+    }
+
     // MARK: The Chat View
 
     func testTheChatViewKeyAndTheViewMenuSwitchThePaneAndTheItemSaysWhatItSwitchesTo() async throws {
@@ -95,6 +139,49 @@ final class AppKeysAndVisitsTests: XCTestCase {
         XCTAssertNotNil(app.menu.item("View", "Show Chat View"), "the View menu does not say it switches back")
         XCTAssertTrue(app.menu.choose("View", "Show Chat View"))
         XCTAssertEqual(app.store.chatPane?.id, pane, "the View menu did not switch back to the Chat View")
+    }
+
+    func testTheHeaderIconSwitchesToTheTerminalViewAndThePaneKeepsIt() async throws {
+        let app = try AppHarness(self, config: "chat_view:\n  open_agents: true\n")
+        let (window, agent) = try agentSession(app, "chat-icon", status: "working", unread: false)
+        try app.tmux.setPaneOption(agent, "@muxify_agent_conversation", "6556aa6c-7edd-4a18-9ec2-72926dd97a52")
+        let shell = try app.tmux.splitWindow(agent)
+        _ = try app.tmux.run(["select-pane", "-t", agent])
+        try await app.show(window)
+        await app.until("the Agent's Pane did not open in the Chat View") { app.store.chatPane?.id == agent }
+        // The Terminal, the Chat View over it and the Header icon, in one hidden window, as the App Window has them.
+        let chat = try XCTUnwrap(app.store.currentChatView)
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
+        for (view, frame) in [(app.store.terminalHost, NSRect(x: 0, y: 0, width: 900, height: 600)),
+                              (NSHostingView(rootView: ChatViewPanel(chatView: chat).environment(\.scheduler, app.clock)),
+                               NSRect(x: 0, y: 0, width: 900, height: 600)),
+                              (NSHostingView(rootView: HeaderChatButton(store: app.store, help: { $0 })
+                                .transaction { $0.disablesAnimations = true }), NSRect(x: 0, y: 600, width: 120, height: 40))] {
+            view.frame = frame
+            content.addSubview(view)
+        }
+        let header = HostedWindow(content, size: content.frame.size)
+        defer { header.close() }
+        await header.settle()
+        chat.takeFocus()
+        await app.until("the Chat View did not take Focus") { chat.hasKeyFocus }
+        let icon = { header.element("toggle-chat-view")?.value }
+        XCTAssertTrue(header.press("toggle-chat-view"), "the Header icon took no press")
+        XCTAssertNil(app.store.chatPane, "the Header icon did not switch to the Terminal View")
+        await app.until("the Terminal does not have Focus") { app.store.terminalHasFocus }
+        await header.settle()
+        XCTAssertEqual(icon(), "off", "the Header icon does not show the Terminal View")
+        // The shell Pane, then the Agent Pane again: the Pane is still in the Terminal View.
+        _ = try app.tmux.run(["select-pane", "-t", shell])
+        await app.until("the Header icon stays for the shell Pane") { app.store.chatOfferedPane == nil }
+        await header.settle()
+        XCTAssertNil(header.element("toggle-chat-view"), "the Header icon shows for the shell Pane")
+        _ = try app.tmux.run(["select-pane", "-t", agent])
+        await app.until("the Header icon is missing for the Agent Pane") { app.store.chatOfferedPane?.id == agent }
+        await waitForTheMainQueueAsync()
+        await header.settle()
+        XCTAssertNil(app.store.chatPane, "the Agent Pane went back to the Chat View after another Pane was active")
+        XCTAssertEqual(icon(), "off", "the Header icon does not show the Terminal View for the Agent Pane")
     }
 
     // MARK: Visits to an Empty Topic

@@ -104,6 +104,7 @@ class TopicsBenchSidebar(TopicsSidebar):
             ('a click on more above', 'place-more-above', self.more_above_scrolls_the_nearest_hidden_card),
             ('a Jump To a Benched card out of view', 'place-jump', self.jump_scrolls_the_benched_card_under_the_pill),
             ('a scroll of a long Bench', 'place-scroll', self.scroll_keeps_the_cards_in_play_in_place),
+            ('the Bench shown on a card In Play opens at its top', 'bench-open-top', self.bench_shown_on_a_card_in_play_opens_at_its_top),
         ])
 
     def location_card_keeps_its_place(self, prefix):
@@ -168,11 +169,11 @@ class TopicsBenchSidebar(TopicsSidebar):
                          lambda: 'the Bench did not scroll: %s' % self.tops([bench[0]], s.rows()))
         self.assert_in_place(fixed, before, rs)
 
-    def test_the_bench_shown_on_a_card_in_play_opens_at_its_top(self):
+    def bench_shown_on_a_card_in_play_opens_at_its_top(self, prefix):
         s = self.s
-        windows, bench = self.far_bench('bench-open-top')
+        windows, bench = self.far_bench(prefix)
         self.hide_bench()
-        s.show(windows['topic-bench-open-top-a'])
+        s.show(windows['topic-%s-a' % prefix])
         s.wait_rows(lambda rs: self.shown_after_line(rs) == [], 'the hidden Bench shows cards: %s' % self.shown_after_line(s.rows()))
         self.show_bench()
         rs = s.wait_rows(lambda rs: s.has(bench[0], rs), 'the Bench did not show its first card')
@@ -237,15 +238,15 @@ class TopicsBenchSidebar(TopicsSidebar):
     def orders(self, prefix):
         return {i: r.get('order') for i, r in self.records().items() if i.startswith(prefix + '-')}
 
-    def test_the_trade_mark_on_the_top_benched_card_shows_whole_under_the_line(self):
+    def trade_mark_on_the_top_benched_card_shows_whole_under_the_line(self, prefix):
         # The In Play block covers the gap under the line, so a mark that reached past its card's top lost its top border.
         s = self.s
-        self.bench_topics('bench-mark')
+        self.bench_topics(prefix)
         s.wait_rows(lambda rs: self.line(rs) is not None, self.no_bench_line)
         self.show_bench()
-        a, b = 'topic-bench-mark-a', 'topic-bench-mark-b'
-        s.wait_rows(lambda rs: self.cards('bench-mark', rs)[:3] == [a, LINE, b],
-                    'b is not the top Benched card: %s' % self.cards('bench-mark', s.rows()))
+        a, b = 'topic-%s-a' % prefix, 'topic-%s-b' % prefix
+        s.wait_rows(lambda rs: self.cards(prefix, rs)[:3] == [a, LINE, b],
+                    'b is not the top Benched card: %s' % self.cards(prefix, s.rows()))
         held = s.act('drag', a, b, hold=0.5)['held']
         self.assertTrue(s.has('list-drag-trade-target', held), 'the drag shows no trade mark on b')
         mark, card, line = (frame(s.row(key, held)) for key in ('list-drag-trade-target', b, LINE))
@@ -360,6 +361,8 @@ class TopicsBenchSidebar(TopicsSidebar):
             ('a card let go on the shown line', 'bench-line-drop', self.let_go_on_the_shown_line),
             ('the Benched card of the Location onto a card In Play', 'bench-visit-drag', self.location_card_onto_in_play),
             ('the Benched card of the Location back below the hidden line', 'bench-visit-back', self.location_card_back_below_the_line),
+            ('a held drag onto the top Benched card shows its trade mark whole under the line', 'bench-mark',
+             self.trade_mark_on_the_top_benched_card_shows_whole_under_the_line),
         ])
 
     def in_play_onto_in_play(self, prefix):

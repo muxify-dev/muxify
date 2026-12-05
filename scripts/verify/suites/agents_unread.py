@@ -1,14 +1,14 @@
-"""Manual Read through palette row actions, Commands, navigation and configured shortcuts.
+"""With manual_read off, a visit reads the Agents that the Terminal of the key App Window shows, and no others.
 
-HintVerification exposes Mark Read through the existing configured-shortcut action.
-This uses the normal keybinding path without taking keyboard focus from the user.
+Only the running app has a key App Window, so these rows prove the visit. AppKeysAndVisitsTests proves Mark Read and
+the Read keys on the headless app.
 """
 
 import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import wait
+from scripts.verify.sandbox import e2e, wait
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 
@@ -53,35 +53,23 @@ class AgentsUnread(TopicsSidebar):
         self.s.open_palette(palette, query)
         return self.s.wait_rows(lambda rs: self.s.has(key, rs), 'No palette row ' + key)
 
-    def test_navigation_keeps_unread_and_command_reads_only_its_window_in_sessions_mode(self):
-        self.write_topic('manual-topic', 'Manual topic')
-        _, first, one = self.agent_session('manual-one', topic='manual-topic', status='done', unread=True)
-        _, _, two = self.agent_session('manual-two', topic='manual-topic', status='failed', unread=True)
-        _, _, other = self.agent_session('manual-other', status='done', unread=True)
-        self.select_window(first)
-        self.s.wait_shown(first)
-        self.find('topic-manual-topic')
-        self.s.act('action', 'topic-manual-topic', 'Go to Topic')
-        self.s.wait_shown(first)
-        time.sleep(2.2)
-        self.assertTrue(self.unread(one))
-        self.assertTrue(self.unread(two))
-        self.s.show_sidebar_mode('sessions')
-        key = 'palette-row-command-Mark Read'
-        rows = self.search('Commands', 'Mark Read', key)
-        self.assertIn('⇧⌘R', self.describe(key, rows))
-        self.s.act('press', key)
-        self.assert_read(one)
-        self.assertTrue(self.unread(two))
-        self.assertTrue(self.unread(other))
-
     def pill(self, title, value):
         """The Pill lives 3.5 seconds, so it is read as soon as it shows."""
         return self.s.wait_rows(lambda rs: self.s.row('pill', rs).get('accessibilityLabel') == title
                                 and value in self.s.row('pill', rs).get('accessibilityValue', ''),
                                 lambda: 'no Pill %r with %r: %r' % (title, value, self.s.row('pill')), seconds=10)
 
-    def test_hidden_terminal_visit_preserves_unread_and_explicit_command_still_reads(self):
+    @e2e('focus:read-visit')
+    def test_a_visit_reads_only_what_the_key_app_window_shows_in_its_terminal(self):
+        for name, row in [
+            ('a visit with the Terminal hidden keeps Unread, and Mark Read still reads',
+             self.a_visit_with_the_terminal_hidden_keeps_unread),
+            ('a visit with the Git View open keeps Unread', self.a_visit_with_the_git_view_open_keeps_unread),
+        ]:
+            with self.subTest(name):
+                row()
+
+    def a_visit_with_the_terminal_hidden_keeps_unread(self):
         self.configure(manual_read=False)
         _, window, pane = self.agent_session('hidden-read-target', status='done', unread=True)
         self.s.show(window)
@@ -99,7 +87,7 @@ class AgentsUnread(TopicsSidebar):
         self.assert_read(pane)
         self.s.press_menu_item('Restore')
 
-    def test_git_view_visit_preserves_unread(self):
+    def a_visit_with_the_git_view_open_keeps_unread(self):
         self.configure(manual_read=False)
         # Show Git View is disabled for a Window outside a repository (218dfa6), so the Agent runs in one.
         repository = self.s.root/'git-read-target'

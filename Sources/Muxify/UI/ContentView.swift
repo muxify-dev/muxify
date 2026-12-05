@@ -405,7 +405,7 @@ private struct TerminalArea: View {
     var body: some View {
         ZStack {
             TerminalHostRepresentable(host: store.terminalHost)
-            if store.surface == nil { placeholder }
+            if store.terminal == nil { placeholder }
             if let topic = store.board.emptyTopic { emptyTopic(topic) }
             if store.location == .emptyTopic(.noTopic) {
                 VStack(spacing: 12) {
@@ -419,9 +419,9 @@ private struct TerminalArea: View {
                 .background(Color(nsColor: .windowBackgroundColor))
                 .accessibilityIdentifier("empty-no-topic")
             }
-            if store.paneFinder.isShown, store.surface != nil, !store.showsPage {
+            if store.paneFinder.isShown, store.terminal != nil, !store.showsPage {
                 findBar
-            } else if let held = store.heldApproval, store.surface != nil {
+            } else if let held = store.heldApproval, store.terminal != nil {
                 ApprovalBar(approval: held, answering: store.answeringHere, failure: store.currentChatView?.answerFailures[held.id],
                             answerHere: store.answerHere)
             }

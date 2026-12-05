@@ -1,4 +1,5 @@
-"""A move or a scroll draws only the rows it changes, and moving Working marks cost the app no CPU.
+"""A move, a scroll or a Git View tab shown again draws only the rows it changes, and moving Working marks cost the
+app no CPU.
 
 `counts` reads how often each counted view's body ran since the last reset (`BodyCount` in App/BodyCount.swift). It
 counts only while Diagnostics is on, so the suite turns Diagnostics on once, before any check, and no row changes it.
@@ -49,6 +50,7 @@ class PerfRedraw(TopicsSidebar):
         """Each row makes its own Sessions, files and Topics, and its clean-ups run when it ends, so no row depends on
         another row or check."""
         for row in [self.j_in_changes_draws_only_the_row_it_leaves_and_the_row_it_reaches,
+                    self.a_git_view_tab_shown_again_draws_nothing_and_a_hidden_tabs_rows_are_not_read_out,
                     self.j_in_a_diff_draws_no_diff_row_again_and_a_scroll_draws_only_the_rows_it_shows,
                     self.a_scroll_of_the_bench_draws_no_benched_card_again,
                     self.moving_working_marks_cost_the_app_no_cpu]:
@@ -145,6 +147,28 @@ class PerfRedraw(TopicsSidebar):
         for view in ['GitToolbar', 'GitFilterField', 'GitListHeader', 'GitListView', 'GitListRows']:
             self.assertEqual(counts.get(view, 0), 0, 'j drew %s again: %s' % (view, counts))
         self.assertLessEqual(counts.get('GitListRow', 0), 2, 'j drew rows it neither left nor reached: %s' % counts)
+
+    def a_git_view_tab_shown_again_draws_nothing_and_a_hidden_tabs_rows_are_not_read_out(self):
+        branches = lambda rs: [r for r in rs if r.get('accessibilityIdentifier', '').startswith('git-row-branch:')]
+        self.git_view()
+        self.key('3')
+        self.s.wait_rows(lambda rs: branches(rs), 'Branches did not show')
+        self.key('1')
+        rs = self.s.wait_rows(lambda rs: self.s.row('git-tab-changes', rs).get('accessibilityValue') == 'selected',
+                              '1 did not show Changes')
+        # Branches stays built behind Changes, out of the accessibility tree.
+        self.assertEqual([], branches(rs), 'the rows of a tab not shown are read out')
+        self.assertFalse(self.s.has('git-list-branches', rs), 'the list of a tab not shown is read out')
+        self.at_rest()
+        self.key('3')
+        self.s.wait_rows(lambda rs: branches(rs), 'Branches did not show again')
+        self.key('1')
+        self.s.wait_rows(lambda rs: self.s.has('git-list-changes', rs) and not self.s.has('git-list-branches', rs),
+                         '1 did not show Changes again')
+        counts = self.counts_until_rest()
+        print('perf_redraw: drawn for 3 then 1 in the Git View: %s' % counts, file=sys.stderr)
+        for view in ['GitListView', 'GitListRows']:
+            self.assertEqual(counts.get(view, 0), 0, 'a tab shown again drew %s again: %s' % (view, counts))
 
     def j_in_a_diff_draws_no_diff_row_again_and_a_scroll_draws_only_the_rows_it_shows(self):
         name = 'drawn.txt'

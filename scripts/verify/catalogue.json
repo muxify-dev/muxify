@@ -11,6 +11,10 @@
     "limit": 1,
     "proves": "The Ghostty surface attaches a Client, keys reach the Pane, and a Pane runs the bundled muxify"
   },
+  "seam:ghostty-config": {
+    "limit": 1,
+    "proves": "The Terminal takes its theme from the Config, then from a Ghostty config file, then from Muxify's default"
+  },
   "seam:status-line": {
     "limit": 1,
     "proves": "The header takes the tmux status line and gives it back"
@@ -85,7 +89,7 @@
   },
   "journey:git-loop": {
     "limit": 1,
-    "proves": "Change, stage, commit, a branch, a merge that conflicts, open in the editor"
+    "proves": "Change, stage, commit, a branch, a merge that conflicts, open in the editor, also from a scrolled diff"
   },
   "journey:palette": {
     "limit": 1,
@@ -93,11 +97,11 @@
   },
   "journey:session-end": {
     "limit": 1,
-    "proves": "The last Window of a Session closes: another Session shows, or Muxify quits"
+    "proves": "The last Window of a Session closes: another Session shows, or Muxify quits. A detach or a stopped server keeps Muxify open"
   },
   "journey:worktree": {
     "limit": 1,
-    "proves": "A new Worktree Topic opens its Session in the Worktree, on its branch"
+    "proves": "A new Worktree Topic, or a Session Path with New Worktree, opens its Session in the Worktree, on its branch"
   },
   "gesture:card-drag": {
     "limit": 3,
@@ -121,7 +125,7 @@
   },
   "gesture:hover": {
     "limit": 1,
-    "proves": "A hover label opens after a rest, and the next row opens at once"
+    "proves": "A hover label opens after a rest, the next row opens at once, and the label follows the tooltip policy"
   },
   "gesture:text-select": {
     "limit": 1,
@@ -149,7 +153,7 @@
   },
   "drawing:shell": {
     "limit": 1,
-    "proves": "The window parts are where the AppKit shell puts them"
+    "proves": "The window parts are where the AppKit shell puts them, also with the Terminal hidden"
   },
   "focus:terminal-browser": {
     "limit": 2,
@@ -171,6 +175,14 @@
     "limit": 1,
     "proves": "The App Window that becomes key reports Muxify's colours"
   },
+  "focus:read-visit": {
+    "limit": 1,
+    "proves": "A visit reads only the Agents that the Terminal of the key App Window shows"
+  },
+  "focus:address-field": {
+    "limit": 1,
+    "proves": "The address field shows its Suggestions while it has the focus, and a click on one opens it"
+  },
   "perf:large-transcript": {
     "limit": 1,
     "proves": "An 11 MB transcript draws and scrolls within its time"
@@ -181,6 +193,6 @@
   },
   "perf:redraw": {
     "limit": 1,
-    "proves": "A move or scroll draws only the rows it changes, and idle marks cost no CPU"
+    "proves": "A move, a scroll or a tab shown again draws only the rows it changes, and idle marks cost no CPU"
   }
 }

@@ -28,6 +28,17 @@ final class SidebarModeMenuTests: XCTestCase {
         XCTAssertTrue(app.sentNothing, "a switch of the Sidebar's mode sent a request")
     }
 
+    func testTheSidebarItemNamesWhatChoosingItDoes() async throws {
+        let app = try await showingATopic()
+        XCTAssertTrue(app.store.sidebarShown)
+        XCTAssertNil(app.menu.item("View", "Show Sidebar"), "the View menu offers Show Sidebar while the Sidebar shows")
+        XCTAssertTrue(app.menu.choose("View", "Hide Sidebar"), "the item is missing or disabled")
+        XCTAssertFalse(app.store.sidebarShown, "Hide Sidebar did not hide the Sidebar")
+        XCTAssertNil(app.menu.item("View", "Hide Sidebar"), "the View menu offers Hide Sidebar while the Sidebar is hidden")
+        XCTAssertTrue(app.menu.choose("View", "Show Sidebar"), "the item is missing or disabled")
+        XCTAssertTrue(app.store.sidebarShown, "Show Sidebar did not show the Sidebar")
+    }
+
     func testCommandsOfferOnlyTheSwitchToTheOtherModeAndItRunsAtOnce() async throws {
         let app = try await showingATopic()
         app.palette.open(.commands, query: "Switch to")

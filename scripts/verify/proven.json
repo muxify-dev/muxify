@@ -2145,5 +2145,77 @@
       "SidebarViewTests.testNativeDefaultsKeepModeSpecificPaneBadges"
     ],
     "asserts": "The default parts give \"Parts Window, 1\" on the Board and \"Parts Window\" in Sessions mode. The test reads the text parts only: the label of the app icon comes from the Mac"
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_the_find_keys_of_the_field_step_and_close": {
+    "swift": [
+      "FindInPaneKeysTests.testTheFindKeysOfTheFieldStepAndClose"
+    ],
+    "asserts": "With the find field's Focus, the default keybindings.find keys go to the find bar: Return sends the next step of the search, Shift Return the previous one, and Esc closes the bar and leaves copy mode in the searched Pane"
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_escape_in_the_terminal_closes_the_bar_while_the_searched_pane_is_active": {
+    "swift": [
+      "FindInPaneKeysTests.testEscapeInTheTerminalClosesTheBarWhileTheSearchedPaneIsActive"
+    ],
+    "asserts": "With the Terminal's Focus, Esc goes on to the Terminal and closes the bar, and leaves copy mode, while the searched Pane is active. The Terminal is a stand-in that has Focus in a hidden window"
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_escape_in_another_pane_keeps_the_bar": {
+    "swift": [
+      "FindInPaneKeysTests.testEscapeInAnotherPaneKeepsTheBar"
+    ],
+    "asserts": "With the Terminal's Focus and another Pane active, Esc asks tmux whether the searched Pane is active, and the bar and the search stay"
+  },
+  "chat_view.ChatView.test_header_icon_switches_to_the_terminal_view_and_the_pane_keeps_it": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheHeaderIconSwitchesToTheTerminalViewAndThePaneKeepsIt"
+    ],
+    "asserts": "A press of the Header icon (HeaderChatButton) switches the Agent Pane to the Terminal View, Focus goes from the Chat View to the Terminal in one hidden window, the icon hides for a shell Pane, and the Agent Pane keeps the Terminal View after another Pane was active"
+  },
+  "app_window.AppWindow.test_the_sidebar_item_names_what_choosing_it_does": {
+    "swift": [
+      "SidebarModeMenuTests.testTheSidebarItemNamesWhatChoosingItDoes"
+    ],
+    "asserts": "the View menu offers Hide Sidebar while the Sidebar shows and Show Sidebar while it is hidden, and each choice does what it says"
+  },
+  "agents_unread.AgentsUnread.test_navigation_keeps_unread_and_command_reads_only_its_window_in_sessions_mode": {
+    "swift": [
+      "AppKeysAndVisitsTests.testWithManualReadingNavigationKeepsUnreadAndMarkReadReadsOnlyTheShownWindowInSessions"
+    ],
+    "asserts": "with manual_read on, Go to Topic keeps both Agents of the Topic Unread, and in Sessions Mark Read reads only the shown Window, not another Window of the Topic or another Topic"
+  },
+  "panels.Panels.test_terminal_toggle_hides_the_terminal_and_the_browser_fills_its_room": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheTerminalToggleHidesTheTerminalAndTellsTmuxThatTheBrowserIsAlone"
+    ],
+    "asserts": "the Terminal toggle hides the Terminal, the Browser then shows alone, and the tmux Window says so; the toggle shows both again (where the Browser goes is a row of the drawing:shell check)"
+  },
+  "browser_history.BrowserHistory.test_a_page_that_a_browser_command_loads_is_not_recorded": {
+    "swift": [
+      "BrowserHistoryVisitsTests.testAPageThatABrowserCommandLoadsIsNotRecorded"
+    ],
+    "asserts": "a page that a Browser command opens in a WebKit Tab is not recorded, and the next page from the address field is"
+  },
+  "sidebar_swipe.SidebarSwipe.test_short_and_cancelled_swipes_spring_back": {
+    "swift": [
+      "SidebarPagerTests.testRecordedSwipesSwitchOnlyWhenTheyShould"
+    ],
+    "asserts": "the recorded short and cancelled swipes leave the Sidebar where it was, in both directions"
+  },
+  "sidebar_swipe.SidebarSwipe.test_a_short_quick_flick_switches_views": {
+    "swift": [
+      "SidebarPagerTests.testRecordedSwipesSwitchOnlyWhenTheyShould"
+    ],
+    "asserts": "the recorded short quick flick switches to Sessions and back"
+  },
+  "sidebar_swipe.SidebarSwipe.test_vertical_scrolling_stays_in_its_list_even_if_it_turns_horizontal": {
+    "swift": [
+      "SidebarPagerTests.testRecordedSwipesSwitchOnlyWhenTheyShould"
+    ],
+    "asserts": "a recorded vertical scroll, also one that turns horizontal, does not switch the Sidebar"
+  },
+  "topics_unread.TopicsUnread.test_hidden_agent_rows_keep_a_summary_line_until_shown": {
+    "swift": [
+      "SidebarViewTests.testHiddenAgentRowsKeepASummaryLineUntilShown"
+    ],
+    "asserts": "a card with more Windows than it shows keeps a more line with the strongest hidden Agent mark, and a press on it shows a line for each Agent"
   }
 }

@@ -130,24 +130,6 @@ class ChatView(unittest.TestCase):
         time.sleep(1)
         self.assertEqual(self.sent.read_bytes(), expected, 'more than one paste and one Enter reached the Pane')
 
-    def test_header_icon_switches_to_the_terminal_view_and_the_pane_keeps_it(self):
-        self.s.act('press', ICON)
-        rs = self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
-        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'off')
-        wait(lambda: 'TerminalSurfaceView' in self.s.driver('responder')['responders'],
-             lambda: 'the Terminal does not have Focus: %s' % self.s.driver('responder')['responders'])
-        # The shell Pane, then the Agent Pane again: the Pane is still in the Terminal View.
-        self.s.tmux('select-pane', '-t', self.shell)
-        self.s.wait_rows(lambda rs: not self.s.has(ICON, rs), 'the Header icon stays for the shell Pane')
-        self.s.tmux('select-pane', '-t', self.agent)
-        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header icon is missing for the Agent Pane')
-        # The app reads tmux once a second: give it time to put the Chat View back, which it must not.
-        time.sleep(2)
-        rs = self.s.rows()
-        self.assertFalse(self.s.has('chat-view', rs), 'the Agent Pane went back to the Chat View after another Pane was active')
-        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'off')
-        self.assertTrue(self.s.has('terminal-panel', rs), 'the Terminal is not in the dump')
-
     def input_text(self, rs=None):
         return (self.s.row('chat-input', rs if rs is not None else self.s.rows()) or {}).get('accessibilityValue', '')
 

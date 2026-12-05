@@ -69,7 +69,7 @@ final class WorkspaceStore {
             found(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases))
         }
         // A closed remote master cannot run the look; the last saved one shows.
-        guard link.isOnThisMac || (isLinked && surface != nil) else { return }
+        guard link.isOnThisMac || (isLinked && terminal != nil) else { return }
         send({ try await $0.sessionPathOutput(roots: roots, arguments: arguments) }) { result in
             switch result {
             case .success(let output?):
@@ -117,7 +117,7 @@ final class WorkspaceStore {
     func showEmptyTopic(_ id: String) {
         route(.go(.emptyTopic(.topic(id))))
         sidebarMode = .board
-        if !palette.isOpen { surface?.window?.makeFirstResponder(nil) }
+        if !palette.isOpen { terminal?.window?.makeFirstResponder(nil) }
     }
 
     private(set) var changingTopic = false {
@@ -167,7 +167,7 @@ final class WorkspaceStore {
     /// page or a text field, as typed keys are. From the terminal, or from a view that takes no text, it goes to
     /// the prompt of the active Pane as one shell word.
     func paste(_ text: String, into responder: NSResponder?) {
-        if !(responder is TerminalSurfaceView), let input = responder as? NSTextInputClient {
+        if !(responder is any Terminal), let input = responder as? NSTextInputClient {
             input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
             return
         }
@@ -206,7 +206,7 @@ final class WorkspaceStore {
     /// a Session has gets +2. A second press before the snapshot shows the Session does nothing.
     private func startSession(in directory: Folder, named name: String) {
         // A Remote Environment with no Session has no connection to run the request on: a new one starts the Session.
-        if !link.isOnThisMac, surface == nil {
+        if !link.isOnThisMac, terminal == nil {
             transition(to: activeEnvironment, newSession: RemoteSSH.NewSession(name: name, folder: directory.path))
             return
         }
@@ -1238,16 +1238,16 @@ final class WorkspaceStore {
         }
     }
 
-    private(set) var surface: TerminalSurfaceView?
-    /// A test's stand-in for the Terminal on this Mac, which needs Ghostty: the tty of a Client that the test attached
-    /// itself. The store then reads, moves and names that Client as it does the Terminal's. Nil in the app.
-    @ObservationIgnored var terminalClientForTesting: String?
-    /// The tty of the Terminal's Client: Ghostty's PTY, or the test's stand-in.
-    private var terminalTTY: String? { surface?.ttyName ?? terminalClientForTesting }
+    /// The Terminal that the last attach made, live or with its process ended; nil before an attach and after a close.
+    private(set) var terminal: (any Terminal)?
+    /// Makes the Terminal of each attach.
+    @ObservationIgnored private let terminals: Terminals
+    /// The tty of the Terminal's Client.
+    private var terminalTTY: String? { terminal?.ttyName }
     /// Whether a Terminal is there, live or with its process ended.
-    var hasTerminalView: Bool { surface != nil || terminalClientForTesting != nil }
-    /// Whether a Terminal runs: Ghostty's with its process, or the test's stand-in.
-    private var terminalRuns: Bool { surface.map { !$0.processExited } ?? (terminalClientForTesting != nil) }
+    var hasTerminalView: Bool { terminal != nil }
+    /// Whether a Terminal runs its Client.
+    private var terminalRuns: Bool { terminal.map { !$0.processExited } ?? false }
     private(set) var terminalMessage: String?
     private(set) var activeEnvironment: RemoteEnvironment?
     private(set) var environmentStatus = "Local"
@@ -1466,9 +1466,10 @@ final class WorkspaceStore {
     /// `link` makes the link to an Active Environment; nil makes the app's, on `scheduler`. A store test passes a fake.
     init(configStore: ConfigStore, environment: RemoteEnvironment? = nil, browserHistory: BrowserHistory = .shared,
          defaults: UserDefaults = .standard, visitStore: VisitStore, gitReads: GitReadCaches = GitReadCaches(),
-         scheduler: any Scheduler = SystemScheduler.shared,
+         scheduler: any Scheduler = SystemScheduler.shared, terminals: Terminals = .ghostty,
          link makeLink: ((RemoteEnvironment?) -> EnvironmentLink)? = nil) {
         self.scheduler = scheduler
+        self.terminals = terminals
         let makeLink = makeLink ?? { EnvironmentLinks.make($0, scheduler: scheduler) }
         palette = CommandPalette(scheduler: scheduler)
         pills = Pills(scheduler: scheduler)
@@ -1505,9 +1506,9 @@ final class WorkspaceStore {
     func start() {
         guard !started, !isShuttingDown else { return }
         started = true
-        theme = GhosttyRuntime.shared.theme
-        guard GhosttyRuntime.shared.app != nil else {
-            terminalMessage = "libghostty failed to initialize."
+        theme = terminals.theme()
+        if let failure = terminals.failure() {
+            terminalMessage = failure
             return
         }
         installKeyMonitor()
@@ -1603,17 +1604,17 @@ final class WorkspaceStore {
         terminalMessage = nil
         guard !isTransitioning else { return }
         isTransitioning = true
-        let oldSurface = surface
+        let oldTerminal = terminal
         let flush = pendingBrowserCommands
         oldLink.stopListening()
         linkSubscription?.cancel()
         linkSubscription = nil
         isLinked = false
-        surface = nil
+        terminal = nil
         terminalHost.show(nil)
         clearServerState()
         connectionCleanup.run(retire: { oldLink.retire(flushing: flush) },
-                              closeSurface: { oldSurface?.close() },
+                              closeSurface: { oldTerminal?.close() },
                               cleanup: { oldLink.cleanup() }) { [weak self] in
             guard let self else { return }
             self.isTransitioning = false
@@ -1798,7 +1799,7 @@ final class WorkspaceStore {
         if let deactivationObserver { NotificationCenter.default.removeObserver(deactivationObserver) }
         deactivationObserver = nil
         let oldLink = link
-        let oldSurface = surface
+        let oldTerminal = terminal
         let flush = pendingBrowserCommands
         browsers.values.forEach { $0.tearDown() }
         browsers.removeAll()
@@ -1806,10 +1807,10 @@ final class WorkspaceStore {
         linkSubscription?.cancel()
         linkSubscription = nil
         isLinked = false
-        surface = nil
+        terminal = nil
         terminalHost.show(nil)
         connectionCleanup.run(retire: { oldLink.retire(flushing: flush) },
-                              closeSurface: { oldSurface?.close() },
+                              closeSurface: { oldTerminal?.close() },
                               cleanup: { oldLink.cleanup() })
         connectionCleanup.whenFinished(completion)
     }
@@ -1892,7 +1893,7 @@ final class WorkspaceStore {
         refreshDeferred = false
         // A closed remote master cannot be polled. Its foreground owner reports
         // a final snapshot; a new attachment owns all subsequent operations.
-        guard link.isOnThisMac || surface != nil else { return }
+        guard link.isOnThisMac || terminal != nil else { return }
         guard !isRefreshing else {
             refreshAgain = true
             return
@@ -1916,7 +1917,7 @@ final class WorkspaceStore {
             let branches = !onThisMac ? TopicBranches() : await Task.detached(priority: .userInitiated) {
                 TopicBranches(records: records, paths: paths.map(Folder.local)) { try? String(contentsOfFile: $0, encoding: .utf8) }
             }.value
-            guard let self, self.generation == current, self.link.isOnThisMac || self.surface != nil else { return }
+            guard let self, self.generation == current, self.link.isOnThisMac || self.terminal != nil else { return }
             self.isRefreshing = false
             switch result {
             case .success(let snapshot):
@@ -2141,8 +2142,8 @@ final class WorkspaceStore {
         let hidesStatusLine = config.statusLine.enabled && link.hidesStatusLineWhenAsked
         guard isLinked, let command = try? link.terminalCommand(args, target: target?.tmuxTarget, picksLatestSession: picksLatestSession,
                                                                 newSession: newSession, hidesStatusLine: hidesStatusLine),
-              let view = TerminalSurfaceView(command: command, workingDirectory: link.isOnThisMac ? target?.path : nil, delegate: self,
-                                              scheduler: scheduler)
+              let view = terminals.make(TerminalLaunch(command: command, workingDirectory: link.isOnThisMac ? target?.path : nil,
+                                                     delegate: self, scheduler: scheduler))
         else {
             terminalMessage = Self.terminalStartFailure
             explainTerminalStartFailure()
@@ -2156,9 +2157,9 @@ final class WorkspaceStore {
         pendingAttachment = intent
         exitedAfterRead = nil
         clientExitStatus = nil
-        let oldSurface = surface
-        surface = view
-        oldSurface?.close()
+        let oldTerminal = terminal
+        terminal = view
+        oldTerminal?.close()
         clientTTY = nil
         terminalMessage = nil
         hasNoSessions = false
@@ -2479,8 +2480,8 @@ final class WorkspaceStore {
     }
 
     var terminalHasFocus: Bool {
-        guard let surface else { return false }
-        return surface.window?.firstResponder === surface
+        guard let terminal else { return false }
+        return terminal.window?.firstResponder === terminal
     }
 
     /// `keyFocus` as of the last change of the window's first responder, which SwiftUI cannot observe by itself. Nil
@@ -2596,9 +2597,9 @@ final class WorkspaceStore {
             guard let self, panelLayout.shows(.terminal), !palette.isOpen else { return }
             // The Chat View stands in the Terminal's place, so Focus goes to it, not to the Terminal under it.
             if currentGitView?.isOpen != true, chatPane != nil { return currentChatView?.takeFocus() ?? () }
-            guard let surface, !showsPage else { return }
+            guard let terminal, !showsPage else { return }
             expectFocus(in: .terminal)
-            surface.window?.makeFirstResponder(surface)
+            terminal.window?.makeFirstResponder(terminal)
         }
     }
 
@@ -3504,7 +3505,7 @@ final class WorkspaceStore {
 
     /// Opens Find in Pane over the Terminal, or selects its query while it is open.
     func showFindInPane() {
-        guard selectedWindow != nil, surface != nil, !showsPage, panelLayout.shows(.terminal) else { return }
+        guard selectedWindow != nil, terminal != nil, !showsPage, panelLayout.shows(.terminal) else { return }
         paneFinder.show()
     }
 
@@ -3708,7 +3709,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         if link.isOnThisMac, pasteboard.types?.contains(.fileURL) == true { return false }
         do {
             guard let attachments = try TerminalAttachments.capture(pasteboard) else { return false }
-            guard view === surface, isConnected, isLinked, let client = clientTTY ?? view.ttyName else {
+            guard view === terminal, isConnected, isLinked, let client = clientTTY ?? view.ttyName else {
                 attachments.removeLocalCopy()
                 showAttachmentStatus("Could not paste: the Terminal is not connected.")
                 return true
@@ -3899,7 +3900,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
     }
 
     func ghosttySurfaceClosed(_ view: TerminalSurfaceView) {
-        guard view === surface else {
+        guard view === terminal else {
             view.close()
             return
         }
@@ -3911,7 +3912,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
             route(.commandFinished(command, .failure, lastStartedRead: lastStartedRead))
         }
         view.close()
-        surface = nil
+        terminal = nil
         clientTTY = nil
         terminalHost.show(nil)
         if let end = link.attachmentEnd {

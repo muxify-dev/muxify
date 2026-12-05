@@ -1,7 +1,8 @@
 """The Terminal's theme: Muxify's default light and dark pair, under a theme that a Ghostty config sets, which is under
 the Config's `ghostty.theme`.
 
-Each check reads the Terminal's background through its Colour Report (ADR 0095): `fixtures/colour_probe.py` runs in
+Only libghostty loads the Ghostty config files, in the sandbox's home folder, so the order is proven here. Each row
+reads the Terminal's background through its Colour Report (ADR 0095): `fixtures/colour_probe.py` runs in
 the shown Pane, asks for the background every half second and logs each answer.
 
 Run from the repo root after `make build`:
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import unittest
 
-from scripts.verify.sandbox import DEBUG_APP, REPO, Sandbox, wait
+from scripts.verify.sandbox import DEBUG_APP, REPO, Sandbox, wait, e2e
 
 PROBE = REPO/'scripts/verify/fixtures/colour_probe.py'
 THEMES = DEBUG_APP/'Contents/Resources/ghostty/themes'
@@ -59,24 +60,23 @@ class TerminalTheme(unittest.TestCase):
              lambda: 'the Terminal does not have the background %s of %s: %s' % (expected, theme, self.answers()[-3:]),
              seconds=20)
 
-    def test_the_terminal_has_muxifys_default_theme_without_a_theme_in_any_config(self):
-        self.config.write_text('ui:\n  pulse: true\n')
-
-        self.assert_background('Dracula' if dark_appearance() else 'iTerm2 Solarized Light')
-
-    def test_a_theme_from_a_ghostty_config_wins_over_the_default(self):
-        self.ghostty.write_text('theme = Nord\n')
-
-        self.config.write_text('ghostty:\n  config_file: ghostty.conf\n')
-
-        self.assert_background('Nord')
-
-    def test_the_configs_ghostty_theme_wins_over_a_theme_from_a_ghostty_config(self):
-        self.ghostty.write_text('theme = Nord\n')
-
-        self.config.write_text('ghostty:\n  config_file: ghostty.conf\n  theme: {light: Gruvbox Light, dark: Gruvbox Dark}\n')
-
-        self.assert_background('Gruvbox Dark' if dark_appearance() else 'Gruvbox Light')
+    @e2e('seam:ghostty-config')
+    def test_the_terminal_takes_the_theme_of_the_config_over_a_ghostty_config_over_muxifys_default(self):
+        dark = dark_appearance()
+        for name, ghostty, config, theme in [
+            ('Muxify\'s default theme, without a theme in any config', None, 'ui:\n  pulse: true\n',
+             'Dracula' if dark else 'iTerm2 Solarized Light'),
+            ('a theme from a Ghostty config wins over the default', 'theme = Nord\n', 'ghostty:\n  config_file: ghostty.conf\n',
+             'Nord'),
+            ('the Config\'s ghostty.theme wins over a theme from a Ghostty config', 'theme = Nord\n',
+             'ghostty:\n  config_file: ghostty.conf\n  theme: {light: Gruvbox Light, dark: Gruvbox Dark}\n',
+             'Gruvbox Dark' if dark else 'Gruvbox Light'),
+        ]:
+            with self.subTest(name):
+                if ghostty is not None:
+                    self.ghostty.write_text(ghostty)
+                self.config.write_text(config)
+                self.assert_background(theme)
 
 
 if __name__ == '__main__':

@@ -55,8 +55,9 @@ A new behaviour needs a test:
 3. If no entry fits, add one to `catalogue.json` with its limit, in the same
    change. The reviewer then sees a new kind of seam, not one more check.
 
-`make test` enforces this with `scripts/verify/budget.py`. Each e2e check names
-its entry (`@e2e('seam:tmux-client')`), an entry must stay within its limit,
+`make test` enforces this with `scripts/verify/budget.py`. Every e2e check
+names its entry (`@e2e('seam:tmux-client')`), with no exception for older
+checks, an entry must stay within its limit,
 and the number of checks must equal `checks` in `scripts/verify/budget.json`.
 See "The budget" in `scripts/verify/README.md`, and ADR 0123.
 

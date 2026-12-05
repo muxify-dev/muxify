@@ -1,7 +1,8 @@
 """The Interface font size, `ui.font_size`: Muxify's own text keeps its ratio to 12, and the fixed sizes that hold it
 grow with it (ADR 0068). The unit tests prove each surface's sizes (`InterfaceFontSizeTests`, `SidebarTypographyTests`
 and `GitDiffMetricsTests`), so this suite measures a few representative surfaces in the running app. Two checks run
-a row for each surface: one measures it, and one drives its keys and a click. Each row rewrites the sandbox Config, at
+a row for each surface: one measures it, and one drives its keys and a click. The second also proves that a size
+change keeps the selected Window and the open cards. Each row rewrites the sandbox Config, at
 12 and then at 18, and measures elements in the dump. Paddings and spacing do not scale, so a row compares the part of
 an element that holds its text: the element's height less its padding.
 
@@ -304,7 +305,7 @@ class InterfaceFontSize(unittest.TestCase):
         # The Window's title is monospaced and never cut inline, so the whole title is 1.5 times as wide at 18.
         self.assert_text_grows_by_half(selector, HEADER_BUTTON_SIDES, small[selector][2], large[selector][2], side='wide')
 
-    def test_a_size_change_keeps_the_selected_window_and_the_expanded_cards(self):
+    def a_size_change_keeps_the_selected_window_and_the_expanded_cards(self):
         self.addCleanup(self.write_config, '')
         keep_one, keep_two = self.windows['fs-keep']
         cards = ['topic-' + topic_id for topic_id in self.windows]
@@ -499,7 +500,7 @@ class InterfaceFontSize(unittest.TestCase):
                     's did not open the Stash changes prompt at %s' % size)
         self.assert_field_has_the_keys('the prompt field', size)
 
-    def test_at_12_and_18_a_git_view_menu_keeps_the_keys_and_the_commit_box_and_a_prompt_take_them_and_give_them_back(self):
+    def git_view_keeps_the_keys_and_its_commit_box_and_prompt_take_them_and_give_them_back(self):
         s = self.s
         self.addCleanup(self.write_config, '')
         window, repo = self.staged_git_window('fs-git-keys')
@@ -680,6 +681,13 @@ class InterfaceFontSize(unittest.TestCase):
             # The search field shows its text whole in its row.
             s.act('focus', PALETTE_SEARCH)
             self.assert_field_has_the_keys('the search field', size)
+            # A line copied from a terminal ends in a line break, which the field editor laid out as a second line
+            # that the one-line field cut off, with the caret on it. The palette makes it a space.
+            s.act('set', PALETTE_SEARCH, 'fs-size\n', paste=True)
+            s.wait_rows(lambda rs: s.row(PALETTE_SEARCH, rs).get('accessibilityValue') == 'fs-size ',
+                        lambda: 'a pasted line break did not become a space at %s: %r'
+                        % (size, s.row(PALETTE_SEARCH).get('accessibilityValue')))
+            self.assert_field_has_the_keys('the search field after a pasted line break', size)
             self.close_palette()
         small, large = frames[12], frames[18]
         self.assert_text_grows_by_half(row, 0, small[row][3], large[row][3])
@@ -906,7 +914,7 @@ class InterfaceFontSize(unittest.TestCase):
             ('a Topic card\'s title row and a Window row', self.topic_card_and_window_row),
             ('the header, its Session name and its buttons', self.header_and_its_buttons),
             ('a Git View list row, its tab bar and its List pane', self.git_view_list_row_and_tab_bar),
-            ('a palette row, its search field and its width', self.palette_row_and_search_field),
+            ('a palette row, its search field with a pasted line break, and its width', self.palette_row_and_search_field),
             ('Find in Pane\'s bar over the Terminal', self.find_bar),
             ('the Browser\'s chrome, with the page at its own zoom', self.browser_chrome),
             ('the Git View\'s diff at the Terminal\'s font-size, with a 5-digit line number whole', self.git_view_diff_gutter),
@@ -917,4 +925,8 @@ class InterfaceFontSize(unittest.TestCase):
         self.run_rows([
             ('the Git View\'s Changes', self.git_view_keys_scrolling_and_click),
             ('Choose Unbenched\'s palette', self.palette_keys_scrolling_and_click),
+            ('the Git View keeps the keys, and its commit box, a menu and a prompt take them and give them back',
+             self.git_view_keeps_the_keys_and_its_commit_box_and_prompt_take_them_and_give_them_back),
+            ('a size change keeps the selected Window and the open cards',
+             self.a_size_change_keeps_the_selected_window_and_the_expanded_cards),
         ])

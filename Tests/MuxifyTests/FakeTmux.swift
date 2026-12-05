@@ -27,6 +27,8 @@ final class FakeTmux {
     var serverRunning: Bool { serverID != nil }
     /// While set, every read fails with it, as on a server whose socket this user may not open.
     private(set) var readFailure: TmuxError?
+    /// The Panes in copy mode, where Find in Pane's search put them.
+    private(set) var copyModePanes: Set<String> = []
     /// The Client that the App Window's marker names, as `updateLocalClient` set it.
     var ownClientTTY: String?
     /// What the Listener hears; the link sends it on as an event.
@@ -331,10 +333,16 @@ final class FakeTmux {
         case .killSession(let session):
             try killSession(session)
             return ""
-        case .findInPane(_, _, let target, _):
-            _ = try pane(target)
+        // The search puts the Pane in copy mode and finds one match at the top left of its screen, in the status
+        // line that PaneSearch.Status reads. PaneSearchTests proves what real tmux answers.
+        case .findInPane(_, let query, let target, _):
+            let found = panes[try pane(target)].id
+            copyModePanes.insert(found)
+            return query.isEmpty ? "\(found) 0  0 0 0\n" : "\(found) 1 1 0 0 0\n"
+        case .cancelFind(let target):
+            copyModePanes.remove(panes[try pane(target)].id)
             return ""
-        case .cancelFind(let target), .capturePane(let target, _), .paste(let target, _):
+        case .capturePane(let target, _), .paste(let target, _):
             _ = try pane(target)
             return ""
         case .sendKeys(let target, _, _, _):
@@ -462,12 +470,16 @@ final class FakeTmux {
             session = try sessionOf(target, as: "window")
             index = (windows.filter { $0.sessionID == session }.map(\.index).max() ?? -1) + 1
         }
-        let name = windows.first { $0.sessionID == session }?.sessionName ?? ""
+        let sibling = windows.first { $0.sessionID == session }
         let window = "@\(nextWindow)"
         nextWindow += 1
         let pane = newPane(in: window, index: 0, path: path)
-        windows.append(.fixture(id: window, sessionID: session, sessionName: name, index: index, name: "zsh", path: path,
-                                isActive: false, paneCount: 1, sessionPath: path, activePaneID: pane))
+        var made = TmuxWindow.fixture(id: window, sessionID: session, sessionName: sibling?.sessionName ?? "", index: index,
+                                      name: "zsh", path: path, isActive: false, paneCount: 1, sessionPath: path, activePaneID: pane)
+        // A read lists the Session's options on each of its Windows, a new one too.
+        made.topicID = sibling?.topicID
+        made.savedSessionID = sibling?.savedSessionID ?? ""
+        windows.append(made)
         let order = sessionIDs
         windows.sort { (order.firstIndex(of: $0.sessionID) ?? 0, $0.index) < (order.firstIndex(of: $1.sessionID) ?? 0, $1.index) }
         tell(.heard)

@@ -211,6 +211,10 @@ class Update(unittest.TestCase):
         rows = [
             ('a check from the Command shows Checking, then the update', self.the_command_shows_checking_then_the_update_available),
             ('a background check shows the update with no user action', self.a_background_check_shows_the_update_with_no_user_action),
+            ('the popover shows the version, size, release date and release notes of the feed\'s item',
+             self.the_popover_shows_the_version_size_release_date_and_release_notes),
+            ('Skip hides the button, and Check for Updates still shows the skipped version',
+             self.skip_hides_the_button_and_check_for_updates_still_shows_the_skipped_version),
             ('Install and Relaunch on a wrongly signed zip shows the download, then Update Failed',
              self.install_and_relaunch_on_a_wrongly_signed_zip_shows_the_download_then_update_failed),
         ]
@@ -301,8 +305,7 @@ class Update(unittest.TestCase):
             self.assertIn(line, log)
         self.assertNotIn('update: installed', log)
 
-
-    def test_the_popover_shows_the_version_size_release_date_and_release_notes(self):
+    def the_popover_shows_the_version_size_release_date_and_release_notes(self):
         self.s.press_menu_item('Check for Updates…')
         self.wait_button('Update Available: 0.2.0')
         rs = self.open_popover()
@@ -316,7 +319,7 @@ class Update(unittest.TestCase):
                   for key in ('update-skip', 'update-later', 'update-install')}
         self.assertEqual(titles, {'update-skip': 'Skip', 'update-later': 'Later', 'update-install': 'Install and Relaunch'})
 
-    def test_skip_hides_the_button_and_check_for_updates_still_shows_the_skipped_version(self):
+    def skip_hides_the_button_and_check_for_updates_still_shows_the_skipped_version(self):
         self.s.press_menu_item('Check for Updates…')
         self.wait_button('Update Available: 0.2.0')
         self.open_popover()

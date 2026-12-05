@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import MuxifyCore
 import MuxifyTestSupport
@@ -15,6 +16,8 @@ final class AppHarness {
     let topics: TopicStore
     let link: FakeEnvironmentLink
     let clock = VirtualScheduler()
+    /// The Browser History of this App Window, in the test's folder; on while the Config's `browser.history` is.
+    let history: BrowserHistory
     let store: WorkspaceStore
     private(set) var palette: PaletteDriver!
     private(set) var keys: KeyDriver!
@@ -37,7 +40,18 @@ final class AppHarness {
         link = .local(tmux: tmux, topics: topics)
         configPath = state.appendingPathComponent("config.yaml").path
         try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
-        store = test.store(on: link, config: config, scheduler: clock, configPath: configPath)
+        try config.write(toFile: configPath, atomically: true, encoding: .utf8)
+        // A read the store applies asks whether the app is active.
+        _ = NSApplication.shared
+        link.runsRequests = true
+        let tmux = tmux
+        history = BrowserHistory(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"), writeDelay: 0)
+        store = WorkspaceStore(configStore: ConfigStore(path: configPath), browserHistory: history, defaults: test.isolatedDefaults(),
+                               visitStore: test.isolatedVisits(), scheduler: clock,
+                               terminals: Terminals(theme: { nil }, failure: { nil }, make: { FakeTerminal(launch: $0, tmux: tmux) })) { [link] _ in link }
+        store.start()
+        // ConfigStore turns the app's one Browser History on and off; this one follows the Config the same way.
+        history.setEnabled(store.config.browser.history)
         store.showAlert = { [unowned self] title, text in alerts.append(title + ": " + text) }
         palette = PaletteDriver(app: self)
         keys = KeyDriver(app: self)
@@ -104,23 +118,23 @@ final class AppHarness {
 
     // MARK: The Terminal
 
-    /// The App Window shows `window`, as `muxify window open` makes it. The first show attaches the Terminal's Client
-    /// to its Session, as Ghostty does at launch; a later one goes there as a press on its Sidebar row does.
+    /// The App Window shows `window`, as a press on its Sidebar row does. With no Terminal yet, the store attaches one
+    /// there. The store attaches one at launch, as the app does, to the Window of the latest Session; a press on the
+    /// Window that the Terminal shows already moves nothing.
     func show(_ window: String, file: StaticString = #filePath, line: UInt = #line) async throws {
         await until("the store never read the Window \(window)", file: file, line: line) { self.storeWindow(window) != nil }
-        if store.terminalClientForTesting == nil {
-            let target = try XCTUnwrap(tmux.windows.first { $0.id == window }, file: file, line: line)
-            try tmux.selectWindow(window)
-            store.terminalClientForTesting = try tmux.attachTerminal(to: target.sessionID).tty
-        } else {
+        if terminalWindow != window || store.selectedWindowID != window {
             store.select(try XCTUnwrap(storeWindow(window), file: file, line: line))
         }
-        await until("the App Window does not show \(window)", file: file, line: line) { self.store.selectedWindowID == window }
+        await until("the App Window does not show \(window)", file: file, line: line) {
+            self.store.selectedWindowID == window && self.terminalWindow == window
+        }
     }
 
     /// The Window that the Terminal's Client shows in tmux.
     var terminalWindow: String? {
-        tmux.clients.first { $0.tty == store.terminalClientForTesting }?.windowID
+        guard let tty = store.terminal?.ttyName else { return nil }
+        return tmux.clients.first { $0.tty == tty }?.windowID
     }
 
     private func storeWindow(_ id: String) -> TmuxWindow? { store.windows.first { $0.id == id } }
@@ -377,5 +391,33 @@ struct MenuDriver {
         guard item.isEnabled else { return false }
         item.action()
         return true
+    }
+}
+
+/// The Terminal of a store test, in place of Ghostty: a view that attaches a Client of `FakeTmux` to the Window that the
+/// attach names, as `tmux attach-session -t <session>:<window>` does in Ghostty's PTY.
+@MainActor
+final class FakeTerminal: NSView, Terminal {
+    private(set) var ttyName: String?
+    private(set) var processExited = false
+
+    init?(launch: TerminalLaunch, tmux: FakeTmux) {
+        let words = launch.command.split(separator: " ").map(String.init)
+        guard let at = words.firstIndex(of: "-t"), at + 1 < words.count else { return nil }
+        let target = words[at + 1].split(separator: ":", maxSplits: 1).map(String.init)
+        do {
+            if target.count == 2 { try tmux.selectWindow(target[1]) }
+            ttyName = try tmux.attachTerminal(to: target[0]).tty
+        } catch { return nil }
+        super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    func close() {
+        processExited = true
+        ttyName = nil
     }
 }
