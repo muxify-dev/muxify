@@ -195,10 +195,9 @@ final class TopicsTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
         _ = NSApplication.shared
         let snapshot = TmuxSnapshot(windows: [window("@1", session: "$1", topic: "here")], clients: [], panes: [], serverRunning: true, serverID: "test")
-        let link = FakeEnvironmentLink()
+        let link = FakeEnvironmentLink(tmux: FakeTmux(snapshot))
         link.initial = [.topics(TopicContents(records: [TopicRecord(id: "here", title: "Here"), TopicRecord(id: "there", title: "There")])),
                         .snapshot(snapshot)]
-        link.snapshotAnswer = snapshot
         let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
         store.handle(try XCTUnwrap(URL(string: "muxify://select?topic=there")))
         store.startLinkForTesting()

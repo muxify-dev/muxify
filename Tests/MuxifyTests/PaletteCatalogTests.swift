@@ -110,7 +110,7 @@ final class PaletteCatalogTests: XCTestCase {
                           folders: .local, at: Date(timeIntervalSince1970: 10))
         _ = visits.record(window("@2", session: "c", directory: "/charlie"), group: .noTopic, sessionPaths: paths,
                           folders: .local, at: Date(timeIntervalSince1970: 20))
-        var catalog = PaletteCatalog(windows: [], agents: [], sessionPaths: paths, visits: visits)
+        var catalog = PaletteCatalog(windows: [], agents: [], sessionPaths: paths, visits: visits, now: Date())
         func order(_ query: String) -> [String] {
             catalog.addSessionList(topic: "target", query: query, rows: rows, rules: .standard).rows.map(\.title.text)
         }

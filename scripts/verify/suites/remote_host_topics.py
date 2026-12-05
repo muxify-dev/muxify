@@ -152,6 +152,7 @@ exec /bin/sh -c "$command"
         self.use('serving')
         for row in [self.the_window_shows_the_topics_that_muxify_topic_wrote_on_the_host,
                     self.browser_commands_in_a_host_pane_are_served_by_the_windows_browser_without_taking_focus,
+                    self.window_open_in_a_host_pane_shows_that_window,
                     self.the_git_view_shows_the_hosts_changes_and_diff_and_follows_a_change_on_the_host,
                     self.a_dropped_file_is_pasted_as_a_path_on_the_host]:
             with self.subTest(row.__name__):
@@ -190,15 +191,14 @@ exec /bin/sh -c "$command"
              'the Remote App Window\'s Browser does not keep the Tab that the Host Pane opened')
         self.assertEqual(self.s.driver('responder')['responders'], before, 'a Browser command from the Host moved the focus')
 
-    def test_window_open_in_a_host_pane_shows_that_window(self):
-        self.use('serving')
-        self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topics')
+    def window_open_in_a_host_pane_shows_that_window(self):
         self.host_server_socket()
         session = next(line.split()[0] for line in self.s.tmux('list-sessions', '-F', '#{session_id} #{@muxify_topic}').splitlines()
                        if line.split()[1:] == [self.before_launch])
         # A Window that the Terminal does not show, in a Session of a Topic In Play.
         window, pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id} #{pane_id}', '-t', session + ':', '-n', 'shown',
                                    '/bin/sh').split()
+        self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
 
         self.agent_ok(pane, 'window', 'open')
         def terminal():

@@ -8,7 +8,7 @@ field's accessibility actions for the keys (UI/CommandPaletteView.swift).
 
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -65,15 +65,9 @@ class PaletteFixture(unittest.TestCase):
         self.addCleanup(self.select, self.base)
         return window
 
-    def records(self):
-        return list(self.store.records().values())
-
     def record(self, name):
         return self.store.get(name)
 
     def text(self, key, rs):
         row = self.s.row(key, rs)
         return row.get('accessibilityLabel', '') + row.get('accessibilityValue', '')
-
-    def press_key(self, symbol):
-        wait(lambda: self.s.driver('action', 'quick-switch-input', 'Press ' + symbol)['pressed'], 'the app offers no Press ' + symbol)

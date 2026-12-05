@@ -14,10 +14,11 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     /// serves, its publisher does both.
     let publishesChanges = false
     let environment: RemoteEnvironment
-    private let tmuxEvents = TmuxEvents()
+    private let tmuxEvents: TmuxEvents
 
-    init(environment: RemoteEnvironment, sshExecutable: String = "/usr/bin/ssh") {
+    init(environment: RemoteEnvironment, sshExecutable: String = "/usr/bin/ssh", scheduler: any Scheduler = SystemScheduler.shared) {
         self.environment = environment
+        tmuxEvents = TmuxEvents(scheduler: scheduler)
         super.init { try TmuxConnection(environment: environment, sshExecutable: sshExecutable) }
         tmuxEvents.onEvent = { [weak self] _ in self?.events.send(.changed) }
     }

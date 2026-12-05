@@ -12,7 +12,6 @@ Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.chat_view_rows
 """
 
-import json
 import os
 import pathlib
 import shutil
@@ -21,7 +20,6 @@ import subprocess
 import sys
 import time
 import unittest
-import uuid
 
 from scripts.verify.sandbox import Sandbox, wait, e2e
 
@@ -35,9 +33,6 @@ ICON = 'toggle-chat-view'
 # What the fixture's Entries are, as `muxify agent conversation --tools` prints them: 1 is a Bash call that 2 answers, 4 the
 # Agent call that 5 answers, 6 the compaction's summary after its Marker, 7 the interrupt after its Marker.
 BASH_ROW, BASH_RESULT = 'chat-row-1', 'scrubbed 222'
-THREAD_ROW = 'chat-row-4'
-SUB_AGENT_FIRST_USER_TEXT = 'scrubbed 2'
-FIRST_USER_TEXT = 'scrubbed 25'
 # The feed opens a conversation with its last 200 Entries.
 OPEN_COUNT = 200
 # The median `seconds` of `scroll by=600 steps=20` on the Sidebar's Topics list in the `sidebar_pager_scroll` fixture, on
@@ -120,68 +115,6 @@ class ChatViewRows(unittest.TestCase):
     def snapshot(self, name):
         self.s.act('snapshot', '', str(self.snapshots/(name + '.png')))
 
-    def append_user_records(self, transcript, texts):
-        """User records in the shape of the fixture's own, as Claude Code appends them."""
-        record = next(json.loads(line) for line in FIXTURE.read_text().splitlines()
-                      if '"type": "user"' in line or '"type":"user"' in line)
-        with transcript.open('a') as file:
-            for text in texts:
-                record.update(uuid=str(uuid.uuid4()), timestamp=time.strftime('%Y-%m-%dT%H:%M:%S.000Z', time.gmtime()),
-                              message=dict(role='user', content=text))
-                record.pop('isMeta', None)
-                file.write(json.dumps(record) + '\n')
-
-    def test_tool_call_and_result_are_one_closed_row(self):
-        rs = self.show_chat_view(self.window, self.agent)
-        rs = self.s.wait_rows(lambda rs: self.s.has(BASH_ROW, rs) and self.s.has(THREAD_ROW, rs), 'the tool rows did not show')
-        entry_rows = self.entry_rows(rs)
-        # Entries after 8 are those that other checks append.
-        self.assertEqual([i for i in entry_rows if index_of(i) <= 8], ['chat-row-0', BASH_ROW, 'chat-row-3', THREAD_ROW, 'chat-row-8'],
-                         'a tool result has a row of its own, or a call has none')
-        row = self.s.row(BASH_ROW, rs)
-        self.assertEqual(row.get('accessibilityValue'), 'closed')
-        self.assertNotIn(BASH_RESULT, ''.join(r.get('accessibilityLabel', '') for r in rs), 'a closed row shows its result')
-        self.snapshot('tool-row-closed')
-
-        self.s.act('press', BASH_ROW)
-        rs = self.s.wait_rows(lambda rs: self.s.row(BASH_ROW, rs).get('accessibilityValue') == 'open', 'the tool row did not open')
-        self.assertIn(BASH_RESULT, self.s.row(BASH_ROW, rs).get('accessibilityLabel', ''), 'the open row does not show its result')
-        self.snapshot('tool-row-open')
-        self.s.act('press', BASH_ROW)
-        self.s.wait_rows(lambda rs: self.s.row(BASH_ROW, rs).get('accessibilityValue') == 'closed', 'the tool row did not close')
-
-    def test_thread_row_opens_the_sub_agent_chat(self):
-        self.show_chat_view(self.window, self.agent)
-        rs = self.s.wait_rows(lambda rs: self.s.has(THREAD_ROW, rs), 'the thread row did not show')
-        self.assertTrue(self.s.row(THREAD_ROW, rs).get('accessibilityLabel', '').startswith('Sub-agent'))
-        self.s.act('press', THREAD_ROW)
-        rs = self.s.wait_rows(lambda rs: self.s.has('chat-thread-back', rs)
-                              and self.s.row('chat-row-0', rs).get('accessibilityLabel') == SUB_AGENT_FIRST_USER_TEXT,
-                              "the sub-agent's chat did not open with a way back", seconds=20)
-        self.assertNotIn('chat-status', [r.get('accessibilityIdentifier') for r in rs], "the parent's Status line covers the way back")
-        self.snapshot('thread-open')
-
-        self.s.act('press', 'chat-thread-back')
-        self.s.wait_rows(lambda rs: not self.s.has('chat-thread-back', rs)
-                         and self.s.row('chat-row-0', rs).get('accessibilityLabel') == FIRST_USER_TEXT,
-                         "the way back did not show the parent's chat")
-
-    def test_new_entries_pill_shows_when_scrolled_up(self):
-        rs = self.show_chat_view(self.pill_window, self.pill_agent)
-        rs = self.s.wait_rows(lambda rs: len(self.entry_rows(rs)) > 30, 'the conversation for the pill did not open')
-        self.assertFalse(self.s.has('chat-new-entries', rs), 'the pill shows at the end of the list')
-        self.s.act('scroll', 'chat-view', from_end=800)
-        texts = ['pill check %d %s' % (n, uuid.uuid4().hex[:6]) for n in range(3)]
-        self.append_user_records(self.pill_transcript, texts)
-        rs = self.s.wait_rows(lambda rs: self.s.row('chat-new-entries', rs).get('accessibilityTitle') == '↓ 3 new'
-                              or self.s.row('chat-new-entries', rs).get('accessibilityLabel') == '↓ 3 new',
-                              lambda: 'no "↓ 3 new": %s' % self.s.row('chat-new-entries'), seconds=10)
-        self.snapshot('new-entries-pill')
-        self.s.act('press', 'chat-new-entries')
-        self.s.wait_rows(lambda rs: not self.s.has('chat-new-entries', rs), 'the pill stayed after it took the list to the end')
-
-    # Perf
-
     @e2e('perf:large-transcript')
     def test_the_11_mb_conversation_draws_its_last_row_within_500_ms_of_the_switch_and_scrolls_without_lag(self):
         """Each row shows the big Agent Pane in the Chat View itself, and its clean-ups run when it ends, so no row
@@ -235,22 +168,6 @@ class ChatViewRows(unittest.TestCase):
         print('chat_view_rows: scroll of 600 points in 20 steps: %s s, median %.3f s, baseline %.3f s'
               % ([round(r, 3) for r in runs], median, BASELINE_SCROLL_SECONDS), file=sys.stderr)
         self.assertLessEqual(median, 1.5 * BASELINE_SCROLL_SECONDS, 'the scroll lags: %s' % runs)
-
-    def test_an_append_draws_only_the_new_row(self):
-        rs = self.show_chat_view(self.window, self.agent)
-        self.s.act('scroll', 'chat-view', from_end=0)
-        # Let the rows that the switch made settle before the count starts.
-        time.sleep(1)
-        self.s.driver('counts', reset=True)
-        text = 'appended for the count %s' % uuid.uuid4().hex[:6]
-        self.append_user_records(self.transcript, [text])
-        self.s.wait_rows(lambda rs: any(text == r.get('accessibilityLabel') for r in rs), 'the appended Entry did not show')
-        time.sleep(1)
-        counts = self.s.driver('counts', reset=True)['counts']
-        print('chat_view_rows: rows drawn for one append: %s' % counts.get('ChatRow', 0), file=sys.stderr)
-        # The new row; the Status line is SwiftUI and counts as no ChatRow.
-        self.assertLessEqual(counts.get('ChatRow', 0), 1, 'an append drew old rows again: %s' % counts)
-
 
 if __name__ == '__main__':
     unittest.main()

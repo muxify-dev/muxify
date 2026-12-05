@@ -23,7 +23,8 @@ final class TerminalSurfaceView: NSView {
     /// The occlusion last sent to libghostty; nil before the first.
     private var isWindowVisible: Bool?
     /// Coalesces the bursts of screen-parameter changes a wake brings into one display sync.
-    private var displaySync: DispatchWorkItem?
+    private var displaySync: Scheduled?
+    private let scheduler: any Scheduler
     private(set) var isHandlingKeyDown = false
 
     static func from(_ userdata: UnsafeMutableRawPointer?) -> TerminalSurfaceView? {
@@ -31,7 +32,9 @@ final class TerminalSurfaceView: NSView {
         return Unmanaged<TerminalSurfaceView>.fromOpaque(userdata).takeUnretainedValue()
     }
 
-    init?(command: String, workingDirectory: String?, delegate: GhosttyRuntimeDelegate) {
+    init?(command: String, workingDirectory: String?, delegate: GhosttyRuntimeDelegate,
+          scheduler: any Scheduler = SystemScheduler.shared) {
+        self.scheduler = scheduler
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         self.delegate = delegate
         guard let app = GhosttyRuntime.shared.app else { return nil }
@@ -212,9 +215,7 @@ final class TerminalSurfaceView: NSView {
     /// A wake brings a burst of screen-parameter changes; sync once, after the burst settles.
     private func scheduleDisplaySync(reason: String) {
         displaySync?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.syncDisplay(reason: reason) }
-        displaySync = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: work)
+        displaySync = scheduler.after(.milliseconds(500)) { [weak self] in self?.syncDisplay(reason: reason) }
     }
 
     /// Gives libghostty the window's display again, which creates a display link that is missing, and asks it to

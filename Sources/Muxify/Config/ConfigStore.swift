@@ -19,24 +19,25 @@ final class ConfigStore {
     var problemsDismissed = false
 
     @ObservationIgnored private var filesStamp = ""
-    @ObservationIgnored private var watcher: Timer?
+    @ObservationIgnored private var watcher: Scheduled?
+    @ObservationIgnored private let scheduler: any Scheduler
     /// Only the app's own store turns Diagnostics on or off and applies `update`, so a store in a test never starts
     /// either.
     private let appliesAppSettings: Bool
 
-    init(path: String = MuxifyPaths().configFile.path, appliesAppSettings: Bool = false) {
+    init(path: String = MuxifyPaths().configFile.path, appliesAppSettings: Bool = false,
+         scheduler: any Scheduler = SystemScheduler.shared) {
         self.path = path
         self.appliesAppSettings = appliesAppSettings
+        self.scheduler = scheduler
         load()
         filesStamp = stampFiles()
     }
 
     /// Must run before any terminal is created.
-    func start() {
+    @MainActor func start() {
         GhosttyRuntime.shared.start(ghosttyConfigFile: config.ghosttyConfigFile, theme: config.ghosttyTheme)
-        watcher = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            self?.reloadIfFilesChanged()
-        }
+        watcher = scheduler.every(.seconds(2)) { [weak self] in self?.reloadIfFilesChanged() }
     }
 
     /// One look of the watcher: reloads when a watched file changed since the last read. Returns whether it reloaded.

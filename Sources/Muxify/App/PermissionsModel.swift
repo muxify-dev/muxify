@@ -23,13 +23,16 @@ final class PermissionsModel {
     /// So an automatic check believes a missing Local Network only when it is still missing this long after.
     @ObservationIgnored private let localNetworkRecheck: TimeInterval
     @ObservationIgnored private let interval: TimeInterval
+    @ObservationIgnored private let scheduler: any Scheduler
     @ObservationIgnored private let runCheck: @Sendable () -> GrantReport?
     /// Shows the window. The model calls it only while Muxify is the active app.
     @ObservationIgnored var showWindow: () -> Void = {}
 
     init(defaults: UserDefaults, localNetworkRecheck: TimeInterval = 15, interval: TimeInterval = 60,
+         scheduler: any Scheduler = SystemScheduler.shared,
          runCheck: @escaping @Sendable () -> GrantReport? = { SessionHelper.check() }) {
         self.defaults = defaults
+        self.scheduler = scheduler
         self.localNetworkRecheck = localNetworkRecheck
         self.interval = interval
         self.runCheck = runCheck
@@ -48,7 +51,7 @@ final class PermissionsModel {
     }
 
     private func checkIfDue() {
-        guard Date().timeIntervalSince(lastCheck) >= interval else { return }
+        guard scheduler.now.timeIntervalSince(lastCheck) >= interval else { return }
         check(confirmingLocalNetwork: true)
     }
 
@@ -60,7 +63,7 @@ final class PermissionsModel {
     private func check(confirmingLocalNetwork: Bool) {
         guard !isChecking else { return }
         isChecking = true
-        lastCheck = Date()
+        lastCheck = scheduler.now
         let run = runCheck, recheck = localNetworkRecheck
         Task {
             let report = await Task.detached {

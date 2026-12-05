@@ -142,12 +142,6 @@ final class PaletteTagsTests: XCTestCase {
     /// `topics.tags` of the store tests, in this Config order.
     private let tagsConfig = "topics:\n  tags:\n    release: {}\n    backend: {}\n    ops: {}\n    docs: {}\n"
 
-    private func tagged(_ id: String, _ names: [String]) -> TopicRecord {
-        var record = TopicRecord(id: id, title: id)
-        record.tags = Set(names.map(tag))
-        return record
-    }
-
     @MainActor
     private func tagRowIDs(_ store: WorkspaceStore) -> [String] {
         store.palette.results.rows.map(\.id).filter { $0.hasPrefix("tag-") }
@@ -161,10 +155,10 @@ final class PaletteTagsTests: XCTestCase {
     }
 
     @MainActor
-    func testALoneHashInNewTopicListsEveryConfigTagInConfigOrderAlsoTheOnesNoTopicHas() {
-        let link = FakeEnvironmentLink()
-        link.initial = [.topics(TopicContents(records: [tagged("open", ["release", "backend"])]))]
-        let store = store(on: link, config: tagsConfig)
+    func testALoneHashInNewTopicListsEveryConfigTagInConfigOrderAlsoTheOnesNoTopicHas() async throws {
+        let app = try AppHarness(self, config: tagsConfig, topics: [AppHarness.topic("open", tags: ["release", "backend"])])
+        try await app.recordsRead()
+        let store = app.store
         store.presentNewTopic()
         store.palette.query = "Ship it #"
         XCTAssertEqual(tagRowIDs(store), ["tag-release", "tag-backend", "tag-ops", "tag-docs"])
@@ -172,10 +166,10 @@ final class PaletteTagsTests: XCTestCase {
     }
 
     @MainActor
-    func testReturnOrTabOnATagRowMakesAChipAlsoOfATagThatNoTopicHasAndTakesTheDraftOutOfTheField() {
-        let link = FakeEnvironmentLink()
-        link.initial = [.topics(TopicContents(records: [tagged("open", ["release"])]))]
-        let store = store(on: link, config: tagsConfig)
+    func testReturnOrTabOnATagRowMakesAChipAlsoOfATagThatNoTopicHasAndTakesTheDraftOutOfTheField() async throws {
+        let app = try AppHarness(self, config: tagsConfig, topics: [AppHarness.topic("open", tags: ["release"])])
+        try await app.recordsRead()
+        let (store, link) = (app.store, app.link)
         store.presentNewTopic()
         store.palette.query = "Ship it #rel"
         XCTAssertEqual(tagRowIDs(store).first, "tag-release")
@@ -183,7 +177,7 @@ final class PaletteTagsTests: XCTestCase {
         XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("release")], "↩ on the Tag row did not make a chip")
         XCTAssertEqual(store.palette.query, "Ship it ")
         XCTAssertEqual(tagRowIDs(store), [], "the Tag rows stay without a draft")
-        XCTAssertEqual(link.requests, [], "↩ on a Tag row made the Topic")
+        XCTAssertTrue(app.sentNothing, "↩ on a Tag row made the Topic")
 
         store.palette.query = "Ship it #doc"
         XCTAssertEqual(tagRowIDs(store), ["tag-docs"], "the Tag that no record has is not suggested")
@@ -193,10 +187,10 @@ final class PaletteTagsTests: XCTestCase {
     }
 
     @MainActor
-    func testEditTagsWritesTheChipsThatTheKeysLeaveAndAnEmptyFieldRemovesEveryTag() async {
-        let link = FakeEnvironmentLink()
-        link.initial = [.topics(TopicContents(records: [tagged("keys", ["release", "backend", "ops"]), tagged("empty", ["ops", "backend"])]))]
-        let store = store(on: link, config: tagsConfig)
+    func testEditTagsWritesTheChipsThatTheKeysLeaveAndAnEmptyFieldRemovesEveryTag() async throws {
+        let app = try AppHarness(self, config: tagsConfig, topics: [AppHarness.topic("keys", tags: ["release", "backend", "ops"]), AppHarness.topic("empty", tags: ["ops", "backend"])])
+        try await app.recordsRead()
+        let (store, link) = (app.store, app.link)
 
         store.presentEditTags(of: "keys")
         XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("release"), tag("backend"), tag("ops")])
@@ -206,6 +200,7 @@ final class PaletteTagsTests: XCTestCase {
         store.palette.acceptSelected()
         let rest = await sent(1, on: link, by: store)
         XCTAssertEqual(rest, EnvironmentRequest(.tags(.set([tag("release"), tag("backend")])), target: .topic(.id("keys"))))
+        XCTAssertEqual(try app.record("keys")?.tags, [tag("release"), tag("backend")])
         XCTAssertFalse(store.palette.isOpen, "↩ did not close Edit Tags")
 
         store.presentEditTags(of: "empty")
@@ -220,13 +215,14 @@ final class PaletteTagsTests: XCTestCase {
         store.palette.acceptSelected()
         let none = await sent(2, on: link, by: store)
         XCTAssertEqual(none, EnvironmentRequest(.tags(.set([])), target: .topic(.id("empty"))))
+        XCTAssertEqual(try app.record("empty")?.tags, [])
     }
 
     @MainActor
-    func testEditTagsKeepsATagTheConfigNoLongerDefinesAsAChipThatItRemovesButNeverAddsAgain() async {
-        let link = FakeEnvironmentLink()
-        link.initial = [.topics(TopicContents(records: [tagged("orphan", ["ops", "gone"])]))]
-        let store = store(on: link, config: tagsConfig)
+    func testEditTagsKeepsATagTheConfigNoLongerDefinesAsAChipThatItRemovesButNeverAddsAgain() async throws {
+        let app = try AppHarness(self, config: tagsConfig, topics: [AppHarness.topic("orphan", tags: ["ops", "gone"])])
+        try await app.recordsRead()
+        let (store, link) = (app.store, app.link)
         store.presentEditTags(of: "orphan")
         XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("ops"), tag("gone")])
         store.palette.back()
@@ -237,18 +233,19 @@ final class PaletteTagsTests: XCTestCase {
         XCTAssertEqual(store.palette.stepNote, "gone is not a Tag in topics.tags. Remove it, or add the Tag to the Config.")
         store.palette.acceptSelected()
         XCTAssertEqual(store.palette.flow?.tagField?.chipField.chips, [tag("ops")])
-        XCTAssertEqual(link.requests, [], "↩ wrote with a refused word in the field")
+        XCTAssertTrue(app.sentNothing, "↩ wrote with a refused word in the field")
         store.palette.query = ""
         store.palette.acceptSelected()
         let request = await sent(1, on: link, by: store)
         XCTAssertEqual(request, EnvironmentRequest(.tags(.set([tag("ops")])), target: .topic(.id("orphan"))))
+        XCTAssertEqual(try app.record("orphan")?.tags, [tag("ops")])
     }
 
     @MainActor
-    func testWithNoTopicsTagsNewTopicKeepsHashWordsInTheTitleAndEditTagsIsNotOffered() async {
-        let link = FakeEnvironmentLink()
-        link.initial = [.topics(TopicContents(records: [tagged("active", ["ops"])]))]
-        let store = store(on: link)
+    func testWithNoTopicsTagsNewTopicKeepsHashWordsInTheTitleAndEditTagsIsNotOffered() async throws {
+        let app = try AppHarness(self, config: "", topics: [AppHarness.topic("active", tags: ["ops"])])
+        try await app.recordsRead()
+        let (store, link) = (app.store, app.link)
         store.showTopic(.topic("active"))
         XCTAssertTrue(store.palette.commands.contains(.renameTopic), "the Topic is not active")
         XCTAssertFalse(store.palette.commands.contains(.editTags), "Edit Tags… is offered with no topics.tags")
@@ -260,5 +257,68 @@ final class PaletteTagsTests: XCTestCase {
         store.palette.acceptSelected()
         let request = await sent(1, on: link, by: store)
         XCTAssertEqual(request, EnvironmentRequest(.create(title: "Fix #123 #ops", tags: nil)))
+        XCTAssertEqual(try app.topics.read().records.first { $0.id != "active" }?.title, "Fix #123 #ops")
+    }
+
+    // MARK: The App Window
+
+    /// The Config Tags of the Tag steps, in this order.
+    private let appTags = "topics:\n  tags:\n" + ["release", "backend", "writing", "ops", "qa", "docs"].map { "    \($0): {}\n" }.joined()
+
+    @MainActor
+    func testReturnInNewTopicWritesTheTitleAndTheTagsAndGoesOnToAddASession() async throws {
+        let app = try AppHarness(self, config: appTags)
+        try await app.show(app.session("base"))
+        app.palette.run("New Topic")
+        XCTAssertEqual(app.palette.breadcrumb?.contains("New Topic"), true, "New Topic did not open")
+        app.palette.type("Ship it #docs")
+        app.palette.space()
+        XCTAssertEqual(app.palette.chips, ["docs"], "a space did not make a chip")
+        app.palette.type("Ship it #qa ")
+        app.palette.accept()
+        await app.sent(1)
+        let made = try XCTUnwrap(app.topics.read().records.first, "New Topic did not write a record")
+        XCTAssertEqual(made.title, "Ship it")
+        XCTAssertEqual(made.tags, [tag("docs"), tag("qa")])
+        await app.until("New Topic did not go on to Add a Session: \(app.palette.breadcrumb ?? "none")") {
+            app.palette.breadcrumb?.contains("Add a Session") == true
+        }
+    }
+
+    @MainActor
+    func testReturnInEditTagsWritesTheChipsInConfigOrderAndTheTypedTags() async throws {
+        let app = try AppHarness(self, config: appTags)
+        try await app.showTopic("ed-write", tags: ["ops", "backend"])
+        app.palette.run("Edit Tags…")
+        XCTAssertEqual(app.palette.breadcrumb?.contains("ed-write › Edit Tags"), true, app.palette.breadcrumb ?? "Edit Tags did not open")
+        XCTAssertEqual(app.palette.chips, ["backend", "ops"], "Edit Tags did not open with the Tags as chips, in Config order")
+        app.palette.type("qa")
+        app.palette.space()
+        XCTAssertEqual(app.palette.chips, ["backend", "ops", "qa"], "a space did not make a chip")
+        app.palette.type("#Docs ")
+        app.palette.accept()
+        await app.sent(1)
+        XCTAssertFalse(app.palette.isOpen, "Return did not save and close")
+        XCTAssertEqual(try app.record("ed-write")?.tags, [tag("backend"), tag("docs"), tag("ops"), tag("qa")])
+    }
+
+    @MainActor
+    func testReturnOnATagRowInGoToFiltersByTheTagAndBackRemovesTheFilter() async throws {
+        let app = try AppHarness(self, config: "topics:\n  tags:\n    gssect: {}\n    gfilter: {}\n    gplain: {color: green}\n    gempty: {}\n",
+                                 topics: [AppHarness.topic("gf-open", order: 11, tags: ["gfilter"]),
+                                          AppHarness.topic("gf-settled", order: 13, tags: ["gfilter"], settledAt: "2026-01-01T00:00:00Z"),
+                                          AppHarness.topic("gf-other", order: 14)])
+        try await app.show(app.session("base"))
+        app.palette.open(.goTo, query: "#gfilter")
+        app.palette.press("tag-gfilter")
+        XCTAssertEqual(app.palette.chips, ["gfilter"], "Return on the Tag row did not make it a filter chip")
+        XCTAssertEqual(app.palette.breadcrumb?.contains("Go to… › #gfilter"), true, app.palette.breadcrumb ?? "no breadcrumb")
+        XCTAssertEqual(app.palette.query, "", "the filter did not clear the query")
+        XCTAssertEqual(app.palette.rowIDs.sorted(), ["topic-gf-open", "topic-gf-settled"],
+                       "the filter does not show exactly the Topics with the Tag, Settled too")
+        app.palette.back()
+        XCTAssertEqual(app.palette.chips, [], "Back did not remove the filter chip")
+        XCTAssertTrue(app.palette.isOpen, "Back closed Go to…")
+        XCTAssertNil(app.palette.breadcrumb, "the breadcrumb stayed after the filter went")
     }
 }

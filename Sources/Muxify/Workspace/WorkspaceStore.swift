@@ -69,7 +69,7 @@ final class WorkspaceStore {
             found(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases))
         }
         // A closed remote master cannot run the look; the last saved one shows.
-        guard link.isOnThisMac || (isLinked && surface != nil) else { return }
+        guard link.isOnThisMac || (isLinked && terminal != nil) else { return }
         send({ try await $0.sessionPathOutput(roots: roots, arguments: arguments) }) { result in
             switch result {
             case .success(let output?):
@@ -117,7 +117,7 @@ final class WorkspaceStore {
     func showEmptyTopic(_ id: String) {
         route(.go(.emptyTopic(.topic(id))))
         sidebarMode = .board
-        if !palette.isOpen { surface?.window?.makeFirstResponder(nil) }
+        if !palette.isOpen { terminal?.window?.makeFirstResponder(nil) }
     }
 
     private(set) var changingTopic = false {
@@ -167,7 +167,7 @@ final class WorkspaceStore {
     /// page or a text field, as typed keys are. From the terminal, or from a view that takes no text, it goes to
     /// the prompt of the active Pane as one shell word.
     func paste(_ text: String, into responder: NSResponder?) {
-        if !(responder is TerminalSurfaceView), let input = responder as? NSTextInputClient {
+        if !(responder is any Terminal), let input = responder as? NSTextInputClient {
             input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
             return
         }
@@ -180,7 +180,7 @@ final class WorkspaceStore {
             showGoFailure("No Window is selected.")
             return
         }
-        sendView(.sendKeys(target: pane, keys: [text], literal: true, client: clientTTY ?? surface?.ttyName)) { [weak self] result in
+        sendView(.sendKeys(target: pane, keys: [text], literal: true, client: clientTTY ?? terminalTTY)) { [weak self] result in
             if case .failure(let error) = result { self?.showGoFailure(String(describing: error)) }
         }
     }
@@ -206,11 +206,11 @@ final class WorkspaceStore {
     /// a Session has gets +2. A second press before the snapshot shows the Session does nothing.
     private func startSession(in directory: Folder, named name: String) {
         // A Remote Environment with no Session has no connection to run the request on: a new one starts the Session.
-        if !link.isOnThisMac, surface == nil {
+        if !link.isOnThisMac, terminal == nil {
             transition(to: activeEnvironment, newSession: RemoteSSH.NewSession(name: name, folder: directory.path))
             return
         }
-        pendingOpenings[directory] = (name, Date().addingTimeInterval(5))
+        pendingOpenings[directory] = (name, scheduler.now.addingTimeInterval(5))
         perform(EnvironmentRequest(.newSession(sessionPath: directory.path, name: name)), presenting: .newSession(directory))
     }
 
@@ -664,7 +664,7 @@ final class WorkspaceStore {
                           keepingHistory: keepingHistory)
             let token = palette.invocation
             let environment = generation
-            let tty = clientTTY ?? surface?.ttyName
+            let tty = clientTTY ?? terminalTTY
             let link = self.link
             Task {
                 let read: Result<TmuxSnapshot, Error>
@@ -868,7 +868,7 @@ final class WorkspaceStore {
         changingTopic = true
         topicEditGeneration += 1
         // A Remote Environment's client is on the remote server; the local terminal's tty names nothing there.
-        var client = link.isOnThisMac ? clientTTY ?? surface?.ttyName : clientTTY
+        var client = link.isOnThisMac ? clientTTY ?? terminalTTY : clientTTY
         // Reopen at launch leaves the Location where it is, so no client switches to the Topic.
         if case .reopenedAtLaunch = presentation { client = nil }
         let service = environmentService()
@@ -983,7 +983,7 @@ final class WorkspaceStore {
                     // A new tmux Window or Session names no Topic and leaves the Sidebar in its mode.
                     if change.topicID != nil { sidebarMode = .board }
                     moveFocusIntoWindow()
-                    if surface == nil || surface?.processExited == true {
+                    if !terminalRuns {
                         do {
                             if let window = try windows.first(where: { $0.id == id.rawValue })
                                 ?? link.snapshotNow().windows.first(where: { $0.id == id.rawValue }) {
@@ -1001,7 +1001,7 @@ final class WorkspaceStore {
         var changed = false
         if case .changed = response { changed = true }
         // After the last Reopen at launch, an App Window with no Session offers Start a Session… as it would have.
-        refresh(attachIfNeeded: (changed || reopenedLast) && surface == nil)
+        refresh(attachIfNeeded: (changed || reopenedLast) && !hasTerminalView)
     }
 
     /// Writes the remembered Sessions that wait for their write delay, after the writes that already run.
@@ -1039,7 +1039,7 @@ final class WorkspaceStore {
         let group = TopicGroupID.visited(window, open: Set(records.filter { $0.settledAt == nil }.map(\.id)))
         // A mutating call on `visits` notifies its readers even when it records nothing, and this runs on each refresh.
         var log = visits
-        let now = Date()
+        let now = scheduler.now
         let stamped = log.record(window, group: group, sessionPaths: sessionPaths, folders: folders, at: now)
         guard !stamped.isEmpty else { return }
         visits = log
@@ -1065,7 +1065,7 @@ final class WorkspaceStore {
     }
 
     func recordRun(of command: PaletteCommand) {
-        let now = Date()
+        let now = scheduler.now
         commandRuns[command] = now
         visitWrites.async { [commandRunStore] in try? commandRunStore.add(command.storedName, at: now) }
     }
@@ -1224,7 +1224,7 @@ final class WorkspaceStore {
         syncChatView()
         let previousID = old?.windowID?.rawValue
         guard selectedWindowID != previousID else { return }
-        SwitchPace.moved()
+        SwitchPace.moved(now: scheduler.now)
         // A Window starts in its Terminal, as moveFocusIntoWindow gives it, not in the side the last Window used.
         lastFocus = nil
         paneFinder.close()
@@ -1238,7 +1238,16 @@ final class WorkspaceStore {
         }
     }
 
-    private(set) var surface: TerminalSurfaceView?
+    /// The Terminal that the last attach made, live or with its process ended; nil before an attach and after a close.
+    private(set) var terminal: (any Terminal)?
+    /// Makes the Terminal of each attach.
+    @ObservationIgnored private let terminals: Terminals
+    /// The tty of the Terminal's Client.
+    private var terminalTTY: String? { terminal?.ttyName }
+    /// Whether a Terminal is there, live or with its process ended.
+    var hasTerminalView: Bool { terminal != nil }
+    /// Whether a Terminal runs its Client.
+    private var terminalRuns: Bool { terminal.map { !$0.processExited } ?? false }
     private(set) var terminalMessage: String?
     private(set) var activeEnvironment: RemoteEnvironment?
     private(set) var environmentStatus = "Local"
@@ -1254,11 +1263,11 @@ final class WorkspaceStore {
     /// when that machine has one, else the local Config.
     var config: Config { remoteConfig?.config ?? configStore.config }
     /// From the last look at `sessions.paths` on the Environment's machine.
-    let palette = CommandPalette()
-    let pills = Pills()
+    let palette: CommandPalette
+    let pills: Pills
     /// Find in Pane, over the Terminal of the current Window.
     let paneFinder = PaneFinder()
-    let hintHold = HintHold()
+    let hintHold: HintHold
     var isRemote: Bool { activeEnvironment != nil }
     var environmentName: String { activeEnvironment?.name ?? "Local" }
     /// The Ghostty theme's colors; the header and sidebar follow them.
@@ -1341,7 +1350,7 @@ final class WorkspaceStore {
     @ObservationIgnored private var topicSnapshots: [String: TmuxSnapshot] = [:]
     @ObservationIgnored private var rememberedTopics: [String: TopicRecord] = [:]
     @ObservationIgnored private var memoryServerID: String?
-    @ObservationIgnored private var topicPersistWork: [String: DispatchWorkItem] = [:]
+    @ObservationIgnored private var topicPersistWork: [String: Scheduled] = [:]
     /// The Topics whose remembered Sessions are being written now.
     @ObservationIgnored private var persistingTopics: Set<String> = []
     /// Each Window's Git View, made when it first opens and kept while the
@@ -1357,7 +1366,7 @@ final class WorkspaceStore {
     @ObservationIgnored private let copiedCommits = CopiedCommits()
     /// What the Git Views of each Environment last read, shared by every App Window: this one's use its Environment's.
     @ObservationIgnored private let gitReads: GitReadCaches
-    @ObservationIgnored private var persistWork: [String: DispatchWorkItem] = [:]
+    @ObservationIgnored private var persistWork: [String: Scheduled] = [:]
     /// Keep changes dirty until tmux confirms the write, including commands
     /// already submitted when a window closes. Never flush unchanged Browsers
     /// over newer state saved by another App Window.
@@ -1370,7 +1379,7 @@ final class WorkspaceStore {
     /// Sessions a SessionPath row is creating, by directory, until a snapshot lists them or a few seconds pass.
     @ObservationIgnored private var pendingOpenings: [Folder: (name: String, deadline: Date)] = [:]
     /// The 1 s read, for a link that does not publish its changes.
-    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var timer: Scheduled?
     /// Whether the store polls a link that does not publish its changes: once started, not in a store test.
     @ObservationIgnored private var pollsWhenNeeded = false
     /// A change arrived while a Topic change or a read of the Agents held reads back. Nothing polls a link that
@@ -1399,10 +1408,10 @@ final class WorkspaceStore {
     private(set) var topicsUnavailableReason: HostServerUnavailable?
     /// When the Host Server stopped during this attachment, to count 3 within 60 s.
     @ObservationIgnored private var serverStops: [Date] = []
-    /// The time, which a store test sets.
-    @ObservationIgnored var now: () -> Date = Date.init
+    /// The clock of the store and of the models it makes: the system's, or a test's VirtualScheduler.
+    @ObservationIgnored let scheduler: any Scheduler
     private var isTransitioning = false
-    @ObservationIgnored private var reconnectWork: DispatchWorkItem?
+    @ObservationIgnored private var reconnectWork: Scheduled?
     @ObservationIgnored private var reconnectAttempt = 0
     /// The Session of the Terminal's Client at the last read that found it, so its exit can tell a closed Session from a detach.
     @ObservationIgnored private var clientSessionID: String?
@@ -1454,10 +1463,17 @@ final class WorkspaceStore {
     /// cards and what the Sidebar shows. The app passes `.standard`; a test, a suite of its own.
     @ObservationIgnored private let defaults: UserDefaults
 
-    /// `link` makes the link to an Active Environment; a store test passes a fake.
+    /// `link` makes the link to an Active Environment; nil makes the app's, on `scheduler`. A store test passes a fake.
     init(configStore: ConfigStore, environment: RemoteEnvironment? = nil, browserHistory: BrowserHistory = .shared,
          defaults: UserDefaults = .standard, visitStore: VisitStore, gitReads: GitReadCaches = GitReadCaches(),
-         link makeLink: @escaping (RemoteEnvironment?) -> EnvironmentLink = EnvironmentLinks.make) {
+         scheduler: any Scheduler = SystemScheduler.shared, terminals: Terminals = .ghostty,
+         link makeLink: ((RemoteEnvironment?) -> EnvironmentLink)? = nil) {
+        self.scheduler = scheduler
+        self.terminals = terminals
+        let makeLink = makeLink ?? { EnvironmentLinks.make($0, scheduler: scheduler) }
+        palette = CommandPalette(scheduler: scheduler)
+        pills = Pills(scheduler: scheduler)
+        hintHold = HintHold(scheduler: scheduler)
         self.configStore = configStore
         self.gitReads = gitReads
         self.makeLink = makeLink
@@ -1490,16 +1506,14 @@ final class WorkspaceStore {
     func start() {
         guard !started, !isShuttingDown else { return }
         started = true
-        theme = GhosttyRuntime.shared.theme
-        guard GhosttyRuntime.shared.app != nil else {
-            terminalMessage = "libghostty failed to initialize."
+        theme = terminals.theme()
+        if let failure = terminals.failure() {
+            terminalMessage = failure
             return
         }
         installKeyMonitor()
         terminalHost.onFirstResponderChange = { [weak self] in self?.readFocusedPanel() }
-        paneFinder.view = { [weak self] command, completion in self?.sendView(command, completion: completion) ?? false }
-        paneFinder.windowID = { [weak self] in self?.selectedWindowID }
-        paneFinder.styles = { [weak self] in self?.findStyles ?? PaneSearch.Styles(match: "", current: "") }
+        connectPaneFinder()
         // Coming back to Muxify reads the Agents in the Window on screen.
         activationObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
@@ -1518,19 +1532,25 @@ final class WorkspaceStore {
 
     /// Reads the server every second, unless the link publishes its changes itself.
     private func startPolling() {
-        timer?.invalidate()
+        timer?.cancel()
         timer = nil
         guard pollsWhenNeeded, !link.publishesChanges else { return }
-        timer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.refresh() }
-        }
+        timer = scheduler.every(.seconds(1)) { [weak self] in self?.refresh() }
     }
 
     /// For store tests: starts using the link, without the terminal, the key monitor or the poll.
     func startLinkForTesting() {
         guard !started, !isShuttingDown else { return }
         started = true
+        connectPaneFinder()
         startConnection()
+    }
+
+    /// Find in Pane runs its searches on this store's Environment, in the selected Window, with `ui.find_colors`.
+    private func connectPaneFinder() {
+        paneFinder.view = { [weak self] command, completion in self?.sendView(command, completion: completion) ?? false }
+        paneFinder.windowID = { [weak self] in self?.selectedWindowID }
+        paneFinder.styles = { [weak self] in self?.findStyles ?? PaneSearch.Styles(match: "", current: "") }
     }
 
     // MARK: - Environments
@@ -1584,17 +1604,17 @@ final class WorkspaceStore {
         terminalMessage = nil
         guard !isTransitioning else { return }
         isTransitioning = true
-        let oldSurface = surface
+        let oldTerminal = terminal
         let flush = pendingBrowserCommands
         oldLink.stopListening()
         linkSubscription?.cancel()
         linkSubscription = nil
         isLinked = false
-        surface = nil
+        terminal = nil
         terminalHost.show(nil)
         clearServerState()
         connectionCleanup.run(retire: { oldLink.retire(flushing: flush) },
-                              closeSurface: { oldSurface?.close() },
+                              closeSurface: { oldTerminal?.close() },
                               cleanup: { oldLink.cleanup() }) { [weak self] in
             guard let self else { return }
             self.isTransitioning = false
@@ -1680,7 +1700,7 @@ final class WorkspaceStore {
     /// The Host Server stopped while the master lives: it starts again on a new channel, until it has stopped 3
     /// times within 60 s.
     private func serverStopped(lastLine: String) {
-        let time = now()
+        let time = scheduler.now
         serverStops = serverStops.filter { time.timeIntervalSince($0) < 60 } + [time]
         if serverStops.count >= 3 {
             fallBack(.stoppedRepeatedly(lastLine))
@@ -1763,7 +1783,7 @@ final class WorkspaceStore {
         started = false
         pollsWhenNeeded = false
         generation = UUID()
-        timer?.invalidate()
+        timer?.cancel()
         timer = nil
         removeGitViews()
         removeChatViews()
@@ -1779,7 +1799,7 @@ final class WorkspaceStore {
         if let deactivationObserver { NotificationCenter.default.removeObserver(deactivationObserver) }
         deactivationObserver = nil
         let oldLink = link
-        let oldSurface = surface
+        let oldTerminal = terminal
         let flush = pendingBrowserCommands
         browsers.values.forEach { $0.tearDown() }
         browsers.removeAll()
@@ -1787,10 +1807,10 @@ final class WorkspaceStore {
         linkSubscription?.cancel()
         linkSubscription = nil
         isLinked = false
-        surface = nil
+        terminal = nil
         terminalHost.show(nil)
         connectionCleanup.run(retire: { oldLink.retire(flushing: flush) },
-                              closeSurface: { oldSurface?.close() },
+                              closeSurface: { oldTerminal?.close() },
                               cleanup: { oldLink.cleanup() })
         connectionCleanup.whenFinished(completion)
     }
@@ -1814,7 +1834,7 @@ final class WorkspaceStore {
     @discardableResult
     private func sendView(_ command: ViewCommand, completion: ((Result<String, Error>) -> Void)? = nil) -> Bool {
         guard isLinked, !isTransitioning, link.isOnThisMac || isConnected else { return false }
-        if Self.changesFocus(command) { lastFocusCommand = now() }
+        if Self.changesFocus(command) { lastFocusCommand = scheduler.now }
         send({ try await $0.view(command) }) { result in
             if case .failure(let error) = result { Diagnostics.report("tmux command failed: \(error)") }
             completion?(result)
@@ -1873,7 +1893,7 @@ final class WorkspaceStore {
         refreshDeferred = false
         // A closed remote master cannot be polled. Its foreground owner reports
         // a final snapshot; a new attachment owns all subsequent operations.
-        guard link.isOnThisMac || surface != nil else { return }
+        guard link.isOnThisMac || terminal != nil else { return }
         guard !isRefreshing else {
             refreshAgain = true
             return
@@ -1897,7 +1917,7 @@ final class WorkspaceStore {
             let branches = !onThisMac ? TopicBranches() : await Task.detached(priority: .userInitiated) {
                 TopicBranches(records: records, paths: paths.map(Folder.local)) { try? String(contentsOfFile: $0, encoding: .utf8) }
             }.value
-            guard let self, self.generation == current, self.link.isOnThisMac || self.surface != nil else { return }
+            guard let self, self.generation == current, self.link.isOnThisMac || self.terminal != nil else { return }
             self.isRefreshing = false
             switch result {
             case .success(let snapshot):
@@ -1979,7 +1999,7 @@ final class WorkspaceStore {
         if !changingTopic { rememberTopics(in: snapshot) }
         let unresolvedSelectedWindowID = selectedWindow == nil ? selectedWindowID : nil
         if windows != snapshot.windows { windows = snapshot.windows }
-        let now = Date()
+        let now = scheduler.now
         pendingOpenings = pendingOpenings.filter { _, opening in
             now < opening.deadline && !snapshot.windows.contains { $0.sessionName == opening.name }
         }
@@ -1994,13 +2014,13 @@ final class WorkspaceStore {
             DispatchQueue.main.async { [weak self] in self?.drainTopicRequests() }
         }
         if serverRunning != snapshot.serverRunning { serverRunning = snapshot.serverRunning }
-        let ownTTY = clientTTY ?? (link.isOnThisMac ? surface?.ttyName : nil)
-        if link.isOnThisMac, surface?.processExited == false {
+        let ownTTY = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil)
+        if link.isOnThisMac, terminalRuns {
             link.updateLocalClient(snapshot.clients.first { $0.tty == ownTTY && !$0.isControl })
         }
         if case .request(.topic, _)? = router.intent { link.reloadTopics() }
         let facts = routingFacts(snapshot: snapshot, allowAttach: attachIfNeeded)
-        if let command = pendingAttachment, facts.ownClientWindow != nil, surface?.processExited == false {
+        if let command = pendingAttachment, facts.ownClientWindow != nil, terminalRuns {
             pendingAttachment = nil
             route(.commandFinished(command, .success, lastStartedRead: lastStartedRead), facts: facts)
         }
@@ -2011,7 +2031,7 @@ final class WorkspaceStore {
             clientSessionEnded = false
         } else if let session = clientSessionID, snapshot.serverRunning, !windows.contains(where: { $0.sessionID == session }) {
             clientSessionEnded = true
-        } else if clientSessionID != nil, !snapshot.serverRunning, surface == nil, clientExitStatus == 0 {
+        } else if clientSessionID != nil, !snapshot.serverRunning, !hasTerminalView, clientExitStatus == 0 {
             // tmux exits with its last Session, and nothing keeps it running; a detach leaves the server running.
             clientSessionEnded = true
         }
@@ -2052,7 +2072,7 @@ final class WorkspaceStore {
 
         if let exitedAfterRead, readNumber > exitedAfterRead {
             self.exitedAfterRead = nil
-            if surface == nil { _ = followEndedSession() }
+            if !hasTerminalView { _ = followEndedSession() }
         }
     }
 
@@ -2122,7 +2142,8 @@ final class WorkspaceStore {
         let hidesStatusLine = config.statusLine.enabled && link.hidesStatusLineWhenAsked
         guard isLinked, let command = try? link.terminalCommand(args, target: target?.tmuxTarget, picksLatestSession: picksLatestSession,
                                                                 newSession: newSession, hidesStatusLine: hidesStatusLine),
-              let view = TerminalSurfaceView(command: command, workingDirectory: link.isOnThisMac ? target?.path : nil, delegate: self)
+              let view = terminals.make(TerminalLaunch(command: command, workingDirectory: link.isOnThisMac ? target?.path : nil,
+                                                     delegate: self, scheduler: scheduler))
         else {
             terminalMessage = Self.terminalStartFailure
             explainTerminalStartFailure()
@@ -2136,18 +2157,18 @@ final class WorkspaceStore {
         pendingAttachment = intent
         exitedAfterRead = nil
         clientExitStatus = nil
-        let oldSurface = surface
-        surface = view
-        oldSurface?.close()
+        let oldTerminal = terminal
+        terminal = view
+        oldTerminal?.close()
         clientTTY = nil
         terminalMessage = nil
         hasNoSessions = false
         terminalHost.show(view)
         moveFocusIntoWindow()
         let current = generation
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-            guard let self, self.generation == current else { return }
-            self.refresh()
+        scheduler.after(.milliseconds(400)) { [weak self] in
+            guard let self, generation == current else { return }
+            refresh()
         }
     }
 
@@ -2186,7 +2207,7 @@ final class WorkspaceStore {
 
     /// Shows what a `muxify://select` URL names (`muxify session open`, `window open`, `topic open`).
     func select(_ request: SelectRequest) {
-        route(.request(request, at: Date()))
+        route(.request(request, at: scheduler.now))
         if started { refresh() }
     }
 
@@ -2359,13 +2380,13 @@ final class WorkspaceStore {
             guard let window = entryWindow(of: group), let id = WindowID(rawValue: window.id) else { return nil }
             return (group, id)
         })
-        let tty = clientTTY ?? (link.isOnThisMac ? surface?.ttyName : nil)
+        let tty = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil)
         let client = snapshot?.clients.first { $0.tty == tty && !$0.isControl }
         return Router.Facts(windows: windows, ownClientWindow: client.flatMap { WindowID(rawValue: $0.windowID) },
                             records: records, entryWindows: entries, boardSessions: Set(boardSessions.map(\.id)),
-                            hasTerminal: surface != nil && surface?.processExited == false,
+                            hasTerminal: terminalRuns,
                             allowAttach: allowAttach, rememberedWindow: snapshot?.lastWindowID.flatMap(WindowID.init(rawValue:)),
-                            initialWindow: Self.initialWindow(in: windows).flatMap { WindowID(rawValue: $0.id) }, now: Date())
+                            initialWindow: Self.initialWindow(in: windows).flatMap { WindowID(rawValue: $0.id) }, now: scheduler.now)
     }
 
     private func route(_ event: Router.Event, facts: Router.Facts? = nil, target: Target? = nil,
@@ -2424,7 +2445,7 @@ final class WorkspaceStore {
 
     private func executeSwitch(to target: Target, intent: Router.IntentID, onFailure: ((Error) -> Void)? = nil) {
         moveFocusIntoWindow()
-        guard let surface, !surface.processExited, let tty = clientTTY ?? (link.isOnThisMac ? surface.ttyName : nil) else {
+        guard terminalRuns, let tty = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil) else {
             if !link.isOnThisMac {
                 let readsOnArrival: Bool
                 if case .window(let pending) = router.intent, pending.id == intent {
@@ -2459,8 +2480,8 @@ final class WorkspaceStore {
     }
 
     var terminalHasFocus: Bool {
-        guard let surface else { return false }
-        return surface.window?.firstResponder === surface
+        guard let terminal else { return false }
+        return terminal.window?.firstResponder === terminal
     }
 
     /// `keyFocus` as of the last change of the window's first responder, which SwiftUI cannot observe by itself. Nil
@@ -2576,9 +2597,9 @@ final class WorkspaceStore {
             guard let self, panelLayout.shows(.terminal), !palette.isOpen else { return }
             // The Chat View stands in the Terminal's place, so Focus goes to it, not to the Terminal under it.
             if currentGitView?.isOpen != true, chatPane != nil { return currentChatView?.takeFocus() ?? () }
-            guard let surface, !showsPage else { return }
+            guard let terminal, !showsPage else { return }
             expectFocus(in: .terminal)
-            surface.window?.makeFirstResponder(surface)
+            terminal.window?.makeFirstResponder(terminal)
         }
     }
 
@@ -2806,7 +2827,7 @@ final class WorkspaceStore {
     /// The Window's Chat View, made on first use.
     private func chatView(for windowID: String) -> ChatView {
         if let chatView = chatViews[windowID] { return chatView }
-        let chatView = ChatView(windowID: windowID)
+        let chatView = ChatView(windowID: windowID, scheduler: scheduler)
         chatView.watcher = { [weak self] target, after, have, watch, onItems in
             self?.watchConversation(target, after: after, have: have, watch: watch, onItems) ?? EnvironmentSubscription {}
         }
@@ -2939,7 +2960,7 @@ final class WorkspaceStore {
     /// The Window's Git View, made on first use.
     func gitView(for windowID: String) -> GitView {
         if let gitView = gitViews[windowID] { return gitView }
-        let gitView = GitView(windowID: windowID)
+        let gitView = GitView(windowID: windowID, scheduler: scheduler)
         gitView.store = self
         gitView.copiedStore = copiedCommits
         gitView.sharedReads = gitReads.cache(for: activeEnvironment?.name)
@@ -3143,7 +3164,8 @@ final class WorkspaceStore {
     func browser(for windowID: String) -> Browser {
         if let browser = browsers[windowID] { return browser }
         let stored = windows.first { $0.id == windowID }?.storedBrowser ?? StoredBrowser()
-        let browser = Browser(windowID: windowID, stored: stored, discoversLocalServers: link.isOnThisMac, history: browserHistory)
+        let browser = Browser(windowID: windowID, stored: stored, discoversLocalServers: link.isOnThisMac, history: browserHistory,
+                              scheduler: scheduler)
         let current = generation
         browser.topicID = { [weak self] in self?.windows.first { $0.id == windowID }?.topicID }
         browser.onChange = { [weak self] browser in
@@ -3324,7 +3346,7 @@ final class WorkspaceStore {
         let revision = UUID()
         dirtyBrowsers[id] = revision
         persistWork[id]?.cancel()
-        let work = DispatchWorkItem { [weak self] in
+        persistWork[id] = scheduler.after(.milliseconds(300)) { [weak self] in
             guard let self, self.generation == current, let browser = self.browsers[id] else { return }
             self.persistWork[id] = nil
             self.sendView(.setBrowser(window: id, browser: browser.stored)) { [weak self] result in
@@ -3332,8 +3354,6 @@ final class WorkspaceStore {
                 self.dirtyBrowsers[id] = nil
             }
         }
-        persistWork[id] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     var pendingBrowserCommands: [ViewCommand] {
@@ -3363,14 +3383,12 @@ final class WorkspaceStore {
     /// Writes the Topic's remembered Sessions after the write delay, unless a write is already waiting or runs.
     private func schedulePersist(_ id: String) {
         guard topicPersistWork[id] == nil, !persistingTopics.contains(id), topicSnapshots[id] != nil else { return }
-        let work = DispatchWorkItem { [weak self] in
+        topicPersistWork[id] = scheduler.after(.milliseconds(300)) { [weak self] in
             guard let self else { return }
             self.topicPersistWork[id] = nil
             guard !self.changingTopic else { return }
             Task { await self.persistRememberedTopic(id) }
         }
-        topicPersistWork[id] = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: work)
     }
 
     /// Writes the Sessions that the last snapshot gave the Topic onto its record: a plain update of `sessions`, with
@@ -3487,7 +3505,7 @@ final class WorkspaceStore {
 
     /// Opens Find in Pane over the Terminal, or selects its query while it is open.
     func showFindInPane() {
-        guard selectedWindow != nil, surface != nil, !showsPage, panelLayout.shows(.terminal) else { return }
+        guard selectedWindow != nil, terminal != nil, !showsPage, panelLayout.shows(.terminal) else { return }
         paneFinder.show()
     }
 
@@ -3609,8 +3627,7 @@ final class WorkspaceStore {
     func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
         guard !isShuttingDown, let window = terminalHost.window, event.window === window else { return event }
         if event.type == .flagsChanged {
-            receiveHintInput(.modifiers(KeyTrigger.Modifiers(event.modifierFlags)))
-            if palette.isOpen { receiveHintInput(.reset) }
+            receiveModifiers(KeyTrigger.Modifiers(event.modifierFlags))
             return event
         }
         if event.type == .keyUp {
@@ -3618,25 +3635,36 @@ final class WorkspaceStore {
             return event
         }
         receiveHintInput(.keyDown(event.keyCode))
-        if let trigger = KeyTrigger(event) {
-            if palette.handle(trigger, in: event) { return nil }
-            if currentGitView?.handle(trigger, in: event) == true { return nil }
-            let config = self.config
-            // A key that composes text in an input method stays with the field.
-            if let action = config.findKeybinds.action(for: trigger),
-               (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true, performFind(action) { return nil }
-            if let target = config.commandPalettes.first(where: { $0.triggers.contains(trigger) }) {
-                palette.toggle(target)
-                return nil
-            }
-            let keybinds = config.keybinds
-            if performConfiguredShortcut(trigger) { return nil }
-            if keybinds.suppressesDefaultAppWindowShortcut(trigger, focus: keyFocus) { return nil }
-            // ⌘W that no keybind took goes on to Ghostty from the Terminal, and
-            // elsewhere does nothing, so it never closes the App Window.
-            if trigger == Self.closeWindow, !terminalHasFocus { return nil }
+        guard let trigger = KeyTrigger(event) else { return event }
+        if palette.handle(trigger, in: event) { return nil }
+        // A key that composes text in an input method stays with the field.
+        let composing = (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
+        return handleKey(trigger, in: window, composing: composing) ? nil : event
+    }
+
+    /// The modifier keys that are down now. Held alone, they show the Hints after the hold delay; an open palette
+    /// hides them.
+    func receiveModifiers(_ modifiers: KeyTrigger.Modifiers) {
+        receiveHintInput(.modifiers(modifiers))
+        if palette.isOpen { receiveHintInput(.reset) }
+    }
+
+    /// A key down in the App Window `window` that the open palette did not take. In order: the Git View's keys, the
+    /// find keys (not while an input method composes text), a palette's keybinding, the Config's keybinds. True when
+    /// one of them took the key; false passes it on to the view with Focus and to the menu.
+    func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
+        if currentGitView?.handle(trigger, in: window) == true { return true }
+        let config = self.config
+        if !composing, let action = config.findKeybinds.action(for: trigger), performFind(action) { return true }
+        if let target = config.commandPalettes.first(where: { $0.triggers.contains(trigger) }) {
+            palette.toggle(target)
+            return true
         }
-        return event
+        if performConfiguredShortcut(trigger) { return true }
+        if config.keybinds.suppressesDefaultAppWindowShortcut(trigger, focus: keyFocus) { return true }
+        // ⌘W that no keybind took goes on to Ghostty from the Terminal, and
+        // elsewhere does nothing, so it never closes the App Window.
+        return trigger == Self.closeWindow && !terminalHasFocus
     }
 }
 
@@ -3681,7 +3709,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         if link.isOnThisMac, pasteboard.types?.contains(.fileURL) == true { return false }
         do {
             guard let attachments = try TerminalAttachments.capture(pasteboard) else { return false }
-            guard view === surface, isConnected, isLinked, let client = clientTTY ?? view.ttyName else {
+            guard view === terminal, isConnected, isLinked, let client = clientTTY ?? view.ttyName else {
                 attachments.removeLocalCopy()
                 showAttachmentStatus("Could not paste: the Terminal is not connected.")
                 return true
@@ -3706,9 +3734,9 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         attachmentStatusID = id
         attachmentStatus = message
         if dismiss {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
-                guard let self, self.attachmentStatusID == id else { return }
-                self.attachmentStatus = nil
+            scheduler.after(.seconds(8)) { [weak self] in
+                guard let self, attachmentStatusID == id else { return }
+                attachmentStatus = nil
             }
         }
         return id
@@ -3747,7 +3775,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
     /// Boolean: no tmux call, lock or allocation, so typing costs nothing more. Otherwise it writes that Window once,
     /// as the next key takes the Window's size back.
     func ghosttyTerminalInput() {
-        lastTerminalInput = now()
+        lastTerminalInput = scheduler.now
         guard isWindowTaken else { return }
         takeWindowBack()
     }
@@ -3763,7 +3791,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
     /// had input within `ownFocusChangeDelay`, which writes the Window; another screen's otherwise, such as Muxify
     /// Mobile's, which marks the Window taken.
     private func focusChanged(in window: String) {
-        let time = now()
+        let time = scheduler.now
         let own = [lastTerminalInput, lastFocusCommand].contains { time.timeIntervalSince($0) <= Self.ownFocusChangeDelay }
         if own {
             isWindowTaken = false
@@ -3872,7 +3900,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
     }
 
     func ghosttySurfaceClosed(_ view: TerminalSurfaceView) {
-        guard view === surface else {
+        guard view === terminal else {
             view.close()
             return
         }
@@ -3884,7 +3912,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
             route(.commandFinished(command, .failure, lastStartedRead: lastStartedRead))
         }
         view.close()
-        surface = nil
+        terminal = nil
         clientTTY = nil
         terminalHost.show(nil)
         if let end = link.attachmentEnd {
@@ -3925,12 +3953,10 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
                 reconnectAttempt += 1
                 environmentStatus += ". Reconnecting in \(Int(delay))s…"
                 let current = generation
-                let work = DispatchWorkItem { [weak self] in
-                    guard let self, self.generation == current else { return }
-                    self.transition(to: self.activeEnvironment, picksLatestSession: false)
+                reconnectWork = scheduler.after(.seconds(delay)) { [weak self] in
+                    guard let self, generation == current else { return }
+                    transition(to: activeEnvironment, picksLatestSession: false)
                 }
-                reconnectWork = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
             }
             return
         }

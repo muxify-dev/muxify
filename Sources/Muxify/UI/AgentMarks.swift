@@ -134,6 +134,7 @@ final class BreathingBarView: NSView {
         animation.repeatCount = .infinity
         // Begin now, not when the transaction commits, or the bar lags the clock by the wait for the commit.
         animation.beginTime = bar.convertTime(CACurrentMediaTime(), from: nil)
+        // clock: Core Animation runs the pulse on the real media clock, so its shared phase comes from the real time.
         animation.timeOffset = Date().timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: Self.period)
         animation.isRemovedOnCompletion = false
         bar.add(animation, forKey: "breathe")

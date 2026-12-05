@@ -14,7 +14,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, frame, wait, e2e
+from scripts.verify.sandbox import Sandbox, wait, e2e
 from scripts.verify.topic_records import ALL_ABOVE, TopicRecords
 from scripts.verify.topics_sidebar import remembered_session
 
@@ -80,9 +80,6 @@ class CommandPalette(unittest.TestCase):
     def client_sessions(self):
         return self.s.tmux('list-clients', '-F', '#{session_name}').split()
 
-    def client_windows(self):
-        return self.s.tmux('list-clients', '-F', '#{window_id}').split()
-
     def describe(self, key, rs):
         row = self.s.row(key, rs)
         return '%s: %s | %s' % (key, row.get('accessibilityLabel', ''), row.get('accessibilityValue', ''))
@@ -123,63 +120,6 @@ class CommandPalette(unittest.TestCase):
         self.s.wait_rows(lambda rs: self.s.has('reopen-choice-reopen', rs), 'the Topic did not show its Reopen choice')
         self.assertNotEqual(self.s.tmux_ok('has-session', '-t', '=' + session).returncode, 0, 'the Reopen choice created a Session')
         self.s.act('press', 'reopen-choice-reopen')
-
-    def test_move_menu_item_is_disabled_when_topics_are_off(self):
-        config = self.s.root/'config/muxify/config.yaml'
-        text = config.read_text()
-        self.addCleanup(config.write_text, text)
-        config.write_text(text + 'sidebar:\n  board: false\n')
-        self.s.wait_rows(lambda rs: not self.s.has('sidebar-view-board', rs), 'the Sidebar still offers Topics mode')
-
-        def refused():
-            # The menu follows the Sidebar about a second later; a press that still lands opens Move.
-            if self.s.driver('press', 'Move Session…')['pressed']:
-                self.close_palette()
-                return False
-            return True
-        wait(refused, 'the menu item stays enabled with Topics off', seconds=10)
-        self.assertIsNone(self.rows_until(lambda rs: self.s.has('palette-search', rs), seconds=2)[0], 'Move opened')
-        config.write_text(text)
-        self.s.wait_rows(lambda rs: self.s.has('sidebar-view-board', rs), 'the Sidebar did not offer Topics mode again')
-        self.s.press_menu_item('Move Session…')
-        self.close_palette()
-
-    def test_a_no_topic_session_opened_here_shows_as_one_card_after_the_open_topics_and_goes_when_a_topic_is_selected(self):
-        s = self.s
-        outside = s.root/'outside-slot'
-        outside.mkdir(exist_ok=True)
-        cards = lambda rs: [key for key in s.ids(rs) if key.startswith('no-topic') and not key.endswith('-more')]
-        for topic_id, title, fields in [('sw-slot-open', 'Sw slot open', {}), ('sw-slot-settled', 'Sw slot settled', dict(settled_at='2031-01-01T10:00:00Z'))]:
-            self.write_topic(topic_id, title, **fields)
-            self.addCleanup(self.store.remove, topic_id)
-        topic_sid = self.new_session('beta/sw-slot-open', self.beta, topic='sw-slot-open')
-        topic_window = self.window_of(topic_sid)
-        sid = self.new_session('sw-slot-outside', outside)
-        window = self.window_of(sid)
-        other = self.new_session('sw-slot-other', outside)
-        for session in [sid, other, topic_sid]:
-            self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', session)
-        self.addCleanup(self.s.show, self.base_window)
-        self.s.show(topic_window)
-        rs = s.wait_rows(lambda rs: s.row('topic-window-' + topic_window, rs).get('accessibilityValue') == 'selected'
-                         and s.has('settled-topics', rs), 'the Sidebar does not show the Topic Window selected and the Settled group')
-        self.assertEqual(cards(rs), [], 'the No Topic slot is not empty while a Topic is active')
-
-        self.s.open_palette('Go to…')
-        self.search('sw-slot-outside', self.session_row(sid))
-        s.act('press', self.session_row(sid))
-        wait(lambda: window in self.client_windows(), 'the client did not go to the No Topic Session', seconds=10)
-        card = 'no-topic-session-' + sid
-        rs = s.wait_rows(lambda rs: s.has(card, rs), 'opening a No Topic Session did not show its card: %s' % cards(rs))
-        self.assertEqual(cards(rs), [card], 'the Topic list shows more than the opened No Topic Session')
-        topic_bottom, _ = frame(s.row('topic-sw-slot-open', rs))
-        card_bottom, card_top = frame(s.row(card, rs))
-        _, settled_top = frame(s.row('settled-topics', rs))
-        self.assertLessEqual(card_top, topic_bottom, 'the No Topic card is not below the open Topic')
-        self.assertGreaterEqual(card_bottom, settled_top, 'the No Topic card is not above the Settled group')
-
-        self.s.show(topic_window)
-        s.wait_rows(lambda rs: cards(rs) == [], 'selecting a Topic Window did not remove the No Topic card')
 
     @e2e('journey:palette')
     def test_go_to_move_and_the_launch_row_each_go_where_they_say(self):

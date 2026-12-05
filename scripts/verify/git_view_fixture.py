@@ -232,28 +232,6 @@ class GitViewFixture(unittest.TestCase):
             self.key('j')
         self.fail('could not select ' + key)
 
-    def diagnostics_on(self):
-        """Turns Diagnostics on until the check ends, so the driver counts the bodies drawn."""
-        config = self.s.root/'config/muxify/config.yaml'
-        original = config.read_text()
-        log = lambda: ''.join(path.read_text(errors='replace') for path in (self.s.root/'logs').glob('muxify-*.log'))
-        off = lambda: sum(1 for line in log().splitlines() if line.endswith(' off'))
-
-        def turn_off():
-            # The app reads the Config every 2 seconds and applies only what the file holds then, so an off that the
-            # next check overwrote with on before that read never reaches the app. Wait for the app's own off line,
-            # so the next check starts from Diagnostics off.
-            before = off()
-            config.write_text(original)
-            wait(lambda: off() > before, 'Diagnostics did not turn off', 10)
-
-        turned_on = lambda: log().count('on: pid %d' % self.s.pid)
-        before = turned_on()
-        self.addCleanup(turn_off)
-        config.write_text(original + 'diagnostics:\n  enabled: true\n')
-        # Wait for this Config's own line, or its reload would come during the count.
-        wait(lambda: turned_on() > before, 'Diagnostics did not turn on', 10)
-
     def toolbar(self, rs=None):
         return self.s.row('git-toolbar', rs).get('accessibilityLabel', '')
 

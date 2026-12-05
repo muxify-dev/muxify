@@ -2,18 +2,17 @@
 
 An Agent is a coding agent in a Pane, such as Claude Code or Codex. The Sidebar shows Agent rows with their Status, Unread mark and Working mark. The Chat View shows an Agent Pane's conversation as rows in the Terminal's place. The user sends text from its input and answers Approvals on cards.
 
-Suites: `chat_view` `chat_view_adapter` `chat_view_approvals` `chat_view_harness` `chat_view_rows` `agents_unread` `topics_agents_sidebar` `agent_formats_sidebar` `agent_hooks` `perf_redraw`
+Suites: `chat_view` `chat_view_approvals` `chat_view_harness` `chat_view_rows` `agents_unread` `agent_hooks` `perf_redraw`
 Guards: `Sources/Muxify/Chat/*` `Sources/Muxify/UI/Chat*` `Sources/Muxify/UI/Approval*` `Sources/Muxify/UI/AgentMarks.swift` `Sources/Muxify/UI/ReadPills.swift` `Sources/Muxify/UI/HeaderChatButton.swift` `Sources/Muxify/UI/TerminalActivityIndicator.swift` `Sources/Muxify/Workspace/ShowAgents.swift` `Sources/MuxifyCLI/AgentInvocation.swift` `Sources/MuxifyCLI/ApprovalInvocation.swift` `scripts/verify/pane_recorder.py`
 
 ## Sub-features
 
-- `chat-view` opens an Agent Pane in the Chat View, switches to the Terminal view, and sends text from the input (`chat_view`).
-- `chat-rows` shows tool calls, threads, compaction, older Entries and the new-entries pill (`chat_view_rows`).
+- `chat-view` opens an Agent Pane in the Chat View, switches to the Terminal view, and sends text from the input (`chat_view`). The App Harness proves the keybind, the View menu item, and the Header icon that switches to the Terminal view (`AppKeysAndVisitsTests`).
+- `chat-rows` shows tool calls, threads, compaction, older Entries and the new-entries pill. `ChatViewTests` proves the rows, the pill and that an append draws only the new row (`make test`); `chat_view_rows` measures the 11 MB conversation.
 - `harness-entries` shows slash commands, shell commands, Notices and Tool groups (`chat_view_harness`).
-- `approvals` shows Claude Code and Codex Approvals as cards and answers the hook (`chat_view_approvals`).
-- `adapter` shows an Agent that names its own Chat Adapter (`chat_view_adapter`).
-- `unread` keeps Unread and Manual Read through rows, Commands and navigation (`agents_unread`).
-- `agent-rows` lists the Agents section by scope, with custom formats (`topics_agents_sidebar`, `agent_formats_sidebar`).
+- `approvals` shows Claude Code and Codex Approvals as cards and answers the hook. `ApprovalCardViewTests` presses the card's buttons and field in a hosted window (`make test`); `chat_view_approvals` measures the answer.
+- `unread` reads, on a visit, only the Agents that the key App Window's Terminal shows (`agents_unread`, one `focus:read-visit` check). The App Harness proves the remapped keys, Mark Read, and navigation with Manual Read (`AppKeysAndVisitsTests`).
+- `agent-rows` lists the Agents section by scope. Swift tests prove the scopes (`AgentsScopeTests`), the custom formats (`SidebarFormatContextTests`) and an Agent's own Chat Adapter (`ChatAdapterTests`).
 - `agent-hooks` takes the Status and the held Approvals that Claude Code's and Codex's hooks send, with real Codex TUIs (`agent_hooks`).
 - `working-marks` moves Working marks with no CPU in the app (a row of `perf_redraw`).
 

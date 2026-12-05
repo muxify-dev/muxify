@@ -13,7 +13,7 @@ CATALOGUE = {'gesture:drag': dict(limit=1, proves='a card follows the pointer'),
 
 
 class Budget(unittest.TestCase):
-    def tree(self, suites, checks, unreasoned=(), sleeps=None, catalogue=CATALOGUE):
+    def tree(self, suites, checks, sleeps=None, catalogue=CATALOGUE):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = pathlib.Path(folder.name)
@@ -21,7 +21,7 @@ class Budget(unittest.TestCase):
         for name, source in suites.items():
             (root/budget.SUITES/name).write_text(textwrap.dedent(source))
         (root/budget.BUDGET).write_text(json.dumps(
-            dict(checks=checks, unreasoned=list(unreasoned), sleeps=sleeps or {})))
+            dict(checks=checks, sleeps=sleeps or {})))
         (root/budget.CATALOGUE).write_text(json.dumps(catalogue))
         return root
 
@@ -89,14 +89,6 @@ class Budget(unittest.TestCase):
             '''}, checks=3)
         [problem] = budget.problems(root)
         self.assertIn('Set checks to 1', problem)
-
-    def test_an_old_check_in_unreasoned_passes_and_a_stale_entry_fails(self):
-        root = self.tree({'drag.py': '''
-            class Drag:
-                def test_old(self): pass
-            '''}, checks=1, unreasoned=['drag.Drag.test_old', 'drag.Drag.test_gone'])
-        [problem] = budget.problems(root)
-        self.assertIn('drag.Drag.test_gone is in unreasoned', problem)
 
     def test_a_new_unmarked_sleep_fails_and_a_marked_one_passes(self):
         unmarked = {'drag.py': '''

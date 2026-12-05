@@ -11,6 +11,7 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     let features = EnvironmentFeatures.all
     let publishesChanges = true
     private let publisher: EnvironmentPublisher
+    private let server: TmuxServer
     /// What the publisher's events left.
     private var state = EnvironmentState()
     /// The Chat View's Entries, read from this Mac's Transcripts in process, as a Host Server reads them (ADR 0111).
@@ -19,17 +20,19 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: FileManager.default.homeDirectoryForCurrentUser),
         approvals: ApprovalFolders(), ledger: MuxifyPaths(), log: { Diagnostics.report($0) })
 
-    /// The first read of the records is now, so a subscriber starts with them and not with an empty list.
-    init(topics: TopicStore = TopicStore(paths: MuxifyPaths())) {
+    /// The first read of the records is now, so a subscriber starts with them and not with an empty list. `server` is
+    /// the app's tmux server; a test gives a throwaway one.
+    init(topics: TopicStore = TopicStore(paths: MuxifyPaths()), server: TmuxServer = .app) {
+        self.server = server
         // The App Window's Client marker: the publisher's Listener follows the Client that it names.
         let marker = ClientMarker.option(nonce: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
-        let publisher = EnvironmentPublisher(server: .app, topics: topics, delivery: .main,
+        let publisher = EnvironmentPublisher(server: server, topics: topics, delivery: .main,
                                              startControlClient: ControlClient.start, clientMarker: marker,
                                              report: Diagnostics.report)
         self.publisher = publisher
         // A switch runs on the Listener after its Colour Report, so a program that tmux tells of the new colour scheme
         // at the switch gets these colours.
-        super.init { TmuxConnection(clientMarker: marker, switchOnListener: publisher.switchClient) }
+        super.init { TmuxConnection(server: server, clientMarker: marker, switchOnListener: publisher.switchClient) }
         do {
             state.apply(state.changes(to: try topics.read(), all: true))
         } catch {
@@ -104,7 +107,7 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     /// The service on the Local server, with the SessionPaths as git reported them last.
     func environmentService(sessionPaths: [SessionPath], topics: Config.Topics, notifications: Config.Notifications,
                             worktreesRoot: String?) -> EnvironmentService? {
-        EnvironmentService(paths: publisher.topics.paths, server: ColourReportingTmux(server: TmuxServer.app, publisher: publisher),
+        EnvironmentService(paths: publisher.topics.paths, server: ColourReportingTmux(server: server, publisher: publisher),
                            sessionPaths: sessionPaths, topics: topics,
                            notifications: notifications, worktreesRoot: worktreesRoot)
     }
@@ -125,6 +128,7 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
 
     func git(_ read: GitRead) async throws -> GitAnswer {
         #if DEBUG
+        // clock: a verify run's git_delay holds the read back in real time, as the TestDriver does (Debug only).
         if let delay = TestDriver.gitDelays[read.name] { try await Task.sleep(for: .seconds(delay)) }
         #endif
         return try await EnvironmentLinks.readGit(read)

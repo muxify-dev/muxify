@@ -3475,14 +3475,21 @@ final class GitViewPartsTests: XCTestCase {
         ["changes": .changes(changes), "branches": .branches(branches), "history": .log(history), "stashes": .stashes(stashes)]
     }
 
-    /// A Git View opened on `/repo`, whose header last read HEAD `main`, with its reads held.
-    private func openGitView(features: EnvironmentFeatures = .all) -> (WorkspaceStore, FakeEnvironmentLink, GitView) {
+    /// A Git View opened on `/repo`, whose header last read HEAD `main`, with its reads held. `config` is the text of its
+    /// Config file; nil is no file.
+    private func openGitView(features: EnvironmentFeatures = .all, config: String? = nil) -> (WorkspaceStore, FakeEnvironmentLink, GitView) {
         let link = FakeEnvironmentLink(isOnThisMac: false, features: features)
         link.gitAnswer = { [unowned self] read in
             try await withCheckedThrowingContinuation { self.held[read.name] = $0 }
         }
         link.probeAnswer = { [unowned self] _ in self.probe }
-        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(),
+        var path = "/nonexistent/muxify/config.yaml"
+        if let config {
+            path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-git-view-\(UUID().uuidString).yaml").path
+            try? config.write(toFile: path, atomically: true, encoding: .utf8)
+            addTeardownBlock { [path] in try? FileManager.default.removeItem(atPath: path) }
+        }
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(),
                                    visitStore: isolatedVisits()) { _ in link }
         store.startLinkForTesting()
         let tty = "/dev/ttys042"
@@ -3787,6 +3794,25 @@ final class GitViewPartsTests: XCTestCase {
         XCTAssertEqual(checkedOut, ["branches", "changes", "history", "stashes"])
     }
 
+    /// With `editor_in_window: false`, `e` runs the editor command in the repository with the file and its first changed
+    /// line, and opens no Window: the Git View stays open, with no error.
+    func testEWithEditorInWindowOffRunsTheEditorWithTheFileAndLineAndOpensNoWindow() async {
+        let (store, link, gitView) = openGitView(config: "git_view:\n  editor: 'ed {file} {line}'\n  editor_in_window: false\n")
+        defer { withExtendedLifetime(store) {} }
+        for name in ["changes", "branches", "history", "stashes"] { await answer(name, with: .success(answers[name]!)) }
+        link.gitWriteAnswer = { _ in "" }
+        await answer("change", with: .success(.text("\n\u{1E}unstaged\ndiff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,2 +1,2 @@\n one\n-two\n+TWO\n")))
+        await eventually("the diff did not show") { gitView.editorTarget?.line == 2 }
+        let commands = link.commands
+        gitView.perform(.edit)
+        await answer("fileExists", with: .success(.text("present")))
+        await eventually("e ran no editor") { !link.gitWrites.isEmpty }
+        XCTAssertEqual(link.gitWrites, [.openEditor(root: "/repo", command: "ed '/repo/a.txt' 2")])
+        XCTAssertEqual(link.commands, commands, "e sent tmux a command, as a new Window")
+        XCTAssertTrue(gitView.isOpen)
+        XCTAssertNil(gitView.writeError)
+    }
+
     func testABranchThatGitRefusesToDeleteAsNotMergedAsksToForceAndYForceDeletesIt() async {
         let (store, link, gitView) = await openAndRead()
         defer { withExtendedLifetime(store) {} }
@@ -3904,6 +3930,92 @@ final class GitViewPartsTests: XCTestCase {
         gitView.perform(.openPage)
         await eventually("o did not open the commit's page") { browser.stored.tabURLs == ["https://github.com/owner/repo/commit/f1f1f1f1"] }
         XCTAssertFalse(gitView.isOpen, "the popup Git View stays over the page")
+    }
+
+    /// d on `main`, which tracks `origin/main`, after R reads the branches again. The menu offers the remote choices, and
+    /// the choice `key` asks before it deletes anything.
+    private func askToDeleteTheRemoteOfMain(_ key: String, choices: [String]) async -> (WorkspaceStore, FakeEnvironmentLink, GitView) {
+        let (store, link, gitView) = await openAndRead()
+        link.gitWriteAnswer = { _ in "" }
+        link.gitNetworkAnswer = { _, _ in "" }
+        var tracked = branches
+        tracked.branches[1] = GitBranch(name: "main", sha: "m1", isHead: false, upstream: "origin/main", track: "", date: nil,
+                                        worktreePath: nil)
+        later["branches"] = .success(.branches(tracked))
+        gitView.perform(.refresh)
+        await eventually("R did not read the upstream of main") { gitView.branchesPart.value?.branches.last?.upstream == "origin/main" }
+        gitView.perform(.tab(.branches))
+        gitView.perform(.down)
+        gitView.perform(.discard)
+        XCTAssertEqual(gitView.menu?.id, "delete-branch")
+        XCTAssertEqual(gitView.menu?.choices.map(\.key), choices)
+        XCTAssertTrue(gitView.chooseMenu(key: key))
+        XCTAssertEqual(gitView.menu?.id, "delete-remote-branch", "\(key) did not ask before the remote delete")
+        XCTAssertEqual(gitView.menu?.choices.map(\.key), ["y"])
+        XCTAssertEqual(gitView.networkCommands, [], "the confirmation deleted the remote branch before y")
+        return (store, link, gitView)
+    }
+
+    func testRDeletesTheRemoteBranchAfterAskingAndKeepsTheLocalOne() async {
+        let (store, link, gitView) = await askToDeleteTheRemoteOfMain("r", choices: ["c", "r", "b"])
+        defer { withExtendedLifetime(store) {} }
+        XCTAssertTrue(gitView.chooseMenu(key: "y"))
+        await eventually("y did not delete the remote branch") { !gitView.networkCommands.isEmpty }
+        XCTAssertEqual(gitView.networkCommands, [.deleteRemoteBranch(root: "/repo", branch: "main")])
+        await eventually("the remote delete did not finish") { gitView.networkActivity.isEmpty }
+        XCTAssertEqual(link.gitWrites, [], "r deleted the local branch")
+        XCTAssertNil(gitView.writeError)
+    }
+
+    func testBDeletesTheRemoteBranchAndThenTheLocalOne() async {
+        let (store, link, gitView) = await askToDeleteTheRemoteOfMain("b", choices: ["c", "r", "b"])
+        defer { withExtendedLifetime(store) {} }
+        XCTAssertTrue(gitView.chooseMenu(key: "y"))
+        await eventually("y did not delete the local branch after the remote one") { !link.gitWrites.isEmpty }
+        XCTAssertEqual(gitView.networkCommands, [.deleteRemoteBranch(root: "/repo", branch: "main")])
+        XCTAssertEqual(link.gitWrites, [.deleteBranch(root: "/repo", branch: "main", force: false)])
+        XCTAssertNil(gitView.writeError)
+    }
+
+    func testEOnAFileThatIsGoneSaysSoAndOpensNothing() async {
+        let (store, link, gitView) = await openAndRead()
+        defer { withExtendedLifetime(store) {} }
+        link.gitWriteAnswer = { _ in "" }
+        await answer("change", with: .success(.text("")))
+        later["fileExists"] = .success(.text("missing"))
+        let commands = link.commands
+        gitView.perform(.edit)
+        await eventually("e did not say the file is gone") { gitView.writeError != nil }
+        XCTAssertEqual(gitView.writeError, "a.txt is no longer in the working tree.")
+        XCTAssertEqual(link.commands, commands, "e opened a Window for a missing file")
+        XCTAssertEqual(link.gitWrites, [], "e ran the editor on a missing file")
+    }
+
+    func testEWithEditorInWindowOffSaysWhatTheFailedEditorCommandWrote() async {
+        let (store, link, gitView) = openGitView(config: "git_view:\n  editor: 'ed {file}'\n  editor_in_window: false\n")
+        defer { withExtendedLifetime(store) {} }
+        for name in ["changes", "branches", "history", "stashes"] { await answer(name, with: .success(answers[name]!)) }
+        link.gitWriteAnswer = { _ in throw TmuxError.failed(status: 3, stderr: "no editor /repo/a.txt") }
+        await answer("change", with: .success(.text("")))
+        gitView.perform(.edit)
+        await answer("fileExists", with: .success(.text("present")))
+        await eventually("the Git View did not say the editor failed") { gitView.writeError != nil }
+        XCTAssertEqual(gitView.writeError, "no editor /repo/a.txt")
+        XCTAssertTrue(gitView.isOpen)
+    }
+
+    func testODoesNothingInChanges() async {
+        let (store, link, gitView) = await openAndRead()
+        defer { withExtendedLifetime(store) {} }
+        let browser = store.browser(for: "@1")
+        later["upstream"] = .success(.remote(GitRemote(url: "git@github.com:owner/repo.git", branch: "feature")))
+        let reads = link.gitReads.count
+        gitView.perform(.openPage)
+        let after = await settled("the reads after o did not settle") { link.gitReads }
+        XCTAssertEqual(after.dropFirst(reads).map(\.name), [], "o read for a page in Changes")
+        XCTAssertEqual(browser.stored.tabURLs, [], "o opened a page in Changes")
+        XCTAssertNil(gitView.writeError)
+        XCTAssertTrue(gitView.isOpen)
     }
 
     /// The 10-second timer and app activation run the repository probe, and read every part only when it differs from the

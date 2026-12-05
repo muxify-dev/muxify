@@ -2,7 +2,7 @@
 
 The Terminal is a Ghostty surface with a tmux Client of the shown Session. The user searches a Pane's history with Find in Pane, pastes images, and quits with Ghostty's `quit` keybind. Programs in a Session get Muxify's colours through a Colour Report.
 
-Suites: `client_terminal` `attachments_terminal` `colour_report_terminal` `find_in_pane_terminal` `terminal_theme` `app_window` `browser`
+Suites: `client_terminal` `attachments_terminal` `colour_report_terminal` `terminal_theme` `app_window` `browser`
 Guards: `Sources/Muxify/Ghostty/*` `Sources/Muxify/UI/FindBar.swift` `Sources/Muxify/UI/ClientVerification.swift` `scripts/verify/fixtures/colour_probe.py`
 
 ## Sub-features
@@ -10,8 +10,8 @@ Guards: `Sources/Muxify/Ghostty/*` `Sources/Muxify/UI/FindBar.swift` `Sources/Mu
 - `client` identifies the Terminal's Client, moves its marker on Reattach and detach, uses the bundled CLI in a new Pane, types a Paste Path at the prompt, keeps the Client's width while the Terminal is hidden, and attaches again after a Local Inventory read timed out (`client_terminal`).
 - `attachments` uploads a pasted or dropped image, then pastes its path (`attachments_terminal`).
 - `colour-report` answers with Muxify's colours on a switch that Muxify starts (a row of the `seam:tmux-client` check in `topics_cards_sidebar`) and after the Terminal takes a Window back from another screen (`colour_report_terminal`).
-- `find-in-pane` searches the active Pane through tmux copy mode (`find_in_pane_terminal`), and keeps and gives back the Terminal's Focus (a row in `browser`).
-- `theme` uses Muxify's default theme under a Ghostty config theme (`terminal_theme`).
+- `find-in-pane` searches the active Pane through tmux copy mode. `PaneSearchTests` proves the tmux search, and `FindInPaneKeysTests` the keys of the find field and Esc in the Terminal, on the App Harness (`make test`). Find in Pane keeps and gives back the Terminal's Focus (a row in `browser`).
+- `theme` takes the theme of the Config, then of a Ghostty config file, then Muxify's default (`terminal_theme`, one `seam:ghostty-config` check).
 - `quit` quits the app on Ghostty's `quit` keybind with no hang (`app_window`).
 
 ## How to get to it (user POV)

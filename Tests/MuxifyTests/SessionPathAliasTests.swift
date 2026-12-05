@@ -15,7 +15,7 @@ final class SessionPathAliasTests: XCTestCase {
         var config = Config()
         config.sessionPaths = [vault, game]
         let model = BoardModel(records: records, windows: windows, config: config, selection: TopicSelection(), mode: mode, agents: [])
-        return PaletteCatalog(windows: windows, agents: [], sessionPaths: [vault, game], board: model, records: records)
+        return PaletteCatalog(windows: windows, agents: [], sessionPaths: [vault, game], board: model, records: records, now: Date())
     }
 
     private func discovered(_ config: Config) -> [SessionPath] {
@@ -90,7 +90,7 @@ final class SessionPathAliasTests: XCTestCase {
 
     func testSessionPathListsShowTheAliasAndFindTheRowByAliasOrFolder() {
         let rows = SessionPathRows.build(sessionPaths: [vault, game], windows: [], records: [])
-        func titles(_ query: String) -> [String] { PaletteCatalog(windows: [], agents: []).addSessionList(topic: "target", query: query, rows: rows, rules: .standard).rows.map(\.title.text) }
+        func titles(_ query: String) -> [String] { PaletteCatalog(windows: [], agents: [], now: Date()).addSessionList(topic: "target", query: query, rows: rows, rules: .standard).rows.map(\.title.text) }
         XCTAssertEqual(titles(""), ["My Obsidian", "Game Server/main"])
         XCTAssertEqual(titles("obsidian"), ["My Obsidian"])
         XCTAssertEqual(titles("vault"), ["My Obsidian"])

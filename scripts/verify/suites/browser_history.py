@@ -16,14 +16,13 @@ Run from the repo root after `make build`:
 import json
 import socket
 import sqlite3
-import subprocess
 import threading
 import time
 import unittest
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
-from scripts.verify.sandbox import Sandbox, wait
+from scripts.verify.sandbox import Sandbox, e2e, wait
 
 SHELL = '/bin/sh'
 PAGES = ('alpha', 'beta', 'gamma', 'agent', 'after-agent', 'cleared')
@@ -66,7 +65,6 @@ class BrowserHistory(unittest.TestCase):
         cls.session = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'history', '-x', '200', '-y', '50', SHELL)
         s.launch()
         wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
-        cls.cli = str(s.app/'Contents/Resources/bin/muxify')
 
     def setUp(self):
         server = DualStackServer(('::', 0), partial(QuietHandler, directory=str(self.site)))
@@ -128,39 +126,7 @@ class BrowserHistory(unittest.TestCase):
         wait(lambda: all(key in self.entries() for key in keys),
              'Browser History did not record %s; the database has %s' % (pages, sorted(self.entries())), seconds=10)
 
-    @staticmethod
-    def value(row):
-        return row.get('accessibilityValue') or row.get('accessibilityTitle') or ''
-
-    def test_a_typed_letter_completes_the_host_and_return_opens_it(self):
-        window, _ = self.new_window()
-        self.new_tab()
-        for page in ('alpha', 'beta', 'gamma'):
-            self.load_from_the_field(window, page)
-        self.wait_recorded('alpha', 'beta', 'gamma')
-        self.assertEqual({self.entries()[self.url(page)]['title'] for page in ('alpha', 'beta', 'gamma')},
-                         {'Alpha page', 'Beta page', 'Gamma page'})
-
-        self.new_tab()
-        self.type_in_address_field('l')
-        try:
-            rs = self.s.wait_rows(lambda rs: self.value(self.s.row('browser-address', rs)) == self.host,
-                                  'the address field did not complete l to the host')
-        except AssertionError:
-            self.fail('the address field shows %r, not %r' % (self.value(self.s.row('browser-address')), self.host))
-        suggestions = [self.s.row('browser-suggestion-%d' % index, rs) for index in range(8)]
-        labels = [row.get('accessibilityLabel', '') for row in suggestions if row]
-        self.assertEqual(labels[0], self.host, 'the host is the first Suggestion: %s' % labels)
-        pages = [label for label in labels[1:] if label.startswith(self.host + '/')]
-        self.assertEqual(set(pages), {self.host + '/' + page + '.html' for page in ('alpha', 'beta', 'gamma')},
-                         'the pages follow the host: %s' % labels)
-        self.assertEqual(labels[-1], 'l', 'the search row is last: %s' % labels)
-
-        self.s.act('action', 'browser-address', 'Submit')
-        wait(lambda: 'http://%s/' % self.host in self.stored_tabs(window),
-             'Return did not open the host; the Tabs are %s' % self.stored_tabs(window))
-        self.s.wait_rows(lambda rs: not self.s.has('browser-suggestions', rs), 'the list stayed after Return')
-
+    @e2e('focus:address-field')
     def test_a_click_on_a_suggestion_opens_it(self):
         window, _ = self.new_window()
         self.new_tab()
@@ -175,17 +141,6 @@ class BrowserHistory(unittest.TestCase):
         self.s.act('click', row['accessibilityIdentifier'])
         wait(lambda: self.stored_tabs(window) == [self.url('beta'), self.url('alpha')],
              'the click did not open the Suggestion in the new Tab; the Tabs are %s' % self.stored_tabs(window))
-
-    def test_a_page_that_a_browser_command_loads_is_not_recorded(self):
-        window, pane = self.new_window()
-        result = subprocess.run([self.cli, 'browser', 'open', '--json', self.url('agent')], env=dict(self.s.env, TMUX_PANE=pane),
-                                capture_output=True, text=True, timeout=60)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.load_from_the_field(window, 'after-agent')
-        self.wait_recorded('after-agent')
-        time.sleep(1)
-        self.assertNotIn(self.url('agent'), self.entries(), 'Browser History recorded the page of a Browser command')
-
 
 if __name__ == '__main__':
     unittest.main()

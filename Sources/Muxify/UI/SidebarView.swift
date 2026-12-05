@@ -348,11 +348,12 @@ private struct EdgeAutoScroller: View {
     let viewportTop: CGFloat
     let geometry: BenchGeometry?
     let viewportHeight: CGFloat
+    @Environment(\.scheduler) private var scheduler
 
     var body: some View {
         Color.clear.onChange(of: drag.pointer.map { $0 - viewportTop }, initial: true) { _, pointer in
             let geometry = geometry, height = viewportHeight
-            driver.autoScroll(pointer: pointer) { offset in geometry?.autoScrollRange(at: offset) ?? 0...height }
+            driver.autoScroll(pointer: pointer, scheduler: scheduler) { offset in geometry?.autoScrollRange(at: offset) ?? 0...height }
         }
     }
 }

@@ -79,18 +79,26 @@ struct HintHoldState {
     private var state = HintHoldState()
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var generation = UUID()
+    @ObservationIgnored private let scheduler: any Scheduler
+
+    init(scheduler: any Scheduler = SystemScheduler.shared) {
+        self.scheduler = scheduler
+    }
 
     var visibleModifiers: KeyTrigger.Modifiers? { state.visibleModifiers }
 
     func configure(delay: TimeInterval?) {
         let before = state.phase
-        state.configure(delay: delay, at: ProcessInfo.processInfo.systemUptime)
+        state.configure(delay: delay, at: time)
         if state.phase != before { schedule() }
     }
 
+    /// The time of the hold's deadlines, in seconds.
+    private var time: TimeInterval { scheduler.now.timeIntervalSinceReferenceDate }
+
     func receive(_ event: HintHoldState.Event) {
         let before = state.phase
-        state.receive(event, at: ProcessInfo.processInfo.systemUptime)
+        state.receive(event, at: time)
         if state.phase != before { schedule() }
     }
 
@@ -99,11 +107,12 @@ struct HintHoldState {
         let token = UUID()
         generation = token
         guard let deadline = state.deadline else { timer = nil; return }
+        let scheduler = scheduler
         timer = Task { [weak self] in
-            let delay = max(0, deadline - ProcessInfo.processInfo.systemUptime)
-            try? await Task.sleep(for: .seconds(delay))
+            let delay = max(0, deadline - scheduler.now.timeIntervalSinceReferenceDate)
+            try? await scheduler.sleep(for: .seconds(delay))
             guard !Task.isCancelled, let self, generation == token else { return }
-            state.advance(to: ProcessInfo.processInfo.systemUptime)
+            state.advance(to: time)
             timer = nil
         }
     }

@@ -66,6 +66,9 @@ targets:
     settings:
       base:
         PRODUCT_NAME: Muxify
+        # MuxifyTests compiles the app's sources itself, so no test can import the app's module. Without this, the
+        # module that make build leaves in build/ lets `import Muxify` compile on a Mac, and a clean CI build fails.
+        SWIFT_INSTALL_MODULE: NO
         # APFS ignores case, so a Contents/MacOS/Muxify that reaches a Pane's
         # PATH runs as `muxify`: a second app that never exits, not the CLI.
         EXECUTABLE_NAME: MuxifyApp

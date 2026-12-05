@@ -378,9 +378,9 @@ typealias HostRequestHandler = @MainActor (MacRequest) async -> BrowserAgentRepl
 
 /// The links of the app.
 enum EnvironmentLinks {
-    /// The link to `environment`, or to this Mac with nil.
+    /// The link to `environment`, or to this Mac with nil. A Host's link keeps its time on `scheduler`, the store's.
     @MainActor
-    static func make(_ environment: RemoteEnvironment?) -> EnvironmentLink {
+    static func make(_ environment: RemoteEnvironment?, scheduler: any Scheduler) -> EnvironmentLink {
         guard let environment else { return LocalEnvironmentLink() }
         var sshExecutable = "/usr/bin/ssh"
         #if DEBUG
@@ -388,7 +388,7 @@ enum EnvironmentLinks {
             sshExecutable = fixture
         }
         #endif
-        return HostEnvironmentLink.overSSH(environment: environment, sshExecutable: sshExecutable)
+        return HostEnvironmentLink.overSSH(environment: environment, sshExecutable: sshExecutable, scheduler: scheduler)
     }
 
     /// Runs a Git View read on this Mac, off the main thread. Cancelling the task stops its git.

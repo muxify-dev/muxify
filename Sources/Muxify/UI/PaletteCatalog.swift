@@ -57,7 +57,8 @@ struct PaletteCatalog {
     var records: [TopicRecord] = []
     var lastWindowByGroup: [TopicGroupID: String] = [:]
     var visits = VisitLog()
-    var now = Date()
+    /// The time the rows' ages and the ranking count from.
+    var now: Date
     var commands: [PaletteCommand] = []
     var commandShortcuts: [PaletteCommand: String] = [:]
     var commandSummaries: [PaletteCommand: String] = [:]

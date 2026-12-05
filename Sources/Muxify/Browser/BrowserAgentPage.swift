@@ -23,12 +23,12 @@ extension BrowserTab {
     /// False when `timeout` ends first.
     func agentWaitForLoad(timeout: TimeInterval) async -> Bool {
         let webView = agentWebView
-        let start = Date()
+        let start = scheduler.now
         let deadline = start.addingTimeInterval(timeout)
-        while Date() < deadline {
-            let quiet = Date().timeIntervalSince(max(start, navigationActivity)) >= 0.4
+        while scheduler.now < deadline {
+            let quiet = scheduler.now.timeIntervalSince(max(start, navigationActivity)) >= 0.4
             if quiet, !webView.isLoading, (try? await callAgent("loaded()")) as? Bool == true { return true }
-            try? await Task.sleep(nanoseconds: 50_000_000)
+            try? await scheduler.sleep(for: .milliseconds(50))
         }
         return false
     }
@@ -94,7 +94,7 @@ extension BrowserTab {
     /// Asks the page ten times a second, from here, because a click that navigates ends the document that a wait
     /// inside the page would run in.
     func agentWait(for condition: BrowserAgentWait, timeout: TimeInterval) async -> BrowserAgentReply {
-        let deadline = Date().addingTimeInterval(timeout)
+        let deadline = scheduler.now.addingTimeInterval(timeout)
         let (call, arguments, goal): (String, [String: Any], String)
         switch condition {
         case .load:
@@ -110,8 +110,8 @@ extension BrowserTab {
             } catch {
                 // A document that navigates away answers with an error; the next one answers the next time.
             }
-            guard Date() < deadline else { return .failure("waited \(Int(timeout)) s for \(goal)") }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            guard scheduler.now < deadline else { return .failure("waited \(Int(timeout)) s for \(goal)") }
+            try? await scheduler.sleep(for: .milliseconds(100))
         }
     }
 

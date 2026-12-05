@@ -1,4 +1,11 @@
 {
+  "agent_formats_sidebar.AgentFormatsSidebar.test_agent_context_stays_with_its_pane_when_selection_and_title_change": {
+    "swift": [
+      "SidebarFormatContextTests.testAgentFormatUsesItsOwnPaneWhileAnotherPaneIsActive",
+      "SidebarFormatContextTests.testCustomAgentFormatsOfTheConfigFollowTheModeInAScopedSectionAndAnEmptySummaryShowsNone"
+    ],
+    "asserts": "with agents_scope: window an Agent's format uses its own Pane while another Pane is active, in each mode, and the Agents header names the Window by its own Window format"
+  },
   "agent_formats_sidebar.AgentFormatsSidebar.test_custom_formats_keep_summary_in_scoped_sections": {
     "swift": [
       "SidebarFormatContextTests.testCustomAgentFormatsOfTheConfigFollowTheModeInAScopedSectionAndAnEmptySummaryShowsNone"
@@ -51,6 +58,15 @@
     ],
     "asserts": "Mark Read (\u21e7\u2318R) targets the shown Window, a Window read changes only its own Agents, not the other Window or Session, and a later update in it becomes Unread"
   },
+  "agents_unread.AgentsUnread.test_row_targets_clear_only_their_agents_and_keep_the_blocked_mark": {
+    "swift": [
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts",
+      "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt",
+      "TopicServiceTests.testMarkReadChangesTheTopicUnreadOnlyForATopicAndEachAgentInItsScope",
+      "EnvironmentSnapshotTests.testTheMarkIsBlockedOrFailedThenUnreadThenTheAgentMark"
+    ],
+    "asserts": "Mark Read on an Agent, Window or Topic row sends its own place, reads only the Agents in it, changes no Status, and a read blocked Agent keeps its Topic's blocked mark"
+  },
   "agents_unread.AgentsUnread.test_session_row_reads_only_that_session": {
     "swift": [
       "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt",
@@ -64,6 +80,16 @@
       "ReadDecisionTests.testEachPlaceChangesOnlyTheAgentsInIt"
     ],
     "asserts": "Agent, Window, Session and Topic rows' Mark Read and Mark Unread send the request of their own place, and each place changes only its Agents"
+  },
+  "agents_unread.AgentsUnread.test_zoom_shortcuts_and_command_summary_use_only_the_shown_pane": {
+    "swift": [
+      "NotificationsTests.testReadScopeUsesTheWindowOrOnlyItsZoomedPane",
+      "NotificationsTests.testTheReadCommandsNameTheWindowOrOnlyItsZoomedPane",
+      "NotificationsTests.testMarkReadOfAZoomedPaneSaysInItsPillWhatTheZoomHides",
+      "ReadDecisionTests.testReadOfAZoomedPaneCountsTheUnreadPanesItLeaves",
+      "NotificationsTests.testEachRowsMarkReadAndUnreadSendsTheRequestOfItsOwnPlaceAndTheCommandsShowTheirShortcuts"
+    ],
+    "asserts": "on a Zoomed Window Mark Read and Unread act on the Zoomed Pane only, the pill counts the hidden Unread Pane, the Command rows say Zoomed Pane: or Window:, and the shortcuts are \u21e7\u2318R and \u21e7\u2318U"
   },
   "app_window.AppWindow.test_a_select_link_acts_in_the_app_window_and_opens_no_other": {
     "swift": [
@@ -95,6 +121,16 @@
       "BrowserAgentCommandTests.testOpenGoesThroughTheAppWhenItServes"
     ],
     "asserts": "a plain open sends the app the same open request as --json, so the app opens the active Tab that the next command reads"
+  },
+  "browser_history.BrowserHistory.test_a_typed_letter_completes_the_host_and_return_opens_it": {
+    "swift": [
+      "AddressEditTests.testATypedLetterCompletesTheHostAndSelectsTheAddedText",
+      "AddressEditTests.testTheListHidesWhileTheTextIsTheURLOfTheTab",
+      "SuggestionRankerTests.testAHostThatTheQueryStartsComesBeforeItsPagesAndAWordMatchComesAfterEveryStartMatch",
+      "BrowserHistoryTests.testATitleChangeUpdatesTheEntryOfThePage",
+      "BrowserHistoryTests.testAFinishedLoadIsTypedFromTheFieldAndALinkOtherwise"
+    ],
+    "asserts": "a typed letter completes the host and Return opens it, the host comes before its pages and the search row is last, the list hides on the Tab's URL, and loads record their titles"
   },
   "browser_history.BrowserHistory.test_clear_last_hour_from_the_palette_forgets_only_the_visits_of_the_last_hour": {
     "swift": [
@@ -140,6 +176,15 @@
     ],
     "asserts": "an Agent Pane opens in the view that chat_view.open_agents names (off: Terminal View) and the switch wins over it; the key reads as a boolean with default false. The keybind and View menu switch stay proven by chat_view.test_keybind_and_view_menu_switch_the_pane_and_say_what_they_switch_to"
   },
+  "chat_view_adapter.ChatViewAdapter.test_the_adapters_entries_show_and_a_say_replaces_the_pending_message": {
+    "swift": [
+      "ChatViewTests.testASayReplacesThePasteAndTheEntryWithItsIndexTakesThePendingMessage",
+      "ChatViewTests.testANamedAgentOffersTheChatViewOnlyWhenItsPaneNamesItsAdapter",
+      "ChatAdapterTests.testAPaneOfANamedAgentFollowsThroughItsAdapter",
+      "ChatAdapterTests.testRangeAndWholeReadsAndSayGoToTheAdapter"
+    ],
+    "asserts": "a Pane that names its Adapter opens the Chat View with the real fake_adapter.py's Entries, and the input goes as a Say, not a paste, whose Entry takes the pending message"
+  },
   "chat_view_approvals.ChatViewApprovals.test_a_long_plan_and_a_second_card_in_a_short_pane_leave_the_list_its_place": {
     "swift": [
       "ChatViewTests.testALongPlanAndASecondCardInAShortPaneLeaveTheListItsPlace"
@@ -152,6 +197,22 @@
       "ConversationFeedApprovalTests.testAlwaysAllowAnswersWithTheSuggestionsAndWithoutThemAllowOnceAllows"
     ],
     "asserts": "the issue-07 suggestions give the Always allow effects text, and an always answer through the feed decides allow with updatedPermissions equal to the suggestions"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_answer_in_terminal_gives_the_approval_back_and_shows_the_terminal_view": {
+    "swift": [
+      "ChatViewTests.testAnAnswerGoesWithItsTextAndARefusalTakesTheCardAway",
+      "ApprovalRendezvousTests.testATerminalAnswerClosesTheApprovalAndTheHookReturnsNoDecision",
+      "ClaudeApprovalsTests.testAnswersBecomeTheHookOutputs"
+    ],
+    "asserts": "Answer in Terminal switches the Pane to its Terminal View and the hook returns with no decision"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_closing_the_chat_view_releases_the_hook": {
+    "swift": [
+      "ChatViewTests.testOnlyAChatViewInTheTerminalsPlaceHoldsTheHooksAndTheOldHoldEndsAfterTheNewOneStarts",
+      "ApprovalRendezvousTests.testTheHookReturnsWhenTheLastWatcherLeaves",
+      "ApprovalRendezvousTests.testAChangeToListReleasesTheHookAndClosesByTerminal"
+    ],
+    "asserts": "the Terminal View stops holding the hooks, and the hook then returns with no decision within a second"
   },
   "chat_view_approvals.ChatViewApprovals.test_hook_returns_at_once_when_the_pane_shows_its_terminal_view": {
     "swift": [
@@ -197,6 +258,17 @@
     ],
     "asserts": "the question Approval has its text and Answer in Terminal, one single-pick question answers at the tap without Send, the pick reaches the hook as answers, and the answer closes the card by chat"
   },
+  "chat_view_approvals.ChatViewApprovals.test_question_card_shows_descriptions_and_sends_typed_answers_in_claude_codes_form": {
+    "swift": [
+      "ClaudeApprovalsTests.testQuestionPayloadBecomesAQuestionApprovalWithItsQuestions",
+      "ClaudeApprovalsTests.testATypedAnswerTakesTheFormOfClaudeCodesOwnOther",
+      "ClaudeApprovalsTests.testAPickedLabelAnswersTheQuestionWithTheInputAndItsAnswers",
+      "ApprovalCardTests.testOtherTakesThePlaceOfThePickOfAQuestionThatTakesOneAnswer",
+      "ApprovalCardTests.testSeveralQuestionsWaitForALabelEachBeforeSendIsOn",
+      "ChatViewTests.testAQuestionsPicksAndTypedAnswersGoAsAnswersWithNoOptionAndKeepThePaneInTheChatView"
+    ],
+    "asserts": "a question card keeps each option's description and offers Other on each question, waits for Send, and sends picks and typed answers in Claude Code's own form with the questions as input"
+  },
   "chat_view_approvals.ChatViewApprovals.test_several_questions_send_a_label_each_and_join_the_labels_of_a_multi_question": {
     "swift": [
       "ClaudeApprovalsTests.testSeveralQuestionsNeedAPickEachAndOnlyAMultiQuestionTakesMore"
@@ -223,6 +295,23 @@
     ],
     "asserts": "a Codex question offers only Answer in Terminal with no hook waiting, its body holds the question, and the function_call_output of its call closes it by terminal"
   },
+  "chat_view_approvals.CodexChatViewApprovals.test_terminal_view_shows_answer_here_and_it_releases_the_hook": {
+    "swift": [
+      "ChatViewTests.testAHeldCodexApprovalOffersAnswerHereOnlyOnATerminalView",
+      "CodexFeedApprovalTests.testAllowAnswersTheHookAndAnswerHereFromAListingTerminalViewReleasesIt"
+    ],
+    "asserts": "a Terminal View offers Answer here for a Codex Approval that a Chat View holds, and it gives the Approval back to the terminal with no decision and closes it by terminal"
+  },
+  "chat_view_harness.ChatViewHarness.test_a_run_of_tool_calls_is_one_group_that_opens_and_stays_open_as_it_grows": {
+    "swift": [
+      "ChatToolGroupsTests.testARunOfTwoOrMoreToolRowsBecomesOneGroupKeyedByItsFirstEntryAndOneToolRowStaysOne",
+      "ChatToolGroupsTests.testAGroupKeepsItsKeyAsTheRunGrows",
+      "ChatToolGroupsTests.testFlattenGivesAGroupsHeaderAndOnlyWhileItIsOpenItsIndentedMembers",
+      "ChatToolGroupsTests.testTheClosedLabelCountsTheToolsAndNamesEachOnceWithItsCountInTheOrderTheyCame",
+      "ChatToolGroupsTests.testTheLabelNamesTheRunningToolAndItsSummaryAndDoesNotCountIt"
+    ],
+    "asserts": "a run of tool calls is one group, keyed by its first Entry so it stays open as it grows, whose label counts the tools and names the running one, and which opens to its member rows"
+  },
   "chat_view_harness.ChatViewHarness.test_a_shell_command_shows_with_its_bang_and_an_empty_output_has_no_row": {
     "swift": [
       "ChatRowItemTests.testACommandItsOutputAndANoticeEachHaveARowAndAnEmptyOutputHasNone"
@@ -242,6 +331,17 @@
     ],
     "asserts": "Command and ANSI-stripped output; ChatRowItemTests:31 covers three lines"
   },
+  "chat_view_harness.ChatViewHarness.test_the_status_line_counts_the_running_sub_agents_and_its_list_opens_one": {
+    "swift": [
+      "ChatViewTests.testTheStatusLineCountsTheSubagentsThatRunAndTheLatestActivityOfEachWins",
+      "ChatSubagentsTests.testTheListHasEachRunningSubagentInOrderWithItsNameAndWhatItUses",
+      "ChatSubagentsTests.testARunningRowSaysWhatItUsesAsAToolGroupDoesAndAFinishedOneSaysItsToolsAndTime",
+      "ChatSubagentsTests.testTheStatusWordsCountAndSayNothingWithNone",
+      "ConversationFeedTests.testABackgroundSubagentGivesItsActivityAsItsTranscriptGrowsAndNoneAfterItsNoticeCame",
+      "ChatViewTests.testAThreadOpensOverItsParentGoesBackAndANewConversationOfThePaneClosesIt"
+    ],
+    "asserts": "the Status line counts the running sub-agents until their notices come, the list names each with what it uses, and a pick opens its thread with a way back"
+  },
   "chat_view_rows.ChatViewRows.test_compaction_shows_as_a_marker": {
     "swift": [
       "ChatRowItemTests.testANoticeRowOpensToItsResultAtAPressAndACompactionIsAMarkerLine",
@@ -254,6 +354,19 @@
       "ChatViewTests.testAScrollNearTheTopAsksForTheEntriesBeforeTheFirstOnceAndKeepsTheRowInViewInPlace"
     ],
     "asserts": "Scroll near top loads older once; ConversationTailTests:212 covers the page size"
+  },
+  "chat_view_rows.ChatViewRows.test_thread_row_opens_the_sub_agent_chat": {
+    "swift": [
+      "ChatViewTests.testAThreadOpensOverItsParentGoesBackAndANewConversationOfThePaneClosesIt"
+    ],
+    "asserts": "a thread opens the sub-agent's conversation over its parent, and back shows the parent's Entries again"
+  },
+  "chat_view_rows.ChatViewRows.test_tool_call_and_result_are_one_closed_row": {
+    "swift": [
+      "ChatViewTests.testACallAndItsResultMakeOneRowAResultWithNoCallItsOwnAndAMarkerSitsBeforeTheEntryItNames",
+      "ChatRowItemTests.testAToolCallAndItsResultAreOneClosedRowThatAPressOpensToTheResult"
+    ],
+    "asserts": "a tool call and its result are one row, closed without the result, that a press opens to the result and closes again"
   },
   "client_terminal.ClientTerminal.test_newer_input_in_a_plain_client_on_the_same_session_keeps_the_answer_local": {
     "swift": [
@@ -320,6 +433,12 @@
       "SessionPathDiscoveryTests.testDiscoveryNamesByDisplayDepthKeepsTheFirstRootAndFindsFoldersMadeLater"
     ],
     "asserts": "Opening Go To looks for the Session Paths again, so a folder made after the config loaded becomes a row."
+  },
+  "command_palette.CommandPalette.test_a_no_topic_session_opened_here_shows_as_one_card_after_the_open_topics_and_goes_when_a_topic_is_selected": {
+    "swift": [
+      "PaletteBoardTests.testANoTopicSessionOpenedFromGoToShowsAsOneCardAfterTheOpenTopicsAndGoesWhenATopicWindowShows"
+    ],
+    "asserts": "a press on a No Topic Session's Go to\u2026 row moves the Terminal's Client there, the Board lists exactly one No Topic card after the open Topic while the Settled group stays, and showing a Topic Window removes it"
   },
   "command_palette.CommandPalette.test_backspace_in_the_empty_field_keeps_go_to_and_commands_open": {
     "swift": [
@@ -506,6 +625,14 @@
     ],
     "asserts": "closing the open Git View clears the base, and it opens again with none"
   },
+  "git_view_diff.GitViewDiff.test_e_with_editor_in_window_off_runs_the_editor_and_opens_no_window": {
+    "swift": [
+      "GitViewPartsTests.testEWithEditorInWindowOffRunsTheEditorWithTheFileAndLineAndOpensNoWindow",
+      "GitViewConfigTests.testOpenEditorRunsTheCommandInTheFolderItTakes",
+      "GitViewConfigTests.testTheEditorRunsInAWindowUnlessEditorInWindowIsFalse"
+    ],
+    "asserts": "with editor_in_window: false, e runs the editor command in the repository with the file and its first changed line, sends tmux no command, and the Git View stays open with no error"
+  },
   "git_view_diff.GitViewDiff.test_opening_shows_changes_with_their_letters": {
     "swift": [
       "GitScriptTests.testTheSnapshotListsEverySection"
@@ -656,12 +783,36 @@
     ],
     "asserts": "a Config reload with ui.sidebar.font_size keeps ui.font_size, and the ConfigStore problems that the banner shows hold the file path, line 8 and 'ui.sidebar.font_size is gone: use ui.font_size', not dismissed"
   },
+  "palette_actions.PaletteActions.test_cancel_keeps_panes_sessions_and_topics": {
+    "swift": [
+      "PaletteActionsTests.testCancelOfMoveKeepsThePanesTheSessionsAndTheTopics"
+    ],
+    "asserts": "Cancel of Move after a typed title and a scope change sends no request and keeps the Panes and the Topic records"
+  },
+  "palette_actions.PaletteActions.test_commands_can_create_a_tmux_window": {
+    "swift": [
+      "PaletteActionsTests.testNewTmuxWindowMakesAWindowInTheSessionAndTheTerminalGoesToIt"
+    ],
+    "asserts": "New tmux Window makes one Window in the shown Session, and the Terminal's Client and the App Window go to it"
+  },
   "palette_actions.PaletteActions.test_commands_new_topic_back_restores_search_and_cancel_creates_nothing": {
     "swift": [
       "PaletteKeysTests.testNewTopicFromCommandsGoesBackToTheSearchAndCloseAfterATitleMakesNoTopic",
       "PaletteKeysTests.testBackspaceInTheEmptyFieldOfAnActionGoesBackToTheSearchThatStartedIt"
     ],
     "asserts": "New Topic from Commands goes back to the search, and Close after a title makes no Topic."
+  },
+  "palette_actions.PaletteActions.test_kill_window_requires_confirm_after_accept_toggle_and_row_press": {
+    "swift": [
+      "PaletteActionsTests.testKillWindowKillsOnlyOnConfirmAfterAcceptToggleAndARowPress"
+    ],
+    "asserts": "\u21a9, Toggle Choice and a row press on Kill Window's confirm step send nothing; \u2318\u21a9 kills the Window and closes the palette"
+  },
+  "palette_actions.PaletteActions.test_kill_window_reviews_new_panes_before_confirming_again": {
+    "swift": [
+      "PaletteActionsTests.testKillWindowAsksAgainWhenAPaneCameAfterTheReviewAndKillsOnTheNextConfirm"
+    ],
+    "asserts": "a Pane made after the review makes \u2318\u21a9 ask again and keeps the Window; the next \u2318\u21a9 kills it"
   },
   "palette_actions.PaletteActions.test_move_pane_creates_the_typed_topic_and_keeps_the_other_pane": {
     "swift": [
@@ -687,12 +838,24 @@
     ],
     "asserts": "new: Move Pane with the Tab included, to a new Window, sends the Pane move and puts the active Tab in the Browser of the Window the move made, the old Window keeps none; the service makes the new Window in the same Session on tmux; Browser.moveTab keeps the page"
   },
+  "palette_choose_unbenched.PaletteChooseUnbenched.test_choose_unbenched_checks_the_cards_then_gives_each_a_position": {
+    "swift": [
+      "PaletteBoardTests.testChooseUnbenchedChecksTheCardsThenGivesEachCheckedCardAPosition"
+    ],
+    "asserts": "Choose Unbenched lists the cards that are not Pinned in Board order with those above the line checked, #tag narrows, Space and a press check, then each Position step lists the cards left, Back goes back one, and the cards land above the line in Position order"
+  },
   "palette_choose_unbenched.PaletteChooseUnbenched.test_command_return_on_a_position_gives_the_cards_with_none_their_list_order_and_ends": {
     "swift": [
       "PaletteCheckTests.testChooseUnbenchedPutsTheCheckedBenchedCardsAboveTheLineAndCommandReturnAtAPositionEndsIt",
       "PaletteCheckTests.testCommandReturnGivesTheCardsWithNoPositionTheirListOrder"
     ],
     "asserts": "Choose Unbenched puts checked cards above the line; Command-Return on a position gives the rest their list order and ends."
+  },
+  "palette_choose_unbenched.PaletteChooseUnbenched.test_fast_presses_of_move_topic_up_on_the_no_topic_session_unbench_it_and_then_move_it_above_the_last_card": {
+    "swift": [
+      "PaletteBoardTests.testFastPressesOfMoveTopicUpOnTheNoTopicSessionUnbenchItAndThenMoveItAboveTheLastCard"
+    ],
+    "asserts": "two fast \u2325\u2318\u2191 on the opened No Topic Session make it a Board Session last above the line, then step it above the last card"
   },
   "palette_choose_unbenched.PaletteChooseUnbenched.test_move_topic_down_and_up_step_past_the_bench_line_and_keep_the_location": {
     "swift": [
@@ -701,12 +864,72 @@
     ],
     "asserts": "Move Topic Down and Up step the Location card past the Bench Line and keep the Location."
   },
+  "palette_choose_unbenched.PaletteChooseUnbenched.test_move_topic_up_unbenches_the_opened_no_topic_session_and_move_topic_down_is_not_offered": {
+    "swift": [
+      "PaletteBoardTests.testMoveTopicUpUnbenchesTheOpenedNoTopicSessionAndMoveTopicDownIsNotOffered"
+    ],
+    "asserts": "Move Topic Down is not offered on the opened No Topic Session; Move Topic Up makes it a Board Session last above the Bench line and the App Window stays on it"
+  },
   "palette_choose_unbenched.PaletteChooseUnbenched.test_raise_and_lower_the_bench_line_commands_move_the_line_past_one_card": {
     "swift": [
       "BenchTests.testRaiseAndLowerTheBenchLineCommandsMoveTheLinePastOneCard",
       "CLITopicIntegrationTests.testEachBenchVerbMovesItsCardAndARefusedStepExitsOne"
     ],
     "asserts": "Raise and Lower the Bench Line move the line past one card."
+  },
+  "palette_choose_unbenched.PaletteChooseUnbenched.test_replace_from_bench_puts_the_chosen_card_in_its_position_and_goes_to_it": {
+    "swift": [
+      "PaletteBoardTests.testReplaceFromBenchPutsTheChosenCardInThePlaceOfTheActiveTopicAndGoesToIt"
+    ],
+    "asserts": "Replace from Bench is offered only on a card above the line, lists only the Bench, and puts the chosen card in the Active Topic's place and goes to it"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_a_topic_row_shows_its_note_and_its_actions_set_and_clear_it": {
+    "swift": [
+      "PaletteTopicTests.testATopicRowShowsItsNoteWhichNoSearchMatchesAndItsActionsClearAndSetIt"
+    ],
+    "asserts": "a Topic row and a Settled row show the Note, no search matches its text, and the row's Clear and Set Topic Note actions write it, a pasted line break as a space"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_clear_topic_note_shows_only_while_the_active_topic_has_a_note_and_clears_it_at_once": {
+    "swift": [
+      "PaletteTopicTests.testClearTopicNoteClearsTheNoteAtOnceAndIsOfferedOnlyWhileTheTopicHasOne"
+    ],
+    "asserts": "Clear Topic Note clears the Active Topic's Note at once and is not offered once the Topic has none"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_command_return_on_remove_session_from_topic_kills_the_session_after_a_confirm_step": {
+    "swift": [
+      "PaletteTopicTests.testCommandReturnOnRemoveSessionFromTopicKillsTheSessionAfterAConfirmStep"
+    ],
+    "asserts": "\u2318\u21a9 on Remove Session from Topic opens a Kill confirm step that sends nothing; the next \u2318\u21a9 kills the Session and leaves the Topic Empty"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_commands_omit_unavailable_topic_and_tab_actions": {
+    "swift": [
+      "PaletteActionsTests.testOnANoTopicSessionCommandsLeaveOutTheTopicAndTabActions"
+    ],
+    "asserts": "on a No Topic Session Commands does not offer the Topic, Pin, Note and Tab Commands"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_fast_presses_of_move_topic_down_past_the_end_stop_silently": {
+    "swift": [
+      "PaletteBoardTests.testFastPressesOfMoveTopicDownPastTheEndStopWithoutAStepOrAnAlert"
+    ],
+    "asserts": "three fast \u2325\u2318\u2193 step the Active Topic past the last card and across the line, the third sends nothing and shows no alert, the other cards keep their orders, and \u2325\u2318\u2191 then unbenches it"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_fast_presses_of_move_topic_up_each_make_one_step": {
+    "swift": [
+      "PaletteBoardTests.testFastPressesOfMoveTopicUpEachMakeOneStep"
+    ],
+    "asserts": "three fast \u2325\u2318\u2191 make three steps of the Active Topic"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_layout_commands_show_their_shortcut_and_change_the_window": {
+    "swift": [
+      "PaletteActionsTests.testMaximizeTerminalShowsItsShortcutAndShowAndHideBrowserTurnTheWindowsBrowserOnAndOff"
+    ],
+    "asserts": "Maximize Terminal shows \u2325\u2318J, and Show and Hide Browser close Commands and write the Window's Browser on and off in tmux"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_move_scopes_keep_back_and_cancel_without_tmux_changes": {
+    "swift": [
+      "PaletteActionsTests.testEachMoveScopeOpensOnItsScopeAndBackGoesToTheSearchWithoutChangingTmux"
+    ],
+    "asserts": "Move Pane, Window and Session each open on their scope, Back goes back to the search, and nothing changes in tmux or the records"
   },
   "palette_current_commands.PaletteCurrentCommands.test_move_topic_up_and_down_move_the_active_topic_among_the_cards_with_its_pin": {
     "swift": [
@@ -721,6 +944,36 @@
       "CLITopicIntegrationTests.testTopicPinPutsTheTopicFirstAndUnpinPutsItLastAboveTheBenchLine"
     ],
     "asserts": "Commands offer Pin for an unpinned Topic and Unpin for a pinned one."
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_remove_session_from_topic_leaves_the_topic_empty_and_the_session_live": {
+    "swift": [
+      "PaletteTopicTests.testRemoveSessionFromTopicLeavesTheTopicEmptyAndTheSessionLive"
+    ],
+    "asserts": "Remove Session from Topic closes Commands, the Topic remembers no Session and its card says Empty, going to it opens the Empty Topic page, and the Session stays live"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_rename_window_prefills_name_keeps_back_and_saves_current_window": {
+    "swift": [
+      "PaletteActionsTests.testRenameAWindowStartsWithItsNameKeepsBackAndSavesTheNameOfTheWindowItShows"
+    ],
+    "asserts": "Rename a Window starts with the name, Back renames nothing, \u21a9 renames the shown Window in tmux, and it is not offered with no Window"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_set_topic_note_starts_with_the_note_keeps_back_and_an_empty_field_clears_it": {
+    "swift": [
+      "PaletteTopicTests.testSetTopicNoteStartsWithTheNoteKeepsBackAndAnEmptyFieldClearsIt"
+    ],
+    "asserts": "Set Topic Note starts with the Note, \u21a9 writes it, Back keeps it, and \u21a9 in the empty field clears it"
+  },
+  "palette_current_commands.PaletteCurrentCommands.test_topic_steps_keep_back_and_cancel_without_writes": {
+    "swift": [
+      "PaletteTopicTests.testTheTopicStepsOfCommandsGoBackToTheSearchAndWriteNothing"
+    ],
+    "asserts": "Add a Session, Settle, Forget and Rename Topic each open their step, Back goes back to the search, and nothing is sent or written"
+  },
+  "palette_goto_tags.PaletteGoToTags.test_return_on_a_tag_row_filters_by_the_tag_and_back_removes_the_filter": {
+    "swift": [
+      "PaletteTagsTests.testReturnOnATagRowInGoToFiltersByTheTagAndBackRemovesTheFilter"
+    ],
+    "asserts": "a press on a Tag row in Go to\u2026 makes the Tag filter, clears the query, lists exactly the Topics with the Tag, Settled too, and Back removes the filter and the breadcrumb"
   },
   "palette_goto_tags.PaletteGoToTags.test_tags_show_their_name_and_a_tag_with_no_topic_or_no_definition_is_not_listed": {
     "swift": [
@@ -779,6 +1032,18 @@
       "PaletteTagsTests.testEditTagsKeepsATagTheConfigNoLongerDefinesAsAChipThatItRemovesButNeverAddsAgain"
     ],
     "asserts": "Edit Tags keeps an undefined Tag as a chip, can remove it, and never offers it again."
+  },
+  "palette_tags.PaletteTags.test_return_in_edit_tags_writes_the_chips_and_the_typed_tags": {
+    "swift": [
+      "PaletteTagsTests.testReturnInEditTagsWritesTheChipsInConfigOrderAndTheTypedTags"
+    ],
+    "asserts": "Edit Tags opens with the Tags as chips in Config order, Space makes a chip, and \u21a9 closes and writes the chips and the typed Tag"
+  },
+  "palette_tags.PaletteTags.test_return_in_new_topic_writes_the_title_and_the_tags": {
+    "swift": [
+      "PaletteTagsTests.testReturnInNewTopicWritesTheTitleAndTheTagsAndGoesOnToAddASession"
+    ],
+    "asserts": "in New Topic Space makes a chip, \u21a9 writes the title and the Tags through the service, and the palette goes on to Add a Session"
   },
   "palette_tags.PaletteTags.test_return_on_a_tag_row_makes_a_chip_and_takes_the_draft_out_of_the_field": {
     "swift": [
@@ -975,6 +1240,21 @@
     ],
     "asserts": "after a Config reload the store's Window row has the per-mode title and summary and the Pane row its Formats, in Board and Sessions"
   },
+  "sidebar_layout.SidebarLayout.test_session_cards_one_keeps_only_the_location_card_open": {
+    "swift": [
+      "TopicsTests.testSessionCardsOneKeepsOnlyTheLocationsCardOpenUntilTheNextMove",
+      "TopicsTests.testSessionCardsAnyOpensTheLocationsCardAndKeepsTheOthers",
+      "ConfigTests.testSessionCardsDefaultToAnyAndAcceptOne"
+    ],
+    "asserts": "session_cards defaults to any, which keeps every visited card open; one keeps only the Location's card, and a card toggled by hand stays so until the next move"
+  },
+  "sidebar_layout.SidebarLayout.test_sidebar_agents_false_removes_the_agents_section": {
+    "swift": [
+      "ShowAgentsTests.testTheConfigOfOneModeHidesItsAgentsOverShowAgentsAndLeavesTheOtherMode",
+      "ConfigTests.testSidebarViewsDefaultToTrueAndAcceptBooleans"
+    ],
+    "asserts": "sidebar.agents: false hides the Agents section in both modes over Show Agents, and with no value Show Agents decides"
+  },
   "sidebar_layout.SidebarLayout.test_titles_wrap_false_keeps_a_long_card_title_on_one_line": {
     "swift": [
       "SidebarRenderingTests.testTitlesWrapFalseFromTheConfigKeepsTheSidebarsLongCardTitleOnOneLine",
@@ -1043,6 +1323,12 @@
       "AgentsScopeTests.testSessionsModeListsOnlyTheAgentsOfTheSelectedWindowsSession"
     ],
     "asserts": "asserts visibleAgents, scope name and blocked mark of the selected Session"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_agents_section_lists_only_the_agents_of_the_active_topic_or_no_topic": {
+    "swift": [
+      "AgentsScopeTests.testTopicsModeListsOnlyTheAgentsOfTheActiveTopicOrNoTopic"
+    ],
+    "asserts": "the Agents section lists only the active Topic's or No Topic's Agents, its header names the scope, and an out-of-scope blocked Agent marks its Topic"
   },
   "topics_agents_sidebar.TopicsAgentsSidebar.test_config_hides_agents_in_one_sidebar_mode_and_leaves_the_other_to_show_agents": {
     "swift": [
@@ -1160,6 +1446,19 @@
       "PaletteCatalogTests.testMoveOffersOtherOpenTopicsBlocksAnOccupiedOneAndEndsWithNewTopicTitledByTheQuery"
     ],
     "asserts": "New Topic from the only Window of a board session takes its place"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_a_card_lists_five_rows_and_n_more_lists_the_rest": {
+    "swift": [
+      "PaneRowsTests.testACardListsFiveRowsUnlessTheUserAsksOrTheSelectedWindowIsFurtherDown"
+    ],
+    "asserts": "a card lists five rows unless the user asks for all or the selected Window is further down"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_a_new_topic_goes_directly_above_the_bench_line_under_a_board_session_with_no_mark": {
+    "swift": [
+      "BenchLineTests.testANewTopicLandsDirectlyAboveTheLine",
+      "BenchLineTests.testAnImportedLegacyLockIsABoardSessionAboveTheLineAndANewTopicLandsUnderIt"
+    ],
+    "asserts": "a legacy @muxify_lock Session imports as a Board Session last above the line, its Session points at it, and a new Topic lands directly above the line under it"
   },
   "topics_cards_sidebar.TopicsCardsSidebar.test_a_session_made_in_the_empty_topic_the_user_looks_at_becomes_the_shown_window": {
     "swift": [
@@ -1446,6 +1745,13 @@
     ],
     "asserts": "510 asserts the check at once and the channel log; Config reload to model.apply is generic; focus kept by test_1"
   },
+  "update.Update.test_an_unreachable_feed_shows_update_failed_and_retry_checks_again": {
+    "swift": [
+      "UpdateModelTests.testAFailureShowsUpdateFailedWithItsMessage",
+      "UpdateModelTests.testRetryAcknowledgesTheFailureAndChecksAgain"
+    ],
+    "asserts": "a failed check shows Update Failed with its message, and Retry acknowledges it and checks again, which can show the update"
+  },
   "update.Update.test_each_check_and_its_result_go_to_the_diagnostics_log": {
     "swift": [
       "UpdateModelTests.testCheckForUpdatesStartsACheckAndLogsIt",
@@ -1471,5 +1777,445 @@
       "CommandRunnerTests.testSnapshotReadsWhetherAWindowHasAZoomedPane"
     ],
     "asserts": "Swift asserts the zoomed flag is read; SidebarView.swift:1477 renders it (trivial view); bell check keeps tmux-to-row wiring"
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_the_searched_pane_shows_the_find_colors_until_done_closes_the_bar_and_leaves_copy_mode": {
+    "swift": [
+      "PaneSearchTests.testTheSearchedPaneShowsTheStylesUntilCancelLeavesCopyMode",
+      "PaneFinderTests.testCloseCancelsTheFindInThePaneThatTheSearchRanIn",
+      "PaneFinderTests.testTheSearchUsesTheDefaultFindColorsAsTmuxStyles"
+    ],
+    "asserts": "The search gives the searched Pane the default ui.find_colors as its copy-mode match styles, and Done cancels the find in that Pane, which leaves copy mode and takes the styles off"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_card_window_and_terminal_hints_share_control": {
+    "swift": [
+      "QuickSwitchKeysTests.testControlHeldShowsTheCardTheWindowAndTheTerminalHintsTogetherAndReleaseRestoresTheRestKeys"
+    ],
+    "asserts": "holding control through the key monitor path shows the card, Window and Terminal Hints together after the hold delay, and the release brings back the rest keys"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_card_shortcuts_reach_topics_and_never_no_topic_sessions": {
+    "swift": [
+      "QuickSwitchKeysTests.testCardKeysReachTopicsAndNeverANoTopicSession"
+    ],
+    "asserts": "card keys go to Topics, a Dormant Topic page has no Terminal Hint, a No Topic Session has no card key or Hint, and a hidden Sidebar keeps the keys but shows no Hints"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_opening_the_palette_clears_held_hints": {
+    "swift": [
+      "QuickSwitchKeysTests.testOpeningThePaletteClearsTheHeldHints"
+    ],
+    "asserts": "opening the palette while control is held brings back the rest keys"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_sessions_mode_hints_follow_rendered_card_order": {
+    "swift": [
+      "QuickSwitchKeysTests.testSessionsModeHintsFollowTheOrderOfTheSessionCards"
+    ],
+    "asserts": "in Sessions mode the Hints number the Session cards in their order, and the key of a card goes to it"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_topic_session_and_topic_window_steps_run_from_their_shortcuts": {
+    "swift": [
+      "QuickSwitchKeysTests.testTheTopicSessionAndTopicWindowStepKeysRunTheirSteps"
+    ],
+    "asserts": "the Topic, Session and Topic Window step keys of the Config go next and back"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_window_shortcut_uses_current_session_order": {
+    "swift": [
+      "QuickSwitchKeysTests.testTheWindowKeyGoesToThatWindowOfTheCurrentSession"
+    ],
+    "asserts": "a Window key goes to that Window of the current Session"
+  },
+  "command_palette.CommandPalette.test_move_menu_item_is_disabled_when_topics_are_off": {
+    "swift": [
+      "SidebarModeMenuTests.testMoveSessionIsDisabledWhileTheBoardIsOffAndEnabledAgainWhenItComesBack"
+    ],
+    "asserts": "the menu bar Move Session item is disabled with the Board off and enabled again when it comes back"
+  },
+  "sidebar_swipe.SidebarSwipe.test_the_view_menu_item_switches_modes_without_changing_the_window_or_focus": {
+    "swift": [
+      "SidebarModeMenuTests.testTheViewMenuItemSwitchesBetweenTheModesAndLeavesTheWindowWhereItIs"
+    ],
+    "asserts": "the View menu item switches the Sidebar mode both ways, names the other mode, and keeps the selected Window"
+  },
+  "sidebar_swipe.SidebarSwipe.test_the_switch_command_runs_at_once_from_commands": {
+    "swift": [
+      "SidebarModeMenuTests.testCommandsOfferOnlyTheSwitchToTheOtherModeAndItRunsAtOnce"
+    ],
+    "asserts": "Commands offer only the switch to the other mode, and it runs at once"
+  },
+  "sidebar_swipe.SidebarSwipe.test_with_one_mode_off_the_switch_is_not_offered": {
+    "swift": [
+      "SidebarModeMenuTests.testWithOneModeOffNeitherTheMenuNorCommandsOfferTheSwitch"
+    ],
+    "asserts": "with one mode off the View menu item is disabled and Commands offer no switch"
+  },
+  "panels.Panels.test_the_equalize_panes_command_spreads_the_windows_panes_out_evenly": {
+    "swift": [
+      "AppKeysAndVisitsTests.testEqualizePanesRunsSelectLayoutOnTheWindowsPane"
+    ],
+    "asserts": "Equalize Panes sends select-layout -E for the active Pane of the shown Window; tmux spreads the Panes"
+  },
+  "panels.Panels.test_the_toggle_last_window_keybind_goes_back_to_the_last_window_and_forth_again": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheToggleLastWindowKeyGoesToTheLastWindowAndBackAgain"
+    ],
+    "asserts": "toggle_last_window goes to the Window that tmux marks as the Last Window and back, and tmux marks the Window left"
+  },
+  "sidebar_layout.SidebarLayout.test_sidebar_panes_true_shows_pane_rows_whatever_the_view_menu_says": {
+    "swift": [
+      "SidebarModeMenuTests.testSidebarPanesTrueShowsThePaneRowsWhateverShowPanesSays"
+    ],
+    "asserts": "sidebar.panes: true gives the Board model Pane rows whatever Show Panes says"
+  },
+  "agents_unread.AgentsUnread.test_remapped_read_unread_and_all_read_shortcuts_use_session_and_environment": {
+    "swift": [
+      "AppKeysAndVisitsTests.testRemappedReadUnreadAndAllReadKeysActOnTheShownWindowAndTheEnvironment"
+    ],
+    "asserts": "remapped read, unread and all-read keys act on the shown Window and on every Agent of the Environment"
+  },
+  "chat_view.ChatView.test_keybind_and_view_menu_switch_the_pane_and_say_what_they_switch_to": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheChatViewKeyAndTheViewMenuSwitchThePaneAndTheItemSaysWhatItSwitchesTo"
+    ],
+    "asserts": "the toggle_chat_view key and the View menu item switch the Agent Pane between the views, and the item names the other view"
+  },
+  "topics_unread.TopicsUnread.test_automatic_empty_topic_reads_only_on_next_visit": {
+    "swift": [
+      "AppKeysAndVisitsTests.testWithAutomaticReadingAnEmptyTopicIsReadOnlyOnTheNextVisit"
+    ],
+    "asserts": "with manual_read: false, going to the Empty Topic shown does not read it, and the next visit does"
+  },
+  "topics_unread.TopicsUnread.test_automatic_live_topic_preserves_its_record_on_next_visit": {
+    "swift": [
+      "AppKeysAndVisitsTests.testWithAutomaticReadingAVisitToALiveTopicKeepsItsUnreadRecord"
+    ],
+    "asserts": "with manual_read: false, a visit to a live Topic keeps its Unread record"
+  },
+  "topics_unread.TopicsUnread.test_empty_topic_view_stays_when_the_tmux_server_stops": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheEmptyTopicPageStaysWhenTheTmuxServerStops"
+    ],
+    "asserts": "the Empty Topic page stays when the tmux server stops"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_go_to_session_on_a_session_card_goes_to_the_sessions_active_window": {
+    "swift": [
+      "AppKeysAndVisitsTests.testGoToSessionGoesToTheSessionsActiveWindow"
+    ],
+    "asserts": "Go to Session goes to the active Window of the Session, and the Terminal shows it"
+  },
+  "topics_option_sidebar.TopicsOptionSidebar.test_sessions_view_lists_every_session_and_no_topics": {
+    "swift": [
+      "AppKeysAndVisitsTests.testSessionsModeListsEverySessionThoseOfTopicsToo"
+    ],
+    "asserts": "Sessions mode lists every Session, those of Topics too, and no Topic"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_the_bench_line_shows_the_bench_and_going_to_a_topic_leaves_it_shown": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheBenchLineShowsTheBenchAndGoingBetweenTopicsKeepsItShown"
+    ],
+    "asserts": "the Bench line shows the Bench, and going to a Topic keeps it shown"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_window_scope_shows_only_the_selected_windows_agents_in_both_modes": {
+    "swift": [
+      "AgentsScopeTests.testWindowScopeListsOnlyTheSelectedWindowsAgentsInBothModes"
+    ],
+    "asserts": "agents_scope: window lists only the Agents of the selected Window, in both modes"
+  },
+  "git_view_branches.GitViewBranches.test_r_deletes_the_remote_branch_after_asking_and_keeps_the_local_one": {
+    "swift": [
+      "GitViewPartsTests.testRDeletesTheRemoteBranchAfterAskingAndKeepsTheLocalOne"
+    ],
+    "asserts": "r asks before it deletes, then deletes only the remote branch; the network script is proven in GitScriptTests"
+  },
+  "git_view_branches.GitViewBranches.test_b_deletes_the_remote_and_then_the_local_branch": {
+    "swift": [
+      "GitViewPartsTests.testBDeletesTheRemoteBranchAndThenTheLocalOne"
+    ],
+    "asserts": "b asks, then deletes the remote branch and after it the local one"
+  },
+  "git_view_diff.GitViewDiff.test_e_on_a_file_that_is_gone_says_so_and_opens_nothing": {
+    "swift": [
+      "GitViewPartsTests.testEOnAFileThatIsGoneSaysSoAndOpensNothing"
+    ],
+    "asserts": "e on a file that the file check says is missing says so, opens no Window and runs no editor"
+  },
+  "git_view_diff.GitViewDiff.test_e_with_editor_in_window_off_says_when_the_editor_command_fails": {
+    "swift": [
+      "GitViewPartsTests.testEWithEditorInWindowOffSaysWhatTheFailedEditorCommandWrote"
+    ],
+    "asserts": "with editor_in_window: false, a failed editor command shows what it wrote to stderr"
+  },
+  "git_view_diff.GitViewDiff.test_an_empty_topic_page_shows_no_git_view_and_its_window_shows_it_again_as_it_was_left": {
+    "swift": [
+      "AppKeysAndVisitsTests.testAnEmptyTopicPageShowsNoGitViewAndItsWindowShowsItAgainAsItWasLeft"
+    ],
+    "asserts": "the views show currentGitView: nil on an Empty Topic page, and the same Git View on its tab when the Window shows again"
+  },
+  "git_view_remotes.GitViewRemotes.test_o_does_nothing_in_changes": {
+    "swift": [
+      "GitViewPartsTests.testODoesNothingInChanges"
+    ],
+    "asserts": "o in Changes reads nothing, opens no page and shows no error"
+  },
+  "browser.Browser.test_a_key_the_page_uses_does_not_scroll": {
+    "swift": [
+      "BrowserPageTests.testAKeyThePageUsesDoesNotScroll"
+    ],
+    "asserts": "j that the page takes makes Vim Keys press no key, and the page does not scroll"
+  },
+  "browser.Browser.test_d_scrolls_most_of_a_screen": {
+    "swift": [
+      "BrowserPageTests.testDScrollsMostOfAScreen"
+    ],
+    "asserts": "d presses Page Down and the page scrolls by most of a screen"
+  },
+  "browser.Browser.test_escape_in_a_text_field_gives_up_its_focus": {
+    "swift": [
+      "BrowserPageTests.testEscapeInATextFieldGivesUpItsFocusSoVimKeysScrollAgain"
+    ],
+    "asserts": "Escape in a text field takes focus from it, and a Vim Key then scrolls the page; G in place of the e2e j, because an arrow key's scroll waits for display frames"
+  },
+  "browser.Browser.test_escape_leaves_a_text_field_with_vim_keys_off": {
+    "swift": [
+      "BrowserPageTests.testEscapeLeavesATextFieldWithVimKeysOff"
+    ],
+    "asserts": "with Vim Keys off (BrowserPageScripts.setVimKeys(false), which browser.vim_keys: false calls), Escape still takes focus from a text field"
+  },
+  "browser.Browser.test_escape_the_page_uses_keeps_focus_in_the_text_field": {
+    "swift": [
+      "BrowserPageTests.testAnEscapeThePageUsesKeepsFocusInTheTextField"
+    ],
+    "asserts": "an Escape that the page takes keeps the focus in the text field"
+  },
+  "browser.Browser.test_find_counts_and_reaches_a_match_in_an_iframe": {
+    "swift": [
+      "BrowserPageTests.testFindCountsAndReachesAMatchInAnIframeAndPreviousWraps"
+    ],
+    "asserts": "Find in Page counts the match in a sandboxed iframe with the page's own (1 of 5), and Find Previous wraps to the last (5 of 5)"
+  },
+  "browser.Browser.test_find_scrolls_a_match_that_a_scroller_clips": {
+    "swift": [
+      "BrowserPageTests.testFindScrollsAMatchThatAScrollerClips"
+    ],
+    "asserts": "Find in Page scrolls an inner scroller that clips its only match"
+  },
+  "browser.Browser.test_find_scrolls_to_a_match_below_the_page": {
+    "swift": [
+      "BrowserPageTests.testFindScrollsToAMatchBelowThePage"
+    ],
+    "asserts": "on a real WebKit page Find in Page finds the one match far below the viewport and scrolls the page to it"
+  },
+  "browser.Browser.test_find_shows_not_found": {
+    "swift": [
+      "BrowserPageTests.testFindShowsNotFound"
+    ],
+    "asserts": "a query with no match gives the Not found status"
+  },
+  "browser.Browser.test_find_skips_a_match_in_a_fixed_panel_below_the_viewport": {
+    "swift": [
+      "BrowserPageTests.testFindSkipsAMatchInAFixedPanelBelowTheViewport"
+    ],
+    "asserts": "a match in a fixed panel that a transform keeps below the viewport does not count (1 of 4)"
+  },
+  "browser.Browser.test_find_skips_a_match_with_visibility_hidden": {
+    "swift": [
+      "BrowserPageTests.testFindSkipsAMatchWithVisibilityHidden"
+    ],
+    "asserts": "a match with visibility: hidden does not count (1 of 4)"
+  },
+  "browser.Browser.test_g_g_goes_to_the_top_after_shift_g_goes_to_the_bottom": {
+    "swift": [
+      "BrowserPageTests.testShiftGGoesToTheBottomAndGGToTheTop"
+    ],
+    "asserts": "G presses End and the page goes to the bottom, then gg presses Home and it goes to the top"
+  },
+  "browser.Browser.test_j_in_a_text_field_types_and_does_not_scroll": {
+    "swift": [
+      "BrowserPageTests.testJInATextFieldReachesThePageAndDoesNotScroll"
+    ],
+    "asserts": "j in a text field reaches the page three times, Vim Keys press no key for it, and neither the page nor the inner scroller moves"
+  },
+  "browser.Browser.test_shift_h_goes_back_and_shift_l_goes_forward": {
+    "swift": [
+      "BrowserPageTests.testShiftHGoesBackAndShiftLGoesForward"
+    ],
+    "asserts": "H goes back in the page's history and L forward again, also to an entry that a script made"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_always_allow_takes_a_second_tap_and_sends_the_suggested_rule": {
+    "swift": [
+      "ApprovalCardViewTests.testAlwaysAllowTakesASecondTapAndSendsTheSuggestedRule"
+    ],
+    "asserts": "The drawn card asks for a second tap on \"Always allow\u2026\" and gives no answer after one tap. The second tap gives the hook decision with the suggested rule in updatedPermissions"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_deny_sends_the_text": {
+    "swift": [
+      "ApprovalCardViewTests.testDenyOpensAFieldAndSendsItsText"
+    ],
+    "asserts": "\"Deny\u2026\" opens the text field in the card and gives no answer. Text typed into the field editor goes into the deny message of the hook decision, with its quotes escaped"
+  },
+  "chat_view_rows.ChatViewRows.test_an_append_draws_only_the_new_row": {
+    "swift": [
+      "ChatViewTests.testAnAppendToTheTranscriptDrawsOnlyTheNewRow"
+    ],
+    "asserts": "After 40 drawn rows, one appended Entry draws at most one ChatRow (BodyCount)"
+  },
+  "chat_view_rows.ChatViewRows.test_new_entries_pill_shows_when_scrolled_up": {
+    "swift": [
+      "ChatViewTests.testTheNewEntriesPillShowsWhenScrolledUpAndTakesTheListToTheEnd"
+    ],
+    "asserts": "The pill is hidden at the end of the list. Scrolled up, three new Entries show \"\u2193 3 new\". A press hides the pill and puts the list at its end"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_a_topic_note_shows_on_its_own_line_on_open_and_closed_cards_and_not_in_the_summary": {
+    "swift": [
+      "SidebarViewTests.testATopicNoteShowsOnItsOwnLineOnOpenAndClosedCardsAndNotInTheSummary"
+    ],
+    "asserts": "The closed card and the open card name the Note in their value, the Summary of the closed card does not show it, and a cleared Note goes from the card. Set Topic Note and Clear Topic Note themselves are App Harness tests"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_pressing_the_header_closes_the_card_of_the_active_topic": {
+    "swift": [
+      "SidebarViewTests.testPressingTheHeaderClosesTheCardOfTheActiveTopic"
+    ],
+    "asserts": "A press on the header of the open card of the shown Topic closes it: its Window row goes and its value is collapsed. The App Window keeps its Window"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_the_footer_line_beside_settle_has_the_topics_menu": {
+    "swift": [
+      "SidebarViewTests.testTheFooterLineBesideSettleHasTheTopicsMenu"
+    ],
+    "asserts": "Settle is on the footer line below the Window row, the card covers that line, and the Pin action of the card pins the Topic record"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_a_group_header_press_opens_the_group_and_does_not_go_to_a_topic": {
+    "swift": [
+      "SidebarViewTests.testAGroupHeaderPressOpensTheGroupAndDoesNotGoToATopic"
+    ],
+    "asserts": "A press on the closed Settled header opens the group. The Terminal stays on its Window and no palette step opens"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_a_topic_settled_now_shows_today_above_its_reopen_choice": {
+    "swift": [
+      "SidebarViewTests.testATopicSettledNowShowsTodayAboveItsReopenChoice"
+    ],
+    "asserts": "The opened card of a Topic Settled now shows \"Today\" above its Reopen choice"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_the_settled_header_action_opens_forget_settled_older_than_with_fourteen_days": {
+    "swift": [
+      "SidebarViewTests.testTheSettledHeaderActionOpensForgetSettledOlderThan"
+    ],
+    "asserts": "The action of the Settled header opens the Forget Settled Older Than\u2026 step. The fourteen days of the step are an App Harness test"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_a_closed_settled_card_shows_no_tags_and_the_opened_one_shows_them_in_the_title_line": {
+    "swift": [
+      "SidebarViewTests.testAClosedSettledCardShowsNoTagsAndTheOpenedOneShowsThemInTheTitleLine"
+    ],
+    "asserts": "A closed Settled card shows no Tags, and the opened one shows its Tag Mark in its title line"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_corner_tag_marks_end_the_title_line_of_a_closed_card_with_a_summary_in_config_order": {
+    "swift": [
+      "SidebarViewTests.testCornerTagMarksEndTheTitleLineOfAClosedCardWithASummaryInConfigOrder"
+    ],
+    "asserts": "A closed pinned card with a Summary shows three small Tag Marks in Config order at the right end of its title line, with the frames of the e2e check"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_corner_tag_marks_end_the_title_line_of_an_open_card": {
+    "swift": [
+      "SidebarViewTests.testCornerTagMarksEndTheTitleLineOfAnOpenCard"
+    ],
+    "asserts": "The open card of the shown Topic shows its Tag Mark at the right end of its title line"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_line_placement_puts_the_chips_on_their_own_line_under_the_title": {
+    "swift": [
+      "SidebarViewTests.testLinePlacementPutsTheChipsOnTheirOwnLineUnderTheTitle"
+    ],
+    "asserts": "With tag_placement: line, the chips are on their own line under the title, at its left"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_title_placement_puts_the_first_tag_and_plus_n_in_the_title_line_and_a_long_title_wraps_under_them": {
+    "swift": [
+      "SidebarViewTests.testTitlePlacementPutsTheFirstTagAndPlusNInTheTitleLineAndALongTitleWrapsUnderThem"
+    ],
+    "asserts": "With tag_placement: title, the first chip and +1 are at the right end of the title line, and the long title wraps under them"
+  },
+  "window_parts_sidebar.WindowPartsSidebar.test_a_terminal_bell_shows_as_a_bell_symbol": {
+    "swift": [
+      "SidebarViewTests.testATerminalBellShowsAsABellSymbol"
+    ],
+    "asserts": "The row of a Window with the bell flag shows an image labelled Bell in Sessions mode. FakeTmux sets the flag as tmux does, only on a Window that is not current"
+  },
+  "window_parts_sidebar.WindowPartsSidebar.test_mixed_parts_follow_the_sidebar_mode": {
+    "swift": [
+      "SidebarViewTests.testMixedPartsFollowTheSidebarMode"
+    ],
+    "asserts": "The left and right parts of each mode show in that mode: the emoji, one SF Symbol and the count, and in Sessions mode two images"
+  },
+  "window_parts_sidebar.WindowPartsSidebar.test_native_defaults_keep_mode_specific_pane_badges": {
+    "swift": [
+      "SidebarViewTests.testNativeDefaultsKeepModeSpecificPaneBadges"
+    ],
+    "asserts": "The default parts give \"Parts Window, 1\" on the Board and \"Parts Window\" in Sessions mode. The test reads the text parts only: the label of the app icon comes from the Mac"
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_the_find_keys_of_the_field_step_and_close": {
+    "swift": [
+      "FindInPaneKeysTests.testTheFindKeysOfTheFieldStepAndClose"
+    ],
+    "asserts": "With the find field's Focus, the default keybindings.find keys go to the find bar: Return sends the next step of the search, Shift Return the previous one, and Esc closes the bar and leaves copy mode in the searched Pane"
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_escape_in_the_terminal_closes_the_bar_while_the_searched_pane_is_active": {
+    "swift": [
+      "FindInPaneKeysTests.testEscapeInTheTerminalClosesTheBarWhileTheSearchedPaneIsActive"
+    ],
+    "asserts": "With the Terminal's Focus, Esc goes on to the Terminal and closes the bar, and leaves copy mode, while the searched Pane is active. The Terminal is a stand-in that has Focus in a hidden window"
+  },
+  "find_in_pane_terminal.FindInPaneTerminal.test_escape_in_another_pane_keeps_the_bar": {
+    "swift": [
+      "FindInPaneKeysTests.testEscapeInAnotherPaneKeepsTheBar"
+    ],
+    "asserts": "With the Terminal's Focus and another Pane active, Esc asks tmux whether the searched Pane is active, and the bar and the search stay"
+  },
+  "chat_view.ChatView.test_header_icon_switches_to_the_terminal_view_and_the_pane_keeps_it": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheHeaderIconSwitchesToTheTerminalViewAndThePaneKeepsIt"
+    ],
+    "asserts": "A press of the Header icon (HeaderChatButton) switches the Agent Pane to the Terminal View, Focus goes from the Chat View to the Terminal in one hidden window, the icon hides for a shell Pane, and the Agent Pane keeps the Terminal View after another Pane was active"
+  },
+  "app_window.AppWindow.test_the_sidebar_item_names_what_choosing_it_does": {
+    "swift": [
+      "SidebarModeMenuTests.testTheSidebarItemNamesWhatChoosingItDoes"
+    ],
+    "asserts": "the View menu offers Hide Sidebar while the Sidebar shows and Show Sidebar while it is hidden, and each choice does what it says"
+  },
+  "agents_unread.AgentsUnread.test_navigation_keeps_unread_and_command_reads_only_its_window_in_sessions_mode": {
+    "swift": [
+      "AppKeysAndVisitsTests.testWithManualReadingNavigationKeepsUnreadAndMarkReadReadsOnlyTheShownWindowInSessions"
+    ],
+    "asserts": "with manual_read on, Go to Topic keeps both Agents of the Topic Unread, and in Sessions Mark Read reads only the shown Window, not another Window of the Topic or another Topic"
+  },
+  "panels.Panels.test_terminal_toggle_hides_the_terminal_and_the_browser_fills_its_room": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheTerminalToggleHidesTheTerminalAndTellsTmuxThatTheBrowserIsAlone"
+    ],
+    "asserts": "the Terminal toggle hides the Terminal, the Browser then shows alone, and the tmux Window says so; the toggle shows both again (where the Browser goes is a row of the drawing:shell check)"
+  },
+  "browser_history.BrowserHistory.test_a_page_that_a_browser_command_loads_is_not_recorded": {
+    "swift": [
+      "BrowserHistoryVisitsTests.testAPageThatABrowserCommandLoadsIsNotRecorded"
+    ],
+    "asserts": "a page that a Browser command opens in a WebKit Tab is not recorded, and the next page from the address field is"
+  },
+  "sidebar_swipe.SidebarSwipe.test_short_and_cancelled_swipes_spring_back": {
+    "swift": [
+      "SidebarPagerTests.testRecordedSwipesSwitchOnlyWhenTheyShould"
+    ],
+    "asserts": "the recorded short and cancelled swipes leave the Sidebar where it was, in both directions"
+  },
+  "sidebar_swipe.SidebarSwipe.test_a_short_quick_flick_switches_views": {
+    "swift": [
+      "SidebarPagerTests.testRecordedSwipesSwitchOnlyWhenTheyShould"
+    ],
+    "asserts": "the recorded short quick flick switches to Sessions and back"
+  },
+  "sidebar_swipe.SidebarSwipe.test_vertical_scrolling_stays_in_its_list_even_if_it_turns_horizontal": {
+    "swift": [
+      "SidebarPagerTests.testRecordedSwipesSwitchOnlyWhenTheyShould"
+    ],
+    "asserts": "a recorded vertical scroll, also one that turns horizontal, does not switch the Sidebar"
+  },
+  "topics_unread.TopicsUnread.test_hidden_agent_rows_keep_a_summary_line_until_shown": {
+    "swift": [
+      "SidebarViewTests.testHiddenAgentRowsKeepASummaryLineUntilShown"
+    ],
+    "asserts": "a card with more Windows than it shows keeps a more line with the strongest hidden Agent mark, and a press on it shows a line for each Agent"
   }
 }

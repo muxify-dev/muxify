@@ -16,7 +16,7 @@ enum SwitchPace {
     private(set) static var animates = true
 
     /// The store calls it when the selection moves to another Window, before the views update.
-    static func moved(now: Date = Date()) {
+    static func moved(now: Date) {
         animates = now.timeIntervalSince(lastMove) >= quick
         lastMove = now
     }

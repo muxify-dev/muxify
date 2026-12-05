@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import time
 import unittest
 import uuid
 
@@ -33,13 +32,6 @@ notifications:
         cls.config.write_text(cls.config_text)
         cls.s.press_menu_item('Reload Config')
 
-    def read_automatically(self):
-        """Sets manual_read: false for this check only."""
-        self.config.write_text(self.config_text.replace('manual_read: true', 'manual_read: false'))
-        self.s.press_menu_item('Reload Config')
-        self.addCleanup(self.s.press_menu_item, 'Reload Config')
-        self.addCleanup(self.config.write_text, self.config_text)
-
     def search(self, palette, query, key):
         self.s.open_palette(palette, query)
         return self.s.wait_rows(lambda rs: self.s.has(key, rs), 'No row ' + key)
@@ -52,13 +44,6 @@ notifications:
     def assert_unread(self, topic, unread):
         wait(lambda: self.records().get(topic, {}).get('unread', False) == unread, 'Topic mark did not persist')
         self.assertEqual(self.records()[topic].get('unread', False), unread)
-
-    def write_empty_topic(self, topic, **fields):
-        self.write_topic(topic, topic, **fields)
-
-    def enter_empty(self, topic):
-        self.enter(topic)
-        self.s.wait_rows(lambda rs: topic in self.describe('empty-topic-title', rs), 'Empty Topic view did not appear')
 
     def enter(self, topic):
         self.find('topic-' + topic)
@@ -137,78 +122,6 @@ notifications:
         self.assert_unread(topic, True)
         self.mark_row(topic, 'Mark Read')
         self.assert_unread(topic, False)
-
-    def test_hidden_agent_rows_keep_a_summary_line_until_shown(self):
-        topic = 'notification-overflow'
-        self.write_topic(topic, topic)
-        sid, first, pane = self.agent_session(topic, topic=topic, status='done', unread=True)
-        for _ in range(5):
-            self.s.tmux('new-window', '-d', '-t', sid + ':', '/bin/zsh -f')
-        last, blocked = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id} #{pane_id}',
-                                   '-t', sid + ':', 'sleep 600').split()
-        for key, value in [('agent', 'claude'), ('agent_status', 'blocked')]:
-            self.s.tmux('set-option', '-p', '-t', blocked, '@muxify_' + key, value)
-        self.open_card('topic-' + topic)
-        self.s.wait_rows(lambda rs: self.s.has('topic-window-' + first, rs), 'the first Window did not appear')
-        self.enter(topic)
-        self.s.wait_shown(first)
-        self.s.wait_rows(lambda rs: self.s.has('topic-' + topic + '-more', rs)
-                         and 'blocked' in self.describe('topic-' + topic, rs), 'the overflow fixture is incomplete')
-        self.assertTrue(self.s.has('topic-agent-mark-' + first), 'the visible Agent line disappeared')
-        self.s.wait_rows(lambda rs: 'blocked' in self.describe('topic-' + topic + '-more', rs), 'hidden Agents have no summary line')
-        self.s.act('press', 'topic-' + topic + '-more')
-        self.s.wait_rows(lambda rs: self.s.has('topic-agent-mark-' + first, rs) and self.s.has('topic-agent-mark-' + last, rs),
-                         'the full list did not replace the full spine with Window lines')
-
-    def test_empty_topic_view_stays_when_the_tmux_server_stops(self):
-        topic = 'offline-stays-target'
-        self.write_empty_topic(topic)
-        for button in ['Reattach', 'Reconnect']:
-            self.s.driver('press', button)
-        window = self.s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}')
-        self.s.show(window)
-        self.enter_empty(topic)
-        socket = self.s.tmux('display-message', '-p', '#{socket_path}')
-        self.assertTrue(Path(socket).resolve().is_relative_to(self.s.root.resolve()))
-        self.addCleanup(self.s.tmux, 'new-session', '-d', '-s', 'base', '-c', str(self.beta), '/bin/zsh -f')
-        self.s.tmux('kill-server')
-        # The app reads tmux once per second; after two reads it has seen that the server stopped.
-        time.sleep(2.2)
-        self.assertIn(topic, self.describe('empty-topic-title', self.s.rows()), 'the Empty Topic view closed with the server')
-
-    def test_automatic_empty_topic_reads_only_on_next_visit(self):
-        self.read_automatically()
-        for topic in ['empty-auto-target', 'empty-auto-away']:
-            self.write_empty_topic(topic)
-        self.enter_empty('empty-auto-target')
-        self.s.run_command('Mark Unread')
-        self.assert_unread('empty-auto-target', True)
-        self.enter_empty('empty-auto-target')
-        time.sleep(2.2)
-        self.assert_unread('empty-auto-target', True)
-        self.enter_empty('empty-auto-away')
-        self.enter_empty('empty-auto-target')
-        self.assert_unread('empty-auto-target', False)
-
-    def test_automatic_live_topic_preserves_its_record_on_next_visit(self):
-        self.read_automatically()
-        topic = 'live-auto-target'
-        self.write_topic(topic, topic)
-        _, window, _ = self.agent_session(topic, topic=topic, status='working')
-        self.write_empty_topic('live-auto-away')
-        # Go to Topic shows the Empty Topic view while the app has not yet read the new Window.
-        self.open_card('topic-' + topic)
-        self.s.wait_rows(lambda rs: self.s.has('topic-window-' + window, rs), 'the Topic card does not list ' + window)
-        self.enter(topic)
-        self.s.wait_shown(window)
-        self.mark_row(topic, 'Mark Unread')
-        self.assert_unread(topic, True)
-        time.sleep(2.2)
-        self.assert_unread(topic, True)
-        self.enter('live-auto-away')
-        self.enter(topic)
-        self.assert_unread(topic, True)
-
 
 if __name__ == '__main__':
     unittest.main()

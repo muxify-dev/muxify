@@ -245,25 +245,48 @@ final class NotificationsTests: XCTestCase {
             }
             return TmuxSnapshot(windows: [window], clients: [], panes: panes, serverRunning: true, serverID: "test")
         }
-        let link = FakeEnvironmentLink()
+        let tmux = FakeTmux(snapshot("done", unread: true, "working"))
+        let link = FakeEnvironmentLink(tmux: tmux)
         link.initial = [.topics(TopicContents(records: [TopicRecord(id: "a", title: "A")])), .snapshot(snapshot("done", unread: true, "working"))]
-        link.snapshotAnswer = snapshot("done", unread: true, "working")
         let pane = PaneID(rawValue: "%1")!
         // The Agent was blocked when the Read was written.
         link.requestAnswer = { _ in
-            link.snapshotAnswer = snapshot("blocked", unread: false, "working")
+            tmux.load(snapshot("blocked", unread: false, "working"))
             return .readChanged(TopicReadChange(paneIDs: [pane], agentStatuses: [pane: "blocked"]))
         }
         let store = store(on: link, config: "notifications:\n  manual_read: true\n")
         store.changeRead(.read, in: .pane("%1"))
         await eventually("Mark Read sent nothing") { link.requests.count == 1 && !store.changingTopic }
         link.send(.snapshot(snapshot("blocked", unread: false, "working")))
-        link.snapshotAnswer = snapshot("blocked", unread: false, "done")
+        tmux.load(snapshot("blocked", unread: false, "done"))
         link.send(.snapshot(snapshot("blocked", unread: false, "done")))
         // The store sends its tmux commands in order, so the later update's mark comes after any mark of the first Agent.
         func marked(_ id: String) -> Bool { link.commands.contains(.setAgentUnread([PaneUnread(pane: id, unread: true)])) }
         await eventually("the other Agent's done update did not make it Unread") { marked("%2") }
         XCTAssertFalse(marked("%1"), "the blocked Status that the Read covered made the Agent Unread again")
+    }
+
+    /// The Commands Mark Read and Mark Unread say in their row what they act on: the Window, or only its Zoomed Pane.
+    @MainActor func testTheReadCommandsNameTheWindowOrOnlyItsZoomedPane() async {
+        let tty = "/dev/ttys042"
+        func snapshot(zoomed: Bool) -> TmuxSnapshot {
+            let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "app/topic", name: "editor", topicID: "a",
+                                            activePaneID: "%1", isZoomed: zoomed)
+            let panes = [("%1", "Shown task"), ("%2", "Hidden task")].map { id, title in
+                TmuxPane(id: id, windowID: "@1", title: title, command: "sleep", agent: "claude", agentStatus: "done", unread: true)
+            }
+            return TmuxSnapshot(windows: [window], clients: [TmuxClient(tty: tty, sessionID: "$1", windowID: "@1")], panes: panes,
+                                serverRunning: true, serverID: "test", ownClientTTY: tty)
+        }
+        // The App Window's own client names the Window it shows, as on a Host.
+        let link = FakeEnvironmentLink(isOnThisMac: false)
+        link.initial = [.topics(TopicContents(records: [TopicRecord(id: "a", title: "A")])), .snapshot(snapshot(zoomed: true))]
+        let store = store(on: link)
+        await eventually("the Zoomed Pane is not the target") { store.currentReadTarget == .pane("%1") }
+        XCTAssertEqual(store.currentReadSummary, "Zoomed Pane: Shown task")
+        link.send(.snapshot(snapshot(zoomed: false)))
+        await eventually("the Window is not the target once the Zoom ends") { store.currentReadTarget == .window("@1") }
+        XCTAssertEqual(store.currentReadSummary, "Window: editor")
     }
 
     func testMarkReadOfAZoomedPaneSaysInItsPillWhatTheZoomHides() throws {

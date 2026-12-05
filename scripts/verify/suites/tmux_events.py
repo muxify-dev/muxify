@@ -60,23 +60,6 @@ class TmuxEvents(unittest.TestCase):
             n += 1
             self.s.tmux_ok('rename-window', '-t', 'main', 'w%d' % n)
 
-    def test_send_keys_from_outside_tmux_works_while_the_control_client_is_newest(self):
-        # tmux gives a command from outside tmux the client with the newest activity. A control client that starts
-        # again after the app's own client is that client.
-        old = wait(lambda: (self.control_clients() or [None])[0], 'app did not start a tmux control client')
-        os.kill(old, signal.SIGTERM)
-        wait(lambda: [pid for pid in self.control_clients() if pid != old], 'app did not start its control client again')
-        target = self.s.tmux('display-message', '-p', '#{client_control_mode}')
-        self.assertEqual(target, '1', 'tmux does not give outside commands the control client, so this checks nothing')
-        try:
-            sent = self.s.tmux_ok('send-keys', '-t', 'main', '-l', 'echo from-outside', timeout=10)
-            failure = sent.stderr.strip() if sent.returncode else None
-        except subprocess.TimeoutExpired:
-            failure = 'no answer in 10 s'
-        mode = self.s.tmux_ok('display-message', '-p', '-t', 'main', '#{pane_mode}', timeout=5).stdout.strip()
-        shown = self.s.tmux_ok('capture-pane', '-p', '-M', '-t', 'main', timeout=5).stdout.strip()[-500:]
-        self.assertIsNone(failure, 'send-keys from outside tmux failed: %s; pane mode %r shows %r' % (failure, mode, shown))
-
     @e2e('seam:tmux-read')
     def test_a_change_made_in_tmux_reaches_the_sidebar_and_the_header(self):
         """Each row makes its own Session in its own repository, and shows it with the Terminal's Client, so no row
@@ -86,6 +69,7 @@ class TmuxEvents(unittest.TestCase):
                     self.a_checkout_in_the_panes_repository_reaches_the_header,
                     self.the_git_button_follows_the_active_panes_folder,
                     self.a_topic_option_moves_the_session_to_its_topic_card,
+                    self.a_command_from_outside_tmux_works_while_the_control_client_is_newest,
                     self.the_control_client_exits_when_the_app_is_killed]:
             with self.subTest(row.__name__):
                 self.ensure_app()
@@ -189,6 +173,25 @@ class TmuxEvents(unittest.TestCase):
         latency, rs = self.rows_until(under_topic)
         self.assertIsNotNone(latency, 'Session %s did not go under its Topic: %s' % (sid, self.s.ids(rs)))
         self.assertLessEqual(latency, REFRESH_LIMIT, 'tmux set -> Session row under its Topic took %.3f s' % latency)
+
+    def a_command_from_outside_tmux_works_while_the_control_client_is_newest(self):
+        # tmux gives a command from outside tmux the client with the newest activity. A control client that starts
+        # again after the app's own client is that client.
+        if self.s.tmux_ok('has-session', '-t', '=main').returncode:
+            self.s.tmux('new-session', '-d', '-s', 'main', SHELL)
+        old = wait(lambda: (self.control_clients() or [None])[0], 'app did not start a tmux control client')
+        os.kill(old, signal.SIGTERM)
+        wait(lambda: [pid for pid in self.control_clients() if pid != old], 'app did not start its control client again')
+        target = self.s.tmux('display-message', '-p', '#{client_control_mode}')
+        self.assertEqual(target, '1', 'tmux does not give outside commands the control client, so this checks nothing')
+        try:
+            sent = self.s.tmux_ok('send-keys', '-t', 'main', '-l', 'echo from-outside', timeout=10)
+            failure = sent.stderr.strip() if sent.returncode else None
+        except subprocess.TimeoutExpired:
+            failure = 'no answer in 10 s'
+        mode = self.s.tmux_ok('display-message', '-p', '-t', 'main', '#{pane_mode}', timeout=5).stdout.strip()
+        shown = self.s.tmux_ok('capture-pane', '-p', '-M', '-t', 'main', timeout=5).stdout.strip()[-500:]
+        self.assertIsNone(failure, 'send-keys from outside tmux failed: %s; pane mode %r shows %r' % (failure, mode, shown))
 
     def the_control_client_exits_when_the_app_is_killed(self):
         """Kills the app and the server; the cleanup starts both again for the rows and checks after it."""

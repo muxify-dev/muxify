@@ -12,20 +12,24 @@ import Observation
 final class ObservedCache<Value> {
     @ObservationIgnored private let build: () -> Value
     @ObservationIgnored private let expiry: (Value) -> Date?
+    @ObservationIgnored private let scheduler: any Scheduler
     @ObservationIgnored private var cached: Value?
     @ObservationIgnored private var changing = false
     @ObservationIgnored private var builtWhileChanging = false
     /// Readers observe this in place of the state, because a read from the cache reads no state.
     private var generation = 0
 
-    init(expiry: @escaping (Value) -> Date? = { _ in nil }, build: @escaping () -> Value) {
+    /// `scheduler` is the clock that `expiry`'s times are on.
+    init(expiry: @escaping (Value) -> Date? = { _ in nil }, scheduler: any Scheduler = SystemScheduler.shared,
+         build: @escaping () -> Value) {
         self.build = build
         self.expiry = expiry
+        self.scheduler = scheduler
     }
 
     var value: Value {
         _ = generation
-        if let cached, expiry(cached).map({ Date() < $0 }) ?? true { return cached }
+        if let cached, expiry(cached).map({ scheduler.now < $0 }) ?? true { return cached }
         let value = withObservationTracking(build) { [weak self] in
             MainActor.assumeIsolated { self?.invalidate() }
         }

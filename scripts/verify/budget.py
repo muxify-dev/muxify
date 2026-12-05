@@ -16,8 +16,8 @@
 5. A check deleted because a Swift test proves the same behaviour is listed in proven.json, with that Swift test. The
    Swift test must still exist, so the behaviour cannot lose its last proof unseen.
 
-What was there before these rules is listed in budget.json: the checks with no entry (`unreasoned`) and the
-unmarked sleeps (`sleeps`). Each list only shrinks: an entry that is no longer exact fails, so the list stays true.
+The unmarked sleeps that were there before rule 4 are counted in budget.json (`sleeps`). The counts only go down: a
+count that is no longer exact fails, so the list stays true.
 """
 
 import ast
@@ -128,25 +128,19 @@ def problems(root):
     budget = json.loads((root/BUDGET).read_text())
     entries = catalogue(root)
     found = checks(root)
-    unreasoned = set(budget['unreasoned'])
     out = []
     for entry in entries:
         if entry.split(':', 1)[0] not in KINDS:
             out.append('%s in %s does not start with a kind. Name it <kind>:<name>, with a kind of: %s.'
                        % (entry, CATALOGUE, ', '.join(KINDS)))
     for check, entry in found.items():
-        if entry is None and check not in unreasoned:
+        if entry is None:
             out.append('%s names no catalogue entry. Prove the behaviour with a Swift test instead; when only the '
                        'running app shows it, extend the check of its entry in %s, or mark it @e2e(\'<entry>\').'
                        % (check, CATALOGUE))
         elif entry is not None and entry not in entries:
             out.append('%s names %s, which is not in %s. Use an entry from the catalogue, or add the entry with its '
                        'limit in this change.' % (check, entry, CATALOGUE))
-    for check in sorted(unreasoned):
-        if check not in found:
-            out.append('%s is in unreasoned in %s but is no longer a check. Remove it from the list.' % (check, BUDGET))
-        elif found[check] is not None:
-            out.append('%s now names an entry. Remove it from unreasoned in %s.' % (check, BUDGET))
     counts = {}
     for entry in found.values():
         if entry in entries:

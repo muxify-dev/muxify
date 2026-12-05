@@ -2,15 +2,23 @@ import AppKit
 import XCTest
 @testable import MuxifyCore
 
-/// An `EnvironmentLink` for store tests: the test sends its events, sets its features and reads the commands the
-/// store sent. It runs nothing: its reads fail `notReady` unless the test gives `snapshotAnswer`, and it makes no
-/// terminal, so a store that uses it never attaches one.
+/// An `EnvironmentLink` for store tests. It makes no terminal, so a store that uses it never attaches one.
+///
+/// With `tmux`, a `FakeTmux`, it is a link to that server as `LocalEnvironmentLink` is one to a real server: a read
+/// answers what the server lists, a view command changes it, and each change comes as the event that the real link
+/// sends. With `topics`, a Topic store in a test's folder, a write of the records comes as their `topics` event. With
+/// both, it runs the store's Environment requests in a real `EnvironmentService` on them, as `LocalEnvironmentLink` does.
+/// `LinkContractTests` checks all three against the real links. Without them, the test sends the events itself, sets the
+/// features and reads the commands that the store sent: its reads fail `notReady` and its writes of records fail
+/// `unsupported`.
 @MainActor
 final class FakeEnvironmentLink: EnvironmentLink {
     let isOnThisMac: Bool
     var features: EnvironmentFeatures
-    /// The state a new subscriber gets first.
-    var initial: [EnvironmentEvent] = []
+    let tmux: FakeTmux?
+    let topics: TopicStore?
+    /// The state a new subscriber gets first, in place of what the real link sends; nil sends what it sends.
+    var initial: [EnvironmentEvent]?
     private(set) var isConnected = false
     /// Every tmux command the store sent, in order.
     private(set) var commands: [ViewCommand] = []
@@ -20,9 +28,59 @@ final class FakeEnvironmentLink: EnvironmentLink {
     private let lock = NSLock()
     nonisolated(unsafe) private var retired = false
 
-    init(isOnThisMac: Bool = true, features: EnvironmentFeatures = .all) {
+    init(isOnThisMac: Bool = true, features: EnvironmentFeatures = .all, tmux: FakeTmux? = nil, topics: TopicStore? = nil) {
         self.isOnThisMac = isOnThisMac
         self.features = features
+        self.tmux = tmux
+        self.topics = topics
+        contents = (try? topics?.read()) ?? TopicContents(records: [])
+        tmux?.onNews = { [weak self] news in self?.heard(news) }
+    }
+
+    /// The link to this Mac's server, made as `LocalEnvironmentLink` is: it serves every feature, publishes its own
+    /// changes and starts listening when it connects.
+    static func local(tmux: FakeTmux? = nil, topics: TopicStore? = nil) -> FakeEnvironmentLink {
+        let link = FakeEnvironmentLink(tmux: tmux ?? FakeTmux(), topics: topics)
+        link.publishesChanges = true
+        link.listensOnConnect = true
+        return link
+    }
+
+    /// A Host's link before its Host Server answers, made as `HostEnvironmentLink` is: it serves nothing beyond the
+    /// Sessions until `serve`.
+    static func host(tmux: FakeTmux? = nil, topics: TopicStore? = nil) -> FakeEnvironmentLink {
+        FakeEnvironmentLink(isOnThisMac: false, features: [], tmux: tmux ?? FakeTmux(), topics: topics)
+    }
+
+    /// The records as the link last sent them.
+    private var contents: TopicContents
+    private var listensOnConnect = false
+
+    /// What the real link sends a new subscriber first: this Mac's records and Config; a Host's served records and
+    /// Config; nothing without a model.
+    private var firstEvents: [EnvironmentEvent] {
+        guard tmux != nil || topics != nil else { return [] }
+        if isOnThisMac { return [.topics(contents), .config(.local)] }
+        guard let served else { return [] }
+        return [.topics(contents)] + (served.config.map { [.config(.host($0))] } ?? [])
+    }
+
+    /// What the Listener heard comes as the event that `LocalEnvironmentLink` sends for it, after the command that
+    /// made it has returned, as a notification of tmux comes after its command.
+    private func heard(_ news: EnvironmentPublisher.News) {
+        guard listening else { return }
+        let event: EnvironmentEvent = switch news {
+        case .heard: .changed
+        case .readFailed(let error): .unreachable(error)
+        case .focusChanged(let window): .focusChanged(window: window)
+        case .taken(let window): .windowTaken(window: window)
+        }
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.listening else { return }
+                self.send(event)
+            }
+        }
     }
 
     nonisolated var isRetired: Bool {
@@ -36,28 +94,39 @@ final class FakeEnvironmentLink: EnvironmentLink {
         subscribers.forEach { $0(event) }
     }
 
-    func connect() throws { isConnected = true }
+    func connect() throws {
+        isConnected = true
+        if listensOnConnect { startListening() }
+    }
 
     func subscribe(_ onEvent: @escaping (EnvironmentEvent) -> Void) -> EnvironmentSubscription {
         subscribers.append(onEvent)
-        initial.forEach(onEvent)
+        (initial ?? firstEvents).forEach(onEvent)
         return EnvironmentSubscription {}
     }
 
+    /// Changes `tmux`, when the link has one, and answers what tmux prints. Before `connect` it fails `notReady`, as a
+    /// link with no connection does.
     func view(_ command: ViewCommand) async throws -> String {
+        guard isConnected else { throw TmuxError.notReady }
         commands.append(command)
-        return ""
+        return try tmux?.run(command) ?? ""
     }
 
-    /// What a read of tmux answers; nil throws `notReady`, as a link that cannot read tmux yet.
-    var snapshotAnswer: TmuxSnapshot?
-
+    /// What `tmux` lists, its Windows stamped with the server's id as `TmuxConnection` stamps them. Without it, the read
+    /// throws `notReady`, as a link that cannot read tmux yet.
     func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
-        guard let snapshotAnswer else { throw TmuxError.notReady }
-        return snapshotAnswer
+        try snapshotNow()
     }
 
-    func snapshotNow() throws -> TmuxSnapshot { throw TmuxError.notReady }
+    func snapshotNow() throws -> TmuxSnapshot {
+        guard let tmux, isConnected else { throw TmuxError.notReady }
+        var snapshot = try tmux.snapshot()
+        for index in snapshot.windows.indices where snapshot.windows[index].sourceID.isEmpty {
+            snapshot.windows[index].sourceID = "fake:\(snapshot.serverID ?? "")"
+        }
+        return snapshot
+    }
     /// What a look for SessionPaths answers, which may wait, as a slow look does; nil answers nil, as a link that cannot look.
     var sessionPathAnswer: (([SessionPathRoot]) async -> String?)?
     /// How many looks for SessionPaths the store asked for.
@@ -69,20 +138,37 @@ final class FakeEnvironmentLink: EnvironmentLink {
     }
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String { throw TmuxError.notReady }
 
+    /// With a tmux model, the command that `FakeTerminal` runs: tmux and the arguments of the attach, as the local link
+    /// makes it. Without one, no Terminal can start.
     func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
                          newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String {
-        throw TmuxError.notReady
+        guard tmux != nil else { throw TmuxError.notReady }
+        return (["tmux"] + arguments).joined(separator: " ")
     }
 
-    func updateLocalClient(_ client: TmuxClient?) {}
+    /// The App Window's Client marker, which the Listener follows to tell of the focus.
+    func updateLocalClient(_ client: TmuxClient?) {
+        tmux?.ownClientTTY = client.flatMap { $0.isControl ? nil : $0.tty }
+    }
+
     var publishesChanges = false
     var isListening: Bool { listening }
-    func startListening() { listening = true }
-    func stopListening() { listening = false }
+
+    /// The Listener's first read of a server: the store reads it too.
+    func startListening() {
+        guard !listening else { return }
+        listening = true
+        tmux?.listening = true
+        if tmux != nil { heard(.heard) }
+    }
+
+    func stopListening() {
+        listening = false
+        tmux?.listening = false
+    }
     var attachmentEnd: AttachmentEnd? { nil }
     var localClientExitStatus: Int? { nil }
     func installHostCLI(environmentName: String) {}
-    /// How many times the store asked for the Config again.
     /// Every colours report the store sent, in order: nil when it writes none.
     private(set) var reportedColours: [TerminalColours?] = []
     func reportColours(_ colours: TerminalColours?) { reportedColours.append(colours) }
@@ -90,43 +176,75 @@ final class FakeEnvironmentLink: EnvironmentLink {
     private(set) var reportedWindows: [String] = []
     func reportColours(toWindow window: String) { reportedWindows.append(window) }
 
+    /// How many times the store asked for the Config again.
     private(set) var configReloads = 0
-    func reloadConfig() { configReloads += 1 }
 
-    func reloadTopics() {}
-    func topicsReloaded() async {}
+    /// A served Host Config comes again; this Mac's Config comes from the `ConfigStore`, so nothing comes.
+    func reloadConfig() {
+        configReloads += 1
+        if let config = served?.config { send(.config(.host(config))) }
+    }
+
+    /// Reads `topics` again and sends what changed, as the publisher does.
+    func reloadTopics() {
+        guard let topics, let read = try? topics.read() else { return }
+        sendTopics(read)
+    }
+
+    func topicsReloaded() async { reloadTopics() }
     func topicsCaughtUp() async {}
+
+    private func sendTopics(_ read: TopicContents) {
+        guard read != contents else { return }
+        contents = read
+        send(.topics(read))
+    }
 
     /// True lets the store send its Environment requests here without a service, as a Host's link does. False, the
     /// default, makes the store send none, as a link with no service.
     var runsRequests = false
     /// Every Environment request the store sent, in order.
     private(set) var requests: [EnvironmentRequest] = []
-    /// What each request answers.
+    /// What each request answers when the link has no service.
     var requestAnswer: (EnvironmentRequest) -> EnvironmentResponse = { _ in .changed(TopicChange(topicID: nil)) }
 
+    /// Runs the request in the store's service when the link has one, on the main thread; else answers `requestAnswer`.
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
         requests.append(request)
+        if let local { return local.handle(request, client: client) }
         return requestAnswer(request)
     }
 
-    /// What Settle offers for a Topic; nil answers nil, as a link with no service.
+    /// The service on `tmux` and `topics`, as `LocalEnvironmentLink` makes one on its server; nil without both.
+    func environmentService(sessionPaths: [SessionPath], topics config: Config.Topics, notifications: Config.Notifications,
+                            worktreesRoot: String?) -> EnvironmentService? {
+        guard let tmux, let topics else { return nil }
+        return EnvironmentService(paths: topics.paths, server: FakeTmuxRunner(tmux: tmux), sessionPaths: sessionPaths, topics: config,
+                                  notifications: notifications, worktreesRoot: worktreesRoot)
+    }
+
+    /// What Settle offers for a Topic; nil asks the store's service, as the real link does.
     var settleAnswer: [TopicSettleSession]?
 
     func settleChoices(for target: EnvironmentTarget, local: EnvironmentService?) async -> Result<[TopicSettleSession], TopicFailure>? {
-        settleAnswer.map { .success($0) }
+        settleAnswer.map { .success($0) } ?? local?.settleChoices(for: target)
     }
 
-    /// What Forget offers for a Topic; nil answers nil, as a link with no service.
+    /// What Forget offers for a Topic; nil asks the store's service, as the real link does.
     var forgetAnswer: (sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree])?
 
     func forgetChoices(for target: EnvironmentTarget, local: EnvironmentService?)
         async -> Result<(sessions: [TopicSettleSession], worktrees: [TopicForgetChoices.Worktree]), TopicFailure>? {
-        forgetAnswer.map { .success($0) }
+        if let forgetAnswer { return .success(forgetAnswer) }
+        return local?.forgetChoices(for: target).map { (sessions: $0.sessions, worktrees: $0.worktrees) }
     }
 
+    /// Writes `topics` and sends the event of what the write left before it returns, as the publisher does.
     func writeTopics<T>(_ body: @escaping (inout TopicTransaction) throws -> T) async throws -> T {
-        throw EnvironmentLinkError.unsupported("Topics")
+        guard let topics else { throw EnvironmentLinkError.unsupported("Topics") }
+        let result = Result { try topics.write(body) }
+        reloadTopics()
+        return try result.get()
     }
 
     /// Every set of Topics a visit marked read, in order. The default would write through `writeTopics`, which
@@ -137,8 +255,6 @@ final class FakeEnvironmentLink: EnvironmentLink {
         topicsMarkedRead.append(ids)
     }
 
-    func environmentService(sessionPaths: [SessionPath], topics: Config.Topics, notifications: Config.Notifications,
-                            worktreesRoot: String?) -> EnvironmentService? { nil }
 
     /// What `runGitNetwork` answers; nil throws `notReady`.
     var gitNetworkAnswer: ((GitNetwork, @escaping GitAsk) async throws -> String)?
@@ -247,6 +363,53 @@ final class FakeEnvironmentLink: EnvironmentLink {
     /// How many times the store started the Host Server again.
     private(set) var restarts = 0
 
+    /// What the Host Server that serves now declared, and the Host's Config it pushed; nil while none serves.
+    private var served: (features: EnvironmentFeatures, config: HostConfig?)?
+
+    /// The Host Server answered and sent its first state, as `HostEnvironmentLink` tells the store: the features, the
+    /// records and a change to read, then the Host's Config as its own subscription pushes it.
+    func serve(features: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts],
+               config: HostConfig? = nil) {
+        served = (features, config)
+        self.features = features
+        setServing(true)
+        contents = (try? topics?.read()) ?? TopicContents(records: [])
+        send(.featuresChanged)
+        send(.topics(contents))
+        send(.changed)
+        if let config { send(.config(.host(config))) }
+    }
+
+    /// The Host Server that served stopped while the master lives: the store goes back to the Sessions, then hears the
+    /// server's last stderr line.
+    func stopServer(lastLine: String) {
+        if served != nil {
+            served = nil
+            features = []
+            setServing(false)
+            contents = TopicContents(records: [])
+            send(.featuresChanged)
+            send(.topics(contents))
+            send(.changed)
+        }
+        send(.serverStopped(lastLine: lastLine))
+    }
+
+    /// A serving Host Server publishes its changes, runs the requests and remembers the Topics' Sessions itself.
+    private func setServing(_ serving: Bool) {
+        publishesChanges = serving
+        runsRequests = serving
+        remembersTopics = serving
+    }
+
+    /// Whether the Environment's server writes the Topics' remembered Sessions itself, as a serving Host Server does.
+    var remembersTopics = false
+
+    /// No Host Server can run on this attachment.
+    func serverCannotRun(_ reason: HostServerUnavailable) {
+        send(.serverUnavailable(reason))
+    }
+
     func restartServer() { restarts += 1 }
     func sessionsOnlyLink() -> EnvironmentLink? { fallback }
 
@@ -259,18 +422,50 @@ final class FakeEnvironmentLink: EnvironmentLink {
     nonisolated func cleanup() {}
 }
 
+/// `FakeTmux` as a request's service runs tmux: each command goes to the fake on the main thread. A service that a
+/// detached task runs, such as a confirm step's read, waits there for the main thread.
+private final class FakeTmuxRunner: TmuxRunning, @unchecked Sendable {
+    private weak var tmux: FakeTmux?
+
+    @MainActor init(tmux: FakeTmux) { self.tmux = tmux }
+
+    func run(_ arguments: [String]) throws -> String {
+        try onMain { tmux in try tmux.run(arguments) }
+    }
+
+    func snapshot() throws -> TmuxSnapshot {
+        try onMain { tmux in try tmux.snapshot() }
+    }
+
+    private func onMain<T>(_ body: @MainActor (FakeTmux) throws -> T) throws -> T {
+        if Thread.isMainThread { return try MainActor.assumeIsolated { try work(body) } }
+        return try withoutActuallyEscaping(body) { body in
+            try DispatchQueue.main.sync { try MainActor.assumeIsolated { try work(body) } }
+        }
+    }
+
+    @MainActor private func work<T>(_ body: @MainActor (FakeTmux) throws -> T) throws -> T {
+        guard let tmux else { throw TmuxError.notReady }
+        return try body(tmux)
+    }
+}
+
 extension XCTestCase {
     /// A store on `link` that runs its requests there and has subscribed, so it shows what `link.initial` holds.
     /// Its Config, defaults and visits are this test's own; a test that makes a store again gives it the same `visits`.
     @MainActor
-    func store(on link: FakeEnvironmentLink, config: String = "", visits: VisitStore? = nil) -> WorkspaceStore {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-fake-link-\(UUID().uuidString).yaml").path
+    /// The Config is written to `configPath`, a new file in the temporary folder unless the test names one.
+    func store(on link: FakeEnvironmentLink, config: String = "", visits: VisitStore? = nil,
+               scheduler: any Scheduler = SystemScheduler.shared, configPath: String? = nil) -> WorkspaceStore {
+        let path = configPath
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("muxify-fake-link-\(UUID().uuidString).yaml").path
         try? config.write(toFile: path, atomically: true, encoding: .utf8)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
         // A read the store applies asks whether the app is active.
         _ = NSApplication.shared
         link.runsRequests = true
-        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: visits ?? isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: visits ?? isolatedVisits(),
+                                   scheduler: scheduler) { _ in link }
         store.startLinkForTesting()
         return store
     }

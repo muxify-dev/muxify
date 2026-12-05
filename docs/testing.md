@@ -55,8 +55,9 @@ A new behaviour needs a test:
 3. If no entry fits, add one to `catalogue.json` with its limit, in the same
    change. The reviewer then sees a new kind of seam, not one more check.
 
-`make test` enforces this with `scripts/verify/budget.py`. Each e2e check names
-its entry (`@e2e('seam:tmux-client')`), an entry must stay within its limit,
+`make test` enforces this with `scripts/verify/budget.py`. Every e2e check
+names its entry (`@e2e('seam:tmux-client')`), with no exception for older
+checks, an entry must stay within its limit,
 and the number of checks must equal `checks` in `scripts/verify/budget.json`.
 See "The budget" in `scripts/verify/README.md`, and ADR 0123.
 
@@ -131,9 +132,10 @@ XCTAssertEqual(events, [])
 `make test` runs `scripts/check-test-sleeps.sh`, which enforces this rule. It
 fails on a fixed sleep without the marker in the app, MuxifyCore and CLI test
 bundles and in `MuxifyTestSupport`, and prints each one's file, line and the
-rule. The shared waits' own poll is its one exemption. A sleep in a shell or
-Python script that a test hands to tmux or a shell, such as `exec sleep 600`,
-is not a Swift sleep and passes.
+rule. The shared waits' own poll and the `VirtualScheduler` with its tests
+are exempt: a sleep on a `VirtualScheduler` waits for `advance`, not for a
+time. A sleep in a shell or Python script that a test hands to tmux or a
+shell, such as `exec sleep 600`, is not a Swift sleep and passes.
 
 ### Assert on elapsed time only where speed is the behaviour
 
@@ -155,6 +157,94 @@ than a Mac. `make test` forwards it to the test process (as
 Docker, so `MUXIFY_TEST_TIME_SCALE=3 make test` waits as CI waits. A bound on
 elapsed time that a test keeps, where speed is the behaviour under test, goes
 through `scaled(_:)` too.
+
+## The app's time goes through its Scheduler
+
+The app reads the time and waits only through a `Scheduler`
+(`Sources/Muxify/App/Scheduler.swift`), so a test can run a timer or a delay
+at once instead of waiting for it:
+
+- `scheduler.now` in place of `Date()`;
+- `scheduler.after(_:_:)` in place of `asyncAfter`, and
+  `scheduler.every(_:_:)` in place of a repeating `Timer`. Both return a
+  `Scheduled`, whose `cancel()` stops the work;
+- `try await scheduler.sleep(for:)` in place of `Task.sleep`.
+
+The app runs on `SystemScheduler.shared`, the real clock. `WorkspaceStore`
+takes a `scheduler:` and gives it to the models it makes, such as the Git
+View, the palette and the Hint hold. A SwiftUI view reads `\.scheduler` from
+its environment; the App Window sets it to the store's. An AppKit view gets it
+from its owner.
+
+A test gives the subject a `VirtualScheduler` (`Tests/MuxifyTests`). Its time
+moves only with `advance(by:)`, which runs each piece of work that falls due,
+in time order and at its own time:
+
+```swift
+let clock = VirtualScheduler()
+let store = WorkspaceStore(configStore: config, visitStore: visits, scheduler: clock) { _ in link }
+clock.advance(by: .seconds(5))
+```
+
+`advance` resumes a sleep that falls due but does not run its task: the task
+goes on in a later job of the main queue. A synchronous test then calls
+`waitForTheMainQueue()` (`MuxifyTestSupport`), which returns after the job that
+`advance` queued. An async test awaits the task, or `Task.yield()` when the task
+is on the main actor.
+
+`make test` runs `scripts/check-clock.sh`, which enforces this rule. It fails
+on `Date()`, `Date.now`, `Date.init` as a value, `Date(timeIntervalSinceNow:)`,
+`asyncAfter`, `Timer.scheduledTimer`, `Timer(`, `Task.sleep` and
+`makeTimerSource` in `Sources/Muxify`, and prints each one's file and line.
+`SystemScheduler.swift` and the Debug-only `App/TestDriver.swift` are exempt.
+Elsewhere, keep the real clock only for real wall-clock data, such as a
+Diagnostics log stamp, with a `// clock:` comment that says why, on the line
+or just above it:
+
+```swift
+// clock: a sample file is named by the real time.
+let name = "\(reason)-\(stamp.string(from: Date())).txt"
+```
+
+JavaScript's `Date.now()` in a page script passes. MuxifyCore is not searched.
+`Tests/ReleaseTests/test_check_clock.py` tests the lint.
+
+## The fake link keeps the real link's contracts
+
+Most store tests run on `FakeEnvironmentLink` (`Tests/MuxifyTests`). If the
+fake does not do what the real link does, such a test passes on a case that
+never happens. So the fake has a model of what it links to, and contract tests
+check the model against the real links:
+
+- `FakeTmux` is a tmux server in memory: Sessions, Windows, Panes and Clients,
+  with the ids that a new server gives. A view command changes it, and so do
+  its verbs for a change from outside the app, such as `newSession` or
+  `attachScreen`. Each change comes as the event that `LocalEnvironmentLink`
+  sends for it, after the command returns. A command on a target that is gone
+  fails with tmux's own error.
+- `FakeEnvironmentLink.local(tmux:topics:)` is made as `LocalEnvironmentLink`
+  is. `FakeEnvironmentLink.host(tmux:topics:)` is made as `HostEnvironmentLink`
+  is, and `serve`, `stopServer` and `serverCannotRun` send what its Host Server
+  makes it send. With `topics`, a `TopicStore` in the test's folder, a write of
+  the records comes as their `topics` event.
+
+`LinkContractTests` runs each contract as one script on the link interface:
+on the fake, and on the real link. The real link is `LocalEnvironmentLink` on
+a throwaway tmux server, or `HostEnvironmentLink` through pipes to a Host
+Server in the test process. Each run returns what a store would see, and the
+two must be equal. When they differ, fix the fake. When the real link looks
+wrong, report it.
+
+Each contract test names the `EnvironmentEvent` cases that it proves in its
+`covers:` list. `make test` runs `scripts/check-link-contracts.sh`, which
+fails when a case is in no `covers:` list and names the case. A new event thus
+comes with its contract test in the same change.
+`Tests/ReleaseTests/test_check_link_contracts.py` tests the lint.
+
+A fake without `tmux` and `topics` does what the test tells it: its reads fail
+`notReady`, and the test sends the events itself with `initial` and `send`.
+The contracts do not check events that a test sends this way. For example, no
+real link sends `snapshot`: only such a test does.
 
 ## A hung test fails on its own
 

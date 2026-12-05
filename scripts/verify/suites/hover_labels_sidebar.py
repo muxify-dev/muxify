@@ -122,15 +122,23 @@ class HoverLabelsSidebar(unittest.TestCase):
         return texts
 
     @e2e('gesture:hover')
-    def test_a_hover_label_opens_after_a_rest_and_the_next_row_opens_at_once(self):
+    def test_a_hover_label_opens_after_a_rest_shows_what_the_row_cuts_off_and_follows_the_policy(self):
         rows = [
             ('a cut-off title opens whole with the Window\'s place after a rest', self.label_opens_after_a_rest),
             ('the next row opens its label at once', self.next_row_opens_at_once),
+            ('a title that its Format cuts off opens whole', self.a_title_its_format_cuts_off_opens_whole),
+            ('a title that fits shows only the Window\'s place', self.a_title_that_fits_shows_only_the_windows_place),
+            ('off keeps even a cut-off title closed in both Sidebar modes', self.off_suppresses_even_a_cut_off_title_in_both_sidebar_modes),
+            ('truncated opens only cut-off titles in both Sidebar modes', self.truncated_shows_only_cut_off_formatted_titles_in_both_sidebar_modes),
+            ('a reload of the policy closes and opens the hovered row\'s label again', self.reloading_the_policy_closes_and_reopens_the_hovered_rows_label),
         ]
         for name, row in rows:
             with self.subTest(name):
-                self.rest_off_rows()
-                row()
+                try:
+                    self.setUp()
+                    row()
+                finally:
+                    self.doCleanups()
 
     def label_opens_after_a_rest(self):
         for attempt in range(1, TRIES + 1):
@@ -156,19 +164,19 @@ class HoverLabelsSidebar(unittest.TestCase):
             self.s.wait_rows(moved, 'the label did not move to the next row', seconds=5)
         self.fail('the next row waited its rest delay for its label in %d tries' % TRIES)
 
-    def test_a_title_its_format_cuts_off_opens_whole(self):
+    def a_title_its_format_cuts_off_opens_whole(self):
         self.s.act('hover', 'topic-window-' + self.stretched)
         texts = self.label(self.s.wait_rows(lambda rs: self.label(rs), 'no hover label', seconds=5))
         self.assertEqual(texts[0], STRETCHED + ' ' + SUFFIX, 'the label does not show the formatted title: %s' % texts)
         self.assertTrue(texts[1].startswith(self.places[self.stretched] + ' — '), 'the label does not show the place: %s' % texts)
 
-    def test_a_title_that_fits_shows_only_the_windows_place(self):
+    def a_title_that_fits_shows_only_the_windows_place(self):
         self.s.act('hover', 'topic-window-' + self.short)
         texts = self.label(self.s.wait_rows(lambda rs: self.label(rs), 'no hover label', seconds=5))
         self.assertEqual(len(texts), 1, 'the label repeats a title that fits: %s' % texts)
         self.assertTrue(texts[0].startswith(self.places[self.short] + ' — '), texts)
 
-    def test_off_suppresses_even_a_cut_off_title_in_both_sidebar_modes(self):
+    def off_suppresses_even_a_cut_off_title_in_both_sidebar_modes(self):
         # The cut-off title is the strictest case: its label opens under every other policy.
         self.set_tooltips('off')
         for mode in ['board', 'sessions']:
@@ -176,7 +184,7 @@ class HoverLabelsSidebar(unittest.TestCase):
                 self.show_mode(mode)
                 self.assert_no_label_after_rest(self.prefix + self.long)
 
-    def test_truncated_shows_only_cut_off_formatted_titles_in_both_sidebar_modes(self):
+    def truncated_shows_only_cut_off_formatted_titles_in_both_sidebar_modes(self):
         self.set_tooltips('truncated')
         for mode in ['board', 'sessions']:
             with self.subTest(mode=mode):
@@ -188,7 +196,7 @@ class HoverLabelsSidebar(unittest.TestCase):
                     self.assertEqual(texts[0], title)
                 self.assert_no_label_after_rest(self.prefix + self.short)
 
-    def test_reloading_the_policy_closes_and_reopens_the_hovered_rows_label(self):
+    def reloading_the_policy_closes_and_reopens_the_hovered_rows_label(self):
         self.s.act('hover', self.prefix + self.short)
         self.s.wait_rows(lambda rs: self.label(rs), 'no initial tooltip')
         self.set_tooltips('truncated')

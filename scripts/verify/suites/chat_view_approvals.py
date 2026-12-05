@@ -55,15 +55,6 @@ def payload(command, transcript, cwd):
                                              behavior='allow', destination='localSettings')])
 
 
-def question_payload(transcript, cwd, questions):
-    """An `AskUserQuestion` payload in the shape that Claude Code 2.1.332 sends. `questions`: (text, labels, multi)."""
-    return dict(session_id=CONVERSATION, transcript_path=str(transcript), cwd=str(cwd), permission_mode='default',
-                hook_event_name='PermissionRequest', tool_name='AskUserQuestion',
-                tool_input=dict(questions=[dict(question=text, header=text.split()[-1].rstrip('?'), multiSelect=multi,
-                                                options=[dict(label=label, description=label + ' paint') for label in labels])
-                                           for text, labels, multi in questions]))
-
-
 def plan_payload(transcript, cwd, plan):
     """An `ExitPlanMode` payload in the shape that Claude Code 2.1.332 sends: it puts the plan file's text in."""
     return dict(session_id=CONVERSATION, transcript_path=str(transcript), cwd=str(cwd), permission_mode='plan',
@@ -156,51 +147,6 @@ class ChatViewApprovals(unittest.TestCase):
         with self.transcript.open('a') as file:
             file.write(json.dumps(record) + '\n')
 
-    def test_always_allow_takes_a_second_tap_and_sends_the_suggested_rule(self):
-        process, command = self.hook()
-        self.card()
-        self.s.act('press', 'approval-option-always')
-        self.s.wait_rows(lambda rs: self.s.has('approval-confirm-always', rs), '"Always allow…" did not ask for a second tap')
-        self.assertIsNone(process.poll(), 'one tap on "Always allow…" answered the hook')
-        self.s.act('press', 'approval-confirm-always')
-        output, _ = finish(process, 5)
-        rule = dict(type='addRules', rules=[dict(toolName='Bash', ruleContent=command)], behavior='allow', destination='localSettings')
-        self.assertEqual(json.loads(output), dict(hookSpecificOutput=dict(
-            hookEventName='PermissionRequest', decision=dict(behavior='allow', updatedPermissions=[rule]))))
-
-    def test_deny_sends_the_text(self):
-        process, _ = self.hook()
-        self.card()
-        self.s.act('press', 'approval-option-deny')
-        self.s.wait_rows(lambda rs: self.s.has('approval-text', rs), '"Deny…" did not open the text field in the card')
-        text = 'Not in this folder, "please" %s' % uuid.uuid4().hex[:6]
-        self.s.act('set', 'approval-text', text)
-        self.s.wait_rows(lambda rs: self.s.row('approval-text', rs).get('accessibilityValue') == text,
-                         lambda: 'the field does not hold the text: %r, focus %r' % (self.s.row('approval-text'), self.s.driver('responder')))
-        self.s.act('press', 'approval-text-send')
-        output, _ = finish(process, 5)
-        self.assertEqual(output, '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":'
-                         + json.dumps(text) + '}}}')
-
-    def test_closing_the_chat_view_releases_the_hook(self):
-        process, _ = self.hook()
-        self.card()
-        started = time.monotonic()
-        self.show_terminal_view()
-        output, _ = finish(process, 2)
-        elapsed = time.monotonic() - started
-        self.assertEqual(output, '', 'the hook decided after the Chat View went')
-        self.assertLess(elapsed, 2, 'the hook exited %.2f s after the switch' % elapsed)
-        print('chat_view_approvals: the hook exited %.0f ms after the press that switched' % (elapsed * 1000), file=sys.stderr)
-
-    def test_answer_in_terminal_gives_the_approval_back_and_shows_the_terminal_view(self):
-        process, _ = self.hook()
-        self.card()
-        self.s.act('press', 'approval-option-terminal')
-        output, _ = finish(process, 5)
-        self.assertEqual(output, '', '"Answer in Terminal" made a decision')
-        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), '"Answer in Terminal" did not show the Terminal View')
-
     @e2e('perf:approval')
     def test_an_approval_answers_within_500_ms_at_p95_and_a_50_kb_plan_card_draws_within_100_ms_of_a_tool_card(self):
         """Each row starts from the Chat View with no card, and its clean-ups run when it ends, so no row depends on
@@ -233,36 +179,6 @@ class ChatViewApprovals(unittest.TestCase):
         self.assertLess(p95, .5, 'the p95 answer latency is %.0f ms' % (p95 * 1000))
 
     # Questions and plans (issue 08).
-
-    def test_question_card_shows_descriptions_and_sends_typed_answers_in_claude_codes_form(self):
-        # The forms that Claude Code 2.1.332 gave its own "Other" in the terminal (issue 08, desktop 08c): a question that
-        # takes one answer gets the text as it is; a multi question gets its labels, then the text, in JSON quotes when it
-        # holds ", ".
-        body = question_payload(self.transcript, self.s.root, [('Which colour?', ['Red', 'Green', 'Blue'], False),
-                                                               ('Which fruits?', ['Apple', 'Plum', 'Fig'], True)])
-        process, _ = self.hook(body=body)
-        rs = self.card('the questions did not show as a card', key='approval-other-0')
-        pick = self.s.row('approval-pick-0-0', rs)
-        self.assertIn('Red paint', pick.get('accessibilityLabel', '') + pick.get('accessibilityValue', ''),
-                      'the option has no description under its label')
-        self.assertTrue(self.s.has('approval-other-1', rs), 'the multi question offers no "Other…"')
-        self.s.act('press', 'approval-other-0')
-        self.s.wait_rows(lambda rs: self.s.has('approval-other-text-0', rs), '"Other…" did not open a text field')
-        self.s.act('set', 'approval-other-text-0', 'Purple, dark')
-        for key in ('approval-pick-1-0', 'approval-pick-1-1', 'approval-other-1'):
-            self.s.act('press', key)
-        self.s.wait_rows(lambda rs: self.s.has('approval-other-text-1', rs), '"Other…" did not open a text field')
-        self.s.act('set', 'approval-other-text-1', 'Kiwi, gold')
-        self.s.wait_rows(lambda rs: self.s.row('approval-other-text-1', rs).get('accessibilityValue') == 'Kiwi, gold',
-                         'the field does not hold the text')
-        self.assertIsNone(process.poll(), 'a typed answer went before Send')
-        self.snapshot('question-other-card.png')
-        self.s.act('press', 'approval-send-answers')
-        output, _ = finish(process, 5)
-        decision = json.loads(output)['hookSpecificOutput']['decision']
-        self.assertEqual(decision['updatedInput']['answers'],
-                         {'Which colour?': 'Purple, dark', 'Which fruits?': 'Apple, Plum, "Kiwi, gold"'})
-        self.assertEqual(decision['updatedInput']['questions'], body['tool_input']['questions'])
 
     def drawn_after_hook_start(self, body, key):
         """Seconds from the hook's start to the first drawn frame of the card, by the driver's `watch`."""
@@ -315,48 +231,6 @@ def codex_payload(command, transcript, cwd):
     return dict(session_id=CODEX_CONVERSATION, turn_id=str(uuid.uuid4()), transcript_path=str(transcript), cwd=str(cwd),
                 hook_event_name='PermissionRequest', model='gpt-6-luna', permission_mode='default', tool_name='Bash',
                 tool_input=dict(command=command, description='May I make a file for the check?'))
-
-
-class Phone:
-    """Another client of the Environment: a `muxify server` of the Debug app's CLI that subscribes to a Pane's
-    conversation with `watch`, as the phone does through its Host Server. Its items are kept for the checks."""
-
-    def __init__(self, env, pane):
-        self.items = []
-        self.process = subprocess.Popen([str(CLI_FOLDER/'muxify'), 'server'], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, env=dict(env, MUXIFY_SERVER_SILENCE='600'))
-        for line in self.process.stdout:
-            if line.strip() == b'MUXIFY-PROTOCOL':
-                break
-        hello = json.loads(self.process.stdout.readline())
-        assert 'approvals' in hello['hello']['capabilities'], 'the Host Server does not offer approvals: %s' % hello
-        self.send(dict(hello=dict(build='verify', capabilities=['conversation', 'approvals'], protocol=2), id=0, kind='hello'))
-        self.send(dict(id=1, kind='request', request=dict(subscribe=dict(conversation=dict(pane=pane, watch=True)))))
-        self.reader = threading.Thread(target=self.read, daemon=True)
-        self.reader.start()
-
-    def send(self, frame):
-        self.process.stdin.write((json.dumps(frame) + '\n').encode())
-        self.process.stdin.flush()
-
-    def read(self):
-        for line in self.process.stdout:
-            try:
-                self.items.append(json.loads(line).get('item'))
-            except json.JSONDecodeError:
-                pass
-
-    def closed(self):
-        return [item['approval_closed'] for item in self.items if item and 'approval_closed' in item]
-
-    def stop(self):
-        if self.process.poll() is None:
-            self.process.stdin.close()
-            try:
-                self.process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
 
 
 class CodexChatViewApprovals(unittest.TestCase):
@@ -451,28 +325,6 @@ class CodexChatViewApprovals(unittest.TestCase):
     def snapshot(self, key, name):
         SHOTS.mkdir(parents=True, exist_ok=True)
         self.s.act('snapshot', key, str(SHOTS/name))
-
-    def test_terminal_view_shows_answer_here_and_it_releases_the_hook(self):
-        self.show_terminal_view()
-        phone = Phone(self.s.env, self.agent)
-        self.addCleanup(phone.stop)
-        wait(self.watched, 'the other client holds no presence file of the Codex conversation', seconds=10)
-        process, _ = self.hook()
-        rs = self.s.wait_rows(lambda rs: self.s.has('approval-bar-answer-here', rs),
-                              'the Terminal View shows no bar while the other client holds the Approval', seconds=10)
-        text = self.s.row('approval-bar-text', rs)
-        self.assertIn('Approval open in the Chat View', text.get('accessibilityLabel', '') + text.get('accessibilityValue', ''))
-        self.assertIsNone(process.poll(), 'the hook did not wait while the other client held the Approval')
-        self.snapshot('approval-bar', 'answer-here-bar.png')
-        started = time.monotonic()
-        self.s.act('press', 'approval-bar-answer-here')
-        output, _ = finish(process, 5)
-        elapsed = time.monotonic() - started
-        self.assertEqual(output, '', '"Answer here" made a decision')
-        print('chat_view_approvals: the hook exited %.0f ms after "Answer here"' % (elapsed * 1000), file=sys.stderr)
-        self.s.wait_rows(lambda rs: not self.s.has('approval-bar', rs), 'the bar stayed after "Answer here"', seconds=5)
-        wait(lambda: any(closed.get('by') == 'terminal' for closed in phone.closed()),
-             lambda: 'the other client got no approval_closed by terminal: %s' % phone.closed(), seconds=5)
 
 
 if __name__ == '__main__':

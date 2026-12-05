@@ -12,9 +12,10 @@
 # Swift sleep and passes: shell's `sleep 600` has no parenthesis, and a bare sleep( after a dot, as Python's
 # time.sleep(, is not Swift's.
 #
-# The one exemption is the shared waits' own poll, in EXEMPT: the sleep between two looks of eventually and settled.
+# The exemptions, in EXEMPT, are the shared waits' own poll, the sleep between two looks of eventually and settled, and
+# the VirtualScheduler and its tests: a sleep on a VirtualScheduler waits for the test's advance, never for a time.
 cd "$(dirname "$0")/.." || exit 2
-EXEMPT='Packages/MuxifyCore/Sources/MuxifyTestSupport/Eventually.swift'
+EXEMPT='Packages/MuxifyCore/Sources/MuxifyTestSupport/Eventually.swift Tests/MuxifyTests/VirtualScheduler.swift Tests/MuxifyTests/VirtualSchedulerTests.swift'
 
 found=$(rg -n --no-heading --with-filename --type swift \
     -e '\b(Thread|Task)\.sleep\b' \
@@ -42,7 +43,7 @@ offending=$(printf '%s\n' "$found" | awk -v exempt="$EXEMPT" '
     NR == FNR {
         file = $0; sub(/:.*/, "", file)
         rest = substr($0, length(file) + 2); line = rest; sub(/:.*/, "", line)
-        if (file != exempt) match_at[file ":" line] = 1
+        if (index(" " exempt " ", " " file " ") == 0) match_at[file ":" line] = 1
         next
     }
     FNR == 1 { above_marked = 0 }

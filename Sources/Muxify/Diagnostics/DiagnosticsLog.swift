@@ -23,6 +23,7 @@ final class DiagnosticsLog: @unchecked Sendable {
     private let days = DiagnosticsLog.formatter("yyyy-MM-dd")
 
     init(folder: URL, sizeLimit: UInt64 = 50 << 20, kept: TimeInterval = 7 * 24 * 3600,
+         // clock: a Diagnostics log line is stamped with the real time, on the log's own queue.
          now: @escaping () -> Date = Date.init) throws {
         self.folder = folder
         self.sizeLimit = sizeLimit

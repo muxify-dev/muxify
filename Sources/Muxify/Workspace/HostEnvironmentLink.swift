@@ -61,8 +61,9 @@ final class HostEnvironmentLink: EnvironmentLink {
     private var configSubscription: Task<Void, Never>?
     /// The server's last `config` item, which Reload Config sends again.
     private var servedConfig: HostConfig?
-    private var pinger: Timer?
-    private var lastSent = Date()
+    private var pinger: Scheduled?
+    private let scheduler: any Scheduler
+    private var lastSent: Date
     /// The install chain's result line, for the reason when no Host CLI is found.
     private var installLine: String?
     /// The Debug app's own upload, which the server runs from; nil runs the Host CLI.
@@ -88,7 +89,10 @@ final class HostEnvironmentLink: EnvironmentLink {
          openChannel: @escaping (String?) throws -> HostServerChannel,
          install: @escaping (@escaping @Sendable (HostCLIReady) -> Void) -> Void,
          masterAlive: @escaping @Sendable () -> Bool, hostCLIVersion: @escaping @Sendable (String?) -> String?,
-         macWorktrees: MuxifyWorktreeStore = MuxifyWorktreeStore(paths: MuxifyPaths())) {
+         macWorktrees: MuxifyWorktreeStore = MuxifyWorktreeStore(paths: MuxifyPaths()),
+         scheduler: any Scheduler = SystemScheduler.shared) {
+        self.scheduler = scheduler
+        lastSent = scheduler.now
         self.environmentName = environmentName
         self.inner = inner
         self.build = build
@@ -103,8 +107,8 @@ final class HostEnvironmentLink: EnvironmentLink {
     }
 
     /// The link of the app: the Host Server on a channel of the Sessions-only link's master.
-    static func overSSH(environment: RemoteEnvironment, sshExecutable: String) -> HostEnvironmentLink {
-        let inner = SessionsOnlyEnvironmentLink(environment: environment, sshExecutable: sshExecutable)
+    static func overSSH(environment: RemoteEnvironment, sshExecutable: String, scheduler: any Scheduler) -> HostEnvironmentLink {
+        let inner = SessionsOnlyEnvironmentLink(environment: environment, sshExecutable: sshExecutable, scheduler: scheduler)
         let baseURL = HostCLI.baseURL(environment: ProcessInfo.processInfo.environment)
         let name = environment.name
         return HostEnvironmentLink(
@@ -127,7 +131,7 @@ final class HostEnvironmentLink: EnvironmentLink {
             hostCLIVersion: { path in
                 (try? inner.connection?.runScript(RemoteSSH.hostCLIVersionScript(at: path), arguments: [], timeout: 10))?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-            })
+            }, scheduler: scheduler)
     }
 
     // MARK: What it serves
@@ -211,7 +215,7 @@ final class HostEnvironmentLink: EnvironmentLink {
             return
         }
         self.client = client
-        lastSent = Date()
+        lastSent = scheduler.now
         let token = ObjectIdentifier(client)
         client.onClose { [weak self] reason in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.channelEnded(token, reason: reason, channel: channel) } }
@@ -289,7 +293,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// Nothing waits for the answer; a server that has not answered gets the colours after its `hello`.
     private func sendColours(window: String?) {
         guard let client, session != nil else { return }
-        lastSent = Date()
+        lastSent = scheduler.now
         _ = client.begin(HostRequest.colours(ColoursRequest(colours, window: window)), as: ProtocolEmpty.self)
     }
 
@@ -307,7 +311,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     private func sendStatusLine() {
         guard let client, let session, session.supports(HostCapability.statusLine.rawValue),
               let hidesStatusLine else { return }
-        lastSent = Date()
+        lastSent = scheduler.now
         _ = client.begin(HostRequest.statusLine(StatusLineRequest(hidden: hidesStatusLine)), as: ProtocolEmpty.self)
     }
 
@@ -321,7 +325,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         Task { [weak self] in
             let rows = await Task.detached(priority: .utility) { (try? store.waiting(for: name)) ?? [] }.value
             guard !rows.isEmpty, let self, client === self.client else { return }
-            self.lastSent = Date()
+            self.lastSent = scheduler.now
             let answer: AdoptedWorktrees
             do {
                 answer = try await client.call(HostRequest.adoptWorktrees(AdoptWorktrees(rows: rows)), as: AdoptedWorktrees.self)
@@ -391,13 +395,11 @@ final class HostEnvironmentLink: EnvironmentLink {
 
     /// Pings while the link has sent nothing else, so the server's 45 s silence rule never ends a live channel.
     private func startPinging(_ client: ProtocolClient) {
-        pinger?.invalidate()
-        pinger = Timer.scheduledTimer(withTimeInterval: pingInterval / 3, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, client === self.client, Date().timeIntervalSince(self.lastSent) >= self.pingInterval else { return }
-                self.lastSent = Date()
-                Task { try? await client.ping() }
-            }
+        pinger?.cancel()
+        pinger = scheduler.every(.seconds(pingInterval / 3)) { [weak self] in
+            guard let self, client === self.client, scheduler.now.timeIntervalSince(lastSent) >= pingInterval else { return }
+            lastSent = scheduler.now
+            Task { try? await client.ping() }
         }
     }
 
@@ -421,7 +423,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         focusSubscription = nil
         // The store keeps the Config it has until the next server's first item.
         servedConfig = nil
-        pinger?.invalidate()
+        pinger?.cancel()
         pinger = nil
         sawOwnClient = false
         toldConsumes = nil
@@ -571,7 +573,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// Host's Config, which names the roots, comes before its first state.
     func sessionPathOutput(roots: [SessionPathRoot], arguments: [String]) async throws -> String? {
         guard let client, session != nil else { throw TmuxError.notReady }
-        lastSent = Date()
+        lastSent = scheduler.now
         return try await client.call(HostRequest.sessionPaths(SessionPathsRequest(roots: roots)), as: SessionPathsOutput.self).output
     }
 
@@ -588,7 +590,7 @@ final class HostEnvironmentLink: EnvironmentLink {
                 switch item {
                 case .text(let text): words.append(text)
                 case .file(let file):
-                    lastSent = Date()
+                    lastSent = scheduler.now
                     let path = try await protocolClient.upload(file, name: file.lastPathComponent)
                     guard path.hasPrefix("/") else { throw TmuxError.notReady }
                     words.append(TerminalAttachments.word(forPath: path))
@@ -686,7 +688,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     @discardableResult
     private func call<Response: Decodable>(_ request: HostRequest, as response: Response.Type) async throws -> Response {
         guard let client, serving else { throw TmuxError.notReady }
-        lastSent = Date()
+        lastSent = scheduler.now
         return try await client.call(request, as: Response.self)
     }
 
@@ -714,7 +716,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// stops, they are `unsupported`.
     func git(_ read: GitRead) async throws -> GitAnswer {
         guard serving, let client else { throw EnvironmentLinkError.unsupported("The Git View") }
-        lastSent = Date()
+        lastSent = scheduler.now
         do {
             switch read.answer {
             case .snapshot: return .snapshot(try await client.call(HostRequest.git(read), as: GitSnapshot.self))
@@ -741,7 +743,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// it may or may not have happened, and says so.
     func writeGit(_ write: GitWrite) async throws -> String {
         guard serving, let client else { throw EnvironmentLinkError.unsupported("The Git View") }
-        lastSent = Date()
+        lastSent = scheduler.now
         do {
             return try await client.call(HostRequest.gitWrite(write), as: GitWritten.self).output
         } catch let error as ProtocolError {
@@ -760,7 +762,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         let operation = UUID().uuidString
         asks[operation] = ask
         defer { asks[operation] = nil }
-        lastSent = Date()
+        lastSent = scheduler.now
         do {
             return try await client.call(HostRequest.gitNetwork(GitNetworkRequest(network: network, operation: operation)),
                                          as: GitWritten.self).output
@@ -778,7 +780,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// the link's features change.
     func watchRepository(_ path: String, _ onEvent: @escaping (RepositoryEvent) -> Void) -> EnvironmentSubscription {
         guard serving, let client else { return EnvironmentSubscription {} }
-        lastSent = Date()
+        lastSent = scheduler.now
         let events = client.subscribe(HostRequest.subscribe(.repository(RepositorySubscription(path: path))), as: RepositoryEvent.self)
         let task = Task { @MainActor [weak self] in
             do {
@@ -796,7 +798,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         guard serving, let client, features.contains(.conversation) else { return EnvironmentSubscription {} }
-        lastSent = Date()
+        lastSent = scheduler.now
         let subscription = ConversationSubscription(target, after: after, have: have, watch: watch && features.contains(.approvals))
         let items = client.subscribe(HostRequest.subscribe(.conversation(subscription)), as: ConversationItem.self)
         let task = Task { @MainActor [weak self] in

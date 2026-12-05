@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+import MuxifyTestSupport
 
 /// The order of the Board with one Bench line (ADR 0106). A Sidebar is written as its cards in order: `📌name` is
 /// Pinned, `~name` is a Board Session, `|` is the Bench line. The cards before the line show; the cards after it wait.
@@ -307,5 +308,31 @@ final class BenchLineTests: XCTestCase {
         board.addToBoard(BoardSession(id: "old", order: -50))
         board.addToBoard(BoardSession(id: "older", order: 500))
         XCTAssertEqual(sidebar(board), "a b ~old ~older | c d")
+    }
+
+    /// An older Muxify's Lock in tmux becomes a Board Session of the state database, last above the line, and the Session
+    /// points at it; a new Topic then lands directly above the line, under that Board Session.
+    func testAnImportedLegacyLockIsABoardSessionAboveTheLineAndANewTopicLandsUnderIt() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-bench-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = TopicStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": root.path], home: "/nonexistent"))
+        try store.write { board in
+            for id in ["pin", "existing", "benched"] { try board.create(TopicRecord(id: id, title: id)) }
+            try board.pin(.topic("pin"), true)
+            try board.bench(.topic("benched"))
+        }
+        var snapshot = TmuxSnapshot(windows: [.fixture(id: "@5", sessionID: "$5", sessionName: "locked", legacyLockOrder: 2)],
+                                    clients: [], panes: [], serverRunning: true, serverID: "test")
+        var commands: [[String]] = []
+        XCTAssertTrue(try BoardSession.importLegacy(from: &snapshot, into: store) { commands.append($0) })
+        XCTAssertEqual(commands, [["set-option", "-t", "$5", "@muxify_session_id", "$5"], ["set-option", "-u", "-t", "$5", BoardSession.legacyOption]])
+        XCTAssertEqual(snapshot.windows.first?.savedSessionID, "$5", "the Session does not point at its Board Session")
+        XCTAssertNil(snapshot.windows.first?.legacyLockOrder)
+        XCTAssertEqual(try store.write { sidebar($0) }, "📌pin existing ~$5 | benched")
+        let created = try store.write { board -> String in
+            try board.create(TopicRecord(id: "new", title: "new"))
+            return sidebar(board)
+        }
+        XCTAssertEqual(created, "📌pin existing ~$5 new | benched")
     }
 }

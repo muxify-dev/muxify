@@ -160,32 +160,30 @@ exec /bin/sh -c "$command"
         if alive(self.s.pid) and self.item(*path):
             self.s.act('menu', path=list(path))
 
-    def test_the_menu_bar_matches_the_record_of_the_swiftui_shell(self):
-        self.s.show(self.window)
-        record = MENU_BAR.read_text().splitlines()
-        shown = []
-
-        def matches():
-            shown[:] = menu_lines(self.s.act('menus')['menus'])
-            return shown == record
-        wait(matches, lambda: 'the menu bar differs from %s in each item below:\n%s' % (MENU_BAR.name, '\n'.join(
-            difflib.unified_diff(record, shown, 'record', 'menu bar', lineterm='', n=0))), seconds=10)
-
-    def test_the_sidebar_item_names_what_choosing_it_does(self):
-        self.assertIsNotNone(self.item('View', 'Hide Sidebar'), 'the View menu has no Hide Sidebar while the Sidebar shows')
-        self.addCleanup(self.choose_if_shown, 'View', 'Show Sidebar')
-        titles = lambda: [each.get('title') for each in self.item('View')['items']]
-        self.s.act('menu', path=['View', 'Hide Sidebar'])
-        wait(lambda: not self.s.has('sidebar-panel') and self.item('View', 'Show Sidebar') and not self.item('View', 'Hide Sidebar'),
-             lambda: 'after Hide Sidebar the View menu has %s' % titles())
-        self.s.act('menu', path=['View', 'Show Sidebar'])
-        wait(lambda: self.s.has('sidebar-panel') and self.item('View', 'Hide Sidebar') and not self.item('View', 'Show Sidebar'),
-             lambda: 'after Show Sidebar the View menu has %s' % titles())
-
     @e2e('drawing:shell')
     def test_the_window_parts_are_where_the_swiftui_shell_put_them(self):
         self.addCleanup(self.choose_if_shown, 'Browser', 'Hide Browser')
         self.s.act('menu', path=['Browser', 'Show Browser'])
+        for name, row in [
+            ('with the Browser shown, each part is where it was recorded', self.parts_are_where_they_were_recorded),
+            ('with the Terminal hidden, the Browser starts at the Sidebar edge', self.the_browser_alone_starts_at_the_sidebar_edge),
+        ]:
+            with self.subTest(name):
+                row()
+
+    def the_browser_alone_starts_at_the_sidebar_edge(self):
+        self.s.act('press', 'toggle-terminal')
+        self.addCleanup(lambda: alive(self.s.pid) and not self.s.has('terminal-panel') and self.s.act('press', 'toggle-terminal'))
+        rs = self.s.wait_rows(lambda rs: self.s.has('browser-panel', rs) and not self.s.has('terminal-panel', rs),
+                              'the Terminal toggle did not hide the Terminal')
+        sidebar_x, _, sidebar_width, _ = rect(self.s.row('sidebar-panel', rs))
+        browser_x = rect(self.s.row('browser-panel', rs))[0]
+        self.assertLess(abs(browser_x - (sidebar_x + sidebar_width)), 3, 'the Browser starts at %.0f, not at the Sidebar edge %.0f'
+                        % (browser_x, sidebar_x + sidebar_width))
+        self.s.act('press', 'toggle-terminal')
+        self.s.wait_rows(lambda rs: self.s.has('terminal-panel', rs), 'the Terminal toggle did not show the Terminal again')
+
+    def parts_are_where_they_were_recorded(self):
         recorded = dict(PARTS, **{'App Window size': WINDOW_SIZE})
         shown = {}
         differences = lambda: [key for key, value in recorded.items()
@@ -205,14 +203,26 @@ exec /bin/sh -c "$command"
             '%s: recorded %s, shown %s' % (key, recorded[key], shown.get(key, 'nothing')) for key in differences()), seconds=10)
 
     @e2e('seam:macos')
-    def test_each_menu_item_that_opens_a_window_opens_its_window_once(self):
+    def test_the_menu_bar_matches_its_record_and_each_item_that_opens_a_window_opens_it_once(self):
         for name, row in [
+            ('the menu bar matches the record of the SwiftUI shell', self.menu_bar_matches_its_record),
             ('File › New Muxify Window opens a second App Window', self.new_muxify_window_opens_an_app_window),
             ('Muxify › Settings… opens one Settings window on two presses', self.settings_opens_one_window),
             ('Muxify › Permissions… opens a row for each grant', self.permissions_opens_a_row_for_each_grant),
         ]:
             with self.subTest(name):
                 row()
+
+    def menu_bar_matches_its_record(self):
+        self.s.show(self.window)
+        record = MENU_BAR.read_text().splitlines()
+        shown = []
+
+        def matches():
+            shown[:] = menu_lines(self.s.act('menus')['menus'])
+            return shown == record
+        wait(matches, lambda: 'the menu bar differs from %s in each item below:\n%s' % (MENU_BAR.name, '\n'.join(
+            difflib.unified_diff(record, shown, 'record', 'menu bar', lineterm='', n=0))), seconds=10)
 
     def new_muxify_window_opens_an_app_window(self):
         before = len(self.app_windows())

@@ -285,6 +285,21 @@ final class SidebarPagerTests: XCTestCase {
         XCTAssertEqual(slide.position, 0.4, accuracy: 0.0001, "animation turned back on did not preview the swipe")
     }
 
+    /// The recorded swipes that the verify driver plays (`SidebarSwipeInputView.verify`), through the same axis lock,
+    /// tracking and release: a short or cancelled swipe springs back, a short quick flick switches, and a vertical
+    /// scroll, also one that turns horizontal, stays in its list.
+    func testRecordedSwipesSwitchOnlyWhenTheyShould() {
+        let input = first(SidebarSwipeInputView.self, in: window.contentView!)!
+        for (name, expected) in [("Short swipe left", SidebarMode.board), ("Cancel swipe left", .board),
+                                 ("Vertical scroll", .board), ("Vertical then horizontal", .board),
+                                 ("Flick left", .sessions), ("Flick right", .board),
+                                 ("Swipe left", .sessions), ("Short swipe right", .sessions), ("Cancel swipe right", .sessions)] {
+            input.verify(name)
+            settle()
+            XCTAssertEqual(model.mode, expected, "\(name) left the Sidebar on \(model.mode)")
+        }
+    }
+
     func testASwipePastEitherEndStaysOnThatView() {
         let slide = pages.slide
         slide.track(120)

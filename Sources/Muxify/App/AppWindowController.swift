@@ -22,7 +22,8 @@ final class AppWindowController: NSWindowController, NSWindowDelegate {
         window.isReleasedWhenClosed = false
         window.restorationClass = AppWindowRestoration.self
         window.identifier = AppWindowRestoration.identifier
-        let content = NSHostingView(rootView: AppWindowView(id: request.id, store: store, windows: windows))
+        let content = NSHostingView(rootView: AppWindowView(id: request.id, store: store, windows: windows)
+            .environment(\.scheduler, store.scheduler))
         // The window sets the size. ContentView ignores the title bar's safe area, so the header is drawn under it.
         content.sizingOptions = []
         // ContentView's navigationTitle names the window for the Window menu and Mission Control.

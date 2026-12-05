@@ -70,7 +70,11 @@ final class CommandPalette {
     @ObservationIgnored private var demoObserver: NSObjectProtocol?
     #endif
 
-    init() {
+    /// The clock of the results' expiry and of the Forget Settled step's ages.
+    @ObservationIgnored let scheduler: any Scheduler
+
+    init(scheduler: any Scheduler = SystemScheduler.shared) {
+        self.scheduler = scheduler
         #if DEBUG
         observeDemoRequests()
         #endif
@@ -114,7 +118,7 @@ final class CommandPalette {
         return PaletteCatalog(windows: store.windows, agents: store.agents, sessionPaths: store.sessionPaths, folders: store.folders,
                               selectedWindowID: store.selectedWindowID, homeDirectory: store.homeDirectory,
                               board: store.link.features.contains(.topics) ? store.board : nil, records: store.records,
-                              lastWindowByGroup: store.topicSelection.lastWindowByGroup, visits: store.visits, commands: commands,
+                              lastWindowByGroup: store.topicSelection.lastWindowByGroup, visits: store.visits, now: scheduler.now, commands: commands,
                               commandShortcuts: Dictionary(uniqueKeysWithValues: commands.compactMap { command in
                                   shortcut(for: command).map { (command, $0) }
                               }), commandSummaries: Dictionary(uniqueKeysWithValues: [PaletteCommand.markRead, .markUnread].compactMap { command in
@@ -122,8 +126,8 @@ final class CommandPalette {
                               }), commandRuns: store.commandRuns, agentMarks: store.board.agentMarks, config: store.config)
     }
 
-    @ObservationIgnored private lazy var resultsCache = ObservedCache(expiry: { $0.expiresAt }) { [unowned self] in
-        (list: buildResults(), expiresAt: Date().addingTimeInterval(1))
+    @ObservationIgnored private lazy var resultsCache = ObservedCache(expiry: { $0.expiresAt }, scheduler: scheduler) { [unowned self] in
+        (list: buildResults(), expiresAt: scheduler.now.addingTimeInterval(1))
     }
 
     var results: PickList<PaletteItem> { resultsCache.value.list }

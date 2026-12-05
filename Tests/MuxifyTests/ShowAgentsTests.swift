@@ -28,5 +28,12 @@ final class ShowAgentsTests: XCTestCase {
         XCTAssertFalse(store.agentsVisible, "Show Agents showed the Agents that the Config hides in Sessions mode")
         store.sidebarMode = .board
         XCTAssertTrue(store.agentsVisible, "the Config for Sessions mode hid Agents in Topics mode")
+
+        let neither = self.store(on: FakeEnvironmentLink(), config: "sidebar:\n  agents: false\n")
+        for mode in [SidebarMode.board, .sessions] {
+            neither.sidebarMode = mode
+            neither.agentsVisible = true
+            XCTAssertFalse(neither.agentsVisible, "Show Agents showed the Agents that sidebar.agents: false hides in \(mode)")
+        }
     }
 }

@@ -57,46 +57,46 @@ final class EnvironmentLinkStoreTests: XCTestCase {
     /// the Terminal's next key or click takes its colours back, once.
     func testTheStoreWritesAWindowForItsOwnFocusChangeAndTakesATakenWindowBackOnTheNextInput() {
         let link = FakeEnvironmentLink()
-        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let clock = VirtualScheduler(now: Date(timeIntervalSinceReferenceDate: 1000))
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(),
+                                   scheduler: clock) { _ in link }
         store.startLinkForTesting()
-        var time = Date(timeIntervalSinceReferenceDate: 1000)
-        store.now = { time }
         store.setWritesColourReports(true)
 
         store.ghosttyTerminalInput()
-        time += 0.4
+        clock.advance(by: .milliseconds(400))
         link.send(.focusChanged(window: "@1"))
         XCTAssertEqual(link.reportedWindows, ["@1"], "a focus change 0.4 s after the Terminal's input did not write its Window")
 
-        time += 5
+        clock.advance(by: .seconds(5))
         link.send(.focusChanged(window: "@2"))
         XCTAssertEqual(link.reportedWindows, ["@1"], "a focus change with no recent input wrote: another screen made it")
 
-        time += 1
+        clock.advance(by: .seconds(1))
         store.ghosttyTerminalInput()
         XCTAssertEqual(link.reportedWindows, ["@1", "@2"], "the next input did not take the Window's colours back")
-        time += 1
+        clock.advance(by: .seconds(1))
         store.ghosttyTerminalInput()
         XCTAssertEqual(link.reportedWindows, ["@1", "@2"], "a second input wrote again")
 
-        time += 5
+        clock.advance(by: .seconds(5))
         link.send(.windowTaken(window: "@3"))
         XCTAssertEqual(link.reportedWindows, ["@1", "@2"], "a taken Window was written before any input")
-        time += 5
+        clock.advance(by: .seconds(5))
         store.ghosttyTerminalInput()
         XCTAssertEqual(link.reportedWindows, ["@1", "@2", "@3"], "the input after another Client took the Window did not write it")
     }
 
     func testTerminalInputWithNoTakenWindowWritesNothing() {
         let link = FakeEnvironmentLink()
-        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let clock = VirtualScheduler(now: Date(timeIntervalSinceReferenceDate: 1000))
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(),
+                                   scheduler: clock) { _ in link }
         store.startLinkForTesting()
-        var time = Date(timeIntervalSinceReferenceDate: 1000)
-        store.now = { time }
         store.setWritesColourReports(true)
 
         for _ in 0..<3 {
-            time += 2
+            clock.advance(by: .seconds(2))
             store.ghosttyTerminalInput()
         }
 
@@ -105,19 +105,19 @@ final class EnvironmentLinkStoreTests: XCTestCase {
 
     func testAnAppWindowThatIsNotKeyNeverWritesAWindow() {
         let link = FakeEnvironmentLink()
-        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let clock = VirtualScheduler(now: Date(timeIntervalSinceReferenceDate: 1000))
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(),
+                                   scheduler: clock) { _ in link }
         store.startLinkForTesting()
-        var time = Date(timeIntervalSinceReferenceDate: 1000)
-        store.now = { time }
         store.setWritesColourReports(false)
 
         store.ghosttyTerminalInput()
-        time += 0.1
+        clock.advance(by: .milliseconds(100))
         link.send(.focusChanged(window: "@1"))
-        time += 5
+        clock.advance(by: .seconds(5))
         link.send(.focusChanged(window: "@2"))
         link.send(.windowTaken(window: "@2"))
-        time += 1
+        clock.advance(by: .seconds(1))
         store.ghosttyTerminalInput()
 
         XCTAssertEqual(link.reportedWindows, [], "an App Window that is not key wrote a Window")
@@ -215,30 +215,31 @@ final class EnvironmentLinkStoreTests: XCTestCase {
     private let box = RemoteEnvironment(name: "box", host: "box", username: "user")
 
     /// A store on a Host link that serves Topics, whose Sessions-only link takes over when its server cannot run.
-    private func hostStore() -> (WorkspaceStore, host: FakeEnvironmentLink, sessionsOnly: FakeEnvironmentLink) {
+    private func hostStore(scheduler: any Scheduler = SystemScheduler.shared)
+        -> (WorkspaceStore, host: FakeEnvironmentLink, sessionsOnly: FakeEnvironmentLink) {
         let host = FakeEnvironmentLink(isOnThisMac: false, features: [.topics, .git])
         let sessionsOnly = FakeEnvironmentLink(isOnThisMac: false, features: [])
         host.fallback = sessionsOnly
-        let store = WorkspaceStore(configStore: configStore(), environment: box, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in host }
+        let store = WorkspaceStore(configStore: configStore(), environment: box, defaults: isolatedDefaults(), visitStore: isolatedVisits(),
+                                   scheduler: scheduler) { _ in host }
         store.startLinkForTesting()
         host.send(.topics(TopicContents(records: [TopicRecord(id: "a", title: "A")])))
         return (store, host, sessionsOnly)
     }
 
     func testThreeFailedStartsWithinAMinuteSwapInTheSessionsOnlyLinkWithoutRetireAndBumpGeneration() {
-        let (store, host, sessionsOnly) = hostStore()
-        var time = Date(timeIntervalSince1970: 1_000)
-        store.now = { time }
+        let clock = VirtualScheduler()
+        let (store, host, sessionsOnly) = hostStore(scheduler: clock)
         XCTAssertEqual(store.records.map(\.id), ["a"])
 
         host.send(.serverStopped(lastLine: "first"))
-        time += 30
+        clock.advance(by: .seconds(30))
         host.send(.serverStopped(lastLine: "second"))
         XCTAssertEqual(host.restarts, 2, "a server that stopped starts again on a new channel")
         XCTAssertTrue(store.link === host)
         XCTAssertNil(store.topicsUnavailableNote)
 
-        time += 29
+        clock.advance(by: .seconds(29))
         host.send(.serverStopped(lastLine: "panic: third"))
         XCTAssertTrue(store.link === sessionsOnly, "the third stop within 60 s swaps in the Sessions-only link")
         XCTAssertEqual(host.restarts, 2, "nothing starts the server again")
@@ -277,12 +278,11 @@ final class EnvironmentLinkStoreTests: XCTestCase {
     }
 
     func testStopsMoreThanAMinuteApartStartTheServerAgainEachTime() {
-        let (store, host, _) = hostStore()
-        var time = Date(timeIntervalSince1970: 1_000)
-        store.now = { time }
+        let clock = VirtualScheduler()
+        let (store, host, _) = hostStore(scheduler: clock)
         for line in ["first", "second", "third", "fourth"] {
             host.send(.serverStopped(lastLine: line))
-            time += 31
+            clock.advance(by: .seconds(31))
         }
         XCTAssertEqual(host.restarts, 4)
         XCTAssertTrue(store.link === host)

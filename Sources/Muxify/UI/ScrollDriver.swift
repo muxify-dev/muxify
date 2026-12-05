@@ -15,8 +15,8 @@ import SwiftUI
     private var loop: Task<Void, Never>?
 
     /// Follows a lifted card's pointer, its y in the viewport, until it is nil. `area` gives, for a scroll offset, the
-    /// part of the viewport whose edges scroll.
-    func autoScroll(pointer: CGFloat?, area: @escaping (CGFloat) -> ClosedRange<CGFloat>) {
+    /// part of the viewport whose edges scroll. `scheduler` is the clock of the ticks: the view's.
+    func autoScroll(pointer: CGFloat?, scheduler: any Scheduler, area: @escaping (CGFloat) -> ClosedRange<CGFloat>) {
         self.pointer = pointer
         self.area = area
         guard pointer != nil else {
@@ -28,8 +28,8 @@ import SwiftUI
         guard loop == nil else { return }
         loop = Task { [weak self] in
             while !Task.isCancelled, let driver = self {
-                driver.tick()
-                try? await Task.sleep(for: .milliseconds(16))
+                driver.tick(at: scheduler.now.timeIntervalSinceReferenceDate)
+                try? await scheduler.sleep(for: .milliseconds(16))
             }
         }
     }
@@ -95,13 +95,13 @@ import SwiftUI
         return offset + delta - y
     }
 
-    private func tick() {
+    private func tick(at time: TimeInterval) {
         guard let scrollView, let document = scrollView.documentView else { return }
         let clip = scrollView.contentView
         let end = max(0, document.bounds.height - clip.bounds.height)
         let offset = document.isFlipped ? clip.bounds.origin.y : end - clip.bounds.origin.y
         let step = EdgeAutoScroll.step(pointer: pointer, in: area(offset), offset: offset, end: end)
-        let delta = dwell.pass(step, at: ProcessInfo.processInfo.systemUptime)
+        let delta = dwell.pass(step, at: time)
         if delta != 0 { _ = move(by: delta) }
     }
 }

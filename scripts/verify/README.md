@@ -84,7 +84,7 @@ When a driver command times out, read `logs/app.log` and `driver/stall-<n>.txt` 
 - the number of checks is not `checks` in `budget.json`. When you add a check, raise the number in the same change. When you remove a check, lower it;
 - a file of the harness has a `time.sleep` without an `# absence:` comment, past the count in `sleeps`.
 
-What was there before this rule is in `budget.json`: the checks with no entry (`unreasoned`) and the unmarked sleeps (`sleeps`). These lists only get shorter: when a check names an entry, remove it from `unreasoned`; when you remove a sleep, lower its count. The lint names each entry that is no longer true. The limits in `catalogue.json` add up to 54 checks. "Which e2e checks exist" in `docs/testing.md` says what goes in the catalogue.
+Every check names an entry: there is no list of old checks without one. The unmarked sleeps that were there before the sleep rule are counted in `sleeps` in `budget.json`. These counts only get smaller: when you remove a sleep, lower its count. The lint names each count that is no longer true. The limits in `catalogue.json` add up to 57 checks. "Which e2e checks exist" in `docs/testing.md` says what goes in the catalogue.
 
 ## Topic records
 

@@ -77,13 +77,13 @@ final class ReopenAtLaunchTests: XCTestCase {
             try (reopens ? "topics:\n  reopen_at_launch: true\n" : "").write(toFile: path, atomically: true, encoding: .utf8)
             addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
             _ = NSApplication.shared
-            let link = FakeEnvironmentLink()
+            let tmux = FakeTmux(none)
+            let link = FakeEnvironmentLink(tmux: tmux)
             link.initial = [.topics(TopicContents(records: [dormant])), .snapshot(none)]
-            link.snapshotAnswer = none
             link.runsRequests = true
             // The Reopen makes the Topic's Session, which the next read of tmux shows.
             link.requestAnswer = { _ in
-                link.snapshotAnswer = reopened
+                tmux.load(reopened)
                 return .changed(TopicChange(topicID: "dormant"))
             }
             // Reopen at launch answers once per Environment name in a process, so each store has a name of its own.
@@ -112,9 +112,8 @@ final class ReopenAtLaunchTests: XCTestCase {
         try "topics:\n  reopen_at_launch: true\nworktrees:\n  recreate_on_reopen: false\n".write(toFile: path, atomically: true, encoding: .utf8)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
         _ = NSApplication.shared
-        let link = FakeEnvironmentLink()
+        let link = FakeEnvironmentLink(tmux: FakeTmux(none))
         link.initial = [.topics(TopicContents(records: [dormant])), .snapshot(none)]
-        link.snapshotAnswer = none
         link.runsRequests = true
         link.requestAnswer = { _ in
             .failed(TopicFailure(kind: .worktreeRecreationRefused, phase: .nothingChanged, message: "Reopen must make a Worktree again."))

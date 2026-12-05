@@ -73,6 +73,29 @@ final class ChatRowItemTests: XCTestCase {
         XCTAssertTrue(marker.hasPrefix("Context compacted"), "the compaction's Marker says \(marker)")
     }
 
+    /// A tool call and its result are one row, closed with the call's summary; a press opens it to the result and closes it again.
+    @MainActor
+    func testAToolCallAndItsResultAreOneClosedRowThatAPressOpensToTheResult() throws {
+        let list = ChatListContainer(chatView: ChatView(windowID: "@1"))
+        list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
+        list.show([entry(0, .user, "go"), entry(1, .toolCall, #"{"command":"ls -la"}"#, tool: "Bash", call: "c1"),
+                   entry(2, .toolResult, "result-of-ls.txt", tool: "Bash", call: "c1")],
+                  [], activity: [:], pending: [], of: "a", fontSize: 13)
+        func rows(_ view: NSView) -> [ChatRowView] { ((view as? ChatRowView).map { [$0] } ?? []) + view.subviews.flatMap(rows) }
+        XCTAssertEqual(rows(list).map(\.item.id), ["chat-row-0", "chat-row-1"], "the result has a row of its own, or the call has none")
+        func tool() throws -> ChatRowView { try XCTUnwrap(rows(list).first { $0.item.id == "chat-row-1" }) }
+
+        XCTAssertEqual(try tool().accessibilityValue() as? String, "closed")
+        let closed = try XCTUnwrap(try tool().accessibilityLabel())
+        XCTAssertTrue(closed.contains("ls -la"), "the closed row does not show the call's summary: \(closed)")
+        XCTAssertFalse(closed.contains("result-of-ls.txt"), "a closed row shows its result: \(closed)")
+        XCTAssertTrue(try tool().accessibilityPerformPress())
+        XCTAssertEqual(try tool().accessibilityValue() as? String, "open")
+        XCTAssertTrue(try tool().accessibilityLabel()?.contains("result-of-ls.txt") == true, "the open row does not show its result")
+        XCTAssertTrue(try tool().accessibilityPerformPress())
+        XCTAssertEqual(try tool().accessibilityValue() as? String, "closed")
+    }
+
     func testAClosedOutputKeepsThreeLinesAndOneOfThreeIsNotCut() {
         XCTAssertEqual(OutputLines.shown("a\nb\nc", isOpen: false).isCut, false)
         let cut = OutputLines.shown("a\nb\nc\nd\ne", isOpen: false)

@@ -1,6 +1,24 @@
 import SwiftUI
 import MuxifyCore
 
+/// The values that every view of an App Window reads from its environment: the Hints, the Agents' pulses and colours,
+/// the chrome's theme and the Interface font size. A test that draws one of these views gives it the same values.
+struct AppWindowEnvironment: ViewModifier {
+    let store: WorkspaceStore
+    /// The Local Config, for the pulses and colours that every App Window shares.
+    let config: Config
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.quickSwitchHints, store.hintPresentation)
+            .environment(\.pulses, config.pulse)
+            .environment(\.agentColors, config.agentColors)
+            .environment(\.chromeTheme, store.theme)
+            // From this App Window's own Config, its Remote Environment's when that machine has one (ADR 0010).
+            .environment(\.interfaceFontSize, store.config.interfaceFontSize)
+    }
+}
+
 struct ContentView: View {
     @Bindable var store: WorkspaceStore
     let configStore: ConfigStore
@@ -111,7 +129,6 @@ struct ContentView: View {
                     .padding(16).accessibilityIdentifier("attachment-status")
             }
         }
-        .environment(\.quickSwitchHints, store.hintPresentation)
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             if let window = notification.object as? NSWindow, window === store.terminalHost.window {
                 store.hintHold.receive(.reset)
@@ -120,11 +137,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
             store.hintHold.receive(.reset)
         }
-        .environment(\.pulses, configStore.config.pulse)
-        .environment(\.agentColors, configStore.config.agentColors)
-        .environment(\.chromeTheme, store.theme)
-        // From this App Window's own Config, its Remote Environment's when that machine has one (ADR 0010).
-        .environment(\.interfaceFontSize, interfaceFontSize)
+        .modifier(AppWindowEnvironment(store: store, config: configStore.config))
     }
 
     private var interfaceFontSize: InterfaceFontSize { store.config.interfaceFontSize }
@@ -392,7 +405,7 @@ private struct TerminalArea: View {
     var body: some View {
         ZStack {
             TerminalHostRepresentable(host: store.terminalHost)
-            if store.surface == nil { placeholder }
+            if store.terminal == nil { placeholder }
             if let topic = store.board.emptyTopic { emptyTopic(topic) }
             if store.location == .emptyTopic(.noTopic) {
                 VStack(spacing: 12) {
@@ -406,9 +419,9 @@ private struct TerminalArea: View {
                 .background(Color(nsColor: .windowBackgroundColor))
                 .accessibilityIdentifier("empty-no-topic")
             }
-            if store.paneFinder.isShown, store.surface != nil, !store.showsPage {
+            if store.paneFinder.isShown, store.terminal != nil, !store.showsPage {
                 findBar
-            } else if let held = store.heldApproval, store.surface != nil {
+            } else if let held = store.heldApproval, store.terminal != nil {
                 ApprovalBar(approval: held, answering: store.answeringHere, failure: store.currentChatView?.answerFailures[held.id],
                             answerHere: store.answerHere)
             }

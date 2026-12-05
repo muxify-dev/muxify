@@ -1,5 +1,5 @@
-"""The Chat View: an Agent Pane opens in a list of its conversation in the Terminal's place, a Header icon, a keybind and
-the View menu switch the Pane to the Terminal View and back, the app keeps the switch for each Pane, and a Pane that runs
+"""The Chat View: an Agent Pane opens in a list of its conversation in the Terminal's place, a Header icon switches the
+Pane to the Terminal View and back, the app keeps the switch for each Pane, and a Pane that runs
 a shell has only its Terminal View (ADR 0111). The input under the list sends the user's text to the Agent as a paste
 into its Pane, then Enter, and takes the keys typed on the list. The sent text shows at once as a pending row at the end
 of the chat, until the user Entry of its turn comes.
@@ -129,36 +129,6 @@ class ChatView(unittest.TestCase):
         # absence: a second Enter must not reach the Pane in this second.
         time.sleep(1)
         self.assertEqual(self.sent.read_bytes(), expected, 'more than one paste and one Enter reached the Pane')
-
-    def test_header_icon_switches_to_the_terminal_view_and_the_pane_keeps_it(self):
-        self.s.act('press', ICON)
-        rs = self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
-        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'off')
-        wait(lambda: 'TerminalSurfaceView' in self.s.driver('responder')['responders'],
-             lambda: 'the Terminal does not have Focus: %s' % self.s.driver('responder')['responders'])
-        # The shell Pane, then the Agent Pane again: the Pane is still in the Terminal View.
-        self.s.tmux('select-pane', '-t', self.shell)
-        self.s.wait_rows(lambda rs: not self.s.has(ICON, rs), 'the Header icon stays for the shell Pane')
-        self.s.tmux('select-pane', '-t', self.agent)
-        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header icon is missing for the Agent Pane')
-        # The app reads tmux once a second: give it time to put the Chat View back, which it must not.
-        time.sleep(2)
-        rs = self.s.rows()
-        self.assertFalse(self.s.has('chat-view', rs), 'the Agent Pane went back to the Chat View after another Pane was active')
-        self.assertEqual(self.s.row(ICON, rs).get('accessibilityValue'), 'off')
-        self.assertTrue(self.s.has('terminal-panel', rs), 'the Terminal is not in the dump')
-
-    def test_keybind_and_view_menu_switch_the_pane_and_say_what_they_switch_to(self):
-        self.assertEqual(self.menu_title(), 'Show Terminal View')
-        self.assertTrue(self.s.keybind('toggle_chat_view'), 'the keybind did not act')
-        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the keybind did not switch to the Terminal View')
-        wait(lambda: self.menu_title() == 'Show Chat View', lambda: 'the View menu says %r' % self.menu_title())
-        self.s.press_menu_item('Show Chat View')
-        self.s.wait_rows(lambda rs: self.s.has('chat-view', rs), 'the View menu did not switch back to the Chat View')
-
-    def menu_title(self):
-        view = next(m for m in self.s.act('menus')['menus'] if m.get('title') == 'View')
-        return next((i['title'] for i in view['items'] if i.get('title') in ('Show Chat View', 'Show Terminal View')), None)
 
     def input_text(self, rs=None):
         return (self.s.row('chat-input', rs if rs is not None else self.s.rows()) or {}).get('accessibilityValue', '')

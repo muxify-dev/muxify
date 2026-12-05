@@ -168,9 +168,11 @@ final class LocalRepositoryWatch {
     private var readingHead = false
     private var headWanted = false
     private var lastHeadRead: TimeInterval?
+    private let scheduler: any Scheduler
 
-    init(path: String, onEvent: @escaping (RepositoryEvent) -> Void) {
+    init(path: String, scheduler: any Scheduler = SystemScheduler.shared, onEvent: @escaping (RepositoryEvent) -> Void) {
         self.path = path
+        self.scheduler = scheduler
         self.onEvent = onEvent
     }
 
@@ -206,9 +208,7 @@ final class LocalRepositoryWatch {
             // Heard before the probe named the git directories: it may have been anywhere.
             onEvent(RepositoryEvent(head, changed: true))
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
-            MainActor.assumeIsolated { self?.early.stop() }
-        }
+        scheduler.after(.seconds(1)) { [weak self] in self?.early.stop() }
         // HEAD may have moved between the probe and the watcher's start, which FSEvents never reports.
         readHead()
     }
@@ -228,14 +228,12 @@ final class LocalRepositoryWatch {
     private func readHead() {
         headWanted = true
         guard !readingHead else { return }
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = scheduler.now.timeIntervalSinceReferenceDate
         if let lastHeadRead, now - lastHeadRead < 1 {
             readingHead = true
-            DispatchQueue.main.asyncAfter(deadline: .now() + (1 - (now - lastHeadRead))) { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.readingHead = false
-                    self?.readHead()
-                }
+            scheduler.after(.seconds(1 - (now - lastHeadRead))) { [weak self] in
+                self?.readingHead = false
+                self?.readHead()
             }
             return
         }
