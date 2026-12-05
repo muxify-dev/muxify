@@ -293,6 +293,47 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(recorder.latest, .some(renamed), "the item is not what show answers")
     }
 
+    func testASlowTopicReadIsLoggedWithWhereItsTimeWentAndTheNextSlowReadWaitsForTheInterval() async throws {
+        try TopicStore(paths: paths).write { try $0.create(TopicRecord(id: "t", title: "Topic")) }
+        try tmux.run(["set-option", "-t", "=work:", "@muxify_topic", "t"])
+        let log = Messages()
+        // With no threshold, every read is slow.
+        let client = try await connect(capabilities: ["topic-detail"], slow: 0, log: { log.add($0) })
+        let recorder = subscribe(client, topic: "t")
+        await eventually("no first item") { !recorder.items.isEmpty }
+        try await settle(recorder)
+
+        try tmux.run(["split-window", "-d", "-t", "=work:"])
+        await eventually("a split did not push the Topic's detail") { recorder.detail?.sessions.first?.windows.first?.panes.count == 2 }
+
+        let reads = log.all.filter { $0.contains("topic read") }
+        XCTAssertEqual(reads.count, 1, "a second slow read within the interval got a line: \(log.all)")
+        let read = try XCTUnwrap(reads.first)
+        XCTAssertNotNil(read.wholeMatch(of: #/muxify server: topic read \d+\.\d s for 1 Topic: tmux \d+\.\d in \d+ calls?, Browser Tabs \d+\.\d, config \d+\.\d, records and the rest \d+\.\d/#), read)
+        XCTAssertFalse(read.contains("Topic\""), "the Topic's title went to the log")
+        XCTAssertTrue(log.all.contains { $0.contains(" subscribe topic: first item in ") }, "\(log.all)")
+    }
+
+    func testSlowReadLinesTellHowManySlowReadsTheyHeldBackAndTheSlowest() {
+        let log = Messages()
+        var now: TimeInterval = 100
+        let lines = SlowReadLines(slow: 0.5, interval: 60, now: { now }) { log.add($0) }
+        lines.offer(TopicReadClock.Reading(seconds: 0.6, topics: 1))
+        lines.offer(TopicReadClock.Reading(seconds: 2.4, topics: 1))
+        lines.offer(TopicReadClock.Reading(seconds: 0.4, topics: 1))
+        lines.offer(TopicReadClock.Reading(seconds: 0.7, topics: 2))
+        now += 59
+        lines.offer(TopicReadClock.Reading(seconds: 0.5, topics: 1))
+        XCTAssertEqual(log.all.count, 1)
+        now += 1
+        lines.offer(TopicReadClock.Reading(seconds: 1.0, topics: 2, tmux: 0.8, tmuxCalls: 2))
+        XCTAssertEqual(log.all, [
+            "topic read 0.6 s for 1 Topic: tmux 0.0 in 0 calls, Browser Tabs 0.0, config 0.0, records and the rest 0.6",
+            "topic read 1.0 s for 2 Topics: tmux 0.8 in 2 calls, Browser Tabs 0.0, config 0.0, records and the rest 0.2; "
+                + "3 slow reads not logged since the line before, the slowest 2.4 s",
+        ])
+    }
+
     func testForgettingTheTopicPushesANullItem() async throws {
         let client = try await connect(capabilities: ["topic-detail"])
         let created = try await client.call(HostRequest.environment(EnvironmentRequest(.create(title: "Gone"))), as: EnvironmentResponse.self)
@@ -1573,11 +1614,13 @@ final class HostServerTests: DescriptorCheckedTestCase {
 
     /// A Host Server on pipes and its client; `tap`, when given, gets every frame that the server writes.
     private func connect(nonce: String? = nil, context: HostServerContext? = nil, capabilities: [String] = [],
-                         tap: FrameTap? = nil) async throws -> ProtocolClient {
+                         tap: FrameTap? = nil, slow: TimeInterval = HostProtocol.slowLog,
+                         log: @escaping (String) -> Void = { _ in }) async throws -> ProtocolClient {
         let up = Pipe(), down = Pipe()
         let output = tap?.tapping(down.fileHandleForWriting) ?? down.fileHandleForWriting
         let server = HostServer.make(input: up.fileHandleForReading, output: output, build: "server",
-                                     context: context ?? HostServerContext(paths: paths, tmux: tmux, temporaryDirectory: uploads.path))
+                                     context: context ?? HostServerContext(paths: paths, tmux: tmux, temporaryDirectory: uploads.path),
+                                     slow: slow, log: log)
         server.start()
         servers.append(server)
         let client = ProtocolClient(input: down.fileHandleForReading, output: up.fileHandleForWriting, build: "client",

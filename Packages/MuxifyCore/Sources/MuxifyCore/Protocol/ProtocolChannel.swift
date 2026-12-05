@@ -80,6 +80,8 @@ public final class ProtocolChannel: @unchecked Sendable {
     var onHello: ((ProtocolHello) -> Void)?
     /// A request from the peer. Without a handler, every request is answered `unsupported`.
     var onRequest: ((ProtocolIncomingRequest) -> Void)?
+    /// A request from the peer sent its first item, ended with its own answer, or fell behind. Called on no lock.
+    var onTraffic: ((RequestTraffic) -> Void)?
 
     init(input: FileHandle, output: FileHandle, awaitingMagic: Bool, queueCapacity: Int = 256) {
         self.input = input
@@ -372,12 +374,23 @@ public final class ProtocolChannel: @unchecked Sendable {
     /// Queues an `item`, waiting for room. False when the request or the channel ended first.
     func enqueueItem(_ line: Data, for request: ProtocolIncomingRequest) -> Bool {
         state.lock()
-        defer { state.unlock() }
         while closeReason == nil, !request.ended, !queue.hasRoom { state.wait() }
-        guard closeReason == nil, !request.ended else { return false }
+        guard closeReason == nil, !request.ended else { state.unlock(); return false }
         _ = queue.pushItem(line)
+        let first = request.counted(line, newItem: true)
         state.broadcast()
+        let traffic = first ? request.traffic(.firstItem) : nil
+        state.unlock()
+        if let traffic { told(traffic) }
         return true
+    }
+
+    /// Tells `onTraffic`. Called on no lock.
+    func told(_ traffic: RequestTraffic) {
+        state.lock()
+        let onTraffic = onTraffic
+        state.unlock()
+        onTraffic?(traffic)
     }
 
     /// Queues an event. A subscriber whose queue has no room is ended with `unavailable`. False when the request
@@ -385,21 +398,26 @@ public final class ProtocolChannel: @unchecked Sendable {
     func enqueueEvent(_ line: Data, key: String, for request: ProtocolIncomingRequest) -> Bool {
         state.lock()
         guard closeReason == nil, !request.ended else { state.unlock(); return false }
-        switch queue.pushEvent(line, request: request.id, key: key) {
-        case .queued, .replaced:
-            state.broadcast()
-            state.unlock()
-            return true
-        case .full:
+        let admission = queue.pushEvent(line, request: request.id, key: key)
+        guard admission != .full else {
             queue.removeEvents(of: request.id)
             let stops = request.stopLocked()
             incoming.removeValue(forKey: request.id)
             queue.pushControl(ProtocolLine.error(id: request.id, ProtocolError(.unavailable, "the subscriber fell behind")))
             state.broadcast()
+            let traffic = request.traffic(.fellBehind)
             state.unlock()
             for stop in stops { stop() }
+            told(traffic)
             return false
         }
+        // A replaced event takes the place of one not sent, so it is no new item.
+        let first = request.counted(line, newItem: admission == .queued)
+        state.broadcast()
+        let traffic = first ? request.traffic(.firstItem) : nil
+        state.unlock()
+        if let traffic { told(traffic) }
+        return true
     }
 
     /// Queues the `end` of a request from the peer, once. Called with `state` locked.
@@ -428,11 +446,30 @@ public final class ProtocolIncomingRequest: @unchecked Sendable {
     private var stopped = false
     private var mutationStarted = false
     private var stopHandlers: [() -> Void] = []
+    /// What it has queued: its items, and the bytes of its items and its `end`.
+    private var items = 0
+    private var bytes = 0
+    private let received = DispatchTime.now()
 
     init(channel: ProtocolChannel, frame: ProtocolFrame) {
         self.channel = channel
         self.frame = frame
         id = frame.id
+    }
+
+    /// Adds a queued line to what it sent, with `channel.state` locked. True when the line is its first item.
+    fileprivate func counted(_ line: Data, newItem: Bool) -> Bool {
+        bytes += line.count
+        guard newItem else { return false }
+        items += 1
+        return items == 1
+    }
+
+    /// What it sent until `moment`, with `channel.state` locked.
+    fileprivate func traffic(_ moment: RequestTraffic.Moment) -> RequestTraffic {
+        RequestTraffic(id: id, frame: frame, moment: moment,
+                       seconds: Double(DispatchTime.now().uptimeNanoseconds - received.uptimeNanoseconds) / 1e9,
+                       items: items, bytes: bytes)
     }
 
     /// The request's value. A case that this build does not know throws `unsupported`; other values that do not
@@ -503,22 +540,25 @@ public final class ProtocolIncomingRequest: @unchecked Sendable {
             fail(ProtocolError(.failed, "the answer does not encode"))
             return
         }
-        end(line)
+        end(line, error: nil)
     }
 
     /// Ends the request with `ok` and `{}`.
     public func finish() { finish(ProtocolEmpty()) }
 
     /// Ends the request with an error.
-    public func fail(_ error: ProtocolError) { end(ProtocolLine.error(id: id, error)) }
+    public func fail(_ error: ProtocolError) { end(ProtocolLine.error(id: id, error), error: error.code) }
 
-    private func end(_ line: Data) {
+    private func end(_ line: Data, error: ProtocolErrorCode?) {
         channel.state.lock()
         guard !ended else { channel.state.unlock(); return }
         ended = true
         stopHandlers = []
         channel.endLocked(self, line: line)
+        _ = counted(line, newItem: false)
+        let traffic = traffic(.ended(error))
         channel.state.unlock()
+        channel.told(traffic)
     }
 
     /// The peer's cancel, with `channel.state` locked. Ends the request `cancelled` unless it is a mutation that
@@ -541,6 +581,28 @@ public final class ProtocolIncomingRequest: @unchecked Sendable {
         stopHandlers = []
         return handlers
     }
+}
+
+/// What a request from the peer sent, at a moment its log line names. A cancel or the end of the channel tells none:
+/// the peer chose those, and a subscription's life says nothing of how busy the server is.
+struct RequestTraffic: Sendable {
+    enum Moment: Equatable, Sendable {
+        case firstItem
+        /// It ended with its own answer: `ok`, or the error's code.
+        case ended(ProtocolErrorCode?)
+        /// A subscriber whose queue had no room was ended `unavailable`.
+        case fellBehind
+    }
+
+    let id: Int
+    /// The request, whose kind is read only for a line that is written.
+    let frame: ProtocolFrame
+    var kind: String { frame.requestKind }
+    let moment: Moment
+    /// From the moment the request came.
+    let seconds: TimeInterval
+    let items: Int
+    let bytes: Int
 }
 
 /// Writes all of `data`. A peer that went away fails it with `EPIPE`, since `ignoreBrokenPipes` turned off SIGPIPE.

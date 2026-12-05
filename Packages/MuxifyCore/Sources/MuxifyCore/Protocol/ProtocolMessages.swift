@@ -32,6 +32,9 @@ public enum HostProtocol {
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
     /// (`ServerAliveInterval=15` × `ServerAliveCountMax=2`), so a server never exits while the Mac holds its master.
     public static let serverSilence: TimeInterval = 45
+    /// A request or a Topic read that takes at least this long gets a line in the server's log, which the phone keeps
+    /// beside its own lines of the Connection. A shorter one gets none, so a busy Mac does not fill that log.
+    public static let slowLog: TimeInterval = 0.5
 }
 
 /// What a Host Server adds to its protocol's base (ADR 0086's change rule, ADR 0093). Each side sends a request case, a
@@ -103,13 +106,18 @@ public struct ProtocolHello: Codable, Equatable, Sendable {
     /// The client's only: the nonce of its App Window's Client marker, `@muxify_client_<nonce>`, so the server's
     /// `server` event can name that Client.
     public var nonce: String?
+    /// The client's only: the id that the phone's Log puts on each line of this Connection, such as `c7f3`. The
+    /// server names it in its own log, so the two logs read together.
+    public var connection: String?
 
-    public init(protocolVersion: Int, minProtocol: Int? = nil, build: String, capabilities: [String] = [], nonce: String? = nil) {
+    public init(protocolVersion: Int, minProtocol: Int? = nil, build: String, capabilities: [String] = [], nonce: String? = nil,
+                connection: String? = nil) {
         self.protocolVersion = protocolVersion
         self.minProtocol = minProtocol
         self.build = build
         self.capabilities = capabilities
         self.nonce = nonce
+        self.connection = connection
     }
 
     /// The protocols that a server's `hello` offers.
@@ -121,7 +129,7 @@ public struct ProtocolHello: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol"
         case minProtocol = "min_protocol"
-        case build, capabilities, nonce
+        case build, capabilities, nonce, connection
     }
 
     public init(from decoder: Decoder) throws {
@@ -131,6 +139,7 @@ public struct ProtocolHello: Codable, Equatable, Sendable {
         build = try values.decodeIfPresent(String.self, forKey: .build) ?? ""
         capabilities = try values.decodeIfPresent([String].self, forKey: .capabilities) ?? []
         nonce = try values.decodeIfPresent(String.self, forKey: .nonce)
+        connection = try values.decodeIfPresent(String.self, forKey: .connection)
     }
 }
 

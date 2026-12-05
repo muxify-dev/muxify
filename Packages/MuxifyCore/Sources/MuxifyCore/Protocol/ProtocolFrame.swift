@@ -40,6 +40,17 @@ public struct ProtocolFrame: Sendable {
         }
     }
 
+    /// What a request asks, as a log line names it, without any of its values: its case, and the case of what it
+    /// subscribes to or of its `command`, such as `subscribe topic` or `environment show`. The phone's Log names a
+    /// request the same way.
+    public var requestKind: String {
+        guard let frame = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+              let payload = frame[kind.rawValue] as? [String: Any], let name = payload.keys.sorted().first else { return "request" }
+        guard let body = payload[name] as? [String: Any] else { return name }
+        let inner = name == "subscribe" ? body.keys.sorted().first : (body["command"] as? [String: Any])?.keys.sorted().first
+        return inner.map { "\(name) \($0)" } ?? name
+    }
+
     private struct Payload<T: Decodable>: Decodable {
         let value: T
 

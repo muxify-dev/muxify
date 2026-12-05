@@ -150,7 +150,9 @@ final class ProtocolChannelTests: XCTestCase {
     func testASubscriberThatCannotKeepUpIsEndedUnavailable() async throws {
         let wire = Wire()
         let fellBehind = expectation(description: "the server ended the subscriber")
-        let server = ProtocolServer(input: wire.serverInput, output: wire.serverOutput, build: "s", queueCapacity: 4) { request, _ in
+        let log = Messages()
+        let server = ProtocolServer(input: wire.serverInput, output: wire.serverOutput, build: "s", queueCapacity: 4,
+                                    log: { log.add($0) }) { request, _ in
             // Far more keys than the pipe and a queue of 4 hold while the client is not reading.
             for index in 0..<2000 {
                 guard request.sendEvent(["n": String(repeating: "x", count: 1000) + String(index)], key: String(index)) else {
@@ -174,7 +176,63 @@ final class ProtocolChannelTests: XCTestCase {
             if line.contains(#""kind":"end""#) { break }
         }
         XCTAssertEqual(last, #"{"end":{"error":{"code":"unavailable","message":"the subscriber fell behind"}},"id":1,"kind":"end"}"#)
+        await eventually("no fell-behind line in \(log.all)") {
+            log.all.contains { $0.wholeMatch(of: #/muxify server: #1 watch: the subscriber fell behind after \d+\.\d s, \d+ items, \d+\.\d KB/#) != nil }
+        }
         mac.closeOutput()
+    }
+
+    // MARK: - The server's log
+
+    func testTheLogNamesThePhonesConnectionAndEachSlowRequestWithItsKindTimeItemsAndSize() async throws {
+        let wire = Wire()
+        let log = Messages()
+        // With no threshold, every request is slow.
+        let server = ProtocolServer(input: wire.serverInput, output: wire.serverOutput, build: "s", slow: 0, log: { log.add($0) }) { request, _ in
+            request.send(["n": 1])
+            request.send(["n": 2])
+            request.fail(ProtocolError(.failed, "the Topic records do not open"))
+        }
+        server.start()
+        let phone = wire.handDrivenClient()
+        XCTAssertEqual(try phone.line(), "MUXIFY-PROTOCOL")
+        _ = try phone.line()
+        phone.write(#"{"id":0,"kind":"hello","hello":{"protocol":2,"build":"phone 1","capabilities":[],"connection":"c0a5"}}"#)
+        phone.write(#"{"id":7,"kind":"request","request":{"environment":{"command":{"show":{}},"target":{"topic":{"id":"secret-topic"}}}}}"#)
+        phone.write(#"{"id":8,"kind":"request","request":{"subscribe":{"snapshot":{}}}}"#)
+        var ends = 0
+        while ends < 2, let line = try phone.line() { if line.contains(#""kind":"end""#) { ends += 1 } }
+        phone.closeOutput()
+        _ = await server.wait()
+
+        XCTAssertTrue(log.all.contains("muxify server: phone 1 speaks protocol 2, connection c0a5"), "\(log.all)")
+        let request = try XCTUnwrap(log.all.first { $0.contains("#7") })
+        XCTAssertNotNil(request.wholeMatch(of: #/muxify server: #7 environment show \d+\.\d s, 2 items, \d+ B, error failed/#), request)
+        let first = try XCTUnwrap(log.all.first { $0.contains("#8") && $0.contains("first item") }, "\(log.all)")
+        XCTAssertNotNil(first.wholeMatch(of: #/muxify server: #8 subscribe snapshot: first item in \d+\.\d s, \d+ B/#), first)
+        XCTAssertFalse(log.all.joined().contains("secret-topic"), "a request's values went to the log")
+        XCTAssertFalse(log.all.joined().contains("records do not open"), "an error's message went to the log")
+    }
+
+    func testARequestOrAFirstItemFasterThanTheThresholdGetsNoLine() async throws {
+        let wire = Wire()
+        let log = Messages()
+        let server = ProtocolServer(input: wire.serverInput, output: wire.serverOutput, build: "s", slow: 60, log: { log.add($0) }) { request, _ in
+            request.send(["view": 1])
+            request.finish()
+        }
+        server.start()
+        let phone = wire.handDrivenClient()
+        XCTAssertEqual(try phone.line(), "MUXIFY-PROTOCOL")
+        _ = try phone.line()
+        phone.write(#"{"id":0,"kind":"hello","hello":{"protocol":2,"build":"phone 1","capabilities":[]}}"#)
+        phone.write(#"{"id":1,"kind":"request","request":{"subscribe":{"snapshot":{}}}}"#)
+        while let line = try phone.line(), !line.contains(#""kind":"end""#) {}
+        phone.closeOutput()
+        _ = await server.wait()
+
+        XCTAssertTrue(log.all.contains("muxify server: phone 1 speaks protocol 2"), "a hello without a connection names none: \(log.all)")
+        XCTAssertFalse(log.all.contains { $0.contains("#1") }, "a fast request got a line: \(log.all)")
     }
 
     // MARK: - The channel ends
