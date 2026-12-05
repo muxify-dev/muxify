@@ -2,14 +2,14 @@
 
 The Git View shows the git state of the shown Pane's checkout in the Terminal's place. The user reads Changes and diffs, History and Branches, and runs git operations with single keys: checkout, stash, discard, merge, rebase, reset, cherry-pick, fetch, push and pull.
 
-Suites: `git_view_diff` `git_view_changes` `git_view_branches` `git_view_loop` `git_view_remotes` `diagnostics` `perf_redraw`
+Suites: `git_view_diff` `git_view_changes` `git_view_loop` `git_view_remotes` `diagnostics` `perf_redraw`
 Guards: `Sources/Muxify/Git/*` `Sources/Muxify/UI/Git*` `Sources/Muxify/UI/HeaderGitButton.swift` `Sources/MuxifyCLI/TopicGit.swift` `scripts/verify/git_view_fixture.py`
 
 ## Sub-features
 
 - `open-diff` opens the Git View, shows Changes with their letters, a file's diff, History, and a comparison with a marked base (`git_view_diff`).
 - `changes` discards, resets, stashes and pops, with the Agent guard (`git_view_changes`).
-- `branches` checks out a branch or a commit, renames a branch, and goes to another Worktree (`git_view_branches`).
+- `branches` checks out a branch (a row of the `seam:git` check in `git_view_remotes`) and goes to another Worktree (a step of `topics_worktrees_sidebar`). Swift tests prove the delete menus, the remote delete among them (`GitViewKeysTests`, `GitViewPartsTests`).
 - `loop` walks the Git View's journey: a change opened in the editor, staged and committed, a new branch, and a merge that conflicts and is concluded (`git_view_loop`).
 - `remotes` fetches, pushes and pulls, and asks for a passphrase hidden (`git_view_remotes`).
 - `redraw` checks that j in Changes and in a diff, and a scroll of a diff, draw only the rows they change (rows of `perf_redraw`).
@@ -32,6 +32,6 @@ Preconditions:
 
 ## Gotchas
 
-- All five suites share `git_view_fixture.py`. A change there runs all five.
+- All four suites share `git_view_fixture.py`. A change there runs all four.
 - `git_view_remotes` serves its remote from the Sandbox. It needs no network.
 - A Git View change that also changes text sizes can break `interface_font_size`, which measures Git View rows at size 18.

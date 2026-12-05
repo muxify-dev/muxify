@@ -1,11 +1,10 @@
-"""The header's panel toggles and Pane keybinds: what a Window shows of its Sidebar, Terminal and Browser.
+"""The header's panel toggles: what a Window shows of its Sidebar, Terminal and Browser.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.panels
 """
 
 import re
-import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, wait, e2e
@@ -14,7 +13,6 @@ SHELL = '/bin/zsh -f'
 PAGE = 'data:text/html,panels'
 PANELS = {'sidebar-panel': 'sidebar', 'terminal-panel': 'terminal', 'browser-panel': 'browser'}
 # The app reads tmux once per second.
-SETTLE = 2.0
 
 
 class Panels(unittest.TestCase):
@@ -67,33 +65,6 @@ class Panels(unittest.TestCase):
         self.wait_options({'@muxify_browser': 'only'}, 'the tmux Window does not say the Browser is alone')
         self.s.act('press', 'toggle-terminal')
         self.wait_panels({'sidebar', 'terminal', 'browser'}, 'the Terminal toggle did not show the Terminal again')
-
-    def test_the_equalize_panes_command_spreads_the_windows_panes_out_evenly(self):
-        # The sandbox's tmux server runs with no config; Muxify runs select-layout -E itself.
-        current = self.active_pane()
-        self.s.tmux('split-window', '-d', '-h', '-t', current, SHELL)
-        self.s.tmux('resize-pane', '-t', current, '-x', '30')
-        widths = lambda: [int(n) for n in self.s.tmux('list-panes', '-t', self.window, '-F', '#{pane_width}').split()]
-        wait(lambda: len(widths()) == 2 and abs(widths()[0] - widths()[1]) > 20, 'the Panes are not of unequal width: %s' % widths())
-        self.s.run_command('Equalize Panes')
-        wait(lambda: abs(widths()[0] - widths()[1]) <= 1, 'Equalize Panes did not spread the Panes out evenly: %s' % widths())
-
-    def test_the_toggle_last_window_keybind_goes_back_to_the_last_window_and_forth_again(self):
-        # The sandbox's tmux server runs with no config, so no key of tmux's runs last-window; Muxify reads tmux's
-        # window_last_flag and selects that Window as any other Window change.
-        a = self.window
-        b = self.new_window('toggle-last-b')
-        last = lambda: self.s.tmux('list-windows', '-t', self.session, '-F', '#{window_id} #{window_last_flag}').split('\n')
-        wait(lambda: a + ' 1' in last(), 'tmux does not mark %s as the Last Window: %s' % (a, last()))
-        for expected, left in ((a, b), (b, a)):
-            time.sleep(SETTLE)  # the app reads the flag with the Windows
-            self.assertTrue(self.s.keybind('toggle_last_window'), 'toggle_last_window did not act')
-            self.s.wait_shown(expected)
-            wait(lambda: left + ' 1' in last(), 'tmux does not mark %s, the Window just left, as the Last Window: %s' % (left, last()))
-
-    def active_pane(self):
-        return self.s.tmux('display-message', '-p', '-t', self.window, '#{pane_id}')
-
 
 def horizontal(row):
     """(left, right) of a dump row's accessibilityFrame, in screen points."""

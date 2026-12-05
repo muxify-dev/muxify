@@ -121,26 +121,6 @@ class CommandPalette(unittest.TestCase):
         self.assertNotEqual(self.s.tmux_ok('has-session', '-t', '=' + session).returncode, 0, 'the Reopen choice created a Session')
         self.s.act('press', 'reopen-choice-reopen')
 
-    def test_move_menu_item_is_disabled_when_topics_are_off(self):
-        config = self.s.root/'config/muxify/config.yaml'
-        text = config.read_text()
-        self.addCleanup(config.write_text, text)
-        config.write_text(text + 'sidebar:\n  board: false\n')
-        self.s.wait_rows(lambda rs: not self.s.has('sidebar-view-board', rs), 'the Sidebar still offers Topics mode')
-
-        def refused():
-            # The menu follows the Sidebar about a second later; a press that still lands opens Move.
-            if self.s.driver('press', 'Move Session…')['pressed']:
-                self.close_palette()
-                return False
-            return True
-        wait(refused, 'the menu item stays enabled with Topics off', seconds=10)
-        self.assertIsNone(self.rows_until(lambda rs: self.s.has('palette-search', rs), seconds=2)[0], 'Move opened')
-        config.write_text(text)
-        self.s.wait_rows(lambda rs: self.s.has('sidebar-view-board', rs), 'the Sidebar did not offer Topics mode again')
-        self.s.press_menu_item('Move Session…')
-        self.close_palette()
-
     @e2e('journey:palette')
     def test_go_to_move_and_the_launch_row_each_go_where_they_say(self):
         """One walk through the palette's view (ADR 0014): find a row, choose it, run a row action, confirm a Reopen

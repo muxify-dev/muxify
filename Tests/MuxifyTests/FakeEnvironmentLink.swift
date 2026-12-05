@@ -451,9 +451,11 @@ extension XCTestCase {
     /// A store on `link` that runs its requests there and has subscribed, so it shows what `link.initial` holds.
     /// Its Config, defaults and visits are this test's own; a test that makes a store again gives it the same `visits`.
     @MainActor
+    /// The Config is written to `configPath`, a new file in the temporary folder unless the test names one.
     func store(on link: FakeEnvironmentLink, config: String = "", visits: VisitStore? = nil,
-               scheduler: any Scheduler = SystemScheduler.shared) -> WorkspaceStore {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-fake-link-\(UUID().uuidString).yaml").path
+               scheduler: any Scheduler = SystemScheduler.shared, configPath: String? = nil) -> WorkspaceStore {
+        let path = configPath
+            ?? FileManager.default.temporaryDirectory.appendingPathComponent("muxify-fake-link-\(UUID().uuidString).yaml").path
         try? config.write(toFile: path, atomically: true, encoding: .utf8)
         addTeardownBlock { try? FileManager.default.removeItem(atPath: path) }
         // A read the store applies asks whether the app is active.

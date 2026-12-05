@@ -1785,5 +1785,173 @@
       "PaneFinderTests.testTheSearchUsesTheDefaultFindColorsAsTmuxStyles"
     ],
     "asserts": "The search gives the searched Pane the default ui.find_colors as its copy-mode match styles, and Done cancels the find in that Pane, which leaves copy mode and takes the styles off"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_card_window_and_terminal_hints_share_control": {
+    "swift": [
+      "QuickSwitchKeysTests.testControlHeldShowsTheCardTheWindowAndTheTerminalHintsTogetherAndReleaseRestoresTheRestKeys"
+    ],
+    "asserts": "holding control through the key monitor path shows the card, Window and Terminal Hints together after the hold delay, and the release brings back the rest keys"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_card_shortcuts_reach_topics_and_never_no_topic_sessions": {
+    "swift": [
+      "QuickSwitchKeysTests.testCardKeysReachTopicsAndNeverANoTopicSession"
+    ],
+    "asserts": "card keys go to Topics, a Dormant Topic page has no Terminal Hint, a No Topic Session has no card key or Hint, and a hidden Sidebar keeps the keys but shows no Hints"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_opening_the_palette_clears_held_hints": {
+    "swift": [
+      "QuickSwitchKeysTests.testOpeningThePaletteClearsTheHeldHints"
+    ],
+    "asserts": "opening the palette while control is held brings back the rest keys"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_sessions_mode_hints_follow_rendered_card_order": {
+    "swift": [
+      "QuickSwitchKeysTests.testSessionsModeHintsFollowTheOrderOfTheSessionCards"
+    ],
+    "asserts": "in Sessions mode the Hints number the Session cards in their order, and the key of a card goes to it"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_topic_session_and_topic_window_steps_run_from_their_shortcuts": {
+    "swift": [
+      "QuickSwitchKeysTests.testTheTopicSessionAndTopicWindowStepKeysRunTheirSteps"
+    ],
+    "asserts": "the Topic, Session and Topic Window step keys of the Config go next and back"
+  },
+  "quick_switch_hints.QuickSwitchHints.test_window_shortcut_uses_current_session_order": {
+    "swift": [
+      "QuickSwitchKeysTests.testTheWindowKeyGoesToThatWindowOfTheCurrentSession"
+    ],
+    "asserts": "a Window key goes to that Window of the current Session"
+  },
+  "command_palette.CommandPalette.test_move_menu_item_is_disabled_when_topics_are_off": {
+    "swift": [
+      "SidebarModeMenuTests.testMoveSessionIsDisabledWhileTheBoardIsOffAndEnabledAgainWhenItComesBack"
+    ],
+    "asserts": "the menu bar Move Session item is disabled with the Board off and enabled again when it comes back"
+  },
+  "sidebar_swipe.SidebarSwipe.test_the_view_menu_item_switches_modes_without_changing_the_window_or_focus": {
+    "swift": [
+      "SidebarModeMenuTests.testTheViewMenuItemSwitchesBetweenTheModesAndLeavesTheWindowWhereItIs"
+    ],
+    "asserts": "the View menu item switches the Sidebar mode both ways, names the other mode, and keeps the selected Window"
+  },
+  "sidebar_swipe.SidebarSwipe.test_the_switch_command_runs_at_once_from_commands": {
+    "swift": [
+      "SidebarModeMenuTests.testCommandsOfferOnlyTheSwitchToTheOtherModeAndItRunsAtOnce"
+    ],
+    "asserts": "Commands offer only the switch to the other mode, and it runs at once"
+  },
+  "sidebar_swipe.SidebarSwipe.test_with_one_mode_off_the_switch_is_not_offered": {
+    "swift": [
+      "SidebarModeMenuTests.testWithOneModeOffNeitherTheMenuNorCommandsOfferTheSwitch"
+    ],
+    "asserts": "with one mode off the View menu item is disabled and Commands offer no switch"
+  },
+  "panels.Panels.test_the_equalize_panes_command_spreads_the_windows_panes_out_evenly": {
+    "swift": [
+      "AppKeysAndVisitsTests.testEqualizePanesRunsSelectLayoutOnTheWindowsPane"
+    ],
+    "asserts": "Equalize Panes sends select-layout -E for the active Pane of the shown Window; tmux spreads the Panes"
+  },
+  "panels.Panels.test_the_toggle_last_window_keybind_goes_back_to_the_last_window_and_forth_again": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheToggleLastWindowKeyGoesToTheLastWindowAndBackAgain"
+    ],
+    "asserts": "toggle_last_window goes to the Window that tmux marks as the Last Window and back, and tmux marks the Window left"
+  },
+  "sidebar_layout.SidebarLayout.test_sidebar_panes_true_shows_pane_rows_whatever_the_view_menu_says": {
+    "swift": [
+      "SidebarModeMenuTests.testSidebarPanesTrueShowsThePaneRowsWhateverShowPanesSays"
+    ],
+    "asserts": "sidebar.panes: true gives the Board model Pane rows whatever Show Panes says"
+  },
+  "agents_unread.AgentsUnread.test_remapped_read_unread_and_all_read_shortcuts_use_session_and_environment": {
+    "swift": [
+      "AppKeysAndVisitsTests.testRemappedReadUnreadAndAllReadKeysActOnTheShownWindowAndTheEnvironment"
+    ],
+    "asserts": "remapped read, unread and all-read keys act on the shown Window and on every Agent of the Environment"
+  },
+  "chat_view.ChatView.test_keybind_and_view_menu_switch_the_pane_and_say_what_they_switch_to": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheChatViewKeyAndTheViewMenuSwitchThePaneAndTheItemSaysWhatItSwitchesTo"
+    ],
+    "asserts": "the toggle_chat_view key and the View menu item switch the Agent Pane between the views, and the item names the other view"
+  },
+  "topics_unread.TopicsUnread.test_automatic_empty_topic_reads_only_on_next_visit": {
+    "swift": [
+      "AppKeysAndVisitsTests.testWithAutomaticReadingAnEmptyTopicIsReadOnlyOnTheNextVisit"
+    ],
+    "asserts": "with manual_read: false, going to the Empty Topic shown does not read it, and the next visit does"
+  },
+  "topics_unread.TopicsUnread.test_automatic_live_topic_preserves_its_record_on_next_visit": {
+    "swift": [
+      "AppKeysAndVisitsTests.testWithAutomaticReadingAVisitToALiveTopicKeepsItsUnreadRecord"
+    ],
+    "asserts": "with manual_read: false, a visit to a live Topic keeps its Unread record"
+  },
+  "topics_unread.TopicsUnread.test_empty_topic_view_stays_when_the_tmux_server_stops": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheEmptyTopicPageStaysWhenTheTmuxServerStops"
+    ],
+    "asserts": "the Empty Topic page stays when the tmux server stops"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_go_to_session_on_a_session_card_goes_to_the_sessions_active_window": {
+    "swift": [
+      "AppKeysAndVisitsTests.testGoToSessionGoesToTheSessionsActiveWindow"
+    ],
+    "asserts": "Go to Session goes to the active Window of the Session, and the Terminal shows it"
+  },
+  "topics_option_sidebar.TopicsOptionSidebar.test_sessions_view_lists_every_session_and_no_topics": {
+    "swift": [
+      "AppKeysAndVisitsTests.testSessionsModeListsEverySessionThoseOfTopicsToo"
+    ],
+    "asserts": "Sessions mode lists every Session, those of Topics too, and no Topic"
+  },
+  "topics_bench_sidebar.TopicsBenchSidebar.test_the_bench_line_shows_the_bench_and_going_to_a_topic_leaves_it_shown": {
+    "swift": [
+      "AppKeysAndVisitsTests.testTheBenchLineShowsTheBenchAndGoingBetweenTopicsKeepsItShown"
+    ],
+    "asserts": "the Bench line shows the Bench, and going to a Topic keeps it shown"
+  },
+  "topics_agents_sidebar.TopicsAgentsSidebar.test_window_scope_shows_only_the_selected_windows_agents_in_both_modes": {
+    "swift": [
+      "AgentsScopeTests.testWindowScopeListsOnlyTheSelectedWindowsAgentsInBothModes"
+    ],
+    "asserts": "agents_scope: window lists only the Agents of the selected Window, in both modes"
+  },
+  "git_view_branches.GitViewBranches.test_r_deletes_the_remote_branch_after_asking_and_keeps_the_local_one": {
+    "swift": [
+      "GitViewPartsTests.testRDeletesTheRemoteBranchAfterAskingAndKeepsTheLocalOne"
+    ],
+    "asserts": "r asks before it deletes, then deletes only the remote branch; the network script is proven in GitScriptTests"
+  },
+  "git_view_branches.GitViewBranches.test_b_deletes_the_remote_and_then_the_local_branch": {
+    "swift": [
+      "GitViewPartsTests.testBDeletesTheRemoteBranchAndThenTheLocalOne"
+    ],
+    "asserts": "b asks, then deletes the remote branch and after it the local one"
+  },
+  "git_view_diff.GitViewDiff.test_e_on_a_file_that_is_gone_says_so_and_opens_nothing": {
+    "swift": [
+      "GitViewPartsTests.testEOnAFileThatIsGoneSaysSoAndOpensNothing"
+    ],
+    "asserts": "e on a file that the file check says is missing says so, opens no Window and runs no editor"
+  },
+  "git_view_diff.GitViewDiff.test_e_with_editor_in_window_off_says_when_the_editor_command_fails": {
+    "swift": [
+      "GitViewPartsTests.testEWithEditorInWindowOffSaysWhatTheFailedEditorCommandWrote"
+    ],
+    "asserts": "with editor_in_window: false, a failed editor command shows what it wrote to stderr"
+  },
+  "git_view_diff.GitViewDiff.test_an_empty_topic_page_shows_no_git_view_and_its_window_shows_it_again_as_it_was_left": {
+    "swift": [
+      "AppKeysAndVisitsTests.testAnEmptyTopicPageShowsNoGitViewAndItsWindowShowsItAgainAsItWasLeft"
+    ],
+    "asserts": "the views show currentGitView: nil on an Empty Topic page, and the same Git View on its tab when the Window shows again"
+  },
+  "git_view_remotes.GitViewRemotes.test_o_does_nothing_in_changes": {
+    "swift": [
+      "GitViewPartsTests.testODoesNothingInChanges"
+    ],
+    "asserts": "o in Changes reads nothing, opens no page and shows no error"
   }
 }

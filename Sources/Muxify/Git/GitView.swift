@@ -1425,13 +1425,6 @@ final class GitView {
 
     // MARK: Keys
 
-    /// Sees each key in the App Window before Muxify's keybinds while the
-    /// Git View or its filter field has focus. Keys it doesn't use, such as
-    /// ⌘B, go on to them.
-    func handle(_ trigger: KeyTrigger, in event: NSEvent) -> Bool {
-        handle(trigger, in: event.window)
-    }
-
     /// An accessibility action of the Git View performs the key named by its
     /// Config spelling, as `handle` does for the key in the Git View's window.
     @discardableResult
@@ -1440,7 +1433,9 @@ final class GitView {
         return handle(trigger, in: keyView?.window)
     }
 
-    private func handle(_ trigger: KeyTrigger, in window: NSWindow?) -> Bool {
+    /// Sees each key in the App Window `window` before Muxify's keybinds while the Git View or its filter field has
+    /// focus there. Keys it doesn't use, such as ⌘B, go on to them.
+    func handle(_ trigger: KeyTrigger, in window: NSWindow?) -> Bool {
         guard isOpen else { return false }
         // The commit message box's fields take the rest.
         if isCommitOpen, window === keyView?.window {

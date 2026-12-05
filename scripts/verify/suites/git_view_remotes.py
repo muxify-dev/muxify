@@ -1,5 +1,5 @@
-"""The Git View and real git: the repository watcher, the write queue and fetching with the credential prompt, and o,
-which opens a branch's pull request in the browser.
+"""The Git View and real git: the repository watcher, the write queue, fetching with the credential prompt, and
+o, which opens a branch's pull request in the browser.
 
 The Git View's keys and accessibility identifiers are in git_view_fixture.py.
 
@@ -9,7 +9,6 @@ Run from the repo root after `make build`:
 
 import shlex
 import subprocess
-import time
 
 from scripts.verify.git_view_fixture import GitViewFixture
 from scripts.verify.sandbox import wait, e2e
@@ -146,28 +145,3 @@ class GitViewRemotes(GitViewFixture):
         identity = ['-c', 'user.name=Verifier', '-c', 'user.email=verifier@example.invalid']
         for args in [['add', file], ['commit', '-q', '-m', 'clone commit'], ['push', '-q', 'origin', 'main']]:
             subprocess.run(['/usr/bin/git', '-C', str(clone)] + identity + args, check=True)
-
-    def stored_tabs(self):
-        return self.s.tmux('show-options', '-wqv', '-t', self.window, '@muxify_tabs').split()
-
-    def close_browser_tabs(self):
-        for _ in range(len(self.stored_tabs())):
-            self.s.driver('press', 'Close Tab')
-        wait(lambda: not self.stored_tabs(), 'the Browser still has Tabs', seconds=10)
-
-    def track(self, branch, url, merge=None, remote='muxify-test'):
-        """Gives `branch` an upstream on a remote with `url`, which nothing fetches."""
-        self.git('remote', 'add', remote, url)
-        self.addCleanup(self.git, 'remote', 'remove', remote)
-        self.git('config', 'branch.%s.remote' % branch, remote)
-        self.git('config', 'branch.%s.merge' % branch, 'refs/heads/' + (merge or branch))
-
-    def test_o_does_nothing_in_changes(self):
-        self.addCleanup(self.close_browser_tabs)
-        self.track('main', 'git@git.muxify.test:owner/repo.git')
-        self.go_to('1')
-        self.key('o')
-        time.sleep(.5)
-        self.assertEqual(self.stored_tabs(), [], 'o opened a page in Changes')
-        self.assertFalse(self.s.has('git-write-error'))
-        self.assertTrue(self.is_open())

@@ -183,7 +183,7 @@ extension WorkspaceStore {
         HintPresentation(modifiers: palette.isOpen ? nil : hintHold.visibleModifiers,
                          keybinds: config.keybinds, targets: quickSwitchTargets,
                          sidebar: sidebarShown && sessionsVisible,
-                         browser: panelLayout.shows(.browser), terminal: surface != nil && panelLayout.shows(.terminal)
+                         browser: panelLayout.shows(.browser), terminal: hasTerminalView && panelLayout.shows(.terminal)
                             && !showsPage, config: config.hints)
     }
 

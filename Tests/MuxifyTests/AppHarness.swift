@@ -18,6 +18,9 @@ final class AppHarness {
     let store: WorkspaceStore
     private(set) var palette: PaletteDriver!
     private(set) var keys: KeyDriver!
+    private(set) var menu: MenuDriver!
+    /// The Config file, which `writeConfig` changes.
+    let configPath: String
     /// Every alert the store showed, as its title and text.
     private(set) var alerts: [String] = []
 
@@ -32,10 +35,13 @@ final class AppHarness {
             if let card { try transaction.moveBenchLine(after: .topic(card)) } else { transaction.benchLine = Self.lineAfterEveryCard }
         }
         link = .local(tmux: tmux, topics: topics)
-        store = test.store(on: link, config: config, scheduler: clock)
+        configPath = state.appendingPathComponent("config.yaml").path
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        store = test.store(on: link, config: config, scheduler: clock, configPath: configPath)
         store.showAlert = { [unowned self] title, text in alerts.append(title + ": " + text) }
         palette = PaletteDriver(app: self)
         keys = KeyDriver(app: self)
+        menu = MenuDriver(app: self)
     }
 
     // MARK: Fixtures
@@ -90,6 +96,12 @@ final class AppHarness {
         await until("the store did not read the Topic records", file: file, line: line) { Set(self.store.records.map(\.id)) == ids }
     }
 
+    /// The user saves `yaml` as the Config and chooses Reload Config.
+    func writeConfig(_ yaml: String) throws {
+        try yaml.write(toFile: configPath, atomically: true, encoding: .utf8)
+        store.reloadConfig()
+    }
+
     // MARK: The Terminal
 
     /// The App Window shows `window`, as `muxify window open` makes it. The first show attaches the Terminal's Client
@@ -114,6 +126,34 @@ final class AppHarness {
     private func storeWindow(_ id: String) -> TmuxWindow? { store.windows.first { $0.id == id } }
 
     // MARK: What the user sees
+
+    /// The Session of the Window `window`.
+    func sessionOf(_ window: String) -> String? {
+        tmux.windows.first { $0.id == window }?.sessionID
+    }
+
+    /// The Topic or No Topic Session whose Empty Topic page shows in the Terminal's place, nil while a Window shows.
+    var emptyTopicPage: TopicGroupID? {
+        if case .emptyTopic(let group) = store.location { return group }
+        return nil
+    }
+
+    /// The Pane rows that the card of the Topic `id` lists, by Pane id.
+    func paneRows(ofTopic id: String) -> [String] {
+        let sessions = store.board.rows.first { $0.id == .topic(id) }?.sessions ?? []
+        return sessions.flatMap { session -> [String] in
+            guard case .live(let children) = session.contents else { return [] }
+            return children.items.compactMap { if case .pane(let row) = $0 { row.pane.id } else { nil } }
+        }
+    }
+
+    /// The Hint that the target shows, as the Hint views draw it: the held keys' symbols while the modifier keys are
+    /// held, else the key at rest, else nil.
+    func hint(_ target: QuickSwitchTarget) -> String? {
+        let hints = store.hintPresentation
+        let held = hints[target]
+        return held.isEmpty ? hints.restKey(for: target) : held.map(\.symbol).joined(separator: " ")
+    }
 
     /// The record of the Topic `id` as the state database holds it now.
     func record(_ id: String) throws -> TopicRecord? {
@@ -250,18 +290,92 @@ struct PaletteDriver {
     func toggleChoice() { palette.toggleSelected() }
 }
 
-/// The keyboard: a keybinding of the Config, by the symbol that the palette shows for it, as the key monitor sends it.
+/// The keyboard as the App Window's key monitor sees it: the modifier keys held and let go, which show and hide the
+/// Hints, and a key down that the open palette does not take, which goes to the Git View, the find keys, a palette's
+/// keybinding and the Config's keybinds in the order the app sends it (`WorkspaceStore.handleKey`).
 @MainActor
-struct KeyDriver {
+final class KeyDriver {
+    unowned let app: AppHarness
+    /// The modifier keys that the test holds.
+    private(set) var held: KeyTrigger.Modifiers = []
+
+    init(app: AppHarness) { self.app = app }
+
+    /// Holds the modifier keys `modifiers` down, alone, as the user does to see the Hints.
+    func hold(_ modifiers: KeyTrigger.Modifiers) {
+        held = modifiers
+        app.store.receiveModifiers(modifiers)
+    }
+
+    /// Holds `modifiers` until the hold delay of the Config has gone by on the clock, and waits until the Hints show.
+    func holdForHints(_ modifiers: KeyTrigger.Modifiers, file: StaticString = #filePath, line: UInt = #line) async {
+        hold(modifiers)
+        // The hold's timer starts in a later job of the main queue, so the clock goes on in steps until it fires.
+        await app.until("holding the modifier keys showed no Hints", file: file, line: line) {
+            app.clock.advance(by: .milliseconds(100))
+            return app.store.hintHold.visibleModifiers == modifiers
+        }
+    }
+
+    /// Lets go of every modifier key.
+    func release() { hold([]) }
+
+    /// Presses the keys `keys` and lets them go: its modifiers go down, then the key goes down and up, then the
+    /// modifiers go back to what the test holds. `keys` is a symbol as the palette shows it, such as ⌥⌘↑, for a
+    /// keybinding of the Config, or a key as the Config spells it, such as `ctrl+2` or `escape`. With `acts`, the
+    /// key must take an action.
+    @discardableResult
+    func press(_ keys: String, acts: Bool = true, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard let trigger = (try? KeyTrigger(keys))
+                ?? app.store.config.keybinds.triggers.values.joined().first(where: { $0.symbol == keys }) else {
+            XCTFail("no keybinding has the keys \(keys)", file: file, line: line)
+            return false
+        }
+        XCTAssertFalse(app.palette.isOpen, "\(keys) goes to the palette's field: use the palette's verbs", file: file, line: line)
+        let before = held
+        if trigger.modifiers != held { app.store.receiveModifiers(trigger.modifiers) }
+        app.store.receiveHintInput(.keyDown(0))
+        let took = app.store.handleKey(trigger, in: nil)
+        app.store.receiveHintInput(.keyUp(0))
+        if trigger.modifiers != before { app.store.receiveModifiers(before) }
+        if acts { XCTAssertTrue(took, "\(keys) did nothing", file: file, line: line) }
+        return took
+    }
+}
+
+/// The menu bar, as the focused App Window fills it when a menu opens (`MenuBarItems`): an item's title, shortcut,
+/// enabled state and check mark, and choosing it.
+@MainActor
+struct MenuDriver {
     unowned let app: AppHarness
 
-    /// Presses the keys of `symbol`, such as ⌥⌘↑, and lets them go.
-    func press(_ symbol: String, file: StaticString = #filePath, line: UInt = #line) {
-        guard let trigger = app.store.config.keybinds.triggers.values.joined().first(where: { $0.symbol == symbol }) else {
-            return XCTFail("no keybinding has the keys \(symbol)", file: file, line: line)
+    private var items: MenuBarItems { MenuBarItems(store: app.store, config: app.store.config) {} }
+
+    /// The Muxify items of the menu `menu`, by title.
+    func items(in menu: String) -> [MenuCommand] {
+        let list: [MenuBarItem] = switch menu {
+        case "File": items.file
+        case "View": items.view
+        case "Browser": items.browser
+        default: []
         }
-        app.store.receiveHintInput(.keyDown(0))
-        XCTAssertTrue(app.store.performConfiguredShortcut(trigger), "\(symbol) did nothing", file: file, line: line)
-        app.store.receiveHintInput(.keyUp(0))
+        return list.compactMap { if case .command(let command) = $0 { command } else { nil } }
+    }
+
+    /// The item `title` of the menu `menu`, as the menu shows it now.
+    func item(_ menu: String, _ title: String) -> MenuCommand? {
+        items(in: menu).first { $0.title == title }
+    }
+
+    /// Chooses the item, as a click on it does. A disabled item does nothing, as the menu bar does not let it act.
+    @discardableResult
+    func choose(_ menu: String, _ title: String, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard let item = item(menu, title) else {
+            XCTFail("the \(menu) menu has no item \(title): \(items(in: menu).map(\.title))", file: file, line: line)
+            return false
+        }
+        guard item.isEnabled else { return false }
+        item.action()
+        return true
     }
 }

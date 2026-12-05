@@ -45,19 +45,6 @@ class TopicsOptionSidebar(TopicsSidebar):
         wait(lambda: 'held-rename' in saved_names(), 'the renamed Window was not saved after the records were free: %s'
              % saved_names(), seconds=REFRESH_LIMIT + 5)
 
-    def test_sessions_view_lists_every_session_and_no_topics(self):
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        self.new_session('listed', self.beta)
-        self.new_session('alpha/listed-topic', self.alpha, topic='listed-topic')
-        self.write_topic('listed-topic', 'Listed proof')
-        self.s.show_sidebar_mode('sessions')
-        live = dict(line.split('|', 1) for line in self.s.tmux('list-sessions', '-F', '#{session_id}|#{session_name}').splitlines())
-        complete = lambda rs: (all(self.s.has('session-' + sid, rs) for sid in live) and not self.topic_rows(rs)
-                               and not self.s.has('settled-topics', rs))
-        latency, rs = self.rows_until(complete, seconds=5)
-        self.assertIsNotNone(latency, 'Sessions view: missing %s; Topic rows %s'
-                             % ([name for sid, name in live.items() if not self.s.has('session-' + sid, rs)], self.topic_rows(rs)))
-
     @e2e('seam:cli')
     def test_a_topic_url_from_an_automation_creates_an_empty_topic(self):
         # -a sends the URL to this run's app copy by its path, never to the user's Muxify; -g keeps it behind.

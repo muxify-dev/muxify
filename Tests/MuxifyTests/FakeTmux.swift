@@ -127,13 +127,7 @@ final class FakeTmux {
         let window = try windowOf(target)
         let session = windows[window].sessionID
         let id = windows[window].id
-        for other in windows.indices where windows[other].sessionID == session {
-            windows[other] = windows[other].copy(isActive: windows[other].id == id)
-        }
-        for client in clients.indices where clients[client].sessionID == session {
-            clients[client] = TmuxClient(tty: clients[client].tty, sessionID: session, windowID: id, pid: clients[client].pid,
-                                         isControl: clients[client].isControl, ignoresSize: clients[client].ignoresSize)
-        }
+        makeCurrent(id)
         tell(.heard)
         if session == terminalSession { tell(.focusChanged(window: id)) }
     }
@@ -199,6 +193,30 @@ final class FakeTmux {
         tell(.heard)
     }
 
+    /// `set-option -p -t <pane> <option> <value>`, or with nil `set-option -p -u`: the Pane options that a read lists,
+    /// which an Agent's Extension sets (its kind, Status, conversation and Transcript) and Muxify sets (its Unread mark).
+    func setPaneOption(_ target: String, _ option: String, _ value: String?) throws {
+        let at = try pane(target)
+        var pane = panes[at]
+        switch option {
+        case "@muxify_agent": pane.agent = value ?? ""
+        case "@muxify_agent_status": pane.agentStatus = value ?? ""
+        case "@muxify_agent_conversation": pane.agentConversation = value ?? ""
+        case "@muxify_agent_transcript": pane.agentTranscript = value ?? ""
+        case Tmux.agentUnreadOption: pane = pane.copy(unread: value == "1")
+        default: throw Self.unmodelled(["set-option", "-p", option])
+        }
+        panes[at] = pane
+        tell(.heard)
+    }
+
+    /// A program starts in the Pane, as its command line typed there does: `pane_current_command` names it.
+    func start(_ command: String, in target: String) throws {
+        let at = try pane(target)
+        panes[at] = panes[at].copy(command: command)
+        tell(.heard)
+    }
+
     /// `kill-server`: nothing is left, and the next Session starts a new server.
     func killServer() {
         windows = []
@@ -251,6 +269,7 @@ final class FakeTmux {
             let window = windows[try windowOf(target)]
             guard let at = clients.firstIndex(where: { $0.tty == tty }) else { throw Self.failed("can't find client: \(tty)") }
             let old = clients[at]
+            makeCurrent(window.id)
             clients[at] = TmuxClient(tty: tty, sessionID: window.sessionID, windowID: window.id, pid: old.pid,
                                      isControl: old.isControl, ignoresSize: old.ignoresSize)
             tell(.heard)
@@ -328,8 +347,9 @@ final class FakeTmux {
         while let word = rest.popFirst() {
             if ["-t", "-c", "-n", "-F", "-s"].contains(word), let value = rest.popFirst() {
                 flags[word] = value
-            } else if word.hasPrefix("-"), word.count == 2 {
-                switches.insert(word)
+            } else if word.hasPrefix("-"), word.count >= 2, word.dropFirst().allSatisfy(\.isLetter) {
+                // Switches may come together, as in `set-option -pqu`.
+                for letter in word.dropFirst() { switches.insert("-\(letter)") }
             } else {
                 words.append(word)
             }
@@ -357,6 +377,10 @@ final class FakeTmux {
             try renameWindow(target, to: words[0])
         case "rename-session" where words.count == 1:
             try renameSession(target, to: words[0])
+        case "set-option" where switches.contains("-p") && switches.contains("-u") && words.count == 1:
+            try setPaneOption(target, words[0], nil)
+        case "set-option" where switches.contains("-p") && words.count == 2:
+            try setPaneOption(target, words[0], words[1])
         case "set-option" where switches.contains("-u") && words.count == 1:
             try setOption(target, words[0], nil)
         case "set-option" where words.count == 2:
@@ -439,6 +463,22 @@ final class FakeTmux {
         windows.sort { (order.firstIndex(of: $0.sessionID) ?? 0, $0.index) < (order.firstIndex(of: $1.sessionID) ?? 0, $1.index) }
         tell(.heard)
         return window
+    }
+
+    /// The Window becomes its Session's current Window. The one it was before becomes the Session's Last Window
+    /// (`window_last_flag`), as `select-window` and `switch-client -t <window>` leave it.
+    private func makeCurrent(_ id: String) {
+        guard let session = windows.first(where: { $0.id == id })?.sessionID else { return }
+        let previous = windows.first { $0.sessionID == session && $0.isActive }?.id
+        for other in windows.indices where windows[other].sessionID == session {
+            windows[other] = windows[other].copy(isActive: windows[other].id == id)
+            if let previous, previous != id { windows[other].isLastWindow = windows[other].id == previous }
+        }
+        // The Clients on the Session show its current Window.
+        for client in clients.indices where clients[client].sessionID == session {
+            clients[client] = TmuxClient(tty: clients[client].tty, sessionID: session, windowID: id, pid: clients[client].pid,
+                                         isControl: clients[client].isControl, ignoresSize: clients[client].ignoresSize)
+        }
     }
 
     private func selectPane(_ at: Int) {
@@ -575,9 +615,9 @@ extension TmuxWindow {
 
 extension TmuxPane {
     /// The Pane with Muxify's Unread mark set or cleared.
-    func copy(unread: Bool) -> TmuxPane {
-        var pane = TmuxPane(id: id, windowID: windowID, index: index, isActive: isActive, title: title, path: path, command: command,
-                            agent: agent, agentStatus: agentStatus, unread: unread)
+    func copy(command: String? = nil, unread: Bool? = nil) -> TmuxPane {
+        var pane = TmuxPane(id: id, windowID: windowID, index: index, isActive: isActive, title: title, path: path,
+                            command: command ?? self.command, agent: agent, agentStatus: agentStatus, unread: unread ?? self.unread)
         pane.agentConversation = agentConversation
         pane.agentTranscript = agentTranscript
         pane.tty = tty

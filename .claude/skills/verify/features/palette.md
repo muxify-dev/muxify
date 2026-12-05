@@ -2,7 +2,7 @@
 
 Every Action runs in the palette's view (ADR 0014). Go to… finds Topics, Sessions, Windows and Tags. Commands runs an Action on the current item through steps: run at once, choose a row, check Topics, type one value, or confirm. Quick Switch Hints show the shortcuts to cards and Windows while the user holds the modifier.
 
-Suites: `command_palette` `palette_tags` `focus_palette` `session_paths_palette` `quick_switch_hints`
+Suites: `command_palette` `palette_tags` `focus_palette` `session_paths_palette`
 Guards: `Sources/Muxify/UI/Palette*` `Sources/Muxify/UI/CommandPalette*` `Sources/Muxify/UI/SearchableSelect.swift` `Sources/Muxify/UI/Hint*` `Sources/Muxify/UI/KeyTrigger+AppKit.swift` `Sources/Muxify/UI/ReopenChoiceView.swift` `Sources/Muxify/Workspace/QuickSwitchTargets.swift` `Sources/Muxify/Workspace/HintHold.swift` `Sources/MuxifyCLI/GoToInvocation.swift` `Sources/MuxifyCLI/*SessionPaths*` `scripts/verify/palette_fixture.py`
 
 ## Sub-features
@@ -14,7 +14,7 @@ Guards: `Sources/Muxify/UI/Palette*` `Sources/Muxify/UI/CommandPalette*` `Source
 - `settle` shows the Next Topic after Settle, in the life of a Topic (`topics_cards_sidebar`).
 - `focus` gives Focus back to the side that had it after a Command (`focus_palette`).
 - `session-paths` lists Session Paths before discovery finishes, and starts a Session (`session_paths_palette`).
-- `hints` shows Quick Switch Hints and runs their shortcuts (`quick_switch_hints`).
+- `hints` shows Quick Switch Hints while the modifier is held, and runs their keys. The App Harness proves it through the key monitor's path (`Tests/MuxifyTests/QuickSwitchKeysTests.swift`); no suite runs it.
 
 ## How to get to it (user POV)
 
@@ -38,4 +38,4 @@ Preconditions:
 - An Action on several Topics uses the check step in `Sources/Muxify/UI/PaletteCheck.swift` (ADR 0035). Read the ADR before you change it.
 - A sheet or an alert that takes input needs its own ADR first (AGENTS.md).
 - `palette_fixture.py` is shared by `palette_tags` and `focus_palette`. A change there runs both.
-- A new palette behaviour gets a test on the App Harness (`Tests/MuxifyTests/AppHarness.swift`), not a new check.
+- A new palette behaviour gets a test on the App Harness (`Tests/MuxifyTests/AppHarness.swift`), not a new check. `app.keys` presses a key through the key monitor's path and holds a modifier for the Hints; `app.menu` reads and chooses the menu bar items from `MenuBarItems`.

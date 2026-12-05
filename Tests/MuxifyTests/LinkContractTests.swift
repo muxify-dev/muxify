@@ -127,6 +127,34 @@ final class LinkContractTests: XCTestCase {
         }
     }
 
+    /// What the App Harness's verbs change from outside the app: tmux's mark on the Window left, and the Pane options
+    /// that an Agent's Extension sets.
+    func testAWindowChangeMarksTheWindowLeftAndPaneOptionsReadOnTheirPane() async throws {
+        try await contract(covers: []) { side in
+            try side.newSession("work")
+            try await side.connected()
+            _ = try await side.link.view(.newWindow(target: "work", after: false, directory: "/tmp", command: "exec sleep 600"))
+            func marks() async throws -> [String] {
+                let snapshot = try await side.link.snapshot(updating: nil)
+                return snapshot.windows.map { "window \($0.id): active \($0.isActive), last \($0.isLastWindow)" }
+                    + snapshot.panes.map { "pane \($0.id): agent \($0.agent), status \($0.agentStatus), unread \($0.unread)" }
+            }
+            var seen = try await ["a new Window:"] + marks()
+            try side.selectWindow("@1")
+            seen += try await ["the new Window selected:"] + marks()
+            try side.selectWindow("@0")
+            seen += try await ["back to the first:"] + marks()
+            try side.setPaneOption("%0", "@muxify_agent", "claude")
+            try side.setPaneOption("%0", "@muxify_agent_status", "working")
+            try side.setPaneOption("%0", Tmux.agentUnreadOption, "1")
+            seen += try await ["Agent options set:"] + marks()
+            try side.setPaneOption("%0", "@muxify_agent_status", nil)
+            seen += try await ["Status unset:"] + marks()
+            await side.quiet()
+            return seen
+        }
+    }
+
     func testACommandOnATargetThatIsGoneFailsAsTmuxFails() async throws {
         try await contract(covers: []) { side in
             try side.newSession("work")
@@ -547,6 +575,12 @@ final class LinkContractTests: XCTestCase {
         func selectWindow(_ target: String) throws {
             if let fake { return try fake.selectWindow(target) }
             try server?.run(["select-window", "-t", target])
+        }
+
+        /// `set-option -p` on the Pane `target`, or with nil `set-option -pu`.
+        func setPaneOption(_ target: String, _ option: String, _ value: String?) throws {
+            if let fake { return try fake.setPaneOption(target, option, value) }
+            try server?.run(["set-option", value == nil ? "-pu" : "-p", "-t", target, option] + (value.map { [$0] } ?? []))
         }
 
         func killSession(_ target: String) throws {

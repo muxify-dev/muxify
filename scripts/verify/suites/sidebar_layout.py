@@ -318,19 +318,3 @@ class SidebarLayout(unittest.TestCase):
                     and list_bottom <= frame(row)[0] and frame(row)[1] <= list_top
                     and sum(frame(row)[0] <= bottom and top <= frame(row)[1] for bottom, top in cards) > 1]
         self.assertEqual(spanning, [], 'elements in %s cover more than one card' % list_key)
-
-    def test_sidebar_panes_true_shows_pane_rows_whatever_the_view_menu_says(self):
-        rs = self.s.wait_rows(lambda rs: self.s.has('topic-layout-open', rs), 'no row for the open Topic')
-        if not self.s.row('topic-layout-open', rs).get('accessibilityValue', '').startswith('expanded'):
-            self.s.act('press', 'topic-layout-open')
-        pane_rows = ['pane-' + pane for pane in self.panes]
-        self.s.wait_rows(lambda rs: not any(self.s.has(key, rs) for key in pane_rows),
-                         'Pane rows show with the default Config and Show Panes off')
-        self.addCleanup(lambda: (self.write_config(''),
-                                 self.s.wait_rows(lambda rs: not any(self.s.has(key, rs) for key in pane_rows),
-                                                  'Pane rows stay without sidebar.panes')))
-        self.write_config('sidebar:\n  panes: true\n')
-        self.s.wait_rows(lambda rs: all(self.s.has(key, rs) for key in pane_rows), 'sidebar.panes: true shows no Pane rows')
-        self.s.driver('press', 'Show Panes')
-        rs = self.s.rows()
-        self.assertTrue(all(self.s.has(key, rs) for key in pane_rows), 'Show Panes hides the Pane rows that the Config shows')

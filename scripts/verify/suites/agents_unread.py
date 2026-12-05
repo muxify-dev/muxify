@@ -75,20 +75,6 @@ class AgentsUnread(TopicsSidebar):
         self.assertTrue(self.unread(two))
         self.assertTrue(self.unread(other))
 
-    def test_remapped_read_unread_and_all_read_shortcuts_use_session_and_environment(self):
-        self.configure('keybindings:\n  mark_read: ctrl+alt+r\n  mark_unread: ctrl+alt+u\n  mark_all_read: ctrl+alt+a\n')
-        _, window, pane = self.agent_session('unread-remap', status='done', unread=True)
-        _, _, other = self.agent_session('unread-remap-other', status='working', unread=True)
-        self.select_window(window)
-        self.s.wait_shown(window)
-        self.s.wait_rows(lambda rs: self.s.has('agent-' + pane, rs), 'No Agent for the remapped shortcuts')
-        self.press_shortcut('⌃⌥R')
-        self.assert_read(pane)
-        self.press_shortcut('⌃⌥U')
-        self.assert_unread(pane)
-        self.press_shortcut('⌃⌥A')
-        self.assert_read(pane, other)
-
     def pill(self, title, value):
         """The Pill lives 3.5 seconds, so it is read as soon as it shows."""
         return self.s.wait_rows(lambda rs: self.s.row('pill', rs).get('accessibilityLabel') == title

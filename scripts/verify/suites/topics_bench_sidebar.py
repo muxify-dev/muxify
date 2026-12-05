@@ -218,31 +218,6 @@ class TopicsBenchSidebar(TopicsSidebar):
             self.s.act(command, LINE)
         self.s.wait_rows(lambda rs: self.line(rs) == 'Hide Bench', 'the Bench did not show')
 
-    def test_the_bench_line_shows_the_bench_and_going_to_a_topic_leaves_it_shown(self):
-        s = self.s
-        windows = self.bench_topics('bench-toggle')
-        s.wait_rows(lambda rs: s.has('topic-bench-toggle-a', rs) and self.line(rs) is not None,
-                    self.no_bench_line)
-        self.hide_bench()
-        rs = s.rows()
-        self.assertEqual(self.shown_after_line(rs), [], 'a hidden Bench shows cards: %s' % s.ids(rs))
-        self.assertLess(s.ids(rs).index('topic-bench-toggle-a'), s.ids(rs).index(LINE), 'the In Play card is not above the line')
-
-        s.act('press', LINE)
-        s.wait_rows(lambda rs: self.line(rs) == 'Hide Bench'
-                    and self.shown_after_line(rs) == ['topic-bench-toggle-b', 'topic-bench-toggle-c'],
-                    'a press on the line did not show the Benched cards: %s' % self.shown_after_line(s.rows()))
-
-        s.show(windows['topic-bench-toggle-b'])
-        s.show(windows['topic-bench-toggle-c'])
-        rs = s.rows()
-        self.assertEqual(self.line(rs), 'Hide Bench', 'going from one Benched Topic to another hid the Bench')
-
-        s.show(windows['topic-bench-toggle-a'])
-        time.sleep(2)
-        rs = s.rows()
-        self.assertEqual(self.line(rs), 'Hide Bench', 'going to the Topic In Play hid the Bench: %s' % s.ids(rs))
-
     def layout(self, prefix):
         """The cards of the check's Topics in the order that the app wrote, with `|` for the Bench line. The app writes the order that the Sidebar shows, so this is the Sidebar order after a restart
         too. The dump of a shown Bench lists the block over the Bench in no fixed order, so a check reads this."""

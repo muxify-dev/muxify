@@ -17,7 +17,6 @@ import MuxifyCore
     private var store: WorkspaceStore? { windows.focusedStore }
     /// The focused App Window's, which may come from its Remote Environment.
     private var config: Config { store?.config ?? windows.configStore.config }
-    private var keybinds: Keybinds { config.keybinds }
 
     init(windows: AppWindows) {
         self.windows = windows
@@ -25,7 +24,7 @@ import MuxifyCore
         services.submenu = NSMenu(title: "Services")
         NSApp.servicesMenu = services.submenu
         add("Muxify", fill: { [unowned self] in appItems() })
-        add("File", fill: { [unowned self] in fileItems() })
+        add("File", fill: { [unowned self] in menuItems(items.file) })
         add("Edit", items: [
             standard("Undo", Selector(("undo:")), "z"),
             standard("Redo", Selector(("redo:")), "z", [.command, .shift]),
@@ -36,8 +35,8 @@ import MuxifyCore
             standard("Delete", #selector(NSText.delete(_:))),
             standard("Select All", #selector(NSText.selectAll(_:)), "a"),
         ])
-        add("View", fill: { [unowned self] in viewItems() })
-        add("Browser", fill: { [unowned self] in browserItems() })
+        add("View", fill: { [unowned self] in menuItems(items.view) })
+        add("Browser", fill: { [unowned self] in menuItems(items.browser) })
         NSApp.windowsMenu = add("Window", items: [
             standard("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             standard("Zoom", #selector(NSWindow.performZoom(_:))),
@@ -99,146 +98,36 @@ import MuxifyCore
         ]
     }
 
-    private func fileItems() -> [NSMenuItem] {
-        let store = self.store
-        /// Only an App Window whose Environment serves Topics offers them.
-        let topicsAvailable = store.map { $0.link.features.contains(.topics) && !$0.changingTopic } ?? false
-        let topicsEnabled = store?.board.topicsEnabled == true
-        let hasWindow = store?.selectedWindow != nil
-        let remoteActionEnabled = store.map { $0.link.isOnThisMac || $0.isConnected } ?? false
-        return [
-            item("New Muxify Window", keybinds.firstTrigger(for: .newAppWindow)) { [windows] in windows.newWindow() },
-            .separator(),
-            item("New Topic…", keybinds.firstTrigger(for: .newTopic), enabled: topicsAvailable) { store?.presentNewTopic() },
-            item("Move Pane…", keybinds.firstTrigger(for: .movePane), enabled: topicsAvailable && hasWindow) {
-                store?.presentMovePane(nil)
-            },
-            item("Move Window…", keybinds.firstTrigger(for: .moveWindow), enabled: topicsAvailable && topicsEnabled && hasWindow) {
-                store?.presentMoveWindow()
-            },
-            item("Move Session…", keybinds.firstTrigger(for: .moveSession), enabled: topicsAvailable && topicsEnabled && hasWindow) {
-                store?.presentMoveSession()
-            },
-            item("Add a Session to Topic…", keybinds.firstTrigger(for: .addSessionToTopic),
-                 enabled: topicsAvailable && store?.activeTopicID != nil) { store?.presentAddSession() },
-            item("Settle Topic…", keybinds.firstTrigger(for: .settleTopic), enabled: topicsAvailable && store?.activeTopicID != nil) {
-                store?.presentSettleTopic()
-            },
-            .separator(),
-            // Enabled with any current target, so the shortcut always reaches `markCurrentRead` and its Pill.
-            item("Mark Read", keybinds.firstTrigger(for: .markRead), enabled: store?.currentReadTarget != nil) {
-                store?.markCurrentRead()
-            },
-            item("Mark Unread", keybinds.firstTrigger(for: .markUnread),
-                 enabled: store?.canChangeRead(.unread, in: store?.currentReadTarget) == true) {
-                store?.changeRead(.unread, in: store?.currentReadTarget)
-            },
-            item("Mark All as Read", keybinds.firstTrigger(for: .markAllRead), enabled: store?.canChangeRead(.read, in: .environment) == true) {
-                store?.changeRead(.read, in: .environment)
-            },
-            .separator(),
-            item("New Tab", KeyTrigger(modifiers: .command, key: .character("t")), enabled: store != nil) {
-                store?.browserCommand(opensBrowser: true) { $0.newTab() }
-            },
-            item("New tmux Window", enabled: remoteActionEnabled) { store?.newWindow() },
-            item("New tmux Session", enabled: remoteActionEnabled) { store?.newSession() },
-            // Two separators, as the SwiftUI shell had them. AppKit adds Close All (⌥⌘W) as Close's alternate.
-            .separator(),
-            .separator(),
-            standard("Close", #selector(NSWindow.performClose(_:)), "w"),
-        ]
+    /// The File, View and Browser menus as the focused App Window makes them now.
+    private var items: MenuBarItems {
+        MenuBarItems(store: store, config: config) { [windows] in windows.newWindow() }
     }
 
-    private func viewItems() -> [NSMenuItem] {
-        let store = self.store
-        let config = self.config
-        return [
-            item(store?.sidebarShown == true ? "Hide Sidebar" : "Show Sidebar", keybinds.firstTrigger(for: .toggleSidebar),
-                 enabled: store != nil) { store?.toggleSidebar() },
-            item(store?.sidebarModeSwitchTitle ?? "Switch to Sessions", keybinds.firstTrigger(for: .toggleSidebarMode),
-                 enabled: store.map { $0.sidebarModeSwitchRefusal == nil } ?? false) { store?.toggleSidebarMode() },
-            item("Show Sessions", enabled: store != nil, checked: store?.sessionsVisible ?? true) { store?.sessionsVisible.toggle() },
-            item("Show Agents", enabled: store.map { config.sidebar.agents[$0.shownSidebarMode] == nil } ?? false,
-                 checked: store?.agentsVisible ?? true) { store?.agentsVisible.toggle() },
-            item("Show Panes", enabled: store != nil && config.sidebar.panes == nil, checked: store?.panesVisible ?? false) {
-                store?.panesVisible.toggle()
-            },
-            item(store?.board.isBenchShown == true ? "Hide Bench" : "Show Bench", keybinds.firstTrigger(for: .toggleBench),
-                 enabled: store?.canToggleBench == true) { store?.toggleBench() },
-            item(store?.currentGitView?.isOpen == true ? "Hide Git View" : "Show Git View", keybinds.firstTrigger(for: .toggleGitView),
-                 enabled: store.map { $0.selectedWindow != nil && $0.gitViewRefusal == nil } ?? false) { store?.toggleGitView() },
-            item(store?.chatPane != nil ? "Show Terminal View" : "Show Chat View", keybinds.firstTrigger(for: .toggleChatView),
-                 enabled: store?.chatOfferedPane != nil) { store?.toggleChatView() },
-            .separator(),
-        ] + config.commandPalettes.map { palette in
-            // The Command Palettes; their keybindings act in the key monitor.
-            item(palette.name, palette.triggers.first, enabled: store != nil) { store?.palette.toggle(palette) }
+    private func menuItems(_ items: [MenuBarItem]) -> [NSMenuItem] {
+        items.map { item in
+            switch item {
+            case .command(let command): menuItem(command)
+            case .standard(let title, let action, let key, let modifiers): standard(title, action, key, modifiers)
+            case .separator: .separator()
+            }
         }
     }
 
-    /// Browser shortcuts act outside the terminal; in the terminal the user's Ghostty/tmux bindings own these keys.
-    private func browserItems() -> [NSMenuItem] {
-        let store = self.store
-        let activeTabHasPage = store?.currentBrowser?.activeTab?.hasPage == true
-        let hasBrowser = store?.currentBrowser != nil
-        return [
-            item(store?.panelLayout.shows(.browser) == true ? "Hide Browser" : "Show Browser", keybinds.firstTrigger(for: .toggleBrowser),
-                 enabled: store?.canToggle(.browser) == true) { store?.toggle(.browser) },
-            item(store?.panelLayout.shows(.terminal) == true ? "Hide Terminal" : "Show Terminal", keybinds.firstTrigger(for: .toggleTerminal),
-                 enabled: store?.canToggle(.terminal) == true) { store?.toggle(.terminal) },
-            item(store?.panelLayout.maximized == nil ? "Maximize" : "Restore", keybinds.firstTrigger(for: .toggleMaximize),
-                 enabled: store?.canToggleMaximize == true) { store?.toggleMaximize() },
-            item("Maximize Terminal", keybinds.firstTrigger(for: .toggleMaximizeTerminal), enabled: store?.canMaximize(.terminal) == true,
-                 checked: store?.panelLayout.maximized == .terminal) { store?.toggleMaximize(.terminal) },
-            item("Maximize Browser", keybinds.firstTrigger(for: .toggleMaximizeBrowser), enabled: store?.canMaximize(.browser) == true,
-                 checked: store?.panelLayout.maximized == .browser) { store?.toggleMaximize(.browser) },
-            .separator(),
-            item("Open Location…", KeyTrigger(modifiers: .command, key: .character("l"))) {
-                store?.browserCommand(opensBrowser: true) { _ in store?.focusAddressBar() }
-            },
-            .separator(),
-            item("Find…", keybinds.firstTrigger(for: .findInPage), enabled: activeTabHasPage) {
-                store?.browserCommand { $0.activeTab?.showFind() }
-            },
-            item("Find Next", enabled: activeTabHasPage) { store?.browserCommand { $0.activeTab?.findNext() } },
-            item("Find Previous", enabled: activeTabHasPage) { store?.browserCommand { $0.activeTab?.findPrevious() } },
-            .separator(),
-            item("Close Tab", keybinds.firstTrigger(for: .closeTab)) { store?.browserCommand { $0.closeActiveTab() } },
-            item("Reopen Closed Tab", keybinds.firstTrigger(for: .reopenClosedTab), enabled: store?.currentBrowser?.canReopenClosedTab == true) {
-                store?.currentBrowser?.reopenClosedTab()
-            },
-            item("Show Next Tab", keybinds.firstTrigger(for: .selectNextTab)) { store?.browserCommand { $0.selectTab(offset: 1) } },
-            item("Show Previous Tab", keybinds.firstTrigger(for: .selectPrevTab)) { store?.browserCommand { $0.selectTab(offset: -1) } },
-            .separator(),
-            item("Back", keybinds.firstTrigger(for: .browserBack)) { store?.browserCommand { $0.activeTab?.goBack() } },
-            item("Forward", keybinds.firstTrigger(for: .browserForward)) { store?.browserCommand { $0.activeTab?.goForward() } },
-            item("Reload Page", KeyTrigger(modifiers: .command, key: .character("r"))) {
-                store?.browserCommand { $0.activeTab?.reloadOrStop() }
-            },
-            item("Copy URL", KeyTrigger(modifiers: [.command, .shift], key: .character("c")), enabled: activeTabHasPage) {
-                store?.browserCommand { $0.activeTab?.copyURL() }
-            },
-            item("Show Developer Tools", KeyTrigger(modifiers: [.command, .option], key: .character("i")),
-                 enabled: store?.panelLayout.shows(.browser) == true && activeTabHasPage) {
-                store?.browserCommand { $0.activeTab?.showDeveloperTools() }
-            },
-            .separator(),
-            item("Focus Terminal", keybinds.firstTrigger(for: .focusTerminal), enabled: hasBrowser) { store?.focus(.terminal) },
-            item("Focus Browser", keybinds.firstTrigger(for: .focusBrowser), enabled: hasBrowser) { store?.focus(.browser) },
-            item("Toggle Focus", keybinds.firstTrigger(for: .toggleFocus), enabled: hasBrowser) { store?.toggleFocus() },
-        ]
+    /// An item of the app menu that runs `action`.
+    private func item(_ title: String, _ trigger: KeyTrigger? = nil, enabled: Bool = true,
+                      _ action: @escaping () -> Void) -> NSMenuItem {
+        menuItem(MenuCommand(title: title, trigger: trigger, isEnabled: enabled, action: action))
     }
 
-    /// An item that runs `action`, as its menu showed it when the menu last filled.
-    private func item(_ title: String, _ trigger: KeyTrigger? = nil, enabled: Bool = true, checked: Bool = false,
-                      _ action: @escaping () -> Void) -> NSMenuItem {
-        let target = MenuAction(isEnabled: enabled, action: action)
-        let item = NSMenuItem(title: title, action: #selector(MenuAction.choose(_:)), keyEquivalent: "")
+    /// An item that runs the command, as its menu showed it when the menu last filled.
+    private func menuItem(_ command: MenuCommand) -> NSMenuItem {
+        let target = MenuAction(isEnabled: command.isEnabled, action: command.action)
+        let item = NSMenuItem(title: command.title, action: #selector(MenuAction.choose(_:)), keyEquivalent: "")
         item.target = target
         // An item holds its target weakly.
         item.representedObject = target
-        item.state = checked ? .on : .off
-        trigger?.show(in: item)
+        item.state = command.isChecked ? .on : .off
+        command.trigger?.show(in: item)
         return item
     }
 

@@ -127,4 +127,20 @@ final class AgentsScopeTests: XCTestCase {
             XCTAssertEqual(every.agentGroups, groups, "\(mode)")
         }
     }
+
+    /// `agents_scope: window` lists only the selected Window's Agents, in each mode, and the header names that Window.
+    func testWindowScopeListsOnlyTheSelectedWindowsAgentsInBothModes() {
+        let first = window("@1", session: "$1", topic: "a")
+        let second = window("@2", session: "$1", topic: "a")
+        let windows = [first, second]
+        let agents = [agent("%1", in: first), agent("%2", in: second, .working)]
+        for mode in [SidebarMode.board, .sessions] {
+            let onFirst = model([alpha], windows, agents, selected: "@1", mode: mode, scope: .window)
+            XCTAssertEqual(onFirst.visibleAgents.map(\.paneID), ["%1"], "\(mode)")
+            XCTAssertEqual(onFirst.agentsScope, .window(id: "@1", title: first.displayTitle), "\(mode)")
+            let onSecond = model([alpha], windows, agents, selected: "@2", mode: mode, scope: .window)
+            XCTAssertEqual(onSecond.visibleAgents.map(\.paneID), ["%2"], "\(mode)")
+            XCTAssertEqual(onSecond.agentsScope, .window(id: "@2", title: second.displayTitle), "\(mode)")
+        }
+    }
 }

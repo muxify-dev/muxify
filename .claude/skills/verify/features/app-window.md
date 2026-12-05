@@ -9,7 +9,7 @@ Guards: `Sources/Muxify/App/*` `Sources/Muxify/UI/AppWindowView.swift` `Sources/
 
 - `shell` keeps the menu bar, the frames of the window parts, a second App Window, Settings, the Permissions window, each way to quit and the App Windows after a relaunch (`app_window`).
 - `double-click` proves a double-click on each header part, Tab and button, and the macOS title bar setting (`gesture_double_click`).
-- `panels` toggles the Sidebar, Terminal and Browser, and equalizes Panes (`panels`).
+- `panels` toggles the Sidebar, Terminal and Browser (`panels`). The App Harness proves Equalize Panes and `toggle_last_window` (`AppKeysAndVisitsTests`), and the menu bar items from `MenuBarItems` (`SidebarModeMenuTests`).
 - `font-size` scales Muxify's own text with `ui.font_size` (`interface_font_size`).
 - `update` shows the Update Button and the Update Popover from a feed (`update`).
 - `diagnostics` writes minute records, Bursts, Freezes and the Git View's times to the Diagnostics log (`diagnostics`).

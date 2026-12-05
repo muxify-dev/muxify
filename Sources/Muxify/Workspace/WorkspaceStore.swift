@@ -1245,7 +1245,7 @@ final class WorkspaceStore {
     /// The tty of the Terminal's Client: Ghostty's PTY, or the test's stand-in.
     private var terminalTTY: String? { surface?.ttyName ?? terminalClientForTesting }
     /// Whether a Terminal is there, live or with its process ended.
-    private var hasTerminalView: Bool { surface != nil || terminalClientForTesting != nil }
+    var hasTerminalView: Bool { surface != nil || terminalClientForTesting != nil }
     /// Whether a Terminal runs: Ghostty's with its process, or the test's stand-in.
     private var terminalRuns: Bool { surface.map { !$0.processExited } ?? (terminalClientForTesting != nil) }
     private(set) var terminalMessage: String?
@@ -3626,8 +3626,7 @@ final class WorkspaceStore {
     func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
         guard !isShuttingDown, let window = terminalHost.window, event.window === window else { return event }
         if event.type == .flagsChanged {
-            receiveHintInput(.modifiers(KeyTrigger.Modifiers(event.modifierFlags)))
-            if palette.isOpen { receiveHintInput(.reset) }
+            receiveModifiers(KeyTrigger.Modifiers(event.modifierFlags))
             return event
         }
         if event.type == .keyUp {
@@ -3635,25 +3634,36 @@ final class WorkspaceStore {
             return event
         }
         receiveHintInput(.keyDown(event.keyCode))
-        if let trigger = KeyTrigger(event) {
-            if palette.handle(trigger, in: event) { return nil }
-            if currentGitView?.handle(trigger, in: event) == true { return nil }
-            let config = self.config
-            // A key that composes text in an input method stays with the field.
-            if let action = config.findKeybinds.action(for: trigger),
-               (event.window?.firstResponder as? NSTextView)?.hasMarkedText() != true, performFind(action) { return nil }
-            if let target = config.commandPalettes.first(where: { $0.triggers.contains(trigger) }) {
-                palette.toggle(target)
-                return nil
-            }
-            let keybinds = config.keybinds
-            if performConfiguredShortcut(trigger) { return nil }
-            if keybinds.suppressesDefaultAppWindowShortcut(trigger, focus: keyFocus) { return nil }
-            // ⌘W that no keybind took goes on to Ghostty from the Terminal, and
-            // elsewhere does nothing, so it never closes the App Window.
-            if trigger == Self.closeWindow, !terminalHasFocus { return nil }
+        guard let trigger = KeyTrigger(event) else { return event }
+        if palette.handle(trigger, in: event) { return nil }
+        // A key that composes text in an input method stays with the field.
+        let composing = (event.window?.firstResponder as? NSTextView)?.hasMarkedText() == true
+        return handleKey(trigger, in: window, composing: composing) ? nil : event
+    }
+
+    /// The modifier keys that are down now. Held alone, they show the Hints after the hold delay; an open palette
+    /// hides them.
+    func receiveModifiers(_ modifiers: KeyTrigger.Modifiers) {
+        receiveHintInput(.modifiers(modifiers))
+        if palette.isOpen { receiveHintInput(.reset) }
+    }
+
+    /// A key down in the App Window `window` that the open palette did not take. In order: the Git View's keys, the
+    /// find keys (not while an input method composes text), a palette's keybinding, the Config's keybinds. True when
+    /// one of them took the key; false passes it on to the view with Focus and to the menu.
+    func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
+        if currentGitView?.handle(trigger, in: window) == true { return true }
+        let config = self.config
+        if !composing, let action = config.findKeybinds.action(for: trigger), performFind(action) { return true }
+        if let target = config.commandPalettes.first(where: { $0.triggers.contains(trigger) }) {
+            palette.toggle(target)
+            return true
         }
-        return event
+        if performConfiguredShortcut(trigger) { return true }
+        if config.keybinds.suppressesDefaultAppWindowShortcut(trigger, focus: keyFocus) { return true }
+        // ⌘W that no keybind took goes on to Ghostty from the Terminal, and
+        // elsewhere does nothing, so it never closes the App Window.
+        return trigger == Self.closeWindow && !terminalHasFocus
     }
 }
 

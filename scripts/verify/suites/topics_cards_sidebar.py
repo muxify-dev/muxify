@@ -58,9 +58,6 @@ class TopicsCardsSidebar(TopicsSidebar):
             return self.s.row(key, rs).get('accessibilityValue') == 'selected'
         wait(selected, 'the app did not select ' + window, seconds=10)
 
-    def client_windows(self):
-        return self.s.tmux('list-clients', '-F', '#{window_id}').split()
-
     @e2e('journey:topic-life')
     def test_a_topic_lives_from_new_topic_to_forget(self):
         """One user path through the life of a Topic. Each step asserts what the Sidebar shows, what tmux holds and what
@@ -385,22 +382,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         s.act('action', key, 'Clear Topic Note')
         wait(lambda: 'note' not in self.records()[topic], 'Clear Topic Note did not clear the Note')
         s.wait_rows(lambda rs: 'Note:' not in s.row(key, rs).get('accessibilityValue', ''), 'the card still has the Note')
-
-    def test_go_to_session_on_a_session_card_goes_to_the_sessions_active_window(self):
-        s = self.s
-        self.addCleanup(self.s.show_sidebar_mode, 'board')
-        sid = self.new_session('card-session', self.beta)
-        first, second = self.windows(sid, 2)
-        s.tmux('select-window', '-t', second)
-        base = s.tmux('display-message', '-p', '-t', 'base:', '#{window_id}')
-        self.select_window(base)
-        wait(lambda: base in self.client_windows(), 'the client did not move to ' + base, seconds=10)
-        self.s.show_sidebar_mode('sessions')
-        self.find('session-' + sid)
-        s.act('action', 'session-' + sid, 'Go to Session')
-        wait(lambda: second in self.client_windows(),
-             'Go to Session did not go to its active Window %s: client on %s' % (second, self.client_windows()),
-             seconds=10)
 
     @e2e('seam:tmux-client')
     def test_the_app_moves_the_terminals_client_and_follows_tmux_when_tmux_moves_it(self):

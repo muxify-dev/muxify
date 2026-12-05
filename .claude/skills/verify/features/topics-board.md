@@ -17,7 +17,7 @@ Guards: `Sources/Muxify/Topics/*` `Sources/Muxify/UI/Bench*` `Sources/Muxify/UI/
 - `session-order` orders a Topic's Sessions by creation or as the user moved them (a row of the `gesture:row-drag` check in `window_order_sidebar`).
 - `tags` shows Tag Marks and Tag chips on cards (`topics_tags_sidebar`).
 - `worktrees` makes a Worktree Topic and adds Session Paths in Worktrees (`topics_worktrees_sidebar`).
-- `topic-unread` keeps a Topic's Unread mark without Agents (`topics_unread`).
+- `topic-unread` keeps a Topic's Unread mark without Agents (`topics_unread`). The App Harness proves the reads on a visit and the Empty Topic page, the Sessions mode list, the Bench line and Go to Session (`AppKeysAndVisitsTests`).
 
 ## How to get to it (user POV)
 
@@ -34,7 +34,7 @@ Preconditions:
 - The suite makes its own Topic records through `TopicRecords` (`scripts/verify/topic_records.py`) or through the tmux Topic option.
 
 - **Run the cards suite.** Run `make verify SUITE=topics_cards_sidebar`. The last lines say `all passed`, and `build/verify/runs/<run-id>/topics_cards_sidebar/results.json` has `pass` for each check.
-- **Run one Bench check.** Run `make build`, then `python3 -m unittest -v scripts.verify.suites.topics_bench_sidebar -k bench_line`. unittest prints `OK`.
+- **Run one Bench check.** Run `make build`, then `python3 -m unittest -v scripts.verify.suites.topics_bench_sidebar -k dragged_bench_line`. unittest prints `OK`.
 - **Act on a card in a new check.** Find the card by its identifier `topic-<slug>`, then act: `sandbox.act('action', 'topic-<slug>', '<action name>')`. The Bench controls have identifiers such as `bench-line-end`, `bench-raise` and `topics-more-above`.
 - **Prove the end state.** Wait for the rows with `sandbox.wait_rows(...)`. Assert the card's place in the dump and the Topic record through `TopicRecords.get(...)`.
 
