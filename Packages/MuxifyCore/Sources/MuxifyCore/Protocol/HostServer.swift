@@ -63,8 +63,9 @@ public struct HostServerContext: @unchecked Sendable {
 /// goes to the network command that runs it, which asks the Mac.
 public enum HostServer {
     /// A server on these handles that serves `HostRequest` against `context`.
+    /// A request or a Topic read that takes `slow` or longer gets a line in `log`.
     public static func make(input: FileHandle, output: FileHandle, build: String, silence: TimeInterval = HostProtocol.serverSilence,
-                            context: HostServerContext = HostServerContext(),
+                            context: HostServerContext = HostServerContext(), slow: TimeInterval = HostProtocol.slowLog,
                             log: @escaping (String) -> Void = { _ in }) -> ProtocolServer {
         let box = ServerBox()
         let asks = GitAskpassRoutes()
@@ -74,8 +75,8 @@ public enum HostServer {
             return await forward(request, to: server)
         }
         let config = HostConfigFeed(path: context.paths.configFile.path, home: context.home)
-        let host = HostEnvironment(context: context, socket: socket, asks: asks, config: config, log: log)
-        let server = ProtocolServer(input: input, output: output, build: build, silence: silence, log: log) { request, server in
+        let host = HostEnvironment(context: context, socket: socket, asks: asks, config: config, slow: slow, log: log)
+        let server = ProtocolServer(input: input, output: output, build: build, silence: silence, slow: slow, log: log) { request, server in
             serve(request, server: server, host: host, config: config)
         }
         box.server = server
@@ -360,7 +361,7 @@ final class HostEnvironment: @unchecked Sendable {
     /// publisher's state, so a subscription costs no read of tmux.
     private let conversations: ConversationFeed
 
-    init(context: HostServerContext, socket: HostServerSocket, asks: GitAskpassRoutes, config: HostConfigFeed,
+    init(context: HostServerContext, socket: HostServerSocket, asks: GitAskpassRoutes, config: HostConfigFeed, slow: TimeInterval,
          log: @escaping (String) -> Void) {
         self.context = context
         self.socket = socket
@@ -370,7 +371,10 @@ final class HostEnvironment: @unchecked Sendable {
         uploads = HostUploads(directory: context.temporaryDirectory)
         let tabs = TabSummaries(paths: context.paths)
         self.tabs = tabs
-        details = HostTopicDetails { [context] topics in await Self.details(of: topics, context: context, tabs: tabs, log: log) }
+        let slowReads = SlowReadLines(slow: slow) { log("muxify server: \($0)") }
+        details = HostTopicDetails { [context] topics in
+            await Self.details(of: topics, context: context, tabs: tabs, slowReads: slowReads, log: log)
+        }
         conversations = ConversationFeed(roots: TranscriptRoots(environment: ProcessInfo.processInfo.environment, home: URL(fileURLWithPath: context.home)),
                                          approvals: context.approvals, ledger: context.paths,
                                          log: { log("muxify server: \($0)") })
@@ -509,18 +513,20 @@ final class HostEnvironment: @unchecked Sendable {
     }
 
     /// What `environment { show }` answers for each Topic, read with the Host's Config. A Topic that is not open is
-    /// gone; one that cannot be read now has no entry.
-    private static func details(of topics: Set<String>, context: HostServerContext, tabs: TabSummaries, log: @escaping (String) -> Void) async
-        -> [String: HostTopicDetails.Read] {
+    /// gone; one that cannot be read now has no entry. A slow read goes to `slowReads` with where its time went.
+    private static func details(of topics: Set<String>, context: HostServerContext, tabs: TabSummaries, slowReads: SlowReadLines,
+                                log: @escaping (String) -> Void) async -> [String: HostTopicDetails.Read] {
+        let clock = TopicReadClock(topics: topics.count)
         let config: Config
-        do { config = try await context.config() } catch {
+        do { config = try await clock.config { try await context.config() } } catch {
             log("muxify server: topic: \(message(error))")
             return [:]
         }
+        defer { slowReads.offer(clock.finished()) }
         return await background {
-            let service = EnvironmentService(paths: context.paths, server: context.tmux, sessionPaths: config.sessionPaths,
+            let service = EnvironmentService(paths: context.paths, server: clock.timing(context.tmux), sessionPaths: config.sessionPaths,
                                              topics: config.topics, notifications: config.notifications,
-                                             worktreesRoot: config.worktreesRoot, tabs: tabs.reader(history: config.browser.history))
+                                             worktreesRoot: config.worktreesRoot, tabs: clock.timing(tabs.reader(history: config.browser.history)))
             var found: [String: HostTopicDetails.Read] = [:]
             for topic in topics.sorted() {
                 let response = service.handle(EnvironmentRequest(.show, target: .topic(.id(topic))))

@@ -39,7 +39,7 @@ public final class ProtocolServer: @unchecked Sendable {
 
     public init(input: FileHandle, output: FileHandle, build: String, capabilities: [String] = HostProtocol.capabilities,
                 protocols: ClosedRange<Int> = HostProtocol.supported, silence: TimeInterval = HostProtocol.serverSilence,
-                queueCapacity: Int = 256, log: @escaping (String) -> Void = { _ in },
+                queueCapacity: Int = 256, slow: TimeInterval = HostProtocol.slowLog, log: @escaping (String) -> Void = { _ in },
                 handler: @escaping (ProtocolIncomingRequest, ProtocolServer) -> Void) {
         channel = ProtocolChannel(input: input, output: output, awaitingMagic: false, queueCapacity: queueCapacity)
         hello = ProtocolHello(protocolVersion: protocols.upperBound, minProtocol: protocols.lowerBound, build: build, capabilities: capabilities)
@@ -47,6 +47,7 @@ public final class ProtocolServer: @unchecked Sendable {
         self.silence = silence
         self.log = log
         channel.onHello = { [weak self] client in self?.received(client) }
+        channel.onTraffic = { traffic in Self.line(traffic, slow: slow).map { log("muxify server: \($0)") } }
         channel.onRequest = { [weak self] request in
             guard let self else { return request.fail(.channelEnded) }
             handler(request, self)
@@ -151,7 +152,7 @@ public final class ProtocolServer: @unchecked Sendable {
         lock.lock()
         peer = client
         lock.unlock()
-        log("muxify server: \(client.build) speaks protocol \(client.protocolVersion)")
+        log("muxify server: \(client.build) speaks protocol \(client.protocolVersion)" + (Self.connection(client).map { ", connection \($0)" } ?? ""))
         channel.acceptPeer()
     }
 
@@ -173,6 +174,31 @@ public final class ProtocolServer: @unchecked Sendable {
         waiters = []
         lock.unlock()
         for waiter in waiting { waiter.resume(returning: exit) }
+    }
+
+    /// The phone's id of the Connection, as the hello gave it: letters and digits only, so it cannot break a line.
+    private static func connection(_ hello: ProtocolHello) -> String? {
+        let id = String((hello.connection ?? "").filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(16))
+        return id.isEmpty ? nil : id
+    }
+
+    /// The log line of a request's traffic, or nil when it is not worth one: a request that took at least `slow`,
+    /// such as `#12 environment show 2.3 s, 41.0 KB, ok`, a subscription whose first item took that long, and every
+    /// subscriber that fell behind.
+    private static func line(_ traffic: RequestTraffic, slow: TimeInterval) -> String? {
+        let named = "#\(traffic.id) \(traffic.kind)"
+        let time = LogFigures.seconds(traffic.seconds)
+        let items = traffic.items == 0 ? "" : ", " + LogFigures.count(traffic.items, "item")
+        switch traffic.moment {
+        case .firstItem:
+            guard traffic.seconds >= slow, traffic.kind.hasPrefix("subscribe") else { return nil }
+            return "\(named): first item in \(time) s, \(LogFigures.size(traffic.bytes))"
+        case .ended(let error):
+            guard traffic.seconds >= slow else { return nil }
+            return "\(named) \(time) s\(items), \(LogFigures.size(traffic.bytes)), " + (error.map { "error \($0.rawValue)" } ?? "ok")
+        case .fellBehind:
+            return "\(named): the subscriber fell behind after \(time) s\(items), \(LogFigures.size(traffic.bytes))"
+        }
     }
 
     private static func describe(_ exit: Exit) -> String {
