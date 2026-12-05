@@ -983,4 +983,60 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(gap(chatView: true, shown: .browser, last: .chatView).focusToRestore, .browser,
                        "with the Terminal's place hidden the Chat View has no place")
     }
+
+    // MARK: The drawn list
+
+    /// The rows that the drawn Chat View lists, after the window lays out what changed.
+    private func drawnRows(in window: NSWindow) -> [ChatRowView] {
+        window.layoutIfNeeded()
+        window.contentView?.layoutSubtreeIfNeeded()
+        func walk(_ view: NSView) -> [ChatRowView] { ((view as? ChatRowView).map { [$0] } ?? []) + view.subviews.flatMap(walk) }
+        return window.contentView.map(walk) ?? []
+    }
+
+    private func drawnList(in window: NSWindow) -> NSScrollView? {
+        func walk(_ view: NSView) -> NSScrollView? {
+            if let scroll = view as? NSScrollView, scroll.documentView?.subviews.contains(where: { $0 is ChatRowView }) == true { return scroll }
+            return view.subviews.lazy.compactMap(walk).first
+        }
+        return window.contentView.flatMap(walk)
+    }
+
+    func testAnAppendToTheTranscriptDrawsOnlyTheNewRow() throws {
+        let counted = BodyCount.isOn
+        BodyCount.isOn = true
+        defer { BodyCount.isOn = counted }
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 40)] + entries(0...39).map(ConversationItem.entry))
+        eventually("the Chat View drew no rows") { drawnRows(in: window).count >= 40 }
+        BodyCount.reset()
+        link.sendConversation([head("a", count: 41), .entry(made(40, .user, "appended for the count"))])
+        eventually("the appended Entry did not show") { drawnRows(in: window).contains { $0.item.index == 40 } }
+        XCTAssertLessThanOrEqual(BodyCount.counts["ChatRow", default: 0], 1, "an append drew old rows again: \(BodyCount.counts)")
+    }
+
+    func testTheNewEntriesPillShowsWhenScrolledUpAndTakesTheListToTheEnd() throws {
+        let link = FakeEnvironmentLink()
+        let (chat, window) = drawn(on: link)
+        defer { window.contentView = nil }
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 40)] + entries(0...39).map(ConversationItem.entry))
+        eventually("the Chat View drew no rows") { drawnRows(in: window).count >= 40 }
+        let scroll = try XCTUnwrap(drawnList(in: window))
+        func buttons(_ view: NSView) -> [NSButton] { ((view as? NSButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
+        let pill = try XCTUnwrap(window.contentView.map(buttons)?.first { $0.accessibilityIdentifier() == "chat-new-entries" })
+        XCTAssertTrue(pill.isHidden, "the pill shows at the end of the list")
+        let clip = scroll.contentView
+        let end = { max(0, (scroll.documentView?.bounds.height ?? 0) - clip.bounds.height) }
+        clip.scroll(to: NSPoint(x: 0, y: end() - 800))
+        scroll.reflectScrolledClipView(clip)
+        link.sendConversation([head("a", count: 43)] + (40...42).map { .entry(made($0, .user, "pill check \($0)")) })
+        eventually("no \"↓ 3 new\": \(pill.isHidden ? "hidden" : pill.title)") { _ = drawnRows(in: window); return !pill.isHidden && pill.title == "↓ 3 new" }
+        pill.performClick(nil)
+        eventually("the pill stayed after it took the list to the end") { _ = drawnRows(in: window); return pill.isHidden }
+        XCTAssertEqual(clip.bounds.origin.y, end(), accuracy: 1, "the pill did not take the list to its end")
+    }
 }

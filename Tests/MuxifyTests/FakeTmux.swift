@@ -172,6 +172,15 @@ final class FakeTmux {
         tell(.heard)
     }
 
+    /// A program in the Window rings the terminal bell. tmux sets `window_bell_flag` only on a Window that is not its
+    /// Session's current Window.
+    func ring(_ target: String) throws {
+        let at = try windowOf(target)
+        guard !windows[at].isActive else { return }
+        windows[at] = windows[at].copy(hasBell: true)
+        tell(.heard)
+    }
+
     /// `rename-session -t <target> <name>`.
     func renameSession(_ target: String, to name: String) throws {
         let session = try sessionOf(target)
@@ -600,11 +609,11 @@ final class FakeTmux {
 extension TmuxWindow {
     /// The Window with the fields that tmux changes, changed.
     func copy(index: Int? = nil, name: String? = nil, sessionName: String? = nil, isActive: Bool? = nil, paneCount: Int? = nil,
-              activePaneID: String? = nil, isZoomed: Bool? = nil) -> TmuxWindow {
+              activePaneID: String? = nil, isZoomed: Bool? = nil, hasBell: Bool? = nil) -> TmuxWindow {
         .fixture(id: id, sessionID: sessionID, sessionName: sessionName ?? self.sessionName, index: index ?? self.index,
                  name: name ?? self.name,
                  paneTitle: paneTitle, path: path, command: command, isActive: isActive ?? self.isActive,
-                 paneCount: paneCount ?? self.paneCount, hasBell: hasBell, sessionActivity: sessionActivity, agent: agent,
+                 paneCount: paneCount ?? self.paneCount, hasBell: hasBell ?? self.hasBell, sessionActivity: sessionActivity, agent: agent,
                  storedBrowser: storedBrowser, openRequests: openRequests, homeDirectory: homeDirectory, hostName: hostName,
                  isRemote: isRemote, sourceID: sourceID, topicID: topicID, savedSessionID: savedSessionID,
                  legacyLockOrder: legacyLockOrder, sessionPath: sessionPath, activePaneID: activePaneID ?? self.activePaneID,

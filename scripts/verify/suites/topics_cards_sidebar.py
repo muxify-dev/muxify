@@ -47,17 +47,6 @@ class TopicsCardsSidebar(TopicsSidebar):
     def setUp(self):
         super().setUp()
 
-    def wait_selected(self, window):
-        """Waits until the app selects the Window. tmux moves the client at once, but the app follows it only at its
-        next read, and until then it still keeps the last Window of the Topic that it shows."""
-        key = 'topic-window-' + window
-        def selected():
-            rs = self.s.rows()
-            if not self.s.has(key, rs):
-                rs = self.s.driver('dump', key, reveal=True)['rows']
-            return self.s.row(key, rs).get('accessibilityValue') == 'selected'
-        wait(selected, 'the app did not select ' + window, seconds=10)
-
     @e2e('journey:topic-life')
     def test_a_topic_lives_from_new_topic_to_forget(self):
         """One user path through the life of a Topic. Each step asserts what the Sidebar shows, what tmux holds and what
@@ -309,19 +298,6 @@ class TopicsCardsSidebar(TopicsSidebar):
             self.s.tmux('new-window', '-d', '-t', sid + ':', '-c', str(self.beta), SHELL)
         return self.s.tmux('list-windows', '-t', sid, '-F', '#{window_id}').split()
 
-    def test_pressing_the_header_closes_the_card_of_the_active_topic(self):
-        s = self.s
-        self.write_topic('card-close', 'Card close')
-        sid = self.new_session('card-close', self.beta, topic='card-close')
-        window = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
-        self.select_window(window)
-        self.wait_selected(window)
-        self.expand('topic-card-close')
-        s.wait_rows(lambda rs: s.has('topic-window-' + window, rs), 'the open card does not list its Window')
-        s.act('press', 'topic-card-close')
-        rs = s.wait_rows(lambda rs: not s.has('topic-window-' + window, rs), 'the active Topic\'s card did not close')
-        self.assertEqual(s.row('topic-card-close', rs).get('accessibilityValue'), 'collapsed', self.describe('topic-card-close', rs))
-
     def choose_keep(self, sid):
         """Turns the Session's row of the Settle or Forget palette from Kill, the preset for every live Session
         (ADR 0047), to Keep. A press toggles the row."""
@@ -329,59 +305,6 @@ class TopicsCardsSidebar(TopicsSidebar):
         self.s.act('press', key)
         self.s.wait_rows(lambda rs: 'Keep' in self.s.row(key, rs).get('accessibilityLabel', ''),
                          'the Session row did not turn to Keep: ' + self.describe(key, self.s.rows()))
-
-    def test_the_footer_line_beside_settle_has_the_topics_menu(self):
-        """SidebarCard in UI/SidebarCard.swift puts the card's context menu on the whole card, not only on its header,
-        and gives the card, `card-<header id>`, that menu's items as accessibility actions. So the check reaches the
-        menu of the footer line beside Settle without opening it: the card's frame covers that line, and its action works."""
-        s = self.s
-        topic = 'card-area'
-        self.write_topic(topic, 'Card area')
-        sid = self.new_session(topic, self.beta, topic=topic)
-        window = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
-        self.open_card('topic-' + topic)
-        keys = ['card-topic-' + topic, 'settle-topic-' + topic, 'topic-window-' + window]
-        # The rows show as the card starts to open, and the card grows to its footer line in its glide. So the frames
-        # count once two dumps in a row have them in one place.
-        frames = []
-        def at_rest(rs):
-            frames.append([s.row(key, rs).get('accessibilityFrame') for key in keys] if all(s.has(key, rs) for key in keys) else None)
-            return len(frames) >= 2 and frames[-1] is not None and frames[-1] == frames[-2]
-        rs = s.wait_rows(at_rest, lambda: 'the open card misses one of %s, or does not come to rest: %s' % (keys, frames[-3:]))
-        card, settle, row = (frame(s.row(key, rs)) for key in keys)
-        # frame() is (bottom, top), a larger value higher on screen.
-        self.assertLessEqual(settle[1], row[0] + 1, 'Settle %s is not on the footer line below the row %s' % (settle, row))
-        self.assertLessEqual(card[0], settle[0], 'the card %s does not cover the footer line with Settle %s' % (card, settle))
-        s.act('action', 'card-topic-' + topic, 'Pin')
-        wait(lambda: self.records().get(topic, {}).get('pinned') is True, 'Pin of the card\'s menu did not pin the Topic')
-
-    def test_a_topic_note_shows_on_its_own_line_on_open_and_closed_cards_and_not_in_the_summary(self):
-        s = self.s
-        topic, key = 'card-note', 'topic-card-note'
-        self.write_topic(topic, 'Card note')
-        sid = self.new_session('card-note', self.beta, topic=topic)
-        window = s.tmux('display-message', '-p', '-t', sid + ':', '#{window_id}')
-        self.find(key)
-        s.act('action', key, 'Set Topic Note…')
-        s.wait_rows(lambda rs: s.has('palette-search', rs), 'Set Topic Note did not open')
-        s.act('focus', 'palette-search')
-        s.act('set', 'palette-search', 'Repro with seed 4411')
-        s.act('press', 'palette-accept')
-        wait(lambda: self.records()[topic].get('note') == 'Repro with seed 4411', 'Set Topic Note did not save the Note')
-        rs = s.wait_rows(lambda rs: 'Note: Repro with seed 4411' in s.row(key, rs).get('accessibilityValue', ''),
-                         'the card does not have the Note')
-        self.assertFalse(self.expanded(key, rs), self.describe(key, rs))
-        self.assertNotIn('Repro with seed 4411', s.row(key, rs).get('accessibilityHelp', ''),
-                         'the Summary of the closed card shows the Note a second time: %r' % s.row(key, rs).get('accessibilityHelp'))
-
-        self.select_window(window)
-        s.wait_shown(window)
-        rs = self.open_card(key)
-        self.assertIn('Note: Repro with seed 4411', s.row(key, rs).get('accessibilityValue', ''), self.describe(key, rs))
-
-        s.act('action', key, 'Clear Topic Note')
-        wait(lambda: 'note' not in self.records()[topic], 'Clear Topic Note did not clear the Note')
-        s.wait_rows(lambda rs: 'Note:' not in s.row(key, rs).get('accessibilityValue', ''), 'the card still has the Note')
 
     @e2e('seam:tmux-client')
     def test_the_app_moves_the_terminals_client_and_follows_tmux_when_tmux_moves_it(self):

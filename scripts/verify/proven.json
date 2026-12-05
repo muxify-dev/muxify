@@ -1953,5 +1953,197 @@
       "GitViewPartsTests.testODoesNothingInChanges"
     ],
     "asserts": "o in Changes reads nothing, opens no page and shows no error"
+  },
+  "browser.Browser.test_a_key_the_page_uses_does_not_scroll": {
+    "swift": [
+      "BrowserPageTests.testAKeyThePageUsesDoesNotScroll"
+    ],
+    "asserts": "j that the page takes makes Vim Keys press no key, and the page does not scroll"
+  },
+  "browser.Browser.test_d_scrolls_most_of_a_screen": {
+    "swift": [
+      "BrowserPageTests.testDScrollsMostOfAScreen"
+    ],
+    "asserts": "d presses Page Down and the page scrolls by most of a screen"
+  },
+  "browser.Browser.test_escape_in_a_text_field_gives_up_its_focus": {
+    "swift": [
+      "BrowserPageTests.testEscapeInATextFieldGivesUpItsFocusSoVimKeysScrollAgain"
+    ],
+    "asserts": "Escape in a text field takes focus from it, and a Vim Key then scrolls the page; G in place of the e2e j, because an arrow key's scroll waits for display frames"
+  },
+  "browser.Browser.test_escape_leaves_a_text_field_with_vim_keys_off": {
+    "swift": [
+      "BrowserPageTests.testEscapeLeavesATextFieldWithVimKeysOff"
+    ],
+    "asserts": "with Vim Keys off (BrowserPageScripts.setVimKeys(false), which browser.vim_keys: false calls), Escape still takes focus from a text field"
+  },
+  "browser.Browser.test_escape_the_page_uses_keeps_focus_in_the_text_field": {
+    "swift": [
+      "BrowserPageTests.testAnEscapeThePageUsesKeepsFocusInTheTextField"
+    ],
+    "asserts": "an Escape that the page takes keeps the focus in the text field"
+  },
+  "browser.Browser.test_find_counts_and_reaches_a_match_in_an_iframe": {
+    "swift": [
+      "BrowserPageTests.testFindCountsAndReachesAMatchInAnIframeAndPreviousWraps"
+    ],
+    "asserts": "Find in Page counts the match in a sandboxed iframe with the page's own (1 of 5), and Find Previous wraps to the last (5 of 5)"
+  },
+  "browser.Browser.test_find_scrolls_a_match_that_a_scroller_clips": {
+    "swift": [
+      "BrowserPageTests.testFindScrollsAMatchThatAScrollerClips"
+    ],
+    "asserts": "Find in Page scrolls an inner scroller that clips its only match"
+  },
+  "browser.Browser.test_find_scrolls_to_a_match_below_the_page": {
+    "swift": [
+      "BrowserPageTests.testFindScrollsToAMatchBelowThePage"
+    ],
+    "asserts": "on a real WebKit page Find in Page finds the one match far below the viewport and scrolls the page to it"
+  },
+  "browser.Browser.test_find_shows_not_found": {
+    "swift": [
+      "BrowserPageTests.testFindShowsNotFound"
+    ],
+    "asserts": "a query with no match gives the Not found status"
+  },
+  "browser.Browser.test_find_skips_a_match_in_a_fixed_panel_below_the_viewport": {
+    "swift": [
+      "BrowserPageTests.testFindSkipsAMatchInAFixedPanelBelowTheViewport"
+    ],
+    "asserts": "a match in a fixed panel that a transform keeps below the viewport does not count (1 of 4)"
+  },
+  "browser.Browser.test_find_skips_a_match_with_visibility_hidden": {
+    "swift": [
+      "BrowserPageTests.testFindSkipsAMatchWithVisibilityHidden"
+    ],
+    "asserts": "a match with visibility: hidden does not count (1 of 4)"
+  },
+  "browser.Browser.test_g_g_goes_to_the_top_after_shift_g_goes_to_the_bottom": {
+    "swift": [
+      "BrowserPageTests.testShiftGGoesToTheBottomAndGGToTheTop"
+    ],
+    "asserts": "G presses End and the page goes to the bottom, then gg presses Home and it goes to the top"
+  },
+  "browser.Browser.test_j_in_a_text_field_types_and_does_not_scroll": {
+    "swift": [
+      "BrowserPageTests.testJInATextFieldReachesThePageAndDoesNotScroll"
+    ],
+    "asserts": "j in a text field reaches the page three times, Vim Keys press no key for it, and neither the page nor the inner scroller moves"
+  },
+  "browser.Browser.test_shift_h_goes_back_and_shift_l_goes_forward": {
+    "swift": [
+      "BrowserPageTests.testShiftHGoesBackAndShiftLGoesForward"
+    ],
+    "asserts": "H goes back in the page's history and L forward again, also to an entry that a script made"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_always_allow_takes_a_second_tap_and_sends_the_suggested_rule": {
+    "swift": [
+      "ApprovalCardViewTests.testAlwaysAllowTakesASecondTapAndSendsTheSuggestedRule"
+    ],
+    "asserts": "The drawn card asks for a second tap on \"Always allow\u2026\" and gives no answer after one tap. The second tap gives the hook decision with the suggested rule in updatedPermissions"
+  },
+  "chat_view_approvals.ChatViewApprovals.test_deny_sends_the_text": {
+    "swift": [
+      "ApprovalCardViewTests.testDenyOpensAFieldAndSendsItsText"
+    ],
+    "asserts": "\"Deny\u2026\" opens the text field in the card and gives no answer. Text typed into the field editor goes into the deny message of the hook decision, with its quotes escaped"
+  },
+  "chat_view_rows.ChatViewRows.test_an_append_draws_only_the_new_row": {
+    "swift": [
+      "ChatViewTests.testAnAppendToTheTranscriptDrawsOnlyTheNewRow"
+    ],
+    "asserts": "After 40 drawn rows, one appended Entry draws at most one ChatRow (BodyCount)"
+  },
+  "chat_view_rows.ChatViewRows.test_new_entries_pill_shows_when_scrolled_up": {
+    "swift": [
+      "ChatViewTests.testTheNewEntriesPillShowsWhenScrolledUpAndTakesTheListToTheEnd"
+    ],
+    "asserts": "The pill is hidden at the end of the list. Scrolled up, three new Entries show \"\u2193 3 new\". A press hides the pill and puts the list at its end"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_a_topic_note_shows_on_its_own_line_on_open_and_closed_cards_and_not_in_the_summary": {
+    "swift": [
+      "SidebarViewTests.testATopicNoteShowsOnItsOwnLineOnOpenAndClosedCardsAndNotInTheSummary"
+    ],
+    "asserts": "The closed card and the open card name the Note in their value, the Summary of the closed card does not show it, and a cleared Note goes from the card. Set Topic Note and Clear Topic Note themselves are App Harness tests"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_pressing_the_header_closes_the_card_of_the_active_topic": {
+    "swift": [
+      "SidebarViewTests.testPressingTheHeaderClosesTheCardOfTheActiveTopic"
+    ],
+    "asserts": "A press on the header of the open card of the shown Topic closes it: its Window row goes and its value is collapsed. The App Window keeps its Window"
+  },
+  "topics_cards_sidebar.TopicsCardsSidebar.test_the_footer_line_beside_settle_has_the_topics_menu": {
+    "swift": [
+      "SidebarViewTests.testTheFooterLineBesideSettleHasTheTopicsMenu"
+    ],
+    "asserts": "Settle is on the footer line below the Window row, the card covers that line, and the Pin action of the card pins the Topic record"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_a_group_header_press_opens_the_group_and_does_not_go_to_a_topic": {
+    "swift": [
+      "SidebarViewTests.testAGroupHeaderPressOpensTheGroupAndDoesNotGoToATopic"
+    ],
+    "asserts": "A press on the closed Settled header opens the group. The Terminal stays on its Window and no palette step opens"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_a_topic_settled_now_shows_today_above_its_reopen_choice": {
+    "swift": [
+      "SidebarViewTests.testATopicSettledNowShowsTodayAboveItsReopenChoice"
+    ],
+    "asserts": "The opened card of a Topic Settled now shows \"Today\" above its Reopen choice"
+  },
+  "topics_groups_sidebar.TopicsGroupsSidebar.test_the_settled_header_action_opens_forget_settled_older_than_with_fourteen_days": {
+    "swift": [
+      "SidebarViewTests.testTheSettledHeaderActionOpensForgetSettledOlderThan"
+    ],
+    "asserts": "The action of the Settled header opens the Forget Settled Older Than\u2026 step. The fourteen days of the step are an App Harness test"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_a_closed_settled_card_shows_no_tags_and_the_opened_one_shows_them_in_the_title_line": {
+    "swift": [
+      "SidebarViewTests.testAClosedSettledCardShowsNoTagsAndTheOpenedOneShowsThemInTheTitleLine"
+    ],
+    "asserts": "A closed Settled card shows no Tags, and the opened one shows its Tag Mark in its title line"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_corner_tag_marks_end_the_title_line_of_a_closed_card_with_a_summary_in_config_order": {
+    "swift": [
+      "SidebarViewTests.testCornerTagMarksEndTheTitleLineOfAClosedCardWithASummaryInConfigOrder"
+    ],
+    "asserts": "A closed pinned card with a Summary shows three small Tag Marks in Config order at the right end of its title line, with the frames of the e2e check"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_corner_tag_marks_end_the_title_line_of_an_open_card": {
+    "swift": [
+      "SidebarViewTests.testCornerTagMarksEndTheTitleLineOfAnOpenCard"
+    ],
+    "asserts": "The open card of the shown Topic shows its Tag Mark at the right end of its title line"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_line_placement_puts_the_chips_on_their_own_line_under_the_title": {
+    "swift": [
+      "SidebarViewTests.testLinePlacementPutsTheChipsOnTheirOwnLineUnderTheTitle"
+    ],
+    "asserts": "With tag_placement: line, the chips are on their own line under the title, at its left"
+  },
+  "topics_tags_sidebar.TopicsTagsSidebar.test_title_placement_puts_the_first_tag_and_plus_n_in_the_title_line_and_a_long_title_wraps_under_them": {
+    "swift": [
+      "SidebarViewTests.testTitlePlacementPutsTheFirstTagAndPlusNInTheTitleLineAndALongTitleWrapsUnderThem"
+    ],
+    "asserts": "With tag_placement: title, the first chip and +1 are at the right end of the title line, and the long title wraps under them"
+  },
+  "window_parts_sidebar.WindowPartsSidebar.test_a_terminal_bell_shows_as_a_bell_symbol": {
+    "swift": [
+      "SidebarViewTests.testATerminalBellShowsAsABellSymbol"
+    ],
+    "asserts": "The row of a Window with the bell flag shows an image labelled Bell in Sessions mode. FakeTmux sets the flag as tmux does, only on a Window that is not current"
+  },
+  "window_parts_sidebar.WindowPartsSidebar.test_mixed_parts_follow_the_sidebar_mode": {
+    "swift": [
+      "SidebarViewTests.testMixedPartsFollowTheSidebarMode"
+    ],
+    "asserts": "The left and right parts of each mode show in that mode: the emoji, one SF Symbol and the count, and in Sessions mode two images"
+  },
+  "window_parts_sidebar.WindowPartsSidebar.test_native_defaults_keep_mode_specific_pane_badges": {
+    "swift": [
+      "SidebarViewTests.testNativeDefaultsKeepModeSpecificPaneBadges"
+    ],
+    "asserts": "The default parts give \"Parts Window, 1\" on the Board and \"Parts Window\" in Sessions mode. The test reads the text parts only: the label of the app icon comes from the Mac"
   }
 }

@@ -7,10 +7,10 @@ Guards: `Sources/Muxify/Browser/*` `Sources/MuxifyCLI/BrowserAgentInvocation.swi
 
 ## Sub-features
 
-- `find-in-page` counts matches, goes to the next, skips hidden matches, and closes with Done (`browser`).
-- `vim-keys-paste-reopen` runs Vim Keys, and moves Focus between the Terminal and the Browser, where Paste Path, Reopen Closed Tab, Close Tab and the split keys act only with their side's Focus (`browser`).
+- `find-in-page` counts matches, goes to the next, skips hidden matches, and closes with Done. `BrowserPageTests` proves it on a WebKit page in a hosted window (`make test`).
+- `vim-keys-paste-reopen` runs Vim Keys (`BrowserPageTests` proves the keys and Escape in a text field), and moves Focus between the Terminal and the Browser, where Paste Path, Reopen Closed Tab, Close Tab and the split keys act only with their side's Focus (`browser`).
 - `history` completes a typed host, opens a Suggestion, and clears the last hour (`browser_history`).
-- `browser-commands` lets a Pane's Agent open, eval and screenshot its Window's active Tab (`browser_agent`).
+- `browser-commands` lets a Pane's Agent open, eval and screenshot its Window's active Tab (`browser_agent`). Each Browser command is a row of the one `seam:browser-cli` check.
 
 ## How to get to it (user POV)
 
@@ -32,6 +32,6 @@ Preconditions:
 
 ## Gotchas
 
-- `browser` is long, about 100 seconds (measured). Run one check with `-k find` while you edit Find in Page.
+- Prove a change to Find in Page or Vim Keys with `BrowserPageTests`, not with `browser`. A page in a window that is not on screen does not scroll for an arrow key, because WebKit waits for display frames. The tests use G and d.
 - With `browser.history: true` absent from the Config, the app records no History. `browser_history` sets it.
 - A page that a Browser command loads is not recorded in Browser History.

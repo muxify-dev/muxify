@@ -1,6 +1,8 @@
 """Find in Page and Vim Keys in the Browser, and Focus between the Terminal and the Browser: how Focus moves, and which
 keybinds act with each side's Focus (Reopen Closed Tab, Close Tab, the split keys, Paste Path, the Chat View).
 The focus:find check also has a row for Find in Pane over the Terminal, so one check proves both find bars.
+BrowserPageTests (Tests/MuxifyTests) proves the rest of Find in Page, Vim Keys and Escape in a text field on a real
+WebKit page in a hosted window; these checks prove only what needs the running app.
 
 The checks dispatch keys inside the page, because the driver must not type keys (README: "Do not take focus").
 A Vim Key dispatched there still reaches WebKit as the key it stands for, so the page scrolls for real.
@@ -63,28 +65,11 @@ PAGE = '''<!doctype html>
       }
     }
   };
-  // Holds each key as a person does. Just after a focus change, WebKit drops an arrow key whose key up comes in the same tick.
-  const hold = async (keys) => {
-    for (const key of keys) {
-      const target = document.activeElement || document.body;
-      for (const type of ['keydown', 'keyup']) {
-        target.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, cancelable: true, composed: true }));
-        await new Promise((done) => setTimeout(done, 100));
-      }
-    }
-  };
   if (params.has('frame')) {
     const frame = document.createElement('iframe');
     frame.sandbox = 'allow-scripts';
     frame.src = 'frame.html';
     document.body.prepend(frame);
-  }
-  // A panel that a transform keeps below the viewport, as the chat of a narrow Lavish review.
-  if (params.has('sheet')) {
-    const sheet = document.createElement('aside');
-    sheet.style.cssText = 'position: fixed; left: 0; right: 0; top: 0; height: 50vh; transform: translateY(100vh)';
-    sheet.innerHTML = '<div style="height: 100%; overflow: auto">needle in a closed sheet</div>';
-    document.body.append(sheet);
   }
   // A link over the whole page, so a click at the centre of the Browser lands on it.
   if (params.has('link')) {
@@ -92,7 +77,6 @@ PAGE = '''<!doctype html>
     link.style.cssText = 'position: fixed; inset: 0';
     document.body.append(link);
   }
-  if (params.has('invisible')) document.body.insertAdjacentHTML('beforeend', '<p style="visibility: hidden">needle unseen</p>');
   if (params.has('fill')) {
     document.body.style.cssText = 'height: 100vh; overflow: hidden';
     document.querySelector('iframe').style.cssText = 'width: 100vw; height: 90vh; border: 0';
@@ -104,14 +88,11 @@ PAGE = '''<!doctype html>
   }, 100);
   addEventListener('load', () => setTimeout(async () => {
     if (params.has('focus')) field.focus();
-    if (params.has('pagekeys')) document.addEventListener('keydown', (event) => event.preventDefault());
-    if (params.has('escape')) field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    if (params.has('history')) { location.hash = 'second'; await new Promise((done) => setTimeout(done, 300)); }
     if (params.has('every')) setInterval(() => send(params.get('every')), 200);
     for (const group of (params.get('keys') || '').split(',').filter(Boolean)) {
-      if (params.has('held')) await hold(group); else send(group);
+      send(group);
       await new Promise((done) => setTimeout(done, 1500));
-      steps.push(params.has('history') ? location.hash.slice(1) || 'start' : position());
+      steps.push(position());
     }
     sent = 'yes';
   }, 300));
@@ -243,40 +224,6 @@ class Browser(unittest.TestCase):
         before = self.page_state()['y']
         time.sleep(SETTLE / 2)  # absence: j does not scroll the open page with browser.vim_keys off
         self.assertEqual(self.page_state()['y'], before, 'j still scrolled the open page with browser.vim_keys off')
-
-    def test_find_scrolls_to_a_match_below_the_page(self):
-        self.open_page('find=scroll')
-        self.find('distant marker')
-        self.wait_status('1 of 1', 'Find in Page did not find the distant marker')
-        self.wait_page(lambda page: int(page['y']) > 1000, 'Find in Page did not scroll to the distant marker')
-
-    def test_find_counts_and_reaches_a_match_in_an_iframe(self):
-        self.open_page('find=frame&frame')
-        self.find('needle')
-        self.wait_status('1 of 5', 'Find in Page did not count the match in the iframe')
-        self.s.act('press', 'browser-find-previous')
-        self.wait_status('5 of 5', 'Find Previous did not wrap to the last match')
-
-    def test_find_scrolls_a_match_that_a_scroller_clips(self):
-        self.open_page('find=clipped')
-        self.find('clipped marker')
-        self.wait_status('1 of 1', 'Find in Page did not find the clipped marker')
-        self.wait_page(lambda page: int(page['inner']) > 0, 'Find in Page did not scroll the inner scroller to the clipped marker')
-
-    def test_find_skips_a_match_in_a_fixed_panel_below_the_viewport(self):
-        self.open_page('find=sheet&sheet')
-        self.find('needle')
-        self.wait_status('1 of 4', 'Find in Page counted the match in the closed sheet')
-
-    def test_find_skips_a_match_with_visibility_hidden(self):
-        self.open_page('find=invisible&invisible')
-        self.find('needle')
-        self.wait_status('1 of 4', 'Find in Page counted the match with visibility: hidden')
-
-    def test_find_shows_not_found(self):
-        self.open_page('find=missing')
-        self.find('no such text')
-        self.wait_status('Not found', 'Find in Page did not say that nothing matches')
 
     @e2e('focus:find')
     def test_a_find_bar_keeps_its_sides_focus_and_done_gives_it_back(self):
@@ -591,22 +538,7 @@ class Browser(unittest.TestCase):
         return self.s.wait_rows(lambda rs: self.panels(rs) == expected,
                                 '%s: shows %s, not %s' % (message, sorted(self.panels()), sorted(expected)))
 
-    # Vim Keys
-
-    def test_g_g_goes_to_the_top_after_shift_g_goes_to_the_bottom(self):
-        self.open_page('keys=G,gg')
-        page = self.wait_sent()
-        self.assertEqual(page['steps'], 'bottom/top', 'G did not go to the bottom, or gg to the top')
-
-    def test_d_scrolls_most_of_a_screen(self):
-        self.open_page('keys=d')
-        page = self.wait_sent()
-        self.assertGreater(int(page['y']), 200, 'd did not scroll the page by most of a screen')
-
-    def test_shift_h_goes_back_and_shift_l_goes_forward(self):
-        self.open_page('history&keys=H,L')
-        page = self.wait_sent()
-        self.assertEqual(page['steps'], 'start/second', 'H did not go back, or L did not go forward')
+    # Links
 
     @e2e('gesture:link-click')
     def test_command_click_opens_the_link_in_a_new_tab(self):
@@ -616,39 +548,6 @@ class Browser(unittest.TestCase):
         self.wait_page(lambda page: True, 'a ⌘-click on a link did not open the link in a new Tab')
         self.query = 'link=case=opened'
         self.assertIsNotNone(self.page_state(), 'a ⌘-click on a link left its own Tab')
-
-    def test_j_in_a_text_field_types_and_does_not_scroll(self):
-        self.open_page('focus&keys=jjj')
-        self.wait_sent()
-        time.sleep(1)
-        page = self.page_state()
-        self.assertEqual((page['passed'], page['y'], page['inner']), ('3', '0', '0'),
-                         'Vim Keys took j from a text field: (keys passed to the page, scrollY, inner scrollTop)')
-
-    def test_escape_in_a_text_field_gives_up_its_focus(self):
-        self.open_page('focus&escape&held&keys=jjj')
-        page = self.wait_sent()
-        self.assertEqual(page['active'], 'BODY', 'Escape did not take focus from the text field')
-        self.assertNotEqual(page['steps'], 'top', 'j did not scroll the page after Escape left the text field')
-
-    def test_escape_the_page_uses_keeps_focus_in_the_text_field(self):
-        self.open_page('focus&pagekeys&escape&case=escape-used')
-        self.wait_sent()
-        time.sleep(1)
-        self.assertEqual(self.page_state()['active'], 'INPUT', 'Escape left a text field although the page used the key')
-
-    def test_escape_leaves_a_text_field_with_vim_keys_off(self):
-        self.addCleanup(self.reload_config, '')
-        self.reload_config('browser:\n  vim_keys: false\n')
-        self.open_page('focus&escape&config=off')
-        self.wait_sent()
-        self.assertEqual(self.page_state()['active'], 'BODY', 'Escape did not take focus from the text field with browser.vim_keys off')
-
-    def test_a_key_the_page_uses_does_not_scroll(self):
-        self.open_page('pagekeys&keys=jjj')
-        self.wait_sent()
-        time.sleep(1)
-        self.assertEqual(self.page_state()['y'], '0', 'j scrolled although the page used the key')
 
 
 if __name__ == '__main__':

@@ -147,32 +147,6 @@ class ChatViewApprovals(unittest.TestCase):
         with self.transcript.open('a') as file:
             file.write(json.dumps(record) + '\n')
 
-    def test_always_allow_takes_a_second_tap_and_sends_the_suggested_rule(self):
-        process, command = self.hook()
-        self.card()
-        self.s.act('press', 'approval-option-always')
-        self.s.wait_rows(lambda rs: self.s.has('approval-confirm-always', rs), '"Always allow…" did not ask for a second tap')
-        self.assertIsNone(process.poll(), 'one tap on "Always allow…" answered the hook')
-        self.s.act('press', 'approval-confirm-always')
-        output, _ = finish(process, 5)
-        rule = dict(type='addRules', rules=[dict(toolName='Bash', ruleContent=command)], behavior='allow', destination='localSettings')
-        self.assertEqual(json.loads(output), dict(hookSpecificOutput=dict(
-            hookEventName='PermissionRequest', decision=dict(behavior='allow', updatedPermissions=[rule]))))
-
-    def test_deny_sends_the_text(self):
-        process, _ = self.hook()
-        self.card()
-        self.s.act('press', 'approval-option-deny')
-        self.s.wait_rows(lambda rs: self.s.has('approval-text', rs), '"Deny…" did not open the text field in the card')
-        text = 'Not in this folder, "please" %s' % uuid.uuid4().hex[:6]
-        self.s.act('set', 'approval-text', text)
-        self.s.wait_rows(lambda rs: self.s.row('approval-text', rs).get('accessibilityValue') == text,
-                         lambda: 'the field does not hold the text: %r, focus %r' % (self.s.row('approval-text'), self.s.driver('responder')))
-        self.s.act('press', 'approval-text-send')
-        output, _ = finish(process, 5)
-        self.assertEqual(output, '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":'
-                         + json.dumps(text) + '}}}')
-
     @e2e('perf:approval')
     def test_an_approval_answers_within_500_ms_at_p95_and_a_50_kb_plan_card_draws_within_100_ms_of_a_tool_card(self):
         """Each row starts from the Chat View with no card, and its clean-ups run when it ends, so no row depends on

@@ -1,8 +1,9 @@
 """Browser commands: an Agent in a Pane drives its own Window's Browser with `muxify browser`.
 
-Each check runs the app's bundled CLI with the Pane's TMUX_PANE, as an Agent in that Pane does, so the CLI finds
-the app through the sandbox server's `@muxify_browser_socket`. The commands never take focus, so the checks need
-no driver command apart from showing a Window.
+The one check, of seam:browser-cli, has a row for each way a Browser command reaches a page: the Tab that the user
+sees, and each page verb. Each row runs the app's bundled CLI with the Pane's TMUX_PANE, as an Agent in that Pane
+does, so the CLI finds the app through the sandbox server's `@muxify_browser_socket`, in a Window of its own. The
+commands never take focus, so the rows need no driver command apart from showing a Window.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.browser_agent
@@ -71,9 +72,8 @@ class BrowserAgent(unittest.TestCase):
         wait(lambda: s.tmux('show-options', '-sqv', '@muxify_browser_socket'), 'the app did not publish its Browser socket')
         cls.cli = str(s.app/'Contents/Resources/bin/muxify')
 
-    def window(self, name=None):
+    def window(self, name):
         """A new Window of the fixture Session, and its Pane."""
-        name = name or self.id().rsplit('.', 1)[-1][5:]
         window, pane = self.s.tmux('new-window', '-d', '-P', '-F', '#{window_id} #{pane_id}',
                                    '-t', self.session + ':', '-n', name[:30], SHELL).split()
         return window, pane
@@ -105,7 +105,21 @@ class BrowserAgent(unittest.TestCase):
                     self.screenshot_of_the_shown_window_writes_a_png_of_the_page,
                     self.screenshot_of_a_window_that_the_app_does_not_show_writes_the_page,
                     self.snapshot_and_eval_without_tab_act_on_the_tab_that_the_user_selected,
-                    self.fill_click_press_and_wait_leave_the_focus_and_a_new_window_link_loads_in_the_same_tab]:
+                    self.fill_click_press_and_wait_leave_the_focus_and_a_new_window_link_loads_in_the_same_tab,
+                    # The page verbs, each through the CLI to the Tab of its Pane's Window.
+                    self.eval_runs_in_the_page_and_prints_json,
+                    self.each_pane_reaches_the_active_tab_of_its_own_window,
+                    self.a_window_without_a_tab_tells_the_agent_to_open_one,
+                    self.open_returns_after_a_page_that_moves_on_with_javascript,
+                    self.snapshot_of_an_empty_page_tells_the_agent_to_wait,
+                    self.open_with_tab_loads_the_url_in_that_tab,
+                    self.close_with_tab_closes_that_tab_and_the_window_forgets_its_url,
+                    self.close_without_tab_closes_the_active_tab,
+                    self.snapshot_shows_roles_names_and_refs_and_leaves_out_hidden_elements,
+                    self.fill_click_and_wait_change_what_the_page_shows,
+                    self.press_types_into_a_field_and_enter_submits_its_form,
+                    self.wait_fails_after_its_timeout_and_on_a_bad_selector,
+                    self.refs_end_with_their_document_and_the_page_cannot_see_the_library]:
             with self.subTest(row.__name__):
                 try:
                     row()
@@ -171,8 +185,8 @@ class BrowserAgent(unittest.TestCase):
         self.assertEqual(self.s.driver('responder')['responders'], before)
         self.assertNotIn('WKWebView', before, 'the Terminal keeps the focus that it had')
 
-    def test_eval_runs_in_the_page_and_prints_json(self):
-        _, pane = self.window()
+    def eval_runs_in_the_page_and_prints_json(self):
+        _, pane = self.row_window('eval')
         self.open(pane, 'eval')
         self.assertEqual(self.ok(pane, 'eval', 'window.fixtureMark'), '"page-world"\n')
         self.assertEqual(self.ok(pane, 'eval', 'await new Promise((done) => setTimeout(() => done({answer: 6 * 7}), 50))'),
@@ -188,9 +202,9 @@ class BrowserAgent(unittest.TestCase):
         self.assertEqual(self.ok(pane, 'screenshot', '--out', str(out)).strip(), str(out))
         return out
 
-    def test_each_pane_reaches_the_active_tab_of_its_own_window(self):
-        first_window, first = self.window('own-first')
-        second_window, second = self.window('own-second')
+    def each_pane_reaches_the_active_tab_of_its_own_window(self):
+        first_window, first = self.row_window('own-first')
+        second_window, second = self.row_window('own-second')
         first_tab = self.open(first, 'own-first')
         second_tab = self.open(second, 'own-second')
         self.assertNotEqual(first_tab['id'], second_tab['id'])
@@ -204,28 +218,28 @@ class BrowserAgent(unittest.TestCase):
              and self.stored_tabs(second_window) == [self.url('own-second')],
              'each Window keeps only its own Tab: %s %s' % (self.stored_tabs(first_window), self.stored_tabs(second_window)))
 
-    def test_a_window_without_a_tab_tells_the_agent_to_open_one(self):
-        _, pane = self.window()
+    def a_window_without_a_tab_tells_the_agent_to_open_one(self):
+        _, pane = self.row_window('no-tab')
         result = self.muxify(pane, 'eval', 'document.title')
         self.assertEqual(result.returncode, 1)
         self.assertIn('muxify browser open', result.stderr)
 
-    def test_open_returns_after_a_page_that_moves_on_with_javascript(self):
-        _, pane = self.window()
+    def open_returns_after_a_page_that_moves_on_with_javascript(self):
+        _, pane = self.row_window('moves-on')
         tab = json.loads(self.ok(pane, 'open', '--json', (self.s.root/'moves-on.html').as_uri()))
         self.assertEqual(tab['url'], self.url('moved-on'), 'open returned before the page moved on')
         snapshot = self.ok(pane, 'snapshot', '--tab', tab['id'])
         self.assertIn('- heading "Sign up" [level=1] [ref=', snapshot)
 
-    def test_snapshot_of_an_empty_page_tells_the_agent_to_wait(self):
-        _, pane = self.window()
+    def snapshot_of_an_empty_page_tells_the_agent_to_wait(self):
+        _, pane = self.row_window('empty')
         tab = json.loads(self.ok(pane, 'open', '--json', (self.s.root/'empty.html').as_uri()))
         result = self.muxify(pane, 'snapshot', '--tab', tab['id'])
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn('muxify browser wait --load', result.stderr)
 
-    def test_open_with_tab_loads_the_url_in_that_tab(self):
-        _, pane = self.window()
+    def open_with_tab_loads_the_url_in_that_tab(self):
+        _, pane = self.row_window('open-into')
         first = self.open(pane, 'into-first')
         second = self.open(pane, 'into-second')
         loaded = json.loads(self.ok(pane, 'open', '--json', '--tab', first['id'], self.url('into-again')))
@@ -234,8 +248,8 @@ class BrowserAgent(unittest.TestCase):
         self.assertEqual([(t['id'], t['url'], t['active']) for t in tabs],
                          [(first['id'], self.url('into-again'), False), (second['id'], self.url('into-second'), True)])
 
-    def test_close_with_tab_closes_that_tab_and_the_window_forgets_its_url(self):
-        window, pane = self.window()
+    def close_with_tab_closes_that_tab_and_the_window_forgets_its_url(self):
+        window, pane = self.row_window('close-tab')
         first = self.open(pane, 'close-first')
         second = self.open(pane, 'close-second')
         self.assertEqual(self.ok(pane, 'close', '--tab', first['id']), '')
@@ -243,8 +257,8 @@ class BrowserAgent(unittest.TestCase):
         wait(lambda: self.stored_tabs(window) == [self.url('close-second')],
              'the Window still keeps the closed Tab: %s' % self.stored_tabs(window))
 
-    def test_close_without_tab_closes_the_active_tab(self):
-        _, pane = self.window()
+    def close_without_tab_closes_the_active_tab(self):
+        _, pane = self.row_window('close-active')
         first = self.open(pane, 'close-active-first')
         self.open(pane, 'close-active-second')
         self.ok(pane, 'close')
@@ -255,8 +269,8 @@ class BrowserAgent(unittest.TestCase):
         snapshot = self.ok(pane, 'snapshot')
         return snapshot, {match[0]: match[1] for match in re.findall(r'- (\w+ "[^"]*")[^\n]*\[ref=(e\d+)\]', snapshot)}
 
-    def test_snapshot_shows_roles_names_and_refs_and_leaves_out_hidden_elements(self):
-        _, pane = self.window()
+    def snapshot_shows_roles_names_and_refs_and_leaves_out_hidden_elements(self):
+        _, pane = self.row_window('snapshot')
         self.open(pane, 'snapshot')
         snapshot, refs = self.refs(pane)
         for line in ['- heading "Sign up" [level=1] [ref=', '- textbox "Name" [ref=', '- button "Save" [ref=',
@@ -266,8 +280,8 @@ class BrowserAgent(unittest.TestCase):
         self.assertNotIn('secret hidden text', snapshot)
         self.assertEqual(len(set(refs.values())), len(refs), 'each element has its own Ref: %s' % refs)
 
-    def test_fill_click_and_wait_change_what_the_page_shows(self):
-        _, pane = self.window()
+    def fill_click_and_wait_change_what_the_page_shows(self):
+        _, pane = self.row_window('fill-click')
         self.open(pane, 'fill-click')
         _, refs = self.refs(pane)
         self.assertEqual(self.ok(pane, 'fill', refs['textbox "Name"'], 'Ada Lovelace'), '')
@@ -279,8 +293,8 @@ class BrowserAgent(unittest.TestCase):
         _, _, dark = png_pixels(self.screenshot(pane, 'saved.png'))
         self.assertGreater(dark, 100, 'the PNG shows no text of the page')
 
-    def test_press_types_into_a_field_and_enter_submits_its_form(self):
-        _, pane = self.window()
+    def press_types_into_a_field_and_enter_submits_its_form(self):
+        _, pane = self.row_window('press')
         self.open(pane, 'press')
         _, refs = self.refs(pane)
         for key in 'abc':
@@ -290,8 +304,8 @@ class BrowserAgent(unittest.TestCase):
         self.ok(pane, 'wait', '--selector', '#out', '--timeout', '5')
         self.assertEqual(self.ok(pane, 'eval', "document.getElementById('out').textContent"), '"Searched ab"\n')
 
-    def test_wait_fails_after_its_timeout_and_on_a_bad_selector(self):
-        _, pane = self.window()
+    def wait_fails_after_its_timeout_and_on_a_bad_selector(self):
+        _, pane = self.row_window('wait-timeout')
         self.open(pane, 'wait-timeout')
         self.ok(pane, 'wait', '--load')
         late = self.muxify(pane, 'wait', '--text', 'never on the page', '--timeout', '1')
@@ -300,8 +314,8 @@ class BrowserAgent(unittest.TestCase):
         bad = self.muxify(pane, 'wait', '--selector', 'a:::b')
         self.assertEqual(bad.returncode, 2, bad.stderr)
 
-    def test_refs_end_with_their_document_and_the_page_cannot_see_the_library(self):
-        _, pane = self.window()
+    def refs_end_with_their_document_and_the_page_cannot_see_the_library(self):
+        _, pane = self.row_window('refs')
         self.open(pane, 'refs')
         _, refs = self.refs(pane)
         self.assertEqual(self.ok(pane, 'eval', 'typeof globalThis.muxifyAgent'), '"undefined"\n')
