@@ -78,7 +78,7 @@ jobs:
           brew install tmux ripgrep
           make setup
 
-      # make test-stress sets the time scale 3 and never retries: MUXIFY_TEST_RETRIES stays unset. A failed run prints
+      # make test-stress sets the time scale 3 and never retries, whatever MUXIFY_TEST_RETRIES says. A failed run prints
       # each failure's message and line, as make test does.
       - name: Stress Muxify
         timeout-minutes: 210

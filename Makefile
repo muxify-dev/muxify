@@ -60,6 +60,7 @@ test: project
 	./scripts/check-test-sleeps.sh
 	./scripts/check-clock.sh
 	./scripts/check-link-contracts.sh
+	./scripts/check-doc-paths.sh
 	# The verify runner's, the budget lint's, the sandbox's and the known-flake records' own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py, scripts/test_known_flakes.py). They never launch the app, so they run here, not in make verify.
 	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox scripts.test_known_flakes
 	# Each e2e check names its entry of scripts/verify/catalogue.json, each entry stays within its limit, no new fixed sleep comes in, and each suite has a time limit in scripts/verify/timing.json.
@@ -67,10 +68,10 @@ test: project
 	# Each known-flake record is whole, at a real test, and seen within its window (scripts/known_flakes.py).
 	python3 -m scripts.known_flakes
 	# xcodebuild's parallel output names a failed test but not why, so a failed run prints each failure's message and
-	# line from the result bundle. MUXIFY_TEST_RETRIES (unset or 0: none; CI sets 2) retries a failed test that many
-	# times, and then each test that failed and then passed is named FLAKY (docs/testing.md). A FLAKY test fails the
-	# run unless its known-flake record (scripts/known_flakes.py) excuses it.
-	retries="$${MUXIFY_TEST_RETRIES:-0}"; \
+	# line from the result bundle. A failed test runs twice more, here as in CI, so a local run also names a flake:
+	# MUXIFY_TEST_RETRIES=<n> sets another count, and 0 turns retries off. Each test that failed and then passed is
+	# named FLAKY (docs/testing.md), and fails the run unless its known-flake record (scripts/known_flakes.py) excuses it.
+	retries="$${MUXIFY_TEST_RETRIES-2}"; \
 	case "$$retries" in ''|*[!0-9]*) echo "MUXIFY_TEST_RETRIES is a number of retries, not $$retries" >&2; exit 2;; esac; \
 	retry=; [ "$$retries" -eq 0 ] || retry="-retry-tests-on-failure -test-iterations $$((retries + 1))"; \
 	status=0; $(XCODEBUILD_TEST) $$retry || status=$$?; \

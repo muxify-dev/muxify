@@ -6,7 +6,7 @@
 # first failure, with no retries. STRESS_FILTER passes swift test's --filter, and STRESS_PACKAGE (core, cli or both,
 # the default) chooses the packages. scripts/test-linux.sh sets the time scale 3 and runs it under the CPU hog.
 #
-# MUXIFY_TEST_RETRIES (unset or 0: none; CI sets 2) runs each package through scripts/swift-test-retries.py, which
+# MUXIFY_TEST_RETRIES (unset: 2, as make test; 0: none) runs each package through scripts/swift-test-retries.py, which
 # reruns, that many times at most, only the classes that failed, or the whole package after a crash or a timeout. It
 # keeps each attempt's output and its record in build/test-linux, for scripts/report-flaky-tests.py --linux. A stress
 # run never retries. "test-linux-swift.sh attempt <package> [swift test options]" runs one swift test call, the
@@ -47,7 +47,7 @@ if [ "${1:-}" = attempt ]; then
 fi
 
 if [ -z "${STRESS:-}" ]; then
-  retries="${MUXIFY_TEST_RETRIES:-0}"
+  retries="${MUXIFY_TEST_RETRIES-2}"
   case "$retries" in
     '' | *[!0-9]*) echo "MUXIFY_TEST_RETRIES is a number of retries, not $retries" >&2; exit 2 ;;
   esac

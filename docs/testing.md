@@ -272,13 +272,14 @@ A test that needs more than 120 s says why in a comment and raises its own
 allowance, with `executionTimeAllowance` in its `setUp`. It does not raise the
 default.
 
-## CI retries a failed test and names it FLAKY
+## A failed test runs again and is named FLAKY
 
-CI retries a failed test, so that one unlucky run does not turn master red,
-and names every test that passed only on a retry, so that it is fixed rather
-than hidden. `MUXIFY_TEST_RETRIES` turns retries on; CI's two test steps set
-it to 2. A local `make test` or `make test-linux` leaves it unset and never
-retries, and neither does a stress run, so a local run shows every failure.
+`make test` and `make test-linux` run a failed test twice more, on your Mac
+as in CI, and name every test that passed only on a retry FLAKY. A FLAKY test
+fails the run unless its record excuses it, so a flake is fixed, not hidden,
+and a local run gives the verdict that CI gives. `MUXIFY_TEST_RETRIES=<n>`
+sets another count, and `MUXIFY_TEST_RETRIES=0` turns retries off. A stress
+run never retries.
 
 - `make test` runs `xcodebuild test` with `-retry-tests-on-failure` and
   `retries + 1` test iterations.
@@ -331,8 +332,8 @@ Each record has these fields:
 
 A FLAKY e2e check or Swift test passes the run only when it has a record,
 its first failure matches the record's symptom, and it passed within the
-record's reruns. Any other FLAKY verdict fails `make verify`, the verify gate
-and `make test` with `MUXIFY_TEST_RETRIES`. When a test with a record fails,
+record's reruns. Any other FLAKY verdict fails `make verify`, the verify gate,
+`make test` and `make test-linux`. When a test with a record fails,
 `run.py` and `report-flaky-tests.py` print the record and the `seen` value to
 write.
 

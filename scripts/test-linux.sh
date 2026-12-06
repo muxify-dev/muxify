@@ -25,7 +25,7 @@
 # the default) chooses MuxifyCore, the CLI or both. scripts/test-linux-swift.sh
 # runs the swift test calls.
 #
-# MUXIFY_TEST_RETRIES (unset or 0: none; CI sets 2) retries the classes that failed, as scripts/test-linux-swift.sh
+# MUXIFY_TEST_RETRIES (unset: 2, as make test; 0: none) retries the classes that failed, as scripts/test-linux-swift.sh
 # says, and then scripts/report-flaky-tests.py names each test that failed and then passed as FLAKY. A stress run
 # never retries.
 set -euo pipefail
@@ -48,7 +48,7 @@ options+=(${TEST_LINUX_DOCKER_ARGS:-})
 
 stress="${STRESS:-}"
 time_scale="${MUXIFY_TEST_TIME_SCALE:-}"
-retries="${MUXIFY_TEST_RETRIES:-0}"
+retries="${MUXIFY_TEST_RETRIES-2}"
 if [ -n "$stress" ]; then
   time_scale=3
   retries=0

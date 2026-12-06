@@ -44,11 +44,16 @@ class ReporterTests(unittest.TestCase):
         self.summary = Path(self.temp.name) / "summary.md"
         REPORTER.FAILURES.ROOT = "/ROOT"
 
-    def report(self, flaky):
+    def report(self, flaky, records=None):
         output = io.StringIO()
         with redirect_stdout(output):
-            REPORTER.report(flaky, str(self.summary))
+            self.unexcused = REPORTER.report(flaky, str(self.summary), records or {})
         return output.getvalue()
+
+    @staticmethod
+    def record(test, symptom, reruns):
+        return {"test": test, "symptom": symptom, "reruns": reruns, "where": "Tests/X.swift:1", "certainty": "guess",
+                "cause": "a cause", "remedy": "a remedy", "seen": "2026-12-05 CI 1"}
 
     def test_a_passing_macos_run_has_no_flaky_test_and_prints_nothing(self):
         flaky = REPORTER.flaky_in_xcresult(xcresult("passing"))
@@ -65,16 +70,33 @@ class ReporterTests(unittest.TestCase):
             "MuxifyCoreTests / ThrowawayFlakyTests / testBFailsOnceThenPasses()",
             "Packages/MuxifyCore/Tests/MuxifyCoreTests/ThrowawayFlakyTests.swift:20: "
             "failed - throwaway: the first attempt fails",
+            1,
         )])
         output = self.report(flaky)
         self.assertEqual(output.splitlines(), [
-            "::warning title=FLAKY test::FLAKY: MuxifyCoreTests / ThrowawayFlakyTests / testBFailsOnceThenPasses() "
-            "failed and then passed on a retry: Packages/MuxifyCore/Tests/MuxifyCoreTests/ThrowawayFlakyTests.swift:20: "
+            "::error title=FLAKY test::FLAKY: MuxifyCoreTests / ThrowawayFlakyTests / testBFailsOnceThenPasses() "
+            "failed 1 time(s) and then passed on a retry, and no known-flake record excuses it, so the run fails: "
+            "Packages/MuxifyCore/Tests/MuxifyCoreTests/ThrowawayFlakyTests.swift:20: "
             "failed - throwaway: the first attempt fails",
         ])
+        self.assertEqual(self.unexcused, ["MuxifyCoreTests / ThrowawayFlakyTests / testBFailsOnceThenPasses()"])
         summary = self.summary.read_text()
         self.assertIn("## Flaky tests\n", summary)
-        self.assertIn("- `MuxifyCoreTests / ThrowawayFlakyTests / testBFailsOnceThenPasses()`: ", summary)
+        self.assertIn("- `MuxifyCoreTests / ThrowawayFlakyTests / testBFailsOnceThenPasses()` (no record: fails the run): ",
+                      summary)
+
+    def test_a_record_excuses_a_flaky_test_only_with_its_symptom_and_within_its_reruns(self):
+        name = "MuxifyCoreTests / ThrowawayFlakyTests / testBFailsOnceThenPasses()"
+        flaky = [(name, "ThrowawayFlakyTests.swift:20: failed - throwaway: the first attempt fails", 1)]
+        test = "ThrowawayFlakyTests.testBFailsOnceThenPasses"
+        output = self.report(flaky, {test: self.record(test, "the first attempt fails", 1)})
+        self.assertEqual(self.unexcused, [])
+        self.assertTrue(output.startswith("::warning title=FLAKY test, a known flake::FLAKY: " + name), output)
+        self.assertIn(" (known flake, Tests/X.swift:1): ", self.summary.read_text())
+        self.report(flaky, {test: self.record(test, "another symptom", 1)})
+        self.assertEqual(self.unexcused, [name])
+        self.report([(name, flaky[0][1], 2)], {test: self.record(test, "the first attempt fails", 1)})
+        self.assertEqual(self.unexcused, [name])
 
     def test_the_failure_printer_finds_the_messages_of_a_retried_failure(self):
         cases = [case for node in xcresult("failing")["testNodes"]
@@ -90,37 +112,36 @@ class ReporterTests(unittest.TestCase):
         # The recorded run also caught a real FLAKY test: a tmux command of HostServerSocketTests timed out once.
         self.assertEqual(flaky, [
             ("core / ThrowawayFlakyTests.testACrashesOnceThenPasses",
-             "MuxifyCoreTests/ThrowawayFlakyTests.swift:15: Fatal error: throwaway: the first attempt crashes"),
+             "MuxifyCoreTests/ThrowawayFlakyTests.swift:15: Fatal error: throwaway: the first attempt crashes", 1),
             ("core / HostServerSocketTests.testTheConsumersServerTakesTheOptionWhileItIsEmpty",
-             '<EXPR>:0: threw error "The tmux command timed out"'),
+             '<EXPR>:0: threw error "The tmux command timed out"', 1),
             ("core / ThrowawayFlakyTests.testBFailsOnceThenPasses",
              "/src/Packages/MuxifyCore/Tests/MuxifyCoreTests/ThrowawayFlakyTests.swift:20: "
-             "failed - throwaway: the first attempt fails"),
+             "failed - throwaway: the first attempt fails", 1),
         ])
         output = self.report(flaky)
         self.assertEqual(len(output.splitlines()), 3)
-        self.assertTrue(all(line.startswith("::warning title=FLAKY test::FLAKY: core / ") for line in output.splitlines()))
+        self.assertTrue(all(line.startswith("::error title=FLAKY test::FLAKY: core / ") for line in output.splitlines()))
         self.assertEqual(self.summary.read_text().count("\n- `core / "), 3)
 
     def test_a_linux_test_that_failed_every_attempt_or_passed_at_once_is_not_flaky(self):
         self.assertEqual(REPORTER.flaky_in_linux_record(self.record_of([("failed", 1), ("failed", 1)])), [])
         self.assertEqual(REPORTER.flaky_in_linux_record(self.record_of([("rerun-passed", 0)])), [])
 
-    def test_the_reporter_reads_every_record_of_a_linux_run_and_never_fails(self):
+    def test_the_reporter_reads_every_record_of_a_linux_run_and_fails_for_a_flaky_test_with_no_record(self):
         folder = Path(self.temp.name) / "test-linux"
         folder.mkdir()
         (folder / "core.json").write_text(json.dumps(self.record_of([("failed", 1), ("rerun-passed", 0)])))
         (folder / "cli.json").write_text("not json")
         output = io.StringIO()
         with redirect_stdout(output):
-            self.assertEqual(REPORTER.main(["--linux", str(folder)]), 0)
-        self.assertIn("::warning title=FLAKY test::FLAKY: core / ThrowawayFlakyTests.testBFailsOnceThenPasses", output.getvalue())
+            self.assertEqual(REPORTER.main(["--linux", str(folder)]), 1)
+        self.assertIn("::error title=FLAKY test::FLAKY: core / ThrowawayFlakyTests.testBFailsOnceThenPasses", output.getvalue())
         self.assertIn("Could not read the test record", output.getvalue())
 
     def test_a_message_cannot_end_the_warning_early(self):
-        output = self.report([("Some / test", "line one\nline two 100%")])
-        self.assertEqual(output, "::warning title=FLAKY test::FLAKY: Some / test failed and then passed on a retry: "
-                                 "line one%0Aline two 100%25\n")
+        output = self.report([("Some / test", "line one\nline two 100%", 1)])
+        self.assertTrue(output.endswith("so the run fails: line one%0Aline two 100%25\n"), output)
 
     @staticmethod
     def record_of(attempts):
@@ -219,14 +240,14 @@ class WrapperTests(unittest.TestCase):
 
 
 class SwitchTests(unittest.TestCase):
-    """MUXIFY_TEST_RETRIES reaches make test's xcodebuild only when it is set."""
+    """make test retries a failed test twice, as CI does, unless MUXIFY_TEST_RETRIES says another count."""
 
     def dry_run(self, retries):
         """Runs make test's recipe from its retries on, with a fake xcodebuild that keeps its arguments."""
         recipe = subprocess.run(["make", "-n", "-C", str(ROOT), "test", "XCODEBUILD_TEST=xcodebuild test"],
                                 capture_output=True, text=True, check=True).stdout
         # The checkout's failure printer and reporter have nothing to read here.
-        script = recipe[recipe.index('retries="${MUXIFY_TEST_RETRIES:-0}"'):].replace("./scripts/", "true ")
+        script = recipe[recipe.index('retries="${MUXIFY_TEST_RETRIES-2}"'):].replace("./scripts/", "true ")
         temp = tempfile.TemporaryDirectory(prefix="muxify-switch-")
         self.addCleanup(temp.cleanup)
         folder = Path(temp.name)
@@ -241,16 +262,20 @@ class SwitchTests(unittest.TestCase):
         args = folder / "args"
         return result, args.read_text().strip() if args.exists() else None
 
-    def test_unset_or_zero_runs_xcodebuild_without_retries(self):
-        for retries in (None, "0"):
-            result, args = self.dry_run(retries)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(args, "test")
-
-    def test_a_count_turns_on_retry_on_failure_with_one_more_iteration(self):
-        result, args = self.dry_run("2")
+    def test_unset_retries_a_failed_test_twice_as_ci_does(self):
+        result, args = self.dry_run(None)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(args, "test -retry-tests-on-failure -test-iterations 3")
+
+    def test_zero_runs_xcodebuild_without_retries(self):
+        result, args = self.dry_run("0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(args, "test")
+
+    def test_a_count_turns_on_retry_on_failure_with_one_more_iteration(self):
+        result, args = self.dry_run("1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(args, "test -retry-tests-on-failure -test-iterations 2")
 
     def test_a_count_that_is_not_a_number_stops_the_run(self):
         result, args = self.dry_run("two")

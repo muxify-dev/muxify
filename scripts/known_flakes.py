@@ -3,7 +3,7 @@
     python3 -m scripts.known_flakes        the lint of every record, which `make test` runs
 
 A record is a debt, not a permission. It tells an agent who reads a failure that this failure is known, what causes
-it, and how to make the test pass. A FLAKY verdict fails `make verify` and a `make test` with MUXIFY_TEST_RETRIES,
+it, and how to make the test pass. A FLAKY verdict fails `make verify`, `make test` and `make test-linux`,
 unless the test has a record whose symptom the failure matches and the test passed within the record's reruns.
 
 Every record has these fields, and each is required:
@@ -13,7 +13,7 @@ Every record has these fields, and each is required:
     certainty  how sure the cause is: known (reproduced and explained), likely (the evidence points at it) or guess
     remedy     how to make it pass: what to check before a rerun, what to do, and when it is a regression, not the flake
     reruns     how many reruns it may need: 1 or 2. An e2e check gets a rerun and an alone run (run.py); a Swift test
-               gets MUXIFY_TEST_RETRIES retries, 2 in CI
+               gets MUXIFY_TEST_RETRIES retries, 2 when it is unset
     seen       the date of the last failure and its evidence: '2026-12-05 run 20261205-121741-ff9e23' or
                '2026-12-05 CI 47514994524'
 
@@ -42,7 +42,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 FIELDS = ('symptom', 'cause', 'certainty', 'remedy', 'reruns', 'seen')
 CERTAINTY = ('known', 'likely', 'guess')
-# run.py runs a failed check again beside at most two suites, then alone; CI retries a failed Swift test twice.
+# run.py runs a failed check again beside at most two suites, then alone; make test retries a failed Swift test twice.
 RERUNS = (1, 2)
 # A full verify run happens about 7 times a day here (33 runs from Dec 1 to Dec 5, 2026), and CI tests each push.
 # The rarest flake in that history failed once in 33 runs. Over 30 days of such runs it would show with a probability
