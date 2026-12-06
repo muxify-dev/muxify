@@ -21,6 +21,21 @@ final class ProtocolChannelTests: XCTestCase {
 
     // MARK: - Client and server
 
+    /// A Host link closes the channel's output as soon as the server's shell exits, such as with 127 on a Host with no
+    /// `muxify`, and on a busy Mac that can come before the writer thread runs.
+    func testAnOutputClosedBeforeTheWriterRunsEndsTheChannelAndCrashesNothing() async throws {
+        let up = Pipe(), down = Pipe()
+        try down.fileHandleForWriting.close()
+        let channel = ProtocolChannel(input: down.fileHandleForReading, output: up.fileHandleForWriting, awaitingMagic: false)
+        try up.fileHandleForWriting.close()
+        let closed = expectation(description: "the channel did not close")
+        channel.onClose { _ in closed.fulfill() }
+        channel.start()
+        await fulfillment(of: [closed], timeout: 5 * TestTime.scale)
+        // absence: the writer thread runs after the close; a crash there ends the test process within this time.
+        try await Task.sleep(nanoseconds: UInt64(0.5 * TestTime.scale * 1_000_000_000))
+    }
+
     func testAClientAndAServerCompleteHelloThenAPingEndsOk() async throws {
         let wire = Wire()
         let server = wire.hostServer(build: "muxify server 1")

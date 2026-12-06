@@ -27,6 +27,10 @@ final class AdapterHandle: @unchecked Sendable {
     private let errors = Pipe()
     private let queue: DispatchQueue
     private let writes = DispatchQueue(label: "dev.muxify.chat-adapter-input")
+    /// `writes` guards it. Each use of the input's handle runs on `writes`, after this check: `fileDescriptor` on a
+    /// closed handle raises an exception that ends the process, and a descriptor read before the close could name
+    /// another file by the time the write runs.
+    private var inputClosed = false
     // `queue` guards these.
     private var exit: Status?
     private var outputRead = false
@@ -89,13 +93,20 @@ final class AdapterHandle: @unchecked Sendable {
         }
     }
 
+    /// Writes `line` to the input, or drops it once the input is closed.
     func write(_ line: Data) {
-        let fd = input.fileHandleForWriting.fileDescriptor
-        writes.async { _ = writeAll(line, to: fd) }
+        writes.async { [self] in
+            guard !inputClosed else { return }
+            _ = writeAll(line, to: input.fileHandleForWriting.fileDescriptor)
+        }
     }
 
     func closeInput() {
-        writes.async { try? self.input.fileHandleForWriting.close() }
+        writes.async { [self] in
+            guard !inputClosed else { return }
+            inputClosed = true
+            try? input.fileHandleForWriting.close()
+        }
     }
 
     func terminate() {

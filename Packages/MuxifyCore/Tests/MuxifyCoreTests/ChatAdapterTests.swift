@@ -55,6 +55,21 @@ final class ChatAdapterTests: XCTestCase {
 
     // MARK: The process
 
+    func testAWriteAfterTheInputClosedIsDroppedAndCrashesNothing() async throws {
+        let ended = expectation(description: "the process did not end")
+        let handle = AdapterHandle(argv: ["cat"], environment: ProcessInfo.processInfo.environment, directory: state,
+                                   queue: DispatchQueue(label: "test.adapter-handle"))
+        handle.listener = AdapterHandle.Listener(line: { _ in }, oversize: {}, stderr: { _ in }, ended: { _ in ended.fulfill() })
+        handle.begin()
+        handle.closeInput()
+        // cat ends at the end of its input, so the input is closed once it has ended.
+        await fulfillment(of: [ended], timeout: 5 * TestTime.scale)
+        handle.write(Data("late\n".utf8))
+        // absence: the write runs on the handle's own queue; a crash there ends the test process within this time.
+        try await Task.sleep(nanoseconds: UInt64(0.5 * TestTime.scale * 1_000_000_000))
+    }
+
+
     func testFirstFollowGivesTheHeadWithTheAgentAndVerbsAndTheEntries() throws {
         let process = try process()
         let (following, heard, _) = try follow(process)

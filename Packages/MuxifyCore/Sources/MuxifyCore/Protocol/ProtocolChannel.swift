@@ -54,6 +54,10 @@ public final class ProtocolChannel: @unchecked Sendable {
 
     private let input: FileHandle
     private let output: FileHandle
+    /// `output`'s descriptor, read once here. The owner may close `output` as soon as `start` returns, such as when
+    /// the peer's shell exits at once, and `fileDescriptor` on a closed handle raises an exception that ends the
+    /// process; the writer thread, which can start after that close, writes here and its write fails instead.
+    private let outputDescriptor: Int32
     /// Guards every field below, and the state of each `ProtocolIncomingRequest`.
     let state = NSCondition()
     private var queue: ProtocolWriterQueue
@@ -88,7 +92,8 @@ public final class ProtocolChannel: @unchecked Sendable {
         self.output = output
         queue = ProtocolWriterQueue(capacity: queueCapacity)
         reader = ProtocolLineReader(awaitingMagic: awaitingMagic)
-        ignoreBrokenPipes(on: output.fileDescriptor)
+        outputDescriptor = output.fileDescriptor
+        ignoreBrokenPipes(on: outputDescriptor)
     }
 
     /// Starts reading and writing. Set the handlers first.
@@ -337,7 +342,7 @@ public final class ProtocolChannel: @unchecked Sendable {
     // MARK: - Writing
 
     private func writeLoop() {
-        let fd = output.fileDescriptor
+        let fd = outputDescriptor
         while true {
             state.lock()
             while queue.isEmpty, closeReason == nil, drainReason == nil { state.wait() }
