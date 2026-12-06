@@ -25,7 +25,7 @@ The checks that fail run again, in `<suite>.rerun`. A rerun starts when the para
 
 ## Known flakes
 
-A flake that no fix has ended yet has a known-flake record, `@known_flake(...)` from `sandbox.py`, beside the check's `@e2e(...)`. A failure of the harness that any check can show, such as "the driver sees no SwiftUI elements", has its record on the harness function that raises it, such as `Sandbox._wake_accessibility`. "Known-flake records" in `docs/testing.md` gives the fields and the rules. Before you treat a failed or FLAKY check as a regression, read its record. `run.py` prints each record that applies under the check's FAILED or FLAKY line, with the cause, the remedy, the reruns it may need and the `seen` value to write when it failed again. A failure that does not match the symptom is a new failure. Fix the flake when you can, and then delete its record.
+A flake that no fix has ended yet has a known-flake record, `@known_flake(...)` from `sandbox.py`, beside the check's `@e2e(...)`. A failure of the harness that any check can show, such as an app that does not report ready, has its record on the harness function that raises it, such as `Sandbox.launch`. "Known-flake records" in `docs/testing.md` gives the fields and the rules. Before you treat a failed or FLAKY check as a regression, read its record. `run.py` prints each record that applies under the check's FAILED or FLAKY line, with the cause, the remedy, the reruns it may need and the `seen` value to write when it failed again. A failure that does not match the symptom is a new failure. Fix the flake when you can, and then delete its record.
 
 Every run checks the checks of each suite in a random order, because a check must pass in any order. The first line names the run's seed, and `run.json` keeps it. With `--repeat N`, round n uses the seed plus n - 1. To run the same orders again, give the seed: `make verify ARGS="--seed 123456"`. A rerun and an alone run use the seed of their round, and run each failed check again after the checks of its class that ran before it. So a check that fails only after another check fails again, alone too, and the run fails: it is an order bug, not a FLAKY check. Find the check that leaves its state behind, and fix that check or its Sandbox reset, not the order.
 
@@ -33,7 +33,7 @@ A suite whose name starts with `perf_` is a perf suite. It holds the speed limit
 
 While it runs, `make verify` wakes the display and holds it awake with `caffeinate -u`. While the display sleeps, the app draws no frames, and checks fail that have no bug. The screen can stay locked: a locked screen turns the display off about ten seconds after a wake, and the held `-u` assertion stops that. A single check run with `python3 -m unittest` holds no assertion, so wake the display, or run it under `caffeinate -d -u`.
 
-The runner stops a suite after 120 seconds, times the time scale, without a check starting or ending. Import, discovery, and class fixtures have the same limit. Output does not extend it. A suite can take longer than 120 seconds while its checks make progress. After a timeout, the suite has 60 seconds to clean up before the runner kills its process group. The last completed checks and the active timeout remain in the results even if cleanup cannot finish. Previous suite times set the run order, not the timeout.
+The runner stops a suite after 120 seconds, times the time scale, without a check starting or ending. Import, discovery, and class fixtures have the same limit. Output does not extend it. A suite can take longer than 120 seconds while its checks make progress. After a timeout, the suite has 60 seconds to clean up before the runner kills its process group. The last completed checks and the active timeout remain in the results even if cleanup cannot finish. Previous suite times set the run order, not the timeout. A SIGTERM that the runner did not send, for example when the terminal of the run closes, also stops the suite. Then `output.log` says `STOPPED`, not `TIMEOUT`, and the check that ran gets the status `stopped`: it did not wait too long.
 
 The runner's own tests are in `test_run.py`, beside `run.py` and not in `suites/`, because they never launch the app: they run probe suites through `run.py` and check its timeouts, reruns and FLAKY and alone verdicts. `make test` runs them, and `make verify` does not. Run them alone, from the repo root:
 
@@ -152,13 +152,13 @@ Checks run while the user works. A check must not take the keyboard focus, the m
 
 Commit a check that must stay true with the feature that it checks. Keep a one-off probe in the run directory. Do not commit it.
 
-## Accessibility permission
+## Accessibility tree
 
-SwiftUI makes the accessibility tree of an App Window only after an accessibility client outside the app asks for it. Before that, the driver sees an App Window with no elements. So `Sandbox.launch` runs `ax_wake.swift`, which asks the app for its windows, and then waits until the driver sees the elements. `Sandbox.launch` compiles it with `swiftc` into `~/Library/Application Support/MuxifyVerify/ax-wake-<hash>`, once for each version of the source. Every worktree with the same source uses the same file.
+SwiftUI makes the accessibility tree of an App Window only after an accessibility client asks the app for something. Before that, the driver sees an App Window with no elements. So at launch the Debug-only `TestDriver` asks its own app for its role, as a client, from another thread (`TestDriver.wakeAccessibility`). It does this only when `MUXIFY_TEST_DRIVER` is set. `Sandbox.launch` then waits until the driver sees the elements, and otherwise stops with the message "the driver sees no SwiftUI elements" and the `app.log` tail.
 
-macOS checks the Accessibility permission of the app that started the terminal, or the tmux server, that runs the checks. If that app has the permission, the helper needs none. If that app has no permission, or has quit, the helper starts itself again as its own responsible process, and macOS checks the helper.
+The checks need no Accessibility permission: a request to its own process needs none. An earlier helper outside the app needed one, and under heavy load macOS answered "not trusted" to it although the user had allowed it.
 
-So allow the helper once: in System Settings > Privacy & Security > Accessibility, click +, press ⌘⇧G and paste its path. Without the permission, `launch` stops with the message "the driver sees no SwiftUI elements" and the path to allow. When `ax_wake.swift` changes, the helper gets a new name, and you allow the new file.
+Do not set `AXEnhancedUserInterface` to get the tree. VoiceOver sets it, and with it WebKit moves a caret for an arrow key and does not scroll. Then `j` does not scroll the page in the `browser` suite, and the checks drive an app that a user without VoiceOver never sees.
 
 ## Sandbox guarantees
 

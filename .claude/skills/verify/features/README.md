@@ -10,7 +10,6 @@ The two lines above are for the harness itself. `make test` checks the runner, t
 ## Baseline preconditions
 
 - `make build` passes. `make verify` builds the Debug app first. `python3 -m unittest` does not.
-- The Accessibility permission is given to the `ax-wake-<hash>` helper. Without it, `run.py` stops with `nothing ran:` before a suite starts.
 - `TMUX` and `TMUX_PANE` are not in the environment. `TestDriver` refuses to start when `TMUX` is set.
 - Every suite makes its own `Sandbox`: a throwaway tmux server, Config, state database and app copy. Use no other tmux server and no other copy of Muxify.
 

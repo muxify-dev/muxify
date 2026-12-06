@@ -4,7 +4,7 @@
 
 Without a suite it runs every suite in suites/. A run of every suite is a full run. Each suite runs in its own process
 (run_suite.py) with its own Sandbox, at most JOBS at the same time, the longest first; set
-MUXIFY_VERIFY_JOBS to change JOBS. Without the Accessibility permission it stops before any suite starts.
+MUXIFY_VERIFY_JOBS to change JOBS.
 
 Only the checks that failed run again. Their rerun starts as soon as the parallel pass has started every
 suite and at most RERUN_BESIDE suites still run, one suite's rerun at a time. A check that passes then is FLAKY.
@@ -46,8 +46,8 @@ import time
 from scripts import known_flakes
 from scripts.verify import gate, report
 from scripts.verify.budget import PERF, time_limits
-from scripts.verify.run_suite import write_json
-from scripts.verify.sandbox import AX_WAKE_NOT_TRUSTED, EVIDENCE, REPO, ax_wake, new_run_id, scaled
+from scripts.verify.run_suite import TIMEOUT_MARK, write_json
+from scripts.verify.sandbox import EVIDENCE, REPO, new_run_id, scaled
 
 SUITES = REPO/'scripts/verify/suites'
 SUITES_PACKAGE = 'scripts.verify.suites.'
@@ -62,7 +62,7 @@ RERUN_BESIDE = 2
 # Both scale with MUXIFY_VERIFY_TIME_SCALE, as the waits of the checks do, so a slow check does not look stuck.
 PROGRESS_TIMEOUT = scaled(120)
 STOP_GRACE = scaled(60)
-FAILED = ('fail', 'error', 'timeout')
+FAILED = ('fail', 'error', 'timeout', 'stopped')
 # Above one process for each core, processes wait for a core, and a suite's time measures the Mac, not the suite. The
 # limits in timing.json come from full runs of 6 jobs, so the load of the run itself is already in them.
 BUSY_LOAD = os.cpu_count()
@@ -155,6 +155,8 @@ def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_
                     if now - state['checkpoint']['phase']['began'] > state['limit']:
                         state['expired'] = state['checkpoint']
                         state['stopped'] = now
+                        # run_suite.py reads it to tell this SIGTERM from one that another process sent.
+                        (state['out']/TIMEOUT_MARK).touch()
                         process.terminate()
                 elif now - state['stopped'] > stop_grace:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -346,13 +348,6 @@ def main(argv):
         sys.exit('no suite %s in %s' % (', '.join(unknown), SUITES))
     # The gate trusts only a run of every suite: a passing subset proves nothing about the others.
     full = names == every
-
-    # Without the permission every launch fails only at its deadline, so each suite would wait it out.
-    deadline = time.monotonic() + 5
-    while (probe := ax_wake(os.getpid())).returncode == AX_WAKE_NOT_TRUSTED:
-        if time.monotonic() > deadline:
-            sys.exit('nothing ran: ' + probe.stderr.strip())
-        time.sleep(.5)
 
     # While the display sleeps the apps draw no frames, so hover labels never open and checks that wait for a
     # frame time out. The assertion ends with this process. -u wakes a display that already sleeps, and held for the

@@ -21,6 +21,8 @@ SHELL = '/bin/zsh -f'
 BOARD_TOPICS = {'topic-layout-open', 'topic-layout-other'}
 # The height of the band that the "more below" pill lies in (EdgePill.height).
 PILL = 30
+# The rows that an open card lists before its "N more…" line (CardRows.limit).
+CARD_ROWS = 5
 
 
 class SidebarLayout(unittest.TestCase):
@@ -83,9 +85,14 @@ class SidebarLayout(unittest.TestCase):
                 if key.startswith('topic-') and '-session-' not in key and not key.startswith('topic-window-')
                 and not key.endswith('-more')]
 
-    def open_card(self, key):
-        """Opens a card and lists all its rows. A move of the client can open the card just before the press, and the
-        press then closes it, so the press repeats until the card stays open."""
+    def open_card(self, key, windows):
+        """Opens a card and lists all its rows, one for each of its `windows` Windows. A move of the client can open the
+        card just before the press, and the press then closes it, so the press repeats until the card stays open.
+
+        tmux makes a Session's Windows one at a time, and the app reads tmux once a second, so the card can first show
+        only some of them. The card's "N more…" line counts the rows that it does not list, so the card lists all its
+        rows only after that line counts every Window past the first CARD_ROWS."""
+        more = key + '-more'
         def opened():
             rs = self.s.wait_rows(lambda rs: self.s.has(key, rs), 'no card ' + key)
             if self.expanded(key, rs):
@@ -95,9 +102,14 @@ class SidebarLayout(unittest.TestCase):
                 return self.s.wait_rows(lambda rs: self.expanded(key, rs), key + ' did not open', seconds=2)
             except AssertionError:
                 return None
-        if self.s.has(key + '-more', wait(opened, key + ' did not open')):
-            self.s.act('press', key + '-more')
-            self.s.wait_rows(lambda rs: not self.s.has(key + '-more', rs), key + ' did not list all its rows')
+        def hidden(rs):
+            found = re.search(r'(\d+) more', self.s.row(more, rs).get('accessibilityLabel', ''))
+            return int(found.group(1)) if found else 0
+        wait(opened, key + ' did not open')
+        self.s.wait_rows(lambda rs: hidden(rs) == windows - CARD_ROWS,
+                         lambda: '%s does not count its %d Windows: %r' % (key, windows, self.s.row(more).get('accessibilityLabel')))
+        self.s.act('press', more)
+        self.s.wait_rows(lambda rs: not self.s.has(more, rs), key + ' did not list all its rows')
 
     def more_below(self, rs):
         found = re.search(r'(\d+) more below', self.s.row('topics-more-below', rs).get('accessibilityLabel', ''))
@@ -219,7 +231,7 @@ class SidebarLayout(unittest.TestCase):
         # The clean-ups run last first: the client leaves the Session before it ends.
         self.addCleanup(s.show, s.tmux('display-message', '-p', '-t', self.sessions[0] + ':', '#{window_id}'))
         s.show(windows[0])
-        self.open_card('topic-layout-sticky')
+        self.open_card('topic-layout-sticky', len(windows))
         # reveal scrolls the last row to the top of the list, so the card's header would be far above it.
         s.reveal('topic-window-' + windows[-1])
         rs = s.wait_rows(lambda rs: s.has('topic-layout-sticky', rs) and s.has('topics-list', rs), 'the card or the list left the dump')

@@ -68,6 +68,21 @@ class VerifyRunner(unittest.TestCase):
         self.assertIn('test_b', records[1]['error'])
         self.assertTrue((out/'cleaned').is_file())
 
+    def test_a_sigterm_that_run_py_did_not_send_stops_the_check_and_is_no_timeout(self):
+        status, records, out = self.run_probe('''
+            class Checks(unittest.TestCase):
+                def test_a(self): pass
+                def test_b(self):
+                    os.kill(os.getpid(), signal.SIGTERM)
+                    time.sleep(30)
+                def test_c(self): pass
+        ''', timeout=30)
+        self.assertEqual(status[0], 'failed')
+        self.assertEqual([record['status'] for record in records], ['pass', 'stopped', 'not-run'])
+        self.assertIn('a SIGTERM that run.py did not send', records[1]['error'])
+        self.assertIn('STOPPED in', (out/'output.log').read_text())
+        self.assertNotIn('TIMEOUT', (out/'output.log').read_text())
+
     def test_runner_bounds_import_discovery_and_class_fixtures(self):
         cases = {
             'import': 'time.sleep(30)\n',

@@ -1,7 +1,7 @@
 {
   "checks": 58,
   "sleeps": {
-    "scripts/verify/run.py": 2,
+    "scripts/verify/run.py": 1,
     "scripts/verify/sandbox.py": 5,
     "scripts/verify/suites/colour_report_terminal.py": 1,
     "scripts/verify/suites/hover_labels_sidebar.py": 1,

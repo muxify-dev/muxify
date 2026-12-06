@@ -44,9 +44,9 @@ This writes no run directory in `build/verify/runs/`. Its files stay in `/tmp/mu
 
 ## Doctor
 
-Run `.claude/skills/verify/scripts/doctor.sh` first, and again whenever a run looks wrong. It is read-only. It checks that `TMUX` and `TMUX_PANE` are not set, that no other verify run is busy, and it shows the Debug app, the Accessibility helper, the latest run id and the gate status. Exit 1 means do not start a run yet.
+Run `.claude/skills/verify/scripts/doctor.sh` first, and again whenever a run looks wrong. It is read-only. It checks that `TMUX` and `TMUX_PANE` are not set, that no other verify run is busy, and it shows the Debug app, the latest run id and the gate status. Exit 1 means do not start a run yet.
 
-When `run.py` prints `nothing ran:` or `launch` says `the driver sees no SwiftUI elements`, the Accessibility helper needs the permission. Tell the user the helper path from the message. Only the user can allow it, in System Settings.
+When `launch` says `the driver sees no SwiftUI elements`, the app copy did not build its accessibility tree. The checks need no Accessibility permission: when `MUXIFY_TEST_DRIVER` is set, the Debug app asks itself for its role as an accessibility client ("Accessibility tree" in `scripts/verify/README.md`). Read the `app.log` tail in the message.
 
 ## Drive
 

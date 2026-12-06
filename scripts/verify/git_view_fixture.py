@@ -23,6 +23,7 @@ Accessibility identifiers of the Git View:
                              commit's subject, a branch's name), and its value is `selected=<0|1>` and, for a
                              change or a file of the Diff files, ` status="<index><worktree>"` (`"M "`, `" M"`,
                              `"??"`) or ` status="<letter>"`, then ` base=1` on the base that W marked
+                             and ` head=1` on the branch that is checked out, as Branches last read it
     git-card                 the commit, branch, stash, comparison or folder card above a diff; its label is its
                              title, for a comparison "<base> → <selection>", or "Comparing <base>" on the base
     The toolbar's label ends with "Comparing <base>" or "<base> → <selection>" while a base is marked. A base or

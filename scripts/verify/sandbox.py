@@ -16,7 +16,6 @@ nothing deletes.
 """
 
 import fcntl
-import hashlib
 import itertools
 import json
 import math
@@ -27,7 +26,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 import uuid
@@ -40,13 +38,6 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 # and a check then runs another binary than the one it was written for, as a `codex` wrapper that adds --no-daemon did.
 PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 DEBUG_APP = REPO/'build/Build/Products/Debug/Muxify.app'
-AX_WAKE_SOURCE = REPO/'scripts/verify/ax_wake.swift'
-# The user allows the accessibility helper in System Settings once. So it lives outside /tmp, which macOS empties,
-# and its name comes from its source, so every worktree with the same source uses the same file.
-AX_WAKE_DIR = pathlib.Path.home()/'Library/Application Support/MuxifyVerify'
-# ax_wake exits with this status when macOS does not trust it. Under heavy load macOS can report this for a moment
-# for a helper that the user allowed, so only a status that lasts means the permission is missing.
-AX_WAKE_NOT_TRUSTED = 3
 LSREGISTER = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
               'LaunchServices.framework/Support/lsregister')
 BASE = pathlib.Path('/tmp/muxify-verify')
@@ -82,24 +73,6 @@ def scaled(seconds):
     """`seconds` times the time scale: every deadline and quiet period of the harness, and a bound on elapsed time where
     speed is what the check proves. `wait`, `wait_rows`, the driver and tmux_ok scale the seconds that they take."""
     return seconds * TIME_SCALE
-
-
-def ax_wake(pid):
-    """Runs ax_wake.swift against pid, after it builds the helper once."""
-    helper = AX_WAKE_DIR/('ax-wake-%s' % hashlib.sha256(AX_WAKE_SOURCE.read_bytes()).hexdigest()[:12])
-    if not helper.exists():
-        # swiftc signs the binary with its file name. Under the same name, the same source and compiler give the
-        # same code signature, so a rebuilt helper keeps its Accessibility permission.
-        AX_WAKE_DIR.mkdir(parents=True, exist_ok=True)
-        building = pathlib.Path(tempfile.mkdtemp(dir=AX_WAKE_DIR))
-        try:
-            built = subprocess.run(['swiftc', '-O', '-o', str(building/'ax-wake'), str(AX_WAKE_SOURCE)],
-                                   capture_output=True, text=True)
-            assert built.returncode == 0, 'swiftc could not build %s:\n%s' % (AX_WAKE_SOURCE, built.stderr)
-            (building/'ax-wake').replace(helper)
-        finally:
-            shutil.rmtree(building, ignore_errors=True)
-    return subprocess.run([str(helper), str(pid)], capture_output=True, text=True)
 
 
 def claim_bundle_id(name):
@@ -397,7 +370,7 @@ class Sandbox:
                 if word == 'ready' and self._runs_app(int(pid)):
                     self.pid = int(pid)
                     (self.root/'app.pid').write_text(pid)
-                    self._wake_accessibility(deadline)
+                    self._await_accessibility(deadline)
                     return self.pid
             except (FileNotFoundError, ValueError):
                 pass
@@ -407,32 +380,19 @@ class Sandbox:
         raise AssertionError('app did not report ready (%s); app.log tail:\n%s'
                              % ('running' if self._app_running() else 'exited', self.log_tail()))
 
-    @known_flake(
-        symptom=r'the driver sees no SwiftUI elements: ax_wake exit 3 not trusted',
-        cause='macOS answered AXIsProcessTrusted with false for the ax-wake helper, in three suites at the same time, '
-              "for the whole launch deadline, and true a minute later. The helper's grant in the TCC database did not "
-              'change (last modified 2026-12-02), and the helper is signed ad hoc by swiftc, so the new self-signed '
-              "certificates of the app do not play a part. A slow tccd under load is the likely cause; it is not "
-              'reproduced.',
-        certainty='guess',
-        remedy='Rerun. When every launch says "not trusted", the grant is gone: the user allows the helper path from '
-               'the message in System Settings > Privacy & Security > Accessibility. Check uptime: a load average '
-               'far above the core count makes it likelier.',
-        reruns=1,
-        seen='2026-12-05 run 20261205-121741-ff9e23',
-    )
-    def _wake_accessibility(self, deadline):
-        """Asks for the app's windows as an outside accessibility client, then waits until the driver sees the
-        SwiftUI elements. Without that request SwiftUI gives the driver an App Window with no elements."""
+    def _await_accessibility(self, deadline):
+        """Waits until the driver sees the SwiftUI elements of the App Window. At launch the app's TestDriver asks its
+        own app for its role as an accessibility client, and SwiftUI then builds the accessibility tree."""
         while True:
-            woke = ax_wake(self.pid)
             ids = [row.get('accessibilityIdentifier', '') for row in self.driver('dump')['rows']]
             # The traffic lights' cells have identifiers from the window's start (AppWindows.register), before SwiftUI
             # builds its tree, so they do not show that the tree is there.
             if any(key and not key.startswith('traffic-light-') for key in ids):
                 return
-            assert time.monotonic() < deadline, ('the driver sees no SwiftUI elements: ax_wake exit %d %s'
-                                                 % (woke.returncode, woke.stderr.strip()))
+            assert time.monotonic() < deadline, (
+                'the driver sees no SwiftUI elements: the App Window has no accessibility tree. '
+                'TestDriver.wakeAccessibility asks the app for its role as a client only when MUXIFY_TEST_DRIVER is '
+                'set; app.log tail:\n%s' % self.log_tail())
             time.sleep(.2)
 
     def restart_app(self, args=()):

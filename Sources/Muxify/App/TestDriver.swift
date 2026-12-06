@@ -48,6 +48,7 @@ enum TestDriver {
             exit(1)
         }
         isRunning = true
+        wakeAccessibility()
 
         // A verify run keeps the app in the background; without this, App Nap
         // throttles the timer and every command waits seconds.
@@ -62,6 +63,27 @@ enum TestDriver {
         self.timer = timer
         watchStalls(folder)
         try? "ready \(getpid())".write(to: folder.appendingPathComponent("ready"), atomically: true, encoding: .utf8)
+    }
+
+    /// The checks read the app through SwiftUI's accessibility tree, and SwiftUI builds it only after an accessibility
+    /// client asks the app for something. So the driver asks its own app for its role, as a client, from another
+    /// thread: the main thread answers it once the app runs. A request to its own process needs no Accessibility
+    /// permission, and once one is answered, SwiftUI builds the tree of every window, the later ones too.
+    /// Do not set AXEnhancedUserInterface for this, as VoiceOver does: with it WebKit moves a caret for an arrow key
+    /// and does not scroll, so the checks would drive an app that a user without VoiceOver never sees.
+    private static func wakeAccessibility() {
+        let application = AXUIElementCreateApplication(getpid())
+        Thread.detachNewThread {
+            var result = AXError.failure
+            // Until the app runs its main loop, the request fails at once with kAXErrorNotImplemented.
+            for _ in 0..<600 {
+                var role: CFTypeRef?
+                result = AXUIElementCopyAttributeValue(application, kAXRoleAttribute as CFString, &role)
+                if result == .success { return }
+                Thread.sleep(forTimeInterval: 0.1)
+            }
+            NSLog("muxify test driver: the app did not answer its own accessibility request: AXError %d", result.rawValue)
+        }
     }
 
     /// The driver only runs against a throwaway tmux server: TMUX_TMPDIR must
@@ -1061,7 +1083,12 @@ enum TestDriver {
         return objects.map { object in
             var row: [String: String] = [:]
             for key in Selectors.rowKeys {
-                if let value = value(object, NSSelectorFromString(key)) { row[key] = String(describing: value) }
+                // An attributed title, such as the header's Environment button's, describes its colour with the
+                // address of a CGColor, which changes each time SwiftUI draws the view again. Its text alone keeps a
+                // dump the same until the UI changes, so a `Changed` wait does not wake for no change.
+                if let value = value(object, NSSelectorFromString(key)) {
+                    row[key] = (value as? NSAttributedString)?.string ?? String(describing: value)
+                }
             }
             // A struct, which `value` cannot return; key-value coding boxes it. Screen points, origin at the bottom left.
             if object.responds(to: NSSelectorFromString("accessibilityFrame")),

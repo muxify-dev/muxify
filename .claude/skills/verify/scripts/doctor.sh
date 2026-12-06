@@ -26,9 +26,6 @@ else
   echo "ok         no other verify run"
 fi
 
-helper=$(ls "$HOME/Library/Application Support/MuxifyVerify/" 2>/dev/null | grep '^ax-wake-' | tail -1)
-echo "note       Accessibility helper: ${helper:-none compiled yet}. run.py stops with 'nothing ran:' when it has no permission"
-
 last=$(ls -t "$repo/build/verify/runs" 2>/dev/null | head -1)
 echo "note       latest run: ${last:-none}"
 (cd "$repo" && python3 -m scripts.verify.gate | sed 's/^/note       /')

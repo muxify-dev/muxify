@@ -3,14 +3,16 @@
     python3 -m scripts.verify.run_suite <suite> <out-dir> [--shuffle SEED] [id ...]
 
 run.py starts one of these for each suite. <out-dir>/results.json lists every check with its status
-(pass, fail, error, skip, timeout or not-run), its seconds and its error. An id selects a check, or
+(pass, fail, error, skip, timeout, stopped or not-run), its seconds and its error. An id selects a check, or
 every check in a class or module, and the checks of its class that run before it in the order of SEED: a
 rerun of a check that fails only after another check keeps that check before it, so it fails again. The
 Sandbox of the suite copies its app logs to <out-dir>, because run.py names that folder in
 MUXIFY_VERIFY_EVIDENCE.
 
-SIGTERM is the progress timeout of run.py: the check that runs gets the status timeout and the
-stack where it waited, the class cleanups tear the Sandbox down, and results.json is written.
+SIGTERM stops the suite: the check that runs gets the stack where it waited, the class cleanups tear the
+Sandbox down, and results.json is written. The check's status is timeout when run.py sent the SIGTERM for its
+progress timeout, because run.py writes <out-dir>/timeout first. Else another process sent it, for example when
+the terminal of the run closed, and the status is stopped: the check did not wait too long.
 """
 
 import importlib
@@ -24,8 +26,12 @@ import traceback
 import unittest
 
 
-class TimedOut(KeyboardInterrupt):
+class Stopped(KeyboardInterrupt):
     """A KeyboardInterrupt, because unittest catches every other exception and goes on to the next check."""
+
+
+# run.py writes this file in the out-dir just before it sends SIGTERM for its progress timeout.
+TIMEOUT_MARK = 'timeout'
 
 
 def write_json(path, value):
@@ -147,7 +153,7 @@ def main(argv):
         checkpoint()
 
     def stop(_, frame):
-        raise TimedOut(dict(state['phase']), ''.join(traceback.format_stack(frame)))
+        raise Stopped(dict(state['phase']), ''.join(traceback.format_stack(frame)))
 
     signal.signal(signal.SIGTERM, stop)
     checkpoint()
@@ -165,14 +171,18 @@ def main(argv):
         state['expected'] = [test.id() for test in found]
         progress()
         runner.run(unittest.TestSuite(found))
-    except TimedOut as timeout:
+    except Stopped as stopped:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
-        phase, stack = timeout.args
+        phase, stack = stopped.args
         id = phase['check'] or module_name
-        state['records'][id] = dict(check=id, status='timeout', seconds=round(time.monotonic() - phase['began'], 2),
-                                    error='run.py stopped the suite without progress; it waited here:\n' + stack)
+        if (out/TIMEOUT_MARK).exists():
+            status, why = 'timeout', 'run.py stopped the suite without progress'
+        else:
+            status, why = 'stopped', 'a SIGTERM that run.py did not send stopped the suite'
+        state['records'][id] = dict(check=id, status=status, seconds=round(time.monotonic() - phase['began'], 2),
+                                    error=why + '; it waited here:\n' + stack)
         checkpoint()
-        print('\nTIMEOUT in %s' % id, flush=True)
+        print('\n%s in %s: %s' % (status.upper(), id, why), flush=True)
         try:
             for cls in {type(test) for test in found}:
                 cls.doClassCleanups()

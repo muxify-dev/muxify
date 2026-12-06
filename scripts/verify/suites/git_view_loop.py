@@ -36,11 +36,20 @@ class GitViewLoop(GitViewFixture):
         self.git('add', name)
         self.git('commit', '-q', '-m', message)
 
-    def to_branches(self):
-        """Reads the repository again and shows Branches. R renames in Branches, so it comes first, from Changes."""
+    def to_branches(self, head):
+        """Reads the repository again and shows Branches, once they show `head` checked out. R renames in Branches, so
+        it comes first, from Changes.
+
+        git checks a branch out before the app reads the repository again, and the app reads Branches apart from
+        Changes. Until Branches show the checkout, M and space act on the branch that was checked out before: M on it
+        opens no menu, and space on it does nothing."""
         self.key('1')
         self.key('shift+r')
         self.go_to('3')
+        self.s.wait_rows(lambda rs: 'head=1' in self.s.row('git-row-branch:' + head, rs).get('accessibilityValue', ''),
+                         lambda: 'Branches do not show %s checked out: %s' % (head, [
+                             (row['accessibilityIdentifier'], row.get('accessibilityValue'))
+                             for row in self.rows_with_prefix('git-row-branch:', self.s.rows())]), seconds=10)
 
     def change_status(self, name, rs=None):
         return self.status(self.s.row('git-row-change:' + name, rs))
@@ -157,25 +166,25 @@ class GitViewLoop(GitViewFixture):
                          'the commit box stays open, or Changes still list tracked.txt', seconds=10)
 
         # A branch: n in Branches asks for its name and checks it out. It gets a commit that main then also changes.
-        self.to_branches()
+        self.to_branches('main')
         self.select_row('git-row-branch:main')
         self.key('n')
         self.answer_prompt("New branch name (branch is off of 'main')", BRANCH)
         wait(lambda: self.head() == BRANCH, 'n did not check out the new branch', seconds=10)
         self.commit_with_git('conflict.txt', 'side\n', 'side change')
         # space on main checks it out again.
-        self.to_branches()
+        self.to_branches(BRANCH)
         self.select_row('git-row-branch:main')
         self.key('space')
         wait(lambda: self.head() == 'main', 'space did not check out main', seconds=10)
         self.commit_with_git('conflict.txt', 'main\n', 'main change')
 
         # A merge that conflicts: M then n stays in progress and says so.
-        self.to_branches()
+        self.to_branches('main')
         self.select_row('git-row-branch:' + BRANCH)
         self.key('shift+m')
         self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == "Merge '%s' into 'main'" % BRANCH,
-                         'shift+m did not open the merge menu')
+                         lambda: 'shift+m did not open the merge menu: %s' % self.s.row('git-write-error').get('accessibilityValue'))
         self.s.act('action', 'git-menu', 'n')
         rs = self.s.wait_rows(lambda rs: self.s.has('git-write-error', rs), 'the conflicting merge did not say so', seconds=10)
         self.assertIn("Merging '%s' into 'main' conflicted" % BRANCH, self.s.row('git-write-error', rs).get('accessibilityValue', ''))
