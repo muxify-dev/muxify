@@ -148,9 +148,11 @@ public struct TopicTransaction {
 
     /// The app's save of a Topic's remembered Sessions: a plain update of `sessions`, with no check of what another
     /// writer put there since the app's snapshot, so the last write wins. False, and nothing written, when the Topic is
-    /// gone from the records: a save never brings a forgotten Topic back.
+    /// gone from the records or Settled. A save never brings a forgotten Topic back. A save never changes what Settle
+    /// remembered: the Settle of another process saves the record before it stops the Sessions, so a writer that read
+    /// the Topic as open sees them stop and would save no Sessions over Settle's.
     public mutating func remember(_ sessions: [JSONValue], of id: String) throws -> Bool {
-        guard records.contains(where: { $0.id == id }) else { return false }
+        guard let record = records.first(where: { $0.id == id }), record.settledAt == nil else { return false }
         try update(id) { $0.sessions = sessions }
         return true
     }

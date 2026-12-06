@@ -57,6 +57,23 @@ final class RememberedSessionsTests: XCTestCase {
         XCTAssertEqual(try store.read().records, [])
     }
 
+    func testASaveFromARecordReadBeforeAnotherProcessSettledKeepsTheSettledSessions() throws {
+        let state = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: state) }
+        let store = TopicStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"))
+        let live = snapshot(["a"])
+        let open = try XCTUnwrap(TopicRecord(id: "topic").remembering(live, order: .oldestFirst))
+        try store.write { try $0.create(open) }
+        // The Host Server settles the Topic for the phone: it saves the record, then stops the Session.
+        try store.write { try $0.update("topic") { $0.settledAt = "2026-12-06T18:05:57Z" } }
+        let stopped = TmuxSnapshot(windows: [], clients: [], panes: [], lastWindowID: nil, serverRunning: true)
+        // The app still reads the Topic as open, and sees the Session that it saw before stop.
+        let stale = try XCTUnwrap(open.remembering(stopped, order: .oldestFirst, previously: live.windows))
+        XCTAssertEqual(stale.sessions, [])
+        XCTAssertFalse(try store.write { try $0.remember(stale.sessions, of: "topic") })
+        XCTAssertEqual(try store.read().records.first?.sessions, open.sessions, "Reopen finds the Session that Settle remembered")
+    }
+
     func testUnknownSessionFieldsAndWorktreeBranchSurviveSnapshotUpdates() throws {
         let data = Data(#"{"id":"topic","sessions":[{"id":"$a","name":"a","directory":"/work/a","repository_path":"/main","worktree_path":"/work/a","branch":"fix","future_session":42,"windows":[{"window_id":"@a","future_window":{"large":18446744073709551615}}]}]}"#.utf8)
         let original = try JSONDecoder().decode(TopicRecord.self, from: data)

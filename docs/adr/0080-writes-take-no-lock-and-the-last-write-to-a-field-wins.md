@@ -16,6 +16,7 @@ The record lock kept one whole-file write from losing another's change. A transa
 
 - A write changes only the columns that its plan changed, in one transaction. A Tag change during a Settle keeps both.
 - The app's remembered-Session save is a plain update of `sessions`. It no longer checks that `sessions` is unchanged since it read it.
+- The remembered-Session save writes nothing onto a Settled record. A Settle from another process, such as the Host Server for the phone, saves the record before it stops the Sessions. The app, which still reads the Topic as open, then sees the Sessions stop and would save no Sessions over the ones Settle remembered, so Reopen would find none.
 - Two Topics made at the same moment with the same title can get the same slug. The slug has no UNIQUE constraint. The second Topic's Session then fails to start with tmux's duplicate-session error, and the request fails.
 - A Muxify Worktree's `path` is UNIQUE. A second Worktree at the same path fails in `git worktree add` or at the insert, and is not retried.
 - Two edits of one Topic at the same moment can leave it out of step with tmux, such as a Settled Topic that lists a live Session. Nothing guards this beyond the membership check at confirm time.
