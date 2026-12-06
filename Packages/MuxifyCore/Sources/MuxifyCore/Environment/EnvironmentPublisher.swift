@@ -832,16 +832,16 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     static let subscriptionName = "muxify"
 
     /// Every field of the snapshot that changes without a notification, over every Session, Window and Pane. No
-    /// comma: in `#{W:…}` and `#{P:…}` a second format after a comma is the active item's.
+    /// comma outside a nested `#{…}`: in `#{W:…}` and `#{P:…}` a second format after a comma is the active item's.
     static let subscriptionFormat: String = {
-        let fields = { (names: [String]) in names.map { "#{\($0)}" }.joined(separator: Tmux.separator) }
+        let fields = { (names: [String]) in names.map { $0.hasPrefix("#{") ? $0 : "#{\($0)}" }.joined(separator: Tmux.separator) }
         let session = fields(["session_id", "session_name", "session_activity", "session_path", "@muxify_topic",
                               "@muxify_lock", "@muxify_session_id"])
         let window = fields(["window_id", "window_index", "window_name", "window_active", "window_panes",
                              "window_bell_flag", "window_layout", "window_zoomed_flag", "window_last_flag", Tmux.tabsOption,
                              Tmux.activeTabOption, Tmux.shownOption, Tmux.maximizeOption, Tmux.openOption,
                              Tmux.lastWindowOption, Tmux.agentOption])
-        let pane = fields(["pane_id", "pane_index", "pane_active", "pane_title", "pane_current_path",
+        let pane = fields(["pane_id", "pane_index", "pane_active", "pane_title", Tmux.paneFolder,
                            "pane_current_command", "pane_tty", Tmux.agentOption, Tmux.agentStatusOption,
                            Tmux.agentUnreadOption, Tmux.agentConversationOption, Tmux.agentLauncherOption,
                            Tmux.resumeCommandOption, Tmux.resumePIDOption, Tmux.agentAdapterOption])

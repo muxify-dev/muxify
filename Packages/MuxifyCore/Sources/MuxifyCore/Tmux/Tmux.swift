@@ -340,6 +340,13 @@ public enum Tmux {
 
     public static let separator = "\u{241F}"
 
+    /// A pane's folder, as a tmux format. `pane_current_path` is the folder of the pane's foreground program, and tmux
+    /// gives it empty while no program runs there: for a moment after tmux starts the pane, longer on a busy Mac, and
+    /// after the program ends. Then the folder that the pane started in counts, and on a tmux with no
+    /// `pane_start_path`, the Session's folder. An empty folder became `-c ""`, which starts a Window in the folder of
+    /// the program that asked tmux.
+    public static let paneFolder = "#{?pane_current_path,#{pane_current_path},#{?pane_start_path,#{pane_start_path},#{session_path}}}"
+
     /// The tmux for a caller with no server to ask: the first on `$PATH`, so the user's own choice wins, then the
     /// usual folders for an app that starts with a short `$PATH`. `TmuxServer.binary` prefers the server's own.
     private static func locateBinary() -> String? {
@@ -395,7 +402,7 @@ public enum Tmux {
         let s = separator
         let windowFormat = [
             "W", "#{window_id}", "#{session_id}", "#{session_name}", "#{window_index}",
-            "#{window_name}", "#{pane_title}", "#{pane_current_path}", "#{pane_current_command}",
+            "#{window_name}", "#{pane_title}", paneFolder, "#{pane_current_command}",
             "#{window_active}", "#{window_panes}", "#{window_bell_flag}", "#{session_activity}",
             "#{\(tabsOption)}", "#{\(activeTabOption)}", "#{\(shownOption)}", "#{\(openOption)}",
             "#{\(lastWindowOption)}", "#{\(agentOption)}", "#{@muxify_topic}", "#{session_path}", "#{pane_id}", "#{pane_start_command}",
@@ -407,7 +414,7 @@ public enum Tmux {
         let paneFormat = [
             "P", "#{pane_id}", "#{window_id}", "#{pane_current_command}",
             "#{\(agentOption)}", "#{\(agentStatusOption)}", "#{\(agentUnreadOption)}", "#{\(agentConversationOption)}",
-            "#{pane_index}", "#{pane_active}", "#{pane_current_path}", "#{pane_title}", "#{pane_tty}", "#{\(agentTranscriptOption)}",
+            "#{pane_index}", "#{pane_active}", paneFolder, "#{pane_title}", "#{pane_tty}", "#{\(agentTranscriptOption)}",
             "#{\(agentLauncherOption)}", "#{\(resumeCommandOption)}", "#{\(resumePIDOption)}", "#{\(agentAdapterOption)}",
         ].joined(separator: s)
 

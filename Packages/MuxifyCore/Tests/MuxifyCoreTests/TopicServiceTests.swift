@@ -1919,6 +1919,29 @@ final class TopicServiceSessionTests: TopicServiceTestCase {
         XCTAssertEqual(beside.session?.rawValue, before.sessionID)
     }
 
+    /// tmux has no current path for a pane whose program is not running: just after tmux starts it, under load, and
+    /// after it ends. An ended pane has none every time, so it stands for the start of a Session on a busy Mac.
+    func testNewWindowBesideAPaneWithNoRunningProgramStartsInTheFolderThatPaneStartedIn() throws {
+        let id = try topicWithSession("Ended", at: sessionPath.folder.path, using: service())
+        let before = try XCTUnwrap(try server.snapshot().windows.first { $0.topicID == id })
+        try server.run(["set-option", "-g", "remain-on-exit", "on"])
+        let shell = try XCTUnwrap(pid_t(try server.run(["display-message", "-p", "-t", before.id, "#{pane_pid}"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        kill(shell, SIGKILL)
+        eventually("the pane's program did not end") {
+            (try? server.run(["display-message", "-p", "-t", before.id, "#{pane_dead}"]))?.hasPrefix("1") == true
+        }
+        XCTAssertEqual(Folder.local(try XCTUnwrap(try server.snapshot().windows.first { $0.id == before.id }).path),
+                       sessionPath.folder, "the Window's folder is not the one its pane started in")
+
+        _ = try change(service().handle(EnvironmentRequest(.newWindow(command: ["sh", "-c", "pwd -P > ended.txt; sleep 600"]),
+                                                           target: .topic(.id(id)))))
+        let file = (sessionPath.folder.path as NSString).appendingPathComponent("ended.txt")
+        eventually("the new Window did not start in the Session's folder") {
+            (try? String(contentsOfFile: file, encoding: .utf8)) == sessionPath.folder.real + "\n"
+        }
+    }
+
     func testNewWindowInATopicWithNoneOrSeveralLiveSessionsFailsAndChangesNothing() throws {
         let empty = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Nothing yet")))).topicID)
         let windows = try server.snapshot().windows.count

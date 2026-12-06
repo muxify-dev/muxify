@@ -63,13 +63,13 @@ final class ViewCommandWireTests: XCTestCase {
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .switchClient(client: "/dev/t", target: "$1:@2")),
                        ["switch-client", "-Z", "-c", "/dev/t", "-t", "$1:@2"])
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .splitPane(target: "%1", side: .up)),
-                       ["split-window", "-v", "-b", "-t", "%1", "-c", "#{pane_current_path}"])
+                       ["split-window", "-v", "-b", "-t", "%1", "-c", Tmux.paneFolder])
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .splitPane(target: "%1", side: .down, full: true)),
-                       ["split-window", "-v", "-f", "-t", "%1", "-c", "#{pane_current_path}"])
+                       ["split-window", "-v", "-f", "-t", "%1", "-c", Tmux.paneFolder])
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .splitPane(target: "%1", side: .right, full: true)),
-                       ["split-window", "-h", "-f", "-t", "%1", "-c", "#{pane_current_path}"])
+                       ["split-window", "-h", "-f", "-t", "%1", "-c", Tmux.paneFolder])
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .splitPane(target: "%1", side: .right, full: false)),
-                       ["split-window", "-h", "-t", "%1", "-c", "#{pane_current_path}"])
+                       ["split-window", "-h", "-t", "%1", "-c", Tmux.paneFolder])
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .resizePane(target: "%1", by: .border(.left, cells: 10))),
                        ["resize-pane", "-L", "-t", "%1", "10"])
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .setAgentUnread([PaneUnread(pane: "%1", unread: true), PaneUnread(pane: "%2", unread: false)])),

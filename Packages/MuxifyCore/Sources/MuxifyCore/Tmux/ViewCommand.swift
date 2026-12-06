@@ -264,7 +264,7 @@ public struct ViewCommandExecutor {
             case .down: ["-v"]
             }
             let flags = sideFlags + (full == true ? ["-f"] : [])
-            return ["split-window"] + flags + ["-t", target, "-c", directory ?? "#{pane_current_path}"]
+            return ["split-window"] + flags + ["-t", target, "-c", directory ?? Tmux.paneFolder]
         case .resizePane(let target, .zoom):
             return ["resize-pane", "-Z", "-t", target]
         case .resizePane(let target, .border(let direction, let cells)):
