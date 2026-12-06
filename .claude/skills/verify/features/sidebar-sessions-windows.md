@@ -2,7 +2,7 @@
 
 The Sidebar shows the user's Sessions and Windows. The user swipes between the Topics page and the Sessions page, selects and drags Window rows, and reads a hover label on a row whose title is cut off. When a Session's last Window closes, the Terminal opens another Session. The header shows the Session name and the Windows.
 
-Suites: `sidebar_layout` `sidebar_pager_scroll` `sidebar_swipe` `window_order_sidebar` `hover_labels_sidebar` `local_session_end` `header_navigation` `tmux_events` `topics_cards_sidebar`
+Suites: `sidebar_layout` `sidebar_pager_scroll` `sidebar_swipe` `window_order_sidebar` `hover_labels_sidebar` `local_session_end` `header_navigation` `tmux_events` `perf_tmux_refresh` `topics_cards_sidebar`
 Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sources/Muxify/UI/HeaderWindowSelector.swift` `Sources/Muxify/UI/Environment*` `Sources/Muxify/UI/RowMark.swift` `Sources/Muxify/UI/ScrollDriver.swift` `Sources/Muxify/UI/SwitchPace.swift` `Sources/Muxify/UI/WindowDragArea.swift` `Sources/Muxify/Tmux/*` `Sources/Muxify/Workspace/WindowNavigation.swift` `Sources/Muxify/Workspace/PaneFinder.swift` `Sources/Muxify/Workspace/FocusRule.swift` `Sources/Muxify/Workspace/ObservedCache.swift` `Sources/Muxify/Workspace/ConnectionCleanup.swift` `Sources/MuxifyCLI/Session*`
 
 ## Sub-features
@@ -14,7 +14,7 @@ Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sourc
 - `window-close` follows tmux to the Window it chose after the shown Window closes, a row of the `seam:tmux-client` check (`topics_cards_sidebar`).
 - `session-end` opens another Session when the last Window of a Local or Remote Session closes, and closes Muxify after the last Session. A detach or a stopped server keeps Muxify open (`local_session_end`, Local and Remote rows).
 - `header` shows the Session name and the Window list in the titlebar (`header_navigation`).
-- `tmux-events` listens to tmux through one control Client, and a rename, a new or closed Window, a checkout, the active Pane's folder and a Topic option reach the Sidebar and the header (`tmux_events`).
+- `tmux-events` listens to tmux through one control Client, and a rename, a new or closed Window, a checkout, the active Pane's folder and a Topic option reach the Sidebar and the header (`tmux_events`). How soon a Topic option and a Topic record reach the card is `perf_tmux_refresh`.
 
 ## How to get to it (user POV)
 

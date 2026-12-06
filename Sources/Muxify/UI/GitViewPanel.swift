@@ -789,7 +789,8 @@ private struct GitListRow: View {
     }
 
     /// `selected=1 status="M "`: whether the row is the selection, and a
-    /// change's or file's two status letters; ` base=1` on the base, ` copied=1` on a copied commit.
+    /// change's or file's two status letters; ` base=1` on the base, ` copied=1` on a copied commit, ` head=1` on the
+    /// branch with the checkmark, the one checked out as the Branches list last read it.
     private func accessibilityValue(_ item: GitView.Item, isSelected: Bool) -> String {
         let status: String? = switch item {
         case .change(let change): String(change.index) + String(change.worktree)
@@ -797,9 +798,11 @@ private struct GitListRow: View {
         case .folder, .commit, .stash, .branch: nil
         }
         let copied: Bool = if case .commit(let commit) = item { gitView.isCopied(commit) } else { false }
+        let isHead: Bool = if case .branch(let branch) = item { branch.isHead } else { false }
         return "selected=\(isSelected ? 1 : 0)" + (status.map { " status=\"\($0)\"" } ?? "")
             + (item.id == gitView.base?.id ? " base=1" : "")
             + (copied ? " copied=1" : "")
+            + (isHead ? " head=1" : "")
     }
 
     @ViewBuilder

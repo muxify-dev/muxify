@@ -232,8 +232,11 @@ struct SidebarPages<Topics: View, Sessions: View>: NSViewRepresentable {
         slide.updates += 1
         #endif
         slide.pages = view
-        view.hosts[0].rootView = AnyView(topics.environment(\.self, context.environment))
-        view.hosts[1].rootView = AnyView(sessions.environment(\.self, context.environment))
+        // A fixed identity on each root makes SwiftUI build the page's accessibility elements when an assistive app
+        // first reads them. Without one, a page at rest before that read, as when VoiceOver or the verify driver
+        // starts after the window, has no elements until its content changes.
+        view.hosts[0].rootView = AnyView(topics.environment(\.self, context.environment).id(0))
+        view.hosts[1].rootView = AnyView(sessions.environment(\.self, context.environment).id(1))
     }
 }
 

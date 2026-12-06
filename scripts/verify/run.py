@@ -1,21 +1,37 @@
 """Runs verify suites side by side, judges each check, keeps the evidence, and runs the gate.
 
-    python3 -m scripts.verify.run [--repeat N] [--shuffle] [suite ...]
+    python3 -m scripts.verify.run [--repeat N] [--seed N] [suite ...]
 
 Without a suite it runs every suite in suites/. A run of every suite is a full run. Each suite runs in its own process
 (run_suite.py) with its own Sandbox, at most JOBS at the same time, the longest first; set
-MUXIFY_VERIFY_JOBS to change JOBS. Without the Accessibility permission it stops before any suite starts.
+MUXIFY_VERIFY_JOBS to change JOBS.
 
 Only the checks that failed run again. Their rerun starts as soon as the parallel pass has started every
 suite and at most RERUN_BESIDE suites still run, one suite's rerun at a time. A check that passes then is FLAKY.
 A check that fails in a rerun that ran beside another suite runs once more, fully alone, after everything else;
-only a check that fails alone is failed. A suite that stops making progress reaches its timeout, and the
-check that ran gets the status timeout. --repeat N runs the selection N times, and --shuffle shuffles
-the order of the checks in each suite, with a seed that the output names.
+only a check that fails alone is failed. A perf suite, whose name starts with PERF, holds speed limits; it and its
+rerun run alone, after every other suite and rerun has ended, so they measure the app and not the load of the suites
+beside them. A suite that stops making progress reaches its timeout, and the
+check that ran gets the status timeout. --repeat N runs the selection N times.
+
+Every run shuffles the order of the checks in each suite, so a check that passes only after another one fails in
+some run. The run takes a new seed, prints it first and keeps it in run.json; round n uses seed + n - 1. --seed N
+runs the same orders again. A rerun and an alone run use the seed of their round, and run each check again after the
+checks of its class that ran before it (run_suite.py): a check that failed because of the order fails again, and only
+a change in load or time can make it pass, which is FLAKY.
 
 Each run keeps its evidence in RUNS/<run-id>/: per suite the output, results.json and the app logs.
 Nothing deletes it. REPORTS/<run-id>.html shows it per check. The exit status is 1 when a check
-fails, and, for a full run, when the gate fails.
+fails, when a check is FLAKY and no known-flake record excuses it, and, for a full run, when the gate fails.
+
+Each suite has a time limit in timing.json. When a suite passes in the parallel pass and takes longer than its limit,
+the runner prints SLOW and keeps it in run.json (`slow`). This is only a warning: the exit status stays the same. When
+the 1-minute load average at the suite's start or end is above BUSY_LOAD, the runner does not judge the time.
+
+A known-flake record (scripts/known_flakes.py) excuses a FLAKY check when the check's first failure shows the
+record's symptom and the check passed within the record's reruns: 1, the rerun, or 2, the alone run too. For each
+failed or FLAKY check the runner prints the records that apply to it: the check's own and each harness record whose
+symptom the failure shows. A full run with a FLAKY check that no record excuses fails the gate.
 """
 
 import json
@@ -27,11 +43,14 @@ import subprocess
 import sys
 import time
 
+from scripts import known_flakes
 from scripts.verify import gate, report
-from scripts.verify.run_suite import write_json
-from scripts.verify.sandbox import AX_WAKE_NOT_TRUSTED, EVIDENCE, REPO, ax_wake, new_run_id
+from scripts.verify.budget import PERF, time_limits
+from scripts.verify.run_suite import TIMEOUT_MARK, write_json
+from scripts.verify.sandbox import EVIDENCE, REPO, new_run_id, scaled
 
 SUITES = REPO/'scripts/verify/suites'
+SUITES_PACKAGE = 'scripts.verify.suites.'
 RUNS = gate.EVIDENCE/'runs'
 REPORTS = gate.EVIDENCE/'reports'
 TIMINGS = gate.EVIDENCE/'timings.json'
@@ -40,9 +59,13 @@ TIMINGS = gate.EVIDENCE/'timings.json'
 JOBS = 6
 # A rerun that starts beside this many suites still running saves their tail time, and is nearly alone.
 RERUN_BESIDE = 2
-PROGRESS_TIMEOUT = 120
-STOP_GRACE = 60
-FAILED = ('fail', 'error', 'timeout')
+# Both scale with MUXIFY_VERIFY_TIME_SCALE, as the waits of the checks do, so a slow check does not look stuck.
+PROGRESS_TIMEOUT = scaled(120)
+STOP_GRACE = scaled(60)
+FAILED = ('fail', 'error', 'timeout', 'stopped')
+# Above one process for each core, processes wait for a core, and a suite's time measures the Mac, not the suite. The
+# limits in timing.json come from full runs of 6 jobs, so the load of the run itself is already in them.
+BUSY_LOAD = os.cpu_count()
 
 
 class Job(NamedTuple):
@@ -91,14 +114,20 @@ def finish_timeout(state, now):
                                        shuffle=frozen['shuffle'], checks=checks))
 
 
+def alone(suite):
+    """Whether the suite runs with no other suite beside it, in the parallel pass and in its rerun: a perf suite."""
+    return suite.startswith(PERF)
+
+
 def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_TIMEOUT, stop_grace=STOP_GRACE):
     """Runs each Job. A job waits until it and every running job allow one more suite beside them; the jobs that allow
-    the most go first, so a job that must be alone runs after the others. When a job ends, then(job, outcome) gives
+    the most go first, so a job that must be alone runs after the others, and a perf suite after every other job that
+    must be alone. When a job ends, then(job, outcome) gives
     the jobs that follow it. Returns per out: dict(status, seconds, timeout, crowd), with status ok, failed or timeout
     and crowd the most other suites that ran beside it at one time."""
     waiting, running, ended = list(starts), {}, {}
     while waiting or running:
-        waiting.sort(key=lambda job: -job.beside)
+        waiting.sort(key=lambda job: (-job.beside, alone(job.suite)))
         while waiting and all(len(running) <= other.beside for other in [waiting[0]] + [state['job'] for state in running.values()]):
             job = waiting.pop(0)
             job.out.mkdir(parents=True, exist_ok=True)
@@ -109,10 +138,10 @@ def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_
                 # A session of its own, so a suite that ignores the stop dies with all its children.
                 process = subprocess.Popen(command, cwd=REPO, stdout=handle, stderr=subprocess.STDOUT,
                                            env=dict(os.environ, **{EVIDENCE: str(job.out)}), start_new_session=True)
-            began = time.monotonic()
+            began, load = time.monotonic(), os.getloadavg()[0]
             checkpoint = dict(phase=dict(check=None, began=began), records={}, expected=[], shuffle=job.seed)
             running[process] = dict(job=job, suite=job.suite, out=job.out, began=began, limit=timeout, stopped=None,
-                                    checkpoint=checkpoint, expired=None, crowd=0)
+                                    checkpoint=checkpoint, expired=None, crowd=0, load=load)
         for state in running.values():
             state['crowd'] = max(state['crowd'], len(running) - 1)
         now = time.monotonic()
@@ -126,6 +155,8 @@ def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_
                     if now - state['checkpoint']['phase']['began'] > state['limit']:
                         state['expired'] = state['checkpoint']
                         state['stopped'] = now
+                        # run_suite.py reads it to tell this SIGTERM from one that another process sent.
+                        (state['out']/TIMEOUT_MARK).touch()
                         process.terminate()
                 elif now - state['stopped'] > stop_grace:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -135,13 +166,25 @@ def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_
             status = 'timeout' if state['stopped'] is not None else 'ok' if process.returncode == 0 else 'failed'
             if state['stopped'] is not None:
                 finish_timeout(state, now)
-            outcome = ended[state['out']] = dict(status=status, seconds=seconds, timeout=state['limit'], crowd=state['crowd'])
+            outcome = ended[state['out']] = dict(status=status, seconds=seconds, timeout=state['limit'], crowd=state['crowd'],
+                                                 load=[state['load'], os.getloadavg()[0]])
             bad = [short(record['check']) for record in results(state['out']) if record['status'] in FAILED]
             print('%-7s %-30s %5.1f s  (at %4.0f s)%s' % (status.upper() if status != 'ok' else 'ok', state['out'].name,
                   seconds, now - clock, '  %s' % ', '.join(bad) if bad else ''), flush=True)
             waiting += then(state['job'], outcome)
         time.sleep(.2)
     return ended
+
+
+def pace(seconds, limit, load, busy):
+    """How the time of a passed suite compares with its limit: 'SLOW' above it, 'within' at or below it, and 'busy'
+    when the 1-minute load average at the suite's start or end was above busy, so its time is not judged. None for a
+    suite with no limit."""
+    if limit is None:
+        return None
+    if max(load) > busy:
+        return 'busy'
+    return 'SLOW' if seconds > limit else 'within'
 
 
 def rerun_target(id):
@@ -174,41 +217,103 @@ def judged(record, again):
     return dict(check=id, first=record, rerun=rerun, verdict=verdict)
 
 
+def reruns_needed(id, outs):
+    """How many reruns the check took to pass, the first in which it passed, from the records of each rerun in order;
+    None when no rerun passed it."""
+    for number, again in enumerate(outs, 1):
+        own = [other for other in again if other['check'] == id]
+        rerun = own if own or id.endswith(')') else [other for other in again if covers(rerun_target(id), other['check'])]
+        if rerun and all(other['status'] in ('pass', 'skip') for other in rerun):
+            return number
+    return None
+
+
+def suite_id(id):
+    """The id of a check without its package, as a known-flake record names it: suite.Class.test_name."""
+    return id.split(SUITES_PACKAGE, 1)[-1]
+
+
+def known_flake(check, records):
+    """The known-flake record that excuses a FLAKY check: its own record, or one of the harness, whose symptom its
+    first failure shows, and whose reruns are as many as the check needed. None when no record excuses it."""
+    message = check['first'].get('error') or ''
+    for record in records:
+        if (record['test'] in (None, suite_id(check['check'])) and known_flakes.matches(record, message)
+                and check.get('reruns') is not None and check['reruns'] <= record['reruns']):
+            return record
+    return None
+
+
+def unexcused(checks, records):
+    """The FLAKY checks that fail the run: each that no known-flake record excuses in every round where it was FLAKY."""
+    return sorted({check['check'] for check in checks if check['verdict'] == 'FLAKY' and not known_flake(check, records)})
+
+
+def guidance(check, records, run_id):
+    """The lines of each record that applies to a failed or FLAKY check: its own, and each harness record whose
+    symptom the failure shows."""
+    message = check['first'].get('error') or ''
+    lines = []
+    for record in records:
+        if record['test'] == suite_id(check['check']) or record['test'] is None and known_flakes.matches(record, message):
+            lines += known_flakes.describe(record, message, 'run ' + run_id)
+    return lines
+
+
 def failed_targets(records):
     """The checks of a run to run again: what failed or did not run, a fixture error as the class it names."""
     return sorted({rerun_target(record['check']) for record in records if record['status'] in FAILED + ('not-run',)})
 
 
-def run_round(names, round_dir, jobs, seed, timings):
+def run_round(names, round_dir, jobs, seed, timings, limits):
     """One parallel pass over the suites, and the reruns of what failed. Returns the suite summaries."""
     clock = time.monotonic()
+    paces = {}
     # Suites with no recorded time first: they may be long, and this run learns their time.
     order = sorted(names, key=lambda name: -timings.get(name, float('inf')))
     reruns = {name: [] for name in names}
 
     def then(job, outcome):
+        # Only a whole suite that passed is judged: a rerun runs some of its checks, and a failed check waits out its
+        # deadlines.
+        if not job.ids and outcome['status'] == 'ok' and job.suite in limits:
+            limit, load = scaled(limits[job.suite]), [round(value, 1) for value in outcome['load']]
+            verdict = pace(outcome['seconds'], limit, load, BUSY_LOAD)
+            paces[job.suite] = dict(verdict=verdict, limit=limit, load=load)
+            if verdict == 'SLOW':
+                print('SLOW    %-30s %5.1f s, limit %g s (timing.json): a warning, the run does not fail'
+                      % (job.suite, outcome['seconds'], limit), flush=True)
+            elif verdict == 'busy':
+                print('load too high to judge the time of %s: load %g, above %d' % (job.suite, max(load), BUSY_LOAD),
+                      flush=True)
         ids = failed_targets(results(job.out)) if outcome['status'] != 'ok' else []
+        # A rerun also runs the checks before its targets; only a target that fails again, or a crash of the whole
+        # suite, runs alone.
+        ids = [id for id in ids if not job.ids or any(covers(target, id) or covers(id, target) for target in job.ids)]
         if not ids or (job.ids and outcome['crowd'] == 0):
             return []
-        follow = Job(job.suite, round_dir/(job.suite + ('.alone' if job.ids else '.rerun')), ids, None,
-                     0 if job.ids else RERUN_BESIDE)
+        follow = Job(job.suite, round_dir/(job.suite + ('.alone' if job.ids else '.rerun')), ids, job.seed,
+                     0 if job.ids or alone(job.suite) else RERUN_BESIDE)
         reruns[job.suite].append(follow.out)
-        print('running again %s: %s (%d)' % ('alone' if job.ids else 'beside at most %d' % RERUN_BESIDE,
+        print('running again %s: %s (%d)' % ('beside at most %d' % follow.beside if follow.beside else 'alone',
                                              job.suite, len(ids)), flush=True)
         return [follow]
 
-    ended = run_suites([Job(name, round_dir/name, [], seed, jobs - 1) for name in order], clock, then=then)
+    ended = run_suites([Job(name, round_dir/name, [], seed, 0 if alone(name) else jobs - 1) for name in order], clock,
+                       then=then)
 
     suites = []
     for name in order:
         outcome = ended[round_dir/name]
         # A later rerun judges the checks it ran; a check that passed in an earlier one keeps that pass.
+        outs = [results(out) for out in reruns[name]]
         records = []
-        for out in reruns[name]:
-            records = [record for record in records if record['status'] in ('pass', 'skip')] + results(out)
-        checks = [judged(record, records) for record in results(round_dir/name)]
+        for again in outs:
+            records = [record for record in records if record['status'] in ('pass', 'skip')] + again
+        checks = [dict(judged(record, records), reruns=reruns_needed(record['check'], outs))
+                  for record in results(round_dir/name)]
         suites.append(dict(suite=name, status=outcome['status'], seconds=round(outcome['seconds'], 1),
-                           timeout=outcome['timeout'],
+                           timeout=outcome['timeout'], pace=paces.get(name),
                            dir=str((round_dir/name).relative_to(gate.EVIDENCE)),
                            reruns=[dict(status=ended[out]['status'], beside=ended[out]['crowd'],
                                         dir=str(out.relative_to(gate.EVIDENCE))) for out in reruns[name]],
@@ -221,20 +326,21 @@ def run_round(names, round_dir, jobs, seed, timings):
 
 
 def parse(argv):
-    repeat, shuffle, names = 1, False, []
+    """The rounds, the seed of the first round (new for each run without --seed) and the suites."""
+    repeat, seed, names = 1, random.randrange(1 << 30), []
     args = iter(argv)
     for arg in args:
         if arg == '--repeat':
             repeat = int(next(args))
-        elif arg == '--shuffle':
-            shuffle = True
+        elif arg == '--seed':
+            seed = int(next(args))
         else:
             names.append(arg)
-    return repeat, shuffle, names
+    return repeat, seed, names
 
 
 def main(argv):
-    repeat, shuffle, names = parse(argv)
+    repeat, seed, names = parse(argv)
     every = sorted(path.stem for path in SUITES.glob('*.py'))
     names = sorted(set(names or every))
     unknown = [name for name in names if name not in every]
@@ -242,13 +348,6 @@ def main(argv):
         sys.exit('no suite %s in %s' % (', '.join(unknown), SUITES))
     # The gate trusts only a run of every suite: a passing subset proves nothing about the others.
     full = names == every
-
-    # Without the permission every launch fails only at its deadline, so each suite would wait it out.
-    deadline = time.monotonic() + 5
-    while (probe := ax_wake(os.getpid())).returncode == AX_WAKE_NOT_TRUSTED:
-        if time.monotonic() > deadline:
-            sys.exit('nothing ran: ' + probe.stderr.strip())
-        time.sleep(.5)
 
     # While the display sleeps the apps draw no frames, so hover labels never open and checks that wait for a
     # frame time out. The assertion ends with this process. -u wakes a display that already sleeps, and held for the
@@ -263,49 +362,68 @@ def main(argv):
         timings = json.loads(TIMINGS.read_text())
     except (FileNotFoundError, ValueError):
         timings = {}
+    limits = time_limits()
     tree = gate.tree_state()
     clock, started = time.monotonic(), time.strftime(gate.TIME)
-    print('run %s: %d suites%s, %d jobs, evidence in %s' % (run_id, len(names), ' (full)' if full else '', jobs,
-                                                            run_dir), flush=True)
+    print('run %s: %d suites%s, %d jobs, seed %d, evidence in %s' % (run_id, len(names), ' (full)' if full else '',
+                                                                     jobs, seed, run_dir), flush=True)
 
     rounds = []
     for number in range(1, repeat + 1):
-        seed = random.randrange(1 << 30) if shuffle else None
-        if repeat > 1 or seed is not None:
-            print('round %d of %d%s' % (number, repeat, ', shuffle seed %d' % seed if seed is not None else ''), flush=True)
+        if repeat > 1:
+            print('round %d of %d, seed %d' % (number, repeat, seed + number - 1), flush=True)
         round_dir = run_dir/('round-%d' % number) if repeat > 1 else run_dir
-        suites = run_round(names, round_dir, jobs, seed, timings)
+        suites = run_round(names, round_dir, jobs, seed + number - 1, timings, limits)
         TIMINGS.write_text(json.dumps(timings, indent=2, sort_keys=True))
-        rounds.append(dict(number=number, seed=seed, suites=suites))
+        rounds.append(dict(number=number, seed=seed + number - 1, suites=suites))
 
-    verdicts = [(check['verdict'], check['check']) for one in rounds for suite in one['suites'] for check in suite['checks']]
-    failed = sorted({check for status, check in verdicts if status == 'failed'})
-    flaky = sorted({check for status, check in verdicts if status == 'FLAKY'})
+    judged_checks = [check for one in rounds for suite in one['suites'] for check in suite['checks']]
+    failed = sorted({check['check'] for check in judged_checks if check['verdict'] == 'failed'})
+    flaky = sorted({check['check'] for check in judged_checks if check['verdict'] == 'FLAKY'})
+    slow = [dict(suite=suite['suite'], seconds=suite['seconds'], limit=suite['pace']['limit'],
+                 load=suite['pace']['load'], round=one['number'])
+            for one in rounds for suite in one['suites'] if suite['pace'] and suite['pace']['verdict'] == 'SLOW']
+    records = [record for record, _ in known_flakes.e2e_records()]
+    unknown = unexcused(judged_checks, records)
     if full:
         if gate.tree_state()['files'] == tree['files']:
-            gate.record_full_run(run_id, tree, passed=not failed)
+            gate.record_full_run(run_id, tree, passed=not failed and not unknown)
         else:
             print('the tree changed during the run, so this run does not count for the gate')
     problems = gate.problems()
 
     summary = dict(run=run_id, started=started, seconds=round(time.monotonic() - clock), tree=tree, full=full,
-                   jobs=jobs, repeat=repeat, rounds=rounds, failed=failed, flaky=flaky,
+                   jobs=jobs, repeat=repeat, seed=seed, rounds=rounds, failed=failed, flaky=flaky, unknown_flaky=unknown,
+                   slow=slow,
                    gate=dict(problems=problems, counted=full))
     (run_dir/'run.json').write_text(json.dumps(summary, indent=2))
     REPORTS.mkdir(parents=True, exist_ok=True)
     page = REPORTS/(run_id + '.html')
     page.write_text(report.render(summary))
 
-    for check in flaky:
-        print('FLAKY   %s' % check)
-    for check in failed:
-        print('FAILED  %s' % check)
+    told = set()
+    for check in sorted((check for check in judged_checks if check['verdict'] in ('FLAKY', 'failed')),
+                        key=lambda check: (check['verdict'] != 'FLAKY', check['check'])):
+        if (check['verdict'], check['check']) in told:
+            continue
+        told.add((check['verdict'], check['check']))
+        if check['verdict'] == 'FLAKY':
+            print('FLAKY   %s%s' % (check['check'], '  (a known flake)' if check['check'] not in unknown
+                                    else '  (no known-flake record excuses it: this fails the run)'))
+        else:
+            print('FAILED  %s' % check['check'])
+        for line in guidance(check, records, run_id):
+            print(line)
     print('%d suites in %.0f s: %s' % (len(names), time.monotonic() - clock, '; '.join(
-        ['%d checks failed' % len(failed)] * bool(failed) + ['%d FLAKY' % len(flaky)] * bool(flaky)) or 'all passed'))
+        ['%d checks failed' % len(failed)] * bool(failed) + ['%d FLAKY' % len(flaky)] * bool(flaky)
+        + ['%d of them with no known-flake record' % len(unknown)] * bool(unknown)) or 'all passed'))
+    if slow:
+        print('%d suites over their time limit in timing.json (a warning, the run does not fail): %s'
+              % (len(slow), ', '.join('%s %.1f s of %g s' % (one['suite'], one['seconds'], one['limit']) for one in slow)))
     print('verify gate%s: %s' % ('' if full else ' (a subset run: not part of its status)',
                                  'FAILED\n' + '\n'.join('  - ' + problem for problem in problems) if problems else 'passed'))
     print('report: %s' % page)
-    return 1 if failed or (full and problems) else 0
+    return 1 if failed or unknown or (full and problems) else 0
 
 
 if __name__ == '__main__':

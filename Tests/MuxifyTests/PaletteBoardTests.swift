@@ -151,6 +151,18 @@ final class PaletteBoardTests: XCTestCase {
         XCTAssertNotEqual(try app.record("end-cur")?.order, benched, "Move Topic Up did not change the order")
     }
 
+    func testAMoveTopicUpPressQueuedBehindAPressPastTheEndStillMakesItsStep() async throws {
+        let app = try AppHarness(self, topics: [Topic.topic("back-a", order: -500), Topic.topic("back-z", order: -300)])
+        try await app.showTopic("back-cur", order: -400)
+        // The first Down steps past back-z and the second across the Bench line; the third has no card to pass when it
+        // runs. The Up press waits in the queue behind it, and makes its own step.
+        for _ in 0..<3 { app.keys.press("⌥⌘↓") }
+        app.keys.press("⌥⌘↑")
+        await app.sent(3)
+        XCTAssertEqual(app.link.requests.last, EnvironmentRequest(.unbenchTopic, target: .topic(.id("back-cur"))),
+                       "a Down press past the end dropped the Up press queued after it: \(app.link.requests)")
+    }
+
     func testANoTopicSessionOpenedFromGoToShowsAsOneCardAfterTheOpenTopicsAndGoesWhenATopicWindowShows() async throws {
         let app = try AppHarness(self, topics: [Topic.topic("sw-slot-open"), Topic.topic("sw-slot-settled", settledAt: "2031-01-01T10:00:00Z")])
         let topicWindow = try app.session("sw-slot-open", topic: "sw-slot-open")

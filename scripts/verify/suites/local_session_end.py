@@ -11,7 +11,7 @@ import signal
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, alive, wait, e2e
+from scripts.verify.sandbox import Sandbox, alive, wait, e2e, scaled
 
 
 class LocalSessionEnd(unittest.TestCase):
@@ -87,7 +87,7 @@ exec /bin/sh -c "$command"
         tty, _ = self.client()
         self.s.tmux('detach-client', '-t', tty)
         wait(lambda: any(r.get('accessibilityValue') == shown for r in self.s.rows()), 'the app does not show the detach')
-        time.sleep(3)  # absence: the app attaches no Client to another Session after the detach.
+        time.sleep(scaled(3))  # absence: the app attaches no Client to another Session after the detach.
         clients = self.s.tmux_ok('list-clients', '-F', '#{client_control_mode}').stdout.split()
         self.assertNotIn('0', clients, 'a detach opened another Session')
         self.assertTrue(alive(self.s.pid), 'a detach closed Muxify')
@@ -127,8 +127,9 @@ exec /bin/sh -c "$command"
             window = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'journey-remote-detached', '/bin/sh')
             tty, _ = self.client()
             self.s.tmux('switch-client', '-c', tty, '-t', window)
-            wait(lambda: self.s.row('header-session-name').get('accessibilityValue') == 'journey-remote-detached',
-                 lambda: 'the app does not show journey-remote-detached: it shows %s' % self.s.row('header-session-name'))
+            self.s.wait_rows(
+                lambda rs: self.s.row('header-session-name', rs).get('accessibilityValue') == 'journey-remote-detached',
+                lambda: 'the app does not show journey-remote-detached: it shows %s' % self.s.row('header-session-name'))
             self.assert_detach_keeps_the_session('Detached from remote tmux.')
             self.s.act('press', 'retry-connection')
             self.client()
@@ -137,8 +138,9 @@ exec /bin/sh -c "$command"
             window = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'journey-remote-last', '/bin/sh')
             tty, _ = self.client()
             self.s.tmux('switch-client', '-c', tty, '-t', window)
-            wait(lambda: self.s.row('header-session-name').get('accessibilityValue') == 'journey-remote-last',
-                 lambda: 'the app does not show journey-remote-last: it shows %s' % self.s.row('header-session-name'))
+            self.s.wait_rows(
+                lambda rs: self.s.row('header-session-name', rs).get('accessibilityValue') == 'journey-remote-last',
+                lambda: 'the app does not show journey-remote-last: it shows %s' % self.s.row('header-session-name'))
             self.close_the_last_session(window)
 
     def close_the_last_session(self, window):

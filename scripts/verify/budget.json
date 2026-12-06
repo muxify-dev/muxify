@@ -1,16 +1,10 @@
 {
-  "checks": 57,
+  "checks": 58,
   "sleeps": {
-    "scripts/verify/run.py": 2,
+    "scripts/verify/run.py": 1,
     "scripts/verify/sandbox.py": 5,
-    "scripts/verify/suites/agents_unread.py": 1,
-    "scripts/verify/suites/chat_view.py": 1,
-    "scripts/verify/suites/chat_view_approvals.py": 1,
-    "scripts/verify/suites/colour_report_terminal.py": 3,
-    "scripts/verify/suites/hover_labels_sidebar.py": 2,
-    "scripts/verify/suites/session_paths_palette.py": 1,
-    "scripts/verify/suites/sidebar_pager_scroll.py": 2,
-    "scripts/verify/suites/tmux_events.py": 2,
+    "scripts/verify/suites/colour_report_terminal.py": 1,
+    "scripts/verify/suites/hover_labels_sidebar.py": 1,
     "scripts/verify/suites/update.py": 2
   }
 }

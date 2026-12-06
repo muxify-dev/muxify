@@ -13,11 +13,12 @@ import sys
 import time
 import unittest
 
-from scripts.verify.sandbox import REPO, Sandbox, wait, e2e
+from scripts.verify.sandbox import REPO, Sandbox, wait, e2e, scaled
 
 PROBE = REPO/'scripts/verify/fixtures/colour_probe.py'
 # The report of another screen: Muxify's own Terminal in the sandbox is never pure white.
 OTHER = 'rgb:ffff/ffff/ffff'
+TMUX_UNREPORTED = 'rgb:0000/0000/0000'
 
 
 class ColourReportTerminal(unittest.TestCase):
@@ -33,10 +34,11 @@ class ColourReportTerminal(unittest.TestCase):
         wait(lambda: '@muxify_client_' in cls.sandbox.tmux('show-options', '-s'), 'Muxify did not register its Client')
         cls.sandbox.show(cls.window('base-colours'))
         # The Listener writes the report once it sits in the Terminal's Session, which at launch is after it found the
-        # Terminal's Client, so the first answers can be tmux's own: Muxify's colours are the answer that stays.
-        wait(lambda: cls.answers('base-colours'), 'the shown Session answered no colour')
-        time.sleep(3)
-        cls.muxify = wait(lambda: cls.settled(cls.answers('base-colours')), 'the shown Session answered no settled colour')
+        # Terminal's Client, so the first answers can be tmux's own: Muxify's colours are the answer that stays. tmux
+        # answers black for a Pane that no screen reported, and Muxify's Dracula is not black.
+        cls.muxify = wait(lambda: (lambda colour: colour if colour != TMUX_UNREPORTED else None)(
+            cls.settled(cls.answers('base-colours'))),
+                          lambda: 'the shown Session answered no settled colour: %s' % cls.lines('base-colours')[-5:])
         assert cls.muxify != OTHER, 'the Terminal is white, so a check cannot tell the reports apart'
 
     @classmethod
@@ -87,14 +89,15 @@ class ColourReportTerminal(unittest.TestCase):
         self.addCleanup(screen.terminate)
         other_pane = self.sandbox.tmux('display-message', '-p', '-t', session + ':.1', '#{pane_id}').strip()
         # A focus change within half a second of Muxify's switch counts as Muxify's own.
-        time.sleep(1)
+        time.sleep(scaled(1))
 
         self.report_other_colour(session, screen)
         screen.stdin.write(('select-pane -t %s\n' % other_pane).encode())
         screen.stdin.flush()
         wait(lambda: self.sandbox.tmux('display-message', '-p', '-t', session + ':', '#{pane_id}').strip() == other_pane,
              'the other screen did not select its Pane')
-        time.sleep(2)
+        # absence: Muxify writes no colours for a focus change that another screen made.
+        time.sleep(scaled(2))
         self.assertEqual(self.answers(session)[-1:], [OTHER],
                          'Muxify wrote its colours for a focus change that another screen made: %s' % self.lines(session)[-5:])
 

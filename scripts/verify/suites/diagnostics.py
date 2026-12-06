@@ -9,7 +9,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e
+from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e, scaled
 
 CONFIG = 'diagnostics:\n  enabled: %s\nsessions:\n  diagnostics_probe: 1\n'
 CLI = DEBUG_APP/'Contents/Resources/bin/muxify'
@@ -114,7 +114,7 @@ class Diagnostics(unittest.TestCase):
         # A busy stall spins a thread off the main thread: a Burst with no freeze. Launch can make a Burst of its own
         # that takes the minute's one Burst sample, so the spin goes on until a Burst's sample is written.
         self.addCleanup(self.settle_samples)
-        deadline = time.monotonic() + 70
+        deadline = time.monotonic() + scaled(70)
         while not finished_samples(self.logs, 'burst') and time.monotonic() < deadline:
             self.s.act('stall', seconds=5, busy=True)
         sample = sorted(wait(lambda: finished_samples(self.logs, 'burst'), 'no finished Burst sample in %s' % self.logs, 10))[0]
@@ -141,7 +141,7 @@ class Diagnostics(unittest.TestCase):
         self.assertEqual([], probe, 'the display-link probe wrote lines with no diagnostics.display_links')
         # Under load, sample can start recording seconds after the app starts it, when the first stall has ended.
         # Stalling on until the sample is written keeps the main thread in the stall while it records.
-        deadline = time.monotonic() + 20
+        deadline = time.monotonic() + scaled(20)
         while not finished_samples(self.logs, 'freeze') - before and time.monotonic() < deadline:
             self.s.act('stall', seconds=1.5)
         name = sorted(wait(lambda: finished_samples(self.logs, 'freeze') - before,

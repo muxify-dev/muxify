@@ -23,7 +23,7 @@ table { border-collapse: collapse; width: 100%; } td, th { text-align: left; ver
         border-bottom: 1px solid var(--line); } th { font-weight: 600; }
 td { overflow-wrap: anywhere; } a { color: inherit; }
 .box { border: 1px solid var(--line); border-left-width: 5px; border-radius: 6px; padding: 10px 14px; margin: 12px 0; }
-.pass { color: var(--pass); border-color: var(--pass); } .failed, .fail, .error, .timeout { color: var(--fail);
+.pass { color: var(--pass); border-color: var(--pass); } .failed, .fail, .error, .timeout, .stopped { color: var(--fail);
         border-color: var(--fail); } .FLAKY { color: var(--flaky); border-color: var(--flaky); }
 .skip, .not-run { color: var(--other); } .box > * { color: var(--fg); } .box > b:first-child { color: inherit; }
 .tag { font-weight: 600; font-size: 12px; } details summary { cursor: pointer; }

@@ -17,7 +17,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import REPO, Sandbox, alive, wait, e2e
+from scripts.verify.sandbox import REPO, Sandbox, alive, wait, e2e, scaled
 
 MENU_BAR = REPO/'scripts/verify/fixtures/app_window_menu_bar.txt'
 LAUNCH_ARGS = ['-sidebarVisible', 'YES']
@@ -250,7 +250,7 @@ exec /bin/sh -c "$command"
         wait(lambda: len(self.settings_windows()) == 1, lambda: 'Settings… opened %s' % self.settings_windows())
         self.s.act('menu', path=['Muxify', 'Settings…'])
         # absence: the second Settings… opens no second window.
-        time.sleep(2)
+        time.sleep(scaled(2))
         self.assertEqual(len(self.settings_windows()), 1, 'a second Settings… opened another window: %s' % self.settings_windows())
 
     def permissions_opens_a_row_for_each_grant(self):

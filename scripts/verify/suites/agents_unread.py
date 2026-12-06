@@ -8,7 +8,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import e2e, wait
+from scripts.verify.sandbox import e2e, wait, scaled
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 
@@ -46,7 +46,8 @@ class AgentsUnread(TopicsSidebar):
         app's next reads of tmux."""
         self.assert_read(*read)
         self.assert_unread(*unread)
-        time.sleep(2.2)
+        # absence: no mark flips at the app's next reads of tmux.
+        time.sleep(scaled(2.2))
         self.assertEqual([self.unread(pane) for pane in [*read, *unread]], [False] * len(read) + [True] * len(unread))
 
     def search(self, palette, query, key):

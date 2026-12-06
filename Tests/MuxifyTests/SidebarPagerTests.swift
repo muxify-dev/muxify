@@ -315,6 +315,14 @@ final class SidebarPagerTests: XCTestCase {
     /// A swipe, a committed mode and a change of motion move layers and tell AppKit which page takes input. A page's
     /// root does not depend on the mode, and a card draws the Hints that move with the mode in an overlay of its own,
     /// so no card's body runs again on either page.
+    // known-flake symptom: a swipe or a mode commit ran the cards' bodies again
+    // known-flake cause (guess): every card body on both pages runs again (6 to 15, and the Sidebar cards 2 to 7), as
+    //   for a change of the environment from outside the test, not for one step of the swipe. A probe that counted the
+    //   bodies after each step did not fail in 10 runs under make test-stress; the failures came on a busy Mac.
+    // known-flake remedy: rerun it alone. If it fails again, or the counts grow by less than a whole page of cards,
+    //   a page's root or a card now reads the mode: that is a regression, not this flake.
+    // known-flake reruns: 1
+    // known-flake seen: 2026-12-05 make test-stress 20261205-161043
     func testASwipeAndAModeCommitRunNoCardBodiesWhileNewContentStillReachesItsPage() {
         let pages = pages
         let slide = pages.slide

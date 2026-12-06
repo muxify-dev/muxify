@@ -526,8 +526,9 @@ final class TopicServiceTests: TopicServiceTestCase {
         let windows = try server.snapshot().windows.filter { $0.topicID == id }.sorted { $0.index < $1.index }
         XCTAssertEqual(windows.map(\.sessionName), ["game/ship", "game/ship"])
         XCTAssertEqual(windows.map(\.name), ["notes", "logs"])
-        // tmux reports /tmp as /private/tmp.
-        XCTAssertEqual(windows.map { ($0.path as NSString).resolvingSymlinksInPath }, [sessionPath.folder.path, root.path])
+        // tmux names a Pane's path only once the Pane's shell runs, so a snapshot just after the reopen can hold "".
+        try waitForPath(sessionPath.folder.path, of: windows[0].id)
+        try waitForPath(root.path, of: windows[1].id)
         XCTAssertEqual(reopened.shown, WindowID(rawValue: windows[0].id).map { .window($0) })
     }
 

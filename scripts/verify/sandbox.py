@@ -16,9 +16,9 @@ nothing deletes.
 """
 
 import fcntl
-import hashlib
 import itertools
 import json
+import math
 import os
 import pathlib
 import re
@@ -26,11 +26,11 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.parse
 import uuid
 
+from scripts import known_flakes
 from scripts.verify import budget
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
@@ -38,13 +38,6 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 # and a check then runs another binary than the one it was written for, as a `codex` wrapper that adds --no-daemon did.
 PATH = '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin'
 DEBUG_APP = REPO/'build/Build/Products/Debug/Muxify.app'
-AX_WAKE_SOURCE = REPO/'scripts/verify/ax_wake.swift'
-# The user allows the accessibility helper in System Settings once. So it lives outside /tmp, which macOS empties,
-# and its name comes from its source, so every worktree with the same source uses the same file.
-AX_WAKE_DIR = pathlib.Path.home()/'Library/Application Support/MuxifyVerify'
-# ax_wake exits with this status when macOS does not trust it. Under heavy load macOS can report this for a moment
-# for a helper that the user allowed, so only a status that lasts means the permission is missing.
-AX_WAKE_NOT_TRUSTED = 3
 LSREGISTER = ('/System/Library/Frameworks/CoreServices.framework/Frameworks/'
               'LaunchServices.framework/Support/lsregister')
 BASE = pathlib.Path('/tmp/muxify-verify')
@@ -58,24 +51,28 @@ SLOTS = BASE/'.slots'
 OWNERLESS_GRACE = 60
 # run.py names a folder in build/verify/runs/ here; teardown copies the app logs of its own run into it.
 EVIDENCE = 'MUXIFY_VERIFY_EVIDENCE'
+# The longest the app holds a dump wait whose dump has not changed. A predicate can read tmux or a file beside the
+# rows, so it looks again at least this often.
+UNCHANGED_HOLD = .5
 
 
-def ax_wake(pid):
-    """Runs ax_wake.swift against pid, after it builds the helper once."""
-    helper = AX_WAKE_DIR/('ax-wake-%s' % hashlib.sha256(AX_WAKE_SOURCE.read_bytes()).hexdigest()[:12])
-    if not helper.exists():
-        # swiftc signs the binary with its file name. Under the same name, the same source and compiler give the
-        # same code signature, so a rebuilt helper keeps its Accessibility permission.
-        AX_WAKE_DIR.mkdir(parents=True, exist_ok=True)
-        building = pathlib.Path(tempfile.mkdtemp(dir=AX_WAKE_DIR))
-        try:
-            built = subprocess.run(['swiftc', '-O', '-o', str(building/'ax-wake'), str(AX_WAKE_SOURCE)],
-                                   capture_output=True, text=True)
-            assert built.returncode == 0, 'swiftc could not build %s:\n%s' % (AX_WAKE_SOURCE, built.stderr)
-            (building/'ax-wake').replace(helper)
-        finally:
-            shutil.rmtree(building, ignore_errors=True)
-    return subprocess.run([str(helper), str(pid)], capture_output=True, text=True)
+def time_scale(environment):
+    """The scale that `environment` sets with MUXIFY_VERIFY_TIME_SCALE, as MUXIFY_TEST_TIME_SCALE sets the Swift tests'.
+    Unset, empty, not a number or below 1 means 1, so a run on a quiet Mac fails fast."""
+    try:
+        scale = float(environment.get('MUXIFY_VERIFY_TIME_SCALE', '').strip())
+    except ValueError:
+        return 1.0
+    return scale if math.isfinite(scale) and scale >= 1 else 1.0
+
+
+TIME_SCALE = time_scale(os.environ)
+
+
+def scaled(seconds):
+    """`seconds` times the time scale: every deadline and quiet period of the harness, and a bound on elapsed time where
+    speed is what the check proves. `wait`, `wait_rows`, the driver and tmux_ok scale the seconds that they take."""
+    return seconds * TIME_SCALE
 
 
 def claim_bundle_id(name):
@@ -103,6 +100,21 @@ def claim_bundle_id(name):
 
 def new_run_id():
     return time.strftime('%Y%m%d-%H%M%S') + '-' + uuid.uuid4().hex[:6]
+
+
+def known_flake(**fields):
+    """Records a flake that no fix has ended yet, at the check that shows it, or at the harness function that raises
+    it for any check: @known_flake(symptom=..., cause=..., certainty=..., remedy=..., reruns=..., seen=...). The fields
+    are in scripts/known_flakes.py. run.py prints the record when the check fails, and lets a FLAKY verdict pass the
+    gate only when the failure matches the symptom and the check passed within `reruns`. `make test` lints it."""
+    wrong = known_flakes.problems_of(fields)
+    if wrong:
+        raise ValueError('known_flake: %s' % '; '.join(wrong))
+
+    def mark(function):
+        function.known_flake = fields
+        return function
+    return mark
 
 
 class Sandbox:
@@ -141,7 +153,7 @@ class Sandbox:
         # The user's zsh startup files replace XDG_CONFIG_HOME, so a Pane with their shell reads their Config.
         self.app_env = dict(TMUX_TMPDIR=str(self.root/'tmux'), XDG_CONFIG_HOME=str(self.root/'config'),
                             XDG_STATE_HOME=str(self.root/'state'), MUXIFY_RUNTIME_DIR=str(self.root/'run'),
-                            MUXIFY_TEST_DRIVER=str(self.driver_dir),
+                            MUXIFY_TEST_DRIVER=str(self.driver_dir), MUXIFY_VERIFY_TIME_SCALE=str(TIME_SCALE),
                             PATH=PATH, SHELL='/bin/sh')
         self.env = dict(os.environ, **self.app_env)
         # tmux uses the socket in $TMUX before TMUX_TMPDIR.
@@ -292,7 +304,7 @@ class Sandbox:
     def _terminate(self, pids, grace=5):
         for pid in pids:
             _signal(pid, signal.SIGTERM)
-        deadline = time.monotonic() + grace
+        deadline = time.monotonic() + scaled(grace)
         while time.monotonic() < deadline and any(alive(pid) for pid in pids):
             time.sleep(.1)
         for pid in pids:
@@ -310,8 +322,10 @@ class Sandbox:
         return subprocess.check_output(self._tmux_command(args), env=dict(self.env, **(env or {})), text=True).strip()
 
     def tmux_ok(self, *args, timeout=None):
-        """The finished tmux command, whatever its status. Past `timeout` seconds it raises TimeoutExpired."""
-        return subprocess.run(self._tmux_command(args), env=self.env, capture_output=True, text=True, timeout=timeout)
+        """The finished tmux command, whatever its status. Past `timeout` seconds, times the time scale, it raises
+        TimeoutExpired."""
+        return subprocess.run(self._tmux_command(args), env=self.env, capture_output=True, text=True,
+                              timeout=None if timeout is None else scaled(timeout))
 
     def tmux_client(self, session, terminal):
         """Starts a plain Client on a PTY owned by the check."""
@@ -349,14 +363,14 @@ class Sandbox:
         environment = [arg for item in self.app_env.items() for arg in ('--env', '%s=%s' % item)]
         subprocess.run(['open', '-g', '-n', *(['-F'] if fresh else []), *environment, '--stdout', log, '--stderr', log,
                         str(self.app), '--args', *args], env=self.env, check=True, capture_output=True)
-        deadline = time.monotonic() + timeout
+        deadline = time.monotonic() + scaled(timeout)
         while time.monotonic() < deadline:
             try:
                 word, pid = ready.read_text().split()
                 if word == 'ready' and self._runs_app(int(pid)):
                     self.pid = int(pid)
                     (self.root/'app.pid').write_text(pid)
-                    self._wake_accessibility(deadline)
+                    self._await_accessibility(deadline)
                     return self.pid
             except (FileNotFoundError, ValueError):
                 pass
@@ -366,18 +380,19 @@ class Sandbox:
         raise AssertionError('app did not report ready (%s); app.log tail:\n%s'
                              % ('running' if self._app_running() else 'exited', self.log_tail()))
 
-    def _wake_accessibility(self, deadline):
-        """Asks for the app's windows as an outside accessibility client, then waits until the driver sees the
-        SwiftUI elements. Without that request SwiftUI gives the driver an App Window with no elements."""
+    def _await_accessibility(self, deadline):
+        """Waits until the driver sees the SwiftUI elements of the App Window. At launch the app's TestDriver asks its
+        own app for its role as an accessibility client, and SwiftUI then builds the accessibility tree."""
         while True:
-            woke = ax_wake(self.pid)
             ids = [row.get('accessibilityIdentifier', '') for row in self.driver('dump')['rows']]
             # The traffic lights' cells have identifiers from the window's start (AppWindows.register), before SwiftUI
             # builds its tree, so they do not show that the tree is there.
             if any(key and not key.startswith('traffic-light-') for key in ids):
                 return
-            assert time.monotonic() < deadline, ('the driver sees no SwiftUI elements: ax_wake exit %d %s'
-                                                 % (woke.returncode, woke.stderr.strip()))
+            assert time.monotonic() < deadline, (
+                'the driver sees no SwiftUI elements: the App Window has no accessibility tree. '
+                'TestDriver.wakeAccessibility asks the app for its role as a client only when MUXIFY_TEST_DRIVER is '
+                'set; app.log tail:\n%s' % self.log_tail())
             time.sleep(.2)
 
     def restart_app(self, args=()):
@@ -395,7 +410,7 @@ class Sandbox:
         # A tell to an app that does not run starts it first.
         assert app is not None, 'no app to quit'
         subprocess.run(['osascript', '-e', 'tell application id "%s" to quit' % self.bundle_id],
-                       check=True, capture_output=True, timeout=timeout)
+                       check=True, capture_output=True, timeout=scaled(timeout))
         wait(lambda: not alive(app), 'the app did not exit after the quit Apple event', timeout)
 
     def _app_running(self):
@@ -410,21 +425,42 @@ class Sandbox:
     # driver
 
     def driver(self, command, target='', text=None, timeout=15, **options):
+        """Runs a driver command and returns its result. `timeout` is in seconds times the time scale."""
+        return self.answer(self.send(command, target, text, **options), timeout)
+
+    def send(self, command, target='', text=None, **options):
+        """Hands the driver a command and returns its nonce at once. With `taken` and `answer`, a check can act while
+        the command runs, as one that starts a `watch` and then the change that it watches."""
         nonce = str(uuid.uuid4())
         request = dict(nonce=nonce, command=command, target=target, pid=self.pid, text=text or '', **options)
+        # The last answer can be a big dump. Without it, each look of `answer` is a stat until the new answer comes.
+        (self.driver_dir/'result.json').unlink(missing_ok=True)
         temporary = self.driver_dir/'command.tmp'
         temporary.write_text(json.dumps(request))
         temporary.replace(self.driver_dir/'command.json')
-        deadline = time.monotonic() + timeout
+        return nonce
+
+    def taken(self, nonce):
+        """Whether the driver has started the command `nonce`."""
+        try:
+            return (self.driver_dir/'taken').read_text() == nonce
+        except FileNotFoundError:
+            return False
+
+    def answer(self, nonce, timeout=15):
+        """The result of the command `nonce`, within `timeout` seconds times the time scale."""
+        result_file = self.driver_dir/'result.json'
+        deadline = time.monotonic() + scaled(timeout)
         while time.monotonic() < deadline:
-            try:
-                result = json.loads((self.driver_dir/'result.json').read_text())
-                if result['nonce'] == nonce:
-                    return result
-            except (FileNotFoundError, json.JSONDecodeError, KeyError):
-                pass
+            if result_file.exists():
+                try:
+                    result = json.loads(result_file.read_text())
+                    if result['nonce'] == nonce:
+                        return result
+                except (FileNotFoundError, json.JSONDecodeError, KeyError):
+                    pass
             time.sleep(.01)
-        raise AssertionError('test driver timed out: %s %s' % (command, target))
+        raise AssertionError('test driver timed out: %s' % (self.driver_dir/'command.json').read_text())
 
     def act(self, command, target='', text=None, **options):
         """A driver command that must hit its target."""
@@ -489,7 +525,7 @@ class Sandbox:
         read of tmux. When the app starts the move, it shows the Window first and tmux follows."""
         window = session = ''
         last = {}
-        def shown():
+        def shown(rs):
             nonlocal window, session
             # A Session that a request is still making has no Window yet, and tmux names neither.
             if not window:
@@ -498,21 +534,51 @@ class Sandbox:
                 if not window:
                     return False
             keys = ('topic-window-' + window, 'session-window-' + window)
-            rs = self.rows()
             title = next((r.get('accessibilityTitle') for r in rs if r.get('accessibilityRole') == 'AXWindow'), None)
             last.update(title=title, rows={r['accessibilityIdentifier']: r.get('accessibilityValue')
                                            for r in rs if r.get('accessibilityIdentifier') in keys})
             return title == session and all(value == 'selected' for value in last['rows'].values())
         try:
-            wait(shown, 'the app does not show ' + target, seconds)
+            self.wait_rows(shown, 'the app does not show ' + target, seconds)
         except AssertionError as error:
             clients = self.tmux_ok('list-clients', '-F', '#{client_control_mode} #{session_name} #{window_id}').stdout
             raise AssertionError('%s (%s of %s): it shows %s; tmux clients: %s'
                                  % (error, window or 'no Window', session or 'no Session', last, clients.split('\n'))) from None
 
     def wait_rows(self, predicate, message, seconds=20):
-        """The first UI dump for which predicate(rows) holds."""
-        return wait(lambda: (lambda rs: rs if predicate(rs) else None)(self.rows()), message, seconds)
+        """The first UI dump for which predicate(rows) holds, within `seconds` times the time scale. The predicate sees
+        each dump that differs from the one before, and the same dump again after UNCHANGED_HOLD."""
+        for rs in self.dumps(seconds):
+            try:
+                if predicate(rs):
+                    return rs
+            except LOOK_AGAIN:
+                pass
+        raise AssertionError(message() if callable(message) else message)
+
+    def rows_until(self, predicate, seconds=10):
+        """How long the app took to show what predicate(rows) holds for, within `seconds` times the time scale:
+        (seconds or None, the last rows)."""
+        start = time.monotonic()
+        rs = []
+        for rs in self.dumps(seconds):
+            if predicate(rs):
+                return time.monotonic() - start, rs
+        return None, rs
+
+    def dumps(self, seconds):
+        """Each UI dump for `seconds` times the time scale: the first at once, then each one that differs from the one
+        before. The app waits for the change itself (`hold` in TestDriver), so the harness reads no dump while nothing
+        changes, and the app writes none. After UNCHANGED_HOLD with no change it yields the same dump again."""
+        deadline = time.monotonic() + scaled(seconds)
+        generation = None
+        while True:
+            hold = max(0, min(UNCHANGED_HOLD, deadline - time.monotonic()))
+            result = self.driver('dump', after=generation, hold=hold, timeout=15 + hold)
+            generation = result['generation']
+            yield result['rows']
+            if time.monotonic() >= deadline:
+                return
 
     def show_sidebar_mode(self, mode):
         """Shows the Sidebar view, `board` or `sessions`, with its button, and waits until the button is selected."""
@@ -628,15 +694,21 @@ def e2e(entry):
     return mark
 
 
+# The errors of a predicate that a wait takes as "not yet": a tmux command that fails, a key or a file that is not
+# there yet, a file read halfway through its write.
+LOOK_AGAIN = (subprocess.CalledProcessError, KeyError, FileNotFoundError, json.JSONDecodeError)
+
+
 def wait(predicate, message, seconds=20, step=.1):
-    """`message` can be a function, so that a failure describes the state at its end."""
-    deadline = time.monotonic() + seconds
+    """The first true value of predicate(), within `seconds` times the time scale. `message` can be a function, so
+    that a failure describes the state at its end. A wait on the UI dump alone is `Sandbox.wait_rows`."""
+    deadline = time.monotonic() + scaled(seconds)
     while time.monotonic() < deadline:
         try:
             last = predicate()
             if last:
                 return last
-        except (subprocess.CalledProcessError, KeyError, FileNotFoundError, json.JSONDecodeError):
+        except LOOK_AGAIN:
             pass
         time.sleep(step)
     raise AssertionError(message() if callable(message) else message)

@@ -1,5 +1,8 @@
 # Testing
 
+`docs/test-strategy.md` says which kinds of test exist, what each one
+catches, and when each one runs. This document says how to write and run them.
+
 Run the normal suite with `make test`. It runs the app, MuxifyCore and CLI
 tests in one `xcodebuild test`, so MuxifyCore compiles once. Live SSH tests
 are skipped unless you provide a destination with working key authentication
@@ -45,7 +48,9 @@ entry with the most checks it may have:
   area.
 - **Mechanisms**, one way of input (`gesture:`), layout (`drawing:`) or focus
   (`focus:`). One check loops over all the targets of its mechanism, in a table.
-- **Speed limits** (`perf:`).
+- **Speed limits** (`perf:`). Each is a check of a perf suite, which runs
+  alone after every other suite, so it measures the app and not the load
+  ("Run checks" in `scripts/verify/README.md`).
 
 A new behaviour needs a test:
 
@@ -157,6 +162,9 @@ than a Mac. `make test` forwards it to the test process (as
 Docker, so `MUXIFY_TEST_TIME_SCALE=3 make test` waits as CI waits. A bound on
 elapsed time that a test keeps, where speed is the behaviour under test, goes
 through `scaled(_:)` too.
+
+The e2e checks have their own scale, `MUXIFY_VERIFY_TIME_SCALE`, with the same
+rules. "Run checks" in `scripts/verify/README.md` says what it scales.
 
 ## The app's time goes through its Scheduler
 
@@ -282,15 +290,60 @@ retries, and neither does a stress run, so a local run shows every failure.
   `build/test-linux`.
 
 A test that failed every attempt fails the run. A test that failed and then
-passed is FLAKY, and the run passes. With retries on, both targets then run
+passed is FLAKY, and it fails the run too, unless its known-flake record
+excuses it (below). With retries on, both targets then run
 `scripts/report-flaky-tests.py`, passing or failing: it reads the result
 bundle through `xcresulttool` on macOS and the wrapper's record on Linux, and
-prints a GitHub `::warning` for each FLAKY test with the failure message of
-its failed attempt, and a line in a "Flaky tests" section of the step
-summary. When no test was FLAKY it prints nothing.
+prints a GitHub `::error` for each FLAKY test with the failure message of its
+failed attempt, or a `::warning` when a record excuses it, and a line in a
+"Flaky tests" section of the step summary. It exits 1 when a FLAKY test has
+no record that excuses it. When no test was FLAKY it prints nothing.
 
-A FLAKY warning is a bug to fix, not noise to ignore: stress the test (below)
+A FLAKY test is a bug to fix, not noise to ignore: stress the test (below)
 until it fails on your machine, and fix its cause.
+
+## Known-flake records
+
+When you cannot fix a flake yet, write a known-flake record at the test. A
+record is a debt, not a permission. `scripts/known_flakes.py` defines it, and
+`make test` lints every record.
+
+- An e2e check gets `@known_flake(...)` from `scripts/verify/sandbox.py`,
+  beside its `@e2e(...)`. A failure of the harness that any check can show,
+  such as an app launch, gets the decorator on the harness function that
+  raises it.
+- A Swift test gets a block of `// known-flake <field>: <value>` lines just
+  above its `func test...`. XCTest has no place for data that a script reads
+  without a build, and a registry beside the tests is a place that the agent
+  who opens the test does not look.
+
+Each record has these fields:
+
+- `symptom`: a regular expression that the failure's message matches.
+- `cause`: the known or suspected cause. In Swift, write the certainty in
+  brackets: `// known-flake cause (likely): ...`.
+- `certainty`: `known`, `likely` or `guess`.
+- `remedy`: what to check before a rerun, what to do, and when the failure is
+  a regression and not the flake.
+- `reruns`: 1 or 2, the reruns that it may need.
+- `seen`: the date of the last failure and its evidence, such as
+  `2026-12-05 run 20261205-121741-ff9e23` or `2026-12-05 CI 47514994524`.
+
+A FLAKY e2e check or Swift test passes the run only when it has a record,
+its first failure matches the record's symptom, and it passed within the
+record's reruns. Any other FLAKY verdict fails `make verify`, the verify gate
+and `make test` with `MUXIFY_TEST_RETRIES`. When a test with a record fails,
+`run.py` and `report-flaky-tests.py` print the record and the `seen` value to
+write.
+
+The lint fails a record that misses a field, has a field that is not valid,
+is not at a test, or was last seen more than 30 days ago (`STALE_DAYS`). A
+flake that has not failed for 30 days of full runs, about 200 runs here, is
+gone or too rare to excuse: delete its record.
+
+Before you treat a failure as a regression, read the test's record, if it has
+one, and the harness records in `scripts/verify/sandbox.py`. A failure that
+does not match the symptom is a new failure.
 
 ## Stress a flaky test
 

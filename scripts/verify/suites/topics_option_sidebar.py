@@ -11,7 +11,7 @@ import time
 import unittest
 from urllib.parse import quote
 
-from scripts.verify.sandbox import wait, e2e
+from scripts.verify.sandbox import wait, e2e, scaled
 from scripts.verify.topics_sidebar import REFRESH_LIMIT, TopicsSidebar
 
 
@@ -40,7 +40,7 @@ class TopicsOptionSidebar(TopicsSidebar):
                 start = time.monotonic()
                 s.driver('responder', timeout=30)
                 slowest = max(slowest, time.monotonic() - start)
-        self.assertLess(slowest, 1, 'the app did not answer for %.1f s while the records were held' % slowest)
+        self.assertLess(slowest, scaled(1), 'the app did not answer for %.1f s while the records were held' % slowest)
         self.find('topic-held-newcomer', 'the new Topic did not show after the records were free')
         wait(lambda: 'held-rename' in saved_names(), 'the renamed Window was not saved after the records were free: %s'
              % saved_names(), seconds=REFRESH_LIMIT + 5)

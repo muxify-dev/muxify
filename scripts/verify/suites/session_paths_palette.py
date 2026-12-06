@@ -9,7 +9,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, wait, e2e
+from scripts.verify.sandbox import Sandbox, wait, e2e, scaled
 
 LAUNCH_ARGS = ['-sidebarVisible', 'YES', '-sessionsVisible', 'YES']
 
@@ -61,16 +61,18 @@ class SessionPathsPalette(unittest.TestCase):
         self.s.restart_app(LAUNCH_ARGS)
 
         home_row = 'palette-row-home-folder'
-        wait(lambda: self.s.has(home_row), 'the palette did not open on Start a Session at launch', seconds=20)
+        self.s.wait_rows(lambda rs: self.s.has(home_row, rs), 'the palette did not open on Start a Session at launch',
+                         seconds=20)
         self.assertNotIn('main', self.sessions(), 'the app made main')
         self.s.act('press', 'palette-cancel')
-        wait(lambda: not self.s.has('palette-search'), 'Cancel did not close the palette')
+        self.s.wait_rows(lambda rs: not self.s.has('palette-search', rs), 'Cancel did not close the palette')
         self.assertTrue(self.s.has('no-sessions-start-session'), 'the page has no Start a Session… button')
-        time.sleep(1.5)
+        # absence: closing the palette starts no Session.
+        time.sleep(scaled(1.5))
         self.assertEqual(self.sessions(), [], 'closing the palette started a Session')
 
         self.s.act('press', 'no-sessions-start-session')
-        wait(lambda: self.s.has(home_row), 'Start a Session… did not open the palette')
+        self.s.wait_rows(lambda rs: self.s.has(home_row, rs), 'Start a Session… did not open the palette')
         def listed():
             self.search('saved')
             return self.s.has(self.row(self.saved))

@@ -9,7 +9,6 @@ to test the empty-Topic view and its Add a Session button.
 
 import os
 import subprocess
-import time
 import unittest
 
 from scripts.verify.sandbox import Sandbox, wait
@@ -134,16 +133,6 @@ class TopicsSidebar(unittest.TestCase):
         row = self.s.row(key, rs)
         return '%s: %s | %s' % (key, row.get('accessibilityLabel', ''), row.get('accessibilityValue', ''))
 
-    def rows_until(self, predicate, seconds=10):
-        """Polls the UI as fast as the driver answers; (seconds until predicate held or None, last rows)."""
-        start = time.monotonic()
-        rs = []
-        while time.monotonic() - start < seconds:
-            rs = self.s.rows()
-            if predicate(rs):
-                return time.monotonic() - start, rs
-        return None, rs
-
     def expanded(self, key, rs):
         return self.s.row(key, rs).get('accessibilityValue', '').startswith('expanded')
 
@@ -172,14 +161,14 @@ class TopicsSidebar(unittest.TestCase):
         The list builds only the rows it shows, so a row further down is found through the search.
         A row's id is its folder's real path, which differs from the Config spelling under /tmp."""
         key = 'palette-row-' + os.path.realpath(directory)
-        if self.rows_until(lambda rs: self.s.has(key, rs), seconds=3)[0] is not None:
+        if self.s.rows_until(lambda rs: self.s.has(key, rs), seconds=3)[0] is not None:
             return key
         def searched():
             # A set without focus fills the field but not its binding; a user focuses the field before typing.
             # A palette that is still opening can drop the text, so the search is set again until the row shows.
             self.s.act('focus', 'palette-search')
             self.s.act('set', 'palette-search', str(directory))
-            return self.rows_until(lambda rs: self.s.has(key, rs), seconds=3)[0] is not None
+            return self.s.rows_until(lambda rs: self.s.has(key, rs), seconds=3)[0] is not None
         wait(searched, 'no Session Path row ' + key, seconds=20)
         return key
 
@@ -270,7 +259,7 @@ class TopicsSidebar(unittest.TestCase):
             if self.expanded(key, rs):
                 return rs
             self.s.act('press', key)
-            latency, rs = self.rows_until(lambda rs: self.expanded(key, rs), seconds=REFRESH_LIMIT)
+            latency, rs = self.s.rows_until(lambda rs: self.expanded(key, rs), seconds=REFRESH_LIMIT)
             return rs if latency is not None else None
         return wait(opened, key + ' did not expand')
 

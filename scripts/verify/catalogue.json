@@ -191,6 +191,10 @@
     "limit": 1,
     "proves": "An approval answers within 500 ms at p95"
   },
+  "perf:tmux-refresh": {
+    "limit": 1,
+    "proves": "A Topic record or a tmux Topic option moves a Session to its Topic card within the app's refresh limit"
+  },
   "perf:redraw": {
     "limit": 1,
     "proves": "A move, a scroll or a tab shown again draws only the rows it changes, and idle marks cost no CPU"

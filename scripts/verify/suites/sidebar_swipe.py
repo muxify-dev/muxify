@@ -11,7 +11,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, e2e
+from scripts.verify.sandbox import Sandbox, e2e, scaled
 from scripts.verify.topic_records import TopicRecords
 
 
@@ -76,8 +76,15 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
                 finally:
                     self.doCleanups()
 
+    def terminal_clients(self):
+        """The Window of each Client that is not in control mode: the Terminal's, and no Listener's. The app's Listener
+        is a control Client with a tty of its own (TmuxEvents.swift), and it attaches again by design, as when it
+        attached before the Terminal's Client, so its tty can change while the Terminal's Client stays."""
+        listed = self.s.tmux('list-clients', '-F', '#{client_control_mode}|#{client_tty}|#{window_id}')
+        return sorted(line.split('|', 1)[1] for line in listed.splitlines() if line.startswith('0|'))
+
     def swipe_over_the_sidebar(self):
-        before = self.s.tmux('list-clients', '-F', '#{client_tty}|#{window_id}')
+        before = self.terminal_clients()
         responder = self.s.driver('responder')['responders']
         self.sample('Swipe left')
         rs = self.wait_mode('sessions')
@@ -87,7 +94,7 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         rs = self.wait_mode('board')
         self.assertTrue(self.s.has('topic-swipe', rs), 'Topics has no Topic card')
         self.assertFalse(self.s.has('session-' + self.session, rs), 'the offscreen Sessions page is accessible')
-        self.assertEqual(self.s.tmux('list-clients', '-F', '#{client_tty}|#{window_id}'), before)
+        self.assertEqual(self.terminal_clients(), before, 'a swipe moved or replaced the Terminal\'s Client')
         self.assertEqual(self.s.driver('responder')['responders'], responder)
 
     def swipe_after_the_git_view_closes(self):
@@ -114,7 +121,7 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
 
     def swipe_beside_the_sidebar(self):
         self.sample('Swipe left beside the Sidebar')
-        time.sleep(1)  # absence: the Sidebar does not slide to Sessions after a swipe over the Terminal.
+        time.sleep(scaled(1))  # absence: the Sidebar does not slide to Sessions after a swipe over the Terminal.
         rs = self.wait_mode('board')
         self.assertTrue(self.s.has('topic-swipe', rs), 'a swipe over the terminal switched the Sidebar to Sessions')
 

@@ -367,7 +367,7 @@ class InterfaceFontSize(unittest.TestCase):
             self.s.act('action', 'git-view', 'escape')
         if self.s.has('git-view'):
             self.s.act('action', 'git-view', 'q')
-            wait(lambda: not self.s.has('git-view'), 'the Git View did not close', seconds=10)
+            self.s.wait_rows(lambda rs: not self.s.has('git-view', rs), 'the Git View did not close', seconds=10)
 
     def set_git_view_size(self, size, git_view_width=GIT_VIEW_WIDTH):
         """`ui.font_size`, with the Git View `git_view_width` points wide. The toolbar spans the Git View, whose own frame

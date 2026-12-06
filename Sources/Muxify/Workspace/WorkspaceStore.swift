@@ -531,7 +531,8 @@ final class WorkspaceStore {
     }
 
     /// The step of a queued press, on the model as the last change left it. The card may have moved, left, or reached
-    /// the end of the cards meanwhile: then this step and the card's other queued steps are dropped.
+    /// the end of the cards meanwhile: then this step is dropped. Each of the card's other queued steps is decided when
+    /// it runs, so an Up press after a Down press past the end still makes its step.
     private func performQueuedMove(_ card: ActionCard, _ step: TopicCards.Step) {
         let group: TopicGroupID?
         switch card {
@@ -540,10 +541,7 @@ final class WorkspaceStore {
             group = board.boardSessionsBySession[id].map(TopicGroupID.session) ?? (board.openedNoTopicSession?.id.session == id ? .noTopic : nil)
         case .boardSession(let id): group = .session(id)
         }
-        guard let group, board.steps(of: group).canMove(step) else {
-            topicRequests.removeAll { $0.isMove(of: card) }
-            return
-        }
+        guard let group, board.steps(of: group).canMove(step) else { return }
         stepInFlight = card
         if let id = group.listID { moveCard(id, step) } else { unbench(card) }
         if !changingTopic { stepInFlight = nil }

@@ -15,7 +15,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from scripts.verify.sandbox import BASE, OWNER, OWNERLESS_GRACE, REPO, Sandbox, alive, new_run_id, wait
+from scripts.verify.sandbox import BASE, OWNER, OWNERLESS_GRACE, REPO, Sandbox, alive, new_run_id, time_scale, wait
 
 NAME = 'harness'
 
@@ -34,6 +34,13 @@ time.sleep(600)
 
 
 class Harness(unittest.TestCase):
+
+    def test_the_time_scale_is_one_unless_the_environment_sets_one_or_more(self):
+        self.assertEqual(time_scale({}), 1)
+        for value in ['', ' ', 'fast', '0', '0.5', '-3', 'nan', 'inf']:
+            self.assertEqual(time_scale({'MUXIFY_VERIFY_TIME_SCALE': value}), 1, value)
+        for value, scale in [('1', 1), ('3', 3), (' 2.5 ', 2.5)]:
+            self.assertEqual(time_scale({'MUXIFY_VERIFY_TIME_SCALE': value}), scale, value)
 
     def test_fixture_commits_do_not_use_the_users_signer(self):
         from scripts.verify.suites.command_palette import CommandPalette

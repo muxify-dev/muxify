@@ -250,7 +250,7 @@ exec /bin/sh -c "$command"
 
     def close_git_view(self):
         self.s.act('action', 'git-view', 'q')
-        wait(lambda: not self.s.has('git-view'), 'the Git View did not close', seconds=10)
+        self.s.wait_rows(lambda rs: not self.s.has('git-view', rs), 'the Git View did not close', seconds=10)
 
     def the_git_view_shows_the_hosts_changes_and_diff_and_follows_a_change_on_the_host(self):
         repo = self.host_repository('host-repo')
