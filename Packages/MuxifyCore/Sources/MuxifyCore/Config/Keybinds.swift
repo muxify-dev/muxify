@@ -68,6 +68,7 @@ public enum ConfigAction: String, KeybindAction {
     case moveWindow = "move_window"
     case moveSession = "move_session"
     case addSessionToTopic = "add_session_to_topic"
+    case newWindowIn = "new_window_in"
     case settleTopic = "settle_topic"
     case removeSessionFromTopic = "remove_session_from_topic"
     case forgetTopic = "forget_topic"
@@ -169,6 +170,7 @@ public enum ConfigAction: String, KeybindAction {
         .moveWindow: [],
         .moveSession: ["cmd+shift+m"],
         .addSessionToTopic: ["cmd+shift+a"],
+        .newWindowIn: [],
         .settleTopic: [],
         .removeSessionFromTopic: [],
         .forgetTopic: [],
@@ -315,6 +317,7 @@ public enum PaletteAction: String, KeybindAction {
     case removeFromTopic = "remove_from_topic"
     case removeFromTopicAndKill = "remove_from_topic_and_kill"
     case newWindow = "new_window"
+    case newWindowIn = "new_window_in"
     case revealFolder = "reveal_folder"
     case killWindow = "kill_window"
     case killSession = "kill_session"
@@ -354,6 +357,7 @@ public enum PaletteAction: String, KeybindAction {
         .removeFromTopic: [],
         .removeFromTopicAndKill: [],
         .newWindow: [],
+        .newWindowIn: [],
         .revealFolder: [],
         .killWindow: [],
         .killSession: [],

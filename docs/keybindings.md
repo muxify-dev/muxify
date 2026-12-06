@@ -23,6 +23,7 @@ listed below.
 | `move_window` | Unbound | Open Move for the selected Window |
 | `move_session` | ⌘⇧M | Open Move for the selected Window's Session, in the Command Palette's view |
 | `add_session_to_topic` | ⌘⇧A | Open Add a Session for the Active Topic in the palette |
+| `new_window_in` | Unbound | Open New Window in… for the Active Topic: choose a folder, and a Window opens there in the Topic's Session for it, which Muxify adds when the Topic has none. In the step, `toggle_new_worktree` opens the folder on a new Worktree |
 | `settle_topic` | Unbound | Settle the Active Topic, then open the Next Topic |
 | `remove_session_from_topic` | Unbound | Remove the current Session from the Active Topic. The Session stays live, and the Topic forgets it |
 | `forget_topic` | Unbound | Open Forget for the Active Topic |
@@ -81,7 +82,7 @@ listed below.
 | `reopen_closed_tab` | ⌘⇧T | Open the last closed Tab again at its place, with its history. Browser Focus only |
 | `select_card_1` … `select_card_9` | ⌃1 … ⌃9 | Jump To the Topic or Session at that position in Sidebar order. A Benched card that does not show has no position |
 | `select_tab_1` … `select_tab_9` | ⌥1 … ⌥9 | Select that Tab and move Focus to the Browser, showing it if hidden |
-| `select_window_1` | ⌘1 | Select the first Window in the current Session |
+| `select_window_1` | ⌘1 | Select the first Window. In the Board view, the Windows are those of the Active Topic, in the order its card lists them, across its Sessions; in Sessions mode and for No Topic, those of the current Session |
 | `select_window_2` | ⌘2 | Select the second Window |
 | `select_window_3` | ⌘3 | Select the third Window |
 | `select_window_4` | ⌘4 | Select the fourth Window |
@@ -90,9 +91,9 @@ listed below.
 | `select_window_7` | ⌘7 | Select the seventh Window |
 | `select_window_8` | ⌘8 | Select the eighth Window |
 | `select_window_9` | ⌘9 | Select the ninth Window, not the last one |
-| `select_next_window` | Unbound | Select the next Window, wrapping to the first |
+| `select_next_window` | Unbound | Select the next Window of the same list as `select_window_1`, wrapping to the first |
 | `select_prev_window` | Unbound | Select the previous Window, wrapping to the last |
-| `toggle_last_window` | Unbound | Select the current Session's Last Window, the one it showed before, as tmux's `last-window` does; again, go back. Muxify reads the Last Window from tmux, so it works with no tmux config. It does nothing in a Session with one Window, or with an older Host Server. Acts whatever has Focus |
+| `toggle_last_window` | Unbound | Select the Last Window, the one shown before the current one; again, go back. In the Board view, Muxify keeps the Last Window for each Active Topic, across its Sessions. In Sessions mode and for No Topic, it is the current Session's Last Window, as tmux's `last-window` does, so it works with no tmux config. It does nothing with one Window, or with an older Host Server. Acts whatever has Focus |
 | `select_next_topic_window` | Unbound | Select the next Window of the Active Topic, wrapping to the first. In the Board view, every Window of the Active Topic's Sessions takes part, in the order the Sidebar shows them; for No Topic, the Windows of the No Topic Sessions. In Sessions mode, only the current Session's Windows take part |
 | `select_prev_topic_window` | Unbound | Select the previous Window of the Active Topic, wrapping to the last |
 
@@ -372,6 +373,7 @@ conflict with the actions above:
 | `paste_folder` | ⌃Y | Type the result's folder where the Focus was: into the text field or web page that had it, or as one shell word at the prompt of the current Pane |
 | `move` | Unbound | Open Move for the highlighted result |
 | `add_session_to_topic` | Unbound | Add a running Session or launch a new one in the highlighted Topic |
+| `new_window_in` | Unbound | Open New Window in… for the highlighted Topic |
 | `rename` | Unbound | Rename the highlighted Topic, Session or Window |
 | `edit_tags` | Unbound | Open Edit Tags for the highlighted Topic |
 | `set_topic_note` | Unbound | Open Set Topic Note for the highlighted Topic |

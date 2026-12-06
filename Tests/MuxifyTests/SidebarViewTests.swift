@@ -147,6 +147,32 @@ final class SidebarViewTests: XCTestCase {
         await until("the card still has the Note") { $0.element("topic-card-note").map { !$0.value.contains("Note:") } == true }
     }
 
+    func testAnOpenTopicCardListsItsWindowsInOneListWithTheFolderOnEachRowAndNoSessionHeadings() async throws {
+        try await show()
+        try app.addTopic(AppHarness.topic("card-folders", order: 5))
+        let gs = try app.session("gs/card-folders", topic: "card-folders")
+        let client = try app.session("client/card-folders", topic: "card-folders")
+        try await app.show(gs)
+        await open("topic-card-folders")
+        await until("the open card does not list both Windows") {
+            $0.element("topic-window-" + gs) != nil && $0.element("topic-window-" + client) != nil
+        }
+        XCTAssertTrue(sidebar.elements.allSatisfy { !$0.identifier.contains("topic-card-folders-session-") }, "the open card has Session headings")
+        await until("the rows do not show their folders: \(label("topic-window-" + gs, images: false)) / \(label("topic-window-" + client, images: false))") { _ in
+            self.label("topic-window-" + gs, images: false).contains("gs") && self.label("topic-window-" + client, images: false).contains("client")
+        }
+        let one = try XCTUnwrap(rect("topic-window-" + gs)), two = try XCTUnwrap(rect("topic-window-" + client))
+        XCTAssertLessThan(abs(one.bottom - two.top), 12, "the Windows of the two folders are not one list: \(one) \(two)")
+
+        // A Topic with one Session shows no folder: the label would say nothing.
+        try app.addTopic(AppHarness.topic("card-one", order: 6))
+        let only = try app.session("gs/card-one", topic: "card-one")
+        try await app.show(only)
+        await open("topic-card-one")
+        await until("the open card does not list its Window") { $0.element("topic-window-" + only) != nil }
+        XCTAssertFalse(label("topic-window-" + only, images: false).contains("gs"), label("topic-window-" + only, images: false))
+    }
+
     func testPressingTheHeaderClosesTheCardOfTheActiveTopic() async throws {
         try await show()
         try app.addTopic(AppHarness.topic("card-close", order: 5))

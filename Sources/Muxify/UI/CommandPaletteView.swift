@@ -163,7 +163,7 @@ struct SpotlightPalette: View {
                         .accessibilityValue(draft.includesTab ? "on" : "off")
                 }
             }
-            if case .addSession = palette.flow,
+            if palette.flow.map(\.offersNewWorktree) == true,
                case .choice(.sessionPath(let sessionPath)) = selected?.pick.payload?.ref, sessionPath.worktree != nil {
                 Button(controlTitle((palette.newWorktree ? "✓ " : "") + "New Worktree", .toggleNewWorktree)) { palette.newWorktree.toggle() }
                     .buttonStyle(.bordered)

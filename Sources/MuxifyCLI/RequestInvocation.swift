@@ -47,8 +47,9 @@ struct RequestInvocation: Equatable {
         case removeSessionFromTopic(kill: Bool, removeWorktree: Bool)
         /// Into the No Topic Session that `session` names, or into a new one when nil.
         case removeWindowFromTopic(session: String?)
-        /// `command` is the argument vector after `--`; nil starts the default shell.
-        case newWindow(command: [String]?)
+        /// `command` is the argument vector after `--`; nil starts the default shell. `directory` is as typed: the Topic's
+        /// Session for that folder, which the service adds when the Topic has none.
+        case newWindow(command: [String]?, directory: String? = nil)
         /// `directory` is as typed; it resolves to a real directory when the command runs. `command` is the argument
         /// vector after `--`, which the new Session's shell runs.
         case newSession(directory: String, name: String?, command: [String]? = nil)
@@ -667,7 +668,8 @@ extension RequestInvocation {
                 throw CLIError("Another live Session works in the Worktree \(worktree.spec.path). No changes were made.")
             }
             return .removeAndKill(worktrees: [worktree.id])
-        case .newWindow(let command): return .newWindow(command: command)
+        case .newWindow(let command, let directory):
+            return .newWindow(command: command, directory: try directory.map { try Self.directory($0).real })
         case .newSession(let path, let name, let command):
             return .newSession(sessionPath: try Self.directory(path).real, name: name, command: command)
         case .renameSession(let name): return .renameSession(name: name)

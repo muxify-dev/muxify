@@ -10,6 +10,14 @@ enum NewWindowPlace: Equatable {
     case emptyTopic(dormant: Bool)
 }
 
+/// Where a new Window in a chosen folder of a Topic goes (ADR 0128).
+enum NewWindowInFolderPlace: Equatable {
+    /// The Topic's live Session for the folder, by its active Window.
+    case session(TmuxWindow)
+    /// The Topic has no Session in the folder: the plan adds one, as Add a Session does, and its first Window is the result.
+    case addSession
+}
+
 /// Plans for the tmux objects themselves: snapshot and records in, `TopicEdit` out.
 enum TmuxObjectPlan {
     static func place(in topic: TopicRecord, windows: [TmuxWindow], order: SessionOrder) -> NewWindowPlace {
@@ -26,10 +34,23 @@ enum TmuxObjectPlan {
         }
     }
 
-    /// A Window in the Session of `window`, in its folder. tmux shows it only to the client that the service
-    /// switches. `command` runs in place of the default shell.
-    static func newWindow(beside window: TmuxWindow, command: [String]?) -> TopicEdit {
-        var arguments = ["new-window", "-d", "-t", window.sessionID + ":", "-c", window.path]
+    /// The Topic's Session for `directory`, among its live Sessions that launched there: the Session of `current` when
+    /// it is one of them, else the one first in the Topic's Session order. One folder is one Session here, so a Topic
+    /// with two Sessions in a folder still gets one answer.
+    static func place(directory: Folder, in topic: TopicRecord, windows: [TmuxWindow], order: SessionOrder,
+                      current: TmuxWindow?) -> NewWindowInFolderPlace {
+        let members = windows.filter { $0.topicID == topic.id }
+        let here = TopicSessionOrder.firstWindows(members, record: topic, order: order)
+            .filter { Folder.local($0.sessionPath.isEmpty ? $0.path : $0.sessionPath) == directory }
+        guard let first = here.first else { return .addSession }
+        let chosen = here.first { $0.sessionID == current?.sessionID } ?? first
+        return .session(members.first { $0.sessionID == chosen.sessionID && $0.isActive } ?? chosen)
+    }
+
+    /// A Window in the Session of `window`, in its folder, or in `directory` when the caller names one. tmux shows it
+    /// only to the client that the service switches. `command` runs in place of the default shell.
+    static func newWindow(beside window: TmuxWindow, directory: String? = nil, command: [String]?) -> TopicEdit {
+        var arguments = ["new-window", "-d", "-t", window.sessionID + ":", "-c", directory ?? window.path]
         if let command { arguments.append(shellCommand(command)) }
         return TopicEdit(record: nil, commands: [.tmuxMaking(arguments)], selection: .made)
     }

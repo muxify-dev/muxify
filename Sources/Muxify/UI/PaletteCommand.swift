@@ -11,6 +11,7 @@ enum PaletteCommand: String, CaseIterable {
     case moveSession = "Move Session"
     case movePaneWithTab = "Move Pane with Active Tab"
     case addSession = "Add a Session"
+    case newWindowIn = "New Window in…"
     case settleTopic = "Settle Topic"
     case removeSessionFromTopic = "Remove Session from Topic"
     case forgetTopic = "Forget Topic"
@@ -96,6 +97,7 @@ enum PaletteCommand: String, CaseIterable {
         case .moveWindow: .moveWindow
         case .moveSession: .moveSession
         case .addSession: .addSessionToTopic
+        case .newWindowIn: .newWindowIn
         case .settleTopic: .settleTopic
         case .removeSessionFromTopic: .removeSessionFromTopic
         case .forgetTopic: .forgetTopic
@@ -154,6 +156,7 @@ enum PaletteCommand: String, CaseIterable {
         case .movePane, .moveWindow, .movePaneWithTab: .verb(.windowMove)
         case .moveSession: .verb(.sessionMove)
         case .addSession: .verb(.topicAddSession)
+        case .newWindowIn: .verb(.windowNew)
         case .settleTopic: .verb(.topicSettle)
         case .removeSessionFromTopic: .verb(.sessionRemoveFromTopic)
         case .forgetTopic: .verb(.topicForget)
@@ -221,7 +224,7 @@ enum PaletteCommand: String, CaseIterable {
         case .restore: .maximize
         case .switchToSessions: .switchToBoard
         case .switchToBoard: .switchToSessions
-        case .newTopic, .markAllRead, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .settleTopic,
+        case .newTopic, .markAllRead, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .newWindowIn, .settleTopic,
              .removeSessionFromTopic, .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .clearTopicNote,
              .renameWindow, .editTags, .moveTopicUp, .moveTopicDown, .maximizeTerminal, .maximizeBrowser, .focusTerminal,
              .focusBrowser, .zoomPane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight,
@@ -265,7 +268,7 @@ extension CommandPalette {
             case .newTopic: return store.link.features.contains(.topics) && !store.changingTopic
             case .movePane, .moveWindow, .moveSession: return canChangeTopics && store.selectedWindow != nil
             case .movePaneWithTab: return canChangeTopics && store.selectedWindow != nil && store.currentBrowser?.activeTab != nil
-            case .addSession, .settleTopic: return canChangeTopics && hasOpenTopic
+            case .addSession, .newWindowIn, .settleTopic: return canChangeTopics && hasOpenTopic
             case .editTags: return canChangeTopics && hasOpenTopic && store.topicConfig.tags != nil
             case .forgetTopic, .renameTopic, .setTopicNote: return canChangeTopics && hasOpenTopic && store.board.mode == .board
             case .forgetSettledOlderThan: return canChangeTopics && store.records.contains { $0.settledAt != nil }
@@ -350,7 +353,7 @@ extension CommandPalette {
             return
         }
         switch command {
-        case .newTopic, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .settleTopic,
+        case .newTopic, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .newWindowIn, .settleTopic,
              .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .renameWindow, .editTags, .chooseUnbenched, .replaceFromBench, .clearBrowserHistory,
              .newWorktree, .removeWorktree: break
         default: close()
@@ -365,6 +368,7 @@ extension CommandPalette {
         case .moveWindow: store.presentMoveWindow(keepingHistory: true)
         case .moveSession: store.presentMoveSession(keepingHistory: true)
         case .addSession: store.presentAddSession(keepingHistory: true)
+        case .newWindowIn: store.presentNewWindowIn(keepingHistory: true)
         case .settleTopic: store.presentSettleTopic(keepingHistory: true)
         case .removeSessionFromTopic: if let window = store.selectedWindow { store.removeFromTopic(window) }
         case .forgetTopic: if let id = store.activeTopicID { store.presentForgetTopic(id, keepingHistory: true) }

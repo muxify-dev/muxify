@@ -122,7 +122,7 @@ extension PaletteAction {
         case .unpinTopic: .verb(.topicUnpin)
         case .removeFromTopic: .verbs([.sessionRemoveFromTopic, .windowRemoveFromTopic])
         case .removeFromTopicAndKill: .verb(.sessionRemoveFromTopic)
-        case .newWindow: .verb(.windowNew)
+        case .newWindow, .newWindowIn: .verb(.windowNew)
         case .killWindow: .verb(.windowKill)
         case .killSession: .verb(.sessionKill)
         case .unbench: .verb(.topicUnbench)

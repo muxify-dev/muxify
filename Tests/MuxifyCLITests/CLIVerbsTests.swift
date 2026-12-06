@@ -98,15 +98,18 @@ final class CLIVerbsTests: XCTestCase {
         let inside = ["TMUX_PANE": "%7", "XDG_STATE_HOME": "/state", "HOME": "/home/me"]
         let paths = MuxifyPaths(environment: inside, home: "/home/me")
         let caller = try XCTUnwrap(PaneID(rawValue: "%7"))
-        func request(_ command: [String]?, target: EnvironmentTarget? = nil, output: RequestInvocation.Output = .text) -> CLICommand {
-            .request(RequestInvocation(command: .newWindow(command: command), target: target, caller: caller, output: output, paths: paths))
+        func request(_ command: [String]?, directory: String? = nil, target: EnvironmentTarget? = nil,
+                     output: RequestInvocation.Output = .text) -> CLICommand {
+            .request(RequestInvocation(command: .newWindow(command: command, directory: directory), target: target, caller: caller, output: output, paths: paths))
         }
         XCTAssertEqual(try CLICommand(arguments: ["window", "new"], environment: inside), request(nil))
+        XCTAssertEqual(try CLICommand(arguments: ["window", "new", "--dir", "../gs", "--topic", "5c1e"], environment: inside),
+                       request(nil, directory: "../gs", target: .topic(.named("5c1e"))))
         XCTAssertEqual(try CLICommand(arguments: ["window", "new", "--topic", "5c1e", "--json", "--", "claude", "Read x.md", "--json"],
                                       environment: inside), request(["claude", "Read x.md", "--json"], target: .topic(.named("5c1e")), output: .json))
         XCTAssertEqual(try CLICommand(arguments: ["window", "new", "--session", "$7"], environment: inside),
                        request(nil, target: .session(SessionID(rawValue: "$7")!)))
-        for arguments in [["window", "new", "--"], ["window", "new", "pwd"], ["window", "new", "--topic", "a", "--pane", "%1"]] {
+        for arguments in [["window", "new", "--"], ["window", "new", "pwd"], ["window", "new", "--dir"], ["window", "new", "--dir", ""], ["window", "new", "--topic", "a", "--pane", "%1"]] {
             XCTAssertThrowsError(try CLICommand(arguments: arguments, environment: inside), "\(arguments)") { error in
                 XCTAssertEqual((error as? CLIError)?.exitCode, 2, "\(arguments)")
             }

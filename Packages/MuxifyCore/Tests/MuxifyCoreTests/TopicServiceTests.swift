@@ -1957,6 +1957,41 @@ final class TopicServiceSessionTests: TopicServiceTestCase {
         XCTAssertEqual(try server.snapshot().windows.count, windows + 2, "only the two Sessions of the second Topic were made")
     }
 
+    func testNewWindowWithADirectoryJoinsTheTopicsSessionForThatFolderOrAddsOne() throws {
+        let id = try topicWithSession("Two folders", at: sessionPath.folder.path, using: service())
+        let game = try XCTUnwrap(try server.snapshot().windows.first { $0.topicID == id })
+        let sessions = { try Set(self.server.snapshot().windows.filter { $0.topicID == id }.map(\.sessionID)) }
+
+        let added = try change(service().handle(EnvironmentRequest(.newWindow(command: nil, directory: tools.folder.path), target: .topic(.id(id)))))
+        let toolsWindow = try XCTUnwrap(try server.snapshot().windows.first { $0.id == added.window?.rawValue })
+        XCTAssertEqual(try sessions().count, 2, "the Topic had no Session in tools, so one was added")
+        XCTAssertEqual(try server.snapshot().windows.filter { $0.sessionID == toolsWindow.sessionID }.count, 1, "its first Window is the result")
+        XCTAssertEqual(toolsWindow.topicID, id)
+        XCTAssertEqual(try records().first { $0.id == id }?.sessions.compactMap { $0["directory"]?.string },
+                       [sessionPath.folder.path, tools.folder.path])
+
+        // A Topic with two Sessions no longer fails: the Window joins the Session of the folder.
+        let joined = try change(service().handle(EnvironmentRequest(.newWindow(command: nil, directory: tools.folder.path), target: .topic(.id(id)))))
+        XCTAssertEqual(joined.session?.rawValue, toolsWindow.sessionID)
+        XCTAssertEqual(try sessions().count, 2)
+        let gameAgain = try change(service().handle(EnvironmentRequest(.newWindow(command: nil, directory: sessionPath.folder.path), target: .topic(.id(id)))))
+        XCTAssertEqual(gameAgain.session?.rawValue, game.sessionID)
+        let started = try XCTUnwrap(try server.snapshot().windows.first { $0.id == gameAgain.window?.rawValue })
+        XCTAssertEqual(Folder.local(started.path), sessionPath.folder, "the Window starts in the chosen folder")
+    }
+
+    func testNewWindowWithADirectoryPrefersTheSessionOfTheCallersWindowThenTheOneAddedFirst() throws {
+        let id = try topicWithSession("Same folder", at: sessionPath.folder.path, using: service())
+        let first = try change(service().handle(EnvironmentRequest(.addSession(sessionPath: tools.folder.path, workingCopy: .directory), target: .topic(.id(id)))))
+        let second = try change(service().handle(EnvironmentRequest(.addSession(sessionPath: tools.folder.path, workingCopy: .directory), target: .topic(.id(id)))))
+        XCTAssertNotEqual(first.session, second.session)
+        let byDefault = try change(service().handle(EnvironmentRequest(.newWindow(command: nil, directory: tools.folder.path), target: .topic(.id(id)))))
+        XCTAssertEqual(byDefault.session?.rawValue, try server.snapshot().windows.first { $0.id == first.window?.rawValue }?.sessionID)
+        let fromSecond = try change(service().handle(EnvironmentRequest(.newWindow(command: nil, directory: tools.folder.path),
+                                                                         target: .window(try XCTUnwrap(second.window)))))
+        XCTAssertEqual(fromSecond.session?.rawValue, try server.snapshot().windows.first { $0.id == second.window?.rawValue }?.sessionID)
+    }
+
     func testNewSessionStartsANoTopicSessionNamedForItsSessionPathWithAFreeName() throws {
         let first = try change(service().handle(EnvironmentRequest(.newSession(sessionPath: sessionPath.folder.path, name: nil))))
         let second = try change(service().handle(EnvironmentRequest(.newSession(sessionPath: sessionPath.folder.path, name: nil))))

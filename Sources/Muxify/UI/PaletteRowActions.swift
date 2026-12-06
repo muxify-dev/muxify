@@ -56,6 +56,7 @@ extension CommandPalette {
             case .setTopicNote: begin(.text(.topicNote(topic)), text: topic.note ?? "", keepingHistory: true)
             case .clearTopicNote: close(); store.setTopicNote(of: id, nil)
             case .addSessionToTopic: store.refreshSessionPaths(); begin(.addSession(topic), keepingHistory: true)
+            case .newWindowIn: store.refreshSessionPaths(); begin(.newWindowIn(topic), keepingHistory: true)
             case .pinTopic: close(); store.pin(.topic(id), true)
             case .unpinTopic: close(); store.pin(.topic(id), false)
             case .unbench: close(); store.unbench(.topic(id))

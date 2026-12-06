@@ -275,9 +275,9 @@ class TopicsBenchSidebar(TopicsSidebar):
         rows = lambda rs: [w for w in windows if s.has('topic-window-' + w, rs)]
         s.show(windows[0])
         # The app can list the Session under No Topic before it reads the Topic option, and the Window rows then move
-        # into the Topic card. A click while they move is lost or hits the next row, so wait for the card's Session.
-        s.wait_rows(lambda rs: s.has('topic-%s-session-%s' % (topic, sid), rs) and rows(rs) == windows,
-                    lambda: 'the Topic card does not list the Session and its Windows: %s' % rows(s.rows()))
+        # into the Topic card. A click while they move is lost or hits the next row, so wait for the card's Windows.
+        s.wait_rows(lambda rs: rows(rs) == windows,
+                    lambda: 'the Topic card does not list the Windows: %s' % rows(s.rows()))
         s.act('click', 'topic-window-' + windows[2])
         s.wait_shown(windows[2])
         self.assertEqual(tmux_order(), windows, 'a click moved a Window')

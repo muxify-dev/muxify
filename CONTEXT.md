@@ -54,7 +54,7 @@ A tmux window: the item you pick in the sidebar. Opening it shows all of its Pan
 _Avoid_: tab, workspace
 
 **Last Window**:
-The Window its Session showed before its current one, as tmux's `last-window` means it. Each Session has its own.
+On the Board, the Topic Window that the App Window showed before its current one in the Active Topic. Muxify keeps one for each Topic. In Sessions mode and for a No Topic Session, it is the Window its Session showed before its current one, as tmux's `last-window` means it.
 _Avoid_: previous Window, back, last-visited Window
 
 **Pane**:
@@ -109,6 +109,18 @@ A folder offered as a place to start a Session, found through `sessions.paths` o
 `muxify go-to` reads the whole Go to… list of its machine, as the Mac app gives it: the Topics, the Sessions and the Session Paths, with the `show`, `tiebreak` and `order` of the Go to… palette. A Session Path whose launch name has a running Session is not a row. The Host Server answers the same list to `go_to`.
 `muxify topic session-paths` reads the Add a Session rows for a Topic. It uses the app's matching discovery cache, else discovers the folders. `in_this_topic` means that a live or Remembered Session uses that exact folder. `also_in` keeps the other open Topics whose live Sessions use the folder or a folder below it.
 _Avoid_: Session Path, workspace, Session (when you mean the folder)
+
+**Topic Window**:
+A Window as an open Topic shows it: a name, a Folder label and its Panes, in one list with no Session headings. It is a tmux Window of one of the Topic's Sessions. The list follows the order of the Sessions, then the tmux Window index in each. On the Board, ⌘1…⌘9, Next Window, Previous Window and Last Window count the Topic Windows of the Active Topic.
+_Avoid_: Session Window, tab, workspace
+
+**Folder label**:
+The short name on a Topic Window's row: the Session base name of its Session, such as `gs`, `client` or a Worktree's launch name. It names the folder where the Session started, and a `cd` in the Window does not change it. A second Session of the Topic with the same base name shows as `gs 2`.
+_Avoid_: Session name (on a row), path, current folder
+
+**New Window in…**:
+The Action that opens a Topic Window in a folder that the user chooses: the folders of the Topic first, then the other checkouts of its repositories, the other Session Paths and `~`. It uses the Topic's Session for that folder, and adds one when the Topic has none there. One folder is one Session here. ⌥W gives a new Worktree. `muxify window new --dir <path>` does the same from the CLI.
+_Avoid_: New Session, Add a Session (when you mean a new Window in a folder)
 
 **Last visit**:
 The time when the user last looked at a Topic, a Session or a Session Path. Go to… and the other lists rank by it. It is kept in the state database of the machine that has the Session, so the Mac app and the Host CLI read one record. `muxify go-to visit <session>` records one for a Session that the phone shows: to the Session, its Topic and its Session Path, as a look in the app does. `muxify session-paths visit <dir>` records one to a folder alone. A Remote App Window keeps the Last visits of its Remote Environment on the Mac, apart from the Mac's own.

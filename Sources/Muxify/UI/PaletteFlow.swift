@@ -92,6 +92,8 @@ final class WorktreeStartDraft {
     enum Purpose {
         /// A Session of this Topic, in a Worktree named from its slug.
         case addSession(TopicRecord)
+        /// New Window in…: the same Session on a new Worktree, whose first Window is the new one.
+        case newWindowIn(TopicRecord)
         /// A Muxify Worktree with this name, and a No Topic Session in it.
         case newWorktree(name: String)
     }
@@ -99,8 +101,8 @@ final class WorktreeStartDraft {
     let choice: SessionChoice
     var starts: Starts = .loading
 
-    init(topic: TopicRecord, choice: SessionChoice) {
-        purpose = .addSession(topic)
+    init(topic: TopicRecord, choice: SessionChoice, newWindow: Bool = false) {
+        purpose = newWindow ? .newWindowIn(topic) : .addSession(topic)
         self.choice = choice
     }
 
@@ -113,6 +115,8 @@ final class WorktreeStartDraft {
 enum PaletteFlow {
     case move(MoveDraft)
     case addSession(TopicRecord)
+    /// New Window in…: the folder of the Window, in this Topic.
+    case newWindowIn(TopicRecord)
     /// A row for each start of the new Worktree, and a typed ref.
     case worktreeStart(WorktreeStartDraft)
     /// New Worktree: the checkout it starts from. Its name and start come next.
@@ -132,6 +136,14 @@ enum PaletteFlow {
     /// Clear Browser History: a row for each `ClearRange`, and the chosen row clears.
     case clearHistory
 
+    /// Whether the step lists Session Paths and can open the one it chooses on a new Worktree.
+    var offersNewWorktree: Bool {
+        switch self {
+        case .addSession, .newWindowIn: true
+        default: false
+        }
+    }
+
     @MainActor var placeholder: String {
         switch self {
         case .check: "Topics and Board Sessions, or #tag"
@@ -140,6 +152,7 @@ enum PaletteFlow {
         case .clearHistory: "Which visits?"
         case .move(let draft): draft.destination == .topics ? "Topic or new title" : "Destination Session"
         case .addSession: "Search Sessions and Session Paths"
+        case .newWindowIn: "Search folders"
         case .worktreeStart: "Branch, or a ref to start at"
         case .newWorktree: "Repository or Worktree to start from"
         case .removeWorktree: "Muxify Worktree"
@@ -166,6 +179,8 @@ enum PaletteFlow {
 enum PaletteChoice: Equatable {
     case move(MoveDestination)
     case sessionPath(SessionChoice)
+    /// New Window in…: a folder of the Topic that no Session Path covers, by its path.
+    case folder(String)
     /// A row of a check step: Space or a click checks it, and ↩ goes on (`CheckDraft.goingOn`).
     case check(TopicGroupID)
     /// A Tag row of a field that takes Tags: ⇥ or ↩ makes it a chip.
@@ -190,9 +205,11 @@ extension CommandPalette {
         switch flow {
         case .move(let draft): return "\(draft.scope.rawValue) \(draft.window.displayTitle) › Move to"
         case .addSession(let topic): return "\(topicTitle(topic)) › Add a Session"
+        case .newWindowIn(let topic): return "\(topicTitle(topic)) › New Window in"
         case .worktreeStart(let draft):
             switch draft.purpose {
             case .addSession(let topic): return "\(topicTitle(topic)) › Add a Session › \(draft.choice.displayName) › New Worktree from"
+            case .newWindowIn(let topic): return "\(topicTitle(topic)) › New Window in › \(draft.choice.displayName) › New Worktree from"
             case .newWorktree(let name): return "New Worktree › \(draft.choice.displayName) › \(name) from"
             }
         case .newWorktree: return "New Worktree"
@@ -359,6 +376,8 @@ extension CommandPalette {
                                     query: FuzzyQuery(query), rules: PickRules())
         case .addSession(let topic):
             return catalog?.addSessionList(topic: topic.id, query: query, rows: store.sessionPathRows, rules: store.config.rules(for: .addSession)) ?? .empty
+        case .newWindowIn(let topic):
+            return catalog?.newWindowInList(topic: topic.id, query: query, rows: store.sessionPathRows, rules: store.config.rules(for: .addSession)) ?? .empty
         case .worktreeStart(let draft): return worktreeStartRows(draft, rules: store.config.rules(for: .worktreeStart))
         case .newWorktree: return newWorktreeRows(query: query, rules: store.config.rules(for: .newWorktree))
         case .removeWorktree(let draft): return removeWorktreeRows(draft, query: query, rules: store.config.rules(for: .removeWorktree))
@@ -639,9 +658,17 @@ extension CommandPalette {
             } else {
                 store.addSession(sessionPath, toTopic: topic.id, newWorktree: nil)
             }
+        case (.newWindowIn(let topic), .sessionPath(let sessionPath)):
+            if newWorktree, sessionPath.worktree != nil {
+                begin(.worktreeStart(WorktreeStartDraft(topic: topic, choice: sessionPath, newWindow: true)), keepingHistory: true)
+            } else {
+                store.newWindow(inFolder: sessionPath.directory.path, ofTopic: topic.id)
+            }
+        case (.newWindowIn(let topic), .folder(let path)):
+            store.newWindow(inFolder: path, ofTopic: topic.id)
         case (.worktreeStart(let draft), .worktreeStart(let start)):
             switch draft.purpose {
-            case .addSession(let topic): store.addSession(draft.choice, toTopic: topic.id, newWorktree: start)
+            case .addSession(let topic), .newWindowIn(let topic): store.addSession(draft.choice, toTopic: topic.id, newWorktree: start)
             case .newWorktree(let name): store.createWorktree(from: draft.choice, name: name, start: start)
             }
         case (.newWorktree, .sessionPath(let choice)):
@@ -747,7 +774,7 @@ extension CommandPalette {
             case .chooseSession: changeMoveScope(.session)
             case .toggleIncludeTab: toggleTab()
             case .toggleNewWorktree:
-                if case .addSession = flow { newWorktree.toggle() }
+                if flow?.offersNewWorktree == true { newWorktree.toggle() }
             default: return false
             }
             return true

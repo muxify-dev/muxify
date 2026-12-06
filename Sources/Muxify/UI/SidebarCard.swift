@@ -370,10 +370,9 @@ struct CardBlock: Identifiable {
     let items: [BoardModel.SessionChildren.Item]
 }
 
-/// The room between the rows of an open card, and between its Session blocks, where their divider is.
+/// The room between the rows of an open card.
 enum CardSpacing {
     static let row: CGFloat = 1
-    static let block: CGFloat = 9
 }
 
 /// What a click and a drag on a card's Window row do: a click selects the Window, and a drag moves it,
@@ -407,10 +406,10 @@ private struct WindowUnit: Identifiable {
     }
 }
 
-/// An open card's list: each block's heading and rows, cut at `sidebar.card_rows` with "N more…" below.
-/// A block whose rows are all cut loses its heading too. A drag on a Window row moves the Window within its
-/// Session; with `blockDrag`, a drag on a heading moves its whole block.
-struct CardList<Heading: View, Row: View>: View {
+/// An open card's rows, one list cut at `sidebar.card_rows` with "N more…" below. The blocks are the Sessions that
+/// the rows come from, and show as one list: a drag on a Window row moves the Window within its block, so within
+/// its Session.
+struct CardList<Row: View>: View {
     let blocks: [CardBlock]
     /// The card header's identifier; the button is `<identifier>-more`.
     let identifier: String
@@ -421,10 +420,7 @@ struct CardList<Heading: View, Row: View>: View {
     /// "N more…" when that shows.
     var reservesCorner = false
     var agentSpines: [String: AgentMark] = [:]
-    /// The drag of whole blocks, which the headings start; nil while the blocks keep their order.
-    var blockDrag: ListDrag<String>? = nil
     let windows: WindowRowDrag
-    @ViewBuilder var heading: (CardBlock) -> Heading
     @ViewBuilder var row: (BoardModel.SessionChildren.Item) -> Row
 
     @State private var windowDrag = ListDrag<String>(spacing: CardSpacing.row)
@@ -440,27 +436,11 @@ struct CardList<Heading: View, Row: View>: View {
         let visible = blocks.indices.filter { starts[$0] < shown }.map { index in
             CardBlock(id: blocks[index].id, items: Array(blocks[index].items.prefix(shown - starts[index])))
         }
-        let blockIDs = visible.map(\.id)
-        // The dividers stay with the blocks they top, so they hide while a block moves.
-        let movingBlock = blockDrag?.dragged != nil
-        VStack(alignment: .leading, spacing: CardSpacing.block) {
-            ForEach(Array(visible.enumerated()), id: \.element.id) { index, block in
-                let view = blockView(block)
-                    .overlay(alignment: .top) {
-                        if index > 0 {
-                            Divider().padding(.horizontal, 6).offset(y: -5)
-                                .opacity(movingBlock ? 0 : 1)
-                                .animation(.easeOut(duration: 0.15), value: movingBlock)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: CardSpacing.row) {
+            ForEach(visible) { block in
                 // A moving Window stays above the next block when it gives way past the end of its own.
                 let holdsMovingWindow = windowDrag.dragged.map { id in block.items.contains { $0.id == id } } ?? false
-                if let blockDrag {
-                    view.listDragItem(block.id, drag: blockDrag, shown: blockIDs, cornerRadius: 7)
-                        .zIndex(blockDrag.dragged == block.id ? 30 : holdsMovingWindow ? 20 : 0)
-                } else {
-                    view.zIndex(holdsMovingWindow ? 20 : 0)
-                }
+                blockView(block).zIndex(holdsMovingWindow ? 20 : 0)
             }
         }
         if shown < total {
@@ -507,7 +487,6 @@ struct CardList<Heading: View, Row: View>: View {
         let units = WindowUnit.units(block.items)
         let windowIDs = units.compactMap(\.window?.id)
         return VStack(alignment: .leading, spacing: CardSpacing.row) {
-            heading(block)
             ForEach(units) { unit in
                 if let window = unit.window {
                     VStack(alignment: .leading, spacing: CardSpacing.row) {

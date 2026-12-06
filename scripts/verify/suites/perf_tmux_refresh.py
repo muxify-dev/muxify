@@ -36,8 +36,10 @@ class PerfTmuxRefresh(unittest.TestCase):
         window = s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'refresh-topic', '-c', str(s.root), SHELL)
         s.show(window)
         sid = s.tmux('display-message', '-p', '-t', window, '#{session_id}')
-        topic, card = 'refresh-topic', 'topic-refresh-topic-session-' + sid
-        no_topic = lambda rs: s.has('no-topic-session-' + sid, rs) and not s.has(card, rs)
+        topic = 'refresh-topic'
+        # An open Topic card lists its Windows in one flat list, so its Session shows as its Window's row.
+        card = 'topic-window-' + window
+        no_topic = lambda rs: s.has('no-topic-session-' + sid, rs)
         under_topic = lambda rs: (s.has(card, rs) and not s.has('no-topic-session-' + sid, rs)
                                   and 'Dormant' not in '%s | %s' % (s.row('topic-' + topic, rs).get('accessibilityLabel', ''),
                                                                    s.row('topic-' + topic, rs).get('accessibilityValue', '')))

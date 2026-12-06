@@ -598,6 +598,20 @@ final class WorkspaceStore {
         refreshSessionPaths()
     }
 
+    /// New Window in…: the Topic's folders, and the other folders a Window can open in.
+    func presentNewWindowIn(keepingHistory: Bool = false) {
+        link.reloadTopics()
+        guard let topic = records.first(where: { $0.id == activeTopicID && $0.settledAt == nil }),
+              !changingTopic, link.features.contains(.topics) else { return }
+        palette.begin(.newWindowIn(topic), keepingHistory: keepingHistory)
+        refreshSessionPaths()
+    }
+
+    /// A Window in `folder`, in the Topic's Session for it: the Mac finds the Session, or adds one (ADR 0128).
+    func newWindow(inFolder folder: String, ofTopic id: String) {
+        perform(EnvironmentRequest(.newWindow(command: nil, directory: folder), target: .topic(.id(id))))
+    }
+
     /// Start a Session…: the folders where the first Session can start, when the server has no Session of the user's.
     /// Muxify starts none by itself; a row starts a No Topic Session there, as Open as Session does.
     func presentStartSession(keepingHistory: Bool = false) {
@@ -2197,10 +2211,20 @@ final class WorkspaceStore {
         select(siblings[targetIndex])
     }
 
-    /// `toggle_last_window`: the current Session's Last Window, as tmux marks it. Selecting it makes tmux mark the
-    /// Window just left, so the action goes back and forth. Nothing marked, or one Window, does nothing.
+    /// `toggle_last_window`. On the Board it is the Window that the Active Topic showed before its current one, which
+    /// Muxify keeps because tmux's `last-window` is a Session's, and a Topic has several. With none recorded yet, and
+    /// in Sessions mode, it is the current Session's Last Window as tmux marks it. Selecting it makes the Window just
+    /// left the Last Window, so the action goes back and forth. Nothing to go back to does nothing.
     private func selectLastWindow() {
-        if let last = quickSwitchWindows.first(where: { $0.isLastWindow && $0.id != selectedWindowID }) { select(last) }
+        let candidates = quickSwitchWindows
+        if board.activeTopicWindows != nil, let topic = board.activeTopic,
+           let previous = topicSelection.previousWindowByGroup[topic], previous != selectedWindowID,
+           let last = candidates.first(where: { $0.id == previous }) {
+            select(last)
+            return
+        }
+        let session = selectedWindow?.sessionID
+        if let last = candidates.first(where: { $0.sessionID == session && $0.isLastWindow && $0.id != selectedWindowID }) { select(last) }
     }
 
     /// Shows what a `muxify://select` URL names (`muxify session open`, `window open`, `topic open`).
@@ -3424,6 +3448,7 @@ final class WorkspaceStore {
         case .moveWindow: presentMoveWindow()
         case .moveSession: if link.features.contains(.topics) { presentMoveSession() }
         case .addSessionToTopic: if link.features.contains(.topics) { presentAddSession() }
+        case .newWindowIn: if link.features.contains(.topics) { presentNewWindowIn() }
         case .settleTopic: if link.features.contains(.topics) { presentSettleTopic() }
         case .removeSessionFromTopic:
             if link.features.contains(.topics), !changingTopic, let window = selectedWindow, window.topicID != nil, window.topicID == activeTopicID { removeFromTopic(window) }
