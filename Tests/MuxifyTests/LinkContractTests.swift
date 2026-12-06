@@ -531,7 +531,7 @@ final class LinkContractTests: XCTestCase {
 
         /// Waits for a `changed` event.
         func changed() async {
-            await eventually("\(name): no change came") { log.kinds.contains(.changed) }
+            await eventually("\(name): no change came, only \(log.lines)") { log.kinds.contains(.changed) }
         }
 
         /// Returns once the link sent nothing for a while: the real link's Listener tells of a change in several

@@ -991,6 +991,10 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         }
 
         var items: [[EnvironmentChange]] { lock.lock(); defer { lock.unlock() }; return log }
+        /// What the publisher reported, such as a read that failed: what a failed wait shows.
+        private var reported: [String] = []
+        func report(_ line: String) { lock.lock(); reported.append(line); lock.unlock() }
+        var reports: [String] { lock.lock(); defer { lock.unlock() }; return reported }
         var keys: Set<String> { Set(items.joined().map(\.key)) }
         var server: EnvironmentServer? { lock.lock(); defer { lock.unlock() }; return state.server }
         func clear() { lock.lock(); log = []; lock.unlock() }
@@ -1001,7 +1005,8 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         let startControlClient: TmuxControlClientStart = sent?.recording() ?? PipeControlClient.start
         let publisher = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),
                                              delivery: DispatchQueue(label: "test.environment-events"),
-                                             startControlClient: startControlClient, clientMarker: clientMarker)
+                                             startControlClient: startControlClient, clientMarker: clientMarker,
+                                             report: recorder.report)
         publishers.append(publisher)
         if let news {
             publisher.start(news: news.add) { changes, _ in recorder.add(changes) }
@@ -1023,11 +1028,31 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     /// take longer; a notification's change comes in a few tenths.
     private static let soon = scaled(4.5)
 
+    /// Why no event came: what the publisher reported, and whether its queue still answers. A queue that does not
+    /// answer is busy with one long read, and no tick, whole read or notification can run behind it.
+    private func whyNoEvent(of change: String, from recorder: Recorder) async -> String {
+        let answered = Answered()
+        let asked = Date()
+        let publisher = publishers[0]
+        Task { await publisher.caughtUp(); answered.set(Date().timeIntervalSince(asked)) }
+        let queue = await eventually("", timeout: 15, fail: { _, _, _ in }) { answered.value != nil }
+            ? String(format: "its queue answered in %.2f s", answered.value ?? 0) : "its queue did not answer in 15 s"
+        return "no event of \(change); \(queue); it reported \(recorder.reports)"
+    }
+
+    private final class Answered: @unchecked Sendable {
+        private let lock = NSLock()
+        private var seconds: TimeInterval?
+        func set(_ value: TimeInterval) { lock.lock(); seconds = value; lock.unlock() }
+        var value: TimeInterval? { lock.lock(); defer { lock.unlock() }; return seconds }
+    }
+
     /// Waits for the first event, which comes `soon`, then a little longer for any other, and checks that only `key`
     /// came.
     private func expectOnly(_ key: String, from recorder: Recorder, _ change: String) async throws {
         let start = Date()
-        await eventually("no event of \(change)") { !recorder.items.isEmpty }
+        let came = await eventually("", fail: { _, _, _ in }) { !recorder.items.isEmpty }
+        if !came { return XCTFail(await whyNoEvent(of: change, from: recorder)) }
         XCTAssertLessThan(Date().timeIntervalSince(start), Self.soon, "the event of \(change) came late")
         // absence: no event of another key follows the change.
         try await Task.sleep(nanoseconds: 600_000_000)

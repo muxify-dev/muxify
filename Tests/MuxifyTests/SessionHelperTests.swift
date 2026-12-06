@@ -71,13 +71,17 @@ final class SessionHelperTests: XCTestCase {
         return String(cString: path)
     }
 
+    /// The program that `pid` runs, compared through symlinks (ADR 0022): the kernel gives `/private/tmp/...` for a
+    /// helper that the test bundle names `/tmp/...`.
+    private func runsHelper(_ pid: pid_t) -> Bool { Folder.local(executable(of: pid)) == Folder.local(helper) }
+
     private func running(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
 
     func testANewSessionStartsTheServerUnderAHelperThatIsItsOwnResponsibleProcess() throws {
         XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"]), 0)
         let server = try serverPID()
         let owner = parent(of: server)
-        XCTAssertEqual(executable(of: owner), helper, "the server's parent is not the helper")
+        XCTAssertTrue(runsHelper(owner), "the server's parent runs \(executable(of: owner)), not the helper \(helper)")
 
         let symbol = try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid"))
         let responsibleFor = unsafeBitCast(symbol, to: ResponsibleFor.self)
@@ -119,7 +123,8 @@ final class SessionHelperTests: XCTestCase {
         XCTAssertEqual(statuses.all, [0, 0])
         let sessions = try tmuxCommand(["list-sessions", "-F", "#{session_name}"]).split(separator: "\n").sorted()
         XCTAssertEqual(sessions, ["one", "two"], "the two Sessions are on two servers")
-        XCTAssertEqual(executable(of: parent(of: try serverPID())), helper)
+        let owner = parent(of: try serverPID())
+        XCTAssertTrue(runsHelper(owner), "the server's parent runs \(executable(of: owner)), not the helper \(helper)")
     }
 }
 
