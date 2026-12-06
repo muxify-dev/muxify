@@ -179,7 +179,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
                                                   "status-line", "board", "go-to", "bench-line", "conversation", "approvals",
-                                                  "git-parts", "turn-spans"])
+                                                  "git-parts", "turn-spans", "topic-windows"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -200,6 +200,36 @@ final class HostServerTests: DescriptorCheckedTestCase {
         for key in recorder.keys {
             XCTAssertTrue(base.contains { key.hasPrefix($0) }, "a client that declared no capability got the key \(key)")
         }
+    }
+
+    func testANewWindowWithADirectoryNeedsTopicWindowsAndWithoutOneItDoesNot() async throws {
+        try TopicStore(paths: paths).write { try $0.create(TopicRecord(id: "t", title: "Topic")) }
+        try tmux.run(["set-option", "-t", "=work:", "@muxify_topic", "t"])
+        let folder = directory.appendingPathComponent("other", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let sessions = { try self.tmuxOutput(["list-sessions", "-F", "#{session_name}"]).split(separator: "\n").count }
+        let before = (try windows(of: "work"), try sessions())
+        let inFolder = HostRequest.environment(EnvironmentRequest(.newWindow(command: nil, directory: folder.path), target: .topic(.id("t"))))
+
+        let undeclared = try await connect()
+        do {
+            _ = try await undeclared.call(inFolder, as: EnvironmentResponse.self)
+            XCTFail("a directory from a client that did not declare topic-windows must not run")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .unsupported)
+            XCTAssertTrue(error.message.contains("topic-windows"), error.message)
+        }
+        XCTAssertEqual(try windows(of: "work"), before.0, "the refused request opened a Window in the current Session")
+        XCTAssertEqual(try sessions(), before.1)
+
+        let plain = try await undeclared.call(HostRequest.environment(EnvironmentRequest(.newWindow(command: nil), target: .sessionName("work"))),
+                                              as: EnvironmentResponse.self)
+        guard case .changed = plain else { return XCTFail("a new_window with no directory needs no capability: \(plain)") }
+
+        let declared = try await connect(capabilities: ["topic-windows"])
+        let opened = try await declared.call(inFolder, as: EnvironmentResponse.self)
+        guard case .changed = opened else { return XCTFail("unexpected \(opened)") }
+        XCTAssertEqual(try sessions(), before.1 + 1, "the Topic had no Session in the folder, so one was added")
     }
 
     func testAWriteWithARequestIDSentTwiceChangesTheHostOnceAndGivesTheFirstAnswerBothTimes() async throws {

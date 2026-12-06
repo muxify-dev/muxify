@@ -106,7 +106,7 @@ final class ProtocolWireTests: XCTestCase {
         let head = ConversationHead(agent: .claude, id: "timed", count: 1, status: .working, now: now)
         let range = ConversationEntriesRequest(conversation: "timed", .range(from: 0, to: 0))
         return [
-            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: HostProtocol.capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: Array(HostProtocol.capabilities.prefix(13)))),
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation", "turn-spans"])),
             try ProtocolLine.request(id: 1, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%1"))))),
             try ProtocolLine.item(id: 1, ConversationItem.head(head)),
@@ -117,6 +117,28 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.request(id: 2, HostRequest.conversationEntries(range)),
             try ProtocolLine.ok(id: 2, ConversationEntries(entries: [entry], turns: [finished])),
         ]
+    }
+
+    /// The `directory` of `new_window` (ADR 0128), pinned in `13-topic-windows`: it needs `topic-windows`. A client that
+    /// declared it gets the Window; one that did not is answered `unsupported`, and the Window does not open.
+    private func topicWindowsFrames() throws -> [Data] {
+        let request = HostRequest.environment(EnvironmentRequest(.newWindow(command: nil, directory: "/work/client"), target: .topic(.id("fix"))))
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: HostProtocol.capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["topic-windows"])),
+            try ProtocolLine.request(id: 1, request),
+            try ProtocolLine.error(id: 1, ProtocolError(.unsupported, "this client did not declare the capability topic-windows")),
+        ]
+    }
+
+    func testANewWindowsDirectoryNeedsTheTopicWindowsCapability() throws {
+        let request = HostRequest.environment(EnvironmentRequest(.newWindow(command: nil, directory: "/work/client"), target: .topic(.id("fix"))))
+        XCTAssertEqual(request.capabilities, [.topicWindows])
+        XCTAssertEqual(HostRequest.environment(EnvironmentRequest(.newWindow(command: nil), target: .topic(.id("fix")))).capabilities, [],
+                       "a new_window with no directory is protocol 1's base")
+        let withID = HostRequest.environment(EnvironmentRequest(.newWindow(command: nil, directory: "/work/client"), request: Self.requestID))
+        XCTAssertEqual(withID.capabilities, [.request, .topicWindows])
+        XCTAssertTrue(HostProtocol.macCapabilities.contains("topic-windows"))
     }
 
     /// The Browser Tabs of each Window in the `snapshot` and `topic` items, pinned in `12-browser-tabs-in-push`. They are
@@ -138,7 +160,7 @@ final class ProtocolWireTests: XCTestCase {
         let detail = TopicDetail(record: record, label: "Ship", snapshot: tmux, sessionPaths: [], topics: config.topics,
                                  notifications: config.notifications, branches: TopicBranches(records: [record]) { _ in nil }, tabs: tabs)
         return [
-            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: HostProtocol.capabilities)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: Array(HostProtocol.capabilities.prefix(13)))),
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["snapshot", "topic-detail", "board", "bench-line"])),
             try ProtocolLine.request(id: 1, HostRequest.subscribe(.snapshot)),
             try ProtocolLine.item(id: 1, EnvironmentShown(contents: TopicContents(records: [record]), tmux: tmux, config: config, tabs: tabs)),
@@ -839,7 +861,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -978,7 +1000,7 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans"],
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows"],
                        "the Mac declares it, so the server serves it")
     }
 
@@ -1138,9 +1160,9 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(12), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(13), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
-                                                                      "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push"])
+                                                                      "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1157,7 +1179,10 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try browserTabsPushFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try topicWindowsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "12-browser-tabs-in-push" {
+                XCTAssertEqual(lines, try browserTabsPushFrames().map { $0.dropLast() }, "the Browser Tabs' messages still encode as pinned")
                 let snapshot = try XCTUnwrap(try ProtocolFrame.decode(lines[3])).payload(EnvironmentShown.self)
                 XCTAssertEqual(snapshot.snapshot.sessions.first?.windows.map { $0.browserTabs?.map(\.url) },
                                [["https://github.com/", "https://example.com"], []])

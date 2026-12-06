@@ -143,6 +143,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         if session?.supports(HostCapability.conversation.rawValue) == true { features.insert(.conversation) }
         if features.contains(.conversation), session?.supports(HostCapability.approvals.rawValue) == true { features.insert(.approvals) }
         if session?.supports(HostCapability.gitParts.rawValue) == true { features.insert(.gitParts) }
+        if session?.supports(HostCapability.topicWindows.rawValue) == true { features.insert(.topicWindows) }
         return features
     }
     var publishesChanges: Bool { serving }
