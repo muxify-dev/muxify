@@ -155,7 +155,7 @@ final class CommandPalette {
         case .topic(let id, _):
             guard let store, store.link.features.contains(.topics), let topic = store.records.first(where: { $0.id == id }) else { return actions }
             if topic.settledAt == nil {
-                actions += [.settleTopic, .addSessionToTopic, .rename, .setTopicNote]
+                actions += [.settleTopic, .addSessionToTopic, .newWindowIn, .rename, .setTopicNote]
                 if topic.note != nil { actions.append(.clearTopicNote) }
                 if store.topicConfig.tags != nil { actions.append(.editTags) }
                 actions.append(topic.isPinned ? .unpinTopic : .pinTopic)
@@ -233,6 +233,7 @@ final class CommandPalette {
         case .pasteFolder: return "Paste Path"
         case .move: return "Move to…"
         case .addSessionToTopic: return "Add a Session"
+        case .newWindowIn: return "New Window in…"
         case .rename: return "Rename"
         case .editTags: return "Edit Tags…"
         case .setTopicNote: return "Set Topic Note"

@@ -23,6 +23,7 @@ listed below.
 | `move_window` | Unbound | Open Move for the selected Window |
 | `move_session` | ⌘⇧M | Open Move for the selected Window's Session, in the Command Palette's view |
 | `add_session_to_topic` | ⌘⇧A | Open Add a Session for the Active Topic in the palette |
+| `new_window_in` | Unbound | Open New Window in… for the Active Topic: choose a folder, and a Window opens there in the Topic's Session for it, which Muxify adds when the Topic has none. In the step, `toggle_new_worktree` opens the folder on a new Worktree |
 | `settle_topic` | Unbound | Settle the Active Topic, then open the Next Topic |
 | `remove_session_from_topic` | Unbound | Remove the current Session from the Active Topic. The Session stays live, and the Topic forgets it |
 | `forget_topic` | Unbound | Open Forget for the Active Topic |
@@ -372,6 +373,7 @@ conflict with the actions above:
 | `paste_folder` | ⌃Y | Type the result's folder where the Focus was: into the text field or web page that had it, or as one shell word at the prompt of the current Pane |
 | `move` | Unbound | Open Move for the highlighted result |
 | `add_session_to_topic` | Unbound | Add a running Session or launch a new one in the highlighted Topic |
+| `new_window_in` | Unbound | Open New Window in… for the highlighted Topic |
 | `rename` | Unbound | Rename the highlighted Topic, Session or Window |
 | `edit_tags` | Unbound | Open Edit Tags for the highlighted Topic |
 | `set_topic_note` | Unbound | Open Set Topic Note for the highlighted Topic |

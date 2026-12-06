@@ -129,7 +129,7 @@ public struct PickCandidate<Payload: Equatable> {
     public var unopened = false
     /// The Session's last activity in tmux, which breaks a tie after the last visit.
     public var activity = 0
-    /// A Settled Topic: seldom the place to go, so it goes after an equal match.
+    /// A Settled Topic, or a folder outside the Topic in New Window in…: seldom the place to go, so it goes after an equal match.
     public var isSetAside = false
     public let pick: Pick<Payload>
     /// The text ⌃Y types where the Focus was before the picker opened, as pop's Yank does. A terminal gets it as one shell word.

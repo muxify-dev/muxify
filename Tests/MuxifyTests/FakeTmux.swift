@@ -378,6 +378,11 @@ final class FakeTmux {
             if let name = flags["-n"] { try renameWindow(window, to: name) }
             guard switches.contains("-P") else { return "" }
             return try format(flags["-F"] ?? "#{session_name}:#{window_index}.#{pane_index}", pane: pane(window)) + "\n"
+        case "new-session" where switches.contains("-d") && flags["-s"] != nil:
+            let session = newSession(flags["-s"] ?? "", path: flags["-c"] ?? "/tmp")
+            guard let window = windows.first(where: { $0.sessionID == session })?.id else { throw Self.unmodelled(arguments) }
+            guard switches.contains("-P") else { return "" }
+            return try format(flags["-F"] ?? "#{session_name}:", pane: pane(window)) + "\n"
         case "display-message" where switches.contains("-p") && words.count == 1:
             if let tty = flags["-c"] {
                 guard let client = clients.first(where: { $0.tty == tty }) else { throw Self.failed("can't find client: \(tty)") }

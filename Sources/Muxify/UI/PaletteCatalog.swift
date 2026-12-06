@@ -175,6 +175,56 @@ struct PaletteCatalog {
                                 query: FuzzyQuery(query), rules: rules)
     }
 
+    /// The folders of the open Topic `topic`, one for each live Session, in card order.
+    private func topicFolders(_ topic: String) -> [Folder] {
+        let live = board?.rows.first { $0.id == .topic(topic) }?.sessions.compactMap { $0.windows.first?.sessionPath }
+            ?? windows.filter { $0.topicID == topic }.map(\.sessionPath)
+        var seen: Set<String> = []
+        return live.map(folders.folder).filter { seen.insert($0.real).inserted }
+    }
+
+    /// New Window in…: where a Window of the Topic can open, one row for each folder. With no query the rows come in
+    /// tiers: the folders of the Topic in card order, the other checkouts of its repositories, the other Session Paths,
+    /// and the home folder. With a query the score ranks them all, and a folder of the Topic wins a tie (ADR 0128).
+    func newWindowInList(topic: String, query: String, rows: [SessionPathRow], rules: PickRules) -> PickList<PaletteItem> {
+        let own = topicFolders(topic)
+        let ownReal = Set(own.map(\.real))
+        let home = folders.folder(homeDirectory)
+        func row(_ choice: SessionChoice, note: String?, inTopic: Bool) -> PickCandidate<PaletteItem> {
+            PickCandidate(id: choice.id, kind: choice.isWorktree ? .worktree : .sessionPath, symbol: "□", title: choice.displayName,
+                fields: [.detail(choice.directory.path)] + choice.nameFields, note: note,
+                lastVisit: visits.last(.directory(choice.directory.real)), isSetAside: !inTopic,
+                pick: .available(PaletteItem(ref: .choice(.sessionPath(choice)))))
+        }
+        func folderRow(_ folder: Folder, title: String, inTopic: Bool) -> PickCandidate<PaletteItem> {
+            PickCandidate(id: folder.real, kind: .sessionPath, symbol: "□", title: title, fields: [.detail(folder.path)],
+                lastVisit: visits.last(.directory(folder.real)), isSetAside: !inTopic,
+                pick: .available(PaletteItem(ref: .choice(.folder(folder.path)))))
+        }
+        func note(_ row: SessionPathRow) -> String? { SessionPathRow(choice: row.choice, alsoIn: row.alsoIn.filter { $0.id != topic }).note }
+        let inTopic = own.map { folder in
+            rows.first { $0.choice.directory.real == folder.real }.map { row($0.choice, note: note($0), inTopic: true) }
+                ?? folderRow(folder, title: (folder.path as NSString).lastPathComponent, inTopic: true)
+        }
+        let others = rows.filter { !ownReal.contains($0.choice.directory.real) }
+        let repositories = Set(rows.filter { ownReal.contains($0.choice.directory.real) }.map(\.choice.sessionPath.folder.real))
+        let checkouts = others.filter { repositories.contains($0.choice.sessionPath.folder.real) }.map { row($0.choice, note: note($0), inTopic: false) }
+        let elsewhere = others.filter { !repositories.contains($0.choice.sessionPath.folder.real) }.map { row($0.choice, note: note($0), inTopic: false) }
+        let homeRow = ownReal.contains(home.real) || rows.contains { $0.choice.directory.real == home.real }
+            ? [] : [folderRow(home, title: "Home Folder", inTopic: false)]
+        let query = FuzzyQuery(query)
+        if query.isEmpty {
+            return FuzzyRanker.list([PickSectionInput(id: "topic", rule: .fixed, candidates: inTopic),
+                                     PickSectionInput(id: "checkouts", rule: .ranked(showsWhenEmpty: true), candidates: checkouts),
+                                     PickSectionInput(id: "session-paths", rule: .ranked(showsWhenEmpty: true), candidates: elsewhere),
+                                     PickSectionInput(id: "home", rule: .fixed, candidates: homeRow)], query: query, rules: rules)
+        }
+        var ranking = rules
+        ranking.tiebreak = [.open] + rules.tiebreak.filter { $0 != .open }
+        return FuzzyRanker.list([PickSectionInput(id: "new-window-in", rule: .ranked(showsWhenEmpty: true),
+                                                  candidates: inTopic + checkouts + elsewhere + homeRow)], query: query, rules: ranking)
+    }
+
     /// Start a Session…: each Session Path and Worktree, and the home folder. A row starts a No Topic Session in its
     /// folder, named after it, as Open as Session does. The home folder row ignores `show`: it leads on an empty query,
     /// so ↩ starts there, and follows the matches of a query.

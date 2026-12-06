@@ -598,6 +598,20 @@ final class WorkspaceStore {
         refreshSessionPaths()
     }
 
+    /// New Window in…: the Topic's folders, and the other folders a Window can open in.
+    func presentNewWindowIn(keepingHistory: Bool = false) {
+        link.reloadTopics()
+        guard let topic = records.first(where: { $0.id == activeTopicID && $0.settledAt == nil }),
+              !changingTopic, link.features.contains(.topics) else { return }
+        palette.begin(.newWindowIn(topic), keepingHistory: keepingHistory)
+        refreshSessionPaths()
+    }
+
+    /// A Window in `folder`, in the Topic's Session for it: the Mac finds the Session, or adds one (ADR 0128).
+    func newWindow(inFolder folder: String, ofTopic id: String) {
+        perform(EnvironmentRequest(.newWindow(command: nil, directory: folder), target: .topic(.id(id))))
+    }
+
     /// Start a Session…: the folders where the first Session can start, when the server has no Session of the user's.
     /// Muxify starts none by itself; a row starts a No Topic Session there, as Open as Session does.
     func presentStartSession(keepingHistory: Bool = false) {
@@ -3434,6 +3448,7 @@ final class WorkspaceStore {
         case .moveWindow: presentMoveWindow()
         case .moveSession: if link.features.contains(.topics) { presentMoveSession() }
         case .addSessionToTopic: if link.features.contains(.topics) { presentAddSession() }
+        case .newWindowIn: if link.features.contains(.topics) { presentNewWindowIn() }
         case .settleTopic: if link.features.contains(.topics) { presentSettleTopic() }
         case .removeSessionFromTopic:
             if link.features.contains(.topics), !changingTopic, let window = selectedWindow, window.topicID != nil, window.topicID == activeTopicID { removeFromTopic(window) }

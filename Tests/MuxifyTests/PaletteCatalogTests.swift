@@ -67,6 +67,36 @@ final class PaletteCatalogTests: XCTestCase {
         XCTAssertEqual(typed.rows.map(\.id), ["/alpha", "running-$a-long-plain-title"])
     }
 
+    func testNewWindowInGivesTheTopicsFoldersThenItsOtherCheckoutsThenTheRestThenHome() {
+        let main = window("@1", session: "game/target", directory: "/work/game/main", topic: "target")
+        let other = window("@2", session: "notes/other", directory: "/work/notes", topic: "other")
+        let rows = SessionPathRows.build(sessionPaths: [game, notes], windows: [main, other], records: [])
+        let home = Folder.local("/home").real
+        let catalog = PaletteCatalog(windows: [main, other], agents: [], sessionPaths: [game, notes], homeDirectory: "/home", now: now)
+        let list = catalog.newWindowInList(topic: "target", query: "", rows: rows, rules: .standard)
+        XCTAssertEqual(ids(list), ["/work/game/main", "/work/game/release", "/work/notes", home],
+                       "the Topic's folder, the other checkout of game, the other Session Path, the home folder")
+        XCTAssertEqual(list.sections.map(\.id), ["topic", "checkouts", "session-paths", "home"])
+    }
+
+    func testNewWindowInKeepsAFolderOfTheTopicThatNoSessionPathCovers() {
+        let own = window("@1", session: "tmp/target", directory: "/work/scratch", topic: "target")
+        let catalog = PaletteCatalog(windows: [own], agents: [], sessionPaths: [notes], homeDirectory: "/home", now: now)
+        let list = catalog.newWindowInList(topic: "target", query: "", rows: SessionPathRows.build(sessionPaths: [notes], windows: [own], records: []),
+                                           rules: .standard)
+        XCTAssertEqual(ids(list), ["/work/scratch", "/work/notes", Folder.local("/home").real])
+        XCTAssertEqual(list.rows.first?.title.text, "scratch")
+    }
+
+    func testNewWindowInPutsAFolderOfTheTopicFirstOnATieOfTheScore() {
+        let own = window("@1", session: "long/target", directory: "/work/app-long", topic: "target")
+        let paths = [SessionPath(path: "/work/app", name: "app"), SessionPath(path: "/work/app-long", name: "app-long")]
+        let catalog = PaletteCatalog(windows: [own], agents: [], sessionPaths: paths, homeDirectory: "/home", now: now)
+        let rows = SessionPathRows.build(sessionPaths: paths, windows: [own], records: [])
+        let typed = catalog.newWindowInList(topic: "target", query: "app", rows: rows, rules: .standard)
+        XCTAssertEqual(ids(typed), ["/work/app-long", "/work/app"], "the shorter title went first, though the other folder is in the Topic")
+    }
+
     func testAddSessionKeepsAlsoInOtherTopics() {
         let running = window("@1", session: "debug", directory: "/work/game/main/src")
         let records = [topic("target", "Target"), topic("other", "Other")]
