@@ -109,7 +109,7 @@
   },
   "gesture:row-drag": {
     "limit": 1,
-    "proves": "A Window row or a Session line moves within its card"
+    "proves": "A Window row moves within its card"
   },
   "gesture:click-not-drag": {
     "limit": 1,

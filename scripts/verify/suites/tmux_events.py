@@ -143,8 +143,10 @@ class TmuxEvents(unittest.TestCase):
         Then the option goes and comes back. How soon each change shows is the perf_tmux_refresh suite's."""
         _, window = self.row_session('read-topic')
         sid = self.s.tmux('display-message', '-p', '-t', window, '#{session_id}')
-        topic, card = 'read-topic', 'topic-read-topic-session-' + sid
-        no_topic = lambda rs: self.s.has('no-topic-session-' + sid, rs) and not self.s.has(card, rs)
+        topic = 'read-topic'
+        # An open Topic card lists its Windows in one flat list, so its Session shows as its Window's row.
+        card = 'topic-window-' + window
+        no_topic = lambda rs: self.s.has('no-topic-session-' + sid, rs)
         under_topic = lambda rs: (self.s.has(card, rs) and not self.s.has('no-topic-session-' + sid, rs)
                                   and 'Dormant' not in '%s | %s' % (self.s.row('topic-' + topic, rs).get('accessibilityLabel', ''),
                                                                    self.s.row('topic-' + topic, rs).get('accessibilityValue', '')))

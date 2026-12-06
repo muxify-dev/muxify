@@ -25,7 +25,8 @@ public enum SessionNaming {
         return choice.directory.real == choice.sessionPath.folder.real ? base : choice.name
     }
 
-    private static func stem(of name: String) -> String {
+    /// The name without the `+2`, `+3` that `available` adds to a name that a Session has.
+    public static func stem(of name: String) -> String {
         guard let plus = name.lastIndex(of: "+"), let number = Int(name[name.index(after: plus)...]), number >= 2 else { return name }
         return String(name[..<plus])
     }

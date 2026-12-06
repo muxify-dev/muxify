@@ -577,24 +577,12 @@ private struct RememberedSessions: View {
     }
 }
 
-/// What a Session line of an open Topic card needs to move the Session within its Topic.
-private struct SessionOrdering {
-    /// The drag of the card's Session blocks; the line starts it, and the whole block moves.
-    let drag: ListDrag<String>
-    /// The Sessions right above and below this one, where Move Up and Move Down put it.
-    let above: String?
-    let below: String?
-    /// The Topic keeps an order the user gave, which Sort Sessions by Creation ends.
-    let isManual: Bool
-}
-
-/// The heading of one Session inside a Topic: its SessionPath. Pressing it goes to the Session's
-/// active Window. In an open Topic card a drag moves the Session, with its rows, within its Topic.
+/// The heading of one remembered Session inside a Settled Topic's card: its SessionPath. An open Topic's card
+/// lists its Windows with no Session headings (ADR 0128).
 private struct SessionHeading: View {
     let store: WorkspaceStore
     let topic: BoardModel.Row
     let session: BoardModel.Session
-    var ordering: SessionOrdering? = nil
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
@@ -605,48 +593,22 @@ private struct SessionHeading: View {
             .accessibilityAddTraits(.isButton)
             .accessibilityAction(.default, go)
             .accessibilityIdentifier("\(topic.id.accessibilityID)-session-\(session.id.session)")
-            .accessibilityActions { orderButtons }
             .contextMenu {
-                orderButtons
                 if let window = session.windows.first {
-                    if ordering != nil { Divider() }
                     TopicMembershipMenu(store: store, source: .session(window))
                 }
             }
     }
 
-    @ViewBuilder
     private var line: some View {
-        let label = HStack(spacing: 6) {
+        HStack(spacing: 6) {
             Text(session.baseName).font(fontSize.font(11, weight: .semibold)).lineLimit(1)
             Spacer(minLength: 4)
         }
         .foregroundStyle(.secondary)
         .padding(.leading, 8).padding(.trailing, 6).padding(.top, 4).padding(.bottom, 1)
         .contentShape(Rectangle())
-        if let ordering {
-            let id = session.id.session
-            label.listDrag(id, drag: ordering.drag, isEnabled: !store.changingTopic, onTap: go) { drop in
-                if let placement = drop.sessionPlacement { store.moveSession(id, to: placement) }
-            }
-        } else {
-            label.onTapGesture(perform: go)
-        }
-    }
-
-    @ViewBuilder
-    private var orderButtons: some View {
-        if let ordering, case .topic(let topicID) = topic.id {
-            let id = session.id.session
-            Button("Move Up") { store.moveSession(id, to: .up) }
-                .disabled(ordering.above == nil || store.changingTopic)
-            Button("Move Down") { store.moveSession(id, to: .down) }
-                .disabled(ordering.below == nil || store.changingTopic)
-            if ordering.isManual {
-                Button("Sort Sessions by Creation") { store.sortSessionsByCreation(ofTopic: topicID) }
-                    .disabled(store.changingTopic)
-            }
-        }
+        .onTapGesture(perform: go)
     }
 
     private func go() {
@@ -662,6 +624,8 @@ private struct TopicItemRow: View {
     let state: SidebarRowState
     let titles: [String: String]
     let isDimmed: Bool
+    /// The folder of the row's Session, in a Topic that lists more than one (ADR 0128).
+    var folderLabel: String? = nil
 
     var body: some View {
         switch item {
@@ -671,7 +635,7 @@ private struct TopicItemRow: View {
                 WindowRow(window: window, content: shown?.content, isSelected: shown?.isSelected ?? false,
                           tooltips: shown?.tooltips ?? .always,
                           tabCount: shown?.tabCount ?? 0, isGitViewOpen: shown?.isGitViewOpen ?? false, topicsView: true,
-                          usesMainWorkingCopy: shown?.usesMainWorkingCopy ?? false)
+                          usesMainWorkingCopy: shown?.usesMainWorkingCopy ?? false, folderLabel: folderLabel)
             }
             .buttonStyle(.plain)
             .opacity(isDimmed ? 0.5 : 1)
@@ -681,7 +645,7 @@ private struct TopicItemRow: View {
             .contextMenu { TopicMembershipMenu(store: store, source: .window(window)) }
             .topicMembershipActions(store: store, source: .window(window))
         case .pane(let row):
-            PaneRow(store: store, row: row, state: state.pane)
+            PaneRow(store: store, row: row, state: state.pane, folderLabel: folderLabel)
                 .opacity(isDimmed ? 0.5 : 1)
         }
     }
@@ -723,7 +687,6 @@ struct TopicCard: View, Equatable {
     private var titles: [String: String] { state.titles }
     private var holdsSelection: Bool { state.holdsSelection }
     private var showsAllRows: Bool { state.showsAllRows }
-    @State private var sessionDrag = ListDrag<String>(spacing: CardSpacing.block)
     @Environment(\.interfaceFontSize) private var fontSize
 
     /// The Topic list's scroll view, in which an open card's header sticks to the top.
@@ -761,21 +724,20 @@ struct TopicCard: View, Equatable {
         .modifier(CardItem(list: list, listID: listID))
     }
 
+    /// One list of the Topic's Windows, from all its Sessions in the order of the card. A row shows its Session's
+    /// folder when the Topic has more than one. A drag on a Window stays within its Session.
     private var sessionList: some View {
+        let windows = topic.topicWindows
+        let labels = Set(windows.map(\.sessionID)).count > 1 ? Dictionary(windows.map { ($0.id, $0.folderLabel) }, uniquingKeysWith: { first, _ in first }) : [:]
         return CardList(blocks: topic.sessions.compactMap { session in
                          guard case .live(let children) = session.contents else { return nil }
                          return CardBlock(id: session.id.session, items: children.items)
                      },
                      identifier: topic.id.accessibilityID, selectedWindowID: state.selectedWindowID,
                      showsAll: showsAllRows, onShowAll: onShowAllRows, reservesCorner: true,
-                     agentSpines: topic.agentSpines,
-                     blockDrag: topic.kind == .open ? sessionDrag : nil, windows: store.windowRowDrag) { block in
-                if let session = topic.sessions.first(where: { $0.id.session == block.id }) {
-                    SessionHeading(store: store, topic: topic, session: session, ordering: ordering(of: session.id.session))
-                }
-            } row: { item in
+                     agentSpines: topic.agentSpines, windows: store.windowRowDrag) { item in
                 TopicItemRow(store: store, item: item, state: state.rows[item.id] ?? store.sidebarRowState(item), titles: titles,
-                             isDimmed: topic.kind != .open)
+                             isDimmed: topic.kind != .open, folderLabel: labels[item.id])
             }
     }
 
@@ -798,16 +760,6 @@ struct TopicCard: View, Equatable {
                 EmptyView()
             }
         }
-    }
-
-    /// How a Session line moves within this Topic. A Settled Topic's lines do not move.
-    private func ordering(of sessionID: String) -> SessionOrdering? {
-        guard topic.kind == .open, case .topic(let id) = topic.id else { return nil }
-        let order = topic.sessions.map(\.id.session)
-        guard let index = order.firstIndex(of: sessionID) else { return nil }
-        return SessionOrdering(drag: sessionDrag,
-                               above: index > 0 ? order[index - 1] : nil, below: index + 1 < order.count ? order[index + 1] : nil,
-                               isManual: store.records.first { $0.id == id }?.hasManualSessionOrder ?? false)
     }
 
     private var formatted: SidebarFormats.Text { state.formatted }
@@ -1068,9 +1020,7 @@ private struct BoardSessionCard: View, Equatable {
                          return CardBlock(id: session.id.session, items: children.items)
                      },
                      identifier: row.id.accessibilityID, selectedWindowID: state.selectedWindowID,
-                     showsAll: showsAllRows, onShowAll: onShowAllRows, windows: store.windowRowDrag) { _ in
-                EmptyView()
-            } row: { item in
+                     showsAll: showsAllRows, onShowAll: onShowAllRows, windows: store.windowRowDrag) { item in
                 TopicItemRow(store: store, item: item, state: state.rows[item.id] ?? store.sidebarRowState(item), titles: titles,
                              isDimmed: false)
             }
@@ -1344,9 +1294,7 @@ private struct SessionCard<Row: View>: View, Equatable {
         } content: {
             CardList(blocks: [CardBlock(id: session.id, items: state.items)],
                      identifier: identifier, selectedWindowID: state.selectedWindowID,
-                     showsAll: state.showsAllRows, onShowAll: onShowAllRows, windows: store.windowRowDrag) { _ in
-                EmptyView()
-            } row: { item in
+                     showsAll: state.showsAllRows, onShowAll: onShowAllRows, windows: store.windowRowDrag) { item in
                 row(item, state.rows[item.id] ?? store.sidebarRowState(item))
             }
         } menu: {
@@ -1403,6 +1351,8 @@ struct WindowRow: View {
     var isGitViewOpen = false
     var topicsView = false
     var usesMainWorkingCopy = false
+    /// The folder of the Window's Session, at the end of the row.
+    var folderLabel: String? = nil
     @Environment(\.sidebarTypography) private var typography
     @Environment(\.interfaceFontSize) private var fontSize
 
@@ -1435,6 +1385,9 @@ struct WindowRow: View {
                 }
             }
             Spacer(minLength: 4)
+            if let folderLabel {
+                FolderLabel(text: folderLabel).accessibilityIdentifier("window-folder-\(window.id)")
+            }
             if window.hasBell && !topicsView {
                 BellMark()
                     .accessibilityIdentifier("window-bell-\(window.id)")
@@ -1553,6 +1506,8 @@ private struct PaneRow: View {
     let row: BoardModel.PaneRow
     /// What the row shows, read by its list; nil reads it from the store.
     var state: SidebarRowState.Pane? = nil
+    /// The folder of the Session whose only Window these Pane rows stand for.
+    var folderLabel: String? = nil
     @Environment(\.interfaceFontSize) private var fontSize
 
     @State private var hovering = false
@@ -1583,6 +1538,9 @@ private struct PaneRow: View {
                     }
                 }
                 Spacer(minLength: 4)
+                if let folderLabel, !row.isUnderWindowRow, row.pane.id == row.window.activePaneID {
+                    FolderLabel(text: folderLabel).accessibilityIdentifier("window-folder-\(row.window.id)")
+                }
             }
             .foregroundStyle(isSelected ? Color.primary : Color.secondary)
             // Under a Window row, the icon lines up with the Window's title: its 8 of padding, 14 of logo and 6 of spacing.
@@ -1598,6 +1556,16 @@ private struct PaneRow: View {
         .hoverLabel(detail: row.pane.path.isEmpty ? row.pane.label : Paths.tildify(row.pane.path))
         .accessibilityIdentifier("pane-" + row.pane.id)
         .accessibilityValue([row.pane.isActive ? "active" : nil, mark?.rawValue].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+/// The folder of a Topic Window's Session, at the end of its row.
+private struct FolderLabel: View {
+    let text: String
+    @Environment(\.interfaceFontSize) private var fontSize
+
+    var body: some View {
+        Text(text).font(fontSize.font(11)).foregroundStyle(.secondary).lineLimit(1)
     }
 }
 

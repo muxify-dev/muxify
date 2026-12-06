@@ -1,6 +1,6 @@
 """The order of rows in a Sidebar card. A drag on a Window row moves the Window within its Session, in a Topic card
-and in a Session card, and a drag on a Session line moves the Session within its Topic card. The row's own Button
-keeps its accessibility press, and a click goes to the drag handle around it (CardList in UI/SidebarCard.swift).
+and in a Session card. The row's own Button keeps its accessibility press, and a click goes to the drag
+handle around it (CardList in UI/SidebarCard.swift).
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.window_order_sidebar
@@ -60,11 +60,10 @@ class WindowOrderSidebar(unittest.TestCase):
         return self.s.tmux('display-message', '-p', '-t', sid, '#{window_id}')
 
     @e2e('gesture:row-drag')
-    def test_a_drag_on_a_window_row_or_a_session_line_moves_it_within_its_card(self):
+    def test_a_drag_on_a_window_row_moves_it_within_its_card(self):
         rows = [
             ('a Window row up in a Topic card', self.window_row_up_in_a_topic_card),
             ('a Window row down in a Session card', self.window_row_down_in_a_session_card),
-            ('a Session line up in its Topic card', self.session_line_up_in_its_topic_card),
         ]
         for name, row in rows:
             with self.subTest(name):
@@ -103,31 +102,6 @@ class WindowOrderSidebar(unittest.TestCase):
         s.wait_rows(lambda rs: self.row_order('session-window-', windows, rs) == moved,
                     lambda: 'the card does not show the new order: %s' % self.row_order('session-window-', windows))
         self.assertEqual(self.current_window(sid), windows[1], 'the move changed the Session\'s current Window')
-
-    def session_line_up_in_its_topic_card(self):
-        # The drag moves the lower line onto the upper one, whatever order the app shows first, so the check needs no
-        # Sessions created a second apart.
-        s = self.s
-        topic = 'drag-line-topic'
-        self.addCleanup(self.store.remove, topic)
-        self.store.put(dict(id=topic, title=topic.capitalize(), slug=topic))
-        sids = []
-        for name in ('drag-line-one', 'drag-line-two'):
-            sid = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', name, SHELL)
-            self.addCleanup(self.end_session, sid)
-            s.tmux('set-option', '-t', sid, '@muxify_topic', topic)
-            sids.append(sid)
-        prefix = 'topic-%s-session-' % topic
-        lines = lambda rs: [key[len(prefix):] for key in s.ids(rs) if key.startswith(prefix)]
-        s.show_sidebar_mode('board')
-        s.show(s.tmux('display-message', '-p', '-t', sids[1] + ':', '#{window_id}'))
-        before = lines(s.wait_rows(lambda rs: sorted(lines(rs)) == sorted(sids),
-                                   lambda: 'the Topic card does not show the two Session lines: %s' % lines(s.rows())))
-        s.act('drag', prefix + before[1], prefix + before[0])
-        moved = [before[1], before[0]]
-        s.wait_rows(lambda rs: lines(rs) == moved, lambda: 'the drag did not move the Session up: %s' % lines(s.rows()))
-        wait(lambda: (self.store.get(topic) or {}).get('session_order') == 'manual',
-             lambda: 'the record does not keep the manual order: %s' % self.store.get(topic))
 
 
 if __name__ == '__main__':

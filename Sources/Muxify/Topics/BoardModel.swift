@@ -134,15 +134,21 @@ struct TopicSelection: Equatable {
     private(set) var openTopics: Set<TopicGroupID> = []
     /// The Window last looked at in each Topic and in No Topic, for going back there.
     private(set) var lastWindowByGroup: [TopicGroupID: String] = [:]
+    /// The Window that each Topic showed before its current one: its Last Window on the Board (ADR 0128). tmux keeps
+    /// `last-window` for each Session, which does not follow a Topic across its Sessions.
+    private(set) var previousWindowByGroup: [TopicGroupID: String] = [:]
 
     mutating func select(windowID: String?, activeTopic: TopicGroupID?) {
         let changedTopic = self.activeTopic != activeTopic
         if changedTopic { openTopics = Self.opening(activeTopic) }
+        let left = self.windowID
         self.activeTopic = activeTopic
         let changedWindow = self.windowID != windowID
         self.windowID = windowID
         guard changedWindow || changedTopic, let activeTopic, let windowID else { return }
         lastWindowByGroup[activeTopic] = windowID
+        // A Window the user left for another Window of the same Topic. Entering a Topic leaves nothing behind in it.
+        if changedWindow, !changedTopic, let left { previousWindowByGroup[activeTopic] = left }
     }
 
     /// Takes the state the user asks for, not a toggle: a press on a card that a new Active Topic opened a moment
@@ -247,6 +253,16 @@ struct BoardModel {
         }
     }
 
+    /// A row of an open Topic's one list: a Window, or the Pane that stands for it, with the folder of its Session
+    /// (ADR 0128).
+    struct TopicWindow: Identifiable, Equatable {
+        let item: SessionChildren.Item
+        let sessionID: String
+        /// The Session's base name, with " 2", " 3" after an earlier Session of the Topic that has the same one.
+        let folderLabel: String
+        var id: String { item.id }
+    }
+
     struct Session: Identifiable, Equatable {
         enum Contents: Equatable {
             case live(SessionChildren)
@@ -288,6 +304,25 @@ struct BoardModel {
         var tags: [ShownTag] = []
         /// The Topic Note from the record. A Board Session has none.
         var note: String? = nil
+        /// The Topic Windows of the card: the live Sessions in Session order, and in each the order of tmux's Window
+        /// index. The Sidebar draws this list and the Window keys count it.
+        var topicWindows: [TopicWindow] {
+            var seen: [String: Int] = [:]
+            return sessions.flatMap { session -> [TopicWindow] in
+                guard case .live(let children) = session.contents else { return [] }
+                // `available` makes a second Session of a folder `gs+2`, which the label shows as `gs 2`.
+                let stem = SessionNaming.stem(of: session.baseName)
+                let number = seen[stem, default: 0] + 1
+                seen[stem] = number
+                let label = number == 1 ? stem : "\(stem) \(number)"
+                return children.items.map { TopicWindow(item: $0, sessionID: session.id.session, folderLabel: label) }
+            }
+        }
+        /// The Windows of `topicWindows`, a Window once however many Pane rows it has.
+        var windows: [TmuxWindow] {
+            var seen: Set<String> = []
+            return topicWindows.map(\.item.window).filter { seen.insert($0.id).inserted }
+        }
         /// True for no Tag, so a missing filter keeps every row.
         func has(_ tag: Tag?) -> Bool { tag.map { tag in tags.contains { $0.tag == tag } } ?? true }
         /// "Dormant", or "Empty" for an open Topic that remembers no Session and offers Add a Session.
@@ -498,6 +533,18 @@ struct BoardModel {
     var activeTopicGroup: TopicGroup? {
         guard case .topic(let id)? = activeTopic else { return nil }
         return settledTopicIDs.contains(id) ? .settled : nil
+    }
+    /// The card of the Active Topic or Board Session, in the rows or in the Settled group. Nil for No Topic.
+    var activeCard: Row? {
+        guard let active = activeTopic, active != .noTopic else { return nil }
+        return (rows + groups.flatMap(\.topics)).first { $0.id == active }
+    }
+    /// The Windows that the Window keys count on the Board: the Topic Windows of the Active Topic's card, in the order
+    /// the card lists them. Nil in Sessions mode and for No Topic, where the keys count the Windows of one Session.
+    var activeTopicWindows: [TmuxWindow]? {
+        guard mode == .board, let card = activeCard else { return nil }
+        let windows = card.windows
+        return windows.isEmpty ? nil : windows
     }
     /// The title each row shows, by Topic id: open and the Settled Topics on the shown pages.
     let titles: [String: String]
