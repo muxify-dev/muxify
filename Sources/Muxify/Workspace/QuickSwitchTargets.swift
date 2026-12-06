@@ -135,8 +135,9 @@ extension QuickSwitchTargets {
         let allSessions = sessions.map { QuickSwitchTarget.session($0.id) }
         let sessionWindows = windows.map { QuickSwitchTarget.window($0.id) }
         let shown = model.mode == .board ? Self.sessions(of: model) : nil
+        let topicWindows = model.activeTopicWindows.map { $0.map { QuickSwitchTarget.window($0.id) } }
         self.init(cards: model.mode == .board ? cards : allSessions, windows: sessionWindows,
-                  topicWindows: shown.map { $0.flatMap(\.windows).map { .window($0.id) } } ?? sessionWindows,
+                  topicWindows: topicWindows ?? shown.map { $0.flatMap(\.windows).map { .window($0.id) } } ?? sessionWindows,
                   tabs: tabIDs.map { .tab($0) }, sessions: shown.map { $0.map { .session($0.id.session) } } ?? allSessions,
                   topics: cards)
     }
@@ -152,7 +153,7 @@ extension QuickSwitchTargets {
             shown = model.noTopicSessions.filter { !carded.contains($0.id.session) }
         case let active?:
             // A Settled Topic the user went to has its card in the Settled group, not in the rows.
-            shown = (model.rows + model.groups.flatMap(\.topics)).first { $0.id == active }?.sessions ?? []
+            shown = model.activeCard?.sessions ?? []
         }
         return shown.filter { !$0.windows.isEmpty }
     }
@@ -169,7 +170,10 @@ extension TopicGroupID {
 }
 
 extension WorkspaceStore {
+    /// The Windows that ⌘1…⌘9, Next Window, Previous Window and Last Window go through: the Topic Windows of the Active
+    /// Topic on the Board, and the Windows of the current Session in Sessions mode and for No Topic (ADR 0128).
     var quickSwitchWindows: [TmuxWindow] {
+        if let topicWindows = board.activeTopicWindows { return topicWindows }
         guard let current = selectedWindow else { return [] }
         return windows.filter { $0.sessionID == current.sessionID }
     }

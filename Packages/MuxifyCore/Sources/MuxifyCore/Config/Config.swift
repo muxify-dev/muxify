@@ -681,12 +681,17 @@ public struct Config: Equatable {
         #   # Hold the exact modifiers alone to show Hints after hints.hold_delay.
         #   # Hints show the resolved triggers. The shortcuts act without a wait.
         #   # select_window_1 through select_window_9 pick the first through
-        #   # ninth Windows in the current Session, not their tmux indices.
-        #   # select_next_window and select_prev_window wrap within the Session
-        #   # and have no keybindings until you assign them.
-        #   # toggle_last_window selects the Session's Last Window, the one it
-        #   # showed before, as tmux's last-window does; again, it goes back. It
-        #   # acts whatever has Focus and is unbound.
+        #   # ninth Windows, not their tmux indices. In the Board view they are
+        #   # the Windows of the Active Topic, as its card lists them, across
+        #   # its Sessions; in the Sessions view, and for No Topic, those of
+        #   # the current Session.
+        #   # select_next_window and select_prev_window wrap within the same
+        #   # Windows and have no keybindings until you assign them.
+        #   # toggle_last_window selects the Last Window, the one shown before
+        #   # the current one: in the Board view, the Active Topic's, which
+        #   # Muxify keeps; in the Sessions view, the Session's, as tmux's
+        #   # last-window does. Again, it goes back. It acts whatever has
+        #   # Focus and is unbound.
         #   # select_next_topic_window and select_prev_topic_window step
         #   # through every Window of the Active Topic in the Board view, and
         #   # wrap within the Session in the Sessions view. They are unbound.
