@@ -602,7 +602,7 @@ final class WorkspaceStore {
     func presentNewWindowIn(keepingHistory: Bool = false) {
         link.reloadTopics()
         guard let topic = records.first(where: { $0.id == activeTopicID && $0.settledAt == nil }),
-              !changingTopic, link.features.contains(.topics) else { return }
+              !changingTopic, link.features.contains([.topics, .topicWindows]) else { return }
         palette.begin(.newWindowIn(topic), keepingHistory: keepingHistory)
         refreshSessionPaths()
     }

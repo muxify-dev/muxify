@@ -148,7 +148,7 @@ public enum HostServer {
             func declared(_ capability: HostCapability) -> Bool { server.client?.capabilities.contains(capability.rawValue) == true }
             let form = BoardForm(declared: declared)
             let body = try request.body(HostRequest.self)
-            if let needed = body.capability, server.client?.capabilities.contains(needed.rawValue) != true {
+            if let needed = body.capabilities.first(where: { !declared($0) }) {
                 throw ProtocolError(.unsupported, "this client did not declare the capability \(needed.rawValue)")
             }
             switch body {

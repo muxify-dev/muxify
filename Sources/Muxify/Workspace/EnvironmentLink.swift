@@ -22,8 +22,11 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     static let approvals = EnvironmentFeatures(rawValue: 1 << 5)
     /// The Git View's reads in parts (ADR 0122). A Host Server without `git-parts` answers only the whole `status` read.
     static let gitParts = EnvironmentFeatures(rawValue: 1 << 6)
+    /// New Window in… and `window new --dir` (ADR 0128). A Host Server without `topic-windows` would open the Window in the
+    /// current Session and say nothing.
+    static let topicWindows = EnvironmentFeatures(rawValue: 1 << 7)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts]
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces

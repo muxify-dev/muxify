@@ -26,7 +26,7 @@ public enum HostProtocol {
     public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
                                                    HostCapability.conversation.rawValue,
                                                    HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
-                                                   HostCapability.turnSpans.rawValue]
+                                                   HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -85,6 +85,11 @@ public enum HostCapability: String, CaseIterable, Sendable {
     case gitParts = "git-parts"
     /// `turn` items in a Conversation Feed and `turns` in a `conversation_entries` range reply.
     case turnSpans = "turn-spans"
+    /// The `directory` key of the `new_window` command of an `environment` request (ADR 0128): the Window opens in the
+    /// Topic's Session for that folder. A server that did not declare it would open the Window in the current Session
+    /// and say nothing, so the Mac and the phone send the key only to a server that declared it, and the server answers
+    /// `unsupported` to a client that sends it without declaring it.
+    case topicWindows = "topic-windows"
 }
 
 /// The `kind` of a frame.
@@ -279,6 +284,14 @@ public enum HostRequest: Codable, Equatable, Sendable {
     /// Text for the Agent of a conversation whose Chat Adapter offers `say`, answered `ConversationSaid`. Needs
     /// `conversation`.
     case say(ConversationSay)
+
+    /// Every capability that the client must have declared for the server to serve this request: `capability`, and
+    /// `topic-windows` for a `new_window` with a `directory`.
+    public var capabilities: [HostCapability] {
+        var needed = capability.map { [$0] } ?? []
+        if case .environment(let request) = self, case .newWindow(_, .some) = request.command { needed.append(.topicWindows) }
+        return needed
+    }
 
     /// The capability that the client must have declared for the server to serve this request; nil for the
     /// protocol's base. A new case does not compile until it chooses.

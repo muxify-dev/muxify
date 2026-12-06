@@ -51,6 +51,15 @@ final class NewWindowInTests: XCTestCase {
         XCTAssertFalse(app.palette.offers("New Window in…"))
     }
 
+    func testTheCommandIsHiddenOnAHostWithoutTopicWindows() async throws {
+        let app = try await twoFolders().app
+        XCTAssertTrue(app.palette.offers("New Window in…"))
+        app.link.features.remove(.topicWindows)
+        XCTAssertFalse(app.palette.offers("New Window in…"), "a Host Server that did not declare topic-windows would open the Window in the current Session")
+        app.store.perform(.newWindowIn)
+        XCTAssertFalse(app.palette.isOpen, "the keybind opened the Command's step")
+    }
+
     func testAFolderOfTheTopicOpensAWindowInItsSessionAndShowsIt() async throws {
         let fixture = try await twoFolders()
         let app = fixture.app

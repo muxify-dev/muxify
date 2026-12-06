@@ -1,0 +1,4 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts","turn-spans","topic-windows"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["topic-windows"],"protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"environment":{"command":{"new_window":{"directory":"/work/client"}},"target":{"topic":{"id":"fix"}},"version":2}}}
+{"end":{"error":{"code":"unsupported","message":"this client did not declare the capability topic-windows"}},"id":1,"kind":"end"}

@@ -268,7 +268,8 @@ extension CommandPalette {
             case .newTopic: return store.link.features.contains(.topics) && !store.changingTopic
             case .movePane, .moveWindow, .moveSession: return canChangeTopics && store.selectedWindow != nil
             case .movePaneWithTab: return canChangeTopics && store.selectedWindow != nil && store.currentBrowser?.activeTab != nil
-            case .addSession, .newWindowIn, .settleTopic: return canChangeTopics && hasOpenTopic
+            case .addSession, .settleTopic: return canChangeTopics && hasOpenTopic
+            case .newWindowIn: return canChangeTopics && hasOpenTopic && store.link.features.contains(.topicWindows)
             case .editTags: return canChangeTopics && hasOpenTopic && store.topicConfig.tags != nil
             case .forgetTopic, .renameTopic, .setTopicNote: return canChangeTopics && hasOpenTopic && store.board.mode == .board
             case .forgetSettledOlderThan: return canChangeTopics && store.records.contains { $0.settledAt != nil }

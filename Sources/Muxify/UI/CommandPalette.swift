@@ -155,7 +155,9 @@ final class CommandPalette {
         case .topic(let id, _):
             guard let store, store.link.features.contains(.topics), let topic = store.records.first(where: { $0.id == id }) else { return actions }
             if topic.settledAt == nil {
-                actions += [.settleTopic, .addSessionToTopic, .newWindowIn, .rename, .setTopicNote]
+                actions += [.settleTopic, .addSessionToTopic]
+                if store.link.features.contains(.topicWindows) { actions.append(.newWindowIn) }
+                actions += [.rename, .setTopicNote]
                 if topic.note != nil { actions.append(.clearTopicNote) }
                 if store.topicConfig.tags != nil { actions.append(.editTags) }
                 actions.append(topic.isPinned ? .unpinTopic : .pinTopic)
