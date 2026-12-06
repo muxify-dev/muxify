@@ -21,7 +21,7 @@ final class TopicWireTests: XCTestCase {
             .removeFromTopic, .removeAndKill(worktrees: []), .rename(title: "Next"), .reopen, .startFresh,
             .moveSession(to: .before(session)), .moveSession(to: .up), .moveSession(to: .down), .sortSessions,
             .tags(.set([Tag(name: "backend")!])), .note("Bisect"), .note(nil),
-            .newWindow(command: ["make", "test"]), .newSession(sessionPath: "/work", name: "notes"), .renameSession(name: "n"),
+            .newWindow(command: ["make", "test"]), .newWindow(command: nil, directory: "/work"), .newSession(sessionPath: "/work", name: "notes"), .renameSession(name: "n"),
             .newSession(sessionPath: "/work", name: nil, command: ["claude", "Read x.md"]),
             .addSession(sessionPath: "/work", workingCopy: .directory, chosenName: "agent", command: ["claude", "Read x.md"]),
             .renameWindow(name: "w"), .zoomPane, .killWindow, .killSession, .pin, .unpin, .moveCard(.up), .moveCard(.down),

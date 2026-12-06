@@ -17,6 +17,9 @@ extension EnvironmentService {
         /// True when the plan found the Topic that an earlier run of the same Request made, so the answer says, as
         /// that run's answer did, that the Request made the Topic.
         var madeByRequest = false
+        /// The command that the service types into the first Pane of the Session that the plan makes, when the request's
+        /// command does not say it by itself.
+        var typedCommand: [String]? = nil
     }
 
     /// `session move up|down` has one meaning for each Session: a Session in an open Topic takes one place among the
@@ -84,7 +87,7 @@ extension EnvironmentService {
                 phase = .changesStarted
             }
             let made = try executor.run(edit.commands, client: client)
-            let typed = [postCreate, request.command.launchCommand.map(TmuxObjectPlan.shellCommand)].compactMap { $0 }
+            let typed = [postCreate, (planned.typedCommand ?? request.command.launchCommand).map(TmuxObjectPlan.shellCommand)].compactMap { $0 }
             if !typed.isEmpty, let pane = made?.pane {
                 server.reportColours(beforeTypingInto: pane.rawValue)
                 for line in typed {
@@ -253,7 +256,9 @@ extension EnvironmentService {
         case .sortSessions:
             let topic = try openTopic(request.target, caller: request.caller, records: records, snapshot: snapshot, client: client)
             return Planned(edit: TopicSessionOrderPlan(sortingByCreation: topic).edit)
-        case .newWindow(let command):
+        case .newWindow(let command, let directory?):
+            return try newWindow(in: directory, command: command, request: request, records: records, snapshot: snapshot, client: client)
+        case .newWindow(let command, nil):
             let window: TmuxWindow
             switch request.target {
             case .topic(let ref)?:
@@ -338,6 +343,29 @@ extension EnvironmentService {
             return Planned(edit: try TopicReopenPlan(topic: topic, records: records, windows: snapshot.windows, sessionPaths: sessionPaths,
                                                      folders: .onDisk, remakesWorktrees: request.recreateWorktrees || topics.recreateWorktreesOnReopen,
                                                      choice: choice).edit)
+        }
+    }
+
+    /// A Window in the Topic's Session for `directory`, which the plan adds when the Topic has none there. The Topic
+    /// is the target's, or the Topic of the target's Window or of the caller's Pane, so several Sessions do not fail.
+    private func newWindow(in directory: String, command: [String]?, request: EnvironmentRequest, records: [TopicRecord],
+                           snapshot: TmuxSnapshot, client: String?) throws -> Planned {
+        let topic = try openTopic(request.target, caller: request.caller, records: records, snapshot: snapshot, client: client)
+        // The caller's Pane says which Session of the folder to prefer. A target that is no Pane names none.
+        let callerRequest = paneRequest(nil, caller: request.caller) ?? paneRequest(request.target, caller: nil)
+        let current = callerRequest.flatMap { try? executor.pane($0, in: snapshot, client: client).source.window }
+        let sessionPath = try sessionPath(at: directory)
+        let choice = SessionChoice.containing(sessionPath.folder, in: sessionPaths)
+        let folder = choice?.directory ?? sessionPath.folder
+        switch TmuxObjectPlan.place(directory: folder, in: topic, windows: snapshot.windows, order: topics.sessionOrder, current: current) {
+        case .session(let found):
+            return Planned(edit: TmuxObjectPlan.newWindow(beside: found, directory: folder.path, command: command))
+        case .addSession:
+            let plan = try TopicSessionPlan(topic: topic, sessionPath: choice?.sessionPath ?? sessionPath,
+                                            workingCopy: workingCopy(choice?.workingCopy(newWorktree: false) ?? .directory, of: choice?.sessionPath ?? sessionPath),
+                                            windows: snapshot.windows, sessionPaths: sessionPaths, order: topics.sessionOrder,
+                                            baseName: choice?.name)
+            return Planned(edit: plan.edit, typedCommand: command)
         }
     }
 

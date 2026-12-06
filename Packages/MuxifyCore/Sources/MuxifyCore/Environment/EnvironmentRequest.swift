@@ -383,7 +383,12 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// A tmux Window in the target's Session, in the folder of the target's Window. A `.topic` target names the
     /// Topic's only live Session; with none or more than one the request fails. It never makes a Session.
     /// `command` runs in place of the default shell.
-    case newWindow(command: [String]?)
+    ///
+    /// With `directory`, the Window opens in that folder, in the Topic's Session for it: the Session of the caller's
+    /// current Window when the Topic has several there, else the one added first. A Topic with no Session there gets
+    /// one, as `addSession` makes it, and the Window is its first. The target names the Topic: a `.topic` target, or
+    /// the Topic of the target's Window, so a Topic with several Sessions does not fail.
+    case newWindow(command: [String]?, directory: String? = nil)
     /// A No Topic Session in the folder `sessionPath`. `name` nil takes the Session Path's name. A name that a
     /// Session has gets +2, +3, and so on. `command` is typed into the Session's first Pane, as for `addSession`.
     case newSession(sessionPath: String, name: String?, command: [String]? = nil)

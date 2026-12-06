@@ -1023,6 +1023,29 @@ final class CLIWindowAndSessionIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(try sandbox.tmux(["list-windows", "-a", "-F", "#{window_id}"]), windows, "a failed window new made a Window")
     }
 
+    func testWindowNewWithADirIsTheTopicsSessionForThatFolderAndAddsOneWhenTheTopicHasNone() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let environment = sandbox.cliEnvironment(pane: nil)
+        let id = try await newTopic("Window dir", in: sandbox.game, sandbox: sandbox)
+        func sessionOf(_ result: CLIRun) throws -> String {
+            XCTAssertEqual(result.status, 0, result.output)
+            let window = try XCTUnwrap((try jsonLine(result.stdout)["changed"] as? [String: Any])?["window"] as? String, result.stdout)
+            return try sandbox.tmux(["display-message", "-p", "-t", window, "#{session_name}"])
+        }
+        // No Session in tools: --dir adds one and its first Window is the result.
+        let added = try await run(cli, arguments: ["window", "new", "--dir", sandbox.tools.path, "--topic", id, "--json"], environment: environment)
+        XCTAssertEqual(try sessionOf(added), "tools/window-dir")
+        // Two Sessions: --topic does not fail, and the folder picks the Session.
+        let again = try await run(cli, arguments: ["window", "new", "--dir", sandbox.tools.path, "--topic", id, "--json"], environment: environment)
+        XCTAssertEqual(try sessionOf(again), "tools/window-dir")
+        let game = try await run(cli, arguments: ["window", "new", "--dir", sandbox.game.path, "--topic", id, "--json"], environment: environment)
+        XCTAssertEqual(try sessionOf(game), "game/window-dir")
+        XCTAssertEqual(try sandbox.tmux(["list-windows", "-a", "-F", "#{session_name}"]).split(separator: "\n").filter { $0 == "tools/window-dir" }.count, 2)
+        let missing = try await run(cli, arguments: ["window", "new", "--dir", sandbox.root.path + "/nowhere", "--topic", id], environment: environment)
+        XCTAssertEqual(missing.status, 2, missing.output)
+    }
+
     func testSessionNewStartsANoTopicSessionAndATakenNameGetsPlusTwo() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }

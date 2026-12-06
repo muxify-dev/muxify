@@ -1067,19 +1067,25 @@ enum CLIVerbs {
             return .request(try RequestInvocation(.removeWindowFromTopic(session: session), parsed: parsed))
         },
         CLIVerb(path: .windowNew,
-                synopsis: "[--topic <id|label> | --session <name|id> | --window <id> | --pane <id>] [--json] [-- <command> [<argument>...]]",
-                options: [.flag("--json")], targets: [.topic, .session, .window, .pane], afterDashes: .command,
+                synopsis: "[--dir <path>] [--topic <id|label> | --session <name|id> | --window <id> | --pane <id>] [--json] [-- <command> [<argument>...]]",
+                options: [.value("--dir"), .flag("--json")], targets: [.topic, .session, .window, .pane], afterDashes: .command,
                 help: """
                 Makes a tmux Window in this Pane's Session, or in the Session that the
                 target names, as New tmux Window does. The Window starts in the folder of
                 the target's Window. --topic names the Topic's only live Session: it fails
                 when the Topic has none or more than one, and it never makes a Session.
                 Prints the id of the new Window.
+                  --dir <path>    open the Window in this folder, in the Topic's Session for
+                                  it: the Session of this Pane's Window when the Topic has
+                                  several there, else the one added first. A Topic with no
+                                  Session there gets one, and the Window is its first.
+                                  With --dir, --topic does not fail for a Topic with several
+                                  Sessions. A relative path starts at this folder.
                   -- <command>    run this command in the Window, not the default shell,
                                   e.g. -- claude "Read /tmp/handoff.md"
                 """) { parsed in
-            guard parsed.operands.isEmpty, parsed.command?.isEmpty != true else { throw CLIError.usage }
-            return .request(try RequestInvocation(.newWindow(command: parsed.command), parsed: parsed))
+            guard parsed.operands.isEmpty, parsed.command?.isEmpty != true, try parsed.value("--dir")?.isEmpty != true else { throw CLIError.usage }
+            return .request(try RequestInvocation(.newWindow(command: parsed.command, directory: try parsed.value("--dir")), parsed: parsed))
         },
         CLIVerb(path: .windowRename, synopsis: "\"name\" [--window <id> | --pane <id>] [--json]",
                 options: [.flag("--json")], targets: [.window, .pane],
