@@ -109,6 +109,32 @@ final class PaneCommandLinesTests: XCTestCase {
                        "a search term is no conversation")
     }
 
+    /// The lines are what `ps` showed for each way of starting an Agent: a package runner, which `ps` shows as `npm exec`
+    /// for `npx` and as `node …/pnpm` for `pnpm`, and the versioned binary of Claude Code's own installer.
+    func testAnAgentThatAPackageRunnerOrItsVersionedBinaryRunsIsAStart() {
+        let start = Int(Self.moment.timeIntervalSince1970)
+        let starts: [(command: String, line: String, kind: AgentKind)] = [
+            ("node", "npm exec @anthropic-ai/claude-code", .claude),
+            ("node", "/Users/me/.local/share/mise/installs/node/24/bin/node /Users/me/.local/share/mise/installs/pnpm/10/bin/pnpm dlx @anthropic-ai/claude-code", .claude),
+            ("2.1.337", "/Users/me/.local/share/claude/versions/2.1.337", .claude),
+            ("node", "npm exec @openai/codex", .codex),
+            ("bun", "bunx @openai/codex", .codex),
+            ("bun", "bun x @openai/codex@latest", .codex),
+            ("bun", "bunx opencode-ai", .opencode),
+            ("node", "npm exec @earendil-works/pi-coding-agent@1.6.0", .pi),
+        ]
+        for (command, line, kind) in starts {
+            XCTAssertEqual(agentStart(command: command, leader(line)), AgentStart(kind: kind, since: start), line)
+        }
+        XCTAssertEqual(agentStart(command: "node", leader("npm exec -p @anthropic-ai/claude-code -- claude --resume \(Self.uuid)")),
+                       AgentStart(kind: .claude, since: start, conversation: Self.uuid), "a program that the package installed")
+        XCTAssertEqual(AgentStart.kind(starting: "npx -y @anthropic-ai/claude-code"), .claude, "a line that Muxify types")
+        for line in ["npm exec @anthropic-ai/claude-code -p hi", "npm exec @openai/codex exec fix the tests", "npm run dev", "npx prettier .",
+                     "pnpm install", "bunx vite", "/opt/app/versions/2.0/server"] {
+            XCTAssertNil(agentStart(command: "node", leader(line)), line)
+        }
+    }
+
     func testARunThatIsNoSessionIsNoStart() {
         for line in ["claude -p say hi", "claude --print --output-format json hello", "claude mcp list", "claude --version",
                      "claude update", "claude --resume \(Self.uuid) -p again"] {
@@ -125,6 +151,26 @@ final class PaneCommandLinesTests: XCTestCase {
     func testCodexTakesDashPForAProfileSoItStaysASession() {
         let start = Int(Self.moment.timeIntervalSince1970)
         XCTAssertEqual(agentStart(command: "codex", leader("codex -p work")), AgentStart(kind: .codex, since: start))
+    }
+
+    /// A Launcher such as `claude-personal` is learned from what Extensions reported, live or in Topic memory, so a line
+    /// that Muxify types with it starts that Agent, with the Agent's own rules for print runs and subcommands.
+    func testALearnedLauncherStartsItsAgentAndALauncherOfTwoAgentsStartsNone() {
+        let remembered: [JSONValue] = [
+            .object(["windows": .array([.object(["agent": .string("claude"), "agent_launcher": .string("/Users/me/.local/bin/claude-personal")])])]),
+            .object(["windows": .array([.object(["panes": .array([
+                .object(["agent": .string("codex"), "agent_launcher": .string("codex-work")]),
+                .object(["agent": .string("claude"), "agent_launcher": .string("ai")]),
+                .object(["agent": .string("codex"), "agent_launcher": .string("ai")]),
+                .object(["agent": .string("claude"), "agent_launcher": .string("")]),
+            ])])])]),
+        ]
+        let launchers = AgentLaunchers.learned(panes: [], sessions: remembered)
+        XCTAssertEqual(AgentStart.kind(starting: "claude-personal", launchers: launchers), .claude)
+        XCTAssertEqual(AgentStart.kind(starting: "codex-work resume", launchers: launchers), .codex)
+        XCTAssertNil(AgentStart.kind(starting: "claude-personal -p say hi", launchers: launchers), "a print run through a Launcher")
+        XCTAssertNil(AgentStart.kind(starting: "ai", launchers: launchers), "a Launcher seen with two Agents")
+        XCTAssertNil(AgentStart.kind(starting: "claude-personal"), "an unknown Launcher")
     }
 
     func testAWrapperThatStartsTheAgentAsAChildOfItsOwnStillStartsIt() {
