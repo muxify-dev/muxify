@@ -91,9 +91,8 @@ final class SessionHelperTests: XCTestCase {
         XCTAssertEqual(responsibleFor(server), owner, "the server does not count as the helper")
     }
 
-    /// A command from a login with no GUI, such as `muxify` over SSH, starts the owner through LaunchServices, which
-    /// gives an app none of the caller's environment and starts it in `/`. A command from the GUI login starts the owner
-    /// itself. On both paths the server gets the caller's whole environment and does not keep the caller's folder.
+    /// The helper starts the owner through LaunchServices, which gives an app none of the caller's environment and starts
+    /// it in `/`. The server still gets the caller's whole environment, and it does not keep the caller's folder.
     func testTheServerGetsTheCallersEnvironmentAndKeepsNoFolder() throws {
         environment["MUXIFY_HELPER_TEST"] = "a b=c"
         XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"]), 0)
