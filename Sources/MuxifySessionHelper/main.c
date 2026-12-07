@@ -12,7 +12,11 @@
 // reports and asks for them: `--check` prints one line `<grant> allowed|missing` per grant, and `--request accessibility`
 // shows the system prompt. Each runs in a disclaimed copy of this program, as the server does; without that, macOS would
 // answer for the app that ran this command.
+//
+// A command from a login with no GUI, such as `muxify` over SSH, starts the server's owner through LaunchServices, so
+// the owner, the server and every Pane are in the GUI login and can read the login keychain.
 #include <ApplicationServices/ApplicationServices.h>
+#include <Security/AuthSession.h>
 #include <dlfcn.h>
 #include <dns_sd.h>
 #include <errno.h>
@@ -90,6 +94,9 @@ static int local_network_denied(long milliseconds);
 // The owner: runs the server in the foreground and waits for it. `-D` turns exit-empty off, so once the first
 // Session exists this turns it on again, and the server still ends with its last Session.
 static int serve(char **argv, int argc) {
+    // The server can run for days: it must not keep a folder that the user deletes or a volume that the user ejects.
+    // LaunchServices starts the owner in `/` too.
+    chdir("/");
     const char *tmux = argv[1];
     char **options = argv + 2;
     int option_count = argc - 2;
@@ -240,6 +247,92 @@ static int check(void) {
     return wait_for(probe_pid);
 }
 
+// Whether this process is in a login with the GUI. A process that SSH started is not, and neither are its children,
+// so a server that it started could not read the login keychain.
+static int in_gui_login(void) {
+    SecuritySessionId session;
+    SessionAttributeBits attributes;
+    return SessionGetInfo(callerSecuritySession, &session, &attributes) == errSessionSuccess &&
+           (attributes & sessionHasGraphicAccess);
+}
+
+// Starts the owner `line` as a disclaimed copy of this program, and answers its pid, or -1.
+static pid_t spawn_owner(char **line) {
+    posix_spawnattr_t attributes;
+    disclaimed_attributes(&attributes);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    pid_t owner;
+    if (posix_spawn(&owner, line[0], &actions, &attributes, line, environ) != 0) owner = -1;
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    return owner;
+}
+
+// The words after `open` that start a new instance of the app `bundle` in the GUI login, in the background, with
+// `arguments` and with each variable of `environment`: LaunchServices gives an app no environment of the caller's.
+// NULL-terminated.
+static char **open_line(const char *bundle, char **arguments, int argument_count, char **environment) {
+    int variable_count = 0;
+    while (environment[variable_count]) variable_count++;
+    char **line = calloc(6 + 2 * variable_count + 1 + argument_count + 1, sizeof *line);
+    int count = 0;
+    line[count++] = "/usr/bin/open";
+    line[count++] = "-n";
+    line[count++] = "-g";
+    line[count++] = "-j";
+    line[count++] = "-a";
+    line[count++] = (char *)bundle;
+    for (int i = 0; i < variable_count; i++) {
+        if (!strchr(environment[i], '=')) continue;
+        line[count++] = "--env";
+        line[count++] = environment[i];
+    }
+    line[count++] = "--args";
+    memcpy(line + count, arguments, argument_count * sizeof *line);
+    return line;
+}
+
+// Starts the owner `line` in the GUI login through LaunchServices, and answers whether LaunchServices started it. Its
+// pid stays unknown: LaunchServices, not this process, is its parent. The owner is an app of its own there, so it
+// needs no disclaim.
+static int open_owner(char **line, int count) {
+    char bundle[PATH_MAX];
+    if (!realpath(line[0], bundle)) return 0;
+    // <bundle>/Contents/MacOS/<executable>
+    for (int i = 0; i < 3; i++) {
+        char *slash = strrchr(bundle, '/');
+        if (!slash) return 0;
+        *slash = '\0';
+    }
+    size_t length = strlen(bundle);
+    if (length < 4 || strcmp(bundle + length - 4, ".app")) return 0;
+    char **open_words = open_line(bundle, line + 1, count - 1, environ);
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
+    pid_t opener;
+    int opened = 0;
+    if (posix_spawn(&opener, open_words[0], &actions, NULL, open_words, environ) == 0) {
+        int status, tries = 0;
+        pid_t ended;
+        while ((ended = waitpid(opener, &status, WNOHANG)) == 0 && tries++ < 1000) pause_ms(10);
+        if (ended == opener) opened = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+        else {
+            kill(opener, SIGKILL);
+            waitpid(opener, &status, 0);
+        }
+    }
+    posix_spawn_file_actions_destroy(&actions);
+    free(open_words);
+    return opened;
+}
+
 // Starts the owner, its own responsible process in its own session, and waits until its server accepts connections.
 // A lock beside the socket keeps two commands from starting two servers. On any failure the command goes on, and
 // tmux starts the server itself, as without this program.
@@ -256,31 +349,30 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
     int lock = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lock < 0) return;
     if (flock(lock, LOCK_EX) == 0 && !serving(socket_path) && _NSGetExecutablePath(self, &self_size) == 0) {
-        char **line = calloc(option_count + 5, sizeof *line);
+        int count = option_count + 4;
+        char **line = calloc(count + 1, sizeof *line);
         line[0] = self;
         line[1] = "--serve";
         line[2] = (char *)socket_path;
         line[3] = (char *)tmux;
         memcpy(line + 4, options, option_count * sizeof *line);
 
-        posix_spawnattr_t attributes;
-        disclaimed_attributes(&attributes);
-        posix_spawn_file_actions_t actions;
-        posix_spawn_file_actions_init(&actions);
-        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
-        posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
-        posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
-
-        pid_t owner;
-        if (posix_spawn(&owner, self, &actions, &attributes, line, environ) == 0) {
+        // -1 while the owner's pid is unknown, as when LaunchServices started it.
+        pid_t owner = -1;
+        int started;
+        if (in_gui_login()) started = (owner = spawn_owner(line)) > 0;
+        else if (!(started = open_owner(line, count))) {
+            fprintf(stderr, "Muxify Session Helper: the server does not start in the GUI login, so its Panes cannot "
+                            "read the login keychain.\n");
+            started = (owner = spawn_owner(line)) > 0;
+        }
+        if (started) {
             int status;
             for (int tries = 0; tries < 1000 && !serving(socket_path); tries++) {
-                if (waitpid(owner, &status, WNOHANG) == owner) break;
+                if (owner > 0 && waitpid(owner, &status, WNOHANG) == owner) break;
                 pause_ms(10);
             }
         }
-        posix_spawn_file_actions_destroy(&actions);
-        posix_spawnattr_destroy(&attributes);
         free(line);
     }
     close(lock);

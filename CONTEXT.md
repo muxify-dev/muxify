@@ -74,7 +74,7 @@ The tmux program that a running tmux server was started from. Muxify and the `mu
 _Avoid_: tmux path, tmux version setting
 
 **Session Helper**:
-The small app inside Muxify that owns each local tmux server that Muxify or `muxify` starts. Every local tmux command runs through it, and a command that starts a server starts it under the Session Helper, which runs as long as the server. macOS gives the server's Panes the Session Helper's Local Network grant, so they keep it while Muxify quits, updates or rebuilds (ADR 0108). macOS checks every Grant of the Panes' programs against the Session Helper, not Muxify (ADR 0115).
+The small app inside Muxify that owns each local tmux server that Muxify or `muxify` starts. Every local tmux command runs through it, and a command that starts a server starts it under the Session Helper, which runs as long as the server. macOS gives the server's Panes the Session Helper's Local Network grant, so they keep it while Muxify quits, updates or rebuilds (ADR 0108). A command from a login with no GUI, such as `muxify` over SSH, starts the server in the user's GUI login, so its Panes can read the login keychain. macOS checks every Grant of the Panes' programs against the Session Helper, not Muxify (ADR 0115).
 _Avoid_: tmux host, server owner, responsible process
 
 **Grant**:
