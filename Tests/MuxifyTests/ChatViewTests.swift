@@ -8,10 +8,14 @@ import MuxifyTestSupport
 /// the feed, and where Focus goes.
 @MainActor
 final class ChatViewTests: XCTestCase {
-    private func pane(_ id: String, agent: String = "", command: String? = nil, conversation: String? = nil, active: Bool = false) -> TmuxPane {
-        TmuxPane(id: id, windowID: "@1", index: 0, isActive: active, title: "", path: "/work/app",
-                 command: command ?? (agent.isEmpty ? "zsh" : "2.1.289"), agent: agent, agentStatus: agent.isEmpty ? "" : "working",
-                 unread: false, agentConversation: conversation ?? (agent.isEmpty ? "" : "conversation-" + id))
+    private func pane(_ id: String, agent: String = "", command: String? = nil, conversation: String? = nil, active: Bool = false,
+                      start: AgentStart? = nil) -> TmuxPane {
+        var pane = TmuxPane(id: id, windowID: "@1", index: 0, isActive: active, title: "", path: "/work/app",
+                            command: command ?? (agent.isEmpty && start == nil ? "zsh" : "2.1.289"), agent: agent,
+                            agentStatus: agent.isEmpty ? "" : "working", unread: false,
+                            agentConversation: conversation ?? (agent.isEmpty ? "" : "conversation-" + id))
+        pane.agentStart = start
+        return pane
     }
 
     private func entry(_ index: Int, _ role: Entry.Role = .assistant, _ text: String = "text", turn: Int = 1) -> ConversationItem {
@@ -40,6 +44,20 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: [.topics, .git, .worktrees], opening: .chat), .terminal,
                        "a Host Server without the conversation capability")
         XCTAssertEqual(views.view(of: pane("%1", agent: "claude"), features: [], opening: .chat), .terminal, "a Sessions-only link")
+    }
+
+    func testAPaneWhoseAgentStartsOffersTheChatViewBeforeTheAgentNamesAConversation() {
+        let views = PaneViews()
+        let start = AgentStart(kind: .claude, since: 100)
+        XCTAssertEqual(views.view(of: pane("%1", start: start), features: .all, opening: .chat), .chat, "a program that starts, with no Extension report yet")
+        XCTAssertEqual(views.view(of: pane("%1", agent: "claude", conversation: "", start: start), features: .all, opening: .chat), .chat)
+        XCTAssertEqual(views.view(of: pane("%1", command: "zsh", start: start), features: .all, opening: .chat), .chat,
+                       "Muxify typed the command, and the shell has not started it")
+        XCTAssertEqual(views.view(of: pane("%1", start: start), features: [.topics, .git], opening: .chat), .terminal,
+                       "a Host Server without the conversation capability")
+        XCTAssertEqual(PaneViews.offer(for: pane("%1", start: start), features: .all), .starting(start))
+        XCTAssertEqual(PaneViews.offer(for: pane("%1", agent: "claude"), features: .all), .running(.claude, conversation: "conversation-%1"))
+        XCTAssertEqual(PaneViews.offer(for: pane("%2"), features: .all), .none)
     }
 
     func testTheOpeningViewIsTheDefaultOfAnOfferingPaneAndTheSwitchWinsOverIt() {
@@ -823,6 +841,83 @@ final class ChatViewTests: XCTestCase {
         link.sendConversation([head("a", count: 0, status: .working)])
         XCTAssertNil(chat.sendBlock)
         XCTAssertTrue(chat.canSend)
+    }
+
+    // MARK: An Agent that starts
+
+    private func startingHead(_ agent: AgentKind = .claude, id: String? = nil, count: Int = 0, now: Date? = nil) -> ConversationItem {
+        .head(ConversationHead(agent: agent, id: id, count: count, status: nil, now: now, starting: true))
+    }
+
+    func testAStartingAgentShowsItsNameAndTakesNoMessageUntilItsExtensionReports() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        chat.edit("hello")
+        link.sendConversation([startingHead()])
+        XCTAssertEqual(chat.emptyState, "Starting Claude Code…")
+        XCTAssertEqual(chat.sendBlock, .starting)
+        XCTAssertEqual(ChatSendBlock.starting.reason, "Agent is starting")
+        XCTAssertFalse(chat.canSend)
+
+        link.sendConversation([head("c-1", count: 0)])
+        XCTAssertEqual(chat.emptyState, "No turn yet")
+        XCTAssertNil(chat.sendBlock)
+        XCTAssertTrue(chat.canSend)
+    }
+
+    func testAResumedConversationShowsItsEntriesWhileTheAgentStarts() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        link.sendConversation([startingHead(id: "c-1", count: 2), entry(0, .user, "earlier"), entry(1)])
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["earlier", "text"])
+        XCTAssertNil(chat.emptyState)
+        XCTAssertEqual(chat.sendBlock, .starting)
+    }
+
+    func testAnAgentThatTakesLongToStartSaysSoOnceAndTheTerminalViewIsOneButtonAway() {
+        let scheduler = VirtualScheduler()
+        let link = FakeEnvironmentLink()
+        try? link.connect()
+        let chat = ChatView(windowID: "@1", scheduler: scheduler)
+        chat.watcher = { target, after, have, watch, onItems in link.watchConversation(target, after: after, have: have, watch: watch, onItems) }
+        // The Host's clock is 5 s behind this one, and the Agent's program started 4 s ago by the Host's clock.
+        let host = scheduler.now.addingTimeInterval(-5)
+        chat.follow("%1", startedAt: host.addingTimeInterval(-4))
+        chat.receive([startingHead(now: host)], at: scheduler.now)
+        XCTAssertNil(chat.slowStartHint, "4 s of 15 are over")
+
+        scheduler.advance(by: .seconds(10.9))
+        XCTAssertNil(chat.slowStartHint)
+        scheduler.advance(by: .seconds(0.2))
+        XCTAssertEqual(chat.slowStartHint, "Claude Code is taking long to start. It can be waiting for an answer in its terminal.")
+
+        var terminal = 0
+        chat.showTerminal = { terminal += 1 }
+        chat.showTerminal?()
+        XCTAssertEqual(terminal, 1)
+
+        chat.receive([head("c-1", count: 0)], at: scheduler.now)
+        XCTAssertNil(chat.slowStartHint, "the Extension reported")
+        XCTAssertEqual(scheduler.pending, 0, "no timer is left for an Agent that started")
+    }
+
+    func testAnAgentThatStartedLongAgoIsSlowAtOnceAndAnotherPaneStartsTheCountAgain() {
+        let scheduler = VirtualScheduler()
+        let link = FakeEnvironmentLink()
+        try? link.connect()
+        let chat = ChatView(windowID: "@1", scheduler: scheduler)
+        chat.watcher = { target, after, have, watch, onItems in link.watchConversation(target, after: after, have: have, watch: watch, onItems) }
+        chat.follow("%1", startedAt: scheduler.now.addingTimeInterval(-40))
+        chat.receive([startingHead(now: scheduler.now)], at: scheduler.now)
+        XCTAssertNotNil(chat.slowStartHint)
+
+        chat.follow("%2", startedAt: scheduler.now)
+        chat.receive([startingHead(now: scheduler.now)], at: scheduler.now)
+        XCTAssertNil(chat.slowStartHint, "a Pane that began to start now is not slow")
+        chat.follow(nil)
+        XCTAssertEqual(scheduler.pending, 0)
     }
 
     // MARK: An Agent with a Chat Adapter

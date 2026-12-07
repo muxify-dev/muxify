@@ -2952,7 +2952,7 @@ final class WorkspaceStore {
     var chatOfferedPane: TmuxPane? {
         guard !showsPage, let window = selectedWindow,
               let pane = panes.first(where: { $0.id == window.activePaneID && $0.windowID == window.id }),
-              PaneViews.offersChat(pane, features: link.features) else { return nil }
+              PaneViews.offer(for: pane, features: link.features) != .none else { return nil }
         return pane
     }
 
@@ -3004,7 +3004,10 @@ final class WorkspaceStore {
         chatViewWasShown = shown != nil
         // Only a Chat View in the Terminal's place holds the hooks of the Pane's Approvals: in the Terminal View, they go to
         // the terminal at once.
-        if let offered, let windowID = selectedWindowID { chatView(for: windowID).follow(offered.id, watching: shown != nil) }
+        if let offered, let windowID = selectedWindowID {
+            let startedAt: Date? = if case .starting(let start) = offered.chatPhase { Date(timeIntervalSince1970: TimeInterval(start.since)) } else { nil }
+            chatView(for: windowID).follow(offered.id, watching: shown != nil, startedAt: startedAt)
+        }
         guard shown != nil, let chatView = currentChatView else {
             if wasShown, currentChatView?.hasKeyFocus == true { focusTerminal() }
             return

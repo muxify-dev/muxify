@@ -1,0 +1,7 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts","turn-spans","topic-windows","new-session-path","agent-phase"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["snapshot","conversation","agent-phase"],"protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"subscribe":{"snapshot":{}}}}
+{"id":1,"item":{"no_topic":["$1"],"pinned":[],"sessions":[{"activity":1763100000,"id":"$1","mark":"working","name":"work","topic":null,"windows":[{"active":true,"agents":[{"conversation":null,"kind":"claude","pane":"%2","phase":"starting","since":1763100000},{"conversation":"019e5a3c-1b2d-7c4e-8f10-2a3b4c5d6e7f","kind":"codex","pane":"%3","phase":"running","since":null}],"id":"@1","index":0,"mark":"working","name":"shell"}]}],"sidebar":{"sessions":true,"topics":true},"tags":[],"unpinned":{"above":[],"below":[],"kind":"bench_line"}},"kind":"item"}
+{"id":2,"kind":"request","request":{"subscribe":{"conversation":{"after":null,"have":null,"pane":"%2","watch":false}}}}
+{"id":2,"item":{"head":{"agent":"claude","approvals":[],"count":0,"id":null,"starting":true,"status":null}},"kind":"item"}
+{"id":2,"item":{"head":{"agent":"claude","approvals":[],"count":0,"id":"3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90","status":"working"}},"kind":"item"}

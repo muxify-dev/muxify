@@ -294,6 +294,18 @@ _Avoid_: bot, assistant, agent session
 What an Agent is doing: working (a turn is running), blocked (waiting for the user to answer a permission prompt or question), done (the last turn ended, including by Esc) or failed (the last turn ended with an error). An Agent that has not run a turn yet has no Status.
 _Avoid_: state, idle
 
+**Agent Start**:
+An Agent whose program runs in a Pane, or that Muxify has just typed there, before its Extension reports a conversation. The Host reads it from the Pane's foreground processes, and from `@muxify_agent_starting`, which Muxify writes before it types an Agent's command. It has the kind, the time that the Host first saw it and the conversation that `--resume` names. A print run, such as `claude -p`, and a subcommand, such as `claude mcp list`, are no Agent Start (ADR 0129).
+_Avoid_: launch, boot
+
+**Agent Phase**:
+What a Pane shows of its Agent, as one rule for every client: none, starting (an Agent Start, Send is off) or running (the Extension reported, or Codex shows its id in its title). A client opens the Chat View when the phase is not none. It is not the Status, and it is not `PaneSummary.AgentState`, which is the Agent as the command line tool reports it: its kind, Status, Unread mark and conversation.
+_Avoid_: Agent state, Status (when you mean the phase)
+
+**Warm Tail**:
+The tail of a Transcript file that the Conversation Feed holds for a Pane whose Agent runs a conversation, before any client opens the Chat View. A client that opens later gets its head and last Entries with no read of the file.
+_Avoid_: cache, preload
+
 **Unread**:
 A separate mark saved on a Topic, or a done, failed or blocked Agent update that the user has not read. Automatic visits read shown Terminal Panes only and preserve Topic Unread except on a new Empty Topic page visit.
 _Avoid_: unseen, new

@@ -1,4 +1,5 @@
 import Foundation
+import os
 import MuxifyCore
 
 /// The link to this Mac: the local tmux server through `TmuxConnection`, the local `EnvironmentService`, and the Git
@@ -14,6 +15,7 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     private let server: TmuxServer
     /// What the publisher's events left.
     private var state = EnvironmentState()
+    private let lastCommandLines = OSAllocatedUnfairLock(initialState: PaneCommandLines())
     /// The Chat View's Entries, read from this Mac's Transcripts in process, as a Host Server reads them (ADR 0111).
     /// It is this Mac's watcher of Approvals (ADR 0112).
     private let conversations = ConversationFeed(
@@ -162,15 +164,24 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
 
     /// Each read of the server also tells the feed which Pane runs which conversation, and the publisher what the store
     /// read, so that the publisher tells the store of each change since this read.
+    /// A read with no `ps`, such as a palette's, gets the Agent Starts of the last read that had one.
     override func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
-        let snapshot = try await super.snapshot(updating: commandLines)
+        var snapshot = try await super.snapshot(updating: commandLines)
+        if commandLines != nil {
+            lastCommandLines.withLock { $0 = snapshot.commandLines }
+        } else {
+            lastCommandLines.withLock { $0 }.apply(to: &snapshot)
+        }
         conversations.update(snapshot)
         publisher.subscriberRead(snapshot)
         return snapshot
     }
 
+    /// A read with no `ps` gets the Agent Starts of the last read that had one, so the feed does not see a starting
+    /// Agent vanish for one read.
     override func snapshotNow() throws -> TmuxSnapshot {
-        let snapshot = try super.snapshotNow()
+        var snapshot = try super.snapshotNow()
+        lastCommandLines.withLock { $0 }.apply(to: &snapshot)
         conversations.update(snapshot)
         publisher.subscriberRead(snapshot)
         return snapshot
@@ -179,7 +190,7 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         nonisolated(unsafe) let onItems = onItems
-        let subscription = conversations.subscribe(target, after: after, have: have, approvals: true, watch: watch, turnSpans: true) { items in
+        let subscription = conversations.subscribe(target, after: after, have: have, approvals: true, watch: watch, turnSpans: true, starts: true) { items in
             DispatchQueue.main.async { onItems(items) }
         }
         return EnvironmentSubscription { subscription.cancel() }

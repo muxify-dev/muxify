@@ -170,7 +170,8 @@ public enum HostServer {
             case .subscribe(.focus):
                 host.subscribeFocus(request, nonce: nonce)
             case .subscribe(.conversation(let conversation)):
-                host.subscribe(conversation, approvals: declared(.approvals), turnSpans: declared(.turnSpans), for: request, nonce: nonce)
+                host.subscribe(conversation, approvals: declared(.approvals), turnSpans: declared(.turnSpans), starts: declared(.agentPhase),
+                               for: request, nonce: nonce)
             case .answer(let answer):
                 host.answer(answer, for: request)
             case .conversationEntries(let entries):
@@ -577,7 +578,7 @@ final class HostEnvironment: @unchecked Sendable {
         }
         details.changed()
         if !snapshotSubscribers.isEmpty { sendSnapshot() }
-        if conversations.hasSubscribers, let snapshot = state.snapshot { conversations.update(snapshot) }
+        if let snapshot = state.snapshot { conversations.update(snapshot) }
     }
 
     /// `changes`, already in the form of the subscriber's client (`BoardForm.events`).
@@ -595,7 +596,7 @@ final class HostEnvironment: @unchecked Sendable {
     /// and Marker as the Agent writes it. Each item is a plain `item`, not an event: events with the same key replace each
     /// other in the writer queue, which would put an Entry of a new conversation before the `head` that resets the client.
     /// The feed calls the sender on a queue of this subscription's own, so a slow client waits for room there.
-    func subscribe(_ conversation: ConversationSubscription, approvals: Bool, turnSpans: Bool, for request: ProtocolIncomingRequest,
+    func subscribe(_ conversation: ConversationSubscription, approvals: Bool, turnSpans: Bool, starts: Bool, for request: ProtocolIncomingRequest,
                    nonce: String?) {
         Task {
             let publisher = await self.publisher(nonce: nonce)
@@ -604,7 +605,7 @@ final class HostEnvironment: @unchecked Sendable {
                 if hasState, let snapshot = state.snapshot { conversations.update(snapshot) }
                 let subscription = conversations.subscribe(conversation.target, after: conversation.after, have: conversation.have,
                                                            approvals: approvals, watch: approvals && conversation.watch,
-                                                           turnSpans: turnSpans) { items, turns in
+                                                           turnSpans: turnSpans, starts: starts) { items, turns in
                     func send(_ item: ConversationItem) -> Bool {
                         if case .head(var head) = item {
                             head.now = Date()
@@ -778,7 +779,8 @@ final class HostEnvironment: @unchecked Sendable {
     /// Each client gets the form of its `BoardForm`, so a change that its form does not show sends it nothing.
     private func sendSnapshot(first: Int? = nil) {
         guard hasState, let config = snapshotConfig, let tmux = state.snapshot else { return }
-        let whole = EnvironmentShown(contents: state.topicContents, tmux: tmux, config: config, tabs: tabs.reader(history: config.browser.history))
+        let whole = EnvironmentShown(contents: state.topicContents, tmux: tmux, config: config, tabs: tabs.reader(history: config.browser.history),
+                                     listsAgents: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var shown: [BoardForm: WireView] = [:]

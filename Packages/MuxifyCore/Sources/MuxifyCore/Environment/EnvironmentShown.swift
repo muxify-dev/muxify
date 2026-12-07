@@ -30,10 +30,11 @@ public struct EnvironmentShown: Codable, Equatable, Sendable {
     }
 
     /// The `snapshot` item of the Environment that `contents` and `tmux` show, under `config`. `tabs` gives each
-    /// Window its Browser Tabs.
-    public init(contents: TopicContents, tmux: TmuxSnapshot, config: Config, tabs: ((TmuxWindow) -> [TabSummary])? = nil) {
+    /// Window its Browser Tabs, and `listsAgents` its Agents.
+    public init(contents: TopicContents, tmux: TmuxSnapshot, config: Config, tabs: ((TmuxWindow) -> [TabSummary])? = nil,
+                listsAgents: Bool = false) {
         self.init(snapshot: EnvironmentSnapshot(contents: contents, tmux: tmux, topics: config.topics, notifications: config.notifications,
-                                                tabs: tabs),
+                                                tabs: tabs, listsAgents: listsAgents),
                   sidebar: Sidebar(config.sidebar))
     }
 

@@ -194,6 +194,29 @@ final class ProtocolWireTests: XCTestCase {
         XCTAssertNil(fromOlder.browserTabs)
     }
 
+    /// The Agents of each Window in the `snapshot` item, and the `starting` key of a Conversation head, pinned in
+    /// `15-agent-phase` (ADR 0129). Both are optional keys with no capability: a client that does not know them reads the
+    /// frames as before.
+    private func agentPhaseFrames() throws -> [Data] {
+        var starting = TmuxPane(id: "%2", windowID: "@1", command: "2.1.337", agent: "", agentStatus: "", unread: false)
+        starting.agentStart = AgentStart(kind: .claude, since: 1763100000)
+        let running = TmuxPane(id: "%3", windowID: "@1", command: "codex", agent: "codex", agentStatus: "working", unread: false,
+                               agentConversation: "019e5a3c-1b2d-7c4e-8f10-2a3b4c5d6e7f")
+        let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "work", sessionActivity: 1763100000)
+        let tmux = TmuxSnapshot(windows: [window], clients: [], panes: [starting, running], serverRunning: true)
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["snapshot", "conversation", "agent-phase"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.snapshot)),
+            try ProtocolLine.item(id: 1, EnvironmentShown(contents: TopicContents(records: []), tmux: tmux, config: Config(), listsAgents: true)),
+            try ProtocolLine.request(id: 2, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%2"))))),
+            try ProtocolLine.item(id: 2, ConversationItem.head(ConversationHead(agent: .claude, id: nil, count: 0, status: nil, starting: true))),
+            try ProtocolLine.item(id: 2, ConversationItem.head(ConversationHead(agent: .claude, id: "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90", count: 0,
+                                                                                  status: .working))),
+        ]
+    }
+
     /// `make_session_path` (`new-session-path`), pinned in `14-new-session-path`: the Host makes the folder and answers
     /// it as it spells it; a second make of the same folder, now not empty, is refused `failed` with the refusal's words.
     private func newSessionPathFrames() throws -> [Data] {
@@ -881,7 +904,7 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -1020,7 +1043,7 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path"],
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase"],
                        "the Mac declares it, so the server serves it")
     }
 
@@ -1180,9 +1203,10 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(14), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(15), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
-                                                                      "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path"])
+                                                                      "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
+                                                                      "15-agent-phase"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1199,7 +1223,14 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try newSessionPathFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try agentPhaseFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                let snapshot = try XCTUnwrap(try ProtocolFrame.decode(lines[3])).payload(EnvironmentShown.self)
+                XCTAssertEqual(snapshot.snapshot.sessions.first?.windows.first?.agents?.map(\.phase), [.starting, .running])
+                let head = try XCTUnwrap(try ProtocolFrame.decode(lines[5])).payload(ConversationItem.self)
+                if case .head(let first) = head { XCTAssertTrue(first.starting) } else { XCTFail("the first item is a head") }
+            }
+            if folder.lastPathComponent == "14-new-session-path" {
+                XCTAssertEqual(lines, try newSessionPathFrames().map { $0.dropLast() }, "the new Session Path's messages still encode as pinned")
             }
             if folder.lastPathComponent == "13-topic-windows" {
                 XCTAssertEqual(lines, try topicWindowsFrames().map { $0.dropLast() }, "the topic Windows' messages still encode as pinned")

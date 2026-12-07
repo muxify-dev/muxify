@@ -24,6 +24,40 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         }
     }
 
+    /// An Agent in a Window's Pane, as a client opens its conversation (ADR 0129).
+    public struct PaneAgent: Codable, Hashable, Sendable {
+        public enum Phase: String, Codable, Hashable, Sendable {
+            /// Its program runs, or Muxify typed it, and it has not reported a conversation: the Send box is off.
+            case starting
+            /// It reported. With no `conversation`, a Codex that has no report yet: an empty chat, with Send on.
+            case running
+        }
+
+        public var pane: String
+        public var kind: AgentKind
+        public var phase: Phase
+        @EncodesNull public var conversation: String?
+        /// While `starting`: when the Host first saw the start, in seconds since 1970 by the Host's clock.
+        @EncodesNull public var since: Int?
+
+        /// The Agent that a client can follow in `pane`; nil when none.
+        init?(_ pane: TmuxPane) {
+            switch pane.chatPhase {
+            case .none: return nil
+            case .starting(let start): self.init(pane: pane.id, kind: start.kind, phase: .starting, conversation: start.conversation, since: start.since)
+            case .running(let kind, let conversation): self.init(pane: pane.id, kind: kind, phase: .running, conversation: conversation, since: nil)
+            }
+        }
+
+        private init(pane: String, kind: AgentKind, phase: Phase, conversation: String?, since: Int?) {
+            self.pane = pane
+            self.kind = kind
+            self.phase = phase
+            self.conversation = conversation
+            self.since = since
+        }
+    }
+
     public struct Window: Codable, Hashable, Sendable {
         public var id: String
         public var index: Int
@@ -32,9 +66,12 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         @EncodesNull public var mark: AgentMark?
         /// The Window's Browser Tabs (ADR 0127): empty for a Window with no Tabs. An older Host CLI leaves the key out.
         public var browserTabs: [TabSummary]?
+        /// The Agents that a client can follow in the Window's Panes, in tmux order (ADR 0129): empty for a Window with
+        /// none. An older Host CLI leaves the key out, and its client keeps the rule it had.
+        public var agents: [PaneAgent]?
 
         private enum CodingKeys: String, CodingKey {
-            case id, index, name, active, mark
+            case id, index, name, active, mark, agents
             case browserTabs = "browser_tabs"
         }
     }
@@ -166,9 +203,9 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         case noTopic = "no_topic"
     }
 
-    /// `tabs` gives each Window its Browser Tabs; without it, no Window has the key.
+    /// `tabs` gives each Window its Browser Tabs, and `listsAgents` its Agents; without them, no Window has the key.
     public init(contents: TopicContents, tmux: TmuxSnapshot, topics: Config.Topics, notifications: Config.Notifications,
-                tabs: ((TmuxWindow) -> [TabSummary])? = nil) {
+                tabs: ((TmuxWindow) -> [TabSummary])? = nil, listsAgents: Bool = false) {
         let marks = AgentMarks(tmux.agents, notifications: notifications)
         let list = Board(records: contents.records, benchLine: contents.benchLine, boardSessions: contents.boardSessions, windows: tmux.windows,
                               marks: marks, topics: topics)
@@ -184,7 +221,8 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
                     mark: marks.sessions[window.sessionID].map(CardMark.agent), topic: topic(of: window),
                     windows: tmux.windows.filter { $0.sessionID == window.sessionID }.sorted { $0.index < $1.index }.map { member in
                         Window(id: member.id, index: member.index, name: member.name, active: member.isActive, mark: marks.windows[member.id],
-                               browserTabs: tabs?(member))
+                               browserTabs: tabs?(member),
+                               agents: listsAgents ? tmux.panes.filter { $0.windowID == member.id }.compactMap(PaneAgent.init) : nil)
                     })
         }
         pinned = list.pinned.map(Card.init)

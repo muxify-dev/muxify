@@ -322,7 +322,7 @@ struct TopicReopenPlan {
     public let edit: TopicEdit
 
     public init(topic: TopicRecord, records: [TopicRecord], windows: [TmuxWindow], sessionPaths: [SessionPath],
-         folders: WorktreeFolders, remakesWorktrees: Bool, choice: TopicReopening.Choice = .reopen) throws {
+         folders: WorktreeFolders, remakesWorktrees: Bool, choice: TopicReopening.Choice = .reopen, now: Date = Date()) throws {
         guard !windows.contains(where: { $0.topicID == topic.id }) else { throw TopicEditFailure.destinationUnavailable }
         let reopening = try TopicReopening(topic: topic, records: records, windows: windows, sessionPaths: sessionPaths,
                                            folders: folders, choice: choice)
@@ -344,7 +344,7 @@ struct TopicReopenPlan {
                 commands.append(.restoreWorktree(worktree))
             }
             commands += Self.creating(session.name, in: session.directory, windows: session.windows,
-                                      options: [("@muxify_topic", topic.id), ("@muxify_session_id", session.id)])
+                                      options: [("@muxify_topic", topic.id), ("@muxify_session_id", session.id)], now: now)
         }
         guard remade.isEmpty || remakesWorktrees else { throw TopicRequestError.worktreesNotRemade(remade) }
         var reopened = topic
@@ -365,7 +365,7 @@ extension TopicReopenPlan {
     /// The commands that create the Session `name` in `directory` again with `windows`, each with its Browser and its
     /// Panes, and set the Session `options` on it as soon as it exists.
     static func creating(_ name: String, in directory: String, windows: [TopicReopening.Window],
-                         options: [(name: String, value: String)]) -> [TopicPlan.Command] {
+                         options: [(name: String, value: String)], now: Date = Date()) -> [TopicPlan.Command] {
         var commands: [TopicPlan.Command] = []
         let target = "=" + name + ":"
         let windowTarget = target + "$"
@@ -381,7 +381,7 @@ extension TopicReopenPlan {
                 commands.append(.tmux(["new-window", "-d", "-a", "-t", windowTarget, "-c", first, "-n", window.name]))
             }
             commands.append(.tmux(window.browser.setOptionArgs(windowID: windowTarget)))
-            commands += panes(of: window, target: windowTarget)
+            commands += panes(of: window, target: windowTarget, now: now)
         }
         return commands
     }
@@ -389,8 +389,9 @@ extension TopicReopenPlan {
     /// The Window's first Pane exists. Each split puts the new Pane last and makes it active, so after the splits a
     /// `.+N` target, N Panes on from the active one with wrap, reaches each Pane whatever `pane-base-index` is. The
     /// layout comes last: a layout from a newer tmux also names its active Pane, and `select-layout` makes it active.
-    /// The Window is tiled before each split, so a small detached Window has room for the next Pane.
-    static func panes(of window: TopicReopening.Window, target: String) -> [TopicPlan.Command] {
+    /// The Window is tiled before each split, so a small detached Window has room for the next Pane. A Pane that starts an
+    /// Agent first records it, at `now`, for the Host (`AgentStart`).
+    static func panes(of window: TopicReopening.Window, target: String, now: Date) -> [TopicPlan.Command] {
         var commands: [TopicPlan.Command] = []
         for (position, pane) in window.panes.enumerated().dropFirst() {
             if position > 1 { commands.append(.tmux(["select-layout", "-t", target, "tiled"])) }
@@ -403,11 +404,15 @@ extension TopicReopenPlan {
             case .shell:
                 break
             case .agent(let agent):
+                if agent.kind.isBuiltIn { commands.append(.tmux(AgentStart.recording(agent.kind, in: paneTarget(position), now: now))) }
                 commands.append(.sendKeys(target: paneTarget(position),
                                           keys: [agent.kind.resumeCommand(conversation: agent.conversation, launcher: agent.launcher)],
                                           literal: true))
                 commands.append(.sendKeys(target: paneTarget(position), keys: ["Enter"], literal: false))
             case .resume(let command):
+                if let kind = AgentStart.kind(starting: command) {
+                    commands.append(.tmux(AgentStart.recording(kind, in: paneTarget(position), now: now)))
+                }
                 commands.append(.sendKeys(target: paneTarget(position), keys: [command], literal: true))
                 commands.append(.sendKeys(target: paneTarget(position), keys: ["Enter"], literal: false))
             case .typed(let command):
@@ -441,7 +446,7 @@ extension TopicReopening.Session {
 struct BoardSessionReopenPlan {
     let edit: TopicEdit
 
-    init(boardSession: BoardSession, records: [TopicRecord], windows: [TmuxWindow], choice: TopicReopening.Choice = .reopen) throws {
+    init(boardSession: BoardSession, records: [TopicRecord], windows: [TmuxWindow], choice: TopicReopening.Choice = .reopen, now: Date = Date()) throws {
         if let live = boardSession.windows(in: windows, open: records.openTopicIDs).first {
             guard choice == .reopen else { throw TopicRequestError.boardSessionLive(boardSession.id) }
             edit = TopicEdit(record: nil, commands: [], selection: .sessionID(live.sessionID))
@@ -449,7 +454,7 @@ struct BoardSessionReopenPlan {
         }
         let session = try TopicReopening.Session(boardSession: boardSession, windows: windows, choice: choice)
         edit = TopicEdit(record: nil, commands: TopicReopenPlan.creating(session.name, in: session.directory, windows: session.windows,
-                                                                         options: [("@muxify_session_id", boardSession.id)]),
+                                                                         options: [("@muxify_session_id", boardSession.id)], now: now),
                          selection: .sessionName(session.name))
     }
 }

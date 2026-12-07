@@ -21,6 +21,9 @@ enum ChatSendBlock: Equatable {
     case waiting
     /// No Agent runs in the Pane, so the text would go to what runs there now, such as a shell.
     case agentEnded
+    /// The Agent's program runs, and its Extension has not reported a conversation: the Agent takes no message yet
+    /// (ADR 0129).
+    case starting
     /// The Agent waits for an answer: an open Approval, or, while Approvals are not read, a dialog in its terminal, which
     /// its `blocked` Status tells. The text would go into that dialog.
     case approval
@@ -30,6 +33,7 @@ enum ChatSendBlock: Equatable {
     static func of(_ head: ConversationHead?) -> ChatSendBlock? {
         guard let head else { return .waiting }
         guard head.agent != nil else { return .agentEnded }
+        if head.starting { return .starting }
         if let failure = head.adapterFailure { return .adapterFailure(failure) }
         return !head.approvals.isEmpty || head.status == .blocked ? .approval : nil
     }
@@ -38,6 +42,7 @@ enum ChatSendBlock: Equatable {
         switch self {
         case .waiting: "Waiting for the Agent"
         case .agentEnded: "Agent ended"
+        case .starting: "Agent is starting"
         case .approval: "Answer the Approval first"
         case .adapterFailure(let failure): failure
         }
@@ -58,6 +63,7 @@ enum ChatSendStop: Error, Equatable {
         case .linkChanged: "the connection to the Environment changed"
         case .blocked(.approval): "an Approval opened"
         case .blocked(.agentEnded): "the Agent ended"
+        case .blocked(.starting): "the Agent is starting"
         case .blocked(.adapterFailure): "the Agent's Chat Adapter stopped"
         case .blocked(.waiting), .paneLeft: "the Chat View left the Pane"
         }
@@ -265,6 +271,11 @@ final class ChatView {
     private(set) var watching = false
     /// The Pane's conversation first, then each open sub-agent's. Never empty.
     private(set) var stack: [ChatConversation] = [ChatConversation(serial: 0, thread: nil)]
+    /// While the Pane's Agent starts: when the Host first saw its program, by the Host's clock (ADR 0129).
+    private var startedAt: Date?
+    /// The Agent has been starting for `slowStart`, so the view says so and offers the Terminal View.
+    private(set) var startIsSlow = false
+    @ObservationIgnored private var slowStartTimer: Scheduled?
 
     @ObservationIgnored private var anchors: [String: ChatScrollAnchor] = [:]
     /// The Tool groups the user opened in each conversation, by the key of `anchorKey`, kept while the Window lives.
@@ -315,9 +326,11 @@ final class ChatView {
     // MARK: Following
 
     /// Follows the conversation of `paneID`, or none with nil, and holds the hooks of its Approvals while `watching`. Following
-    /// the Pane it follows already changes only the hold.
-    func follow(_ paneID: String?, watching: Bool = false) {
+    /// the Pane it follows already changes only the hold. `startedAt` is when its Agent's start began, while it starts.
+    func follow(_ paneID: String?, watching: Bool = false, startedAt: Date? = nil) {
         let watching = paneID != nil && watching
+        self.startedAt = paneID == nil ? nil : startedAt
+        defer { watchStart() }
         guard paneID != self.paneID else {
             guard watching != self.watching else { return }
             self.watching = watching
@@ -357,6 +370,24 @@ final class ChatView {
         return serial
     }
 
+    /// How long an Agent starts before the view says that it takes long (ADR 0129).
+    static let slowStart = Duration.seconds(15)
+
+    /// Turns `startIsSlow` on once the Agent has started for `slowStart` by the Host's clock, and off when it does not start
+    /// any more. It runs again when the Pane, its start or its head changes.
+    private func watchStart() {
+        slowStartTimer?.cancel()
+        slowStartTimer = nil
+        guard let startedAt, stack[0].head?.starting == true else { return setSlow(false) }
+        let left = Self.slowStart.timeInterval - (scheduler.now.timeIntervalSince(startedAt) + stack[0].clockOffset)
+        setSlow(left <= 0)
+        if left > 0 { slowStartTimer = scheduler.after(.seconds(left)) { [weak self] in self?.setSlow(true) } }
+    }
+
+    private func setSlow(_ slow: Bool) {
+        if startIsSlow != slow { startIsSlow = slow }
+    }
+
     private func subscribe(_ conversation: ChatConversation) {
         guard let paneID, let watcher else { return }
         let serial = conversation.serial
@@ -389,6 +420,7 @@ final class ChatView {
         guard conversation != stack[at] else { return }
         stack[at] = conversation
         if at == 0 {
+            watchStart()
             answering.formIntersection(conversation.approvals.map(\.id))
             if let paneID, let held = pendings[paneID] {
                 let left = PendingMessage.remaining(held, in: conversation)
@@ -497,7 +529,14 @@ final class ChatView {
     var emptyState: String? {
         guard entries.isEmpty, pending.isEmpty, let head else { return nil }
         if let failure = head.adapterFailure { return head.adapterRestarts ? failure + "\nRestarting…" : failure }
-        return head.agent == nil ? "Agent ended" : "No turn yet"
+        guard let agent = head.agent else { return "Agent ended" }
+        return head.starting ? "Starting \(agent.displayName)…" : "No turn yet"
+    }
+
+    /// What the view says once the Agent takes long to start: its terminal can hold a question that only the user answers.
+    var slowStartHint: String? {
+        guard startIsSlow, stack[0].head?.starting == true, let agent = stack[0].head?.agent else { return nil }
+        return "\(agent.displayName) is taking long to start. It can be waiting for an answer in its terminal."
     }
 
     // MARK: Approvals
