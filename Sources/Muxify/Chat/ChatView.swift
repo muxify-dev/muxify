@@ -17,7 +17,7 @@ enum ChatScrollAnchor: Equatable {
 /// Why the Chat View's input cannot send now. This is the one rule for it: the Approvals that a Chat Adapter opens come in
 /// the `head`'s `approvals`, and a new reason is a new case here.
 enum ChatSendBlock: Equatable {
-    /// The feed has not said yet which Agent runs in the Pane.
+    /// The feed has not said yet which Agent runs in the Pane, or has not said it since the view came back to the Pane.
     case waiting
     /// No Agent runs in the Pane, so the text would go to what runs there now, such as a shell.
     case agentEnded
@@ -124,6 +124,9 @@ struct ChatConversation: Equatable {
     /// Nil for the Pane's conversation.
     let thread: Thread?
     var head: ConversationHead?
+    /// This subscription's feed sent a head. Until it does, `head` can be one held from before, which cannot tell
+    /// whether an Approval opened while the view was away.
+    var headIsCurrent = false
     /// In index order.
     var entries: [ConversationEntry] = []
     /// In the order of their `before`.
@@ -142,6 +145,17 @@ struct ChatConversation: Equatable {
 
     func target(in paneID: String) -> ConversationTarget {
         thread.map { .thread(id: $0.ref.id, kind: $0.ref.kind, parent: $0.parent) } ?? .pane(paneID)
+    }
+
+    /// The same conversation for a new subscription: it keeps what the view holds, with no load of older Entries on its way.
+    func continued(serial: Int) -> ChatConversation {
+        ChatConversation(serial: serial, thread: thread, head: head, entries: entries, markers: markers, turns: turns,
+                         clockOffset: clockOffset, statusReceivedAt: statusReceivedAt, activity: activity, approvals: approvals)
+    }
+
+    /// Where a subscription starts: after the last Entry held, in the conversation held. Nil asks for the last Entries.
+    var heldEnd: (after: Int, have: String)? {
+        head?.id.flatMap { id in entries.last.map { (after: $0.entry.index, have: id) } }
     }
 
     /// Takes what the feed sent: a new conversation id starts again, an Entry with the index of one held replaces it, and an
@@ -171,6 +185,7 @@ struct ChatConversation: Equatable {
                     turns = turns.filter { $0.key < lastTurn }
                 }
                 head = new
+                headIsCurrent = true
             case .entry(let new):
                 insert([new])
             case .marker(let marker):
@@ -210,8 +225,8 @@ struct ChatConversation: Equatable {
 ///
 /// It holds a stack of conversations: the Pane's, then each sub-agent's that the user opened from a thread row. The top one
 /// shows. Each one in the stack keeps its subscription, so going back shows the parent as it is now, and a new conversation
-/// of the Pane closes the sub-agents of the old one. For the Panes it left, it keeps only the scroll anchors and the threads
-/// that were open, which it opens again when it follows the Pane again.
+/// of the Pane closes the sub-agents of the old one. For the Panes it left, it keeps the stack as it was and the scroll
+/// anchors: following a Pane again shows what it held at once, and asks the feed only for the Entries after it.
 ///
 /// At the bottom, an input sends the user's text to the Pane's Agent as a paste into its Pane, then Enter.
 @MainActor
@@ -254,8 +269,9 @@ final class ChatView {
     @ObservationIgnored private var anchors: [String: ChatScrollAnchor] = [:]
     /// The Tool groups the user opened in each conversation, by the key of `anchorKey`, kept while the Window lives.
     @ObservationIgnored private var groupsOpened: [String: Set<String>] = [:]
-    /// The threads open in each Pane the view left, with the id of the Pane's conversation that they belong to.
-    @ObservationIgnored private var openThreads: [String: [ChatConversation.Thread]] = [:]
+    /// The stack of each Pane the view left, kept while the Window lives. Without it, each open of a Pane waited for the feed
+    /// to read the whole Transcript again before the first row.
+    @ObservationIgnored private var leftStacks: [String: [ChatConversation]] = [:]
     @ObservationIgnored private var subscriptions: [Int: EnvironmentSubscription] = [:]
     /// Each new subscription gets a new serial, so that a late item of an old one is dropped.
     @ObservationIgnored private var serial = 0
@@ -309,15 +325,15 @@ final class ChatView {
         }
         self.watching = watching
         if let old = self.paneID {
-            openThreads[old] = stack.compactMap(\.thread)
+            leftStacks[old] = stack
             drafts[old] = draft.isEmpty ? nil : draft
         }
         cancelAll()
         self.paneID = paneID
         draft = paneID.flatMap { drafts.removeValue(forKey: $0) } ?? ""
-        stack = [ChatConversation(serial: nextSerial(), thread: nil)]
-        subscribe(stack[0], after: nil, have: nil)
-        for thread in paneID.flatMap({ openThreads.removeValue(forKey: $0) }) ?? [] { push(thread) }
+        let held = paneID.flatMap { leftStacks.removeValue(forKey: $0) } ?? [ChatConversation(serial: 0, thread: nil)]
+        stack = held.map { $0.continued(serial: nextSerial()) }
+        stack.forEach(subscribe)
     }
 
     /// The Window's link, or what it serves, changed: subscribes each conversation again, asking only for the Entries after
@@ -331,13 +347,8 @@ final class ChatView {
     /// starts, so a hook that the view holds sees no moment without a watcher.
     private func subscribeAgain(at index: Int) {
         let conversation = stack[index]
-        let again = ChatConversation(serial: nextSerial(), thread: conversation.thread, head: conversation.head,
-                                     entries: conversation.entries, markers: conversation.markers, turns: conversation.turns,
-                                     clockOffset: conversation.clockOffset, statusReceivedAt: conversation.statusReceivedAt, activity: conversation.activity,
-                                     approvals: conversation.approvals)
-        stack[index] = again
-        let held = again.head?.id.flatMap { id in again.entries.last.map { (after: $0.entry.index, have: id) } }
-        subscribe(again, after: held?.after, have: held?.have)
+        stack[index] = conversation.continued(serial: nextSerial())
+        subscribe(stack[index])
         subscriptions.removeValue(forKey: conversation.serial)?.cancel()
     }
 
@@ -346,11 +357,12 @@ final class ChatView {
         return serial
     }
 
-    private func subscribe(_ conversation: ChatConversation, after: Int?, have: String?) {
+    private func subscribe(_ conversation: ChatConversation) {
         guard let paneID, let watcher else { return }
         let serial = conversation.serial
         let watch = watching && conversation.thread == nil
-        subscriptions[serial] = watcher(conversation.target(in: paneID), after, have, watch) { [weak self] items in
+        let held = conversation.heldEnd
+        subscriptions[serial] = watcher(conversation.target(in: paneID), held?.after, held?.have, watch) { [weak self] items in
             self?.receive(items, into: serial)
         }
     }
@@ -404,7 +416,7 @@ final class ChatView {
     private func push(_ thread: ChatConversation.Thread) {
         let conversation = ChatConversation(serial: nextSerial(), thread: thread)
         stack.append(conversation)
-        subscribe(conversation, after: nil, have: nil)
+        subscribe(conversation)
     }
 
     /// Closes every conversation above the one at `index`.
@@ -559,7 +571,7 @@ final class ChatView {
         stack[0].head?.agent.map { "Message \($0.displayName)" } ?? "Message the Agent"
     }
 
-    var sendBlock: ChatSendBlock? { ChatSendBlock.of(stack[0].head) }
+    var sendBlock: ChatSendBlock? { stack[0].headIsCurrent ? ChatSendBlock.of(stack[0].head) : .waiting }
     var isSending: Bool { paneID.map(sending.contains) ?? false }
     var sendFailure: String? { paneID.flatMap { failures[$0] } }
 
