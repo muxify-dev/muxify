@@ -13,10 +13,9 @@
 // shows the system prompt. Each runs in a disclaimed copy of this program, as the server does; without that, macOS would
 // answer for the app that ran this command.
 //
-// A command from a login with no GUI, such as `muxify` over SSH, starts the server's owner through LaunchServices, so
-// the owner, the server and every Pane are in the GUI login and can read the login keychain.
+// Every command starts the server's owner through LaunchServices, so the owner, the server and every Pane are in the
+// GUI login and can read the login keychain, also when the command came over SSH.
 #include <ApplicationServices/ApplicationServices.h>
-#include <Security/AuthSession.h>
 #include <dlfcn.h>
 #include <dns_sd.h>
 #include <errno.h>
@@ -247,16 +246,8 @@ static int check(void) {
     return wait_for(probe_pid);
 }
 
-// Whether this process is in a login with the GUI. A process that SSH started is not, and neither are its children,
-// so a server that it started could not read the login keychain.
-static int in_gui_login(void) {
-    SecuritySessionId session;
-    SessionAttributeBits attributes;
-    return SessionGetInfo(callerSecuritySession, &session, &attributes) == errSessionSuccess &&
-           (attributes & sessionHasGraphicAccess);
-}
-
-// Starts the owner `line` as a disclaimed copy of this program, and answers its pid, or -1.
+// Starts the owner `line` as a disclaimed copy of this program, and answers its pid, or -1. Only for when LaunchServices
+// cannot start it: the owner then stays in the caller's login.
 static pid_t spawn_owner(char **line) {
     posix_spawnattr_t attributes;
     disclaimed_attributes(&attributes);
@@ -359,11 +350,10 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
 
         // -1 while the owner's pid is unknown, as when LaunchServices started it.
         pid_t owner = -1;
-        int started;
-        if (in_gui_login()) started = (owner = spawn_owner(line)) > 0;
-        else if (!(started = open_owner(line, count))) {
-            fprintf(stderr, "Muxify Session Helper: the server does not start in the GUI login, so its Panes cannot "
-                            "read the login keychain.\n");
+        int started = open_owner(line, count);
+        if (!started) {
+            fprintf(stderr, "Muxify Session Helper: LaunchServices did not start the server, so its Panes may not read "
+                            "the login keychain.\n");
             started = (owner = spawn_owner(line)) > 0;
         }
         if (started) {

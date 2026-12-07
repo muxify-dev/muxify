@@ -232,6 +232,6 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: NO
-        # AXIsProcessTrusted, for the Accessibility probe. SessionGetInfo, to find a command from a login with no GUI.
-        OTHER_LDFLAGS: "-framework ApplicationServices -framework Security"
+        # AXIsProcessTrusted, for the Accessibility probe.
+        OTHER_LDFLAGS: "-framework ApplicationServices"
         GENERATE_INFOPLIST_FILE: NO
