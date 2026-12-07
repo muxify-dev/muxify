@@ -85,6 +85,7 @@ final class AppWindows {
         if TestDriver.isRunning { return }
         #endif
         permissions.start()
+        ExtensionsModel.shared.start()
     }
 
     private func makeWindow(for request: AppWindowRequest) {

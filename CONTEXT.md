@@ -339,6 +339,18 @@ _Avoid_: indicator, status dot, status color, marker
 The file or plugin folder installed into an Agent's own plugin or hook system that reports the Agent and its Status to Muxify.
 _Avoid_: integration, hook (when you mean the whole file), plugin (when you mean ours)
 
+**Outdated Extension**:
+An Extension installed on this Mac that differs from the copy bundled in the app: a file with other bytes, a missing part, or a missing hook entry. Muxify finds it with `install.sh --check`. An Agent with no Muxify part at all is not outdated; it has no Extension installed.
+_Avoid_: stale Extension, old hook, broken Extension
+
+**Extensions Button**:
+The button in the header of every App Window, left of the Update Button, that shows while an Outdated Extension exists. A click opens the Extensions Popover. "Not now" hides it until a later check finds other outdated lines.
+_Avoid_: extensions badge, extensions banner, Notification (when you mean the Extensions Button)
+
+**Extensions Popover**:
+The popover that the Extensions Button opens in its own App Window, with each outdated Agent and its parts, and two choices: Not now, and Update Extensions. Muxify never opens it by itself.
+_Avoid_: extensions dialog, extensions sheet
+
 **Launcher**:
 The command that started an Agent in place of the Agent's own name, such as a wrapper `claude-personal`. A wrapper names it in `MUXIFY_AGENT_LAUNCHER`, its Extension reports it, and Reopen resumes the conversation through it.
 _Avoid_: alias (a shell alias is not seen by the Extension), wrapper (when you mean the name that Reopen types)
