@@ -186,8 +186,11 @@ class GitViewLoop(GitViewFixture):
         self.s.wait_rows(lambda rs: self.menu(rs).get('accessibilityLabel') == "Merge '%s' into 'main'" % BRANCH,
                          lambda: 'shift+m did not open the merge menu: %s' % self.s.row('git-write-error').get('accessibilityValue'))
         self.s.act('action', 'git-menu', 'n')
-        rs = self.s.wait_rows(lambda rs: self.s.has('git-write-error', rs), 'the conflicting merge did not say so', seconds=10)
-        self.assertIn("Merging '%s' into 'main' conflicted" % BRANCH, self.s.row('git-write-error', rs).get('accessibilityValue', ''))
+        # The banner's row can reach a dump before its message does, so the wait is for the message.
+        conflicted = "Merging '%s' into 'main' conflicted" % BRANCH
+        self.s.wait_rows(lambda rs: conflicted in (self.s.row('git-write-error', rs).get('accessibilityValue') or ''),
+                         lambda: 'the conflicting merge did not say so: %r' % self.s.row('git-write-error').get('accessibilityValue'),
+                         seconds=10)
         self.assertTrue(self.in_progress(), 'the conflicting merge did not stay in progress')
         self.s.wait_rows(lambda rs: 'Merging' in self.toolbar(rs), 'the toolbar does not say Merging', seconds=10)
         # Staging the resolved file asks to continue; c opens the merge's commit box; m then c concludes the merge.
