@@ -20,6 +20,7 @@ public enum CLIVerbPath: String, CaseIterable, Sendable {
     case sessionMove = "session move"
     case sessionList = "session list"
     case extensionsInstall = "extensions install"
+    case extensionsCheck = "extensions check"
     case topicNew = "topic new"
     case topicOpen = "topic open"
     case topicAddSession = "topic add-session"

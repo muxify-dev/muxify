@@ -99,6 +99,29 @@ final class CLICommandTests: XCTestCase {
         }
     }
 
+    func testExtensionsCheckNeedsNoTmuxAndRejectsArguments() throws {
+        XCTAssertEqual(try CLICommand(arguments: ["extensions", "check"], environment: [:]), .extensionsCheck)
+        XCTAssertThrowsError(try CLICommand(arguments: ["extensions", "check", "unexpected"], environment: [:])) { error in
+            XCTAssertEqual(error.localizedDescription, "extensions check takes no arguments")
+        }
+    }
+
+    func testExtensionsCheckRunsTheBundledInstallerDryAndExitsWithItsStatus() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-cli-extensions-check-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let resources = root.appendingPathComponent("Muxify.app/Contents/Resources")
+        let executable = resources.appendingPathComponent("bin/muxify")
+        let installer = resources.appendingPathComponent("extensions/install.sh")
+        try FileManager.default.createDirectory(at: executable.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: installer.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data().write(to: executable)
+        try Data().write(to: installer)
+        let runner = RecordingRunner(results: [.init(status: 3, output: "pi: outdated (extension)\n")])
+        let status = try await CLICommand.extensionsCheck.execute(using: runner, executableURL: executable)
+        XCTAssertEqual(status, 3)
+        XCTAssertEqual(runner.calls, [.init(command: "/bin/sh", arguments: [installer.path, "--check"], quiet: false)])
+    }
+
     func testExtensionsInstallerIsLocatedThroughRelativeSymlink() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-cli-extensions-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

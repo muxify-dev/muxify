@@ -13,9 +13,66 @@
 # followed, for Codex once installed or updated, by indented reminder lines;
 # the line about trust shows only when a Codex hook was added or changed;
 # exits non-zero when any Agent failed.
+#
+# With --check the script is a dry run: it writes nothing, and runs the same
+# steps to compare what an install would write with what is on disk. It prints
+# exactly one line per Agent:
+#   <agent>: current | outdated (<part>, <part>...) | not installed | not found | failed (<reason>)
+# "not installed" is an Agent whose config directory has no Muxify part at all.
+# Codex's conversation title setting is not checked.
+# It exits 0 when no Agent is outdated or failed, 3 when one is outdated and
+# none failed, 1 when one failed.
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 failed=0
+check=0
+outdated_any=0
+# The state of the Agent being checked: whether any Muxify part is on disk, and
+# the parts that differ from the bundled copy.
+present=0
+outdated_parts=
+
+case ${1:-} in
+--check) check=1 ;;
+"") ;;
+*)
+	echo "usage: install.sh [--check]" >&2
+	exit 2
+	;;
+esac
+# What a failed step of an Agent says it could not do.
+if [ "$check" = 1 ]; then action=read; else action=update; fi
+
+# check_begin: starts the report of one Agent.
+check_begin() {
+	present=0
+	outdated_parts=
+}
+
+# check_part <part name> <bundled path> <installed path>
+#
+# Records that the installed file or directory differs from the bundled one,
+# byte for byte, or is missing.
+check_part() {
+	if [ -e "$3" ] || [ -L "$3" ]; then present=1; fi
+	diff -rq "$2" "$3" >/dev/null 2>&1 || note_outdated "$1"
+}
+
+note_outdated() {
+	outdated_parts=${outdated_parts:+$outdated_parts, }$1
+}
+
+# check_report <agent>: prints the one line of the Agent.
+check_report() {
+	if [ "$present" = 0 ]; then
+		echo "$1: not installed"
+	elif [ -n "$outdated_parts" ]; then
+		echo "$1: outdated ($outdated_parts)"
+		outdated_any=1
+	else
+		echo "$1: current"
+	fi
+}
 
 # add_hook_entries <file> <entries>
 #
@@ -28,6 +85,10 @@ failed=0
 # Other entries, their order and every other key are left as they are. When
 # something changes, the file is first copied to <file>.bak; when nothing
 # changes, neither file is written. A missing or empty file counts as {}.
+#
+# With --check nothing is written: a merge that would change the file records
+# the part named by $3, and a hook of <entries> already in the file marks the
+# Agent as installed.
 add_hook_entries() {
 	hooks_file=$1
 	merged=$(
@@ -45,6 +106,18 @@ add_hook_entries() {
 					end)
 				| if . == $doc then empty else . end'
 	) || return 1
+	if [ "$check" = 1 ]; then
+		[ -z "$merged" ] || note_outdated "$3"
+		found=$(
+			{ if [ -s "$hooks_file" ]; then cat "$hooks_file"; else echo '{}'; fi; } |
+				jq --argjson add "$2" '
+					[$add | to_entries[].value | (if type == "array" then . else [.] end)[] | .hooks[0].command] as $cmds
+					| [(.hooks // {})[]? | .[]? | (.hooks // [])[]? | .command]
+					| any(. as $c | $cmds | any(. == $c))'
+		) || return 1
+		if [ "$found" = true ]; then present=1; fi
+		return 0
+	fi
 	[ -n "$merged" ] || return 0
 	if [ -e "$hooks_file" ]; then
 		cp -p "$hooks_file" "$hooks_file.bak" || return 1
@@ -59,6 +132,10 @@ add_hook_entries() {
 # muxify-browser is its old name; removing it keeps two skills from answering
 # the same task.
 install_skill() {
+	if [ "$check" = 1 ]; then
+		check_part "muxify skill" "$here/skills/muxify" "$1/muxify"
+		return 0
+	fi
 	mkdir -p "$1" &&
 		rm -rf "$1/muxify-browser" "$1/muxify" &&
 		cp -R "$here/skills/muxify" "$1/muxify"
@@ -102,22 +179,32 @@ install_claude() {
 	claude_entries=$(printf '%s' "$claude_entries" | jq --arg cmd "$approval_command" --argjson timeout "$approval_timeout" '
 		.PermissionRequest = [.PermissionRequest, {hooks: [{type: "command", command: $cmd, timeout: $timeout}]}]')
 
-	if [ -e "$claude_script" ]; then result=updated; else result=installed; fi
-	if ! { mkdir -p "$claude_dir/hooks" &&
-		cp "$here/claude/muxify-status.sh" "$claude_script" &&
-		chmod 755 "$claude_script" &&
-		cp "$here/claude/muxify-approval.sh" "$approval_script" &&
-		chmod 755 "$approval_script"; }; then
-		echo "claude: failed (could not copy the hook script)"
-		return 1
+	if [ "$check" = 1 ]; then
+		check_begin
+		check_part "status hook" "$here/claude/muxify-status.sh" "$claude_script"
+		check_part "approval hook" "$here/claude/muxify-approval.sh" "$approval_script"
+	else
+		if [ -e "$claude_script" ]; then result=updated; else result=installed; fi
+		if ! { mkdir -p "$claude_dir/hooks" &&
+			cp "$here/claude/muxify-status.sh" "$claude_script" &&
+			chmod 755 "$claude_script" &&
+			cp "$here/claude/muxify-approval.sh" "$approval_script" &&
+			chmod 755 "$approval_script"; }; then
+			echo "claude: failed (could not copy the hook script)"
+			return 1
+		fi
 	fi
-	if ! add_hook_entries "$claude_dir/settings.json" "$claude_entries"; then
-		echo "claude: failed (could not update settings.json)"
+	if ! add_hook_entries "$claude_dir/settings.json" "$claude_entries" "settings.json entries"; then
+		echo "claude: failed (could not $action settings.json)"
 		return 1
 	fi
 	if ! install_skill "$claude_dir/skills"; then
 		echo "claude: failed (could not copy the muxify skill)"
 		return 1
+	fi
+	if [ "$check" = 1 ]; then
+		check_report claude
+		return 0
 	fi
 	echo "claude: $result"
 }
@@ -130,14 +217,22 @@ install_codex() {
 		echo "codex: not found"
 		return 0
 	fi
-	for dependency in jq python3 codex; do
+	# The check skips the conversation title, so it needs no codex; python3 only
+	# writes a custom CODEX_HOME into the hook command.
+	if [ "$check" = 1 ]; then
+		dependencies=jq
+		[ -z "${CODEX_HOME:-}" ] || dependencies="jq python3"
+	else
+		dependencies="jq python3 codex"
+	fi
+	for dependency in $dependencies; do
 		if ! command -v "$dependency" >/dev/null 2>&1; then
 			echo "codex: failed ($dependency not found)"
 			return 1
 		fi
 	done
 	codex_dir=$(CDPATH= cd -- "$codex_dir" && pwd) || return 1
-	if ! python3 "$here/codex/install-title.py" "$codex_dir"; then
+	if [ "$check" = 0 ] && ! python3 "$here/codex/install-title.py" "$codex_dir"; then
 		echo "codex: failed (could not configure the conversation title)"
 		return 1
 	fi
@@ -162,6 +257,21 @@ install_codex() {
 	codex_entries=$(printf '%s' "$codex_entries" | jq --arg cmd "$approval_command" --argjson timeout "$approval_timeout" '
 		.PermissionRequest = [.PermissionRequest, {hooks: [{type: "command", command: $cmd, timeout: $timeout}]}]')
 
+	if [ "$check" = 1 ]; then
+		check_begin
+		check_part "status hook" "$here/codex/muxify-status.sh" "$codex_script"
+		check_part "approval hook" "$here/codex/muxify-approval.sh" "$approval_script"
+		if ! add_hook_entries "$codex_dir/hooks.json" "$codex_entries" "hooks.json entries"; then
+			echo "codex: failed (could not read hooks.json)"
+			return 1
+		fi
+		if ! install_skill "$codex_dir/skills"; then
+			echo "codex: failed (could not read the muxify skill)"
+			return 1
+		fi
+		check_report codex
+		return 0
+	fi
 	if [ -e "$codex_script" ] || [ -L "$codex_script" ]; then result=updated; else result=installed; fi
 	# Codex runs a new or changed hook only after the user trusts it in /hooks,
 	# so the installer says so when it adds or changes one: a hook entry, or a
@@ -180,7 +290,7 @@ install_codex() {
 		echo "codex: failed (could not copy the hook script)"
 		return 1
 	fi
-	if ! add_hook_entries "$codex_dir/hooks.json" "$codex_entries"; then
+	if ! add_hook_entries "$codex_dir/hooks.json" "$codex_entries" "hooks.json entries"; then
 		echo "codex: failed (could not update hooks.json)"
 		return 1
 	fi
@@ -206,6 +316,12 @@ install_opencode() {
 	fi
 
 	opencode_plugin=$opencode_dir/plugins/muxify-status
+	if [ "$check" = 1 ]; then
+		check_begin
+		check_part "plugin" "$here/opencode/muxify-status" "$opencode_plugin"
+		check_report opencode
+		return 0
+	fi
 	if [ -e "$opencode_plugin" ] || [ -L "$opencode_plugin" ]; then result=updated; else result=installed; fi
 	# Replace the whole directory, so files dropped from the plugin don't linger.
 	if ! { mkdir -p "$opencode_dir/plugins" &&
@@ -227,6 +343,12 @@ install_pi() {
 	fi
 
 	pi_extension=$pi_dir/extensions/muxify-status.ts
+	if [ "$check" = 1 ]; then
+		check_begin
+		check_part "extension" "$here/pi/muxify-status.ts" "$pi_extension"
+		check_report pi
+		return 0
+	fi
 	if [ -e "$pi_extension" ] || [ -L "$pi_extension" ]; then result=updated; else result=installed; fi
 	# Remove first, so a symlink in its place is replaced, not written through.
 	if ! { mkdir -p "$pi_dir/extensions" &&
@@ -259,4 +381,6 @@ PY
 for agent in claude codex opencode pi; do
 	"install_$agent" || failed=1
 done
-exit "$failed"
+[ "$failed" = 0 ] || exit 1
+[ "$outdated_any" = 0 ] || exit 3
+exit 0

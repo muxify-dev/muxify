@@ -14,6 +14,7 @@ enum CLICommand: Equatable {
     /// `target` is a Window or a Pane id.
     case windowOpen(target: String)
     case extensionsInstall
+    case extensionsCheck
     case request(RequestInvocation)
     case sessionList(SessionListInvocation)
     case topicSessionPaths(TopicSessionPathsInvocation)
@@ -107,16 +108,16 @@ enum CLICommand: Equatable {
         case .help(let scope): print(CLIVerbs.usage(for: scope))
         case .version: print(BuildStamp.versionLine)
         case .extensionsInstall:
-            // Installed links point into the app bundle. Resolve them before
-            // locating the installer beside its bundled bin directory.
-            let installer = executableURL.resolvingSymlinksInPath().deletingLastPathComponent()
-                .appendingPathComponent("../extensions/install.sh").standardizedFileURL
-            guard FileManager.default.isReadableFile(atPath: installer.path) else {
-                throw CLIError("Extension installer is missing beside the command line tool")
-            }
+            let installer = try Self.bundledInstaller(executableURL)
             let result = try runner.run("/bin/sh", arguments: [installer.path], quiet: false)
             print(result.output, terminator: "")
             try Self.check(result, command: "Extension installer")
+        case .extensionsCheck:
+            // The installer's own exit status says what the check found: 0 current, 3 outdated, 1 failed.
+            let installer = try Self.bundledInstaller(executableURL)
+            let result = try runner.run("/bin/sh", arguments: [installer.path, "--check"], quiet: false)
+            print(result.output, terminator: "")
+            return result.status
         case .browserOpen(let target, let tab, let urls, let json):
             do {
                 for url in urls {
@@ -218,6 +219,17 @@ enum CLICommand: Equatable {
     /// Encodes every UTF-8 byte, matching the original CLI's links.
     static func percentEncoded(_ value: String) -> String {
         value.utf8.map { String(format: "%%%02x", $0) }.joined()
+    }
+
+    /// Installed links point into the app bundle. Resolve them before locating the installer beside its bundled bin
+    /// directory.
+    private static func bundledInstaller(_ executableURL: URL) throws -> URL {
+        let installer = executableURL.resolvingSymlinksInPath().deletingLastPathComponent()
+            .appendingPathComponent("../extensions/install.sh").standardizedFileURL
+        guard FileManager.default.isReadableFile(atPath: installer.path) else {
+            throw CLIError("Extension installer is missing beside the command line tool")
+        }
+        return installer
     }
 
     private static func check(_ result: CLICommandResult, command: String) throws {

@@ -168,6 +168,45 @@ running Pi sessions (or run `/reload` in them) to load it.
 To try the installer without touching your real setup, point it at a scratch
 home: `HOME=$(mktemp -d) sh extensions/install.sh`.
 
+### Check
+
+An installed Extension can differ from the bundled one. Old hook scripts, for
+example, may lack the Launcher lines. `install.sh --check` is a dry run of the
+installer. It writes nothing: no copy, no `.bak`, no hooks file. For each Agent
+it compares, byte for byte, every file that the install would copy, and it runs
+the same hook merge in memory and compares the result with `settings.json` or
+`hooks.json`. The Codex title setting is not checked. The check needs `jq` only,
+and `python3` when `CODEX_HOME` is set.
+
+It prints one line per Agent:
+
+| Line                                | Meaning                                              |
+| ----------------------------------- | ---------------------------------------------------- |
+| `<agent>: current`                  | Every part equals the bundled one                    |
+| `<agent>: outdated (<part>, ...)`   | Each part named differs or is missing                |
+| `<agent>: not installed`            | The config directory has no Muxify part at all       |
+| `<agent>: not found`                | The Agent has no config directory                    |
+| `<agent>: failed (<reason>)`        | The check could not read something                   |
+
+The parts are `status hook`, `approval hook`, `settings.json entries`,
+`hooks.json entries`, `muxify skill`, `plugin` and `extension`. The skill is
+not an Extension, but the installer installs it, so it is a part. An Agent that
+is `not installed` is not a problem. A part that is missing from an installed
+Extension is `outdated`.
+
+The exit status is 0 when no Agent is outdated or failed, 3 when one is
+outdated and none failed, and 1 when one failed. With the command line tool
+installed, `muxify extensions check` runs the bundled `install.sh --check`,
+prints its lines and exits with its status.
+
+Muxify runs the check at launch and each time the app becomes active, at most
+once a minute. When an Agent is outdated, the Extensions Button shows in the
+header of every App Window, left of the Update Button. A click opens the
+Extensions Popover with the Agents and parts. **Update Extensions** runs the
+same installer as **Muxify ▸ Install Extensions**, then checks again. **Not
+now** hides the button until a later check gives different lines. Muxify never
+opens the popover by itself.
+
 ## Claude Code
 
 `claude/muxify-status.sh` is a POSIX `sh` script that handles every hook event.
