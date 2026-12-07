@@ -194,6 +194,10 @@ private struct HeaderBar: View {
             Spacer(minLength: 12)
             // The app's one update model, so every App Window shows the same update. It leads the right side, so the
             // Git button and the rest do not move when it shows.
+            // The Extensions Button leads the Update Button. It is about this Mac, so a window that shows a Remote
+            // Environment shows it too.
+            ExtensionsButton(model: ExtensionsModel.shared)
+                .layoutPriority(2)
             if let updates = UpdateModel.shared {
                 UpdateButton(model: updates)
                     .layoutPriority(2)

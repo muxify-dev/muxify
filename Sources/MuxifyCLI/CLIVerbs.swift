@@ -360,6 +360,15 @@ enum CLIVerbs {
             guard parsed.operands.isEmpty else { throw CLIError("extensions install takes no arguments") }
             return .extensionsInstall
         },
+        CLIVerb(path: .extensionsCheck, synopsis: "", options: [],
+                help: """
+                Checks whether the Extensions installed for Agents under HOME match the ones
+                bundled in the app, and changes nothing. Prints one line per Agent. Exits 0
+                when none is outdated, 3 when one is, 1 when a check failed.
+                """) { parsed in
+            guard parsed.operands.isEmpty else { throw CLIError("extensions check takes no arguments") }
+            return .extensionsCheck
+        },
     ]
 
     // MARK: - environment
