@@ -118,13 +118,11 @@ private enum Invocation {
 
     /// `ps` joins the arguments with spaces, so a quoted argument is several words here.
     init?(_ line: String, launchers: AgentLaunchers = AgentLaunchers()) {
-        var words = line.split(whereSeparator: \.isWhitespace).map(String.init)
-        guard var program = words.first.map(Self.name) else { return nil }
-        if Self.runtimes.contains(program), words.count > 1 {
-            words.removeFirst()
-            program = Self.name(words[0])
-        }
-        guard let kind = AgentKind.builtIn.first(where: { $0.rawValue == program }) ?? launchers[program], let table = kind.table else { return nil }
+        let words = Self.programWords(line.split(whereSeparator: \.isWhitespace).map(String.init))
+        guard let first = words.first else { return nil }
+        let program = Self.program(first)
+        guard let kind = AgentKind.builtIn.first(where: { $0.rawValue == program }) ?? Self.packages[Self.packageName(first)]
+                ?? launchers[program], let table = kind.table else { return nil }
         let arguments = Array(words.dropFirst())
         let subcommand = arguments.first { !$0.hasPrefix("-") }
         if arguments.contains(where: { table.flags.contains($0) }) || subcommand.map({ table.subcommands.contains($0) }) == true {
@@ -132,6 +130,55 @@ private enum Invocation {
         } else {
             self = .interactive(kind, conversation: table.conversation(in: arguments, subcommand: subcommand))
         }
+    }
+
+    /// The words from the program that the line runs on. A runtime (`node …/pi`) runs the script after it. A package
+    /// runner (`npx`, `npm exec`, `pnpm dlx`, `bunx`) runs the first word after its own options: a package, such as
+    /// `@anthropic-ai/claude-code`, or a program that a package installed, such as `claude` in `npx -p <package> claude`.
+    /// `npx` shows in `ps` as `npm exec`, and `pnpm` as `node …/pnpm`.
+    private static func programWords(_ line: [String]) -> [String] {
+        var words = line[...]
+        if let first = words.first, runtimes.contains(name(first)), words.count > 1, runner(words) == nil {
+            words.removeFirst()
+        }
+        guard let skip = runner(words) else { return Array(words) }
+        words.removeFirst(skip)
+        while let word = words.first, word.hasPrefix("-") {
+            words.removeFirst()
+            if word == "--" { break }
+            if runnerValueOptions.contains(word) { words.popFirst() }
+        }
+        return Array(words)
+    }
+
+    /// The number of words that name a package runner at the start of `words`, such as 2 for `pnpm dlx`; nil for none.
+    private static func runner(_ words: ArraySlice<String>) -> Int? {
+        guard let first = words.first, let verbs = runners[name(first)] else { return nil }
+        if verbs.isEmpty { return 1 }
+        return words.dropFirst().first.map(verbs.contains) == true ? 2 : nil
+    }
+
+    /// A package runner, with the verb that makes it run a package; an empty set when the runner needs none.
+    private static let runners: [String: Set<String>] = ["npx": [], "bunx": [], "npm": ["exec", "x"], "pnpm": ["dlx", "exec"],
+                                                         "yarn": ["dlx", "exec"], "bun": ["x"]]
+    /// A runner's options that take the next word as their value.
+    private static let runnerValueOptions: Set<String> = ["-p", "--package", "-c", "--call"]
+    /// The npm package of each built-in Agent.
+    private static let packages: [String: AgentKind] = ["@anthropic-ai/claude-code": .claude, "@openai/codex": .codex,
+                                                        "opencode-ai": .opencode, "@earendil-works/pi-coding-agent": .pi]
+
+    /// A package without its version: `@openai/codex` from `@openai/codex@latest`.
+    private static func packageName(_ spec: String) -> String {
+        guard let at = spec.dropFirst().firstIndex(of: "@") else { return spec }
+        return String(spec[..<at])
+    }
+
+    /// The program's name from its path. Claude Code's own installer runs a binary named by its version, such as
+    /// `~/.local/share/claude/versions/2.1.337`, so a file in a `versions` folder takes the name of the folder above.
+    private static func program(_ word: String) -> String {
+        let parts = word.split(separator: "/").map(String.init)
+        if parts.count >= 3, parts[parts.count - 2] == "versions" { return parts[parts.count - 3] }
+        return parts.last ?? word
     }
 
     /// A program that runs an Agent's script, such as Pi's: the Agent is the script's name.

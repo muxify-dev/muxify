@@ -109,6 +109,32 @@ final class PaneCommandLinesTests: XCTestCase {
                        "a search term is no conversation")
     }
 
+    /// The lines are what `ps` showed for each way of starting an Agent: a package runner, which `ps` shows as `npm exec`
+    /// for `npx` and as `node …/pnpm` for `pnpm`, and the versioned binary of Claude Code's own installer.
+    func testAnAgentThatAPackageRunnerOrItsVersionedBinaryRunsIsAStart() {
+        let start = Int(Self.moment.timeIntervalSince1970)
+        let starts: [(command: String, line: String, kind: AgentKind)] = [
+            ("node", "npm exec @anthropic-ai/claude-code", .claude),
+            ("node", "/Users/me/.local/share/mise/installs/node/24/bin/node /Users/me/.local/share/mise/installs/pnpm/10/bin/pnpm dlx @anthropic-ai/claude-code", .claude),
+            ("2.1.337", "/Users/me/.local/share/claude/versions/2.1.337", .claude),
+            ("node", "npm exec @openai/codex", .codex),
+            ("bun", "bunx @openai/codex", .codex),
+            ("bun", "bun x @openai/codex@latest", .codex),
+            ("bun", "bunx opencode-ai", .opencode),
+            ("node", "npm exec @earendil-works/pi-coding-agent@1.6.0", .pi),
+        ]
+        for (command, line, kind) in starts {
+            XCTAssertEqual(agentStart(command: command, leader(line)), AgentStart(kind: kind, since: start), line)
+        }
+        XCTAssertEqual(agentStart(command: "node", leader("npm exec -p @anthropic-ai/claude-code -- claude --resume \(Self.uuid)")),
+                       AgentStart(kind: .claude, since: start, conversation: Self.uuid), "a program that the package installed")
+        XCTAssertEqual(AgentStart.kind(starting: "npx -y @anthropic-ai/claude-code"), .claude, "a line that Muxify types")
+        for line in ["npm exec @anthropic-ai/claude-code -p hi", "npm exec @openai/codex exec fix the tests", "npm run dev", "npx prettier .",
+                     "pnpm install", "bunx vite", "/opt/app/versions/2.0/server"] {
+            XCTAssertNil(agentStart(command: "node", leader(line)), line)
+        }
+    }
+
     func testARunThatIsNoSessionIsNoStart() {
         for line in ["claude -p say hi", "claude --print --output-format json hello", "claude mcp list", "claude --version",
                      "claude update", "claude --resume \(Self.uuid) -p again"] {
