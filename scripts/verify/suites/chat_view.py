@@ -2,11 +2,13 @@
 Pane to the Terminal View and back, the app keeps the switch for each Pane, and a Pane that runs
 a shell has only its Terminal View (ADR 0111). The input under the list sends the user's text to the Agent as a paste
 into its Pane, then Enter, and takes the keys typed on the list. The sent text shows at once as a pending row at the end
-of the chat, until the user Entry of its turn comes.
+of the chat, until the user Entry of its turn comes. A Pane whose process is a known Agent's program opens in the Chat View
+as soon as the program starts, before its Extension reports (ADR 0129).
 
 The fixture is one tmux Window with two Panes: `sleep 600`, which carries the options of a Claude Code Agent and a copy of
 the Claude Code fixture as its Transcript, and a shell. A second Session's Agent Pane runs the Pane recorder, which
-records what the input sends. No Agent CLI runs: the Agent's options and its Transcript are files and tmux options of the sandbox.
+records what the input sends. No Agent CLI runs: the Agent's options and its Transcript are files and tmux options of the
+sandbox, and the Agent that starts is `sleep` under the name `claude`.
 
 Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.chat_view
@@ -94,6 +96,7 @@ class ChatView(unittest.TestCase):
         """Each row shows the Pane it needs and its clean-ups run when it ends, so no row depends on another row or
         check."""
         for row in [self.the_chat_view_reads_the_transcript_and_the_entries_appended_to_it,
+                    self.an_agents_pane_opens_in_the_chat_view_as_its_program_starts_and_shows_the_entries_when_it_reports,
                     self.text_sent_from_the_input_reaches_the_agents_pane_as_one_paste_and_one_enter]:
             with self.subTest(row.__name__):
                 try:
@@ -117,6 +120,24 @@ class ChatView(unittest.TestCase):
         self.append_user_entry(self.transcript, text)
         self.s.wait_rows(lambda rs: self.rows_with_text(text, rs), 'no row shows the Entry appended to the Transcript')
 
+    def an_agents_pane_opens_in_the_chat_view_as_its_program_starts_and_shows_the_entries_when_it_reports(self):
+        # `ps` shows `<dir>/claude 600`, which is the command line of an interactive Claude Code, and no Extension reports.
+        program = self.s.root/'bin/claude'
+        program.parent.mkdir()
+        program.symlink_to('/bin/sleep')
+        pane = self.s.tmux('new-session', '-d', '-P', '-F', '#{pane_id}', '-s', 'chat-start', '-x', '160', '-y', '40',
+                           '%s 600' % program)
+        self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', 'chat-start')
+        self.s.show(self.s.tmux('display-message', '-p', '-t', pane, '#{window_id}'))
+        self.show_chat_view(pane)
+        rs = self.s.wait_rows(lambda rs: 'Starting Claude Code' in self.shown_text('chat-empty', rs),
+                              lambda: 'the Chat View of the starting Agent says %r' % self.s.row('chat-empty'))
+        self.assertIn('Agent is starting', self.shown_text('chat-send-blocked', rs))
+
+        self.mark_agent(pane, self.transcript_copy(FIXTURE, 'start'))
+        self.s.wait_rows(lambda rs: self.rows_with_text(FIRST_USER_TEXT, rs), 'no row shows the first user Entry of the Agent that reported')
+        self.assertFalse(self.s.has('chat-empty'), 'the starting text stays after the Agent reported')
+
     def text_sent_from_the_input_reaches_the_agents_pane_as_one_paste_and_one_enter(self):
         self.show_send_pane()
         text = 'first line %s\nsecond line' % uuid.uuid4().hex[:8]
@@ -129,6 +150,10 @@ class ChatView(unittest.TestCase):
         # absence: a second Enter must not reach the Pane in this second.
         time.sleep(scaled(1))
         self.assertEqual(self.sent.read_bytes(), expected, 'more than one paste and one Enter reached the Pane')
+
+    def shown_text(self, identifier, rs):
+        row = self.s.row(identifier, rs)
+        return str(row.get('accessibilityValue') or row.get('accessibilityLabel') or row.get('accessibilityTitle') or '')
 
     def input_text(self, rs=None):
         return (self.s.row('chat-input', rs if rs is not None else self.s.rows()) or {}).get('accessibilityValue', '')

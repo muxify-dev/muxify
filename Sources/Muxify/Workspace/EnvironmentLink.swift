@@ -487,7 +487,9 @@ class TmuxConnectionLink {
         return try await Task.detached(priority: .userInitiated) {
             var snapshot = try connection.snapshot()
             if let commandLines {
-                snapshot.commandLines = commandLines.updating(for: snapshot) { try? connection.runScript(PaneCommandLines.script) }
+                let lines = commandLines.updating(for: snapshot) { try? connection.runScript(PaneCommandLines.script) }
+                snapshot.commandLines = lines
+                lines.apply(to: &snapshot)
             }
             return snapshot
         }.value

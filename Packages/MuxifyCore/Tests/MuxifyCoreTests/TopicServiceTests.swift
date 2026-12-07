@@ -587,6 +587,30 @@ final class TopicServiceTests: TopicServiceTestCase {
         }
     }
 
+    /// The Host reads `@muxify_agent_starting` to open the Chat View before the Agent's process shows (ADR 0129), so the
+    /// option is on the Pane from the tmux call that makes it: a client that reads the new Pane at once never sees it
+    /// without its start.
+    func testAnAddedSessionThatStartsAnAgentHasItsStartFromTheCallThatMakesIt() throws {
+        let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Starts")))).topicID)
+        let recording = Recording(server: server)
+        let made = try change(EnvironmentService(paths: paths, server: recording, sessionPaths: [sessionPath, tools])
+            .handle(EnvironmentRequest(.addSession(sessionPath: sessionPath.folder.path, workingCopy: .directory, command: ["claude"]),
+                                       target: .topic(.id(id)))))
+        let pane = try XCTUnwrap(made.pane?.rawValue)
+        let calls = recording.calls
+        let recorded = try XCTUnwrap(calls.firstIndex { $0.contains { $0.contains("@muxify_agent_starting") } }, "\(calls)")
+        XCTAssertTrue(calls[recorded].contains("new-session"), "the start is written in the call that makes the Pane: \(calls[recorded])")
+        let value = try server.run(["show-options", "-p", "-v", "-t", pane, "@muxify_agent_starting"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(value.hasPrefix("claude "), value)
+        XCTAssertFalse(try server.run(["show-hooks", "-g"]).contains("@muxify_agent_starting"), "the one-time hook is gone")
+
+        let other = Recording(server: server)
+        _ = try change(EnvironmentService(paths: paths, server: other, sessionPaths: [sessionPath, tools])
+            .handle(EnvironmentRequest(.addSession(sessionPath: sessionPath.folder.path, workingCopy: .directory, command: ["claude", "-p", "hi"]),
+                                       target: .topic(.id(id)))))
+        XCTAssertFalse(other.calls.contains { $0.contains { $0.contains("@muxify_agent_starting") } }, "a print run is no Agent session")
+    }
+
     func testAddSessionAnswersWithTheIdsOfTheSessionWindowAndPaneThatItMade() throws {
         let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Ids")))).topicID)
         XCTAssertEqual(try records().first { $0.id == id }?.sessions, [], "a new Topic is Empty until its first Session")

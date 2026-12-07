@@ -74,6 +74,10 @@ struct ChatViewPanel: View {
                     .accessibilityIdentifier("approval-cards")
                 }
             }
+            if let hint = chatView.slowStartHint {
+                Divider()
+                slowStart(hint)
+            }
             Divider()
             input
         }
@@ -134,6 +138,23 @@ struct ChatViewPanel: View {
         }
         .padding(6)
         .frame(width: fontSize(320))
+    }
+
+    /// An Agent that takes long to start can wait for an answer in its terminal, which only the Terminal View shows.
+    private func slowStart(_ hint: String) -> some View {
+        HStack(spacing: 12) {
+            Text(hint)
+                .font(fontSize.font(12))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("chat-start-hint")
+            Button("Show terminal") { chatView.showTerminal?() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .accessibilityIdentifier("chat-show-terminal")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     private var input: some View {

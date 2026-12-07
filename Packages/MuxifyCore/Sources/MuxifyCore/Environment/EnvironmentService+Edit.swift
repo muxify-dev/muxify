@@ -86,8 +86,10 @@ extension EnvironmentService {
             } else {
                 phase = .changesStarted
             }
-            let made = try executor.run(edit.commands, client: client)
-            let typed = [postCreate, (planned.typedCommand ?? request.command.launchCommand).map(TmuxObjectPlan.shellCommand)].compactMap { $0 }
+            let launch = (planned.typedCommand ?? request.command.launchCommand).map(TmuxObjectPlan.shellCommand)
+            let starting = launch.flatMap(AgentStart.kind(starting:)).map { (kind: $0, now: Date()) }
+            let made = try executor.run(edit.commands, client: client, starting: starting)
+            let typed = [postCreate, launch].compactMap { $0 }
             if !typed.isEmpty, let pane = made?.pane {
                 server.reportColours(beforeTypingInto: pane.rawValue)
                 for line in typed {

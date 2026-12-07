@@ -4,7 +4,7 @@ import Foundation
 /// holds and starts again. `count` is the number of Entries at the time of the head, and Entries from `count` on come after
 /// it; a head with a smaller count than the client holds means that the Transcript got shorter.
 public struct ConversationHead: Equatable, Sendable {
-    /// Nil when no Agent runs in the Pane now.
+    /// Nil when no Agent runs or starts in the Pane now.
     public var agent: AgentKind?
     /// Nil when the Agent has no conversation yet.
     public var id: String?
@@ -19,9 +19,13 @@ public struct ConversationHead: Equatable, Sendable {
     public var adapterFailure: String?
     /// With `adapterFailure`: a new Adapter process starts by itself.
     public var adapterRestarts: Bool
+    /// The Agent's program runs in the Pane, and its Extension has not reported a conversation: the Agent is starting and
+    /// takes no message yet (ADR 0129). A conversation that a `--resume` named can already have Entries.
+    public var starting: Bool
 
     public init(agent: AgentKind?, id: String?, count: Int, status: AgentStatus?, approvals: [String] = [], verbs: [AdapterVerb] = [],
-                adapterFailure: String? = nil, adapterRestarts: Bool = false, now: Date? = nil) {
+                adapterFailure: String? = nil, adapterRestarts: Bool = false, now: Date? = nil, starting: Bool = false) {
+        self.starting = starting
         self.verbs = verbs
         self.adapterFailure = adapterFailure
         self.adapterRestarts = adapterRestarts
@@ -112,6 +116,7 @@ public final class ConversationFeed: @unchecked Sendable {
     private var snapshot: TmuxSnapshot?
     private var subscriptions: [ObjectIdentifier: Subscription] = [:]
     private var tails: [Folder: Held] = [:]
+    private var stopped = false
     private var interests: [ObjectIdentifier: Interest] = [:]
     /// What the watcher shows now, from `interests`: `watch` when any subscriber of the conversation watches.
     private var shown: [String: ApprovalWatcher.Mode] = [:]
@@ -146,6 +151,19 @@ public final class ConversationFeed: @unchecked Sendable {
         var holders: Int
     }
 
+    /// The tail that the feed holds for a Pane whose Agent runs a conversation.
+    private struct Warm {
+        let conversation: AgentConversation
+        let tail: ConversationTail
+    }
+
+    /// Finds and holds the warm tails, off the thread of the caller of `update`: it can walk a Transcript folder.
+    private let warmQueue = DispatchQueue(label: "dev.muxify.conversation-warm", qos: .utility)
+    // Only `warmQueue` touches these.
+    private var warm: [String: Warm] = [:]
+    /// The earliest time to walk the Transcript folder again for a Pane whose file was not found.
+    private var nextWalk: [String: Date] = [:]
+
     /// `fileOpened` is called each time a tail opens a Transcript to read it. A test counts these. Without `approvals`
     /// no subscriber gets an Approval; `ledger` names the state whose Request ledger holds the rows that the hooks write for
     /// `answer`. Each use opens the ledger and closes it again. `log` gets each problem that turns Approvals off, once in
@@ -167,19 +185,20 @@ public final class ConversationFeed: @unchecked Sendable {
     /// Follows `target`. The first items are its head and its last Entries, or, with `after` and the `have` of the id that
     /// the subscriber holds, the Entries after `after`; `after` is ignored when `have` is not the current id. With
     /// `approvals`, a Pane's subscriber also gets the Approvals of its conversation, and `watch` holds their hooks: a
-    /// Chat View shows the Pane.
+    /// Chat View shows the Pane. With `starts`, a Pane whose Agent is starting gets its kind and `starting` in the head;
+    /// without it, such a Pane has no Agent, as it had for a client before the `agent-phase` capability.
     public func subscribe(_ target: ConversationTarget, after: Int?, have: String?, approvals: Bool = false, watch: Bool = false,
-                          turnSpans: Bool = false,
+                          turnSpans: Bool = false, starts: Bool = false,
                           deliver: @escaping @Sendable ([ConversationItem]) -> Void) -> Subscription {
-        subscribe(target, after: after, have: have, approvals: approvals, watch: watch, turnSpans: turnSpans) { items, turns in
+        subscribe(target, after: after, have: have, approvals: approvals, watch: watch, turnSpans: turnSpans, starts: starts) { items, turns in
             deliver(items + turns.map(ConversationItem.turn))
         }
     }
 
     func subscribe(_ target: ConversationTarget, after: Int?, have: String?, approvals: Bool, watch: Bool, turnSpans: Bool,
-                   deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) -> Subscription {
+                   starts: Bool, deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) -> Subscription {
         let subscription = Subscription(feed: self, target: target, resume: have.flatMap { have in after.map { (after: $0, have: have) } },
-                                        approvals: approvals && watcher != nil, watch: watch, turnSpans: turnSpans, deliver: deliver)
+                                        approvals: approvals && watcher != nil, watch: watch, turnSpans: turnSpans, starts: starts, deliver: deliver)
         lock.lock()
         subscriptions[ObjectIdentifier(subscription)] = subscription
         lock.unlock()
@@ -188,13 +207,56 @@ public final class ConversationFeed: @unchecked Sendable {
     }
 
     /// The Panes of the Host as they are now. Each subscriber follows its Pane's Agent from them: a new conversation id
-    /// gives it a new head.
+    /// gives it a new head. The Agents that run a conversation also keep a tail of their Transcript warm, so that a
+    /// subscriber that opens later gets its head and Entries with no read of the file.
     public func update(_ snapshot: TmuxSnapshot) {
         lock.lock()
+        guard !stopped else { lock.unlock(); return }
         self.snapshot = snapshot
         let all = Array(subscriptions.values)
         lock.unlock()
         for subscription in all { subscription.queue.async { subscription.refresh() } }
+        warmQueue.async { self.keepWarm() }
+    }
+
+    /// Holds one tail for each Pane whose Agent runs a conversation of a Transcript file, and lets go of the tail of a Pane
+    /// that is gone, stopped running or moved to another conversation. A Pane that records its file costs no walk.
+    private func keepWarm() {
+        lock.lock()
+        let snapshot = stopped ? nil : self.snapshot
+        lock.unlock()
+        guard let snapshot else { return }
+        var wanted: [String: (conversation: AgentConversation, recorded: String)] = [:]
+        for pane in snapshot.panes {
+            if case .running(let kind, let id?) = pane.agentPhase, roots.folder(for: kind) != nil {
+                wanted[pane.id] = (AgentConversation(kind: kind, id: id), pane.agentTranscript)
+            }
+        }
+        for (pane, held) in warm where wanted[pane]?.conversation != held.conversation {
+            release(held.tail)
+            warm[pane] = nil
+        }
+        nextWalk = nextWalk.filter { wanted[$0.key] != nil }
+        for (pane, want) in wanted where warm[pane] == nil {
+            guard let file = recordedFile(of: want.conversation, recorded: want.recorded) ?? walkedFile(of: want.conversation, pane: pane) else {
+                continue
+            }
+            warm[pane] = Warm(conversation: want.conversation, tail: acquire(file: file, kind: want.conversation.kind, conversation: want.conversation.id))
+        }
+    }
+
+    private func walkedFile(of conversation: AgentConversation, pane: String) -> URL? {
+        guard Date() >= nextWalk[pane] ?? .distantPast else { return nil }
+        let found = roots.transcript(of: conversation, recorded: nil)
+        if found == nil { nextWalk[pane] = Date().addingTimeInterval(5) }
+        return found
+    }
+
+    /// The file that a Pane recorded for `conversation`, when its folder exists.
+    fileprivate func recordedFile(of conversation: AgentConversation, recorded: String) -> URL? {
+        guard let file = roots.recordedTranscript(of: conversation, recorded: recorded),
+              FileManager.default.fileExists(atPath: file.deletingLastPathComponent().path) else { return nil }
+        return file
     }
 
     public var hasSubscribers: Bool { subscriberCount > 0 }
@@ -219,13 +281,18 @@ public final class ConversationFeed: @unchecked Sendable {
         return tails.count
     }
 
-    /// Ends every subscription, and lets go of every hook.
+    /// Ends every subscription, and lets go of every hook and every warm tail. A later `update` does nothing.
     public func stop() {
         lock.lock()
+        stopped = true
         let all = Array(subscriptions.values)
         lock.unlock()
         all.forEach { $0.cancel() }
         watcher?.stop()
+        warmQueue.async { [self] in
+            for held in warm.values { release(held.tail) }
+            warm = [:]
+        }
     }
 
     // MARK: - Approvals
@@ -536,6 +603,7 @@ public final class ConversationFeed: @unchecked Sendable {
         private let send: @Sendable ([ConversationItem], [TurnSpan]) -> Void
         private let takesApprovals: Bool
         private let takesTurnSpans: Bool
+        private let takesStarts: Bool
         private let watch: Bool
         /// The open Approvals of the conversation that this subscriber was sent, with the offers they came from, and the
         /// count of Entries when each came: a call after that is new.
@@ -577,16 +645,20 @@ public final class ConversationFeed: @unchecked Sendable {
             var id: String?
             var status: AgentStatus?
             var recorded: String
+            /// The Pane's phase is `starting`.
+            var starting = false
         }
 
         fileprivate init(feed: ConversationFeed, target: ConversationTarget, resume: (after: Int, have: String)?, approvals: Bool,
-                         watch: Bool, turnSpans: Bool, deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) {
+                         watch: Bool, turnSpans: Bool, starts: Bool,
+                         deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) {
             self.feed = feed
             self.target = target
             self.resume = resume
             if case .pane = target { takesApprovals = approvals } else { takesApprovals = false }
             self.watch = watch
             self.takesTurnSpans = turnSpans
+            self.takesStarts = starts
             self.send = deliver
         }
 
@@ -613,11 +685,17 @@ public final class ConversationFeed: @unchecked Sendable {
                 return Following(agent: kind, id: id, status: nil, recorded: "")
             case .pane(let id):
                 guard let snapshot = feed.currentSnapshot() else { return nil }
-                guard let pane = snapshot.panes.first(where: { $0.id == id }), Agent.runs(in: pane), let kind = AgentKind(rawValue: pane.agent) else {
+                guard let pane = snapshot.panes.first(where: { $0.id == id }) else { return Following(agent: nil, id: nil, status: nil, recorded: "") }
+                switch pane.agentPhase {
+                case .none:
                     return Following(agent: nil, id: nil, status: nil, recorded: "")
+                case .starting where !takesStarts:
+                    return Following(agent: nil, id: nil, status: nil, recorded: "")
+                case .starting(let start):
+                    return Following(agent: start.kind, id: start.conversation, status: nil, recorded: "", starting: true)
+                case .running(let kind, let conversation):
+                    return Following(agent: kind, id: conversation, status: AgentStatus(rawValue: pane.agentStatus), recorded: pane.agentTranscript)
                 }
-                return Following(agent: kind, id: pane.agentConversation.isEmpty ? nil : pane.agentConversation,
-                                 status: AgentStatus(rawValue: pane.agentStatus), recorded: pane.agentTranscript)
             }
         }
 
@@ -628,11 +706,7 @@ public final class ConversationFeed: @unchecked Sendable {
             let conversation = AgentConversation(kind: kind, id: id)
             switch target {
             case .pane:
-                if let recorded = roots.recordedTranscript(of: conversation, recorded: following.recorded),
-                   FileManager.default.fileExists(atPath: recorded.deletingLastPathComponent().path) {
-                    return recorded
-                }
-                return walked { roots.transcript(of: conversation, recorded: nil) }
+                return feed.recordedFile(of: conversation, recorded: following.recorded) ?? walked { roots.transcript(of: conversation, recorded: nil) }
             case .thread(_, _, let parent):
                 guard conversation.hasSafeID else { return nil }
                 switch kind {
@@ -690,14 +764,14 @@ public final class ConversationFeed: @unchecked Sendable {
                       Folder.local(file.path) != tail.map { Folder.local($0.file.path) } {
                 return open(first: false, knownFile: file)
             }
-            if previous.status != wanted.status { deliver([.head(head(count: count()))]) }
+            if previous.status != wanted.status || previous.starting != wanted.starting { deliver([.head(head(count: count()))]) }
         }
 
         private func count() -> Int { adapter?.count ?? tail?.sync { $0.entries.count } ?? 0 }
 
         private func head(count: Int) -> ConversationHead {
             ConversationHead(agent: following?.agent, id: following?.id, count: count, status: following?.status,
-                             approvals: approvals.map(\.approval.id) + questions.map(\.id))
+                             approvals: approvals.map(\.approval.id) + questions.map(\.id), starting: following?.starting ?? false)
         }
 
         private func detach() {

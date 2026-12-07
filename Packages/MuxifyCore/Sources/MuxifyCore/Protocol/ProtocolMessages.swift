@@ -27,7 +27,7 @@ public enum HostProtocol {
                                                    HostCapability.conversation.rawValue,
                                                    HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
                                                    HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
-                                                   HostCapability.newSessionPath.rawValue]
+                                                   HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -94,6 +94,10 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// `make_session_path`: a new folder in one of the `sessions.paths` roots on the Host (`NewSessionPath`). A Mac that
     /// finds it missing offers no New Folder row for this Host.
     case newSessionPath = "new-session-path"
+    /// A starting Agent in `subscribe { conversation }` (ADR 0129): its kind in `head.agent`, and `head.starting`. A client
+    /// that did not declare it gets `agent: null` for a starting Agent, so it does not offer Send to the Agent's start-up
+    /// screen.
+    case agentPhase = "agent-phase"
 }
 
 /// The `kind` of a frame.
@@ -849,7 +853,7 @@ extension Marker.Kind: Codable {}
 
 extension ConversationHead: Codable {
     private enum CodingKeys: String, CodingKey {
-        case agent, id, count, status, approvals, verbs, now
+        case agent, id, count, status, approvals, verbs, now, starting
         case adapterFailure = "adapter_failure"
         case adapterRestarts = "adapter_restarts"
     }
@@ -863,7 +867,8 @@ extension ConversationHead: Codable {
                   approvals: try values.decodeIfPresent([String].self, forKey: .approvals) ?? [], verbs: verbs,
                   adapterFailure: try values.decodeIfPresent(String.self, forKey: .adapterFailure),
                   adapterRestarts: try values.decodeIfPresent(Bool.self, forKey: .adapterRestarts) ?? false,
-                  now: ConversationWireTime.parse(try values.decodeIfPresent(String.self, forKey: .now)))
+                  now: ConversationWireTime.parse(try values.decodeIfPresent(String.self, forKey: .now)),
+                  starting: try values.decodeIfPresent(Bool.self, forKey: .starting) ?? false)
     }
 
     /// `agent`, `id` and `status` are `null` when they are none, so a client can tell "none" from a key that an older
@@ -879,6 +884,7 @@ extension ConversationHead: Codable {
         if !verbs.isEmpty { try values.encode(verbs, forKey: .verbs) }
         try values.encodeIfPresent(adapterFailure, forKey: .adapterFailure)
         if adapterRestarts { try values.encode(true, forKey: .adapterRestarts) }
+        if starting { try values.encode(true, forKey: .starting) }
     }
 }
 

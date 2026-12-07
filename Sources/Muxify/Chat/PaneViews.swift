@@ -5,20 +5,15 @@ import MuxifyCore
 struct PaneViews: Equatable {
     private var choices: [String: ChatOrTerminal] = [:]
 
-    /// The Chat View is on offer for a Pane where an Agent runs and names its conversation, in an Environment that can read it.
-    /// An Agent that is not built in brings its own Chat Adapter, so its Pane must name the Adapter's command.
-    static func offersChat(_ pane: TmuxPane, features: EnvironmentFeatures) -> Bool {
-        guard features.contains(.conversation), Agent.runs(in: pane), !pane.agentConversation.isEmpty,
-              let kind = AgentKind(rawValue: pane.agent) else { return false }
-        switch kind {
-        case .claude, .codex, .opencode, .pi: return true
-        case .named: return pane.adapterCommand != nil
-        }
+    /// What the Chat View is on offer for: the Agent that starts or runs in the Pane, in an Environment that can read
+    /// conversations (ADR 0129). `.none` offers nothing, so the Pane has its Terminal View alone.
+    static func offer(for pane: TmuxPane, features: EnvironmentFeatures) -> AgentPhase {
+        features.contains(.conversation) ? pane.chatPhase : .none
     }
 
     /// A Pane that offers the Chat View shows the view that the user last switched it to, and `opening` until the user does.
     func view(of pane: TmuxPane, features: EnvironmentFeatures, opening: ChatOrTerminal) -> ChatOrTerminal {
-        Self.offersChat(pane, features: features) ? choices[pane.id] ?? opening : .terminal
+        Self.offer(for: pane, features: features) == .none ? .terminal : choices[pane.id] ?? opening
     }
 
     mutating func switchView(of pane: TmuxPane, to view: ChatOrTerminal) {

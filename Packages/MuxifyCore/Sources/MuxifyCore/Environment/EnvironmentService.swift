@@ -207,7 +207,7 @@ public struct EnvironmentService: Sendable {
         do {
             let tmux = try serverSnapshot()
             return .snapshot(EnvironmentSnapshot(contents: try store.read(), tmux: tmux, topics: topics, notifications: notifications,
-                                                 tabs: tabs))
+                                                 tabs: tabs, listsAgents: true))
         } catch {
             return .failed(failure(error, phase: .nothingChanged))
         }

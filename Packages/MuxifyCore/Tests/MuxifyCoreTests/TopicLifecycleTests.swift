@@ -121,7 +121,7 @@ final class TopicLifecycleTests: XCTestCase {
         live.panes = [TmuxPane(id: "%1", windowID: "@1", index: 0, path: "/work/game", command: "claude", agent: "claude", agentStatus: "done", unread: false, agentConversation: "abc"),
             TmuxPane(id: "%2", windowID: "@1", index: 1, path: "/work/game/web", command: "node", agent: "", agentStatus: "", unread: false, tty: "/dev/ttys011"),
             TmuxPane(id: "%3", windowID: "@1", index: 2, isActive: true, path: "/work/game", command: "zsh", agent: "", agentStatus: "", unread: false)]
-        live.commandLines = PaneCommandLines().updating(for: live) { "710 710 ttys011 node server.js\n" }
+        live.commandLines = PaneCommandLines().updating(for: live) { "710 710 710 ttys011 node server.js\n" }
         let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
         let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
         XCTAssertTrue(edit.commands.contains(.tmux(["select-layout", "-t", "=debug/fix:$", source.layout])))
@@ -147,7 +147,7 @@ final class TopicLifecycleTests: XCTestCase {
                      unread: false, tty: "/dev/ttys012"),
         ]
         live.commandLines = PaneCommandLines().updating(for: live) {
-            "710 710 ttys010 vakhter run -- claude\n711 711 ttys011 bun /home/me/.local/bin/membr\n712 712 ttys012 bun /home/me/.local/bin/membr\n"
+            "710 710 710 ttys010 vakhter run -- claude\n711 711 711 ttys011 bun /home/me/.local/bin/membr\n712 712 712 ttys012 bun /home/me/.local/bin/membr\n"
         }
         let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
         let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
@@ -160,6 +160,43 @@ final class TopicLifecycleTests: XCTestCase {
             "=debug/fix:$.+2 membr default", "=debug/fix:$.+2 Enter",
             "=debug/fix:$ bun /home/me/.local/bin/membr",
         ], "the Launcher resumes the Agent, the Resume Command runs, and a Claude mark with no conversation is typed by its command line")
+    }
+
+    func testReopenRecordsAnAgentStartBeforeItTypesTheAgentsCommand() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        var source = window()
+        source.activePaneID = "%1"
+        source.layout = "5e2c,160x40,0,0{80x40,0,0,1,79x40,81,0[79x20,81,0,2,79x19,81,21,3]}"
+        var live = snapshot([source])
+        live.panes = [
+            TmuxPane(id: "%1", windowID: "@1", index: 0, isActive: true, path: "/work/game", command: "2.1.289", agent: "claude",
+                     agentStatus: "done", unread: false, agentConversation: "abc", tty: "/dev/ttys010", agentLauncher: "claude-personal"),
+            TmuxPane(id: "%2", windowID: "@1", index: 1, path: "/work/game", command: "bun", agent: "claude", agentStatus: "done",
+                     unread: false, tty: "/dev/ttys011", resumeCommand: "claude --resume 0d3a1c1e-7b1d-4c6e-9a55-3f2f2f1b9a10", resumePID: "711"),
+            TmuxPane(id: "%3", windowID: "@1", index: 2, path: "/work/game", command: "node", agent: "", agentStatus: "", unread: false, tty: "/dev/ttys012"),
+        ]
+        live.commandLines = PaneCommandLines().updating(for: live) {
+            "710 710 710 ttys010 claude --resume abc\n711 711 711 ttys011 bun /home/me/.local/bin/membr\n712 712 712 ttys012 node server.js\n"
+        }
+        let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
+        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true, now: now).edit
+        func recording(_ kind: String, _ target: String) -> TopicPlan.Command {
+            .tmux(["set-option", "-p", "-t", target, "@muxify_agent_starting", "\(kind) 1800000000"])
+        }
+        let typed = edit.commands.filter {
+            switch $0 {
+            case .sendKeys(_, let keys, _): return keys != ["Enter"]
+            case .tmux(let words): return words.first == "set-option" && words.contains("@muxify_agent_starting")
+            default: return false
+            }
+        }
+        XCTAssertEqual(typed, [
+            recording("claude", "=debug/fix:$.+1"),
+            .sendKeys(target: "=debug/fix:$.+1", keys: ["claude-personal --resume 'abc'"], literal: true),
+            recording("claude", "=debug/fix:$.+2"),
+            .sendKeys(target: "=debug/fix:$.+2", keys: ["claude --resume 0d3a1c1e-7b1d-4c6e-9a55-3f2f2f1b9a10"], literal: true),
+            .sendKeys(target: "=debug/fix:$", keys: ["node server.js"], literal: true),
+        ], "each Agent is recorded before its command is typed, and a program that is no Agent is not")
     }
 
     private func worktreeSession(_ name: String, path: String, directory: String, created: Bool, recordID: String? = nil) -> JSONValue {

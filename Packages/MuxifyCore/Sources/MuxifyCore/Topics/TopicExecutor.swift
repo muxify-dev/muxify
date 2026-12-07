@@ -26,9 +26,10 @@ struct TopicExecutor {
 
     /// `client` is the tmux client that types the keys of `sendKeys` commands. A Session that a failed run
     /// reopened is killed again, so a failed Reopen leaves no half of the Topic behind. Returns what the plan's
-    /// `tmuxMaking` command made, or the first Session that a Reopen made.
+    /// `tmuxMaking` command made, or the first Session that a Reopen made. With `starting`, the Pane that the
+    /// `tmuxMaking` command makes has that Agent Start from the moment it exists.
     @discardableResult
-    func run(_ commands: [TopicPlan.Command], client: String?) throws -> TmuxMade? {
+    func run(_ commands: [TopicPlan.Command], client: String?, starting: (kind: AgentKind, now: Date)? = nil) throws -> TmuxMade? {
         var placeholderWindowID: String?
         var reopenedSessionIDs: [String] = []
         var made: TmuxMade?
@@ -71,7 +72,8 @@ struct TopicExecutor {
                 case .tmux(let arguments):
                     try server.run(arguments)
                 case .tmuxMaking(let arguments):
-                    made = try TmuxMade(output: server.run(Array(arguments.prefix(1)) + ["-P", "-F", TmuxMade.format] + arguments.dropFirst()))
+                    let making = Array(arguments.prefix(1)) + ["-P", "-F", TmuxMade.format] + arguments.dropFirst()
+                    made = try TmuxMade(output: server.run(starting.map { AgentStart.recording($0.kind, whileMaking: making, now: $0.now) } ?? making))
                 case .sendKeys(let target, let keys, let literal):
                     if !reopenedSessionIDs.isEmpty { reportColours(to: target) }
                     try server.run(Tmux.sendKeysArguments(target: target, keys: keys, literal: literal, client: client))

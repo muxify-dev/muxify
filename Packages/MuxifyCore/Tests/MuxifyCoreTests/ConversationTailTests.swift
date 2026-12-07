@@ -185,9 +185,17 @@ final class ConversationFeedTests: XCTestCase {
         ], serverRunning: true)
     }
 
-    private func subscribe(_ feed: ConversationFeed, after: Int? = nil, have: String? = nil) -> (ConversationFeed.Subscription, Received) {
+    /// A Pane whose Agent's program runs and whose Extension has not reported a conversation.
+    private func startingSnapshot(kind: AgentKind = .claude, conversation: String? = nil) -> TmuxSnapshot {
+        var pane = TmuxPane(id: "%1", windowID: "@1", command: "2.1.337", agent: "", agentStatus: "", unread: false)
+        pane.agentStart = AgentStart(kind: kind, since: 1_800_000_000, conversation: conversation)
+        return TmuxSnapshot(windows: [], clients: [], panes: [pane], serverRunning: true)
+    }
+
+    private func subscribe(_ feed: ConversationFeed, after: Int? = nil, have: String? = nil,
+                           starts: Bool = true) -> (ConversationFeed.Subscription, Received) {
         let received = Received()
-        return (feed.subscribe(.pane("%1"), after: after, have: have) { received.add($0) }, received)
+        return (feed.subscribe(.pane("%1"), after: after, have: have, starts: starts) { received.add($0) }, received)
     }
 
     func testOpeningGivesTheHeadAndTheLastEntriesAndThenWhatTheAgentWrites() throws {
@@ -373,7 +381,96 @@ final class ConversationFeedTests: XCTestCase {
         one.cancel()
         eventually("one subscriber left") { feed.tailCount == 1 && feed.subscriberCount == 1 }
         two.cancel()
-        eventually("no tail left") { feed.tailCount == 0 && !feed.hasSubscribers }
+        eventually("only the warm tail is left") { feed.tailCount == 1 && !feed.hasSubscribers }
+        feed.stop()
+        eventually("no tail left") { feed.tailCount == 0 }
+    }
+
+    func testAStartingPaneGivesAStartingHeadAndThenTheConversationTheExtensionReports() throws {
+        let feed = ConversationFeed(roots: roots)
+        feed.update(startingSnapshot())
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("a starting head") { received.heads.count == 1 }
+        XCTAssertEqual(received.heads, [ConversationHead(agent: .claude, id: nil, count: 0, status: nil, starting: true)])
+
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(2))
+        feed.update(snapshot(conversation: "c-1", file: file))
+        eventually("the head of the conversation and its Entries") { received.heads.count == 2 && received.entries.count == 2 }
+        XCTAssertEqual(received.heads.last?.id, "c-1")
+        XCTAssertEqual(received.heads.last?.starting, false)
+        XCTAssertEqual(received.entries.map(\.entry.index), [0, 1])
+    }
+
+    func testAStartThatResumesAConversationGivesItsEntriesAtOnce() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(3))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(startingSnapshot(conversation: "c-1"))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the head and 3 Entries") { received.heads.count == 1 && received.entries.count == 3 }
+        XCTAssertEqual(received.heads.first, ConversationHead(agent: .claude, id: "c-1", count: 3, status: nil, starting: true))
+    }
+
+    func testAPaneThatStartsAndThenStopsGivesAHeadWithNoAgent() throws {
+        let feed = ConversationFeed(roots: roots)
+        feed.update(startingSnapshot(kind: .codex))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("a starting head") { received.heads.last?.agent == .codex }
+        feed.update(snapshot(conversation: nil, file: nil, agent: ""))
+        eventually("a head with no Agent") { received.heads.last?.agent == nil }
+        XCTAssertEqual(received.heads.last, ConversationHead(agent: nil, id: nil, count: 0, status: nil))
+    }
+
+    /// A phone from before the `agent-phase` capability shows the Chat View for any head with an Agent, and its Send
+    /// would type into the Agent's start-up screen.
+    func testAClientThatDoesNotKnowStartsSeesNoAgentUntilTheExtensionReports() throws {
+        let feed = ConversationFeed(roots: roots)
+        feed.update(startingSnapshot())
+        let (subscription, received) = subscribe(feed, starts: false)
+        defer { subscription.cancel() }
+        eventually("a head") { received.heads.count == 1 }
+        XCTAssertEqual(received.heads, [ConversationHead(agent: nil, id: nil, count: 0, status: nil)])
+
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(2))
+        feed.update(snapshot(conversation: "c-1", file: file))
+        eventually("the head of the conversation") { received.heads.last?.id == "c-1" }
+        XCTAssertEqual(received.heads.last?.agent, .claude)
+    }
+
+    func testASubscriberThatComesLaterGetsTheEntriesOfARunningAgentWithNoNewRead() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(5))
+        let opens = Counter()
+        let feed = ConversationFeed(roots: roots, fileOpened: { opens.add() })
+        feed.update(snapshot(conversation: "c-1", file: file))
+        eventually("the warm tail has read the file") { opens.current == 1 && feed.tailCount == 1 }
+
+        let (subscription, received) = subscribe(feed)
+        eventually("the head and 5 Entries") { received.items.count == 6 }
+        XCTAssertEqual(received.heads, [ConversationHead(agent: .claude, id: "c-1", count: 5, status: .working)])
+        XCTAssertEqual(opens.current, 1, "the subscriber reads nothing: the tail was warm")
+        XCTAssertEqual(feed.tailCount, 1)
+        subscription.cancel()
+        XCTAssertEqual(feed.tailCount, 1, "the warm tail stays for the next subscriber")
+
+        feed.update(snapshot(conversation: "c-1", file: file, agent: ""))
+        eventually("the tail of an Agent that stopped is let go") { feed.tailCount == 0 }
+    }
+
+    func testAWarmTailFindsTheFileOfAPaneThatRecordedNone() throws {
+        let file = transcript("c-1")
+        try file.append(ClaudeFile.exchange(2))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-1", file: nil))
+        eventually("a tail for the file that the walk found") { feed.tailCount == 1 }
+        feed.update(snapshot(conversation: "c-2", file: nil))
+        eventually("a conversation with no file has no tail") { feed.tailCount == 0 }
+        feed.stop()
     }
 
     func testASubagentIsFollowedByItsThreadAndAParentsCallGetsItsThreadLater() throws {

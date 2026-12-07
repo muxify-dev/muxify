@@ -463,6 +463,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
             try? CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", PaneCommandLines.script]))
         }
         snapshot.commandLines = commandLines
+        commandLines.apply(to: &snapshot)
         serverRunning = snapshot.serverRunning
         codexPrefixes = CodexReports.prefixes(in: snapshot)
         codexReports = codexReportFiles()
@@ -844,7 +845,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         let pane = fields(["pane_id", "pane_index", "pane_active", "pane_title", Tmux.paneFolder,
                            "pane_current_command", "pane_tty", Tmux.agentOption, Tmux.agentStatusOption,
                            Tmux.agentUnreadOption, Tmux.agentConversationOption, Tmux.agentLauncherOption,
-                           Tmux.resumeCommandOption, Tmux.resumePIDOption, Tmux.agentAdapterOption])
+                           Tmux.resumeCommandOption, Tmux.resumePIDOption, Tmux.agentAdapterOption,
+                           Tmux.agentStartingOption])
         return "#{S:\(session)#{W:\(window)#{P:\(pane)/}|}^}"
     }()
 }

@@ -82,6 +82,37 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         XCTAssertEqual(recorder.keys, [], "a read of an unchanged server and database sent events")
     }
 
+    /// The Panes of the newest event of each Session that the publisher sent.
+    private func sentPanes(_ recorder: Recorder) -> [TmuxPane] {
+        var latest: [String: EnvironmentSession] = [:]
+        for case .session(let id, let session) in recorder.items.joined() { latest[id] = session }
+        return latest.values.flatMap(\.panes)
+    }
+
+    func testAPaneThatRunsAnAgentProgramIsSentAsStarting() async throws {
+        // A link to `sleep` named `claude` is a program that an Agent's name starts, with no Agent's code.
+        let claude = directory.appendingPathComponent("claude").path
+        try FileManager.default.createSymbolicLink(atPath: claude, withDestinationPath: "/bin/sleep")
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec \(claude) 600"])
+        let recorder = start()
+        await eventually("no event shows the Agent's start") { self.sentPanes(recorder).first?.agentStart != nil }
+        let start = try XCTUnwrap(sentPanes(recorder).first?.agentStart)
+        XCTAssertEqual(start.kind, .claude)
+        XCTAssertNil(start.conversation)
+    }
+
+    func testATypedStartCountsOnlyWhileItIsYoungAndTheChangeIsSentAtOnce() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
+        let recorder = start()
+        try await settle(recorder, controlClients: 1)
+        let now = Int(Date().timeIntervalSince1970)
+        try server.run(["set-option", "-p", "-t", "work:", Tmux.agentStartingOption, "codex \(now)"])
+        await eventually("no event shows the typed start") { self.sentPanes(recorder).first?.agentStart?.kind == .codex }
+
+        try server.run(["set-option", "-p", "-t", "work:", Tmux.agentStartingOption, "codex \(now - 60)"])
+        await eventually("an old typed start still counts") { self.sentPanes(recorder).first?.agentStart == nil }
+    }
+
     func testEachChangeSendsOnlyItsKeySoonAfterIt() async throws {
         // A shell names its Window as it starts, which sends its Session's key, and a busy machine can start it during
         // a later step: each Pane runs a program that writes nothing, so tmux never names its Window after it.

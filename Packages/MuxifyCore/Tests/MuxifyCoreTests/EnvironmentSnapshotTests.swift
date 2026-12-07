@@ -45,6 +45,38 @@ final class EnvironmentSnapshotTests: XCTestCase {
                                    topics: topics, notifications: Config.Notifications())
     }
 
+    func testAWindowListsTheAgentsThatAClientCanFollowOnlyWhenTheHostListsThem() throws {
+        let shown = window("$1")
+        var starting = TmuxPane(id: "%1", windowID: shown.id, command: "2.1.337", agent: "", agentStatus: "", unread: false)
+        starting.agentStart = AgentStart(kind: .claude, since: 1_800_000_000)
+        let running = TmuxPane(id: "%2", windowID: shown.id, command: "claude", agent: "claude", agentStatus: "working", unread: false,
+                               agentConversation: "c-1")
+        let named = TmuxPane(id: "%3", windowID: shown.id, command: "node", agent: "my-agent", agentStatus: "working", unread: false,
+                             agentConversation: "x")
+        let plain = TmuxPane(id: "%4", windowID: shown.id, command: "zsh", agent: "", agentStatus: "", unread: false)
+        let tmux = TmuxSnapshot(windows: [shown], clients: [], panes: [starting, running, named, plain], serverRunning: true)
+        func read(listsAgents: Bool) -> EnvironmentSnapshot {
+            EnvironmentSnapshot(contents: TopicContents(records: []), tmux: tmux, topics: Config.Topics(), notifications: Config.Notifications(),
+                                listsAgents: listsAgents)
+        }
+
+        let agents = try XCTUnwrap(read(listsAgents: true).sessions.first?.windows.first?.agents)
+        XCTAssertEqual(agents.map(\.pane), ["%1", "%2"], "a named Agent with no Chat Adapter and a plain Pane are no Agents to follow")
+        XCTAssertEqual(agents.map(\.phase), [.starting, .running])
+        XCTAssertEqual(agents.map(\.since), [1_800_000_000, nil])
+        XCTAssertEqual(agents.map(\.conversation), [nil, "c-1"])
+        XCTAssertNil(read(listsAgents: false).sessions.first?.windows.first?.agents, "a read that does not list them leaves the key out")
+
+        let json = String(decoding: try JSONEncoder().encode(read(listsAgents: true)), as: UTF8.self)
+        XCTAssertTrue(json.contains(#""agents":[{"#), json)
+        XCTAssertFalse(String(decoding: try JSONEncoder().encode(read(listsAgents: false)), as: UTF8.self).contains(#""agents""#))
+        let none = TmuxSnapshot(windows: [shown], clients: [], panes: [plain], serverRunning: true)
+        let empty = EnvironmentSnapshot(contents: TopicContents(records: []), tmux: none, topics: Config.Topics(), notifications: Config.Notifications(),
+                                        listsAgents: true)
+        XCTAssertEqual(empty.sessions.first?.windows.first?.agents, [], "a Window with none says so")
+        XCTAssertTrue(String(decoding: try JSONEncoder().encode(empty), as: UTF8.self).contains(#""agents":[]"#))
+    }
+
     /// Each card as one short line: the kind, then the Topic id or the Session id.
     private func names(_ cards: [EnvironmentSnapshot.Card]) -> [String] {
         cards.map { card in

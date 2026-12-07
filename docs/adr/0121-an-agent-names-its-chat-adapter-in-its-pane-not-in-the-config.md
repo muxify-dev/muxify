@@ -4,6 +4,8 @@ Decided on 2026-12-02, at Gleb's request.
 
 > Supersedes in part [ADR-0120](0120-an-agent-brings-its-own-chat-adapter-as-a-process-that-speaks-newline-json-on-stdio.md): the `adapter` key of the Config's `agents` section. The protocol, the lifecycle and the rule that any name is an Agent stay.
 
+> **Changed by [ADR-0129](0129-an-agents-pane-opens-in-the-chat-view-from-the-hosts-agent-phase.md):** a built-in Agent's Pane offers the Chat View from its Agent Phase, before it has a conversation id. The rule here stays for an Agent that is not built in: it needs a conversation id and an Adapter.
+
 ADR-0120 put the Adapter's command in the Config, as `agents.membr.adapter: [membr, adapter]`. The Agent already tells Muxify its name, Status and conversation through Pane options ([ADR-0004](0004-agents-report-status-through-pane-options.md)). Its Adapter is a fact of the same kind. In the Config it had three costs:
 
 - Each machine that runs the Agent needs a Config entry before the Chat View shows, and a missing entry gives no reason.
