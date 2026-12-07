@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en" data-lavish-annotate="off">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Proposal: every known Agent's Pane opens in the Chat View, new or existing, on the Mac and the phone</title>
+<script>
+  const q = matchMedia('(prefers-color-scheme: dark)');
+  const set = () => document.documentElement.dataset.theme = q.matches ? 'dark' : 'light';
+  set(); q.addEventListener('change', set);
+</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/daisyui.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/themes.css">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.2.4/dist/index.global.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :where(.grid, .flex) > * { min-width: 0; }
+  :where(p, h1, h2, h3, li, dd, td, th, .badge) { overflow-wrap: anywhere; }
+  body { background: var(--color-base-100); color: var(--color-base-content); }
+  code { font-size: .9em; background: var(--color-base-200); padding: 0 .25em; border-radius: 4px; }
+  .frame { overflow-x: auto; border: 1px solid color-mix(in oklab, var(--color-base-content) 15%, transparent); border-radius: 10px; background: var(--color-base-100); padding: .5rem; }
+  .frame svg { display: block; width: 100%; height: auto; min-width: 780px; }
+  svg text { fill: var(--color-base-content); font-family: ui-sans-serif, system-ui, sans-serif; }
+  svg .arrow { stroke: var(--color-base-content); stroke-width: 1.6; fill: none; }
+  svg .hot { stroke: var(--color-primary); stroke-width: 2.4; }
+  svg .box { fill: var(--color-base-200); stroke: var(--color-base-content); stroke-opacity: .4; }
+  svg .start { fill: color-mix(in oklab, var(--color-info) 30%, var(--color-base-100)); stroke: var(--color-info); }
+  svg .ready { fill: color-mix(in oklab, var(--color-primary) 22%, var(--color-base-100)); stroke: var(--color-primary); stroke-width: 2; }
+  svg .chat { fill: color-mix(in oklab, var(--color-success) 30%, var(--color-base-100)); stroke: var(--color-success); }
+  .callout { border-left: 4px solid var(--color-primary); background: color-mix(in oklab, var(--color-primary) 7%, var(--color-base-100)); border-radius: 8px; padding: 1rem 1.1rem; }
+  .callout.note { border-left-color: var(--color-warning); background: color-mix(in oklab, var(--color-warning) 8%, var(--color-base-100)); }
+  .proposal-tag { display: inline-block; font-size: .72rem; font-weight: 600; border: 1px solid var(--color-info); border-radius: 999px; padding: 0 .5rem; margin-left: .4rem; vertical-align: middle; }
+  .state-pill { font-size: .75rem; border: 1px solid currentColor; border-radius: 999px; padding: 0 .5rem; }
+  .q-feedback { display: none; }
+  .q-feedback.show { display: block; }
+  table.t td, table.t th { vertical-align: top; }
+  .bars { display: grid; grid-template-columns: 9.5rem 1fr; gap: .45rem .75rem; align-items: center; }
+  .track { position: relative; height: 1.5rem; background: var(--color-base-200); border-radius: 4px; }
+  .seg { position: absolute; top: 0; bottom: 0; border-radius: 4px; }
+  .seg.term { background: color-mix(in oklab, var(--color-warning) 55%, var(--color-base-100)); }
+  .seg.range { border: 2px dashed var(--color-base-content); opacity: .55; }
+  .tick { position: absolute; top: -3px; bottom: -3px; width: 3px; background: var(--color-primary); }
+  .barlabel { font-size: .8rem; }
+  @media (max-width: 640px) { .bars { grid-template-columns: 1fr; } }
+  [data-mockup] { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif; }
+</style>
+</head>
+<body>
+<main class="mx-auto max-w-4xl p-4 sm:p-8 space-y-12 leading-relaxed">
+
+<header class="space-y-4">
+  <p class="text-sm opacity-80">Muxify desktop and Muxify Mobile · joint proposal · 2026-12-07 · nothing on this page is built yet</p>
+  <h1 class="text-3xl font-bold">Proposal: a known Agent's Pane opens in the Chat View, new or existing, on the Mac and the phone</h1>
+  <div class="callout space-y-2">
+    <p><strong>Question:</strong> what must change so that an Agent's Pane shows the Chat View with no terminal first and no wait, for a new Agent and for an Agent that already runs?</p>
+    <p><strong>Answer:</strong> today, the Mac and the phone each learn that an Agent runs from a different late source: the Extension's report (2.3–6.6 s after start on the Mac, never for Codex before its first prompt), or the feed's first <code>head</code> on the phone (0.36–0.58 s). The plan makes the Host name each Pane's <strong>Agent Phase</strong> from the Pane's process. It sends that state in what each client already holds, so each client picks the view with no wait. A Tail that the Host keeps warm then fills the Entries with no decode.</p>
+  </div>
+  <p><strong>No decision is open.</strong> Decided on 2026-12-07, all A: <a class="link" href="#D5">D5 delivery</a>, <a class="link" href="#D6">D6 Codex before its first prompt</a>, <a class="link" href="#D7">D7 how the phone learns the phase</a>, <a class="link" href="#D8">D8 the first decode</a>. Decided before and kept: D1–D4 of <a class="link" href="about:blank">the proposal of 2026-12-05, version 3</a>. A new fact limits D4 for Codex; D6 settles that.</p>
+  <p class="text-sm">This page builds on <a class="link" href="about:blank">the Chat View explainer</a> and <a class="link" href="about:blank">the debrief of desktop #208 and mobile #146</a>, and explains again only what the change needs.</p>
+  <div class="callout note">
+    <p><strong>Your settings first.</strong> <code>~/.config/muxify/config.yaml</code> has <code>chat_view: enabled: false</code>. Muxify reads it as <code>open_agents: false</code> (ADR 0115), so every Agent's Pane opens in its Terminal View, and nothing on this page changes what you see. Set this in the chezmoi source <code>~/.local/share/chezmoi/home/private_dot_config/muxify/config.yaml</code>, then <code>chezmoi apply ~/.config/muxify/config.yaml</code>:</p>
+    <pre class="text-sm mt-2"><code>chat_view:
+  open_agents: true</code></pre>
+    <p class="mt-2">On the phone, the setting <code>openInChatView</code> must be on. I did not read its value on your phone.</p>
+  </div>
+</header>
+
+<section class="space-y-3">
+  <h2 class="text-xl font-bold">Terms on this page</h2>
+  <div class="overflow-x-auto"><table class="table table-sm t" style="min-width:560px">
+    <thead><tr><th>Term</th><th>What it is here</th><th>Unit</th></tr></thead>
+    <tbody>
+      <tr><td>Extension</td><td>The Agent's hook file. It writes <code>@muxify_agent</code> and <code>@muxify_agent_conversation</code> on its Pane (for Codex: a report file).</td><td>—</td></tr>
+      <tr><td>head</td><td>The Conversation Feed's first item: which Agent runs, its conversation id, its Status.</td><td>—</td></tr>
+      <tr><td>Tail</td><td>The Host's reader of one Transcript (<code>ConversationTail</code>). It decodes the whole file when it starts.</td><td>MB, s</td></tr>
+      <tr><td>Agent Start <span class="proposal-tag">proposal, from v3</span></td><td>The Agent's process runs in the Pane, and its Extension has not reported yet.</td><td>—</td></tr>
+      <tr><td>Agent Phase <span class="proposal-tag">proposal</span></td><td>The Host's one answer per Pane: <em>none</em>, <em>starting</em> or <em>running</em> (with or without a conversation). Every client picks the view from it.</td><td>—</td></tr>
+      <tr><td>Warm Tail <span class="proposal-tag">proposal</span></td><td>A Tail that the Host starts when it first sees an Agent's conversation, and keeps while the Agent runs.</td><td>—</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="s1" class="space-y-4">
+  <h2 class="text-2xl font-bold">1. Today, a new Agent shows its terminal for 2.3–6.6 s on the Mac, and Codex gets no Chat View before its first prompt</h2>
+  <p>Measured on master <code>a9ab33a3</code> today, Debug Mac app, throwaway tmux server, 3 runs each. The time counts from the Pane's start. The blue tick is when the Agent's process leads the Pane: the earliest moment that Muxify can know the Agent.</p>
+  <div class="bars">
+    <div class="barlabel"><strong>claude</strong> 2.7–6.6 s</div>
+    <div class="track" title="claude: process at 0.92–1.40 s; Chat View at 2.73–6.62 s">
+      <div class="seg term" style="left:0;width:39%"></div><div class="seg range" style="left:39%;width:55.6%"></div><div class="tick" style="left:13%"></div>
+    </div>
+    <div class="barlabel"><strong>claude-p</strong> 2.3–5.6 s</div>
+    <div class="track" title="claude-p: process at 0.79–0.90 s; Chat View at 2.30–5.65 s">
+      <div class="seg term" style="left:0;width:32.9%"></div><div class="seg range" style="left:32.9%;width:47.9%"></div><div class="tick" style="left:11.3%"></div>
+    </div>
+    <div class="barlabel"><strong>codex</strong> never</div>
+    <div class="track" title="codex: process at 0.79–1.10 s; no Chat View until the first prompt">
+      <div class="seg term" style="left:0;width:100%"></div><div class="tick" style="left:11.3%"></div>
+    </div>
+    <div></div><div class="text-xs opacity-80 flex justify-between"><span>0 s</span><span>3.5 s</span><span>7 s</span></div>
+  </div>
+  <p class="text-sm">Solid: the shortest run. Dashed: up to the longest run. Tick: the Agent's process, at 0.8–1.4 s for all three.</p>
+  <ul class="list-disc pl-6 space-y-1">
+    <li><strong>Claude Code:</strong> its <code>SessionStart</code> hook reports 0.9–4.4 s after the process starts. Then the app needs 0.4–1.1 s to see the report, because tmux checks the format subscription about once a second (<code>subscriptionCheck = 1.1</code>, <code>EnvironmentPublisher.swift:133</code>).</li>
+    <li><strong>Codex:</strong> new fact. <code>CodexReports.apply</code> names Codex for every Pane whose command is <code>codex</code>, but its conversation stays empty until a report file matches the id prefix in the title (<code>CodexReports.swift:57-76</code>). The Mac's offer needs a conversation. In 6 runs (Mac and phone), no report file came before the first prompt or the quit. The status script would write one at <code>SessionStart</code> (with Status <code>null</code>, <code>~/.codex/muxify-status.sh:13</code>), so Codex probably runs that hook late; I did not verify why. The v3 page said "9.85 s at the earliest" for Codex. That was wrong: today the Mac has no Chat View for Codex until a hook fires.</li>
+  </ul>
+  <p><strong>On the phone</strong> (iPhone simulator, localhost Host Server, 3 runs, the Pane's shell already running): <code>claude-p</code> showed the Chat View at 1.69–1.82 s, 0.1–0.5 s after its report. <code>codex</code> showed it at 0.83–1.10 s, because the Host names Codex from the Pane's command; its head has no conversation yet. So today the Mac and the phone disagree on Codex. Plain <code>claude</code> stopped at a hidden "Sign in again" prompt in the sandbox (its tmux server started outside the GUI login), so it has no valid phone number. That is the case that the D4 hint exists for.</p>
+</section>
+
+<section id="s2" class="space-y-4">
+  <h2 class="text-2xl font-bold">2. After #208 and #146, an existing Agent still waits on the first open: for one decode on the Mac, and for the head on the phone</h2>
+  <p><strong>Example first.</strong> Muxify has just started. You open a Window whose Claude Code Pane has a 20 MB Transcript. The Chat View shows on the first frame, but empty. Its rows come 4.0–5.0 s after the open in Debug. The Tail must decode the whole file before it sends the head and the last 200 Entries (<code>ConversationTail.swift:148-165</code>). A later open shows the rows on the same frame, because of 59e7f9bc.</p>
+  <div class="overflow-x-auto"><table class="table table-sm t" style="min-width:600px">
+    <thead><tr><th>Case today</th><th>Mac (Debug app)</th><th>Phone (localhost)</th></tr></thead>
+    <tbody>
+      <tr><td>First open after start, or a Pane never opened</td><td>View at once, empty. Rows after one decode: 0.4–0.6 s (1 MB), 0.6–1.1 s (4 MB), 3.9–5.0 s (20 MB)</td><td>Topic Pane, Topic detail first: view in 4 ms. Topic detail late: undecided 435–575 ms. Entries 0.4–3.0 s.</td></tr>
+      <tr><td>Session outside a Topic</td><td>as above</td><td>Undecided 364–476 ms, then Chat View. Nothing names its Agent before the head.</td></tr>
+      <tr><td>Open again in the same run</td><td>Rows on the same frame ✓</td><td>View in 5–58 ms, held Entries at once ✓</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>In your Release app the decode is smaller.</strong> The Release CLI decodes about 36 ms per MB: 0.06 s for 1 MB, 0.17 s for 4 MB, 0.71–0.80 s for 20 MB, 1.29–1.36 s for 37 MB. Your 13 live Agent Panes have 19.8 MB of Transcripts in total: median 1.1 MB, largest 8.0 MB. So your first open waits about 0.04–0.3 s today. A long session grows that.</p>
+  <p><strong>Why a read from the end of the file is not enough.</strong> An Entry's index counts from the start of the file, and resume (<code>after</code>/<code>have</code>), row ids, paging and <code>head.count</code> use it. Turn numbers, Marker positions, tool names of tool results, sub-agents and open Approvals also come from earlier lines. A read from the end gives wrong indexes and loses those.</p>
+</section>
+
+<section id="s3" class="space-y-4">
+  <h2 class="text-2xl font-bold">3. One mechanism covers both cases: the Host names each Pane's Agent Phase, and every client picks the view from it alone <span class="proposal-tag">proposal</span></h2>
+  <p>Today three sources pick the view: the Extension's options on the Mac (<code>PaneViews.offersChat</code>), the Topic detail (<code>agentPanes</code>) and the feed's head on the phone. Each one is late in a different case. The plan puts one answer in the place where each client already looks:</p>
+  <div class="frame">
+    <svg viewBox="0 0 760 250" role="img" aria-label="The Host reads ps and the Extension, computes the Agent Phase, and sends it in the Mac's pane list and the phone's snapshot; the feed's warm Tail sends Entries">
+      <defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor" /></marker></defs>
+      <rect class="box" x="10" y="20" width="170" height="60" rx="8" /><text x="95" y="45" text-anchor="middle" font-size="13">Pane's process (ps)</text><text x="95" y="64" text-anchor="middle" font-size="12">claude, codex, … at 0.8–1.4 s</text>
+      <rect class="box" x="10" y="110" width="170" height="60" rx="8" /><text x="95" y="135" text-anchor="middle" font-size="13">Extension report</text><text x="95" y="154" text-anchor="middle" font-size="12">conversation, Status</text>
+      <rect class="ready" x="250" y="55" width="200" height="80" rx="8" /><text x="350" y="85" text-anchor="middle" font-size="14" font-weight="700">Agent Phase (Host)</text><text x="350" y="106" text-anchor="middle" font-size="12">none · starting · running</text><text x="350" y="122" text-anchor="middle" font-size="12">one rule, per Pane</text>
+      <path class="arrow hot" d="M180 50 L250 80" marker-end="url(#ah)" /><path class="arrow" d="M180 140 L250 110" marker-end="url(#ah)" />
+      <rect class="chat" x="540" y="10" width="210" height="55" rx="8" /><text x="645" y="33" text-anchor="middle" font-size="13">Mac: Pane list</text><text x="645" y="52" text-anchor="middle" font-size="12">picks the view from the state</text>
+      <rect class="chat" x="540" y="85" width="210" height="55" rx="8" /><text x="645" y="108" text-anchor="middle" font-size="13">Phone: snapshot (D7)</text><text x="645" y="127" text-anchor="middle" font-size="12">picks the view from the state</text>
+      <path class="arrow hot" d="M450 80 L540 40" marker-end="url(#ah)" /><path class="arrow hot" d="M450 100 L540 110" marker-end="url(#ah)" />
+      <rect class="start" x="250" y="175" width="200" height="60" rx="8" /><text x="350" y="200" text-anchor="middle" font-size="13">Warm Tail (D8)</text><text x="350" y="219" text-anchor="middle" font-size="12">decoded before you open</text>
+      <rect class="box" x="540" y="175" width="210" height="60" rx="8" /><text x="645" y="200" text-anchor="middle" font-size="13">Chat View rows</text><text x="645" y="219" text-anchor="middle" font-size="12">head + last 200 Entries</text>
+      <path class="arrow" d="M450 205 L540 205" marker-end="url(#ah)" />
+    </svg>
+  </div>
+  <p>The view needs only the state, so it never waits for the feed. The feed only fills the rows, and a Warm Tail fills them without a decode. A new Agent and an existing Agent go through the same state; they differ only in how soon the state says <em>running</em>.</p>
+</section>
+
+<section id="s4" class="space-y-4">
+  <h2 class="text-2xl font-bold">4. The state comes from the process first, as decided in v3, and Codex needs a "running with no conversation yet" case <span class="proposal-tag">proposal</span></h2>
+  <p>The v3 rule stays as decided: if the foreground process of a Pane has an Agent's name (D2: the leader, then the rest of the foreground group), and it is not a print run or a subcommand (D1), the Pane is <em>starting</em>. When Muxify types the command itself, the option <code>@muxify_agent_starting</code> makes it <em>starting</em> before zsh has started (D3). The new measurements agree with v3: the process came 0.8–1.4 s after the Pane on the Mac, and 60–116 ms after the command when the shell already ran.</p>
+  <div class="frame">
+    <svg viewBox="0 0 760 200" role="img" aria-label="States none, starting, running without conversation, running with conversation">
+      <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="currentColor" /></marker></defs>
+      <rect class="box" x="10" y="70" width="120" height="50" rx="25" /><text x="70" y="100" text-anchor="middle" font-size="13">none</text>
+      <rect class="start" x="190" y="70" width="140" height="50" rx="25" /><text x="260" y="93" text-anchor="middle" font-size="13">starting</text><text x="260" y="110" text-anchor="middle" font-size="11.5">"Starting Codex…", Send off</text>
+      <rect class="ready" x="390" y="10" width="170" height="50" rx="25" /><text x="475" y="32" text-anchor="middle" font-size="12">running, no conversation</text><text x="475" y="49" text-anchor="middle" font-size="11.5">empty chat, Send on (D6)</text>
+      <rect class="chat" x="600" y="70" width="150" height="50" rx="25" /><text x="675" y="93" text-anchor="middle" font-size="12">running</text><text x="675" y="110" text-anchor="middle" font-size="11.5">today's Chat View</text>
+      <path class="arrow hot" d="M130 95 L190 95" marker-end="url(#ah2)" /><text x="160" y="85" text-anchor="middle" font-size="11.5">process</text>
+      <path class="arrow hot" d="M330 85 L395 45" marker-end="url(#ah2)" /><text x="330" y="45" text-anchor="middle" font-size="11.5">Codex: id in title</text>
+      <path class="arrow" d="M330 100 L600 100" marker-end="url(#ah2)" /><text x="465" y="92" text-anchor="middle" font-size="11.5">Extension reports (Claude Code)</text>
+      <path class="arrow" d="M560 40 L630 72" marker-end="url(#ah2)" /><text x="640" y="45" font-size="11.5">first report</text>
+      <path class="arrow" d="M260 120 Q 150 175 70 120" marker-end="url(#ah2)" /><text x="160" y="180" text-anchor="middle" font-size="11.5">process ends → Terminal View</text>
+    </svg>
+  </div>
+  <p><strong>Why Codex needs the new case.</strong> Codex reports nothing before its first prompt. Under v3 alone, an idle Codex would stay <em>starting</em>: Send off, and the 15 s hint on every Codex that waits for you. But Codex puts its conversation id in the terminal title 4.1–8.1 s after the Pane's start on the Mac (3.7–4.7 s after the command on the phone). That is a sign that it reads input. So for Codex, the id in the title ends <em>starting</em>, and the Chat View shows an empty chat with Send on. Your first message goes to Codex as a paste, and its report then gives the conversation. It is an inference that Codex reads input when its title has the id; the build checks it with a real Codex before merge.</p>
+  <p>This also makes the Mac and the phone agree on Codex: both show the same state, from the same Host rule.</p>
+</section>
+
+<div id="D6" class="callout space-y-3">
+  <h3 class="font-bold">D6 · What does a Codex Pane show between its start and its first prompt?</h3>
+  <form class="space-y-2" data-lavish-question="D6">
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D6" value="A: the id in the title ends the start; an empty chat with Send on" checked><span><strong>A.</strong> "Starting Codex…" until the id is in the title, then an empty chat with Send on. The 15 s hint of D4 counts only while the state is <em>starting</em>.</span></label>
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D6" value="B: starting until the first report"><span><strong>B.</strong> "Starting Codex…" until the first report. Send stays off, so you cannot type the first prompt in the Chat View, and the hint comes on every idle Codex after 15 s.</span></label>
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D6" value="C: change the Codex Extension so SessionStart writes a report"><span><strong>C.</strong> First find out why no <code>SessionStart</code> report came before the first prompt, and fix it there, so that Codex works like Claude Code. It is not known yet if Codex can run that hook earlier.</span></label>
+    <p class="text-sm"><strong>Recommendation: A.</strong> B makes the Chat View useless for a new Codex. A uses a sign that Muxify already reads (the title prefix in <code>CodexReports</code>) and needs no change to the Extension. C has an unknown result; it can come later and does not conflict with A.</p>
+    <p class="text-sm font-semibold">Decided 2026-12-07: A.</p>
+  </form>
+</div>
+
+<section id="s5" class="space-y-4">
+  <h2 class="text-2xl font-bold">5. The phone gets each Pane's Agent Phase in the snapshot, so a Session outside a Topic opens at once too <span class="proposal-tag">proposal</span></h2>
+  <p>Today the phone's snapshot gives each Session's Windows as <code>id, index, name, active, mark, browser_tabs</code>, with no Panes (<code>EnvironmentSnapshot.swift:27-53</code>, read at mobile <code>src/topics/environment.ts:156-183</code>). The Window's <code>mark</code> is an Agent Status mark and is empty for an idle Agent. A Pane's <code>agent</code> comes only in the Topic detail (<code>PaneSummary.swift:7-13</code>, kept as <code>agentPanes</code> at <code>src/topics/topic-detail.ts:93</code>). So a Session outside a Topic waits for the head, and a Topic Pane waits when the screen asks before the Topic detail comes.</p>
+  <p>The plan adds an optional <code>agents</code> list to each Window of the snapshot, one item per Pane with an Agent Phase that is not <em>none</em>:</p>
+  <pre class="frame text-sm"><code>"windows": [{ "id": "@4", …,
+  "agents": [{ "pane": "%65", "kind": "claude", "phase": "starting", "conversation": null, "since": 1765100000 }] }]</code></pre>
+  <p>The phone's view rule (<code>use-pane-view.ts</code>) reads the phase from the snapshot that it already holds, and the Topic detail's <code>agentPanes</code> goes away, so there is one source. An older client ignores the key. The snapshot changes only when a state changes, not on each Status.</p>
+</section>
+
+<div id="D7" class="callout space-y-3">
+  <h3 class="font-bold">D7 · How does the phone learn each Pane's Agent Phase?</h3>
+  <form class="space-y-2" data-lavish-question="D7">
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D7" value="A: an agents list on each Window of the snapshot" checked><span><strong>A.</strong> An <code>agents</code> list on each Window of the snapshot. It works for every Session, and <code>agentPanes</code> of the Topic detail is deleted.</span></label>
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D7" value="B: the phone subscribes to the environment wire"><span><strong>B.</strong> The phone also subscribes to the <code>environment</code> wire that the Mac uses, which has every Pane. It is more data on each change, for every Pane, over the phone's link.</span></label>
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D7" value="C: keep the Topic detail and the head"><span><strong>C.</strong> No change on the phone: a Topic Pane uses the Topic detail, and others wait for the head (0.36–0.58 s on localhost, more on a real link).</span></label>
+    <p class="text-sm"><strong>Recommendation: A.</strong> The snapshot is the one thing that the phone always holds before you open a Pane. A small optional key replaces a second source and fixes both late cases.</p>
+    <p class="text-sm font-semibold">Decided 2026-12-07: A.</p>
+  </form>
+</div>
+
+<section id="s6" class="space-y-4">
+  <h2 class="text-2xl font-bold">6. A Warm Tail removes the first decode: the Host decodes each running Agent's Transcript before you open it <span class="proposal-tag">proposal</span></h2>
+  <p>Today the feed stops a Tail when its last subscriber leaves (<code>ConversationFeed.swift:491-503</code>), and starts a new one, with a whole decode, on the next open. With a Warm Tail, the Host starts a Tail when it first sees a Pane's conversation, in the background, and keeps it while that Agent runs. An open then gets the head and the last 200 Entries from memory.</p>
+  <p><strong>What it costs you now</strong> (estimate from your 13 live Agent Panes, 19.8 MB of Transcripts): about 0.7 s of background decode once, at 36 ms per MB in Release. Memory: the Release CLI's peak grew about 1.3 MB per MB of Transcript (15 MB for 1 MB, 60 MB for 37 MB), so about 26 MB for all 13. That is an upper bound from peak memory, not a measure of what a Tail keeps.</p>
+  <p><strong>Where it does not help.</strong> A Host Server starts with the phone's SSH channel, so its Tails are warm only some time after the phone connects. An open in the first seconds after a connect can still wait for one decode, but the view itself does not wait (section 5).</p>
+</section>
+
+<div id="D8" class="callout space-y-3">
+  <h3 class="font-bold">D8 · How does Muxify remove the first decode?</h3>
+  <form class="space-y-2" data-lavish-question="D8">
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D8" value="A: Warm Tails, started when the conversation is first seen, kept while the Agent runs" checked><span><strong>A.</strong> Warm Tails: start when the Host first sees a conversation, keep while the Agent runs. The first open after a start has its rows at once, after the background decode.</span></label>
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D8" value="B: keep a Tail after its last subscriber, start none ahead"><span><strong>B.</strong> Keep a Tail after its last subscriber leaves, while the Agent runs, but start none ahead. The first open of each Pane still waits for one decode (about 0.04–0.3 s for you now); each later open, also from the phone, does not.</span></label>
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D8" value="C: no change"><span><strong>C.</strong> No change. #208 already covers later opens on the Mac.</span></label>
+    <p class="text-sm"><strong>Recommendation: A.</strong> You asked for no wait in every case, and the first open after a Muxify start is the case that remains. Its cost for your Panes is small, and it is the same code as B plus a start. Before merge I measure what the Tails really keep, and if it is much more than the estimate, I tell you and propose B.</p>
+    <p class="text-sm font-semibold">Decided 2026-12-07: A.</p>
+  </form>
+</div>
+
+<section id="s7" class="space-y-4">
+  <h2 class="text-2xl font-bold">7. With the plan, each case shows the Chat View when the Agent's process exists, and the rows when the Agent has them <span class="proposal-tag">proposal</span></h2>
+  <p>The target column is an estimate from the measured steps, not a measurement. "0–1.1 s" is the tmux subscription check, which the plan does not change.</p>
+  <div class="overflow-x-auto"><table class="table table-sm t" style="min-width:640px">
+    <thead><tr><th>Case</th><th>Today (measured)</th><th>Target (estimate)</th></tr></thead>
+    <tbody>
+      <tr><td>New Agent that Muxify types (Reopen, add-session, session new)</td><td>Mac: terminal 2.3–6.6 s; Codex: no Chat View</td><td>"Starting…" Chat View at once (D3)</td></tr>
+      <tr><td>New Agent that you type in an open shell</td><td>as above</td><td>Terminal for 0.06–0.12 s + 0–1.1 s, then "Starting…"</td></tr>
+      <tr><td>New Codex, before its first prompt</td><td>Mac: never; phone: chat with no conversation at 0.8–1.1 s</td><td>"Starting Codex…", then an empty chat with Send on at 4.1–8.1 s (D6)</td></tr>
+      <tr><td>Existing Agent, first open after a Muxify start, Mac</td><td>Chat View at once, rows after one decode (0.04–0.3 s for you in Release)</td><td>Rows at once (D8 = A)</td></tr>
+      <tr><td>Existing Agent, Session outside a Topic, phone</td><td>Undecided 364–476 ms</td><td>Chat View on the first frame (D7 = A)</td></tr>
+      <tr><td>Existing Agent, Topic Pane before the Topic detail, phone</td><td>Undecided 435–575 ms</td><td>Chat View on the first frame (D7 = A)</td></tr>
+      <tr><td>Open again in the same run</td><td>at once on both ✓</td><td>no change</td></tr>
+      <tr><td>You quit the Agent</td><td>The shell leads the Pane again, so <code>Agent.runs</code> is false (<code>Agent.swift:110</code>): the Pane changes to its Terminal View by itself, and the focus goes to the terminal</td><td>No change: the phase becomes <em>none</em>, the Warm Tail stops, and the phone's <code>agents</code> list loses the Pane</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="s8" class="space-y-4">
+  <h2 class="text-2xl font-bold">8. The build is one ADR, one desktop PR and one mobile PR, desktop first <span class="proposal-tag">proposal</span></h2>
+  <div class="overflow-x-auto"><table class="table table-sm t" style="min-width:600px">
+    <thead><tr><th>Where</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td>Desktop, from v3</td><td><code>PaneCommandLines.swift</code> (every Pane, the foreground group), new <code>AgentStart.swift</code> (the rule, D1), <code>PaneViews.swift</code> (the state in place of <code>offersChat</code>), <code>ChatView.swift</code> ("Starting…", Send off, the 15 s hint), <code>ConversationFeed.swift</code> (head for a start), the D3 option in <code>Tmux.swift</code>, <code>EnvironmentService+Edit.swift</code>, <code>TopicLifecyclePlan.swift</code></td></tr>
+      <tr><td>Desktop, new</td><td><code>CodexReports.swift</code>: the title id ends a Codex start (D6). <code>EnvironmentSnapshot.swift</code>: the Window's <code>agents</code> (D7). <code>ConversationFeed.swift</code>: Warm Tails (D8).</td></tr>
+      <tr><td>Mobile</td><td><code>src/topics/environment.ts</code> reads <code>agents</code>; <code>use-pane-view.ts</code> picks the view from it; <code>chat-view.tsx</code> gets "Starting…", Send off and the hint; <code>topic-detail.ts</code> loses <code>agentPanes</code>.</td></tr>
+      <tr><td>Docs</td><td>One ADR "An Agent's Pane opens in the Chat View from the Host's Agent Phase", which changes the offer rule of ADR 0115 and 0121. <code>CONTEXT.md</code> in both repos: Agent Start, Agent Phase, Warm Tail.</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>Tests:</strong> Swift tests for the rule with real <code>ps</code> lines, the state table with a fixed clock, the Codex title case, the snapshot's <code>agents</code>, and a Tail that a later subscriber gets with no decode. Jest tests for the phone's view rule from the snapshot. For e2e, extend one existing Chat View check on each side with a fake Agent script, within its limit in the catalogue.</p>
+</section>
+
+<div id="D5" class="callout space-y-3">
+  <h3 class="font-bold">D5 · In what order does the change ship?</h3>
+  <form class="space-y-2" data-lavish-question="D5">
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D5" value="A: one PR per repo, one commit each, desktop first" checked><span><strong>A.</strong> One PR per repo, with one commit each: desktop (Host and Mac) first, then mobile. Merge both with a rebase merge.</span></label>
+    <label class="flex gap-2"><input disabled type="radio" class="radio radio-sm" name="D5" value="B: desktop in two PRs (state and offer, then Warm Tails), then mobile"><span><strong>B.</strong> Desktop in two PRs: the Agent Phase with the offer and the snapshot, then Warm Tails. Then mobile.</span></label>
+    <p class="text-sm"><strong>Recommendation: A.</strong> v3 recommended two PRs. Your task now asks for one PR per repo and as few commits as possible. One ADR covers the whole change, so one commit per repo reads as one decision. The mobile PR needs the desktop Host's new key, so desktop goes first.</p>
+    <p class="text-sm font-semibold">Decided 2026-12-07: A.</p>
+  </form>
+</div>
+
+<section id="check" class="space-y-4">
+  <h2 class="text-2xl font-bold">Check yourself</h2>
+  <p>Make sure that you understand the plan well enough before you decide.</p>
+  <div class="space-y-6">
+    <div class="q space-y-2" data-q="Q1" data-section="#s6">
+      <p class="font-semibold">Q1. With the recommendations, Muxify has started a minute ago. You open, for the first time, a Claude Code Pane with an 8 MB Transcript on the Mac. What do you see?</p>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q1" data-right="false" data-why="No. That is today: the Tail starts on the open and decodes the whole file first (section 2)."><span>An empty Chat View, and the rows after one decode of the whole Transcript</span></label>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q1" data-right="true" data-why="Right. The Host started a Warm Tail when it first saw the conversation, so the head and the last Entries come from memory (section 6)."><span>The Chat View with its rows at once, from the Tail that the Host started when it saw the Pane</span></label>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q1" data-right="false" data-why="No. The Agent has reported long ago, so its state is running, and the view does not wait (section 3)."><span>The Terminal View until the Extension reports again</span></label>
+      <div class="q-feedback text-sm"></div>
+    </div>
+    <div class="q space-y-2" data-q="Q2" data-section="#s5">
+      <p class="font-semibold">Q2. With the recommendations, on the phone, you open a Session outside any Topic where Claude Code runs. What decides the view?</p>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q2" data-right="false" data-why="No. That is today: nothing names the Agent before the head, so the view is undecided for a moment (section 5)."><span>The feed's first head, so the screen is blank for a moment</span></label>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q2" data-right="false" data-why="No. The Session is in no Topic, so it has no Topic detail; and the plan deletes agentPanes (section 5)."><span>The Topic detail's <code>agentPanes</code></span></label>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q2" data-right="true" data-why="Right. The snapshot's Window lists each Pane's Agent Phase, and the phone holds it before you open the Pane (section 5)."><span>The <code>agents</code> list on the Window in the snapshot that the phone already holds</span></label>
+      <div class="q-feedback text-sm"></div>
+    </div>
+    <div class="q space-y-2" data-q="Q3" data-section="#s4">
+      <p class="font-semibold">Q3. With the recommendations, you type <code>codex</code> in a Pane on the Mac, and send no prompt. When can you type in the Chat View?</p>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q3" data-right="false" data-why="No. Codex reports only after the first prompt, so that would never come; that is why D6 exists (section 4)."><span>After the first report of the Codex Extension</span></label>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q3" data-right="true" data-why="Right. The id in the title ends the start; the Chat View then shows an empty chat with Send on (section 4)."><span>When Codex puts its conversation id in the title, about 4–8 s after its start</span></label>
+      <label class="flex gap-2"><input type="radio" class="radio radio-sm" name="Q3" data-right="false" data-why="No. While the state is starting, Send is off, because typed text can reach the Agent before it reads input (section 4)."><span>At once, when the <code>codex</code> process is found</span></label>
+      <div class="q-feedback text-sm"></div>
+    </div>
+  </div>
+</section>
+
+<section id="decisions" class="space-y-4">
+  <h2 class="text-2xl font-bold">Decisions</h2>
+  <p>How they affect each other: D6 limits the D4 hint to the <em>starting</em> state. D7 and D8 are independent: D7 removes the wait for the view on the phone, D8 the wait for the rows on both. D5 ships whatever D6–D8 choose.</p>
+  <div class="overflow-x-auto">
+    <table class="table table-sm t" style="min-width:560px">
+      <thead><tr><th>ID</th><th>Question</th><th>Recommended</th><th>State</th><th>Your choice</th></tr></thead>
+      <tbody id="dec-rows">
+        <tr data-row="D1"><td>D1</td><td>Runs that are not sessions</td><td>A: a list per built-in Agent</td><td><span class="state-pill">decided</span></td><td class="choice">A (v3)</td></tr>
+        <tr data-row="D2"><td>D2</td><td>Which processes</td><td>A: the leader, then the foreground group</td><td><span class="state-pill">decided</span></td><td class="choice">A (v3)</td></tr>
+        <tr data-row="D3"><td>D3</td><td>The shell's start time</td><td>A: <code>@muxify_agent_starting</code> when Muxify types</td><td><span class="state-pill">decided</span></td><td class="choice">A (v3)</td></tr>
+        <tr data-row="D4"><td>D4</td><td>Hint time</td><td>15 s, keeps waiting</td><td><span class="state-pill">decided</span></td><td class="choice">15 s (v3); only while starting, see D6</td></tr>
+        <tr data-row="D5"><td><a class="link" href="#D5">D5</a></td><td>Delivery order</td><td>A: one PR per repo, one commit each, desktop first</td><td><span class="state-pill">decided</span></td><td class="choice">A: one PR per repo, one commit each, desktop first</td></tr>
+        <tr data-row="D6"><td><a class="link" href="#D6">D6</a></td><td>Codex before its first prompt</td><td>A: the id in the title ends the start; an empty chat with Send on</td><td><span class="state-pill">decided</span></td><td class="choice">A: the id in the title ends the start; an empty chat with Send on</td></tr>
+        <tr data-row="D7"><td><a class="link" href="#D7">D7</a></td><td>How the phone learns the state</td><td>A: an agents list on each Window of the snapshot</td><td><span class="state-pill">decided</span></td><td class="choice">A: an agents list on each Window of the snapshot</td></tr>
+        <tr data-row="D8"><td><a class="link" href="#D8">D8</a></td><td>The first decode</td><td>A: Warm Tails, started when the conversation is first seen, kept while the Agent runs</td><td><span class="state-pill">decided</span></td><td class="choice">A: Warm Tails, started when the conversation is first seen, kept while the Agent runs</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="text-sm">To change a choice, use its callout above and queue it again. A new queue replaces the earlier unsent answer.</p>
+  <button id="accept-all" class="btn btn-neutral btn-sm">Accept all recommendations</button>
+  <p class="text-sm">Then press Send to Agent in Lavish.</p>
+</section>
+</main>
+
+<script>
+  const questions = { D5: 'Delivery order', D6: 'Codex before its first prompt', D7: 'How the phone learns the state', D8: 'The first decode' };
+  const recommended = {};
+  document.querySelectorAll('#dec-rows tr').forEach(r => recommended[r.dataset.row] = r.children[2].textContent);
+  function setRow(id, choice, state) {
+    const row = document.querySelector(`#dec-rows tr[data-row="${id}"]`);
+    if (!row) return;
+    if (choice) row.querySelector('.choice').textContent = choice;
+    row.querySelector('.state-pill').textContent = state;
+  }
+  function queue(id, choice, el) {
+    window.lavish?.queuePrompt?.(`Decision ${id} (${questions[id]}): ${choice}`,
+      { tag: 'decision', text: `${id}: ${choice}`, element: el, queueKey: id, data: { question: id, answer: choice } });
+    setRow(id, choice, window.lavish?.queuePrompt ? 'queued' : 'chosen (Lavish not loaded)');
+  }
+  document.querySelectorAll('form[data-lavish-question]').forEach(form => {
+    const id = form.dataset.lavishQuestion;
+    form.addEventListener('change', () => { const v = new FormData(form).get(id); if (v) setRow(id, v, 'chosen'); });
+    form.addEventListener('submit', e => { e.preventDefault(); const v = new FormData(form).get(id); if (v) queue(id, v, form); });
+  });
+  document.getElementById('accept-all').addEventListener('click', () => {
+    document.querySelectorAll('#dec-rows tr').forEach(r => {
+      const id = r.dataset.row;
+      if (questions[id] && ['open', 'chosen'].includes(r.querySelector('.state-pill').textContent)) {
+        queue(id, recommended[id], document.querySelector(`form[data-lavish-question="${id}"]`));
+      }
+    });
+  });
+  document.querySelectorAll('#check .q').forEach(q => {
+    q.addEventListener('change', e => {
+      const input = e.target; const fb = q.querySelector('.q-feedback');
+      const right = input.dataset.right === 'true';
+      fb.innerHTML = '';
+      const p = document.createElement('p'); p.textContent = (right ? '✓ ' : '✗ ') + input.dataset.why; fb.append(p);
+      const a = document.createElement('a'); a.href = q.dataset.section; a.className = 'link'; a.textContent = 'Read that section again'; fb.append(a);
+      if (!right) {
+        const b = document.createElement('button'); b.type = 'button'; b.className = 'btn btn-xs ml-2';
+        b.textContent = 'Tell the agent this section did not teach it';
+        b.addEventListener('click', () => window.lavish?.queuePrompt?.(`Check ${q.dataset.q}: section ${q.dataset.section} did not teach this. I picked: "${input.nextElementSibling.textContent}".`,
+          { tag: 'check', text: `${q.dataset.q} missed`, element: q, queueKey: 'check-' + q.dataset.q }));
+        fb.append(b);
+      }
+      fb.classList.add('show');
+    });
+  });
+</script>
+</body>
+</html>
