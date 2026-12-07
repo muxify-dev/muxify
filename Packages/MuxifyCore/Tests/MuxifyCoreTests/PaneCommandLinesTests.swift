@@ -127,6 +127,26 @@ final class PaneCommandLinesTests: XCTestCase {
         XCTAssertEqual(agentStart(command: "codex", leader("codex -p work")), AgentStart(kind: .codex, since: start))
     }
 
+    /// A Launcher such as `claude-personal` is learned from what Extensions reported, live or in Topic memory, so a line
+    /// that Muxify types with it starts that Agent, with the Agent's own rules for print runs and subcommands.
+    func testALearnedLauncherStartsItsAgentAndALauncherOfTwoAgentsStartsNone() {
+        let remembered: [JSONValue] = [
+            .object(["windows": .array([.object(["agent": .string("claude"), "agent_launcher": .string("/Users/me/.local/bin/claude-personal")])])]),
+            .object(["windows": .array([.object(["panes": .array([
+                .object(["agent": .string("codex"), "agent_launcher": .string("codex-work")]),
+                .object(["agent": .string("claude"), "agent_launcher": .string("ai")]),
+                .object(["agent": .string("codex"), "agent_launcher": .string("ai")]),
+                .object(["agent": .string("claude"), "agent_launcher": .string("")]),
+            ])])])]),
+        ]
+        let launchers = AgentLaunchers.learned(panes: [], sessions: remembered)
+        XCTAssertEqual(AgentStart.kind(starting: "claude-personal", launchers: launchers), .claude)
+        XCTAssertEqual(AgentStart.kind(starting: "codex-work resume", launchers: launchers), .codex)
+        XCTAssertNil(AgentStart.kind(starting: "claude-personal -p say hi", launchers: launchers), "a print run through a Launcher")
+        XCTAssertNil(AgentStart.kind(starting: "ai", launchers: launchers), "a Launcher seen with two Agents")
+        XCTAssertNil(AgentStart.kind(starting: "claude-personal"), "an unknown Launcher")
+    }
+
     func testAWrapperThatStartsTheAgentAsAChildOfItsOwnStillStartsIt() {
         let start = Int(Self.moment.timeIntervalSince1970)
         let wrapper = leader("bun /home/me/.local/bin/membr") + "  501   500   500 pts/4    claude --resume \(Self.uuid)\n"

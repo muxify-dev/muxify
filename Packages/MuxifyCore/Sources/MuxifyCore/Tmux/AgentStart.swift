@@ -48,10 +48,11 @@ public struct AgentStart: Equatable, Hashable, Sendable, Codable {
         self.init(kind: kind, since: since)
     }
 
-    /// The built-in Agent that the shell line `command` starts, as its first word names it; nil for a print run, a
-    /// subcommand or another program. Muxify writes `@muxify_agent_starting` for it before it types the line.
-    static func kind(starting command: String) -> AgentKind? {
-        guard case .interactive(let kind, _)? = Invocation(command) else { return nil }
+    /// The built-in Agent that the shell line `command` starts, as its first word names it, or a Launcher in
+    /// `launchers` names it; nil for a print run, a subcommand or another program. Muxify writes
+    /// `@muxify_agent_starting` for it before it types the line.
+    static func kind(starting command: String, launchers: AgentLaunchers = AgentLaunchers()) -> AgentKind? {
+        guard case .interactive(let kind, _)? = Invocation(command, launchers: launchers) else { return nil }
         return kind
     }
 
@@ -72,6 +73,43 @@ public struct AgentStart: Equatable, Hashable, Sendable, Codable {
 }
 
 /// A command line of one of the built-in Agents' programs.
+/// The Launchers that each start one built-in Agent, such as a wrapper `claude-personal` that runs `claude`, by the last
+/// part of their path. An Agent's Extension reports the Launcher that started it (`@muxify_agent_launcher`), so Muxify
+/// learns them from the live Panes and from the Panes that Topic memory keeps, and needs no setting. Muxify then knows
+/// that a line it types starts an Agent when the line starts with a Launcher. A Launcher seen with two Agents names none.
+struct AgentLaunchers: Equatable {
+    private var kinds: [String: AgentKind] = [:]
+
+    init() {}
+
+    /// `pairs` are a Launcher and the raw `AgentKind` of the Agent it started; an empty Launcher is an Agent that ran as itself.
+    init(_ pairs: [(launcher: String, agent: String)]) {
+        var seen: [String: AgentKind?] = [:]
+        for pair in pairs {
+            guard let kind = AgentKind(rawValue: pair.agent), kind.isBuiltIn else { continue }
+            let name = Invocation.name(pair.launcher.trimmingCharacters(in: .whitespaces))
+            guard !name.isEmpty, !name.contains(" "), name != kind.rawValue else { continue }
+            if let known = seen[name] { seen[name] = known == kind ? kind : .some(nil) } else { seen[name] = kind }
+        }
+        kinds = seen.compactMapValues { $0 }
+    }
+
+    /// The Launchers that the live `panes` and the remembered `sessions` (Topic and Board Session records) show.
+    static func learned(panes: [TmuxPane], sessions: [JSONValue]) -> AgentLaunchers {
+        var pairs = panes.map { (launcher: $0.agentLauncher, agent: $0.agent) }
+        func pair(_ fields: JSONValue) -> (launcher: String, agent: String)? {
+            guard let launcher = fields["agent_launcher"]?.string, let agent = fields["agent"]?.string else { return nil }
+            return (launcher, agent)
+        }
+        for window in sessions.flatMap({ $0["windows"]?.array ?? [] }) {
+            pairs += [window].compactMap(pair) + (window["panes"]?.array ?? []).compactMap(pair)
+        }
+        return AgentLaunchers(pairs)
+    }
+
+    subscript(program: String) -> AgentKind? { kinds[program] }
+}
+
 private enum Invocation {
     /// A session that the user talks to, with the conversation that `--resume` names.
     case interactive(AgentKind, conversation: String?)
@@ -79,14 +117,14 @@ private enum Invocation {
     case other
 
     /// `ps` joins the arguments with spaces, so a quoted argument is several words here.
-    init?(_ line: String) {
+    init?(_ line: String, launchers: AgentLaunchers = AgentLaunchers()) {
         var words = line.split(whereSeparator: \.isWhitespace).map(String.init)
         guard var program = words.first.map(Self.name) else { return nil }
         if Self.runtimes.contains(program), words.count > 1 {
             words.removeFirst()
             program = Self.name(words[0])
         }
-        guard let kind = AgentKind.builtIn.first(where: { $0.rawValue == program }), let table = kind.table else { return nil }
+        guard let kind = AgentKind.builtIn.first(where: { $0.rawValue == program }) ?? launchers[program], let table = kind.table else { return nil }
         let arguments = Array(words.dropFirst())
         let subcommand = arguments.first { !$0.hasPrefix("-") }
         if arguments.contains(where: { table.flags.contains($0) }) || subcommand.map({ table.subcommands.contains($0) }) == true {
@@ -99,7 +137,7 @@ private enum Invocation {
     /// A program that runs an Agent's script, such as Pi's: the Agent is the script's name.
     private static let runtimes: Set<String> = ["node", "bun"]
 
-    private static func name(_ word: String) -> String {
+    static func name(_ word: String) -> String {
         word.split(separator: "/").last.map(String.init) ?? word
     }
 }

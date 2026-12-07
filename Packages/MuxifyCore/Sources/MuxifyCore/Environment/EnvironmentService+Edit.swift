@@ -87,7 +87,9 @@ extension EnvironmentService {
                 phase = .changesStarted
             }
             let launch = (planned.typedCommand ?? request.command.launchCommand).map(TmuxObjectPlan.shellCommand)
-            let starting = launch.flatMap(AgentStart.kind(starting:)).map { (kind: $0, now: Date()) }
+            let launchers = AgentLaunchers.learned(panes: snapshot.panes,
+                                                   sessions: records.flatMap(\.sessions) + contents.boardSessions.map(\.session))
+            let starting = launch.flatMap { AgentStart.kind(starting: $0, launchers: launchers) }.map { (kind: $0, now: Date()) }
             let made = try executor.run(edit.commands, client: client, starting: starting)
             let typed = [postCreate, launch].compactMap { $0 }
             if !typed.isEmpty, let pane = made?.pane {

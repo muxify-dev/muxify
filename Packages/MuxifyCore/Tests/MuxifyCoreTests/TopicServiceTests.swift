@@ -611,6 +611,20 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertFalse(other.calls.contains { $0.contains { $0.contains("@muxify_agent_starting") } }, "a print run is no Agent session")
     }
 
+    /// A wrapper that an Extension reported as the Launcher of an Agent in a live Pane, such as `claude-personal`, also
+    /// starts that Agent when Muxify types it.
+    func testAnAddedSessionThatStartsAKnownLauncherHasItsAgentsStart() throws {
+        let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Launcher")))).topicID)
+        let live = try server.run(["display", "-p", "-t", "=main:", "#{pane_id}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        try server.run(["set-option", "-p", "-t", live, "@muxify_agent", "claude", ";",
+                        "set-option", "-p", "-t", live, "@muxify_agent_launcher", "claude-personal"])
+        let made = try change(service().handle(EnvironmentRequest(.addSession(sessionPath: sessionPath.folder.path, workingCopy: .directory,
+                                                                               command: ["claude-personal"]), target: .topic(.id(id)))))
+        let pane = try XCTUnwrap(made.pane?.rawValue)
+        let value = try server.run(["show-options", "-p", "-v", "-t", pane, "@muxify_agent_starting"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertTrue(value.hasPrefix("claude "), value)
+    }
+
     func testAddSessionAnswersWithTheIdsOfTheSessionWindowAndPaneThatItMade() throws {
         let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Ids")))).topicID)
         XCTAssertEqual(try records().first { $0.id == id }?.sessions, [], "a new Topic is Empty until its first Session")
