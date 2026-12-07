@@ -37,11 +37,13 @@ final class SessionHelperTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    /// Runs `command` through the helper and answers its exit status.
+    /// Runs `command` through the helper, in the throwaway folder as `muxify` runs in the user's, and answers its exit
+    /// status.
     @discardableResult
     private func throughHelper(_ command: [String]) throws -> Int32 {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: helper)
+        process.currentDirectoryURL = directory
         process.arguments = [socket, tmux, "-u", "-S", socket, "-f", "/dev/null", "--"] + command
         process.environment = environment
         process.standardOutput = FileHandle.nullDevice
@@ -87,6 +89,22 @@ final class SessionHelperTests: XCTestCase {
         let responsibleFor = unsafeBitCast(symbol, to: ResponsibleFor.self)
         XCTAssertEqual(responsibleFor(owner), owner, "the helper counts as the process that ran the command")
         XCTAssertEqual(responsibleFor(server), owner, "the server does not count as the helper")
+    }
+
+    /// A command from a login with no GUI, such as `muxify` over SSH, starts the owner through LaunchServices, which
+    /// gives an app none of the caller's environment and starts it in `/`. A command from the GUI login starts the owner
+    /// itself. On both paths the server gets the caller's whole environment and does not keep the caller's folder.
+    func testTheServerGetsTheCallersEnvironmentAndKeepsNoFolder() throws {
+        environment["MUXIFY_HELPER_TEST"] = "a b=c"
+        XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"]), 0)
+        XCTAssertEqual(try tmuxCommand(["show-environment", "-g", "MUXIFY_HELPER_TEST"]), "MUXIFY_HELPER_TEST=a b=c\n")
+        XCTAssertEqual(try tmuxCommand(["show-environment", "-g", "TMUX_TMPDIR"]), "TMUX_TMPDIR=\(directory.path)\n")
+
+        var folder = proc_vnodepathinfo()
+        let server = try serverPID()
+        XCTAssertGreaterThan(proc_pidinfo(server, PROC_PIDVNODEPATHINFO, 0, &folder, Int32(MemoryLayout<proc_vnodepathinfo>.size)), 0)
+        let path = withUnsafeBytes(of: folder.pvi_cdir.vip_path) { String(cString: $0.bindMemory(to: CChar.self).baseAddress!) }
+        XCTAssertEqual(path, "/", "the server keeps the caller's folder")
     }
 
     func testCheckPrintsOneLineForEachGrant() throws {
