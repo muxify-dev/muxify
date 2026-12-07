@@ -27,6 +27,8 @@ final class SessionHelperTests: XCTestCase {
         environment["TMUX"] = nil
         environment["TMUX_PANE"] = nil
         environment["TMUX_TMPDIR"] = directory.path
+        // The helper keeps its copies under HOME: here in the run's folder, not in the user's Library.
+        environment["HOME"] = directory.path
     }
 
     override func tearDownWithError() throws {
@@ -40,9 +42,9 @@ final class SessionHelperTests: XCTestCase {
     /// Runs `command` through the helper, in the throwaway folder as `muxify` runs in the user's, and answers its exit
     /// status.
     @discardableResult
-    private func throughHelper(_ command: [String]) throws -> Int32 {
+    private func throughHelper(_ command: [String], helper: String? = nil) throws -> Int32 {
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: helper)
+        process.executableURL = URL(fileURLWithPath: helper ?? self.helper)
         process.currentDirectoryURL = directory
         process.arguments = [socket, tmux, "-u", "-S", socket, "-f", "/dev/null", "--"] + command
         process.environment = environment
@@ -75,7 +77,16 @@ final class SessionHelperTests: XCTestCase {
 
     /// The program that `pid` runs, compared through symlinks (ADR 0022): the kernel gives `/private/tmp/...` for a
     /// helper that the test bundle names `/tmp/...`.
-    private func runsHelper(_ pid: pid_t) -> Bool { Folder.local(executable(of: pid)) == Folder.local(helper) }
+    private var copies: String {
+        // realpath, not resolvingSymlinksInPath: that one drops /private again.
+        (realpath(directory.path, nil).map { String(cString: $0) } ?? directory.path) + "/Library/Application Support/Muxify/Session Helper"
+    }
+
+    /// Whether `pid` runs the helper from one of its copies, which no update of the app deletes.
+    private func runsHelper(_ pid: pid_t) -> Bool {
+        let path = executable(of: pid)
+        return path.hasPrefix(copies + "/") && path.hasSuffix("/Muxify Session Helper.app/Contents/MacOS/Muxify Session")
+    }
 
     private func running(_ pid: pid_t) -> Bool { kill(pid, 0) == 0 || errno == EPERM }
 
@@ -83,7 +94,7 @@ final class SessionHelperTests: XCTestCase {
         XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"]), 0)
         let server = try serverPID()
         let owner = parent(of: server)
-        XCTAssertTrue(runsHelper(owner), "the server's parent runs \(executable(of: owner)), not the helper \(helper)")
+        XCTAssertTrue(runsHelper(owner), "the server's parent runs \(executable(of: owner)), not a copy in \(copies)")
 
         let symbol = try XCTUnwrap(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid"))
         let responsibleFor = unsafeBitCast(symbol, to: ResponsibleFor.self)
@@ -107,11 +118,38 @@ final class SessionHelperTests: XCTestCase {
     }
 
     func testCheckPrintsOneLineForEachGrant() throws {
-        let output = try CommandRunner().run(CommandInvocation(executable: helper, arguments: ["--check"]), timeout: 10)
+        let output = try CommandRunner().run(CommandInvocation(executable: helper, arguments: ["--check"]), timeout: 10,
+                                             environment: environment)
         let lines = output.split(separator: "\n").map(String.init)
         XCTAssertEqual(lines.map { $0.split(separator: " ").first.map(String.init) }, Grant.allCases.map(\.rawValue), "the lines: \(lines)")
         let report = GrantReport.parse(output)
         XCTAssertEqual(Set(report.states.keys), Set(Grant.allCases), "a line is not '<grant> allowed|missing': \(lines)")
+    }
+
+    /// macOS reads a Pane's permissions from the owner's executable file. An update deletes the old app, and with it
+    /// the helper inside it: an owner that ran from there left its Panes without Full Disk Access.
+    func testTheOwnerKeepsItsExecutableWhenAnUpdateDeletesTheApp() throws {
+        let app = directory.appendingPathComponent("Old.app/Contents/Helpers/Muxify Session Helper.app")
+        try FileManager.default.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: helper).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent(), to: app)
+        XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"],
+                                         helper: app.appendingPathComponent("Contents/MacOS/Muxify Session").path), 0)
+        try FileManager.default.removeItem(at: directory.appendingPathComponent("Old.app"))
+
+        let owner = parent(of: try serverPID())
+        XCTAssertTrue(runsHelper(owner), "the server's parent runs \(executable(of: owner)), not a copy in \(copies)")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: executable(of: owner)), "the owner's executable is gone")
+    }
+
+    func testACommandRemovesACopyThatNoProcessRuns() throws {
+        let stale = URL(fileURLWithPath: copies).appendingPathComponent("0123abcd/Muxify Session Helper.app")
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3600)],
+                                              ofItemAtPath: stale.deletingLastPathComponent().path)
+        XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"]), 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.deletingLastPathComponent().path), "the old copy stayed")
+        XCTAssertTrue(runsHelper(parent(of: try serverPID())), "the copy that runs was removed")
     }
 
     func testACommandThatStartsNoServerStartsNone() throws {
@@ -141,7 +179,7 @@ final class SessionHelperTests: XCTestCase {
         let sessions = try tmuxCommand(["list-sessions", "-F", "#{session_name}"]).split(separator: "\n").sorted()
         XCTAssertEqual(sessions, ["one", "two"], "the two Sessions are on two servers")
         let owner = parent(of: try serverPID())
-        XCTAssertTrue(runsHelper(owner), "the server's parent runs \(executable(of: owner)), not the helper \(helper)")
+        XCTAssertTrue(runsHelper(owner), "the server's parent runs \(executable(of: owner)), not a copy in \(copies)")
     }
 }
 
