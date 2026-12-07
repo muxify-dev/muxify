@@ -321,6 +321,23 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(link.cancelledConversations, 2)
     }
 
+    func testAPaneComesBackWithItsEntriesAtOnceAndAsksOnlyForTheEntriesAfterThem() {
+        let link = FakeEnvironmentLink()
+        let chat = chatView(on: link)
+        chat.follow("%1")
+        link.sendConversation([head("a", count: 2), entry(0, .user, "one"), entry(1, .assistant, "two")])
+        chat.follow(nil)
+        chat.follow("%1")
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["one", "two"], "the Pane came back empty until the feed read its Transcript")
+        XCTAssertEqual(chat.head?.id, "a")
+        XCTAssertEqual(link.watchedConversations.last?.after, 1)
+        XCTAssertEqual(link.watchedConversations.last?.have, "a")
+        XCTAssertEqual(chat.sendBlock, .waiting, "Send trusted a head from before, which cannot tell of an Approval opened since")
+        link.sendConversation([head("a", count: 3), entry(2, .assistant, "three")])
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["one", "two", "three"])
+        XCTAssertNil(chat.sendBlock)
+    }
+
     func testAPaneComesBackWithTheThreadThatWasOpen() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
