@@ -232,6 +232,6 @@ targets:
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGN_STYLE: Manual
         ENABLE_HARDENED_RUNTIME: NO
-        # AXIsProcessTrusted, for the Accessibility probe.
-        OTHER_LDFLAGS: "-framework ApplicationServices"
+        # AXIsProcessTrusted, for the Accessibility probe; the cdhash that names the copy the owner runs from.
+        OTHER_LDFLAGS: "-framework ApplicationServices -framework Security"
         GENERATE_INFOPLIST_FILE: NO

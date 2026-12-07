@@ -12,7 +12,7 @@ We measured on the Mac on 2026-11-30:
 
 We decide that Muxify shows the Session Helper's Grants in a **Permissions window**, and that the Session Helper reads them for Muxify.
 
-- **The Session Helper reads its Grants.** `Muxify Session --check` starts a copy of itself with `--probe` and the same disclaim as the owner, so the copy counts as the Session Helper. The copy prints one line per Grant, `<grant> allowed|missing`, for `local-network`, `accessibility` and `full-disk`. Muxify runs `--check` at launch and when it becomes active, at most once a minute.
+- **The Session Helper reads its Grants.** `Muxify Session --check` starts a copy of itself with `--probe` and the same disclaim as the owner, so the copy counts as the Session Helper. It starts the probe from the same copy on disk that the owner runs from (ADR 0108), so the probe gets the owner's answer. The copy prints one line per Grant, `<grant> allowed|missing`, for `local-network`, `accessibility` and `full-disk`. Muxify runs `--check` at launch and when it becomes active, at most once a minute.
 - **The owner asks for Local Network early.** When a server has its first Session, the owner browses Bonjour for some seconds. macOS then shows the prompt when the server starts, not after the first `ssh` fails.
 - **`--request accessibility` asks for Accessibility.** A disclaimed copy calls `AXIsProcessTrustedWithOptions` with the prompt option. The Permissions window's Request button runs it.
 - **Local Network is needed, the others are optional.** Accessibility and Full Disk Access need attention only when the Session Helper lacks them and Muxify itself has them. A user who did not give them to Muxify did not ask for them.

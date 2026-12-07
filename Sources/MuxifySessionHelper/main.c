@@ -15,7 +15,17 @@
 //
 // Every command starts the server's owner through LaunchServices, so the owner, the server and every Pane are in the
 // GUI login and can read the login keychain, also when the command came over SSH.
+//
+// macOS reads a permission of a program in a Pane from the executable file of its responsible process, the owner. An
+// update deletes the old Muxify.app, and with it the file of every owner that runs, so their Panes lost Full Disk Access
+// until `tmux kill-server`. So the owner and the probe run from a copy of this app that no update deletes, one per
+// signature, under ~/Library/Application Support/Muxify/Session Helper/<cdhash>.
 #include <ApplicationServices/ApplicationServices.h>
+#include <Security/Security.h>
+#include <copyfile.h>
+#include <dirent.h>
+#include <libproc.h>
+#include <removefile.h>
 #include <dlfcn.h>
 #include <dns_sd.h>
 #include <errno.h>
@@ -89,6 +99,7 @@ static int run(const char *tmux, char **line) {
 }
 
 static int local_network_denied(long milliseconds);
+static int wait_for(pid_t pid);
 
 // The owner: runs the server in the foreground and waits for it. `-D` turns exit-empty off, so once the first
 // Session exists this turns it on again, and the server still ends with its last Session.
@@ -136,6 +147,125 @@ static void disclaimed_attributes(posix_spawnattr_t *attributes) {
                                          POSIX_SPAWN_CLOEXEC_DEFAULT);
     int (*disclaim)(posix_spawnattr_t *, int) = dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
     if (disclaim) disclaim(attributes, 1);
+}
+
+// The folder of the copies: ~/Library/Application Support/Muxify/Session Helper.
+static int copies_folder(char *folder, size_t size) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) return 0;
+    return (size_t)snprintf(folder, size, "%s/Library/Application Support/Muxify/Session Helper", home) < size;
+}
+
+// The cdhash of the signed bundle at `bundle`, in hex.
+static int cdhash(const char *bundle, char *hex, size_t size) {
+    CFURLRef url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)bundle, strlen(bundle), true);
+    SecStaticCodeRef code = NULL;
+    CFDictionaryRef information = NULL;
+    int found = 0;
+    if (url && SecStaticCodeCreateWithPath(url, kSecCSDefaultFlags, &code) == errSecSuccess &&
+        SecCodeCopySigningInformation(code, kSecCSDefaultFlags, &information) == errSecSuccess) {
+        CFDataRef unique = CFDictionaryGetValue(information, kSecCodeInfoUnique);
+        if (unique && (size_t)CFDataGetLength(unique) * 2 < size) {
+            const UInt8 *bytes = CFDataGetBytePtr(unique);
+            for (CFIndex i = 0; i < CFDataGetLength(unique); i++) snprintf(hex + i * 2, 3, "%02x", bytes[i]);
+            found = CFDataGetLength(unique) > 0;
+        }
+    }
+    if (information) CFRelease(information);
+    if (code) CFRelease(code);
+    if (url) CFRelease(url);
+    return found;
+}
+
+// Whether a process runs an executable inside `folder`.
+static int in_use(const char *folder) {
+    int count = proc_listallpids(NULL, 0);
+    if (count <= 0) return 1;
+    pid_t *pids = calloc(count + 64, sizeof *pids);
+    count = proc_listallpids(pids, (count + 64) * sizeof *pids);
+    size_t length = strlen(folder);
+    int used = count <= 0;
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    for (int i = 0; i < count && !used; i++)
+        used = proc_pidpath(pids[i], path, sizeof path) > 0 && !strncmp(path, folder, length) && path[length] == '/';
+    free(pids);
+    return used;
+}
+
+// Removes each copy but `keep` that no process runs. A copy younger than a minute stays: a command that has just made
+// it may not have started its owner yet. LaunchServices registered each copy that ran, and System Settings lists each
+// copy it knows (ADR 0115), so a removed copy is unregistered first.
+static void remove_unused_copies(const char *folder, const char *keep, const char *name) {
+    static char lsregister[] = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework"
+                               "/Support/lsregister";
+    DIR *directory = opendir(folder);
+    if (!directory) return;
+    struct dirent *entry;
+    char path[PATH_MAX];
+    struct stat info;
+    while ((entry = readdir(directory))) {
+        if (entry->d_name[0] == '.' || !strcmp(entry->d_name, keep)) continue;
+        snprintf(path, sizeof path, "%s/%s", folder, entry->d_name);
+        if (stat(path, &info) != 0 || time(NULL) - info.st_mtime < 60 || in_use(path)) continue;
+        char bundle[PATH_MAX];
+        snprintf(bundle, sizeof bundle, "%s/%s", path, name);
+        char *unregister[] = { lsregister, "-u", bundle, NULL };
+        // Its output must not reach the caller, which reads the tmux command's output.
+        posix_spawn_file_actions_t quiet;
+        posix_spawn_file_actions_init(&quiet);
+        posix_spawn_file_actions_addopen(&quiet, 1, "/dev/null", O_WRONLY, 0);
+        posix_spawn_file_actions_addopen(&quiet, 2, "/dev/null", O_WRONLY, 0);
+        pid_t pid;
+        if (posix_spawn(&pid, lsregister, &quiet, NULL, unregister, environ) == 0) wait_for(pid);
+        posix_spawn_file_actions_destroy(&quiet);
+        removefile(path, NULL, REMOVEFILE_RECURSIVE);
+    }
+    closedir(directory);
+}
+
+// The executable that the owner and the probe run: this program in its copy, made when there is none. This program
+// itself when it is a copy, and when no copy can be made.
+static void runner(char *executable, size_t size) {
+    char self[PATH_MAX], real[PATH_MAX], folder[PATH_MAX], bundle[PATH_MAX], hex[128], copy[PATH_MAX], partial[PATH_MAX];
+    uint32_t self_size = sizeof self;
+    if (_NSGetExecutablePath(self, &self_size) != 0 || !realpath(self, real)) {
+        strlcpy(executable, self, size);
+        return;
+    }
+    strlcpy(executable, real, size);
+    // <bundle>/Contents/MacOS/<executable>
+    strlcpy(bundle, real, sizeof bundle);
+    for (int i = 0; i < 3; i++) {
+        char *slash = strrchr(bundle, '/');
+        if (!slash) return;
+        *slash = '\0';
+    }
+    // The real path, as the kernel names a running executable: /private/tmp for /tmp.
+    char wanted[PATH_MAX];
+    if (!copies_folder(wanted, sizeof wanted)) return;
+    mkpath_np(wanted, S_IRWXU); // An error, also EEXIST, leaves the folder to realpath.
+    if (!realpath(wanted, folder)) return;
+    size_t folder_length = strlen(folder);
+    if (!strncmp(real, folder, folder_length) && real[folder_length] == '/') return;
+    if (!cdhash(bundle, hex, sizeof hex)) return;
+    const char *name = strrchr(bundle, '/') + 1, *program = strrchr(real, '/') + 1;
+    snprintf(copy, sizeof copy, "%s/%s/%s", folder, hex, name);
+    char copied[PATH_MAX];
+    snprintf(copied, sizeof copied, "%s/Contents/MacOS/%s", copy, program);
+    if (access(copied, X_OK) != 0) {
+        snprintf(partial, sizeof partial, "%s/%s.%d", folder, hex, getpid());
+        mkpath_np(partial, S_IRWXU);
+        char partial_bundle[PATH_MAX], whole[PATH_MAX];
+        snprintf(partial_bundle, sizeof partial_bundle, "%s/%s", partial, name);
+        snprintf(whole, sizeof whole, "%s/%s", folder, hex);
+        // The whole copy appears at once, so no command runs a half-made one. When another command made it first,
+        // the rename fails and that copy stays.
+        if (copyfile(bundle, partial_bundle, NULL, COPYFILE_ALL | COPYFILE_RECURSIVE) != 0 || rename(partial, whole) != 0)
+            removefile(partial, NULL, REMOVEFILE_RECURSIVE);
+        if (access(copied, X_OK) != 0) return;
+    }
+    remove_unused_copies(folder, hex, name);
+    strlcpy(executable, copied, size);
 }
 
 // The grants. Each probe answers what macOS says for this process.
@@ -206,8 +336,7 @@ static int prompt_accessibility(void) {
 // not -1, and answers its pid, or -1.
 static pid_t spawn_disclaimed(const char *word, const char *argument, int output) {
     char self[PATH_MAX];
-    uint32_t self_size = sizeof self;
-    if (_NSGetExecutablePath(self, &self_size) != 0) return -1;
+    runner(self, sizeof self);
     char *line[] = { self, (char *)word, (char *)argument, NULL };
     posix_spawnattr_t attributes;
     disclaimed_attributes(&attributes);
@@ -329,7 +458,6 @@ static int open_owner(char **line, int count) {
 // tmux starts the server itself, as without this program.
 static void start_server(const char *socket_path, const char *tmux, char **options, int option_count) {
     char folder[PATH_MAX], lock_path[PATH_MAX], self[PATH_MAX];
-    uint32_t self_size = sizeof self;
     strlcpy(folder, socket_path, sizeof folder);
     char *slash = strrchr(folder, '/');
     if (slash && slash != folder) {
@@ -339,7 +467,8 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
     snprintf(lock_path, sizeof lock_path, "%s.muxify-start", socket_path);
     int lock = open(lock_path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
     if (lock < 0) return;
-    if (flock(lock, LOCK_EX) == 0 && !serving(socket_path) && _NSGetExecutablePath(self, &self_size) == 0) {
+    if (flock(lock, LOCK_EX) == 0 && !serving(socket_path)) {
+        runner(self, sizeof self);
         int count = option_count + 4;
         char **line = calloc(count + 1, sizeof *line);
         line[0] = self;
