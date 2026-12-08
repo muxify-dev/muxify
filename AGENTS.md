@@ -2,7 +2,9 @@
 
 ## A feature is done when `master` plus the feature builds
 
-Run `make build` and `make test` when you finish a feature. Both must pass. Before the feature merges, rebase it onto the current `master` and run both again, with the partial e2e run of step 5 in the verify skill. `docs/test-strategy.md` says which tests run when, and why.
+Run `make build` and `make test` when you finish a feature. Both must pass. Before the feature merges, rebase it onto the current `master` and run both again, with the full e2e run of step 5 in the verify skill: `make verify`, every suite except the perf suites. The verify gate (`make verify-gate`) must pass. `docs/test-strategy.md` says which tests run when, and why.
+
+At the end of a feature, run `make full-run-status`. When it says to propose `make full-run` (the last full run is more than 1 day old, or there is none), ask the human whether to run it. The human decides. A release waits for a green full run.
 
 A branch that builds alone can still break `master`. The exhaustive switches, such as `mirror` in ADR 0039, make every new case name its answer. If two branches merge without a rebase, one can add a case that the other's switch does not know.
 

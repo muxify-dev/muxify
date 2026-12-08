@@ -29,7 +29,7 @@ XCODEBUILD_TEST = env TEST_RUNNER_MUXIFY_REQUIRE_TMUX="$$MUXIFY_REQUIRE_TMUX" TE
 STRESS_ITERATIONS ?= 5
 STRESS_ONLY ?=
 
-.PHONY: all setup tools project build test bench-git test-stress test-linux test-live-linux test-release test-update sparkle release-secrets verify verify-gate run install release host-cli host-cli-linux host-cli-darwin clean
+.PHONY: all setup tools project build test bench-git test-stress test-linux test-live-linux test-release test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install release host-cli host-cli-linux host-cli-darwin clean
 
 all: build
 
@@ -61,8 +61,8 @@ test: project
 	./scripts/check-clock.sh
 	./scripts/check-link-contracts.sh
 	./scripts/check-doc-paths.sh
-	# The verify runner's, the budget lint's, the sandbox's and the known-flake records' own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py, scripts/test_known_flakes.py). They never launch the app, so they run here, not in make verify.
-	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox scripts.test_known_flakes
+	# The verify runner's, the budget lint's, the sandbox's and the known-flake records' own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py, scripts/test_known_flakes.py, scripts/test_full_run.py). They never launch the app, so they run here, not in make verify.
+	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox scripts.test_known_flakes scripts.test_full_run
 	# Each e2e check names its entry of scripts/verify/catalogue.json, each entry stays within its limit, no new fixed sleep comes in, and each suite has a time limit in scripts/verify/timing.json.
 	python3 -m scripts.verify.budget
 	# Each known-flake record is whole, at a real test, and seen within its window (scripts/known_flakes.py).
@@ -127,17 +127,36 @@ release-secrets:
 test-update:
 	./scripts/prove-update.sh
 
-SUITE ?= $(basename $(notdir $(wildcard scripts/verify/suites/*.py)))
+ALL_SUITES := $(basename $(notdir $(wildcard scripts/verify/suites/*.py)))
+# Without SUITE, every suite except the perf suites: the run before a merge, which counts for the gate. The perf suites
+# run each alone at the end and are about half of a full run's time, so make verify-all runs them.
+SUITE ?= $(filter-out perf_%,$(ALL_SUITES))
 
-# Runs the suites, then the gate. With SUITE= it is a subset run, which never satisfies the gate.
+# Runs the suites, then the gate. With SUITE= naming some suites it is a subset run, which never satisfies the gate.
 # Each run checks the checks of a suite in a random order. ARGS="--seed N" repeats the order of the run with seed N,
 # and ARGS="--repeat N" runs the selection N times.
 verify: build
 	python3 -m scripts.verify.run $(ARGS) $(SUITE); status=$$?; ./scripts/unregister-build-copies.sh "$(INSTALL_DIR)" >/dev/null; exit $$status
 
+# Every suite, the perf suites too. make full-run runs it on master, on an idle Mac.
+verify-all: build
+	python3 -m scripts.verify.run $(ARGS) $(ALL_SUITES); status=$$?; ./scripts/unregister-build-copies.sh "$(INSTALL_DIR)" >/dev/null; exit $$status
+
 # Passes only when the last full make verify passed on this exact tree.
 verify-gate:
 	python3 -m scripts.verify.gate
+
+# The full run of master, started by hand: every suite on the newest origin/master, in a checkout of its own. It opens
+# the issue "Full verify failed on master" on a failure, and exits with 75 when an agent's make verify kept it waiting.
+# Run it as a background task. make full-run-status says how old the last one is.
+full-run:
+	bash scripts/full-run.sh
+
+# Prints the age of the last full run, its commit, the commits of origin/master after it, and passed or failed. It
+# ends with a line that says to propose make full-run to the human when the run is more than 24 hours old or missing.
+# It informs and always exits 0.
+full-run-status:
+	@python3 -I scripts/full_run_status.py
 
 # CONFIG=path/to/config.yaml starts a new copy of the app with that Config, through MUXIFY_CONFIG.
 run: build

@@ -43,15 +43,18 @@ through a hole in each layer.
 |---|---|---|
 | While you edit | The unit and harness tests of the area, and one or two e2e suites | No |
 | Each push and PR, in CI | `make test` (`.github/workflows/release.yml`): lints, unit, contract and harness tests | Yes |
-| Before the merge | A partial run: the e2e suites that `.claude/skills/verify/scripts/pick-suites.py` picks for the changed files, on the branch rebased onto the current `master` | Yes, by the rule in `AGENTS.md` |
+| Before the merge | Every suite except the perf suites: `make verify`, on the branch rebased onto the current `master`. The verify gate must pass | Yes, by the rule in `AGENTS.md` |
+| When the human starts it, on `master` | The full run, every suite and the perf suites too: `make full-run` (`scripts/full-run.sh`, which runs `make verify-all`). A failure opens the issue "Full verify failed on master". At the end of a feature, `make full-run-status` says how old the last full run is. When it is more than 1 day old, the agent proposes `make full-run` to the human, and the human decides | No, it opens an issue |
 
-A partial run does not see a break between two features, or a break that
-shows only in one order of suites. Only a full run (`make verify`, every
-suite) sees those, and only a full run counts for the verify gate
-(`scripts/verify/gate.py`).
+A partial run (the suites that `.claude/skills/verify/scripts/pick-suites.py`
+picks) does not see a break between two features, or a break that shows only
+in one order of suites. So it is a tool while you edit, not the merge gate.
+Only a run of every suite that is not a perf suite counts for the verify gate
+(`scripts/verify/gate.py`). The perf suites run alone and measure speed, so
+they run in the full run of `master` on an idle Mac, not before each merge.
 
 ## The largest open hole
 
 Each push to `master` publishes a Tip Build and `cli-latest`. The app installs
 the Host CLI from `cli-latest` when it connects to a Remote Environment. So a
-break on `master` gets to users of the Host CLI before a full run can find it.
+break on `master` gets to users of the Host CLI before the full run can find it. `make verify` before the merge now closes this hole for a break that the suites see. The perf suites still wait for the full run.
