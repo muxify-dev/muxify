@@ -80,14 +80,10 @@ test-swift: project
 	# line from the result bundle. A failed test runs twice more, here as in CI, so a local run also names a flake:
 	# MUXIFY_TEST_RETRIES=<n> sets another count, and 0 turns retries off. Each test that failed and then passed is
 	# named FLAKY (docs/testing.md), and fails the run unless its known-flake record (scripts/known_flakes.py) excuses it.
-	# MUXIFY_TEST_WORKERS=<n> sets the number of test workers; without it, xcodebuild chooses from the core count.
 	retries="$${MUXIFY_TEST_RETRIES-2}"; \
 	case "$$retries" in ''|*[!0-9]*) echo "MUXIFY_TEST_RETRIES is a number of retries, not $$retries" >&2; exit 2;; esac; \
 	retry=; [ "$$retries" -eq 0 ] || retry="-retry-tests-on-failure -test-iterations $$((retries + 1))"; \
-	workers=; case "$${MUXIFY_TEST_WORKERS-}" in '') ;; \
-	  *[!0-9]*|0) echo "MUXIFY_TEST_WORKERS is a number of workers, not $$MUXIFY_TEST_WORKERS" >&2; exit 2;; \
-	  *) workers="-parallel-testing-worker-count $$MUXIFY_TEST_WORKERS";; esac; \
-	status=0; $(XCODEBUILD_TEST) $$retry $$workers || status=$$?; \
+	status=0; $(XCODEBUILD_TEST) $$retry || status=$$?; \
 	[ "$$status" -eq 0 ] || ./scripts/print-test-failures.py; \
 	[ "$$retries" -eq 0 ] || ./scripts/report-flaky-tests.py || { [ "$$status" -ne 0 ] || status=1; }; \
 	exit $$status

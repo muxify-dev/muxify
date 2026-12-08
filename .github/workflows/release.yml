@@ -84,10 +84,6 @@ jobs:
           MUXIFY_REQUIRE_TMUX: '1'
           # A busy runner is slower than a Mac: every shared wait of the tests gets three times its time.
           MUXIFY_TEST_TIME_SCALE: '3'
-          # One test worker for each of the runner's 3 cores. xcodebuild starts 2, and the CPU is then about 40 % idle
-          # while the tests run. Measured on 2026-12-08 in three runs: the tests took 5.8 to 6.4 min with 3 workers
-          # against 7.3 min with 2. With 4 or 6 workers, a test failed once from the load.
-          MUXIFY_TEST_WORKERS: '3'
           # The limit is less than one build's data (about 700 MB), so each build ends in a new, empty generation of the
           # store, and the build before it becomes unused (scripts/prune-compilation-cache.sh).
           XCODEBUILD_EXTRA_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=512M
