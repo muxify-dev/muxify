@@ -2,7 +2,8 @@
 
     python3 -m scripts.verify.run [--repeat N] [--seed N] [suite ...]
 
-Without a suite it runs every suite in suites/. A run of every suite is a full run. Each suite runs in its own process
+Without a suite it runs every suite in suites/. A run counts for the verify gate (run.json: `full`) when its selection
+holds every suite that is not a perf suite, see counts_for_gate. Perf suites in the selection are allowed. Each suite runs in its own process
 (run_suite.py) with its own Sandbox, at most JOBS at the same time, the longest first; set
 MUXIFY_VERIFY_JOBS to change JOBS.
 
@@ -339,6 +340,13 @@ def parse(argv):
     return repeat, seed, names
 
 
+def counts_for_gate(names, every):
+    """Whether a run of `names` counts for the gate: it holds every suite that is not a perf suite. The perf suites
+    measure speed on an idle Mac, so the run before a merge may leave them out (make verify) and the full run of master
+    holds them (make verify-all). A selection that misses one other suite proves nothing about it."""
+    return {name for name in every if not name.startswith(PERF)} <= set(names)
+
+
 def main(argv):
     repeat, seed, names = parse(argv)
     every = sorted(path.stem for path in SUITES.glob('*.py'))
@@ -346,8 +354,9 @@ def main(argv):
     unknown = [name for name in names if name not in every]
     if unknown:
         sys.exit('no suite %s in %s' % (', '.join(unknown), SUITES))
-    # The gate trusts only a run of every suite: a passing subset proves nothing about the others.
-    full = names == every
+    # The gate trusts only a run of every suite that is not a perf suite: a passing subset proves nothing about the others.
+    full = counts_for_gate(names, every)
+    perf = any(name.startswith(PERF) for name in names)
 
     # While the display sleeps the apps draw no frames, so hover labels never open and checks that wait for a
     # frame time out. The assertion ends with this process. -u wakes a display that already sleeps, and held for the
@@ -365,7 +374,7 @@ def main(argv):
     limits = time_limits()
     tree = gate.tree_state()
     clock, started = time.monotonic(), time.strftime(gate.TIME)
-    print('run %s: %d suites%s, %d jobs, seed %d, evidence in %s' % (run_id, len(names), ' (full)' if full else '',
+    print('run %s: %d suites%s, %d jobs, seed %d, evidence in %s' % (run_id, len(names), ' (full%s)' % ('' if perf else ', no perf suites') if full else '',
                                                                      jobs, seed, run_dir), flush=True)
 
     rounds = []
@@ -392,7 +401,7 @@ def main(argv):
             print('the tree changed during the run, so this run does not count for the gate')
     problems = gate.problems()
 
-    summary = dict(run=run_id, started=started, seconds=round(time.monotonic() - clock), tree=tree, full=full,
+    summary = dict(run=run_id, started=started, seconds=round(time.monotonic() - clock), tree=tree, full=full, perf=perf,
                    jobs=jobs, repeat=repeat, seed=seed, rounds=rounds, failed=failed, flaky=flaky, unknown_flaky=unknown,
                    slow=slow,
                    gate=dict(problems=problems, counted=full))

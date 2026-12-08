@@ -1,4 +1,5 @@
-"""The verify gate: passes only when a full verify run passed on exactly this checkout.
+"""The verify gate: passes only when a full verify run passed on exactly this checkout. A full run holds every suite
+that is not a perf suite (make verify); it may hold the perf suites too (make verify-all).
 
     python3 -m scripts.verify.gate
 

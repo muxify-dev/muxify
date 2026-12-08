@@ -4,10 +4,16 @@ These checks drive a Debug build of Muxify in a sandbox. Each suite is one file 
 
 ## Run checks
 
-Run all suites:
+Run every suite except the perf suites. This is the run before a merge, and it counts for the verify gate:
 
 ```sh
 make verify
+```
+
+Run every suite, the perf suites too. This is what the full run of `master` (`make full-run`, `scripts/full-run.sh`) runs, and it counts for the gate too:
+
+```sh
+make verify-all
 ```
 
 Run one suite, or a list of suites:
@@ -29,7 +35,7 @@ A flake that no fix has ended yet has a known-flake record, `@known_flake(...)` 
 
 Every run checks the checks of each suite in a random order, because a check must pass in any order. The first line names the run's seed, and `run.json` keeps it. With `--repeat N`, round n uses the seed plus n - 1. To run the same orders again, give the seed: `make verify ARGS="--seed 123456"`. A rerun and an alone run use the seed of their round, and run each failed check again after the checks of its class that ran before it. So a check that fails only after another check fails again, alone too, and the run fails: it is an order bug, not a FLAKY check. Find the check that leaves its state behind, and fix that check or its Sandbox reset, not the order.
 
-A suite whose name starts with `perf_` is a perf suite. It holds the speed limits, the `perf:` entries of `catalogue.json`, and only them. `make verify` runs each perf suite alone, after every other suite and rerun has ended, and runs its rerun alone too. Beside 5 other suites, a speed limit measures the load of the Mac as much as the app, and fails with no bug. `run.py` decides this by the name alone (`alone` in `run.py`), and `test_run.py` proves that a perf suite never starts while another suite runs.
+A suite whose name starts with `perf_` is a perf suite. It holds the speed limits, the `perf:` entries of `catalogue.json`, and only them. `make verify` leaves the perf suites out, and `make verify-all` holds them. A run that holds a perf suite runs it alone, after every other suite and rerun has ended, and runs its rerun alone too. Beside 5 other suites, a speed limit measures the load of the Mac as much as the app, and fails with no bug. `run.py` decides this by the name alone (`alone` in `run.py`), and `test_run.py` proves that a perf suite never starts while another suite runs.
 
 While it runs, `make verify` wakes the display and holds it awake with `caffeinate -u`. While the display sleeps, the app draws no frames, and checks fail that have no bug. The screen can stay locked: a locked screen turns the display off about ten seconds after a wake, and the held `-u` assertion stops that. A single check run with `python3 -m unittest` holds no assertion, so wake the display, or run it under `caffeinate -d -u`.
 
@@ -63,7 +69,7 @@ When a driver command times out, read `logs/app.log` and `driver/stall-<n>.txt` 
 5. Call `cls.addClassCleanup(sandbox.teardown)` on the next line. `tearDownClass` does not run when `setUpClass` fails.
 6. Make the fixture that all checks share, for example the Config and the Session Paths. Then launch the app once.
 
-A check of a `perf:` entry goes in a perf suite, `suites/perf_<subject>.py`, and a perf suite has no other check. When a check proves a behaviour and also bounds its time, keep the behaviour in its suite without the bound, and put the bound in a perf suite. `make test` fails a `perf:` check outside a perf suite, and any other check in one. Each perf suite runs alone, so it adds its whole time to `make verify`: keep it short.
+A check of a `perf:` entry goes in a perf suite, `suites/perf_<subject>.py`, and a perf suite has no other check. When a check proves a behaviour and also bounds its time, keep the behaviour in its suite without the bound, and put the bound in a perf suite. `make test` fails a `perf:` check outside a perf suite, and any other check in one. Each perf suite runs alone, so it adds its whole time to `make verify-all`: keep it short.
 
 `make verify` waits for the slowest suite, so keep each suite under about a minute. When a suite grows past that, split it by feature. If the parts share a fixture, put it in a `TestCase` without checks in a module beside `sandbox.py`, not in `suites/`, and make the Sandbox with `Sandbox(cls.__module__.rsplit('.', 1)[-1])`. Example: `topics_sidebar.py` and the `topics_*_sidebar` suites.
 

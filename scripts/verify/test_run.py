@@ -16,7 +16,7 @@ from unittest.mock import patch
 
 from scripts.verify import gate
 from scripts.verify import run
-from scripts.verify.run import Job, guidance, pace, parse, results, run_round, run_suites, unexcused
+from scripts.verify.run import Job, counts_for_gate, guidance, pace, parse, results, run_round, run_suites, unexcused
 from scripts.verify.run_suite import shuffled
 
 
@@ -247,6 +247,13 @@ class VerifyRunner(unittest.TestCase):
                          'two perf runs overlapped: %s' % events)
         self.assertEqual(events.count('perf_shy starts'), 2, 'the perf rerun ran beside another suite: %s' % events)
         self.assertEqual(events.count('broken starts'), 3, events)
+
+    def test_a_run_counts_for_the_gate_when_it_holds_every_suite_but_the_perf_suites(self):
+        every = ['alpha', 'beta', 'perf_speed']
+        self.assertTrue(counts_for_gate(['alpha', 'beta'], every), 'the run before a merge leaves the perf suites out')
+        self.assertTrue(counts_for_gate(every, every), 'the full run of master holds them')
+        self.assertFalse(counts_for_gate(['alpha', 'perf_speed'], every), 'beta is missing')
+        self.assertFalse(counts_for_gate(['alpha'], every))
 
     def test_a_flaky_check_fails_the_run_unless_its_known_flake_record_names_its_symptom_and_its_reruns(self):
         verdicts, _ = self.run_round_of({
