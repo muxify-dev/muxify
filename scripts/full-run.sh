@@ -5,8 +5,10 @@
 # `make full-run-status` says how old the last full run is.
 #
 # The run before a merge leaves the perf suites out (make verify), so this run is the one that finds a speed limit
-# that a change broke. A failure opens the GitHub issue "Full verify failed on master", or adds a comment to it when
-# it is open. A pass closes it.
+# that a change broke. A failed check opens the GitHub issue "Full verify failed on master", or adds a comment to it
+# when it is open. A pass closes it. A FLAKY check never fails the run: it goes to its own issue, "Flaky: <check>",
+# which scripts/flaky_issues.py keeps (one issue for each flaky check; its docstring has the whole contract).
+# Whether the run failed comes from the failed checks of its run.json, not from the exit status of make.
 #
 # It runs in a checkout of its own, a clone that nothing else uses, so no checkout of yours changes. The first run
 # builds vendor/ghostty there (make setup, about as long as a fresh build of Ghostty). Later runs keep vendor/ and
@@ -32,6 +34,7 @@
 #   MUXIFY_FULL_RUN_WAIT      seconds to wait for another `make verify` to end (default 12600)
 #   MUXIFY_FULL_RUN_POLL      seconds between two looks at that wait (default 120)
 #   MUXIFY_FULL_RUN_DRY_RUN=1 print each gh command and run no gh command that writes
+#   MUXIFY_FULL_RUN_SUITES    a limit that a run by hand sets: the run then closes no flaky issue (as SUITE= does)
 #   MUXIFY_FULL_RUN_FROM_RUN  a run folder of build/verify/runs: skip the update and the run, and report that run
 
 set -uo pipefail
@@ -137,7 +140,6 @@ else:
     lines.append('Run `%s`, seed %s, %s s, evidence in `build/verify/runs/%s/` of the full-run checkout.'
                  % (summary['run'], summary['seed'], summary['seconds'], summary['run']))
     lines += ['- FAILED `%s`' % check for check in summary['failed']]
-    lines += ['- FLAKY, no known-flake record `%s`' % check for check in summary['unknown_flaky']]
     lines += ['- SLOW `%s` %s s of %s s' % (one['suite'], one['seconds'], one['limit']) for one in summary['slow']]
     lines += ['- gate: ' + problem for problem in summary['gate']['problems']]
     lines += ['', 'Report: `build/verify/reports/%s.html`. Log: `%s`.' % (summary['run'], log)]
@@ -176,11 +178,19 @@ report_pass() {
   [ -z "$number" ] || gh_write issue close "$number" --comment "The full run on \`${1:0:12}\` passed."
 }
 
+# $1 the commit, $2 the run id or "none". One issue for each FLAKY check, and the close of the issue of a check that
+# master no longer has. A full run limited by hand, or by SUITE=, closes none.
+report_flaky() {
+  local json=$TREE/build/verify/runs/$2/run.json unlimited=--unlimited
+  [ "$2" != none ] && [ -e "$json" ] || return 0
+  [ -z "${MUXIFY_FULL_RUN_SUITES:-}" ] && [ -z "${SUITE:-}" ] || unlimited=
+  python3 -I "$TREE/scripts/flaky_issues.py" report "$json" --repo "$GH_REPO" --commit "$1" $unlimited \
+    || say "scripts/flaky_issues.py failed: the flaky issues are not up to date."
+}
+
 if [ -n "${MUXIFY_FULL_RUN_FROM_RUN:-}" ]; then
   run=$MUXIFY_FULL_RUN_FROM_RUN
-  status=$(python3 -I -c 'import json, sys
-j = json.load(open(sys.argv[1]))
-print(1 if j["failed"] or j["unknown_flaky"] or j["gate"]["problems"] else 0)' "$TREE/build/verify/runs/$run/run.json")
+  status=$([ "$(python3 -I "$TREE/scripts/flaky_issues.py" verdict "$TREE/build/verify/runs/$run/run.json")" = fail ] && echo 1 || echo 0)
 else
   prepare
   status=$?
@@ -190,10 +200,15 @@ else
   status=$?
   run=$(newest_run)
   [ "$run" != "$before" ] || run=none
+  # A FLAKY check makes make fail, and it is not a failure of the run: the failed checks of run.json decide.
+  if [ "$run" != none ] && [ -e "$TREE/build/verify/runs/$run/run.json" ]; then
+    [ "$(python3 -I "$TREE/scripts/flaky_issues.py" verdict "$TREE/build/verify/runs/$run/run.json")" = fail ] && status=1 || status=0
+  fi
 fi
 commit=$(git -C "$TREE" rev-parse HEAD)
 echo "full run of master at ${commit:0:12}: exit $status, run $run"
 write_record "$commit" "$status" "$run"
+report_flaky "$commit" "$run"
 if [ "$status" = 0 ]; then
   report_pass "$commit"
 else
