@@ -43,6 +43,7 @@ through a hole in each layer.
 |---|---|---|
 | While you edit | The unit and harness tests of the area, and one or two e2e suites | No |
 | Each push and PR, in CI | `make test` (`.github/workflows/release.yml`), as two parallel jobs: `make test-scripts` (lints and the scripts' tests) and `make test-swift` (unit, contract and harness tests) | Yes |
+| Each push to `master`, in CI, before `cli-latest` | The phone's Host Server contract: the `host-server-contract` job runs [e2e/host-server-contract.test.ts](https://github.com/muxify-dev/muxify-mobile/blob/master/e2e/host-server-contract.test.ts) of muxify-mobile `master` against the Linux Host CLI of this push | Yes, `publish-cli` waits for it |
 | Before the merge | Every suite except the perf suites: `make verify`, on the branch rebased onto the current `master`. The verify gate must pass | Yes, by the rule in `AGENTS.md` |
 | When the human starts it, on `master` | The full run, every suite and the perf suites too: `make full-run` (`scripts/full-run.sh`, which runs `make verify-all`). A failed check opens the issue "Full verify failed on master". A FLAKY check goes to its own issue (`Flaky: <check>`, see `scripts/verify/README.md`). At the end of a feature, `make full-run-status` says how old the last full run is. When it is more than 1 day old, the agent proposes `make full-run` to the human, and the human decides | No, it opens an issue |
 
@@ -58,3 +59,14 @@ they run in the full run of `master` on an idle Mac, not before each merge.
 Each push to `master` publishes a Tip Build and `cli-latest`. The app installs
 the Host CLI from `cli-latest` when it connects to a Remote Environment. So a
 break on `master` gets to users of the Host CLI before the full run can find it. `make verify` before the merge now closes this hole for a break that the suites see. The perf suites still wait for the full run.
+
+The phone (muxify-mobile) installs the Host CLI from `cli-latest` too, and no
+suite here runs the phone's client. So the `host-server-contract` job runs the
+phone's contract against the Host CLI of each push to `master`, and
+`publish-cli` waits for it. A change of the protocol that the phone does not
+understand stops the publish, not the merge: phones keep the last `cli-latest`
+that passed. When you change the protocol on purpose, merge the change here,
+then change the contract, the fake and the pinned desktop commit
+([src/ssh/__fixtures__/host-server.commit](https://github.com/muxify-dev/muxify-mobile/blob/master/src/ssh/__fixtures__/host-server.commit)) on muxify-mobile `master`, and then
+run the failed `host-server-contract` job again: the job checks out the newest
+muxify-mobile `master` each time.

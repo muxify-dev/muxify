@@ -337,17 +337,72 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Runs the phone's Host Server contract (e2e/host-server-contract.test.ts of muxify-mobile) against the Linux Host
+  # CLI of this push, so a Host CLI that the phone's client does not understand never gets to cli-latest. It runs beside
+  # package, so publish-cli does not start later. The contract is the one on muxify-mobile master: the phone app that
+  # ships next speaks it, and mobile changes its contract and fake there when desktop changes the protocol on purpose.
+  host-server-contract:
+    needs: host-cli-linux
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The mobile check asks git whether this build contains the desktop commit that mobile pins
+          # (src/ssh/__fixtures__/host-server.commit), so it needs the history.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: muxify-dev/muxify-mobile
+          path: muxify-mobile
+          persist-credentials: false
+
+      # In build/host-cli of this checkout, where the mobile check looks for the desktop repository two folders up.
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: host-cli-linux
+          path: build/host-cli
+
+      - name: Prepare dependencies
+        run: |
+          chmod +x build/host-cli/muxify-linux-*
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends tmux >/dev/null
+
+      # The versions that the CI of muxify-mobile uses.
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: muxify-mobile/package.json
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+
+      - name: Install the phone app's packages
+        working-directory: muxify-mobile
+        run: pnpm install --frozen-lockfile
+
+      - name: Run the phone's Host Server contract
+        working-directory: muxify-mobile
+        env:
+          MUXIFY_HOST_CLI_DIR: ${{ github.workspace }}/build/host-cli
+        run: pnpm e2e:host-server-contract --ci
+
   # Republishes the rolling prerelease cli-latest, from which the app installs the Host CLI
   # (docs/adr/0076-the-app-installs-the-host-cli-from-a-rolling-github-prerelease.md).
   # It needs test and test-scripts to pass and package's Host CLI for macOS, not the package itself, so a Sparkle
-  # problem never stops it.
+  # problem never stops it. It also needs the phone's Host Server contract to pass on the Linux Host CLI.
   publish-cli:
-    needs: [test, test-scripts, package, test-linux, host-cli-linux]
+    needs: [test, test-scripts, package, test-linux, host-cli-linux, host-server-contract]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master'
       && needs.test.result == 'success' && needs.test-scripts.result == 'success'
       && needs.package.outputs.cli-ready == 'true'
       && needs.test-linux.result == 'success' && needs.host-cli-linux.result == 'success'
+      && needs.host-server-contract.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
