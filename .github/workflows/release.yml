@@ -59,7 +59,7 @@ jobs:
       # 2026-11-12 in a scratch DerivedData, with the cache kept from a clean build and one app source touched, the
       # Debug build-for-testing took 11 s against 36 s with caching off; the store was about 570 MB. The key ends in
       # the run id, so every run saves a fresh copy and restores the newest. Debug and Release share nothing, so
-      # package keeps its own.
+      # package keeps its own. COMPILATION_CACHE_LIMIT_SIZE and the prune step keep the store at one build's data.
       - name: Cache the Debug build-for-testing compilation cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -75,6 +75,7 @@ jobs:
           brew install tmux ripgrep
           make setup
 
+      # The scripts' half of make test runs in the test-scripts job, at the same time.
       - name: Test Muxify
         timeout-minutes: 15
         env:
@@ -83,8 +84,31 @@ jobs:
           MUXIFY_REQUIRE_TMUX: '1'
           # A busy runner is slower than a Mac: every shared wait of the tests gets three times its time.
           MUXIFY_TEST_TIME_SCALE: '3'
-          XCODEBUILD_EXTRA_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=YES
-        run: make test
+          # The limit is less than one build's data (about 700 MB), so each build ends in a new, empty generation of the
+          # store, and the build before it becomes unused (scripts/prune-compilation-cache.sh).
+          XCODEBUILD_EXTRA_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=512M
+        run: make test-swift
+
+      - name: Remove the compilation cache's unused generations
+        if: always()
+        run: ./scripts/prune-compilation-cache.sh
+
+  # make test-scripts: the lints and the tests of the test system's own scripts. They need macOS (the sandbox's tests
+  # run defaults), but no Xcode project, so they do not wait for test's build.
+  test-scripts:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          persist-credentials: false
+
+      - name: Prepare dependencies
+        run: brew install tmux ripgrep
+
+      - name: Test the scripts
+        run: make test-scripts
 
   # Starts with test, not after it, and publishes nothing: the publish jobs need both.
   package:
@@ -149,7 +173,7 @@ jobs:
       # 2026-11-12 in a scratch DerivedData, with the cache kept from a clean build and one app source touched, the
       # Release build took 11 s against 93 s with caching off; the store was about 570 MB. The key ends in the run
       # id, so every run saves a fresh copy and restores the newest. Debug and Release share nothing, so test keeps
-      # its own.
+      # its own. The limit and the prune step keep the store at one build's data, as in test.
       - name: Cache the Release compilation cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -228,8 +252,12 @@ jobs:
       - name: Package the Tip Build or Release
         env:
           MUXIFY_RELEASE_IDENTITY: Muxify Release Signing
-          XCODEBUILD_EXTRA_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=YES
+          XCODEBUILD_EXTRA_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=512M
         run: ./scripts/package-release.sh "$PACKAGE_TAG"
+
+      - name: Remove the compilation cache's unused generations
+        if: always()
+        run: ./scripts/prune-compilation-cache.sh
 
       # sign_update needs macOS, so the feed is written here and the Linux publish jobs only upload it.
       - name: Write the feed
@@ -311,13 +339,14 @@ jobs:
 
   # Republishes the rolling prerelease cli-latest, from which the app installs the Host CLI
   # (docs/adr/0076-the-app-installs-the-host-cli-from-a-rolling-github-prerelease.md).
-  # It needs test to pass and package's Host CLI for macOS, not the package itself, so a Sparkle problem never
-  # stops it.
+  # It needs test and test-scripts to pass and package's Host CLI for macOS, not the package itself, so a Sparkle
+  # problem never stops it.
   publish-cli:
-    needs: [test, package, test-linux, host-cli-linux]
+    needs: [test, test-scripts, package, test-linux, host-cli-linux]
     if: >-
       !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/master'
-      && needs.test.result == 'success' && needs.package.outputs.cli-ready == 'true'
+      && needs.test.result == 'success' && needs.test-scripts.result == 'success'
+      && needs.package.outputs.cli-ready == 'true'
       && needs.test-linux.result == 'success' && needs.host-cli-linux.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -387,7 +416,7 @@ jobs:
   # Publishes the Tip Build to the rolling tip prerelease, then its feed to the rolling appcast prerelease
   # (docs/adr/0078-muxify-updates-itself-with-sparkle-from-feeds-in-a-github-release.md).
   publish-tip:
-    needs: [test, package]
+    needs: [test, test-scripts, package]
     if: github.event_name == 'push' && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -458,7 +487,7 @@ jobs:
 
   # Publishes a Release from a v* tag, then its feed to the rolling appcast prerelease.
   publish:
-    needs: [test, package]
+    needs: [test, test-scripts, package]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     timeout-minutes: 10

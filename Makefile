@@ -29,7 +29,7 @@ XCODEBUILD_TEST = env TEST_RUNNER_MUXIFY_REQUIRE_TMUX="$$MUXIFY_REQUIRE_TMUX" TE
 STRESS_ITERATIONS ?= 5
 STRESS_ONLY ?=
 
-.PHONY: all setup tools project build test bench-git test-stress test-linux test-live-linux test-release test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install release host-cli host-cli-linux host-cli-darwin clean
+.PHONY: all setup tools project build test test-scripts test-swift bench-git test-stress test-linux test-live-linux test-release test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install release host-cli host-cli-linux host-cli-darwin clean
 
 all: build
 
@@ -54,7 +54,13 @@ build: project
 		-derivedDataPath build -clonedSourcePackagesDirPath build/SourcePackages $(XCODEBUILD_SETTINGS) $(XCODEBUILD_EXTRA_SETTINGS) -quiet CODE_SIGN_IDENTITY="$(MUXIFY_SIGN_IDENTITY)" DEVELOPMENT_TEAM="$(MUXIFY_DEVELOPMENT_TEAM)" build
 	./scripts/unregister-build-copies.sh "$(INSTALL_DIR)" >/dev/null
 
-test: project
+# make test is make test-scripts and then make test-swift. CI runs the two in parallel jobs, so the Swift tests on the
+# slow macOS runner do not wait for the scripts' tests.
+test: test-scripts test-swift
+
+# The lints and the tests of the test system's own scripts. They need no Xcode project, so CI runs them in a job that
+# does not build.
+test-scripts:
 	./scripts/check-folder-paths.sh
 	./scripts/check-palette-structure.sh
 	./scripts/check-test-sleeps.sh
@@ -67,6 +73,9 @@ test: project
 	python3 -m scripts.verify.budget
 	# Each known-flake record is whole, at a real test, and seen within its window (scripts/known_flakes.py).
 	python3 -m scripts.known_flakes
+
+# The app's, MuxifyCore's and the CLI's Swift tests.
+test-swift: project
 	# xcodebuild's parallel output names a failed test but not why, so a failed run prints each failure's message and
 	# line from the result bundle. A failed test runs twice more, here as in CI, so a local run also names a flake:
 	# MUXIFY_TEST_RETRIES=<n> sets another count, and 0 turns retries off. Each test that failed and then passed is

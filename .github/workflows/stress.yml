@@ -86,13 +86,18 @@ jobs:
           NSUnbufferedIO: 'YES'
           # A test that needs tmux fails here when tmux is missing, and does not skip.
           MUXIFY_REQUIRE_TMUX: '1'
-          XCODEBUILD_EXTRA_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=YES
+          # The limit and the prune step below keep the store at one build's data, as in release.yml's test job.
+          XCODEBUILD_EXTRA_SETTINGS: COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=512M
           STRESS_ONLY: ${{ inputs.only }}
           STRESS_ITERATIONS: ${{ inputs.iterations }}
         run: |
           # An empty input leaves the Makefile's default, which an empty variable would replace.
           [ -n "$STRESS_ITERATIONS" ] || unset STRESS_ITERATIONS
           make test-stress
+
+      - name: Remove the compilation cache's unused generations
+        if: always()
+        run: ./scripts/prune-compilation-cache.sh
 
   stress-linux:
     if: >-
