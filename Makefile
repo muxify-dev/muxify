@@ -61,8 +61,8 @@ test: project
 	./scripts/check-clock.sh
 	./scripts/check-link-contracts.sh
 	./scripts/check-doc-paths.sh
-	# The verify runner's, the budget lint's, the sandbox's and the known-flake records' own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py, scripts/test_known_flakes.py, scripts/test_full_run.py). They never launch the app, so they run here, not in make verify.
-	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox scripts.test_known_flakes scripts.test_full_run
+	# The verify runner's, the budget lint's, the sandbox's and the known-flake records' own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py, scripts/test_known_flakes.py, scripts/test_full_run.py, scripts/test_flaky_issues.py). They never launch the app, so they run here, not in make verify.
+	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox scripts.test_known_flakes scripts.test_full_run scripts.test_flaky_issues
 	# Each e2e check names its entry of scripts/verify/catalogue.json, each entry stays within its limit, no new fixed sleep comes in, and each suite has a time limit in scripts/verify/timing.json.
 	python3 -m scripts.verify.budget
 	# Each known-flake record is whole, at a real test, and seen within its window (scripts/known_flakes.py).

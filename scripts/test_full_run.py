@@ -42,6 +42,7 @@ class FullRunTests(unittest.TestCase):
         git(self.work, 'checkout', '-q', '-b', 'master')
         (self.work/'scripts').mkdir()
         (self.work/'scripts/full-run.sh').write_text(SCRIPT.read_text())
+        (self.work/'scripts/flaky_issues.py').write_text((SCRIPT.parent/'flaky_issues.py').read_text())
         (self.work/'Makefile').write_text(MAKEFILE)
         self.push('first')
         # The running copy: the script of this checkout, outside the clone.
@@ -49,7 +50,7 @@ class FullRunTests(unittest.TestCase):
         self.copy.write_text(SCRIPT.read_text())
         bin = tmp/'bin'
         bin.mkdir()
-        (bin/'gh').write_text('#!/bin/sh\necho "gh $*" >>"$TMP_CALLS"\n[ "$1 $2 $3" = "-R x/y issue" ] && [ "$4" = list ] && echo 12\nexit 0\n')
+        (bin/'gh').write_text('#!/bin/sh\necho "gh $*" >>"$TMP_CALLS"\ncase "$*" in *--label*|*"label list"*) echo "[]";; "-R x/y issue list"*) echo 12;; esac\nexit 0\n')
         (bin/'gh').chmod(0o755)
         self.env = {**PROCESS, 'PATH': '%s:%s' % (bin, os.environ['PATH']), 'MUXIFY_FULL_RUN_DIR': str(self.state),
                     'MUXIFY_FULL_RUN_GH_REPO': 'x/y', 'MUXIFY_FULL_RUN_CLONE_URL': str(self.origin),
@@ -75,6 +76,15 @@ class FullRunTests(unittest.TestCase):
         self.assertEqual(record['commit'], git(self.work, 'rev-parse', 'HEAD').strip())
         self.assertIn('would run: gh -R x/y issue comment 12 --body', result.stdout)
         self.assertIn('FAILED `suite.check`', result.stdout)
+
+    def test_a_flaky_check_alone_does_not_fail_the_run(self):
+        # make fails, as it does for an unexcused FLAKY check, but run.json has no failed check.
+        makefile = MAKEFILE.replace('"failed": ["suite.check"]', '"failed": []').replace('@test ! -e fail', '@false')
+        self.push('flaky only', {'Makefile': makefile})
+        result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(json.loads((self.state/'last-run.json').read_text())['passed'])
+        self.assertNotIn('Full verify failed on master', result.stdout)
 
     def test_master_with_another_script_runs_its_own_copy_once(self):
         self.push('new script', {'scripts/full-run.sh': '#!/bin/bash\necho "master copy, updated=$MUXIFY_FULL_RUN_UPDATED"\n'})

@@ -29,6 +29,18 @@ make verify SUITE="topics_cards_sidebar command_palette"
 
 The checks that fail run again, in `<suite>.rerun`. A rerun starts when the parallel pass has started every suite and at most 2 suites still run. When a check fails in a rerun that ran beside another suite, it runs once more, alone, after everything else, in `<suite>.alone`. When it passes in a rerun, the last lines name it as FLAKY. `make verify` fails when a check also fails in its last rerun, and that run was alone. It also fails when a check is FLAKY, unless a known-flake record excuses it: the check's first failure matches the record's symptom, and the check passed within the record's reruns, 1 for the rerun and 2 for the alone run too. A full run with a FLAKY check that no record excuses fails the verify gate. A FLAKY check depends on timing: find the cause, do not ignore it.
 
+## Flaky issues
+
+`make full-run` keeps one GitHub issue for each FLAKY check (`scripts/flaky_issues.py`). The issue is the work item of a person who fixes the flake. The same rules hold in muxify-mobile.
+
+- The issue has the label `flaky` (the run makes the label when it is missing), the title `Flaky: <check>`, and the marker `<!-- muxify-flaky: <check> -->` in its body. The `<check>` is the check of `run.json` without its package: `<suite>.<Class>.<test_name>`. The run finds the issue by the marker, so a check never has two issues.
+- Each full run that sees the check FLAKY rewrites the issue body: first seen, last seen, times seen, the first failure symptom, and the run and the master commit. It adds no comment. A run counts once.
+- When the issue is closed and the check is FLAKY again, the run reopens it with one comment that says the flake came back.
+- A person closes the issue with the PR that fixes the flake. The full run never closes an issue because the check passed.
+- A full run of every suite closes an open issue, with a comment, when its check is no longer a test in `scripts/verify/suites/`. A run that `MUXIFY_FULL_RUN_SUITES` or `SUITE=` limits closes none.
+- A FLAKY check goes to its own issue only. The issue "Full verify failed on master" is for a failed check only: the full run decides pass or fail from the failed checks of `run.json`, not from the exit status of `make verify-all`, which also fails on a FLAKY check that no known-flake record excuses.
+- `MUXIFY_FULL_RUN_DRY_RUN=1 make full-run` prints each `gh` command that writes and runs none.
+
 ## Known flakes
 
 A flake that no fix has ended yet has a known-flake record, `@known_flake(...)` from `sandbox.py`, beside the check's `@e2e(...)`. A failure of the harness that any check can show, such as an app that does not report ready, has its record on the harness function that raises it, such as `Sandbox.launch`. "Known-flake records" in `docs/testing.md` gives the fields and the rules. Before you treat a failed or FLAKY check as a regression, read its record. `run.py` prints each record that applies under the check's FAILED or FLAKY line, with the cause, the remedy, the reruns it may need and the `seen` value to write when it failed again. A failure that does not match the symptom is a new failure. Fix the flake when you can, and then delete its record.
