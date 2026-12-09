@@ -10,8 +10,8 @@ struct ChatListView: NSViewRepresentable {
     let entries: [ConversationEntry]
     let markers: [Marker]
     let turns: [Int: TurnSpan]
-    /// What each running sub-agent does now, by thread id.
-    let activity: [String: ThreadActivity]
+    /// The Host's list of the Pane's sub-agents, which says how each thread row stands.
+    let subagents: [Subagent]?
     let pending: [ChatRowItem]
     /// The conversation's scroll anchor key: a new one starts the list again.
     let anchorKey: String?
@@ -26,7 +26,7 @@ struct ChatListView: NSViewRepresentable {
     func updateNSView(_ container: ChatListContainer, context: Context) {
         container.chatView = chatView
         chatView.keyView = container
-        container.show(entries, markers, turns: turns, activity: activity, pending: pending, of: anchorKey, fontSize: fontSize)
+        container.show(entries, markers, turns: turns, subagents: subagents, pending: pending, of: anchorKey, fontSize: fontSize)
     }
 }
 
@@ -128,7 +128,7 @@ final class ChatListContainer: NSView {
     /// Shows the rows of the conversation that `key` names. A new one starts its list again, at the place the Chat View kept
     /// for it. The same one keeps the rows that did not change.
     func show(_ entries: [ConversationEntry], _ markers: [Marker], turns: [Int: TurnSpan] = [:],
-              activity: [String: ThreadActivity], pending: [ChatRowItem], of key: String?, fontSize: CGFloat) {
+              subagents: [Subagent]?, pending: [ChatRowItem], of key: String?, fontSize: CGFloat) {
         if key != shownKey || fontSize != self.fontSize {
             if key != shownKey {
                 pendingAnchor = chatView.anchor(for: key)
@@ -142,7 +142,7 @@ final class ChatListContainer: NSView {
             rows = []
         }
         let items = ChatRowItem.rows(entries: entries, markers: markers, turns: turns)
-        folded = ChatToolGroups.grouped(ChatSubagents.settled(items, activity: activity)) + pending
+        folded = ChatToolGroups.grouped(ChatSubagents.settled(items, subagents: subagents)) + pending
         render(keeping: currentKeep(), entries: entries)
     }
 

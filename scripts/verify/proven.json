@@ -333,11 +333,11 @@
   },
   "chat_view_harness.ChatViewHarness.test_the_status_line_counts_the_running_sub_agents_and_its_list_opens_one": {
     "swift": [
-      "ChatViewTests.testTheStatusLineCountsTheSubagentsThatRunAndTheLatestActivityOfEachWins",
-      "ChatSubagentsTests.testTheListHasEachRunningSubagentInOrderWithItsNameAndWhatItUses",
+      "ChatViewTests.testTheStatusLineCountsTheSubagentsThatTheHostsListSaysRunAndTheLatestListWins",
+      "ChatSubagentsTests.testTheListHasEachRunningSubagentUnderItsParentWithWhatItUses",
       "ChatSubagentsTests.testARunningRowSaysWhatItUsesAsAToolGroupDoesAndAFinishedOneSaysItsToolsAndTime",
       "ChatSubagentsTests.testTheStatusWordsCountAndSayNothingWithNone",
-      "ConversationFeedTests.testABackgroundSubagentGivesItsActivityAsItsTranscriptGrowsAndNoneAfterItsNoticeCame",
+      "ConversationFeedTests.testABackgroundSubagentIsInTheListWithWhatItDoesUntilItsNoticeCame",
       "ChatViewTests.testAThreadOpensOverItsParentGoesBackAndANewConversationOfThePaneClosesIt"
     ],
     "asserts": "the Status line counts the running sub-agents until their notices come, the list names each with what it uses, and a pick opens its thread with a way back"

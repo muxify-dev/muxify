@@ -384,11 +384,11 @@ One row of the Chat View that stands for a run of two or more tool calls with no
 _Avoid_: tool run, tool batch, fold
 
 **Thread activity**:
-What a running sub-agent does now, read from the sub-agent's own Transcript: how many tool calls finished and the call that has no result yet. The Host sends it as a `thread_activity` item of the Conversation Feed each time that Transcript grows, and the latest one for a thread replaces the ones before. A thread row shows it in the words of a Tool group.
+What a running sub-agent does now, read from the sub-agent's own Transcript or sent by its Chat Adapter: how many tool calls finished and the call that has no result yet. It is part of each element of the Host's `subagents` list. A client that does not declare `subagents` gets it as a `thread_activity` item for each running sub-agent of the Pane's Agent. A thread row shows it in the words of a Tool group.
 _Avoid_: sub-agent progress, thread status
 
 **Active sub-agent**:
-A sub-agent of the conversation that still runs. Its call has no result, or its result is only the launch of a background task and no Notice has named its thread (a Notice's `task_id` is the thread's id). The Status line of the Chat View counts the active sub-agents and lists them.
+A sub-agent of the conversation, at any depth, that the Host's list says runs. Its call has no result. Or its result is the launch of a background sub-agent, and no Notice named it yet, or it wrote after its latest Notice, or it waits on its own background shell or Monitor. The Host sends the list of every sub-agent as the `subagents` item of the Conversation Feed. The Status line of the Chat View counts the active sub-agents and lists them, each under its parent. An app holds no rule of its own (ADR 0131).
 _Avoid_: running agent, live thread
 
 ### Layout

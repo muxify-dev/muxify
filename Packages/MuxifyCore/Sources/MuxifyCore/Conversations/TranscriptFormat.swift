@@ -21,11 +21,26 @@ enum TranscriptItem {
     case turnStart(at: Date?)
     /// A duration record with no outcome keeps the last outcome of the turn, or gives it `done`.
     case turnEnd(TurnSpan.End?, at: Date?, duration: TurnDuration = .elapsed)
+    /// What a record says of the Agent's background tasks, or that the Agent wrote it. It makes no Entry.
+    case task(TaskEvent)
 
     enum TurnDuration {
         case recorded(Int?)
         case elapsed
     }
+}
+
+/// What a record of a Transcript says that the Host's rule of which sub-agents run reads (`SubagentRun`). Only Claude
+/// Code writes these facts.
+enum TaskEvent: Equatable {
+    /// The Agent wrote a user or an assistant record at this time: it works then.
+    case wrote(Date?)
+    /// A background shell or a Monitor started. A Monitor that is not persistent ends at `deadline` at the latest.
+    case launched(String, deadline: Date?)
+    /// A task notification named the task. `ended`: it says that the task ended, with a status or as a Monitor that expired.
+    case notified(String, ended: Bool, at: Date?)
+    /// A `TaskStop` stopped the task.
+    case stopped(String)
 }
 
 /// What a line decoder keeps from one record for a record that comes later.
@@ -91,10 +106,14 @@ enum TranscriptFormat {
             }
         }
         if type == "attachment" { return claudeQueuedPrompt(record, &memory) }
-        if keepHandback(record["origin"], in: &memory) { return [] }
-        guard let type, type == "user" || type == "assistant", record["isMeta"] as? Bool != true,
-              let message = record["message"] as? [String: Any], message["role"] as? String == type else { return [] }
+        guard let type, type == "user" || type == "assistant" else {
+            _ = keepHandback(record["origin"], in: &memory)
+            return []
+        }
         let at = date(record["timestamp"])
+        let facts = claudeTaskFacts(record, type: type, memory, at: at)
+        if keepHandback(record["origin"], in: &memory) { return facts }
+        guard record["isMeta"] as? Bool != true, let message = record["message"] as? [String: Any], message["role"] as? String == type else { return facts }
         let role: Entry.Role = type == "user" ? .user : .assistant
         let isSummary = record["isCompactSummary"] as? Bool == true
         // Claude Code writes a finished background task or an automatic continuation as user text. It belongs to
@@ -119,8 +138,8 @@ enum TranscriptFormat {
         case "end_turn" where role == .assistant: [.turnEnd(.done, at: at)]
         default: []
         }
-        if let text = message["content"] as? String { return errorMarker + words(text) + end }
-        return errorMarker + (message["content"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
+        if let text = message["content"] as? String { return facts + errorMarker + words(text) + end }
+        return facts + errorMarker + (message["content"] as? [[String: Any]] ?? []).flatMap { part -> [TranscriptItem] in
             switch part["type"] as? String {
             case "text":
                 return (part["text"] as? String).map(words) ?? []
@@ -139,6 +158,33 @@ enum TranscriptFormat {
         } + end
     }
 
+    /// The task facts of a user or an assistant record: that the Agent wrote it, and what its tool result says of a
+    /// background task. Claude Code puts the result's fields in `toolUseResult`: a background shell's `backgroundTaskId`, a
+    /// Monitor's `taskId`, `timeoutMs` and `persistent`, and the `task_id` that a `TaskStop` stopped.
+    private static func claudeTaskFacts(_ record: [String: Any], type: String, _ memory: TranscriptMemory, at: Date?) -> [TranscriptItem] {
+        var facts: [TranscriptItem] = [.task(.wrote(at))]
+        // A task's notification, also a Monitor's event that is no Notice, and also the meta record that Claude Code writes
+        // when it wakes an idle sub-agent for its own task.
+        if type == "user", (record["origin"] as? [String: Any])?["kind"] as? String == "task-notification" {
+            facts += ClaudeHarnessRecord.notified(in: text(of: (record["message"] as? [String: Any])?["content"]), at: at)
+        }
+        guard let result = record["toolUseResult"] as? [String: Any] else { return facts }
+        let calls = ((record["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? [])
+            .compactMap { $0["type"] as? String == "tool_result" ? $0["tool_use_id"] as? String : nil }
+        let tool = calls.first.flatMap { memory.toolNames[$0] }
+        if let task = result["backgroundTaskId"] as? String {
+            facts.append(.task(.launched(task, deadline: nil)))
+        } else if tool == "Monitor", let task = result["taskId"] as? String {
+            let persistent = result["persistent"] as? Bool ?? false
+            let timeout = (result["timeoutMs"] as? NSNumber)?.doubleValue
+            let deadline = persistent ? nil : timeout.flatMap { ms in at.map { $0.addingTimeInterval(ms / 1000) } }
+            facts.append(.task(.launched(task, deadline: deadline)))
+        } else if tool == "TaskStop", let task = result["task_id"] as? String {
+            facts.append(.task(.stopped(task)))
+        }
+        return facts
+    }
+
     /// Claude Code queues what arrives while it works. When it gives a queued text to the model during the turn, it writes
     /// the text only as a `queued_command` attachment, never as a user record, so the attachment is the one place it is.
     /// A prompt that a person sent opens a turn; an older Claude Code wrote no origin for it. A finished background task
@@ -152,8 +198,9 @@ enum TranscriptFormat {
         let at = date(record["timestamp"])
         switch attachment["commandMode"] as? String {
         case "task-notification":
-            guard let notice = ClaudeHarnessRecord(text, origin: origin), case .notice = notice else { return [] }
-            return notice.withHandback(from: &memory).items(at: at)
+            let notified = ClaudeHarnessRecord.notified(in: text, at: at)
+            guard let notice = ClaudeHarnessRecord(text, origin: origin), case .notice = notice else { return notified }
+            return notified + notice.withHandback(from: &memory).items(at: at)
         case "prompt":
             guard origin == nil || origin == "human", !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
             return claudePrompt(at: at, text: text)

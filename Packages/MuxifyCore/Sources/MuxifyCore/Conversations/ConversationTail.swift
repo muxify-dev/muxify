@@ -14,11 +14,13 @@ final class ConversationTail: @unchecked Sendable {
         var rewritten: [Int] = []
         /// The file got shorter, so the tail read it again from the start.
         var restarted = false
-        /// The running sub-agents whose activity is new or changed.
+        /// The whole list of the conversation's sub-agents, when any value in it changed.
+        var subagents: [Subagent]?
+        /// The running sub-agents of the Pane's Agent whose activity is new or changed, for a client without `subagents`.
         var activity: [ThreadActivity] = []
         var turns: [TurnSpan] = []
         fileprivate(set) var revision = 0
-        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && activity.isEmpty && turns.isEmpty }
+        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && subagents == nil && activity.isEmpty && turns.isEmpty }
         fileprivate var grew = false
     }
 
@@ -29,7 +31,12 @@ final class ConversationTail: @unchecked Sendable {
     private let opened: @Sendable () -> Void
     private var decoder: TranscriptDecoder
     private var threads: SubagentThreads
-    private var activity = ThreadActivityTracker()
+    /// Nil for a Claude sub-agent's own Transcript: the ledger of its session's Transcript follows it.
+    private var ledger: SubagentLedger?
+    /// A read of the sub-agents' files is queued after the read of this file.
+    private var subagentsQueued = false
+    /// Makes the list again when a Monitor's deadline passes.
+    private var deadline: DispatchWorkItem?
     private var offset: UInt64 = 0
     private var watcher: FolderWatcher?
     #if canImport(Darwin)
@@ -48,8 +55,13 @@ final class ConversationTail: @unchecked Sendable {
         self.kind = kind
         self.opened = opened
         queue = DispatchQueue(label: "dev.muxify.conversation-tail")
-        decoder = TranscriptDecoder(kind: kind, collectTurnUpdates: true)
+        decoder = TranscriptDecoder(kind: kind, collectTurnUpdates: true, collectTasks: true)
         threads = SubagentThreads(kind: kind, transcript: file)
+        ledger = Self.newLedger(file: file, kind: kind)
+    }
+
+    private static func newLedger(file: URL, kind: AgentKind) -> SubagentLedger? {
+        kind == .claude && SubagentThreads.isClaudeThread(file) ? nil : SubagentLedger()
     }
 
     /// Reads the file, then follows it. Observers added after this see the file as it was read.
@@ -64,6 +76,8 @@ final class ConversationTail: @unchecked Sendable {
     func stop() {
         queue.async { [self] in
             stopped = true
+            deadline?.cancel()
+            deadline = nil
             watcher?.stop()
             watcher = nil
             #if canImport(Darwin)
@@ -88,8 +102,11 @@ final class ConversationTail: @unchecked Sendable {
 
     var runningTurn: TurnSpan? { decoder.runningTurn }
 
-    /// The activity of each running sub-agent so far. On the tail's queue.
-    var threadActivity: [ThreadActivity] { activity.current }
+    /// Every sub-agent of the conversation at every depth, as the Host's rule says it stands. On the tail's queue.
+    var subagents: [Subagent] { ledger?.list ?? [] }
+
+    /// The activity of each running sub-agent of the Pane's Agent so far, for a client without `subagents`. On the tail's queue.
+    var threadActivity: [ThreadActivity] { ledger?.threadActivity ?? [] }
 
     /// Calls `handler`, on the tail's queue, after each change. Returns what `stopObserving` takes.
     func observe(_ handler: @escaping (Change) -> Void) -> Int {
@@ -119,11 +136,47 @@ final class ConversationTail: @unchecked Sendable {
             if index < announcedEntries && !restarted { change.rewritten.append(index) }
         }
         change.rewritten.sort()
-        change.activity = activity.update(running: SubagentRun.running(in: decoder.entries), files: threads.files, kind: kind)
+        let tasks = decoder.takeTasks()
+        if ledger != nil {
+            ledger?.foldPane(entries: decoder.entries, tasks: tasks)
+            queueSubagents()
+        }
         announcedEntries = decoder.entries.count
         announcedMarkers = decoder.markers.count
         guard !change.isEmpty else { return }
         revision += 1
+        change.revision = revision
+        for handler in observers.values { handler(change) }
+    }
+
+    /// Reads the sub-agents' files after the observers heard of this file's change, so that a long first read of a session's
+    /// sub-agents does not hold back the Pane's Entries. One read serves the updates queued before it runs.
+    private func queueSubagents() {
+        guard !subagentsQueued else { return }
+        subagentsQueued = true
+        queue.async { [self] in
+            subagentsQueued = false
+            refreshSubagents()
+        }
+    }
+
+    private func refreshSubagents() {
+        guard !stopped, ledger != nil else { return }
+        threads.scan()
+        let now = Date()
+        let before = Dictionary((ledger?.threadActivity ?? []).map { ($0.thread, $0) }, uniquingKeysWith: { $1 })
+        let changed = ledger?.refresh(threads: threads.found, now: now) ?? false
+        let activity = (ledger?.threadActivity ?? []).filter { before[$0.thread] != $0 }
+        deadline?.cancel()
+        deadline = nil
+        if let next = ledger?.nextDeadline {
+            let work = DispatchWorkItem { [weak self] in self?.queueSubagents() }
+            deadline = work
+            queue.asyncAfter(deadline: .now() + max(0, next.timeIntervalSince(now)) + 0.05, execute: work)
+        }
+        guard changed || !activity.isEmpty else { return }
+        revision += 1
+        var change = Change(subagents: changed ? ledger?.list : nil, activity: activity)
         change.revision = revision
         for handler in observers.values { handler(change) }
     }
@@ -135,9 +188,11 @@ final class ConversationTail: @unchecked Sendable {
     /// A file that got shorter starts again from 0, with a new decoder. Whether it did.
     private func rewindIfShorter() -> Bool {
         guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size]) as? UInt64, size < offset else { return false }
-        decoder = TranscriptDecoder(kind: kind, collectTurnUpdates: true)
+        decoder = TranscriptDecoder(kind: kind, collectTurnUpdates: true, collectTasks: true)
         threads = SubagentThreads(kind: kind, transcript: file)
-        activity = ThreadActivityTracker()
+        ledger = Self.newLedger(file: file, kind: kind)
+        deadline?.cancel()
+        deadline = nil
         offset = 0
         announcedEntries = 0
         announcedMarkers = 0

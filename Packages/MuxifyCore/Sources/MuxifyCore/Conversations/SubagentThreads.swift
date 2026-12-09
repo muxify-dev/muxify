@@ -1,5 +1,17 @@
 import Foundation
 
+/// A sub-agent that `SubagentThreads` found: its thread, the call that started it, and its own Transcript file.
+struct FoundThread: Equatable {
+    let ref: ThreadRef
+    /// The id of the call that started it, in its parent's Transcript.
+    let call: String
+    /// The sub-agent whose Transcript holds the call. Nil when the followed Transcript holds it.
+    let parent: String?
+    /// The kind of sub-agent that the call asked for, else the Agent's name.
+    let name: String
+    let file: URL
+}
+
 /// Finds the sub-agent conversation that each tool call of a Transcript started. The vendors keep the link outside the
 /// Transcript's records, so this reads the folder around the file. It remembers what it read, so asking again as the
 /// Transcript grows costs a folder listing, not a read of every file.
@@ -9,8 +21,8 @@ struct SubagentThreads {
     /// Claude Code: the `.meta.json` files read, and the thread that each gave, by the call that started it.
     private var readMetas: Set<String> = []
     private var byCall: [String: ThreadRef] = [:]
-    /// The Transcript file of each thread found, by thread id.
-    private(set) var files: [String: URL] = [:]
+    /// Each sub-agent found, in the order found. For Claude Code, every sub-agent of the session at every depth.
+    private(set) var found: [FoundThread] = []
     /// Codex: the parent's id, and the `session_meta` of each rollout that was read, which never changes.
     private var parentID: String?
     private var rolloutMetas: [URL: [String: Any]] = [:]
@@ -18,6 +30,18 @@ struct SubagentThreads {
     init(kind: AgentKind, transcript: URL) {
         self.kind = kind
         self.transcript = transcript
+    }
+
+    /// Claude Code keeps every sub-agent of a session, at any depth, in one folder: `<session>/subagents/`, beside the
+    /// session's `<session>.jsonl`. A sub-agent's own Transcript, `<session>/subagents/agent-<id>.jsonl`, is in it.
+    static func claudeFolder(of transcript: URL) -> URL {
+        isClaudeThread(transcript) ? transcript.deletingLastPathComponent()
+            : transcript.deletingPathExtension().appendingPathComponent("subagents")
+    }
+
+    /// The file is a Claude sub-agent's own Transcript, not a session's.
+    static func isClaudeThread(_ file: URL) -> Bool {
+        file.deletingLastPathComponent().lastPathComponent == "subagents" && file.lastPathComponent.hasPrefix("agent-")
     }
 
     /// The threads of each of `entries` that starts some and has none yet, by Entry index.
@@ -30,21 +54,34 @@ struct SubagentThreads {
         }
     }
 
-    /// `<session>/subagents/agent-<id>.meta.json` holds `toolUseId`, the call that started the sub-agent, and its
-    /// `description`. It exists while the sub-agent runs, when the parent's tool result does not name the agent yet.
-    private mutating func claude(_ calls: [Entry]) -> [Int: [ThreadRef]] {
-        let folder = transcript.deletingPathExtension().appendingPathComponent("subagents")
-        guard !calls.isEmpty, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return [:] }
-        for name in names where name.hasPrefix("agent-") && name.hasSuffix(".meta.json") && !readMetas.contains(name) {
+    /// Reads the `.meta.json` files that came since the last look. For Claude Code only: a Codex sub-agent is found from
+    /// its call.
+    mutating func scan() {
+        guard kind == .claude else { return }
+        let folder = Self.claudeFolder(of: transcript)
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names.sorted() where name.hasPrefix("agent-") && name.hasSuffix(".meta.json") && !readMetas.contains(name) {
             // A file that is half written does not parse yet, and is read again.
             guard let data = FileManager.default.contents(atPath: folder.appendingPathComponent(name).path),
                   let meta = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let call = meta["toolUseId"] as? String else { continue }
             readMetas.insert(name)
             let id = String(name.dropFirst("agent-".count).dropLast(".meta.json".count))
-            byCall[call] = ThreadRef(id: id, kind: .claude, title: meta["description"] as? String ?? "")
-            files[id] = folder.appendingPathComponent("agent-\(id).jsonl")
+            let ref = ThreadRef(id: id, kind: .claude, title: meta["description"] as? String ?? "")
+            byCall[call] = ref
+            found.append(FoundThread(ref: ref, call: call, parent: meta["parentAgentId"] as? String,
+                                     name: meta["agentType"] as? String ?? AgentKind.claude.displayName,
+                                     file: folder.appendingPathComponent("agent-\(id).jsonl")))
         }
+    }
+
+    /// `<session>/subagents/agent-<id>.meta.json` holds `toolUseId`, the call that started the sub-agent, its
+    /// `description`, its `agentType` and, for a sub-agent that another one started, `parentAgentId`. It exists while the
+    /// sub-agent runs, when the parent's tool result does not name the agent yet. The call is unique, so a sub-agent's own
+    /// Transcript finds the sub-agents that it started from the same folder.
+    private mutating func claude(_ calls: [Entry]) -> [Int: [ThreadRef]] {
+        guard !calls.isEmpty else { return [:] }
+        scan()
         guard !byCall.isEmpty else { return [:] }
         return Dictionary(uniqueKeysWithValues: calls.compactMap { entry in
             entry.call.flatMap { byCall[$0] }.map { (entry.index, [$0]) }
@@ -55,11 +92,11 @@ struct SubagentThreads {
     /// `session_meta` that has its `id`, its `parent_thread_id` and its `agent_path`, `/root/<task_name>`. A child never
     /// starts before its parent, so the scan covers the parent's day and the days after it.
     private mutating func codex(_ calls: [Entry]) -> [Int: [ThreadRef]] {
-        let spawns: [(index: Int, name: String)] = calls.compactMap { entry in
+        let spawns: [(index: Int, call: String?, name: String)] = calls.compactMap { entry in
             guard entry.tool == "spawn_agent",
                   let input = try? JSONSerialization.jsonObject(with: Data(entry.text.utf8)) as? [String: Any],
                   let task = input["task_name"] as? String, let name = task.split(separator: "/").last else { return nil }
-            return (entry.index, String(name))
+            return (entry.index, entry.call, String(name))
         }
         guard !spawns.isEmpty else { return [:] }
         if parentID == nil { parentID = sessionMeta(of: transcript)?["id"] as? String }
@@ -71,8 +108,11 @@ struct SubagentThreads {
                   let id = meta["id"] as? String, let path = meta["agent_path"] as? String,
                   let name = path.split(separator: "/").last.map(String.init),
                   let spawn = unclaimed.firstIndex(where: { $0.name == name }) else { continue }
-            found[unclaimed[spawn].index] = [ThreadRef(id: id, kind: .codex, title: name)]
-            files[id] = rollout
+            let ref = ThreadRef(id: id, kind: .codex, title: name)
+            found[unclaimed[spawn].index] = [ref]
+            if let call = unclaimed[spawn].call {
+                self.found.append(FoundThread(ref: ref, call: call, parent: nil, name: AgentKind.codex.displayName, file: rollout))
+            }
             unclaimed.remove(at: spawn)
             if unclaimed.isEmpty { break }
         }

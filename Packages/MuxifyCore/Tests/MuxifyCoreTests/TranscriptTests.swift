@@ -305,9 +305,14 @@ final class TranscriptTests: XCTestCase {
         var decoder = TranscriptDecoder(kind: .claude)
         decoder.append(jsonLines(Array(queuedNoticeRecords.prefix(3))) + Data("\n".utf8))
         decoder.attach([thread], toEntryAt: 1)
-        XCTAssertEqual(SubagentRun.running(in: decoder.entries), [thread], "a background launch runs until its notice")
+        func runs() -> Bool {
+            var facts = TranscriptFacts()
+            decoder.entries.forEach { facts.add($0) }
+            return SubagentRun.isRunning(call: facts.calls["toolu_012h"]!, lastNotice: facts.notified[thread.id], lastOwn: nil, waits: false)
+        }
+        XCTAssertTrue(runs(), "a background launch runs until its notice")
         decoder.append(Data((queuedNoticeRecords[3] + "\n").utf8))
-        XCTAssertEqual(SubagentRun.running(in: decoder.entries), [])
+        XCTAssertFalse(runs())
     }
 
     func testASubagentsNoticeOpensToTheReportItHandedBackInEitherShape() {

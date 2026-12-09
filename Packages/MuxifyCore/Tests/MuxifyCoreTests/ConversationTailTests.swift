@@ -32,6 +32,40 @@ private struct ClaudeFile {
 
     static let compact = #"{"type":"system","subtype":"compact_boundary"}"# + "\n"
 
+    /// `record` with the time `at`, as every record that Claude Code writes has one. It replaces the record's own time:
+    /// JSONSerialization keeps the last of two equal keys on a Mac and the first on Linux.
+    static func stamped(_ record: String, _ at: Date) -> String {
+        let time = at.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
+        let own = record.replacingOccurrences(of: #""timestamp":"[^"]*","#, with: "", options: .regularExpression)
+        return #"{"timestamp":"\#(time)","# + own.dropFirst()
+    }
+
+    /// A sub-agent's background shell: its call, and the result that names its task.
+    static func backgroundShell(_ id: String, task: String) -> String {
+        toolUse(id, "Bash", input: #"{"command":"make test","run_in_background":true}"#)
+            + #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\#(id)","content":"Command running in background with ID: \#(task)"}]},"toolUseResult":{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":"\#(task)"}}"# + "\n"
+    }
+
+    /// A sub-agent's Monitor: its call, and the result that names its task and its timeout.
+    static func monitor(_ id: String, task: String, timeoutMs: Int, persistent: Bool = false) -> String {
+        toolUse(id, "Monitor", input: #"{"command":"tail -f log","description":"watch the log"}"#)
+            + #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\#(id)","content":"Monitor started (task \#(task))"}]},"toolUseResult":{"taskId":"\#(task)","timeoutMs":\#(timeoutMs),"persistent":\#(persistent)}}"# + "\n"
+    }
+
+    /// A task notification that Claude Code queues while the Agent works: `body` is `<status>…</status>` for a task that
+    /// ended, `<event>…</event>` for a Monitor's event.
+    static func queuedNotification(task: String, _ body: String) -> String {
+        let text = "<task-notification>\n<task-id>\(task)</task-id>\n\(body)\n<summary>Background command done</summary>\n</task-notification>"
+        let prompt = try! String(decoding: JSONSerialization.data(withJSONObject: text, options: .fragmentsAllowed), as: UTF8.self)
+        return #"{"type":"attachment","attachment":{"type":"queued_command","prompt":\#(prompt),"commandMode":"task-notification","origin":{"kind":"task-notification"}}}"# + "\n"
+    }
+
+    /// The `.meta.json` that Claude Code writes beside a sub-agent's own Transcript.
+    static func meta(call: String, description: String, parent: String? = nil, type: String = "general-purpose") -> Data {
+        let nested = parent.map { #","parentAgentId":"\#($0)","spawnDepth":2"# } ?? #","spawnDepth":1"#
+        return Data(#"{"agentType":"\#(type)","description":"\#(description)","toolUseId":"\#(call)"\#(nested)}"#.utf8)
+    }
+
     /// `count` Entries: a prompt and an answer, again and again.
     static func exchange(_ count: Int, from first: Int = 0) -> String {
         (first..<first + count).map { line($0 % 2 == 0 ? "user" : "assistant", "entry \($0)") }.joined()
@@ -163,7 +197,12 @@ private final class Received: @unchecked Sendable {
     func add(_ items: [ConversationItem]) { lock.lock(); stored += items; lock.unlock() }
     var items: [ConversationItem] { lock.lock(); defer { lock.unlock() }; return stored }
     var entries: [ConversationEntry] { items.compactMap { if case .entry(let entry) = $0 { entry } else { nil } } }
+    /// Each `subagents` item, in order.
+    var subagents: [[Subagent]] { items.compactMap { if case .subagents(let list) = $0 { list } else { nil } } }
+    /// Each `thread_activity` item, in order.
     var activity: [ThreadActivity] { items.compactMap { if case .threadActivity(let activity) = $0 { activity } else { nil } } }
+    /// Whether the latest list says that the sub-agent runs. Nil while no list has it.
+    func running(_ thread: String) -> Bool? { subagents.last?.first { $0.thread == thread }?.running }
     var heads: [ConversationHead] { items.compactMap { if case .head(let head) = $0 { head } else { nil } } }
 }
 
@@ -193,9 +232,123 @@ final class ConversationFeedTests: XCTestCase {
     }
 
     private func subscribe(_ feed: ConversationFeed, after: Int? = nil, have: String? = nil,
-                           starts: Bool = true) -> (ConversationFeed.Subscription, Received) {
+                           starts: Bool = true, subagents: Bool = false) -> (ConversationFeed.Subscription, Received) {
         let received = Received()
-        return (feed.subscribe(.pane("%1"), after: after, have: have, starts: starts) { received.add($0) }, received)
+        return (feed.subscribe(.pane("%1"), after: after, have: have, starts: starts, subagents: subagents) { received.add($0) }, received)
+    }
+
+    /// A Pane whose Agent started the background sub-agent `a1` at `at`, whose own Transcript has one record then.
+    private func launched(_ id: String, at: Date) throws -> (parent: ClaudeFile, child: ClaudeFile) {
+        let parent = transcript(id)
+        try parent.append(ClaudeFile.stamped(ClaudeFile.line("user", "go"), at)
+                          + ClaudeFile.stamped(ClaudeFile.toolUse("toolu_A", "Agent", input: #"{"prompt":"look","subagent_type":"Explore"}"#), at)
+                          + ClaudeFile.stamped(ClaudeFile.toolResult("toolu_A", "Async agent launched successfully. agentId: a1"), at))
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        let child = ClaudeFile(url: subagents.appendingPathComponent("agent-a1.jsonl"))
+        try child.append(ClaudeFile.stamped(ClaudeFile.line("user", "look"), at.addingTimeInterval(1)))
+        try ClaudeFile.meta(call: "toolu_A", description: "look around", type: "Explore").write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
+        return (parent, child)
+    }
+
+    private func feed(following parent: ClaudeFile, _ id: String) -> ConversationFeed {
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: id, file: parent))
+        return feed
+    }
+
+    func testASubagentThatWritesAfterItsNoticeRunsAgainUntilItsNextNotice() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-w1", at: t0)
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), t0.addingTimeInterval(10)))
+        let feed = feed(following: parent, "c-w1")
+        let (subscription, received) = subscribe(feed, subagents: true)
+        defer { subscription.cancel() }
+        eventually("the list says that a1 stopped at its Notice") { received.running("a1") == false }
+
+        // Its own background task woke it: it writes after the Notice.
+        try child.append(ClaudeFile.stamped(ClaudeFile.line("assistant", "the build ended, I go on"), t0.addingTimeInterval(20)))
+        eventually("a1 runs again") { received.running("a1") == true }
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), t0.addingTimeInterval(30)))
+        eventually("a1 stops at its second Notice") { received.running("a1") == false }
+        XCTAssertEqual(received.subagents.last, [Subagent(thread: "a1", title: "look around", name: "Explore", running: false)])
+    }
+
+    func testASubagentThatWaitsOnItsOwnBackgroundShellRunsUntilTheShellsNotice() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-w2", at: t0)
+        try child.append(ClaudeFile.backgroundShell("t1", task: "bsh1").split(separator: "\n").map { ClaudeFile.stamped(String($0) + "\n", t0.addingTimeInterval(2)) }.joined())
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), t0.addingTimeInterval(10)))
+        let feed = feed(following: parent, "c-w2")
+        let (subscription, received) = subscribe(feed, subagents: true)
+        defer { subscription.cancel() }
+        eventually("the list") { !received.subagents.isEmpty }
+        XCTAssertEqual(received.running("a1"), true, "a sub-agent that waits on its own open shell stopped at its Notice")
+
+        try child.append(ClaudeFile.stamped(ClaudeFile.queuedNotification(task: "bsh1", "<status>completed</status>"), t0.addingTimeInterval(15)))
+        eventually("a1 stops when its shell's notification came") { received.running("a1") == false }
+    }
+
+    func testASubagentThatWaitsOnAMonitorStopsWhenTheMonitorExpires() throws {
+        // By its event.
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-w3", at: t0)
+        try child.append(ClaudeFile.monitor("t1", task: "m1", timeoutMs: 1_800_000).split(separator: "\n").map { ClaudeFile.stamped(String($0) + "\n", t0.addingTimeInterval(2)) }.joined())
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), t0.addingTimeInterval(10)))
+        let feed = feed(following: parent, "c-w3")
+        let (subscription, received) = subscribe(feed, subagents: true)
+        defer { subscription.cancel() }
+        eventually("the list") { !received.subagents.isEmpty }
+        XCTAssertEqual(received.running("a1"), true, "a sub-agent that waits on its own Monitor stopped at its Notice")
+        try child.append(ClaudeFile.stamped(ClaudeFile.queuedNotification(task: "m1", "<event>[Monitor expired after 30m]</event>"), t0.addingTimeInterval(20)))
+        eventually("a1 stops at the Monitor's expired event") { received.running("a1") == false }
+
+        // By its deadline, with no record: the Host makes the list again then.
+        let now = Date()
+        let (late, lateChild) = try launched("c-w4", at: now)
+        try lateChild.append(ClaudeFile.monitor("t1", task: "m2", timeoutMs: 2500).split(separator: "\n").map { ClaudeFile.stamped(String($0) + "\n", now) }.joined())
+        // After the sub-agent's last record (`launched` writes one a second after its start).
+        try late.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), now.addingTimeInterval(1.2)))
+        let lateFeed = self.feed(following: late, "c-w4")
+        let (lateSubscription, lateReceived) = subscribe(lateFeed, subagents: true)
+        defer { lateSubscription.cancel() }
+        eventually("the list") { !lateReceived.subagents.isEmpty }
+        XCTAssertEqual(lateReceived.running("a1"), true, "a sub-agent that waits on its own Monitor stopped at its Notice")
+        eventually("a1 stops when its Monitor's timeout passed") { lateReceived.running("a1") == false }
+    }
+
+    func testANestedSubagentIsAThreadOfItsParentsChatAndInTheListUnderItsParent() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-n1", at: t0)
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        try child.append(ClaudeFile.stamped(ClaudeFile.toolUse("toolu_B", "Agent", input: #"{"prompt":"dig","subagent_type":"Explore"}"#), t0.addingTimeInterval(2)))
+        try ClaudeFile(url: subagents.appendingPathComponent("agent-b2.jsonl")).append(ClaudeFile.stamped(ClaudeFile.line("user", "dig"), t0.addingTimeInterval(3)))
+        try ClaudeFile.meta(call: "toolu_B", description: "dig deeper", parent: "a1", type: "Explore").write(to: subagents.appendingPathComponent("agent-b2.meta.json"))
+        let feed = feed(following: parent, "c-n1")
+        let (subscription, received) = subscribe(feed, subagents: true)
+        defer { subscription.cancel() }
+        eventually("both sub-agents in the list") { received.subagents.last?.count == 2 }
+        XCTAssertEqual(received.subagents.last, [Subagent(thread: "a1", title: "look around", name: "Explore", running: true,
+                                                          now: .init(tool: "Agent", summary: "dig")),
+                                                 Subagent(thread: "b2", parent: "a1", title: "dig deeper", name: "Explore", running: true)])
+
+        let thread = Received()
+        let threadSubscription = feed.subscribe(.thread(id: "a1", kind: .claude, parent: "c-n1"), after: nil, have: nil, subagents: true) { thread.add($0) }
+        defer { threadSubscription.cancel() }
+        eventually("the call in a1's chat has its thread") { thread.entries.contains { !$0.entry.threads.isEmpty } }
+        XCTAssertEqual(thread.entries.last { !$0.entry.threads.isEmpty }?.entry.threads, [ThreadRef(id: "b2", kind: .claude, title: "dig deeper")])
+        XCTAssertEqual(thread.subagents, [], "a sub-agent's chat got a list: the Pane's has every depth")
+    }
+
+    func testAClientThatDidNotAskForTheListGetsNone() throws {
+        let (parent, _) = try launched("c-n2", at: Date(timeIntervalSince1970: 1_800_000_000))
+        let feed = feed(following: parent, "c-n2")
+        let (asked, askedReceived) = subscribe(feed, subagents: true)
+        defer { asked.cancel() }
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the list to the client that asked") { askedReceived.running("a1") == true }
+        eventually("the Entries") { received.entries.count == 3 }
+        XCTAssertEqual(received.subagents, [])
     }
 
     func testOpeningGivesTheHeadAndTheLastEntriesAndThenWhatTheAgentWrites() throws {
@@ -500,7 +653,7 @@ final class ConversationFeedTests: XCTestCase {
         eventually("the thread's append") { threadReceived.entries.count == 3 }
     }
 
-    func testABackgroundSubagentGivesItsActivityAsItsTranscriptGrowsAndNoneAfterItsNoticeCame() throws {
+    func testABackgroundSubagentIsInTheListWithWhatItDoesUntilItsNoticeCame() throws {
         let parent = transcript("c-3")
         try parent.append(ClaudeFile.line("user", "go") + ClaudeFile.toolUse("toolu_A", "Agent", input: #"{"prompt":"look"}"#)
                           + ClaudeFile.toolResult("toolu_A", "Async agent launched successfully. agentId: a1"))
@@ -510,21 +663,60 @@ final class ConversationFeedTests: XCTestCase {
         try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
         let feed = ConversationFeed(roots: roots)
         feed.update(snapshot(conversation: "c-3", file: parent))
-        let (subscription, received) = subscribe(feed)
+        let (subscription, received) = subscribe(feed, subagents: true)
         defer { subscription.cancel() }
-        eventually("the running tool") { received.activity.last == ThreadActivity(thread: "a1", tools: 0, now: .init(tool: "Bash", summary: "make test")) }
+        func a1(tools: Int, now: Subagent.Now? = nil, running: Bool = true) -> [Subagent] {
+            [Subagent(thread: "a1", title: "look around", name: "Claude Code", running: running, tools: tools, now: now)]
+        }
+        eventually("the running tool") { received.subagents.last == a1(tools: 0, now: .init(tool: "Bash", summary: "make test")) }
 
         try child.append(ClaudeFile.toolResult("t1", "done") + ClaudeFile.toolUse("t2", "Read", input: #"{"file_path":"/tmp/a"}"#))
-        eventually("a tool done and the next one running") { received.activity.last == ThreadActivity(thread: "a1", tools: 1, now: .init(tool: "Read", summary: "/tmp/a")) }
+        eventually("a tool done and the next one running") { received.subagents.last == a1(tools: 1, now: .init(tool: "Read", summary: "/tmp/a")) }
         try child.append(ClaudeFile.toolResult("t2", "done"))
-        eventually("idle") { received.activity.last == ThreadActivity(thread: "a1", tools: 2) }
+        eventually("idle") { received.subagents.last == a1(tools: 2) }
+
+        try parent.append(ClaudeFile.notice(taskID: "a1"))
+        eventually("done at its notice") { received.subagents.last == a1(tools: 2, running: false) }
+        XCTAssertFalse(zip(received.subagents, received.subagents.dropFirst()).contains { $0 == $1 }, "the Host sent a list that did not change")
+        XCTAssertEqual(received.activity, [], "a client that declared `subagents` got `thread_activity`")
+        let late = Received()
+        let again = feed.subscribe(.pane("%1"), after: nil, have: nil, subagents: true) { late.add($0) }
+        defer { again.cancel() }
+        eventually("a new subscriber's open") { late.entries.count == 4 }
+        XCTAssertEqual(late.subagents.last, a1(tools: 2, running: false), "an open did not send the whole list")
+    }
+
+    /// A client from before ADR 0131 (the released phone app) did not declare `subagents`: it gets the `thread_activity` items
+    /// of ADR 0119, as a Host before ADR 0131 sent them, and no list.
+    func testAClientWithoutSubagentsGetsThreadActivityAsBeforeAndNoList() throws {
+        let parent = transcript("c-3o")
+        try parent.append(ClaudeFile.line("user", "go") + ClaudeFile.toolUse("toolu_A", "Agent", input: #"{"prompt":"look"}"#)
+                          + ClaudeFile.toolResult("toolu_A", "Async agent launched successfully. agentId: a1"))
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        let child = ClaudeFile(url: subagents.appendingPathComponent("agent-a1.jsonl"))
+        try child.append(ClaudeFile.line("user", "look") + ClaudeFile.toolUse("t1", "Bash", input: #"{"command":"make test"}"#))
+        try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot(conversation: "c-3o", file: parent))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        let running = ThreadActivity(thread: "a1", tools: 0, now: .init(tool: "Bash", summary: "make test"))
+        eventually("the running tool") { received.activity.last == running }
+
+        try child.append(ClaudeFile.toolResult("t1", "done") + ClaudeFile.toolUse("t2", "Read", input: #"{"file_path":"/tmp/a"}"#))
+        let next = ThreadActivity(thread: "a1", tools: 1, now: .init(tool: "Read", summary: "/tmp/a"))
+        eventually("a tool done and the next one running") { received.activity.last == next }
+        try child.append(ClaudeFile.toolResult("t2", "done"))
+        let idle = ThreadActivity(thread: "a1", tools: 2)
+        eventually("idle") { received.activity.last == idle }
+        XCTAssertEqual(received.activity, [running, next, idle], "an item for each change, and only for a change")
 
         try parent.append(ClaudeFile.notice(taskID: "a1"))
         eventually("the notice") { received.entries.last?.entry.notice?.taskID == "a1" }
-        let sent = received.activity.count
         try child.append(ClaudeFile.toolUse("t3", "Bash", input: "{}"))
         Thread.sleep(forTimeInterval: 1.5) // absence: the Host sends nothing, so there is nothing to wait for
-        XCTAssertEqual(received.activity.count, sent, "a thread whose task ended still sent its activity")
+        XCTAssertEqual(received.activity, [running, next, idle], "a thread whose task ended still sent its activity")
+        XCTAssertEqual(received.subagents, [], "a client that did not declare `subagents` got the list")
 
         let late = Received()
         let again = feed.subscribe(.pane("%1"), after: nil, have: nil) { late.add($0) }
@@ -533,7 +725,27 @@ final class ConversationFeedTests: XCTestCase {
         XCTAssertEqual(late.activity, [], "an open sent the activity of a thread that ended")
     }
 
-    func testASubagentWhoseCallHasAResultThatIsNotALaunchIsNotFollowed() throws {
+    func testAnOpenGivesAClientWithoutSubagentsTheActivityOfEachRunningSubagentOfThePane() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-3p", at: t0)
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        try child.append(ClaudeFile.stamped(ClaudeFile.toolUse("toolu_B", "Agent", input: #"{"prompt":"dig"}"#), t0.addingTimeInterval(2)))
+        try ClaudeFile(url: subagents.appendingPathComponent("agent-b2.jsonl")).append(ClaudeFile.stamped(ClaudeFile.line("user", "dig"), t0.addingTimeInterval(3)))
+        try ClaudeFile.meta(call: "toolu_B", description: "dig deeper", parent: "a1").write(to: subagents.appendingPathComponent("agent-b2.meta.json"))
+        let feed = feed(following: parent, "c-3p")
+        let (warm, warmed) = subscribe(feed, subagents: true)
+        defer { warm.cancel() }
+        eventually("both sub-agents in the list") { warmed.subagents.last?.count == 2 }
+
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the open") { !received.entries.isEmpty }
+        XCTAssertEqual(received.activity, [ThreadActivity(thread: "a1", tools: 0, now: .init(tool: "Agent", summary: "dig"))],
+                       "an open did not give the running sub-agent of the Pane, or gave a nested one")
+        XCTAssertEqual(received.subagents, [])
+    }
+
+    func testASubagentWhoseCallHasAResultThatIsNotALaunchDoesNotRun() throws {
         let parent = transcript("c-4")
         try parent.append(ClaudeFile.line("user", "go") + ClaudeFile.toolUse("toolu_A", "Agent", input: #"{"prompt":"look"}"#)
                           + ClaudeFile.toolResult("toolu_A", "It found 3 callers."))
@@ -542,11 +754,10 @@ final class ConversationFeedTests: XCTestCase {
         try Data(#"{"toolUseId":"toolu_A","description":"look around"}"#.utf8).write(to: subagents.appendingPathComponent("agent-a1.meta.json"))
         let feed = ConversationFeed(roots: roots)
         feed.update(snapshot(conversation: "c-4", file: parent))
-        let (subscription, received) = subscribe(feed)
+        let (subscription, received) = subscribe(feed, subagents: true)
         defer { subscription.cancel() }
-        eventually("the call Entry with its thread") { received.entries.contains { !$0.entry.threads.isEmpty } }
-        Thread.sleep(forTimeInterval: 1) // absence: the Host sends nothing, so there is nothing to wait for
-        XCTAssertEqual(received.activity, [])
+        eventually("the list") { received.running("a1") != nil }
+        XCTAssertEqual(received.subagents.last, [Subagent(thread: "a1", title: "look around", name: "Claude Code", running: false)])
     }
 
     func testASubagentOfAParentWhoseTranscriptIsOutsideTheFolderIsFoundFromThePathThePaneRecorded() throws {

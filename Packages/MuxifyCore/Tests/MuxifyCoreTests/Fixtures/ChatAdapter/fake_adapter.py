@@ -14,6 +14,8 @@ protocol describes, and can break on purpose.
   --die-after-hello CODE      exit with CODE at once after the hello, with `boom` on standard error
   --die-on-say-once           the first start of all: a say adds its Entry, then the process exits with no reply
   --log FILE                  append each request line that arrives
+  --activity                  Entry 1 is the tool call that starts Thread t1, and each follow of the conversation gets
+                              t1's `thread_activity` after its Entries
 """
 import json
 import os
@@ -25,7 +27,7 @@ conversation = args.pop()
 options = {}
 while args:
     key = args.pop(0)
-    if key in ("--approval", "--junk", "--die-on-say-once"):
+    if key in ("--approval", "--junk", "--die-on-say-once", "--activity"):
         options[key] = True
     else:
         options[key] = args.pop(0)
@@ -35,6 +37,8 @@ entries = [{"index": i, "role": "user" if i % 2 == 0 else "assistant", "text": "
            for i in range(int(options.get("--entries", "3")))]
 if len(entries) > 1:
     entries[1]["threads"] = [{"id": "t1", "kind": "fakeagent", "title": "Look around"}]
+    if "--activity" in options:
+        entries[1].update(role="tool_call", tool="spawn", call="call-1", text='{"subagent_type":"explorer"}')
 state = options.get("--state")
 starts = 1
 if state:
@@ -116,6 +120,8 @@ for line in sys.stdin:
             write({"of": request_id, "entry": entry})
         if "--approval" in options and "ap-1" not in answered and not thread:
             write({"of": request_id, "approval": approval})
+        if "--activity" in options and not thread:
+            write({"of": request_id, "thread_activity": {"thread": "t1", "tools": 2, "now": {"tool": "Bash", "summary": "make test"}}})
     elif "unfollow" in request:
         follows.pop(request["unfollow"]["follow"], None)
         reply(request_id)

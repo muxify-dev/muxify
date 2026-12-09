@@ -177,7 +177,7 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.statusLine(at: now.addingTimeInterval(60), activeCount: 0), "membr · working · 1 min ago")
     }
 
-    func testTheStatusLineCountsTheSubagentsThatRunAndTheLatestActivityOfEachWins() {
+    func testTheStatusLineCountsTheSubagentsThatTheHostsListSaysRunAndTheLatestListWins() {
         let chat = ChatView(windowID: "@1")
         let first = ThreadRef(id: "a1", kind: .claude, title: "one"), second = ThreadRef(id: "b2", kind: .claude, title: "two")
         chat.receive([head("p", count: 5), entry(0, .user, "go"),
@@ -185,21 +185,25 @@ final class ChatViewTests: XCTestCase {
                       .entry(made(2, .toolResult, "Async agent launched successfully.", tool: "Agent", call: "c1")),
                       .entry(made(3, .toolCall, "{}", tool: "Agent", call: "c2", thread: second)),
                       .entry(made(4, .toolResult, "Async agent launched successfully.", tool: "Agent", call: "c2"))])
-        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagents.count), "Claude Code · working · just now · 2 sub-agents active")
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagentCount), "Claude Code · working · just now",
+                       "the app counted sub-agents that a Host with no list did not send")
 
-        chat.receive([.threadActivity(ThreadActivity(thread: "a1", tools: 1, now: .init(tool: "Bash", summary: "ls"))),
-                      .threadActivity(ThreadActivity(thread: "a1", tools: 2))])
-        XCTAssertEqual(chat.activity["a1"], ThreadActivity(thread: "a1", tools: 2), "an older activity replaced the latest")
-        XCTAssertEqual(chat.activeSubagents.map(\.ref.id), ["a1", "b2"])
+        func list(a1: Bool, b2: Bool, nested: Bool) -> [Subagent] {
+            [Subagent(thread: "a1", title: "one", name: "Explore", running: a1), Subagent(thread: "b2", title: "two", name: "Explore", running: b2),
+             Subagent(thread: "c3", parent: "a1", title: "three", name: "Explore", running: nested)]
+        }
+        chat.receive([.subagents(list(a1: true, b2: false, nested: false)), .subagents(list(a1: true, b2: true, nested: true))])
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagentCount), "Claude Code · working · just now · 3 sub-agents active",
+                       "an older list won, or a nested sub-agent was not counted")
+        XCTAssertEqual(chat.listedSubagents.map(\.subagent.thread), ["a1", "c3", "b2"])
 
-        let notice = Entry.Notice(status: "completed", summary: "done", taskID: "a1")
-        chat.receive([head("p", count: 6), .entry(ConversationEntry(entry: Entry(index: 5, at: nil, role: .notice, text: "", notice: notice, turn: 1)))])
-        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagents.count), "Claude Code · working · just now · 1 sub-agent active")
+        chat.receive([.subagents(list(a1: false, b2: true, nested: false))])
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagentCount), "Claude Code · working · just now · 1 sub-agent active")
 
         chat.receive([head("q", count: 0)])
-        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagents.count), "Claude Code · working · just now",
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagentCount), "Claude Code · working · just now",
                        "a new conversation kept the sub-agents of the old one")
-        XCTAssertEqual(chat.activity, [:])
+        XCTAssertNil(chat.subagents)
     }
 
     func testANewLinkAsksOnlyForTheEntriesAfterTheLastOneHeld() {
@@ -275,7 +279,7 @@ final class ChatViewTests: XCTestCase {
         link.sendConversation([head("a", count: 400)] + entries(200...399, turn: 2).map(ConversationItem.entry))
         let list = ChatListContainer(chatView: chat)
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
-        list.show(chat.entries, chat.markers, activity: chat.activity, pending: [], of: chat.anchorKey, fontSize: 13)
+        list.show(chat.entries, chat.markers, subagents: chat.subagents, pending: [], of: chat.anchorKey, fontSize: 13)
         let scrollView = try XCTUnwrap(list.subviews.compactMap { $0 as? NSScrollView }.first)
         let clip = scrollView.contentView
         XCTAssertGreaterThan(clip.bounds.origin.y, 1000, "the list did not open at its end")
@@ -298,7 +302,7 @@ final class ChatViewTests: XCTestCase {
         await settle { chat.entries.count == 400 }
         XCTAssertEqual(chat.entries.first?.entry.index, 0)
         XCTAssertEqual(chat.turns, [1: older, 2: live])
-        list.show(chat.entries, chat.markers, activity: chat.activity, pending: [], of: chat.anchorKey, fontSize: 13)
+        list.show(chat.entries, chat.markers, subagents: chat.subagents, pending: [], of: chat.anchorKey, fontSize: 13)
         let moved = try XCTUnwrap(scrollView.documentView?.subviews.compactMap { $0 as? ChatRowView }
             .first { $0.item.id == firstInView.item.id })
         XCTAssertEqual(moved.frame.minY - clip.bounds.origin.y, distance, accuracy: 0.5, "the row in view moved when older rows came in")
@@ -325,18 +329,26 @@ final class ChatViewTests: XCTestCase {
 
         link.sendConversation([head("p", count: 3, status: .blocked), entry(2, .assistant, "while it looks")], subscription: 0)
         XCTAssertEqual(chat.thread, thread, "a head of the same conversation closed the thread")
-        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagents.count), "Claude Code · blocked · just now · 1 sub-agent active",
+        link.sendConversation([.subagents([Subagent(thread: "a1", title: "look around", name: "Explore", running: true)])], subscription: 0)
+        XCTAssertEqual(chat.statusLine(at: .now, activeCount: chat.activeSubagentCount), "Claude Code · blocked · just now · 1 sub-agent active",
                        "the Status line does not follow the Pane while a thread shows")
+
+        // A sub-agent that the shown one started: its parent is the Pane's conversation, where the Host finds every sub-agent.
+        let nested = ThreadRef(id: "b2", kind: .claude, title: "dig")
+        chat.open(nested)
+        XCTAssertEqual(link.watchedConversations.last?.target, .thread(id: "b2", kind: .claude, parent: "p"))
+        chat.back()
+        XCTAssertEqual(chat.thread, thread)
 
         chat.back()
         XCTAssertNil(chat.thread)
-        XCTAssertEqual(link.cancelledConversations, 1, "going back left the thread's subscription")
+        XCTAssertEqual(link.cancelledConversations, 2, "going back left the thread's subscription")
         XCTAssertEqual(chat.entries.map(\.entry.text), ["go", "{}", "while it looks"], "the parent missed what came while the thread showed")
 
         chat.open(thread)
         link.sendConversation([head("q", count: 0)], subscription: 0)
         XCTAssertNil(chat.thread, "the thread of the old conversation stayed open over the new one")
-        XCTAssertEqual(link.cancelledConversations, 2)
+        XCTAssertEqual(link.cancelledConversations, 3)
     }
 
     func testAPaneComesBackWithItsEntriesAtOnceAndAsksOnlyForTheEntriesAfterThem() {
