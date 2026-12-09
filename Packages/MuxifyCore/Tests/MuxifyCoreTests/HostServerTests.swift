@@ -1545,6 +1545,27 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: uploads.path).count, 1, "the refused upload left a folder")
     }
 
+    func testAChunkThatArrivesBeforeTheBytesItOverlapsFailsTheUpload() async throws {
+        let client = try await connect()
+        let chunk = Data(repeating: 7, count: HostProtocol.maxChunkBytes)
+        let overlapping = client.begin(HostRequest.upload(UploadChunk(name: "early.bin", offset: 10, data: chunk, last: false)), as: UploadPath.self)
+        let later = client.begin(HostRequest.upload(UploadChunk(name: "early.bin", offset: 2 * chunk.count, data: chunk, last: true)), as: UploadPath.self)
+        // The answer to a ping comes after the server has read both chunks, so they wait for the first one.
+        try await client.call(HostRequest.ping, as: ProtocolEmpty.self)
+        let path = try await client.begin(HostRequest.upload(UploadChunk(name: "early.bin", offset: 0, data: chunk, last: false)),
+                                          as: UploadPath.self).value.path
+        for call in [overlapping, later] {
+            do {
+                _ = try await call.value
+                XCTFail("a chunk of a failed upload must fail")
+            } catch let error as ProtocolError {
+                XCTAssertEqual(error.code, .failed, error.message)
+            }
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: URL(fileURLWithPath: path).deletingLastPathComponent().path),
+                       "the failed upload left its partial file")
+    }
+
     func testAFailedChunkFailsTheUploadAndLeavesNoPartialFile() async throws {
         let client = try await connect()
         let chunk = Data(repeating: 7, count: HostProtocol.maxChunkBytes)
