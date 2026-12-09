@@ -32,10 +32,12 @@ private struct ClaudeFile {
 
     static let compact = #"{"type":"system","subtype":"compact_boundary"}"# + "\n"
 
-    /// `record` with the time `at`, as every record that Claude Code writes has one.
+    /// `record` with the time `at`, as every record that Claude Code writes has one. It replaces the record's own time:
+    /// JSONSerialization keeps the last of two equal keys on a Mac and the first on Linux.
     static func stamped(_ record: String, _ at: Date) -> String {
         let time = at.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-        return #"{"timestamp":"\#(time)","# + record.dropFirst()
+        let own = record.replacingOccurrences(of: #""timestamp":"[^"]*","#, with: "", options: .regularExpression)
+        return #"{"timestamp":"\#(time)","# + own.dropFirst()
     }
 
     /// A sub-agent's background shell: its call, and the result that names its task.
