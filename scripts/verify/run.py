@@ -67,6 +67,10 @@ FAILED = ('fail', 'error', 'timeout', 'stopped')
 # Above one process for each core, processes wait for a core, and a suite's time measures the Mac, not the suite. The
 # limits in timing.json come from full runs of 6 jobs, so the load of the run itself is already in them.
 BUSY_LOAD = os.cpu_count()
+# While the load is above BUSY_LOAD, the next suite waits for it to fall, but no longer than this: other work on the Mac
+# then shares it with fewer suites, and a busy Mac only makes the run slower. MUXIFY_VERIFY_ADMISSION=0 starts each
+# suite at once, for a run that stresses the app on purpose.
+ADMIT_WAIT = scaled(90) if os.environ.get('MUXIFY_VERIFY_ADMISSION', '1') != '0' else 0
 
 
 class Job(NamedTuple):
@@ -120,16 +124,27 @@ def alone(suite):
     return suite.startswith(PERF)
 
 
-def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_TIMEOUT, stop_grace=STOP_GRACE):
+def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_TIMEOUT, stop_grace=STOP_GRACE,
+               load=lambda: os.getloadavg()[0], admit_wait=ADMIT_WAIT):
     """Runs each Job. A job waits until it and every running job allow one more suite beside them; the jobs that allow
     the most go first, so a job that must be alone runs after the others, and a perf suite after every other job that
     must be alone. When a job ends, then(job, outcome) gives
     the jobs that follow it. Returns per out: dict(status, seconds, timeout, crowd), with status ok, failed or timeout
-    and crowd the most other suites that ran beside it at one time."""
+    and crowd the most other suites that ran beside it at one time. While a suite runs and the load is above BUSY_LOAD,
+    the next one waits up to admit_wait; its outcome's waited says how long."""
     waiting, running, ended = list(starts), {}, {}
+    held = None
     while waiting or running:
         waiting.sort(key=lambda job: (-job.beside, alone(job.suite)))
         while waiting and all(len(running) <= other.beside for other in [waiting[0]] + [state['job'] for state in running.values()]):
+            now = time.monotonic()
+            if running and load() > BUSY_LOAD and (held is None or now - held < admit_wait):
+                if held is None:
+                    held = now
+                    print('load %.1f, above %d: %s waits up to %.0f s to start' % (load(), BUSY_LOAD, waiting[0].out.name,
+                                                                                 admit_wait), flush=True)
+                break
+            waited, held = (now - held if held is not None else 0), None
             job = waiting.pop(0)
             job.out.mkdir(parents=True, exist_ok=True)
             command = [sys.executable, '-m', 'scripts.verify.run_suite', job.suite, str(job.out), *job.ids]
@@ -139,10 +154,10 @@ def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_
                 # A session of its own, so a suite that ignores the stop dies with all its children.
                 process = subprocess.Popen(command, cwd=REPO, stdout=handle, stderr=subprocess.STDOUT,
                                            env=dict(os.environ, **{EVIDENCE: str(job.out)}), start_new_session=True)
-            began, load = time.monotonic(), os.getloadavg()[0]
+            began = time.monotonic()
             checkpoint = dict(phase=dict(check=None, began=began), records={}, expected=[], shuffle=job.seed)
             running[process] = dict(job=job, suite=job.suite, out=job.out, began=began, limit=timeout, stopped=None,
-                                    checkpoint=checkpoint, expired=None, crowd=0, load=load)
+                                    checkpoint=checkpoint, expired=None, crowd=0, load=load(), waited=waited)
         for state in running.values():
             state['crowd'] = max(state['crowd'], len(running) - 1)
         now = time.monotonic()
@@ -168,7 +183,7 @@ def run_suites(starts, clock, *, then=lambda job, outcome: [], timeout=PROGRESS_
             if state['stopped'] is not None:
                 finish_timeout(state, now)
             outcome = ended[state['out']] = dict(status=status, seconds=seconds, timeout=state['limit'], crowd=state['crowd'],
-                                                 load=[state['load'], os.getloadavg()[0]])
+                                                 load=[state['load'], load()], waited=state['waited'])
             bad = [short(record['check']) for record in results(state['out']) if record['status'] in FAILED]
             print('%-7s %-30s %5.1f s  (at %4.0f s)%s' % (status.upper() if status != 'ok' else 'ok', state['out'].name,
                   seconds, now - clock, '  %s' % ', '.join(bad) if bad else ''), flush=True)
@@ -314,7 +329,8 @@ def run_round(names, round_dir, jobs, seed, timings, limits):
         checks = [dict(judged(record, records), reruns=reruns_needed(record['check'], outs))
                   for record in results(round_dir/name)]
         suites.append(dict(suite=name, status=outcome['status'], seconds=round(outcome['seconds'], 1),
-                           timeout=outcome['timeout'], pace=paces.get(name),
+                           timeout=outcome['timeout'], pace=paces.get(name), waited=round(outcome['waited'], 1),
+                           load=[round(value, 1) for value in outcome['load']],
                            dir=str((round_dir/name).relative_to(gate.EVIDENCE)),
                            reruns=[dict(status=ended[out]['status'], beside=ended[out]['crowd'],
                                         dir=str(out.relative_to(gate.EVIDENCE))) for out in reruns[name]],
