@@ -32,8 +32,15 @@ final class HoverLabels {
     /// The clock of the row the label serves, from its view's environment.
     private var scheduler: any Scheduler = SystemScheduler.shared
 
+    /// Under the test driver, each step of a label goes to the app's log. A check that sees no label then reads why:
+    /// the row never entered, it left, or `show` found no view, no window, or nothing cut off.
+    static func fact(_ text: @autoclosure () -> String) {
+        if TestDriver.isRunning { NSLog("muxify hover label: %@", text()) }
+    }
+
     func enter(_ anchor: HoverAnchor, detail: String, onlyWhenCutOff: Bool, fontSize: InterfaceFontSize,
                scheduler: any Scheduler) {
+        Self.fact("enter \(anchor.name)\(panel.isVisible ? ", a label shows, so at once" : "")")
         owner = anchor
         pending?.cancel()
         self.scheduler = scheduler
@@ -48,8 +55,9 @@ final class HoverLabels {
         }
     }
 
-    func leave(_ anchor: HoverAnchor) {
+    func leave(_ anchor: HoverAnchor, by reason: String) {
         guard owner === anchor else { return }
+        Self.fact("leave \(anchor.name) by \(reason)\(panel.isVisible ? ", the label closes" : "")")
         owner = nil
         pending?.cancel()
         guard panel.isVisible else { return }
@@ -59,10 +67,14 @@ final class HoverLabels {
     }
 
     private func show(_ anchor: HoverAnchor, detail: String, onlyWhenCutOff: Bool, fontSize: InterfaceFontSize) {
-        guard let view = anchor.view, let window = view.window else { return }
+        guard let view = anchor.view else { return Self.fact("no label for \(anchor.name): the row has no view") }
+        guard let window = view.window else { return Self.fact("no label for \(anchor.name): the row's view has no window") }
         let titleFrame = window.convertToScreen(view.convert(view.bounds, to: nil))
         let cutOff = anchor.title != nil && anchor.fullWidth > titleFrame.width + 0.5
-        guard cutOff || (!onlyWhenCutOff && !detail.isEmpty) else { return }
+        guard cutOff || (!onlyWhenCutOff && !detail.isEmpty) else {
+            return Self.fact("no label for \(anchor.name): nothing to show, cut off \(cutOff), only when cut off \(onlyWhenCutOff)")
+        }
+        Self.fact("label for \(anchor.name), cut off \(cutOff)")
         let content = NSHostingView(rootView: HoverLabelView(title: cutOff ? anchor.title : nil, detail: detail)
             .environment(\.interfaceFontSize, fontSize))
         let size = content.fittingSize
@@ -112,6 +124,12 @@ private struct HoverLabelView: View {
 /// whole, so the label shows the title only when the row cuts it off.
 @MainActor
 final class HoverAnchor {
+    private static var made = 0
+    /// A number for the log: a new number for the same row means SwiftUI made the row's state again.
+    let name: String = {
+        made += 1
+        return "#\(made)"
+    }()
     fileprivate weak var view: NSView?
     fileprivate var title: Text?
     fileprivate var fullWidth: CGFloat = 0
@@ -163,10 +181,10 @@ private struct HoverLabelModifier: ViewModifier {
             }
             .onChange(of: enabled) { _, _ in update() }
             .onChange(of: onlyWhenCutOff) { _, _ in
-                HoverLabels.shared.leave(anchor)
+                HoverLabels.shared.leave(anchor, by: "a policy change")
                 update()
             }
-            .onDisappear { HoverLabels.shared.leave(anchor) }
+            .onDisappear { HoverLabels.shared.leave(anchor, by: "disappear") }
     }
 
     private func update() {
@@ -174,7 +192,7 @@ private struct HoverLabelModifier: ViewModifier {
             HoverLabels.shared.enter(anchor, detail: detail, onlyWhenCutOff: onlyWhenCutOff, fontSize: fontSize,
                                      scheduler: scheduler)
         }
-        else { HoverLabels.shared.leave(anchor) }
+        else { HoverLabels.shared.leave(anchor, by: hovering ? "disabled" : "onHover") }
     }
 }
 
