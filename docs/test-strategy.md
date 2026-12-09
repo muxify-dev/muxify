@@ -36,6 +36,17 @@ through a hole in each layer.
    then 50 of 50).
 3. **Make each repeated correction a lint.** When agents break a rule again
    and again, make it a check in `make test`. Its error message names the fix.
+4. **Fix a flake at its root cause.** A flaky check is a bug in the app, the
+   check or the environment. Find the first place where the run went wrong,
+   in the evidence that the run kept, and fix it there. A retry, a longer
+   wait or a sleep that only hides the flake is not a fix.
+5. **Ask whether a flake needs a test seam.** When the cause is a dependency
+   that the check does not test (a signal from the OS, the pointer, the
+   pasteboard, the load of the Mac), the check can fail for a reason that has
+   nothing to do with what it proves. Then make a seam: in Debug builds only,
+   the run gives a fixed value at the one place where that dependency enters
+   the app, and the app's log says that the seam is on. The checks that test
+   that dependency on purpose keep the real one. Record each seam in an ADR.
 
 ## When each layer runs
 
