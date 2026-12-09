@@ -11,16 +11,21 @@ struct TranscriptDecoder {
     private(set) var markers: [Marker] = []
     private(set) var turns: [Int: TurnSpan] = [:]
     private var turnUpdates: [TurnSpan]?
+    private var tasks: [TaskEvent]?
+    /// The Entries that `takeEntries` gave away: the index of `entries[0]`.
+    private var taken = 0
 
     var runningTurn: TurnSpan? {
         guard let span = turns[turn], span.end == nil else { return nil }
         return span
     }
 
-    /// A decoder of the Transcript of `kind`. For OpenCode, whose export is one document, only `add` gives Entries.
-    init(kind: AgentKind, collectTurnUpdates: Bool = false) {
+    /// A decoder of the Transcript of `kind`. For OpenCode, whose export is one document, only `add` gives Entries. With
+    /// `collectTasks` it keeps the task facts of the records for `takeTasks`.
+    init(kind: AgentKind, collectTurnUpdates: Bool = false, collectTasks: Bool = false) {
         if case .jsonLines(let decode) = TranscriptFormat.of(kind) { self.decode = decode } else { decode = nil }
         turnUpdates = collectTurnUpdates ? [] : nil
+        tasks = collectTasks ? [] : nil
     }
 
     /// Reads `data`, which continues the bytes before it. A line counts when its newline arrives. At `endOfInput` a last
@@ -56,13 +61,15 @@ struct TranscriptDecoder {
                     }
                 }
                 save(TurnSpan(turn: turn, started: span.started, ended: ended, durationMs: durationMs, end: outcome ?? span.end ?? .done))
+            case .task(let event):
+                tasks?.append(event)
             case .marker(let kind, let at):
-                let before = entries.count
+                let before = taken + entries.count
                 if !markers.reversed().prefix(while: { $0.before == before }).contains(where: { $0.kind == kind }) {
                     markers.append(Marker(before: before, kind: kind, at: at))
                 }
             case .entry(let part):
-                entries.append(Entry(index: entries.count, at: part.at, role: part.role, tool: part.tool, text: part.text, call: part.call,
+                entries.append(Entry(index: taken + entries.count, at: part.at, role: part.role, tool: part.tool, text: part.text, call: part.call,
                                      meta: part.meta, notice: part.notice, turn: turn))
             }
         }
@@ -81,9 +88,24 @@ struct TranscriptDecoder {
         return updates
     }
 
+    /// The task facts since the last take, in Transcript order.
+    mutating func takeTasks() -> [TaskEvent] {
+        guard let events = tasks, !events.isEmpty else { return [] }
+        tasks = []
+        return events
+    }
+
+    /// The Entries decoded since the last take. A reader that folds them keeps no Entry, and the next ones keep their index.
+    mutating func takeEntries() -> [Entry] {
+        let new = entries
+        taken += new.count
+        entries = []
+        return new
+    }
+
     /// Gives the Entry at `index` the sub-agent threads that were found for it after it was decoded.
     mutating func attach(_ threads: [ThreadRef], toEntryAt index: Int) {
-        entries[index] = entries[index].starting(threads)
+        entries[index - taken] = entries[index - taken].starting(threads)
     }
 
     /// Whether `line` was a JSON object, which a decoder then read.

@@ -58,12 +58,16 @@ public enum ConversationItem: Equatable, Sendable {
     case turn(TurnSpan)
     case approval(Approval)
     case approvalClosed(ApprovalClosed)
-    /// What a running sub-agent does now. The latest one for a thread replaces the ones before.
+    /// What a running sub-agent of the Pane's Agent does now (ADR 0119). The latest one for a thread replaces the ones
+    /// before. Only a client that did not declare `subagents` gets it: the `subagents` list holds the same facts (ADR 0131).
     case threadActivity(ThreadActivity)
+    /// Every sub-agent of the Pane's conversation at every depth, and which of them run (ADR 0131). The Host sends the whole
+    /// list on open and each time any value in it changes; the latest one replaces the ones before.
+    case subagents([Subagent])
 }
 
-/// What a subscriber follows: the Agent in a Pane, or the sub-agent that an Entry started (`parent` is its parent's
-/// conversation id).
+/// What a subscriber follows: the Agent in a Pane, or a sub-agent at any depth (`parent` is the conversation id of the Pane
+/// whose Agent's session it belongs to: Claude Code keeps every sub-agent of a session beside the session's Transcript).
 public enum ConversationTarget: Equatable, Sendable {
     case pane(String)
     case thread(id: String, kind: AgentKind, parent: String)
@@ -188,17 +192,21 @@ public final class ConversationFeed: @unchecked Sendable {
     /// Chat View shows the Pane. With `starts`, a Pane whose Agent is starting gets its kind and `starting` in the head;
     /// without it, such a Pane has no Agent, as it had for a client before the `agent-phase` capability.
     public func subscribe(_ target: ConversationTarget, after: Int?, have: String?, approvals: Bool = false, watch: Bool = false,
-                          turnSpans: Bool = false, starts: Bool = false,
+                          turnSpans: Bool = false, starts: Bool = false, subagents: Bool = false,
                           deliver: @escaping @Sendable ([ConversationItem]) -> Void) -> Subscription {
-        subscribe(target, after: after, have: have, approvals: approvals, watch: watch, turnSpans: turnSpans, starts: starts) { items, turns in
+        subscribe(target, after: after, have: have, approvals: approvals, watch: watch, turnSpans: turnSpans, starts: starts,
+                  subagents: subagents) { items, turns in
             deliver(items + turns.map(ConversationItem.turn))
         }
     }
 
+    /// With `subagents`, a Pane's subscriber gets the `subagents` item; a sub-agent's subscriber never does: the Pane's list
+    /// covers every depth.
     func subscribe(_ target: ConversationTarget, after: Int?, have: String?, approvals: Bool, watch: Bool, turnSpans: Bool,
-                   starts: Bool, deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) -> Subscription {
+                   starts: Bool, subagents: Bool, deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) -> Subscription {
         let subscription = Subscription(feed: self, target: target, resume: have.flatMap { have in after.map { (after: $0, have: have) } },
-                                        approvals: approvals && watcher != nil, watch: watch, turnSpans: turnSpans, starts: starts, deliver: deliver)
+                                        approvals: approvals && watcher != nil, watch: watch, turnSpans: turnSpans, starts: starts,
+                                        subagents: subagents, deliver: deliver)
         lock.lock()
         subscriptions[ObjectIdentifier(subscription)] = subscription
         lock.unlock()
@@ -604,6 +612,13 @@ public final class ConversationFeed: @unchecked Sendable {
         private let takesApprovals: Bool
         private let takesTurnSpans: Bool
         private let takesStarts: Bool
+        private let takesSubagents: Bool
+        /// The subscriber did not declare `subagents`, so it gets the `thread_activity` items of ADR 0119 in place of the list.
+        private let takesThreadActivity: Bool
+        /// The sub-agents of a conversation that a Chat Adapter serves.
+        private var adapterSubagents = AdapterSubagents()
+        /// The list last sent: a list is sent only when it differs.
+        private var sentSubagents: [Subagent]?
         private let watch: Bool
         /// The open Approvals of the conversation that this subscriber was sent, with the offers they came from, and the
         /// count of Entries when each came: a call after that is new.
@@ -650,12 +665,19 @@ public final class ConversationFeed: @unchecked Sendable {
         }
 
         fileprivate init(feed: ConversationFeed, target: ConversationTarget, resume: (after: Int, have: String)?, approvals: Bool,
-                         watch: Bool, turnSpans: Bool, starts: Bool,
+                         watch: Bool, turnSpans: Bool, starts: Bool, subagents: Bool,
                          deliver: @escaping @Sendable ([ConversationItem], [TurnSpan]) -> Void) {
             self.feed = feed
             self.target = target
             self.resume = resume
-            if case .pane = target { takesApprovals = approvals } else { takesApprovals = false }
+            if case .pane = target {
+                takesApprovals = approvals
+                takesSubagents = subagents
+            } else {
+                takesApprovals = false
+                takesSubagents = false
+            }
+            takesThreadActivity = !subagents
             self.watch = watch
             self.takesTurnSpans = turnSpans
             self.takesStarts = starts
@@ -828,7 +850,7 @@ public final class ConversationFeed: @unchecked Sendable {
                 let opened = approved(offers, entries: entries)
                 let asked = asking(entries: entries, markers: tail.markers).opened
                 let openingItems = [.head(head(count: entries.count))] + items(of: tail) + (opened + asked).map(ConversationItem.approval)
-                    + tail.threadActivity.map(ConversationItem.threadActivity)
+                    + subagentsItem(tail.subagents, opening: true) + threadActivityItems(tail.threadActivity)
                 openedAtRevision = tail.revision
                 var turns: [TurnSpan] = []
                 if takesTurnSpans {
@@ -881,23 +903,51 @@ public final class ConversationFeed: @unchecked Sendable {
             switch event {
             case .item(.head(var head)):
                 head.id = head.id ?? following?.id
+                if head.id != follow.head?.id {
+                    adapterSubagents = AdapterSubagents()
+                    sentSubagents = nil
+                }
                 follow.head = head
                 follow.count = head.count
                 head.status = head.status ?? following?.status
-                deliver([.head(head)])
+                deliver([.head(head)] + adapterSubagentsItem())
             case .item(let item):
                 switch item {
-                case .entry(let entry): follow.count = max(follow.count, entry.entry.index + 1)
+                case .entry(let entry):
+                    follow.count = max(follow.count, entry.entry.index + 1)
+                    adapterSubagents.add(entry.entry)
                 case .approval(let approval): feed.opened(approval: approval.id, by: follow.process)
                 case .approvalClosed(let closed): feed.opened(approval: closed.id, by: nil)
-                case .head, .marker, .threadActivity, .turn: break
+                case .threadActivity(let activity): adapterSubagents.add(activity)
+                case .head, .marker, .subagents, .turn: break
                 }
-                deliver([item])
+                switch item {
+                // An Adapter's own list is not taken: the Host makes it from the Adapter's Entries and activity.
+                case .subagents: return
+                case .threadActivity(let activity): deliver(threadActivityItems([activity]) + adapterSubagentsItem())
+                default: deliver([item] + adapterSubagentsItem())
+                }
             case .unavailable(let reason, let restarting):
                 deliver([.head(failed(reason, restarting: restarting, after: follow))])
             case .refused(let message):
                 deliver([.head(failed(message, restarting: false, after: follow))])
             }
+        }
+
+        /// The `subagents` item of an Adapter's conversation, when the list changed since the last one sent.
+        private func adapterSubagentsItem() -> [ConversationItem] { subagentsItem(adapterSubagents.list) }
+
+        /// The `subagents` item when the subscriber takes it and the list differs from the last one sent. An open sends it
+        /// always: a new conversation starts the client's list again.
+        private func subagentsItem(_ list: [Subagent], opening: Bool = false) -> [ConversationItem] {
+            guard takesSubagents, opening || list != sentSubagents else { return [] }
+            sentSubagents = list
+            return [.subagents(list)]
+        }
+
+        /// The `thread_activity` items for a subscriber that did not declare `subagents`.
+        private func threadActivityItems(_ activity: [ThreadActivity]) -> [ConversationItem] {
+            takesThreadActivity ? activity.map(ConversationItem.threadActivity) : []
         }
 
         /// A head with what the client holds and why the Adapter cannot serve it.
@@ -919,7 +969,10 @@ public final class ConversationFeed: @unchecked Sendable {
                 let again = change.rewritten.filter { $0 >= floor && $0 < sentEntries }.map { ConversationItem.entry(ConversationFeed.clip(entries[$0], to: ConversationFeed.clipBytes)) }
                 let asked = asking(entries: entries, markers: tail.markers)
                 let changed: [ConversationItem] = asked.opened.map(ConversationItem.approval) + asked.closed.map(ConversationItem.approvalClosed)
-                return again + items(of: tail) + change.activity.map(ConversationItem.threadActivity) + approved(approvals.map(\.offer), entries: entries).map(ConversationItem.approval)
+                // The open's snapshot already holds the activity of a change that came before it.
+                let activity = change.revision > openedAtRevision ? change.activity : []
+                let subagents = (change.subagents.map { subagentsItem($0) } ?? []) + threadActivityItems(activity)
+                return again + items(of: tail) + subagents + approved(approvals.map(\.offer), entries: entries).map(ConversationItem.approval)
                     + changed + (changed.isEmpty ? [] : [.head(head(count: entries.count))])
             }
             let turns = takesTurnSpans && change.revision > openedAtRevision ? change.turns : []

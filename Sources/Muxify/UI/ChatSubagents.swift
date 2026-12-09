@@ -1,53 +1,61 @@
 import Foundation
 import MuxifyCore
 
-/// How a sub-agent's thread row stands: running or done, what it does now, and how it ended.
+/// How a sub-agent's thread row stands: what the Host says of it, and how its last Notice ended it.
 struct SubagentState: Equatable {
-    var isRunning = false
-    /// What the Host last said the running sub-agent does.
-    var activity: ThreadActivity?
-    /// The task notification that ended a background sub-agent.
+    /// The Host's word on the sub-agent. Nil when the Host sent no `subagents` item, or its list does not have the thread.
+    var subagent: Subagent?
+    /// The last task notification of the thread, in the conversation that shows the row.
     var notice: Entry.Notice?
+
+    var isRunning: Bool { subagent?.running ?? false }
 }
 
-/// Which sub-agents of a conversation still run. A thread row shows "working" only while its call has no result, but a
-/// background launch gets its result at once, so the real end is the notice with the thread's id as `task_id`. The Status
-/// line's count, its list and each thread row's words all come from `running`, so they cannot disagree.
+/// The Host's list of the sub-agents of the Pane's conversation, as the Chat View draws it (ADR 0131). The Host decides
+/// which of them run; the app holds no rule of its own. The Status line's count, its list and each thread row's words all
+/// come from the one list, so they cannot disagree. With no list from the Host, nothing runs.
 enum ChatSubagents {
-    /// One running sub-agent, as the Status line's list shows it.
-    struct Running: Equatable {
-        let ref: ThreadRef
-        /// The kind of sub-agent that the call asked for, else the Agent's name.
-        let name: String
-        let activity: ThreadActivity?
+    /// One row of the Status line's list: a running sub-agent, or a parent that does not run with a running one under it.
+    struct Listed: Equatable {
+        let subagent: Subagent
+        /// 0 for a sub-agent of the Pane's Agent, 1 for one that it started, and so on.
+        let depth: Int
 
-        /// "now using Bash", or nil while the sub-agent thinks or has said nothing.
-        var nowUsing: String? { activity?.now.map { "now using \($0.tool)" } }
+        /// "now using Bash", or nil while the sub-agent thinks, or when it does not run.
+        var nowUsing: String? { subagent.now.map { "now using \($0.tool)" } }
     }
 
-    /// The thread rows whose sub-agent runs, in the order they started.
-    static func running(_ rows: [ChatRowItem], activity: [String: ThreadActivity]) -> [Running] {
-        let ended = Set(rows.compactMap { item -> String? in
-            if case .notice(let entry) = item.row { return entry.entry.notice?.taskID }
-            return nil
-        })
-        return rows.compactMap { item in
-            guard case .thread(let ref, let call, let result, _) = item.row,
-                  SubagentRun.isRunning(result: result?.entry, ended: ended.contains(ref.id)) else { return nil }
-            return Running(ref: ref, name: name(of: call.entry, kind: ref.kind), activity: activity[ref.id])
+    /// How many sub-agents run, at every depth.
+    static func activeCount(_ list: [Subagent]?) -> Int {
+        list?.count { $0.running } ?? 0
+    }
+
+    /// The running sub-agents, each one under its parent, depth first in the order of the list. A parent that does not run
+    /// shows when a running one is under it, so a nested one is never out of its place.
+    static func listed(_ list: [Subagent]?) -> [Listed] {
+        guard let list else { return [] }
+        let known = Set(list.map(\.thread))
+        var children: [String?: [Subagent]] = [:]
+        for subagent in list { children[subagent.parent.flatMap { known.contains($0) ? $0 : nil }, default: []].append(subagent) }
+        func runs(_ subagent: Subagent) -> Bool {
+            subagent.running || (children[subagent.thread] ?? []).contains(where: runs)
         }
+        func rows(under parent: String?, depth: Int) -> [Listed] {
+            (children[parent] ?? []).filter(runs).flatMap { [Listed(subagent: $0, depth: depth)] + rows(under: $0.thread, depth: depth + 1) }
+        }
+        return rows(under: nil, depth: 0)
     }
 
-    /// `rows` with each thread row's state filled in, for the rows to draw.
-    static func settled(_ rows: [ChatRowItem], activity: [String: ThreadActivity]) -> [ChatRowItem] {
-        let running = Dictionary(running(rows, activity: activity).map { ($0.ref.id, $0) }, uniquingKeysWith: { first, _ in first })
+    /// `rows` with each thread row's state filled in from the Host's list, for the rows to draw.
+    static func settled(_ rows: [ChatRowItem], subagents: [Subagent]?) -> [ChatRowItem] {
+        let byThread = Dictionary((subagents ?? []).map { ($0.thread, $0) }, uniquingKeysWith: { first, _ in first })
         var notices: [String: Entry.Notice] = [:]
         for item in rows {
             if case .notice(let entry) = item.row, let notice = entry.entry.notice, let id = notice.taskID { notices[id] = notice }
         }
         return rows.map { item in
             guard case .thread(let ref, let call, let result, _) = item.row else { return item }
-            let state = SubagentState(isRunning: running[ref.id] != nil, activity: running[ref.id]?.activity, notice: notices[ref.id])
+            let state = SubagentState(subagent: byThread[ref.id], notice: notices[ref.id])
             return ChatRowItem(id: item.id, index: item.index, row: .thread(ref, call: call, result: result, state: state))
         }
     }
@@ -60,16 +68,11 @@ enum ChatSubagents {
     /// What a thread row says after its title: the words of a Tool group for a running sub-agent, the count and time of a
     /// finished one that a notice reported.
     static func words(_ state: SubagentState) -> String? {
-        if state.isRunning {
-            guard let activity = state.activity, activity.tools > 0 || activity.now != nil else { return "working" }
-            let label = ChatToolGroups.label(done: activity.tools, running: activity.now.map { ($0.tool, $0.summary) })
+        if let subagent = state.subagent, subagent.running {
+            guard subagent.tools > 0 || subagent.now != nil else { return "working" }
+            let label = ChatToolGroups.label(done: subagent.tools, running: subagent.now.map { ($0.tool, $0.summary) })
             return label.detail.isEmpty ? label.title : label.title + " · " + label.detail
         }
         return NoticeWords.usage(state.notice)
-    }
-
-    private static func name(of call: Entry, kind: AgentKind) -> String {
-        let input = try? JSONSerialization.jsonObject(with: Data(call.text.utf8)) as? [String: Any]
-        return (input?["subagent_type"] as? String) ?? kind.displayName
     }
 }

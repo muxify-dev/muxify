@@ -27,7 +27,8 @@ public enum HostProtocol {
                                                    HostCapability.conversation.rawValue,
                                                    HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
                                                    HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
-                                                   HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue]
+                                                   HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue,
+                                                   HostCapability.subagents.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -98,6 +99,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// that did not declare it gets `agent: null` for a starting Agent, so it does not offer Send to the Agent's start-up
     /// screen.
     case agentPhase = "agent-phase"
+    /// The `subagents` item of a Pane's `subscribe { conversation }` (ADR 0131): every sub-agent of its conversation at
+    /// every depth, and which of them run. A client that did not declare it gets no list, and shows no sub-agent as active.
+    case subagents
 }
 
 /// The `kind` of a frame.
@@ -667,23 +671,19 @@ public struct ConversationSaid: Codable, Equatable, Sendable {
 }
 
 /// A `conversation` item has one JSON key. `approval` and `approval_closed` require `approvals`.
-/// `turn` requires `turn-spans`.
+/// `turn` requires `turn-spans`. `subagents` requires `subagents`, and `thread_activity` goes only to a client that did
+/// not declare `subagents` (ADR 0131).
 extension ConversationItem: Codable {
     private enum CodingKeys: String, CodingKey {
-        case head, entry, marker, turn, approval
+        case head, entry, marker, turn, approval, subagents
         case approvalClosed = "approval_closed"
         case threadActivity = "thread_activity"
     }
 
     private struct ActivityBody: Codable {
-        struct Now: Codable {
-            var tool: String
-            var summary: String
-        }
-
         var thread: String
         var tools: Int
-        var now: Now?
+        var now: Subagent.Now?
     }
 
     private struct MarkerBody: Codable {
@@ -707,8 +707,9 @@ extension ConversationItem: Codable {
         } else if let closed = try values.decodeIfPresent(ApprovalClosed.self, forKey: .approvalClosed) {
             self = .approvalClosed(closed)
         } else if let activity = try values.decodeIfPresent(ActivityBody.self, forKey: .threadActivity) {
-            self = .threadActivity(ThreadActivity(thread: activity.thread, tools: activity.tools,
-                                                  now: activity.now.map { ThreadActivity.Now(tool: $0.tool, summary: $0.summary) }))
+            self = .threadActivity(ThreadActivity(thread: activity.thread, tools: activity.tools, now: activity.now))
+        } else if let subagents = try values.decodeIfPresent([Subagent].self, forKey: .subagents) {
+            self = .subagents(subagents)
         } else {
             throw ProtocolError(.unsupported, "this Muxify does not know the conversation item")
         }
@@ -725,9 +726,33 @@ extension ConversationItem: Codable {
         case .approval(let approval): try values.encode(approval, forKey: .approval)
         case .approvalClosed(let closed): try values.encode(closed, forKey: .approvalClosed)
         case .threadActivity(let activity):
-            try values.encode(ActivityBody(thread: activity.thread, tools: activity.tools,
-                                           now: activity.now.map { ActivityBody.Now(tool: $0.tool, summary: $0.summary) }), forKey: .threadActivity)
+            try values.encode(ActivityBody(thread: activity.thread, tools: activity.tools, now: activity.now), forKey: .threadActivity)
+        case .subagents(let subagents): try values.encode(subagents, forKey: .subagents)
         }
+    }
+}
+
+/// `parent` and `now` are absent when they are none.
+extension Subagent: Codable {
+    private enum CodingKeys: String, CodingKey { case thread, parent, title, name, running, tools, now }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(thread: try values.decode(String.self, forKey: .thread), parent: try values.decodeIfPresent(String.self, forKey: .parent),
+                  title: try values.decode(String.self, forKey: .title), name: try values.decode(String.self, forKey: .name),
+                  running: try values.decode(Bool.self, forKey: .running), tools: try values.decode(Int.self, forKey: .tools),
+                  now: try values.decodeIfPresent(Now.self, forKey: .now))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(thread, forKey: .thread)
+        try values.encodeIfPresent(parent, forKey: .parent)
+        try values.encode(title, forKey: .title)
+        try values.encode(name, forKey: .name)
+        try values.encode(running, forKey: .running)
+        try values.encode(tools, forKey: .tools)
+        try values.encodeIfPresent(now, forKey: .now)
     }
 }
 

@@ -2,6 +2,8 @@
 
 Decided on 2026-12-01, at Gleb's request, in the review of the Chat View's display ([ADR-0117](0117-the-chat-view-shows-what-the-agents-program-wrote-on-its-own-as-rows-of-their-own.md)).
 
+> **Changed by [ADR-0131](0131-the-host-sends-the-list-of-every-sub-agent-and-which-of-them-run.md):** the Host decides which sub-agents run, at every depth, and sends the whole list as the `subagents` item. The app's copy of the rule is gone. The Host sends `thread_activity` only to a client that does not declare `subagents`. A sub-agent runs again when it writes after its Notice, and while it waits on its own background task.
+
 A thread row said "working" only while its call had no result. A sub-agent that runs in the background gets a result at once ("Async agent launched…"), so its row looked finished while it worked, and nothing said what it did. The user asked for the bottom line to say how many are still active, and to see which.
 
 We decide:

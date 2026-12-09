@@ -210,6 +210,25 @@ final class ChatAdapterTests: XCTestCase {
         XCTAssertEqual(heard.entries[1].entry.threads.map(\.id), ["t1"])
     }
 
+    func testTheHostMakesTheListOfAnAdaptersSubagentsFromItsEntriesAndItsThreadActivity() throws {
+        let feed = try feed(["--activity"])
+        let heard = AdapterHeard()
+        let subscription = feed.subscribe(.pane("%1"), after: nil, have: nil, subagents: true) { heard.add($0) }
+        defer { subscription.cancel() }
+        let lists = { heard.items.compactMap { if case .subagents(let list) = $0 { list } else { nil } } }
+        eventually("the list with t1's activity") { lists().last?.first?.tools == 2 }
+        XCTAssertEqual(lists().last, [Subagent(thread: "t1", title: "Look around", name: "explorer", running: true, tools: 2,
+                                               now: .init(tool: "Bash", summary: "make test"))])
+        let without = AdapterHeard()
+        let other = feed.subscribe(.pane("%1"), after: nil, have: nil) { without.add($0) }
+        defer { other.cancel() }
+        let activity = ThreadActivity(thread: "t1", tools: 2, now: .init(tool: "Bash", summary: "make test"))
+        eventually("the Adapter's `thread_activity`, as it sent it") { without.items.contains(.threadActivity(activity)) }
+        XCTAssertFalse(without.items.contains { if case .subagents = $0 { true } else { false } }, "a client that did not ask got the list")
+        XCTAssertFalse(heard.items.contains { if case .threadActivity = $0 { true } else { false } },
+                       "a client that declared `subagents` got `thread_activity`")
+    }
+
     func testTheAdaptersStatusWinsOverThePanes() throws {
         let feed = try feed(["--status", "done"])
         let heard = AdapterHeard()

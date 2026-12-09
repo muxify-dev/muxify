@@ -81,8 +81,8 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.request(id: 5, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%65"), after: 4, have: parent, watch: true)))),
             try ProtocolLine.error(id: 5, ProtocolError(.unsupported, "this client did not declare the capability conversation")),
             // A running sub-agent: the call that runs, then the same thread idle with one more tool done. No capability: a client
-            // that does not know the item drops it.
-            try item(1, .threadActivity(ThreadActivity(thread: "a1b2c3", tools: 12, now: ThreadActivity.Now(tool: "Bash", summary: "make test")))),
+            // that does not know the item drops it. Since ADR 0131 only a client that did not declare `subagents` gets it.
+            try item(1, .threadActivity(ThreadActivity(thread: "a1b2c3", tools: 12, now: Subagent.Now(tool: "Bash", summary: "make test")))),
             try item(1, .threadActivity(ThreadActivity(thread: "a1b2c3", tools: 13))),
             // An Agent that brings its own Chat Adapter (`membr`): its head lists the optional requests of the Adapter, `say`
             // gives it text, and a head with `adapter_failure` says why it cannot serve, and that a new process starts.
@@ -214,6 +214,29 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.item(id: 2, ConversationItem.head(ConversationHead(agent: .claude, id: nil, count: 0, status: nil, starting: true))),
             try ProtocolLine.item(id: 2, ConversationItem.head(ConversationHead(agent: .claude, id: "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90", count: 0,
                                                                                   status: .working))),
+        ]
+    }
+
+    /// The `subagents` item of a Pane's Conversation Feed (`subagents`, ADR 0131), pinned in `16-subagents`: the whole list
+    /// on open, then the whole list again when a value in it changed. Here the nested sub-agent ended and its parent woke up
+    /// again. `parent` is absent for a sub-agent of the Pane's Agent, `now` when it uses no tool or does not run.
+    private func subagentsFrames() throws -> [Data] {
+        let conversation = "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90"
+        let explore = Subagent(thread: "a7c3e9d2b14f", title: "Find callers of Parse", name: "Explore", running: true, tools: 4,
+                               now: .init(tool: "Bash", summary: "rg -n Parse"))
+        let nested = Subagent(thread: "b19e04c2d77a", parent: "a7c3e9d2b14f", title: "Read the parser tests", name: "general-purpose",
+                              running: true, tools: 1)
+        let woken = Subagent(thread: "a7c3e9d2b14f", title: "Find callers of Parse", name: "Explore", running: true, tools: 6)
+        let ended = Subagent(thread: "b19e04c2d77a", parent: "a7c3e9d2b14f", title: "Read the parser tests", name: "general-purpose",
+                             running: false, tools: 3)
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase", "subagents"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation", "subagents"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%2"))))),
+            try ProtocolLine.item(id: 1, ConversationItem.head(ConversationHead(agent: .claude, id: conversation, count: 0, status: .working))),
+            try ProtocolLine.item(id: 1, ConversationItem.subagents([explore, nested])),
+            try ProtocolLine.item(id: 1, ConversationItem.subagents([woken, ended])),
         ]
     }
 
@@ -904,7 +927,8 @@ final class ProtocolWireTests: XCTestCase {
     func testTheRequestCapabilityIsPinned() throws {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
-                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase"])
+                                                   "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
+                                                   "subagents"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -1043,7 +1067,8 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase"],
+        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
+                                                      "subagents"],
                        "the Mac declares it, so the server serves it")
     }
 
@@ -1146,6 +1171,10 @@ final class ProtocolWireTests: XCTestCase {
             (.entry(ConversationEntry(entry: Entry(index: 11, at: nil, role: .notice, text: "", notice: Entry.Notice(summary: "Agent done", taskID: "a1"), turn: 3))),
              #"{"entry":{"index":11,"notice":{"summary":"Agent done","task_id":"a1"},"role":"notice","text":"","turn":3}}"#),
             (.threadActivity(ThreadActivity(thread: "a1", tools: 2)), #"{"thread_activity":{"thread":"a1","tools":2}}"#),
+            (.subagents([Subagent(thread: "a1", title: "Find callers", name: "Explore", running: true, tools: 2, now: .init(tool: "Bash", summary: "make test")),
+                         Subagent(thread: "b2", parent: "a1", title: "Read the parser", name: "general-purpose", running: false, tools: 5)]),
+             #"{"subagents":[{"name":"Explore","now":{"summary":"make test","tool":"Bash"},"running":true,"thread":"a1","title":"Find callers","tools":2},"#
+                + #"{"name":"general-purpose","parent":"a1","running":false,"thread":"b2","title":"Read the parser","tools":5}]}"#),
             (.marker(Marker(before: 6, kind: .compacted)), #"{"marker":{"before":6,"kind":"compacted"}}"#),
             (.marker(Marker(before: 9, kind: .apiError)), #"{"marker":{"before":9,"kind":"api_error"}}"#),
         ] {
@@ -1203,10 +1232,10 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(15), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(16), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
                                                                       "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
-                                                                      "15-agent-phase"])
+                                                                      "15-agent-phase", "16-subagents"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1223,7 +1252,10 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try agentPhaseFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try subagentsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "15-agent-phase" {
+                XCTAssertEqual(lines, try agentPhaseFrames().map { $0.dropLast() }, "the Agent phase's messages still encode as pinned")
                 let snapshot = try XCTUnwrap(try ProtocolFrame.decode(lines[3])).payload(EnvironmentShown.self)
                 XCTAssertEqual(snapshot.snapshot.sessions.first?.windows.first?.agents?.map(\.phase), [.starting, .running])
                 let head = try XCTUnwrap(try ProtocolFrame.decode(lines[5])).payload(ConversationItem.self)

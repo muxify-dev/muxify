@@ -1,0 +1,6 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts","turn-spans","topic-windows","new-session-path","agent-phase","subagents"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["conversation","subagents"],"protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"subscribe":{"conversation":{"after":null,"have":null,"pane":"%2","watch":false}}}}
+{"id":1,"item":{"head":{"agent":"claude","approvals":[],"count":0,"id":"3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90","status":"working"}},"kind":"item"}
+{"id":1,"item":{"subagents":[{"name":"Explore","now":{"summary":"rg -n Parse","tool":"Bash"},"running":true,"thread":"a7c3e9d2b14f","title":"Find callers of Parse","tools":4},{"name":"general-purpose","parent":"a7c3e9d2b14f","running":true,"thread":"b19e04c2d77a","title":"Read the parser tests","tools":1}]},"kind":"item"}
+{"id":1,"item":{"subagents":[{"name":"Explore","running":true,"thread":"a7c3e9d2b14f","title":"Find callers of Parse","tools":6},{"name":"general-purpose","parent":"a7c3e9d2b14f","running":false,"thread":"b19e04c2d77a","title":"Read the parser tests","tools":3}]},"kind":"item"}

@@ -48,6 +48,16 @@ enum ClaudeHarnessRecord {
         return .notice(result: report.trimmingCharacters(in: .whitespacesAndNewlines), notice)
     }
 
+    /// What each `<task-notification>` of `text` says of its task. One record can hold several, and a Monitor's event has
+    /// no status: it ends the Monitor only when it says that the Monitor expired.
+    static func notified(in text: String, at: Date?) -> [TranscriptItem] {
+        text.components(separatedBy: "<task-notification>").dropFirst().compactMap { block in
+            guard let task = body("task-id", in: block)?.trimmingCharacters(in: .whitespacesAndNewlines), !task.isEmpty else { return nil }
+            let expired = body("event", in: block)?.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("[Monitor expired") == true
+            return .task(.notified(task, ended: body("status", in: block) != nil || expired, at: at))
+        }
+    }
+
     private static func notice(_ text: String) -> Entry.Notice {
         let usage = text.range(of: "</result>", options: .backwards).map { String(text[$0.upperBound...]) } ?? text
         func count(_ tag: String) -> Int? { body(tag, in: usage).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } }

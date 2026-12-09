@@ -54,7 +54,7 @@ final class ChatRowItemTests: XCTestCase {
         let list = ChatListContainer(chatView: ChatView(windowID: "@1"))
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
         list.show([entry(0, .user, "go"), entry(1, .notice, "Parse is called from 3 files.", notice: notice), summary],
-                  [Marker(before: 2, kind: .compacted)], activity: [:], pending: [], of: "a", fontSize: 13)
+                  [Marker(before: 2, kind: .compacted)], subagents: nil, pending: [], of: "a", fontSize: 13)
         func row(_ id: String) throws -> ChatRowView {
             func rows(_ view: NSView) -> [ChatRowView] { ((view as? ChatRowView).map { [$0] } ?? []) + view.subviews.flatMap(rows) }
             return try XCTUnwrap(rows(list).first { $0.item.id == id }, "no row \(id)")
@@ -80,7 +80,7 @@ final class ChatRowItemTests: XCTestCase {
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
         list.show([entry(0, .user, "go"), entry(1, .toolCall, #"{"command":"ls -la"}"#, tool: "Bash", call: "c1"),
                    entry(2, .toolResult, "result-of-ls.txt", tool: "Bash", call: "c1")],
-                  [], activity: [:], pending: [], of: "a", fontSize: 13)
+                  [], subagents: nil, pending: [], of: "a", fontSize: 13)
         func rows(_ view: NSView) -> [ChatRowView] { ((view as? ChatRowView).map { [$0] } ?? []) + view.subviews.flatMap(rows) }
         XCTAssertEqual(rows(list).map(\.item.id), ["chat-row-0", "chat-row-1"], "the result has a row of its own, or the call has none")
         func tool() throws -> ChatRowView { try XCTUnwrap(rows(list).first { $0.item.id == "chat-row-1" }) }

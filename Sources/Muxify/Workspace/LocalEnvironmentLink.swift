@@ -190,7 +190,8 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     func watchConversation(_ target: ConversationTarget, after: Int?, have: String?, watch: Bool,
                            _ onItems: @escaping ([ConversationItem]) -> Void) -> EnvironmentSubscription {
         nonisolated(unsafe) let onItems = onItems
-        let subscription = conversations.subscribe(target, after: after, have: have, approvals: true, watch: watch, turnSpans: true, starts: true) { items in
+        let subscription = conversations.subscribe(target, after: after, have: have, approvals: true, watch: watch, turnSpans: true, starts: true,
+                                                         subagents: true) { items in
             DispatchQueue.main.async { onItems(items) }
         }
         return EnvironmentSubscription { subscription.cancel() }

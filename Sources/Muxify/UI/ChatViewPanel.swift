@@ -16,7 +16,8 @@ struct ChatViewPanel: View {
     private var planHeight: CGFloat { height > 0 ? height * 0.4 : fontSize(320) }
 
     var body: some View {
-        let active = chatView.activeSubagents
+        let active = chatView.listedSubagents
+        let activeCount = chatView.activeSubagentCount
         VStack(spacing: 0) {
             if let thread = chatView.thread {
                 HStack(spacing: 8) {
@@ -38,7 +39,7 @@ struct ChatViewPanel: View {
                 Divider()
             } else if chatView.head?.agent != nil {
                 TimelineView(.periodic(from: .now, by: 30)) { _ in
-                    if let status = chatView.statusLine(at: .now, activeCount: active.count) {
+                    if let status = chatView.statusLine(at: .now, activeCount: activeCount) {
                         statusLine(status, active: active)
                     }
                 }
@@ -47,7 +48,7 @@ struct ChatViewPanel: View {
             ListAndCards {
                 ZStack {
                     ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, turns: chatView.turns,
-                                 activity: chatView.activity, pending: chatView.pendingRows,
+                                 subagents: chatView.subagents, pending: chatView.pendingRows,
                                  anchorKey: chatView.anchorKey,
                                  fontSize: fontSize(13))
                     if let empty = chatView.emptyState {
@@ -89,10 +90,10 @@ struct ChatViewPanel: View {
         .accessibilityIdentifier("chat-view")
     }
 
-    /// The Status line. With sub-agents running it is a button, and its popover lists them: a pick opens that sub-agent's
-    /// chat, as a click on its row does.
+    /// The Status line. With sub-agents running it is a button, and its popover lists them, a nested one under its parent: a
+    /// pick opens that sub-agent's chat, as a click on its row does.
     @ViewBuilder
-    private func statusLine(_ status: String, active: [ChatSubagents.Running]) -> some View {
+    private func statusLine(_ status: String, active: [ChatSubagents.Listed]) -> some View {
         let text = Text(status)
             .font(fontSize.font(12))
             .foregroundStyle(.secondary)
@@ -111,29 +112,33 @@ struct ChatViewPanel: View {
         }
     }
 
-    private func subagentList(_ active: [ChatSubagents.Running]) -> some View {
+    /// A parent that does not run shows dimmed, for the place of the running ones under it.
+    private func subagentList(_ active: [ChatSubagents.Listed]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(active, id: \.ref.id) { running in
+            ForEach(active, id: \.subagent.thread) { listed in
+                let subagent = listed.subagent
                 Button {
                     listsSubagents = false
-                    chatView.open(running.ref)
+                    if let ref = chatView.threadRef(of: subagent) { chatView.open(ref) }
                 } label: {
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(running.ref.title.isEmpty ? running.name : "\(running.name) · \(running.ref.title)")
+                        Text(subagent.title.isEmpty ? subagent.name : "\(subagent.name) · \(subagent.title)")
                             .font(fontSize.font(12, weight: .medium))
-                        if let now = running.nowUsing {
+                            .foregroundStyle(subagent.running ? .primary : .secondary)
+                        if let now = listed.nowUsing {
                             Text(now).font(fontSize.font(11)).foregroundStyle(.secondary)
                         }
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10)
+                    .padding(.leading, 10 + fontSize(14) * CGFloat(listed.depth))
+                    .padding(.trailing, 10)
                     .padding(.vertical, 5)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("chat-subagent-\(running.ref.id)")
+                .accessibilityIdentifier("chat-subagent-\(subagent.thread)")
             }
         }
         .padding(6)
