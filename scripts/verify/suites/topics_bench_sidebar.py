@@ -326,8 +326,16 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.bench_topics(prefix, in_play=2)
         c = 'topic-%s-c' % prefix
         self.show_bench()
-        rs = s.wait_rows(lambda rs: self.shown_after_line(rs) == [c],
-                         lambda: 'the Bench does not show one card: %s' % self.shown_after_line(s.rows()))
+        # The scroll that keeps the card in place can land a frame after the Bench shows (`show_bench`), and a place
+        # read before it would count that late move as a bounce. A top that two dumps agree on is the card's place.
+        tops = []
+        def one_card_still(rs):
+            if self.shown_after_line(rs) != [c]:
+                return False
+            tops.append(self.top(c, rs))
+            return tops[-2:] == [tops[-1]] * 2
+        rs = s.wait_rows(one_card_still, lambda: 'the Bench does not show one card that stands still: %s, tops %s'
+                         % (self.shown_after_line(s.rows()), tops))
         before = self.top(c, rs)
         # A swipe up past the end, which bounces a list that bounces.
         swiped = s.act('scroll', 'topics-list', wheel=True, by=200, steps=10, watch=[c, 'topics-more-above'], watch_seconds=1)
