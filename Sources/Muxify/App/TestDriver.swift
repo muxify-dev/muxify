@@ -61,8 +61,37 @@ enum TestDriver {
             RunLoop.main.add(timer, forMode: mode)
         }
         self.timer = timer
+        startVirtualPointer(environment)
         watchStalls(folder)
         try? "ready \(getpid())".write(to: folder.appendingPathComponent("ready"), atomically: true, encoding: .utf8)
+    }
+
+    /// The event number of each mouse event the driver makes, so the virtual pointer lets the queued ones through.
+    fileprivate static let ownEventNumber = 0x4D58
+    private static var pointerMonitor: Any?
+    /// How many mouse events from the window server the virtual pointer dropped, for `counts`.
+    private static var droppedPointerEvents = 0
+
+    /// The checks move a pointer of their own (`hover`, `click`, `drag`) and never the real one. The real pointer still
+    /// sends events: the user's mouse, and windows of other sandbox apps that open and close under it. One real exit
+    /// ends a hover that the driver made. So each mouse event that the driver did not make is dropped before AppKit
+    /// sees it. MUXIFY_VERIFY_REAL_POINTER=1 keeps the real pointer, for a check by hand.
+    private static func startVirtualPointer(_ environment: [String: String]) {
+        guard environment["MUXIFY_VERIFY_REAL_POINTER"] != "1" else {
+            return NSLog("muxify test driver: the real pointer reaches the app")
+        }
+        let own: Set<NSEvent.EventType> = [.leftMouseDown, .leftMouseUp, .leftMouseDragged, .mouseMoved]
+        pointerMonitor = NSEvent.addLocalMonitorForEvents(matching: [
+            .mouseMoved, .mouseEntered, .mouseExited, .cursorUpdate, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+            .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged,
+            .scrollWheel, .magnify, .swipe, .rotate, .smartMagnify, .pressure,
+        ]) { event in
+            // eventNumber is valid only on a mouse event; the driver queues only these.
+            if own.contains(event.type), event.eventNumber == ownEventNumber { return event }
+            droppedPointerEvents += 1
+            return nil
+        }
+        NSLog("muxify test driver: virtual pointer on, the real pointer's events are dropped")
     }
 
     /// The checks read the app through SwiftUI's accessibility tree, and SwiftUI builds it only after an accessibility
@@ -414,7 +443,8 @@ enum TestDriver {
             func event(_ type: NSEvent.EventType, at point: NSPoint) -> NSEvent? {
                 NSEvent.mouseEvent(with: type, location: window.convertPoint(fromScreen: point), modifierFlags: modifierFlags,
                                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                                   eventNumber: 0, clickCount: max(presses, 1), pressure: type == .leftMouseUp ? 0 : 1)
+                                   eventNumber: TestDriver.ownEventNumber, clickCount: max(presses, 1),
+                                   pressure: type == .leftMouseUp ? 0 : 1)
             }
             let (type, point) = moves.removeFirst()
             lastPoint = point
@@ -599,7 +629,7 @@ enum TestDriver {
         if name == "counts" {
             let counts = BodyCount.counts
             if command["reset"] as? Bool == true { BodyCount.reset() }
-            return ["rows": [], "pressed": true, "counts": counts]
+            return ["rows": [], "pressed": true, "counts": counts, "dropped_pointer_events": droppedPointerEvents]
         }
         // The Diagnostics log writes on its own queue, so a check that reads the file right after an action can miss the
         // action's line. After this answer, the file has every line written before the command.
@@ -966,7 +996,8 @@ enum TestDriver {
         else { return false }
         let point = window.convertPoint(fromScreen: NSPoint(x: screen.midX, y: screen.midY))
         guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0) else { return false }
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: ownEventNumber, clickCount: 0,
+                                             pressure: 0) else { return false }
         func crossing(_ type: NSEvent.EventType, _ area: NSTrackingArea, in window: NSWindow) -> NSEvent? {
             NSEvent.enterExitEvent(with: type, location: window.convertPoint(fromScreen: NSPoint(x: screen.midX, y: screen.midY)),
                                    modifierFlags: [], timestamp: event.timestamp, windowNumber: window.windowNumber, context: nil,
