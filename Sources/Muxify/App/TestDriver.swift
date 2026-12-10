@@ -1058,8 +1058,10 @@ enum TestDriver {
             if area.options.contains(.mouseMoved) { owner.mouseMoved(with: event) }
         }
         hovered = entered
-        NSLog("muxify hover label: driver hover on %@ in %@ %ld: entered %ld tracking areas", "\(target)", "\(type(of: window))",
-              window.windowNumber, entered.count)
+        NSLog("muxify hover label: driver hover on %@ in %@ %ld: entered %ld tracking areas; visible %d, app active %d, key %d, real pointer events dropped %ld, on screen %@",
+              "\(target)", "\(type(of: window))", window.windowNumber, entered.count,
+              window.occlusionState.contains(.visible) ? 1 : 0, NSApp.isActive ? 1 : 0, window.isKeyWindow ? 1 : 0,
+              droppedPointerEvents, window.screen?.localizedName ?? "none")
         return true
     }
 
