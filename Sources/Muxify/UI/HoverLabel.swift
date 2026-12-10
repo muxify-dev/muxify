@@ -33,7 +33,7 @@ final class HoverLabels {
     private var scheduler: any Scheduler = SystemScheduler.shared
 
     /// Under the test driver, each step of a label goes to the app's log. A check that sees no label then reads why:
-    /// the row never entered, it left, or `show` found no view, no window, or nothing cut off.
+    /// SwiftUI never called the row's `onHover`, the row left, or `show` found no view, no window, or nothing cut off.
     static func fact(_ text: @autoclosure () -> String) {
         if TestDriver.isRunning { NSLog("muxify hover label: %@", text()) }
     }
@@ -176,6 +176,7 @@ private struct HoverLabelModifier: ViewModifier {
         content
             .environment(\.hoverAnchor, anchor)
             .onHover { inside in
+                HoverLabels.fact("onHover \(anchor.name) \(inside ? "in" : "out")\(enabled ? "" : ", tooltips off")")
                 hovering = inside
                 update()
             }

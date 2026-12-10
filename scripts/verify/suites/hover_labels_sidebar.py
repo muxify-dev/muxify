@@ -124,15 +124,17 @@ class HoverLabelsSidebar(unittest.TestCase):
 
     @known_flake(
         symptom=r'no (hover label|truncated tooltip|initial tooltip)',
-        cause='The fake hover of the driver and the real pointer feed the same hover tracking of the App Window: a real '
-              'mouse move, or a window that macOS moves over the App Window, ends the fake hover before its label '
-              'opens. It shows only in full runs, while the user works; the suite alone has not failed so far.',
+        cause='While the user works at the Mac, a hover of the driver sometimes gets no onHover call at all from SwiftUI, '
+              'and the row stays without a label until the Sidebar is built again. On 2026-12-10 the suite alone failed '
+              'in 13 of 20 rounds while the user worked, and in 0 of 27 rounds while the Mac was idle. The place of the '
+              'real pointer is not the cause: with NSEvent.mouseLocation answering the virtual pointer it failed in 7 of 10 '
+              'rounds. What the user does that stops the onHover call is not known yet.',
         certainty='guess',
-        remedy='Run the suite alone (make verify SUITE=hover_labels_sidebar) while nobody moves the pointer over the '
-               "Sandbox's App Window. When it fails alone too, or with another message, it is a regression of the "
-               'hover labels: read app-logs and fix it.',
+        remedy='Read app-logs: each "driver hover" line gives the App Window\'s state (visible, app active, key, real '
+               'pointer events dropped, screen), and each "onHover" line is a call that SwiftUI made. A driver hover with '
+               'no onHover line after it is this flake; compare its window state with the hovers that got one.',
         reruns=1,
-        seen='2026-12-05 run 20261205-121741-ff9e23',
+        seen='2026-12-10 run 20261210-174218-b4dbed',
     )
     @e2e('gesture:hover')
     def test_a_hover_label_opens_after_a_rest_shows_what_the_row_cuts_off_and_follows_the_policy(self):
