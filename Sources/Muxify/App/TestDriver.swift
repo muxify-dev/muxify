@@ -62,6 +62,7 @@ enum TestDriver {
         }
         self.timer = timer
         startVirtualPointer(environment)
+        keepPressedWindowsInPlace()
         watchStalls(folder)
         try? "ready \(getpid())".write(to: folder.appendingPathComponent("ready"), atomically: true, encoding: .utf8)
     }
@@ -87,11 +88,47 @@ enum TestDriver {
             .scrollWheel, .magnify, .swipe, .rotate, .smartMagnify, .pressure,
         ]) { event in
             // eventNumber is valid only on a mouse event; the driver queues only these.
-            if own.contains(event.type), event.eventNumber == ownEventNumber { return event }
+            if own.contains(event.type), event.eventNumber == ownEventNumber {
+                // A queued press goes to AppKit right after this returns, before the main queue runs again.
+                if event.type == .leftMouseDown {
+                    pressedWindow = event.window
+                    DispatchQueue.main.async { pressedWindow = nil }
+                }
+                return event
+            }
             droppedPointerEvents += 1
             return nil
         }
         NSLog("muxify test driver: virtual pointer on, the real pointer's events are dropped")
+    }
+
+    /// The window that a mouse-down of the driver goes to, while AppKit handles it.
+    fileprivate static weak var pressedWindow: NSWindow?
+
+    /// A press in a window of an app in the background orders that window in front of every window on the screen:
+    /// AppKit's mouse-down handler asks the window server for the window's deferred ordering, and the window server
+    /// allows it while the user works in the app whose shell started the run. The App Window then covers the user's
+    /// window. `open -g`, `preventWindowOrdering` and `shouldDelayWindowOrdering` do not stop it. The handler asks the
+    /// window `_allowsOrdering` first, so the window that the driver presses answers no while AppKit handles the press.
+    /// Every other window, and the same window at any other time, orders as before.
+    private static func keepPressedWindowsInPlace() {
+        let selector = NSSelectorFromString("_allowsOrdering")
+        guard let method = class_getInstanceMethod(NSWindow.self, selector) else {
+            return NSLog("muxify test driver: no -[NSWindow _allowsOrdering], a press can order its window in front")
+        }
+        typealias Allows = @convention(c) (NSWindow, Selector) -> Bool
+        let original = unsafeBitCast(method_getImplementation(method), to: Allows.self)
+        let allows: @convention(block) (NSWindow) -> Bool = { window in
+            window === pressedWindow ? false : original(window, selector)
+        }
+        method_setImplementation(method, imp_implementationWithBlock(allows))
+    }
+
+    /// Hands a mouse-down of the driver to AppKit with its window held in place (`keepPressedWindowsInPlace`).
+    fileprivate static func press(_ event: NSEvent, in window: NSWindow?) {
+        pressedWindow = window
+        defer { pressedWindow = nil }
+        NSApp.sendEvent(event)
     }
 
     /// The checks read the app through SwiftUI's accessibility tree, and SwiftUI builds it only after an accessibility
@@ -461,7 +498,7 @@ enum TestDriver {
                     event(move.type, at: move.point).map { NSApp.postEvent($0, atStart: false) }
                 }
             }
-            current.map(NSApp.sendEvent)
+            if type == .leftMouseDown { current.map { TestDriver.press($0, in: window) } } else { current.map(NSApp.sendEvent) }
             return nil
         }
     }
