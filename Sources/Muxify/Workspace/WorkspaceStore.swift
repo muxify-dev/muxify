@@ -1415,6 +1415,9 @@ final class WorkspaceStore {
     @ObservationIgnored let terminalHost = TerminalHostView()
     @ObservationIgnored private let configStore: ConfigStore
     @ObservationIgnored private var browsers: [String: Browser] = [:]
+    /// The read that had started when each Window's Browser was made. A read that started before that lists the Windows
+    /// tmux had then, so it can leave out the Window of a Browser that an agent's `open` made for a new Window meanwhile.
+    @ObservationIgnored private var browserMadeAfterRead: [String: Int] = [:]
     @ObservationIgnored private var topicSnapshots: [String: TmuxSnapshot] = [:]
     @ObservationIgnored private var rememberedTopics: [String: TopicRecord] = [:]
     @ObservationIgnored private var memoryServerID: String?
@@ -2126,9 +2129,10 @@ final class WorkspaceStore {
 
         if snapshot.serverRunning {
             let live = Set(windows.map(\.id))
-            for id in browsers.keys where !live.contains(id) {
+            for id in browsers.keys where !live.contains(id) && browserMadeAfterRead[id, default: 0] < readNumber {
                 browsers[id]?.tearDown()
                 browsers[id] = nil
+                browserMadeAfterRead[id] = nil
                 dirtyBrowsers[id] = nil
                 persistWork.removeValue(forKey: id)?.cancel()
             }
@@ -3270,6 +3274,7 @@ final class WorkspaceStore {
             self.pills.show(Pill(.confirmation, title: "Copied URL", value: url))
         }
         browsers[windowID] = browser
+        browserMadeAfterRead[windowID] = lastStartedRead
         return browser
     }
 

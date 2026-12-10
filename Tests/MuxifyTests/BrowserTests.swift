@@ -5,6 +5,29 @@ import WebKit
 import MuxifyTestSupport
 
 final class BrowserTests: XCTestCase {
+    /// An agent's `open` in a new Window makes that Window's Browser while a read of tmux from before the Window runs.
+    /// The read does not list the Window, and the Browser keeps its Tab: only a read that started later can tell
+    /// that the Window is gone.
+    @MainActor
+    func testABrowserMadeWhileAReadRunsKeepsItsTabsWhenTheReadLeavesOutItsNewWindow() async throws {
+        let app = try AppHarness(self)
+        try await app.show(try app.session("first"))
+        var release: CheckedContinuation<Void, Never>?
+        app.link.afterRead = { await withCheckedContinuation { release = $0 } }
+        app.store.refresh()
+        await app.until("the read did not start") { release != nil }
+        app.link.afterRead = nil
+        let session = app.tmux.newSession("second")
+        let window = try XCTUnwrap(app.tmux.windows.first { $0.sessionID == session }).id
+        let browser = app.store.browser(for: window)
+        defer { browser.tearDown() }
+        let tab = browser.open(URL(string: "about:blank#agent")!)
+        release?.resume()
+        try await app.show(window)
+        XCTAssertTrue(app.store.loadedBrowser(for: window) === browser, "the read from before the Window closed its Browser")
+        XCTAssertEqual(browser.tabs.map(\.id), [tab.id])
+    }
+
     @MainActor
     func testMovingTabPreservesWebViewAndBackForwardHistory() async throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
