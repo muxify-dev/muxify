@@ -116,8 +116,12 @@ final class FakeEnvironmentLink: EnvironmentLink {
     /// What `tmux` lists, its Windows stamped with the server's id as `TmuxConnection` stamps them. Without it, the read
     /// throws `notReady`, as a link that cannot read tmux yet.
     func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
-        try snapshotNow()
+        let snapshot = try snapshotNow()
+        await afterRead?()
+        return snapshot
     }
+    /// Runs after a read has listed tmux and before the store gets the list, as the time a slow read takes.
+    var afterRead: (() async -> Void)?
 
     func snapshotNow() throws -> TmuxSnapshot {
         guard let tmux, isConnected else { throw TmuxError.notReady }
