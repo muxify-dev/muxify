@@ -460,14 +460,24 @@ class Sandbox:
         """The result of the command `nonce`, within `timeout` seconds times the time scale."""
         result_file = self.driver_dir/'result.json'
         deadline = time.monotonic() + scaled(timeout)
+        pid = self.pid
+
+        def answered():
+            try:
+                result = json.loads(result_file.read_text())
+                return result if result['nonce'] == nonce else None
+            except (FileNotFoundError, json.JSONDecodeError, KeyError):
+                return None
+
         while time.monotonic() < deadline:
-            if result_file.exists():
-                try:
-                    result = json.loads(result_file.read_text())
-                    if result['nonce'] == nonce:
-                        return result
-                except (FileNotFoundError, json.JSONDecodeError, KeyError):
-                    pass
+            if result := answered():
+                return result
+            # An app that quit never answers: say so now, not as a driver timeout seconds later.
+            if pid is not None and not alive(pid):
+                if result := answered():
+                    return result
+                raise AssertionError('Muxify (pid %d) exited while the driver waited for: %s'
+                                     % (pid, (self.driver_dir/'command.json').read_text()))
             time.sleep(.01)
         raise AssertionError('test driver timed out: %s' % (self.driver_dir/'command.json').read_text())
 

@@ -113,6 +113,17 @@ class Harness(unittest.TestCase):
         for process in (with_environment, with_directory):
             self.assertIsNotNone(process.wait(timeout=10), 'teardown left process %d running' % process.pid)
 
+    def test_a_driver_command_to_an_app_that_quit_fails_at_once_and_says_so(self):
+        run = Sandbox(NAME)
+        self.addCleanup(run.teardown)
+        app = subprocess.Popen([sys.executable, '-c', 'pass'])
+        app.wait()
+        run.pid = app.pid
+        began = time.monotonic()
+        with self.assertRaisesRegex(AssertionError, r'Muxify \(pid %d\) exited while the driver waited for: .*"dump"' % app.pid):
+            run.driver('dump')
+        self.assertLess(time.monotonic() - began, 5, 'it waited for the driver timeout')
+
     def test_run_whose_owner_pid_was_reused_is_swept(self):
         reused, server = self.live_run()
         # The owner PID still runs, but it is a later process than the one that made the run.
