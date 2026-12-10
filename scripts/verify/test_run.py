@@ -21,6 +21,11 @@ from scripts.verify.run_suite import shuffled
 
 
 class VerifyRunner(unittest.TestCase):
+    def setUp(self):
+        # The order of starts that a test asserts holds on a quiet Mac. A busy CI runner must not make admission hold
+        # a suite back, so the load the runner reads is 0 unless a test gives its own.
+        self.enterContext(patch('os.getloadavg', return_value=(0.0, 0.0, 0.0)))
+
     def run_probe(self, source, *, timeout=1.5):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory(prefix='muxify-runner-')))
         module = root/'scripts/verify/suites/timeout_probe.py'
