@@ -155,6 +155,13 @@ final class HostUploads: @unchecked Sendable {
             return abort(name, because: "a chunk of \(name) could not be written: \(Self.message(error))", request: request)
         }
         request.finish(UploadPath(path: path))
+        // The channel hands requests over on a concurrent queue, so a chunk can arrive before the chunk it follows and
+        // wait in `held`. One that the written bytes have now passed overlaps them, and nothing would ever answer it.
+        if let overlapped = upload.held.keys.filter({ $0 < upload.written }).min(),
+           let (_, overlappedRequest) = upload.held.removeValue(forKey: overlapped) {
+            return abort(name, because: "a chunk of \(name) at \(overlapped) overlaps the \(upload.written) bytes written",
+                         request: overlappedRequest)
+        }
         if chunk.last {
             let extra = upload.held.values
             uploads[name] = nil
