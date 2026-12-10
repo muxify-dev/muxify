@@ -420,4 +420,10 @@ final class FakeTerminal: NSView, Terminal {
         processExited = true
         ttyName = nil
     }
+
+    /// The Client ends by itself, as tmux's Client does when its server stops; the store hears of it in
+    /// `terminalClosed`.
+    func exit() {
+        processExited = true
+    }
 }

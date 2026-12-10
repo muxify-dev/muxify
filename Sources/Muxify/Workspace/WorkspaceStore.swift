@@ -2099,9 +2099,12 @@ final class WorkspaceStore {
             clientSessionEnded = false
         } else if let session = clientSessionID, snapshot.serverRunning, !windows.contains(where: { $0.sessionID == session }) {
             clientSessionEnded = true
-        } else if clientSessionID != nil, !snapshot.serverRunning, !hasTerminalView, clientExitStatus == 0 {
+        } else if clientSessionID != nil, !snapshot.serverRunning, !hasTerminalView, let clientExitStatus {
             // tmux exits with its last Session, and nothing keeps it running; a detach leaves the server running.
-            clientSessionEnded = true
+            // The Client's own exit decides: 0 after its Session ended, 1 after kill-server. A read taken while
+            // kill-server ran can list the server with no Session left and mark the Session ended, and Muxify then
+            // quit as after the last Session.
+            clientSessionEnded = clientExitStatus == 0
         }
         if isTransitioning { return }
         updateTopicSelection()
@@ -3981,7 +3984,11 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         }
     }
 
-    func ghosttySurfaceClosed(_ view: TerminalSurfaceView) {
+    func ghosttySurfaceClosed(_ view: TerminalSurfaceView) { terminalClosed(view) }
+
+    /// Ghostty closed `view`: after its Client exited, the store follows the exit; a close request while the Client
+    /// still runs keeps it. A store test closes its own Terminal here.
+    func terminalClosed(_ view: any Terminal) {
         guard view === terminal else {
             view.close()
             return

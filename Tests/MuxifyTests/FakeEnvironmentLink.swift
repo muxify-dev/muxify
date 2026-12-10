@@ -171,7 +171,9 @@ final class FakeEnvironmentLink: EnvironmentLink {
         tmux?.listening = false
     }
     var attachmentEnd: AttachmentEnd? { nil }
-    var localClientExitStatus: Int? { nil }
+    /// The exit status of the Terminal's Client, as the real link reads it after the Client exits: 0 after its Session
+    /// ended, 1 after kill-server.
+    var localClientExitStatus: Int?
     func installHostCLI(environmentName: String) {}
     /// Every colours report the store sent, in order: nil when it writes none.
     private(set) var reportedColours: [TerminalColours?] = []
