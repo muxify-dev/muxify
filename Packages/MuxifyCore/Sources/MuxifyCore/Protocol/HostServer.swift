@@ -826,10 +826,12 @@ final class HostEnvironment: @unchecked Sendable {
                 return request.fail(ProtocolError(.failed, Self.message(error)))
             }
             let publisher = await self.publisher(nonce: nonce)
-            let context = context, tabs = tabs.reader(history: config.browser.history)
+            let context = context, tabs = tabs.reader(history: config.browser.history), details = details
             guard reads || request.startMutation() else { return }
             let handle = {
-                await Self.background {
+                if !reads { await details.hold() }
+                defer { if !reads { details.release() } }
+                return await Self.background {
                     let service = EnvironmentService(paths: context.paths, server: context.tmux, sessionPaths: config.sessionPaths,
                                                      topics: config.topics, notifications: config.notifications,
                                                      worktreesRoot: config.worktreesRoot, request: pending, tabs: tabs)
@@ -1090,6 +1092,7 @@ final class HostEnvironment: @unchecked Sendable {
         Task {
             let publisher = await self.publisher(nonce: nonce)
             guard request.startMutation() else { return }
+            await details.hold()
             do {
                 let ids = Set(mark.topics)
                 if !ids.isEmpty {
@@ -1105,9 +1108,11 @@ final class HostEnvironment: @unchecked Sendable {
                         try ViewCommandExecutor(server: tmux).run(.setAgentUnread(mark.panes.map { PaneUnread(pane: $0, unread: false) }))
                     }
                 }
+                details.release()
                 await readAgain(publisher)
                 request.finish()
             } catch {
+                details.release()
                 request.fail(ProtocolError(.failed, Self.message(error)))
             }
         }

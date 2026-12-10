@@ -5,7 +5,8 @@ import Foundation
 /// reports reads the subscribed Topics again, one `show` per Topic however many subscribe to it, and a subscription
 /// gets an item only when the encoded detail differs from the one it got last. A Topic that is gone is `null`.
 ///
-/// Reads run one at a time: changes that come while one runs make one read after it.
+/// Reads run one at a time: changes that come while one runs make one read after it. A write of the Host Server's own
+/// runs between reads (`hold`), so no item shows a write half done, such as a rename's record without its tmux rename.
 final class HostTopicDetails: @unchecked Sendable {
     /// What a read of one Topic found.
     enum Read {
@@ -27,6 +28,9 @@ final class HostTopicDetails: @unchecked Sendable {
     private var heard = 0
     private var covered = 0
     private var waiters: [(change: Int, resume: () -> Void)] = []
+    /// The writes that hold the reads, and those that wait for the read that runs to end.
+    private var writes = 0
+    private var writers: [() -> Void] = []
     private var stopped = false
 
     private struct Subscriber {
@@ -68,12 +72,33 @@ final class HostTopicDetails: @unchecked Sendable {
         }
     }
 
+    /// Returns once no read runs, and starts no read until `release`: the changes heard meanwhile make one read after.
+    func hold() async {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                guard reading, !stopped else {
+                    writes += 1
+                    return continuation.resume()
+                }
+                writers.append { continuation.resume() }
+            }
+        }
+    }
+
+    func release() {
+        queue.async { [self] in
+            writes -= 1
+            readIfIdle()
+        }
+    }
+
     func stop() {
         queue.async { [self] in
             stopped = true
             subscribers = [:]
             covered = heard
             resumeWaiters()
+            resumeWriters()
         }
     }
 
@@ -85,7 +110,7 @@ final class HostTopicDetails: @unchecked Sendable {
     }
 
     private func readIfIdle() {
-        guard !reading, covered < heard else { return }
+        guard !reading, writes == 0, covered < heard else { return }
         let change = heard
         let topics = Set(subscribers.values.map(\.topic))
         guard !topics.isEmpty, !stopped else {
@@ -101,6 +126,7 @@ final class HostTopicDetails: @unchecked Sendable {
                 send(found)
                 covered = change
                 resumeWaiters()
+                resumeWriters()
                 readIfIdle()
             }
         }
@@ -124,6 +150,13 @@ final class HostTopicDetails: @unchecked Sendable {
             subscriber.sent = encoded
             subscribers[id] = subscriber
         }
+    }
+
+    private func resumeWriters() {
+        writes += writers.count
+        let ready = writers
+        writers = []
+        ready.forEach { $0() }
     }
 
     private func resumeWaiters() {
