@@ -3984,7 +3984,11 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         }
     }
 
-    func ghosttySurfaceClosed(_ view: TerminalSurfaceView) {
+    func ghosttySurfaceClosed(_ view: TerminalSurfaceView) { terminalClosed(view) }
+
+    /// Ghostty closed `view`: after its Client exited, the store follows the exit; a close request while the Client
+    /// still runs keeps it. A store test closes its own Terminal here.
+    func terminalClosed(_ view: any Terminal) {
         guard view === terminal else {
             view.close()
             return
