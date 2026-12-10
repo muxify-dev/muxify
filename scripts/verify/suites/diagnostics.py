@@ -78,10 +78,6 @@ class Diagnostics(unittest.TestCase):
         s.tmux('new-session', '-d', '-s', 'diagnostics', '/bin/sh')
         s.launch()
 
-    def log_text(self):
-        """The day files in order, so a run across local midnight reads on into the next day's file."""
-        return ''.join(path.read_text(errors='replace') for path in sorted(self.logs.glob('muxify-*.log')))
-
     def settle_samples(self):
         wait(lambda: samples_digested(self.logs), 'a sample that the app started has no digest in %s' % self.logs, 60)
 
@@ -108,7 +104,7 @@ class Diagnostics(unittest.TestCase):
         self.assertFalse((self.logs/'muxify.log').exists(), 'the app still writes muxify.log')
 
     def muxify_message_reaches_the_log(self):
-        wait(lambda: 'unknown key "sessions.diagnostics_probe"' in self.log_text(), 'no Config problem in the log', 10)
+        wait(lambda: 'unknown key "sessions.diagnostics_probe"' in self.s.log_text(), 'no Config problem in the log', 10)
 
     def burst_is_sampled_and_recorded_and_the_summary_lists_it(self):
         # A busy stall spins a thread off the main thread: a Burst with no freeze. Launch can make a Burst of its own
@@ -134,10 +130,10 @@ class Diagnostics(unittest.TestCase):
         before = finished_samples(self.logs, 'freeze')
         # sample takes about a second to start recording, and the app starts it a second into a freeze.
         self.s.act('stall', seconds=4)
-        wait(lambda: 'freeze: main thread busy for 4.' in self.log_text(), 'no freeze line in the log', 10)
+        wait(lambda: 'freeze: main thread busy for 4.' in self.s.log_text(), 'no freeze line in the log', 10)
         # While the display-link probe runs, a freeze line ends with the leaked display links it counted, beside its own
         # `animation #` and `display link` lines (sidebar_pager_scroll). This Config does not turn it on.
-        probe = [line for line in self.log_text().splitlines() if ' animation #' in line or ' display link' in line]
+        probe = [line for line in self.s.log_text().splitlines() if ' animation #' in line or ' display link' in line]
         self.assertEqual([], probe, 'the display-link probe wrote lines with no diagnostics.display_links')
         # Under load, sample can start recording seconds after the app starts it, when the first stall has ended.
         # Stalling on until the sample is written keeps the main thread in the stall while it records.
@@ -188,16 +184,16 @@ class Diagnostics(unittest.TestCase):
 
     @e2e('seam:config')
     def test_the_config_turns_it_off_and_on_without_a_restart(self):
-        wait(lambda: 'launch: pid %d' % self.s.pid in self.log_text(), 'no launch line in the log', 10)
+        wait(lambda: 'launch: pid %d' % self.s.pid in self.s.log_text(), 'no launch line in the log', 10)
         self.addCleanup(self.config.write_text, CONFIG % 'true')
         self.config.write_text(CONFIG % 'false')
-        wait(lambda: self.log_text().endswith(' off\n'), 'no off line after the Config turned it off', 10)
-        off = len(self.log_text())
+        wait(lambda: self.s.log_text().endswith(' off\n'), 'no off line after the Config turned it off', 10)
+        off = len(self.s.log_text())
 
         self.s.act('stall', seconds=1.5)
         self.config.write_text(CONFIG % 'true')
-        wait(lambda: ' on: pid %d' % self.s.pid in self.log_text()[off:], 'no on line after the Config turned it on', 10)
-        self.assertNotIn('freeze:', self.log_text()[off:], 'a freeze was logged while diagnostics was off')
+        wait(lambda: ' on: pid %d' % self.s.pid in self.s.log_text()[off:], 'no on line after the Config turned it on', 10)
+        self.assertNotIn('freeze:', self.s.log_text()[off:], 'a freeze was logged while diagnostics was off')
 
 
 if __name__ == '__main__':

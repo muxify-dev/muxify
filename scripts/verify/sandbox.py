@@ -416,6 +416,15 @@ class Sandbox:
     def _app_running(self):
         return bool(subprocess.run(['pgrep', '-f', '^(/private)?' + re.escape(str(self.binary))], capture_output=True).stdout)
 
+    def log_text(self):
+        """The Diagnostics log's day files in order, so a run across local midnight reads on into the next day's file.
+        The app writes the log on a queue of its own: while it runs, the driver first waits until every line written
+        so far is in the file. So a read right after an action has the action's line, and a line that is missing was
+        never written."""
+        if self.pid and alive(self.pid):
+            self.driver('flush_log')
+        return ''.join(path.read_text(errors='replace') for path in sorted((self.root/'logs').glob('muxify-*.log')))
+
     def log_tail(self, lines=30):
         try:
             return '\n'.join((self.root/'logs/app.log').read_text(errors='replace').splitlines()[-lines:])

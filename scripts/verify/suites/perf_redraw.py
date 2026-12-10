@@ -42,8 +42,7 @@ class PerfRedraw(TopicsSidebar):
         super().setUpClass()
         cls.config_text += 'diagnostics:\n  enabled: true\n'
         cls.config.write_text(cls.config_text)
-        wait(lambda: any('on: pid %d' % cls.s.pid in path.read_text(errors='replace')
-                         for path in (cls.s.root/'logs').glob('muxify-*.log')), 'Diagnostics did not turn on', 10)
+        wait(lambda: 'on: pid %d' % cls.s.pid in cls.s.log_text(), 'Diagnostics did not turn on', 10)
 
     @e2e('perf:redraw')
     def test_a_move_or_a_scroll_draws_only_the_rows_it_changes_and_moving_marks_cost_no_cpu(self):

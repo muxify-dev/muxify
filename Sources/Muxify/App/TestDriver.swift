@@ -601,6 +601,9 @@ enum TestDriver {
             if command["reset"] as? Bool == true { BodyCount.reset() }
             return ["rows": [], "pressed": true, "counts": counts]
         }
+        // The Diagnostics log writes on its own queue, so a check that reads the file right after an action can miss the
+        // action's line. After this answer, the file has every line written before the command.
+        if name == "flush_log" { return ["rows": [], "pressed": Diagnostics.flush()] }
         // Blocks the main thread for `seconds`, a freeze for Diagnostics to catch.
         if name == "stall" {
             Thread.sleep(forTimeInterval: command["seconds"] as? Double ?? 1)
