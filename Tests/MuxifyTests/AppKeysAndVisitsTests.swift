@@ -95,11 +95,16 @@ final class AppKeysAndVisitsTests: XCTestCase {
         let (_, other) = try agentSession(app, "unread-remap-other", status: "working")
         try await app.show(window)
         await app.until("the store did not read the Agents") { app.store.agents.count == 2 }
+        // A read key acts only when the store can change the Read state: not while a read or a switch is still
+        // under way. Each press waits for that, as a person sees it in the enabled Command.
+        await app.until("the store cannot mark the shown Agent Read") { app.store.canChangeRead(.read, in: app.store.currentReadTarget) }
         app.keys.press("⌃⌥R")
         await app.until("⌃⌥R did not read the shown Agent: \(app.link.requests) \(app.alerts) \(app.store.pills.shown.map { $0.title + " " + $0.value } ?? "")") { !self.unread(app, pane) }
         XCTAssertTrue(unread(app, other), "⌃⌥R read an Agent of another Session")
+        await app.until("the store cannot mark the shown Agent Unread") { app.store.canChangeRead(.unread, in: app.store.currentReadTarget) }
         app.keys.press("⌃⌥U")
         await app.until("⌃⌥U did not make the shown Agent Unread") { self.unread(app, pane) }
+        await app.until("the store cannot mark every Agent Read") { app.store.canChangeRead(.read, in: .environment) }
         app.keys.press("⌃⌥A")
         await app.until("⌃⌥A did not read every Agent") { !self.unread(app, pane) && !self.unread(app, other) }
     }
