@@ -9,7 +9,42 @@ The rules that a machine can check are in the code that checks them, and
 `scripts/known_flakes.py`, `scripts/check-clock.sh`,
 `scripts/check-link-contracts.sh` and `scripts/check-test-sleeps.sh`.
 
-## The layers
+## Rules for both apps
+
+These rules hold in this repo and in Muxify Mobile
+(`muxify-dev/muxify-mobile`). Its `docs/test-strategy.md` links here and adds
+only what is particular to the phone. Change a shared rule here, not there.
+
+1. **Prove each behaviour once, at the cheapest layer that can see it.** A new
+   behaviour gets a unit or harness test when one of them can see it.
+   Otherwise, it extends the e2e check of its catalogue entry. Only a new kind
+   of seam gets a new entry.
+2. **Prove the test, not only the code.** When a test replaces an e2e check or
+   proves a fix, break the code, see the test fail, and then repair the code.
+   For a flake fix, give the counts before and after (for example 1 of 30,
+   then 50 of 50).
+3. **Make each repeated correction a lint.** When agents break a rule again
+   and again, make it a check in the fast test command (`make test` here, `pnpm
+   lint` on the phone). Its error message names the fix.
+4. **Fix a flake at its root cause.** A flaky check is a bug in the app, the
+   check or the environment. Find the first place where the run went wrong,
+   in the evidence that the run kept, and fix it there. A retry, a longer
+   wait or a sleep that only hides the flake is not a fix.
+5. **Ask whether a flake needs a test seam.** When the cause is a dependency
+   that the check does not test (a signal from the OS, the pointer, the
+   pasteboard, the load of the Mac), the check can fail for a reason that has
+   nothing to do with what it proves. Then make a test seam: in Debug builds
+   only, the run gives a fixed value at the one place where that dependency
+   enters the app, and the app's log says that the test seam is on. The checks
+   that test that dependency on purpose keep the real one. Record each test
+   seam in an ADR. A test seam is not the catalogue kind `seam:` of rule 1,
+   which is a place where the app meets another program.
+
+## Desktop
+
+The rest of this document is about this repo.
+
+### The layers
 
 From the cheapest to the most expensive. Each layer catches a class of bug
 that the cheaper layers cannot see. A bug gets to `master` only when it goes
@@ -24,20 +59,7 @@ through a hole in each layer.
 | e2e checks | A wrong behaviour that only the running app shows: a seam with another program, a user journey, a gesture, drawing, focus, speed | Paths that no check walks; bugs that need a real remote system |
 | Live tests | A wrong behaviour against a real remote system (SSH to a real Linux Host, `make test-live-linux`) | They run only when someone starts them |
 
-## The rules
-
-1. **Prove each behaviour once, at the cheapest layer that can see it.** A new
-   behaviour gets a unit or harness test when one of them can see it.
-   Otherwise, it extends the e2e check of its catalogue entry. Only a new kind
-   of seam gets a new entry.
-2. **Prove the test, not only the code.** When a test replaces an e2e check or
-   proves a fix, break the code, see the test fail, and then repair the code.
-   For a flake fix, give the counts before and after (for example 1 of 30,
-   then 50 of 50).
-3. **Make each repeated correction a lint.** When agents break a rule again
-   and again, make it a check in `make test`. Its error message names the fix.
-
-## When each layer runs
+### When each layer runs
 
 | When | What runs | Does it block? |
 |---|---|---|
@@ -54,7 +76,7 @@ Only a run of every suite that is not a perf suite counts for the verify gate
 (`scripts/verify/gate.py`). The perf suites run alone and measure speed, so
 they run in the full run of `master` on an idle Mac, not before each merge.
 
-## The largest open hole
+### The largest open hole
 
 Each push to `master` publishes a Tip Build and `cli-latest`. The app installs
 the Host CLI from `cli-latest` when it connects to a Remote Environment. So a
