@@ -525,6 +525,12 @@ class Sandbox:
         token = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)['verify'][0]
         wait(lambda: any(token in taken for taken in self.driver('links')['links']), 'the app did not take the link %s' % link)
         self.wait_shown(window)
+        self.wait_terminal_client(window)
+
+    def wait_terminal_client(self, window):
+        """Waits until the Terminal's Client is on the tmux Window. A move that the app starts shows the Window before its
+        switch-client reaches tmux, so a check that moves the Client itself next waits here: else the app's late switch
+        undoes it."""
         target = self.tmux_ok('display-message', '-p', '-t', window, '#{window_id}').stdout.strip()
         clients = lambda: self.tmux_ok('list-clients', '-F', '#{client_control_mode} #{window_id}').stdout.splitlines()
         wait(lambda: '0 ' + target in clients(),
