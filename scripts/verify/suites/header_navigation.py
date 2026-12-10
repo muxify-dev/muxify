@@ -222,6 +222,7 @@ class HeaderNavigation(unittest.TestCase):
         # check switches through the dropdown without opening a native menu and taking focus.
         self.s.act('action', 'header-window-menu', 'Select %s: %s' % (index, long_name))
         self.s.wait_shown(second)
+        self.s.wait_terminal_client(second)
         rs = self.s.wait_rows(lambda rs: self.s.row('header-window-menu', rs).get('accessibilityValue') == index + ': ' + long_name,
                               'dropdown did not follow its selected Window')
         self.assertEqual(self.s.row('header-window-menu', rs)['accessibilityValue'], index + ': ' + long_name)
