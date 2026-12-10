@@ -1021,6 +1021,8 @@ enum TestDriver {
             if area.options.contains(.mouseMoved) { owner.mouseMoved(with: event) }
         }
         hovered = entered
+        NSLog("muxify hover label: driver hover on %@ in %@ %ld: entered %ld tracking areas", "\(target)", "\(type(of: window))",
+              window.windowNumber, entered.count)
         return true
     }
 
