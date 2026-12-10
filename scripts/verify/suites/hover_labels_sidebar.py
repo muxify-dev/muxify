@@ -128,11 +128,13 @@ class HoverLabelsSidebar(unittest.TestCase):
               'and the row stays without a label until the Sidebar is built again. On 2026-12-10 the suite alone failed '
               'in 13 of 20 rounds while the user worked, and in 0 of 27 rounds while the Mac was idle. The place of the '
               'real pointer is not the cause: with NSEvent.mouseLocation answering the virtual pointer it failed in 7 of 10 '
-              'rounds. What the user does that stops the onHover call is not known yet.',
+              'rounds. The App Window\'s state is not the cause either: in the runs of 2026-12-10 all 85 row hovers, in '
+              'passing and failing runs alike, logged the same state (visible 0, app active 0, key 0, no real pointer '
+              'events dropped). What the user does that stops the onHover call is not known yet.',
         certainty='guess',
-        remedy='Read app-logs: each "driver hover" line gives the App Window\'s state (visible, app active, key, real '
-               'pointer events dropped, screen), and each "onHover" line is a call that SwiftUI made. A driver hover with '
-               'no onHover line after it is this flake; compare its window state with the hovers that got one.',
+        remedy='Reproduce it while someone works at the Mac, and log what the user does (the frontmost app, keys, '
+               'pointer moves) next to each "driver hover" and "onHover" line of app-logs. A driver hover with no onHover '
+               'line after it is this flake. The window state on the "driver hover" line is the same for both.',
         reruns=1,
         seen='2026-12-10 run 20261210-174218-b4dbed',
     )
