@@ -21,6 +21,11 @@ from scripts.verify.run_suite import shuffled
 
 
 class VerifyRunner(unittest.TestCase):
+    def setUp(self):
+        # The order of starts that a test asserts holds on a quiet Mac. A busy CI runner must not make admission hold
+        # a suite back, so the load the runner reads is 0 unless a test gives its own.
+        self.enterContext(patch('os.getloadavg', return_value=(0.0, 0.0, 0.0)))
+
     def run_probe(self, source, *, timeout=1.5):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory(prefix='muxify-runner-')))
         module = root/'scripts/verify/suites/timeout_probe.py'
@@ -35,6 +40,32 @@ class VerifyRunner(unittest.TestCase):
                                  timeout=timeout, stop_grace=.5)[out]
             status = outcome['status'], outcome['seconds'], outcome['timeout']
         return status, results(out), out
+
+    def run_pair(self, load):
+        """Two quick suites that may run side by side, started with the load that `load` gives."""
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory(prefix='muxify-runner-')))
+        module = root/'scripts/verify/suites/admission_probe.py'
+        module.parent.mkdir(parents=True)
+        module.write_text('import time, unittest\nclass Checks(unittest.TestCase):\n    def test_a(self): time.sleep(.3)\n')
+        environment = dict(os.environ, PYTHONPATH=str(root) + os.pathsep + os.environ.get('PYTHONPATH', ''))
+        for key in ('TMUX', 'TMUX_PANE'):
+            environment.pop(key, None)
+        outs = [root/'first', root/'second']
+        with patch.dict(os.environ, environment, clear=True):
+            ended = run_suites([Job('admission_probe', out, [], None, 1) for out in outs], time.monotonic(),
+                               load=load, admit_wait=.6)
+        return [ended[out] for out in outs]
+
+    def test_a_busy_mac_holds_the_next_suite_until_the_wait_ends(self):
+        first, second = self.run_pair(lambda: 1000)
+        self.assertEqual(first['waited'], 0, 'the first suite has nothing to wait for')
+        self.assertGreaterEqual(second['waited'], .6)
+        self.assertEqual([first['status'], second['status']], ['ok', 'ok'])
+
+    def test_a_quiet_mac_starts_suites_side_by_side_at_once(self):
+        first, second = self.run_pair(lambda: 0)
+        self.assertEqual([first['waited'], second['waited']], [0, 0])
+        self.assertEqual(second['crowd'], 1)
 
     def test_runner_allows_a_suite_to_outlive_the_progress_deadline(self):
         status, records, _ = self.run_probe('''
