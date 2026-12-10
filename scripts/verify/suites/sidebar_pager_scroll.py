@@ -48,15 +48,10 @@ class SidebarPagerScroll(unittest.TestCase):
             cls.sessions.append(session)
             cls.windows.append(s.tmux('display-message', '-p', '-t', session + ':', '#{window_id}'))
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES', '-sidebarWorkView', 'Topics'])
-        wait(lambda: 'launch: pid %d' % s.pid in cls.log_text(), 'no launch line in %s' % cls.logs, 10)
-
-    @classmethod
-    def log_text(cls):
-        """The day files in order, so a run across local midnight reads on into the next day's file."""
-        return ''.join(path.read_text(errors='replace') for path in sorted(cls.logs.glob('muxify-*.log')))
+        wait(lambda: 'launch: pid %d' % s.pid in s.log_text(), 'no launch line in %s' % cls.logs, 10)
 
     def scroll_animations(self):
-        return [line for line in self.log_text().splitlines() if ' animation #' in line]
+        return [line for line in self.s.log_text().splitlines() if ' animation #' in line]
 
     @e2e('drawing:scroll-place')
     def test_the_hidden_sessions_list_scrolls_to_its_session_and_comes_to_rest(self):

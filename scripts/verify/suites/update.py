@@ -72,10 +72,6 @@ def start_app(test_class, name, config):
     s.launch()
 
 
-def log_text(s):
-    return ''.join(path.read_text(errors='replace') for path in sorted((s.root/'logs').glob('muxify-*.log')))
-
-
 def wrongly_signed_zip(folder, bundle_id):
     """A zip of a Muxify.app of build 2 that the feed's signature does not match. A random file makes it big
     enough that the download shows its progress while the server sends it slowly."""
@@ -201,9 +197,6 @@ class Update(unittest.TestCase):
             self.s.act('press', 'update-button')
         return self.s.wait_rows(lambda rs: self.s.has('update-popover', rs), 'the Update Popover did not open')
 
-    def log_text(self):
-        return log_text(self.s)
-
     # checks
 
     @e2e('seam:sparkle')
@@ -242,7 +235,7 @@ class Update(unittest.TestCase):
         self.addCleanup(self.s.press_menu_item, 'Reload Config')
         self.addCleanup(config.write_text, checks_off)
         responders = self.s.driver('responder')['responders']
-        logged = self.log_text()
+        logged = self.s.log_text()
         config.write_text(DIAGNOSTICS)
         self.s.press_menu_item('Reload Config')
         shown = []
@@ -253,7 +246,7 @@ class Update(unittest.TestCase):
         self.assertFalse(self.s.has('update-popover'), 'a background check opened the Update Popover')
         self.assertEqual(self.s.driver('responder')['responders'], responders, 'a background check moved Focus')
         self.assertEqual(front_app(), self.front, 'a background check brought an app to the front')
-        log = self.log_text()[len(logged):]
+        log = self.s.log_text()[len(logged):]
         self.assertIn('update: background check, stable channel', log)
         self.assertIn('update: found 0.3.0 (build 3), background check', log)
         self.assertNotIn('asked by the user', log)
@@ -275,7 +268,7 @@ class Update(unittest.TestCase):
         installed = {path: hashlib.sha256((self.s.app/path).read_bytes()).hexdigest()
                      for path in ('Contents/Info.plist', 'Contents/MacOS/MuxifyApp')}
         pid = self.s.pid
-        logged = self.log_text()
+        logged = self.s.log_text()
         self.s.run_command('Check for Updates')
         self.wait_button('Update Available: 0.2.0')
         time.sleep(scaled(1))  # absence: nothing downloads before Install and Relaunch
@@ -299,7 +292,7 @@ class Update(unittest.TestCase):
         os.kill(pid, 0)
         self.s.act('press', 'update-ok')
         self.wait_hidden()
-        log = self.log_text()[len(logged):]
+        log = self.s.log_text()[len(logged):]
         for line in ('update: install and relaunch 0.2.0 (build 2)', 'update: downloading 0.2.0 (build 2)',
                      'update: failed: The update is improperly signed'):
             self.assertIn(line, log)
@@ -325,7 +318,7 @@ class Update(unittest.TestCase):
         self.open_popover()
         self.s.act('press', 'update-skip')
         self.wait_hidden()
-        self.assertIn('update: skipped 0.2.0 (build 2)', self.log_text())
+        self.assertIn('update: skipped 0.2.0 (build 2)', self.s.log_text())
         self.s.run_command('Check for Updates')
         self.wait_button('Update Available: 0.2.0')
 

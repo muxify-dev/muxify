@@ -85,6 +85,14 @@ enum Diagnostics {
         log.withLock { $0 }?.write(text)
     }
 
+    /// Returns once every line written so far is in the day's file, so a reader of the file sees them all; false when
+    /// Diagnostics is off and there is no file.
+    static func flush() -> Bool {
+        guard let opened = log.withLock({ $0 }) else { return false }
+        opened.flush()
+        return true
+    }
+
     /// A record an agent or `muxify diagnostics summary` reads (DiagnosticsRecord).
     static func write(_ record: DiagnosticsRecord) {
         write(record.text)

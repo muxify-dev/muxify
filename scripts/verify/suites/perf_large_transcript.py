@@ -52,7 +52,6 @@ class PerfLargeTranscript(unittest.TestCase):
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
         cls.addClassCleanup(s.teardown)
         (s.root/'config/muxify/config.yaml').write_text('diagnostics:\n  enabled: true\nchat_view:\n  open_agents: true\n')
-        cls.logs = s.root/'logs'
         cls.snapshots = pathlib.Path(os.environ.get('MUXIFY_VERIFY_SNAPSHOTS') or s.root/'snapshots')
         cls.snapshots.mkdir(parents=True, exist_ok=True)
 
@@ -145,7 +144,7 @@ class PerfLargeTranscript(unittest.TestCase):
               % (last, (time.monotonic() - opened) * 1000), file=sys.stderr)
         self.s.act('press', ICON)
         self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
-        log = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))
+        log = self.s.log_text()
         started = time.monotonic()
         pressed = self.s.act('press', ICON, watch=[last], watch_seconds=.05)
         wait(lambda: self.s.has(last), 'the last row %s did not draw' % last, seconds=10, step=.005)
@@ -153,7 +152,7 @@ class PerfLargeTranscript(unittest.TestCase):
         print('perf_large_transcript: the 11 MB Transcript drew %s %.0f ms after the switch' % (last, elapsed * 1000), file=sys.stderr)
         self.assertLess(elapsed, scaled(.5), 'the last row drew %.0f ms after the switch' % (elapsed * 1000))
         self.assertTrue(pressed['frames'].get(last) or self.s.has(last), 'the last row has no frame')
-        after = ''.join(p.read_text(errors='replace') for p in sorted(self.logs.glob('muxify-*.log')))[len(log):]
+        after = self.s.log_text()[len(log):]
         self.assertNotIn('freeze:', after, 'the main thread froze while the Chat View opened:\n' + after)
 
     def a_scroll_lags_no_more_than_the_sidebar(self):
