@@ -35,7 +35,9 @@ final class HoverLabels {
     /// Under the test driver, each step of a label goes to the app's log. A check that sees no label then reads why:
     /// SwiftUI never called the row's `onHover`, the row left, or `show` found no view, no window, or nothing cut off.
     static func fact(_ text: @autoclosure () -> String) {
+        #if DEBUG
         if TestDriver.isRunning { NSLog("muxify hover label: %@", text()) }
+        #endif
     }
 
     func enter(_ anchor: HoverAnchor, detail: String, onlyWhenCutOff: Bool, fontSize: InterfaceFontSize,
