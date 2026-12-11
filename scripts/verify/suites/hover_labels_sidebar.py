@@ -130,10 +130,13 @@ class HoverLabelsSidebar(unittest.TestCase):
               'real pointer is not the cause: with NSEvent.mouseLocation answering the virtual pointer it failed in 7 of 10 '
               'rounds. The App Window\'s state is not the cause either: in the runs of 2026-12-10 all 85 row hovers, in '
               'passing and failing runs alike, logged the same state (visible 0, app active 0, key 0, no real pointer '
-              'events dropped). What the user does that stops the onHover call is not known yet.',
+              'events dropped). Two parts of a user\'s presence alone do not cause it: on 2026-12-11, with the Mac idle for '
+              '14 hours, it passed in 20 of 20 rounds with caffeinate -u -d holding UserIsActive and the display on, and '
+              'in 20 of 20 rounds while a script moved the real pointer in a circle every 100 ms. What is left is the '
+              'keyboard, a change of the frontmost app, and the work of the user\'s own apps.',
         certainty='guess',
-        remedy='Reproduce it while someone works at the Mac, and log what the user does (the frontmost app, keys, '
-               'pointer moves) next to each "driver hover" and "onHover" line of app-logs. A driver hover with no onHover '
+        remedy='Reproduce it while someone works at the Mac, and log what the user does (the frontmost app, keys) next '
+               'to each "driver hover" and "onHover" line of app-logs. A driver hover with no onHover '
                'line after it is this flake. The window state on the "driver hover" line is the same for both.',
         reruns=1,
         seen='2026-12-10 run 20261210-174218-b4dbed',
