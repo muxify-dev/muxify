@@ -157,8 +157,14 @@ trust_level = "trusted"
                 screen = s.tmux('capture-pane', '-p', '-t', pane, '-S', '-200')
                 (s.root/'logs'/('codex-'+name+'-status.txt')).write_text(screen)
                 matches = re.findall(r'\b'+re.escape(title[:29])+r'[0-9a-f]{7}\b', screen)
+                if not matches and 'Session status' in screen:
+                    # Codex 0.177 shows /status as a panel with tabs, and only its Session tab has the ID.
+                    s.tmux('send-keys', '-t', pane, 'Right')
                 return matches[0] if matches else None
             cls.conversations.append(wait(conversation, 'Codex /status did not show its full conversation ID'))
+            if 'esc close' in s.tmux('capture-pane', '-p', '-t', pane):
+                s.tmux('send-keys', '-t', pane, 'Escape')
+                wait(lambda: 'esc close' not in s.tmux('capture-pane', '-p', '-t', pane), 'Codex did not close /status')
         daemon_pid = json.loads((cls.codex_home/'app-server-daemon/daemon.pid').read_text())['pid']
         command = subprocess.check_output(['ps', '-p', str(daemon_pid), '-o', 'command='], text=True)
         assert '--managed-daemon' in command, command
