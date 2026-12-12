@@ -305,7 +305,6 @@ public enum PaletteAction: String, KeybindAction {
     case move
     case addSessionToTopic = "add_session_to_topic"
     case rename
-    case editTags = "edit_tags"
     case setTopicNote = "set_topic_note"
     case clearTopicNote = "clear_topic_note"
     case settleTopic = "settle_topic"
@@ -345,7 +344,6 @@ public enum PaletteAction: String, KeybindAction {
         .move: [],
         .addSessionToTopic: [],
         .rename: [],
-        .editTags: [],
         .setTopicNote: [],
         .clearTopicNote: [],
         .settleTopic: [],

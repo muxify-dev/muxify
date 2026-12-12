@@ -147,8 +147,6 @@ public struct Config: Equatable {
 
     public struct Topics: Equatable, Sendable {
         public var sessionOrder = SessionOrder.oldestFirst
-        /// Nil: Tags are off, and `#` in New Topic is plain title text.
-        public var tags: ConfigTags?
         /// What `topics.in_play` was, for the one-time import of the Bench line (`TopicTable.importBenchLine`) and for
         /// nothing else: the number of In Play places, when the Config sets one. The Config also gets a problem.
         public static let importedInPlayDefault = 3
@@ -194,7 +192,6 @@ public struct Config: Equatable {
         /// `card_rows`: how many rows an open card lists before "N more…". Nil (`all`) lists every row.
         public var cardRows: Int? = 5
         public var windowTooltips = WindowTooltips.always
-        public var tagPlacement = TagPlacement.none
         public var sessionCards = SessionCards.any
 
         /// Which Session cards stay open when the Location moves to a Session. Topic cards keep their own rule.
@@ -211,18 +208,6 @@ public struct Config: Equatable {
             /// Only when the row cuts off its formatted title.
             case truncated
             case always
-        }
-
-        /// Where a Topic card shows its Tags.
-        public enum TagPlacement: String {
-            /// No Tags on the cards.
-            case none
-            /// One Tag Mark per Tag in the right corner of the title's first line, after the Pin mark.
-            case corner
-            /// The first Tag as a chip, and "+N", in the right corner of the title's first line, after the Pin mark.
-            case title
-            /// Chips on their own line under the title.
-            case line
         }
 
         /// The mode the Sidebar shows when the user chose `chosen`; a mode that is off gives way to the other.
@@ -491,7 +476,7 @@ public struct Config: Equatable {
         #     tiebreak: [open, length, running, visit, activity]
         #     # The kinds of rows it lists; without show, every kind:
         #     # topic, settled, session, topic-session,
-        #     # session-path, worktree, window, agent, command or tag.
+        #     # session-path, worktree, window, agent or command.
         #     show: [topic, settled, session, session-path, worktree]
         #   - name: Agents
         #     keybinding: cmd+shift+o
@@ -499,7 +484,7 @@ public struct Config: Equatable {
         #
         # pick_lists:
         #   # An Action's list takes show and tiebreak as a palette does:
-        #   # add_session, move, move_session, tags or worktree_start.
+        #   # add_session, move, move_session or worktree_start.
         #   add_session:
         #     show: [session-path]
         #
@@ -563,11 +548,6 @@ public struct Config: Equatable {
         #     agent:
         #       title: '#{window_name}'
         #       summary: '#{agent_group}'
-        #   # Where a Topic card shows its Tags: none, corner (marks in the
-        #   # title line's right corner), title (chips after the title) or line
-        #   # (chips under it).
-        #   # formats.topic.tags gives each Tag's text: '#{T:#{tag}}'; '' hides them.
-        #   tag_placement: none
         #
         # hints:
         #   hold_delay: 0.35 # seconds; 0 shows at once; false disables hold Hints
@@ -640,14 +620,6 @@ public struct Config: Equatable {
         #   # going to it does, for example after a restart. Settled and Empty
         #   # Topics stay as they are. false: a Topic Reopens when you go to it.
         #   reopen_at_launch: false
-        #   # The only Tags a Topic can have, in this order. A key is lower case
-        #   # letters, digits and -. color is as in ui.agent_colors; a Tag
-        #   # without one gets a fixed color from its name. No tags: Tags are off.
-        #   tags:
-        #     work:
-        #       color: blue
-        #     personal:
-        #       color: {light: '#5E8C6A', dark: '#7FA88A'}
         #
         # keybindings:
         #   # An action maps to one trigger or a list of them, spelled as in
@@ -958,7 +930,6 @@ private struct ConfigReader {
                     continue
                 }
                 config.topics.sessionOrder = order
-            case "tags": readTags(value)
             case "in_play":
                 if value.tag == Yams.Tag(.int), let places = value.int, places >= 1 { config.topics.importedInPlay = places }
                 problem(at: key, "topics.in_play is gone: the Bench line splits the cards, and you move it in the Sidebar")
@@ -973,30 +944,6 @@ private struct ConfigReader {
             default: problem(at: key, "unknown key \"topics.\(name)\"")
             }
         }
-    }
-
-    /// A Tag that cannot apply is left out, so a later Tag change cannot add it. A bad `color` leaves only the
-    /// colour out.
-    mutating func readTags(_ node: Node) {
-        guard node.null == nil else { return }
-        var definitions: [TagDefinition] = []
-        for (name, key, value) in entries(of: node, "topics.tags") {
-            guard let tag = Tag(name: name) else {
-                problem(at: key, "topics.tags: \"\(name)\" is not a Tag: use lower case letters, digits and -, e.g. backend")
-                continue
-            }
-            var color: MarkColor?
-            if value.null == nil {
-                for (field, fieldKey, fieldValue) in entries(of: value, "topics.tags.\(name)") {
-                    switch field {
-                    case "color": color = markColor(fieldValue, "topics.tags.\(name).color")
-                    default: problem(at: fieldKey, "unknown key \"topics.tags.\(name).\(field)\"")
-                    }
-                }
-            }
-            definitions.append(TagDefinition(tag: tag, color: color))
-        }
-        config.topics.tags = ConfigTags(definitions)
     }
 
     mutating func readHints(_ node: Node) {
@@ -1259,12 +1206,6 @@ private struct ConfigReader {
                     continue
                 }
                 config.sidebar.windowTooltips = tooltips
-            case "tag_placement":
-                guard value.tag == Yams.Tag(.str), let placement = value.string.flatMap(Config.Sidebar.TagPlacement.init(rawValue:)) else {
-                    problem(at: value, "sidebar.tag_placement: expected none, corner, title or line")
-                    continue
-                }
-                config.sidebar.tagPlacement = placement
             case "session_cards":
                 guard value.tag == Yams.Tag(.str), let cards = value.string.flatMap(Config.Sidebar.SessionCards.init(rawValue:)) else {
                     problem(at: value, "sidebar.session_cards: expected one or any")
@@ -1308,15 +1249,6 @@ private struct ConfigReader {
                     }
                     if part == "left" { config.sidebar.formats.windowParts.left = parsed }
                     else { config.sidebar.formats.windowParts.right = parsed }
-                    continue
-                }
-                if object == .topic, part == "tags" {
-                    config.sidebar.formats.topicTags = perMode(value, place, SidebarFormats.defaults.topicTags,
-                                                               expected: "a Format string or null") { node in
-                        if node.null != nil { return SidebarFormats.defaults.topicTags.board }
-                        guard node.tag == Yams.Tag(.str), let source = node.string else { return nil }
-                        return try SidebarTagsFormat(source)
-                    }
                     continue
                 }
                 guard part == "title" || part == "summary" else {

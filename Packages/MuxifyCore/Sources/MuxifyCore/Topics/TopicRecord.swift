@@ -61,8 +61,6 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
     /// The Topic stays above every Topic that is not Pinned (`pinned: true`).
     public var isPinned = false
     public var isUnread = false
-    /// The record keeps them in `tags` as an array of names, A→Z.
-    public var tags: Set<Tag> = []
     /// The Topic Note: one line that tells the user what they were doing in the Topic. Nil is no Note.
     public var note: String?
 
@@ -75,7 +73,7 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, title, slug, order, sessions
         case createdAt = "created_at", settledAt = "settled_at"
-        case sessionOrder = "session_order", pinned, unread, tags, note
+        case sessionOrder = "session_order", pinned, unread, note
     }
 
     public init(from decoder: Decoder) throws {
@@ -94,10 +92,6 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
         isPinned = (try? values.decodeIfPresent(Bool.self, forKey: .pinned)) == true
         isUnread = (try? values.decodeIfPresent(Bool.self, forKey: .unread)) == true
         note = try values.decodeIfPresent(String.self, forKey: .note)
-        // An entry is read as the user types a Tag, so `Backend` and `#backend` are the Tag `backend`. An entry that is
-        // not a Tag, or a `tags` value that is not an array, is left out.
-        let entries = (try? values.decodeIfPresent([JSONValue].self, forKey: .tags)) ?? nil
-        tags = Set((entries ?? []).compactMap { $0.string.flatMap(Tag.init(typed:)) })
     }
 
     /// A Topic id is a filename: not empty, not `.` or `..`, and without `/` or NUL.
@@ -118,6 +112,5 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
         if isUnread { try values.encode(true, forKey: .unread) }
         if isPinned { try values.encode(true, forKey: .pinned) }
         try values.encodeIfPresent(note, forKey: .note)
-        if !tags.isEmpty { try values.encode(tags.sorted().map(\.name), forKey: .tags) }
     }
 }

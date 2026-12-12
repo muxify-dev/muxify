@@ -13,16 +13,12 @@ public enum GoToTarget: Codable, Equatable, Sendable {
     case session(id: String, name: String)
     /// A Session Path or Worktree with no running Session: going to it starts a Session named `name` in `directory`.
     case sessionPath(directory: String, name: String)
-    /// A Tag: not a place, but the filter that lists its Topics. On the wire, its name without the `#`.
-    case tag(Tag)
 
     private enum CodingKeys: String, CodingKey {
-        case topic, settled, session, tag
+        case topic, settled, session
         case boardSession = "board_session"
         case sessionPath = "session_path"
     }
-
-    private enum TagCodingKeys: String, CodingKey { case _0 = "name" }
 }
 
 /// Where the user is, for the rows that Go to… marks as current and lists last on an empty query.
@@ -60,8 +56,6 @@ public struct GoToInput {
     public var sessionPaths: [SessionPath]
     /// The Agent mark of each Session, by its tmux id.
     public var sessionMarks: [String: AgentMark]
-    /// `topics.tags`; nil while Tags are off.
-    public var tags: ConfigTags?
     public var visits: [VisitKey: Date]
     public var current: GoToLocation?
     /// The folder that a row's path shows as `~`.
@@ -69,13 +63,12 @@ public struct GoToInput {
     public var now: Date
 
     public init(board: Board?, records: [TopicRecord], windows: [TmuxWindow], sessionPaths: [SessionPath], sessionMarks: [String: AgentMark],
-                tags: ConfigTags?, visits: [VisitKey: Date], current: GoToLocation?, home: String, now: Date) {
+                visits: [VisitKey: Date], current: GoToLocation?, home: String, now: Date) {
         self.board = board
         self.records = records
         self.windows = windows
         self.sessionPaths = sessionPaths
         self.sessionMarks = sessionMarks
-        self.tags = tags
         self.visits = visits
         self.current = current
         self.home = home
@@ -83,29 +76,27 @@ public struct GoToInput {
     }
 
     /// The Go to… list of `sources`. `others` gives the sections of a Source that is not built here, and `payload`
-    /// makes a row's payload from its target. With `tagFilter`, only the Topics that have the Tag: open and Settled.
-    public func list<Payload>(_ sources: [PaletteSource], query: String, tagFilter: Tag? = nil, rules: PickRules, order: PaletteOrder,
+    /// makes a row's payload from its target.
+    public func list<Payload>(_ sources: [PaletteSource], query: String, rules: PickRules, order: PaletteOrder,
                               payload: (GoToTarget) -> Payload,
                               others: (PaletteSource) -> [PickSectionInput<Payload>] = { _ in [] }) -> PickList<Payload> {
         let query = FuzzyQuery(query)
         let ranksSetAside = order == .grouped && !query.isEmpty
-        let sections = sections(sources, tagFilter: tagFilter, ranksSetAside: ranksSetAside, payload: payload, others: others)
+        let sections = sections(sources, ranksSetAside: ranksSetAside, payload: payload, others: others)
         return FuzzyRanker.list(sections, query: query, rules: rules, order: order)
     }
 
     /// The rows before any query, in the order of `sources`, then the Settled Topics, which are set aside: last with
     /// an empty query, and after an equal match for a query. With `ranksSetAside`, they join the open Topics' section.
-    /// The Tags follow the Topics, for a query only: a Tag is not a place, but a filter that leads to places.
-    public func sections<Payload>(_ sources: [PaletteSource], tagFilter: Tag? = nil, ranksSetAside: Bool = false,
+    public func sections<Payload>(_ sources: [PaletteSource], ranksSetAside: Bool = false,
                                   payload: (GoToTarget) -> Payload,
                                   others: (PaletteSource) -> [PickSectionInput<Payload>] = { _ in [] }) -> [PickSectionInput<Payload>] {
-        if let tagFilter { return topicSections(only: tagFilter, ranksSetAside: ranksSetAside).map { $0.mapPayload(payload) } }
-        let laterTopics = sources.contains(.topics) && !ranksSetAside ? settledSections(only: nil) : []
+        let laterTopics = sources.contains(.topics) && !ranksSetAside ? settledSections() : []
         return sources.flatMap { source -> [PickSectionInput<Payload>] in
             switch source {
             case .topics:
-                let topics = ranksSetAside ? topicSections(only: nil, ranksSetAside: true) : openTopicSection(only: nil).map { [$0] } ?? []
-                return (topics + (tagSection.map { [$0] } ?? [])).map { $0.mapPayload(payload) }
+                let topics = ranksSetAside ? topicSections() : openTopicSection().map { [$0] } ?? []
+                return topics.map { $0.mapPayload(payload) }
             case .sessions:
                 return [PickSectionInput(id: "sessions", title: "Sessions", rule: .ranked(showsWhenEmpty: true),
                                          candidates: sessionCandidates, currentLast: true).mapPayload(payload)]
@@ -126,38 +117,26 @@ public struct GoToInput {
         }
     }
 
-    private func topicSections(only tag: Tag?, ranksSetAside: Bool) -> [PickSectionInput<GoToTarget>] {
-        let open = openTopicSection(only: tag)
-        let later = settledSections(only: tag)
-        guard ranksSetAside, var open else { return (open.map { [$0] } ?? []) + later }
+    private func topicSections() -> [PickSectionInput<GoToTarget>] {
+        let open = openTopicSection()
+        let later = settledSections()
+        guard var open else { return later }
         open.candidates += later.flatMap(\.candidates)
         return [open]
     }
 
-    private func openTopicSection(only tag: Tag?) -> PickSectionInput<GoToTarget>? {
+    private func openTopicSection() -> PickSectionInput<GoToTarget>? {
         guard let board else { return nil }
         let members = Dictionary(grouping: windows, by: board.group(of:))
         let active = activeTopic
-        let cards = board.cards.filter { card in tag.map { tag in card.tags.contains { $0.tag == tag } } ?? true }
         return PickSectionInput(id: "topics", title: "Topics", rule: .ranked(showsWhenEmpty: true),
-                                candidates: cards.compactMap { topicCandidate($0, members: members[$0.id] ?? [], isCurrent: active == $0.id) },
+                                candidates: board.cards.compactMap { topicCandidate($0, members: members[$0.id] ?? [], isCurrent: active == $0.id) },
                                 currentLast: true)
     }
 
-    private var tagSection: PickSectionInput<GoToTarget>? {
-        guard board != nil, let definitions = tags?.definitions else { return nil }
-        return .tags(definitions.compactMap { definition in
-            let count = records.filter { $0.tags.contains(definition.tag) }.count
-            guard count > 0 else { return nil }
-            return PickCandidate(id: "tag-" + definition.tag.name, kind: .tag, title: definition.tag.description, fields: [.hidden(definition.tag.name)],
-                                 trailing: count == 1 ? "1 Topic" : "\(count) Topics",
-                                 pick: .available(.tag(definition.tag)), titlePlace: .tag)
-        }, showsWhenEmpty: false)
-    }
-
-    private func settledSections(only tag: Tag?) -> [PickSectionInput<GoToTarget>] {
+    private func settledSections() -> [PickSectionInput<GoToTarget>] {
         guard let board else { return [] }
-        let settled = records.filter { $0.settledAt != nil && (tag.map($0.tags.contains) ?? true) }
+        let settled = records.filter { $0.settledAt != nil }
             .sorted { ($0.settledAt ?? "", $0.id) > ($1.settledAt ?? "", $1.id) }
             .map { settledCandidate($0, labels: board.labels) }
         return [PickSectionInput(id: "settled", title: "Settled", rule: .ranked(showsWhenEmpty: true), candidates: settled)]
@@ -179,8 +158,7 @@ public struct GoToInput {
             let sessionNames = card.sessions.compactMap { id in members.first { $0.sessionID == id }?.sessionName }
             return PickCandidate(
                 id: card.id.accessibilityID, kind: .topic, symbol: card.state == .live ? "◆" : "◇", title: card.label,
-                fields: [.typeWord(idle?.lowercased() ?? "topic")] + sessionNames.map { .label(SessionNaming.base(of: $0, topic: record)) }
-                    + SearchField.tags(card.tags),
+                fields: [.typeWord(idle?.lowercased() ?? "topic")] + sessionNames.map { .label(SessionNaming.base(of: $0, topic: record)) },
                 note: record.note, trailing: trailing, mark: card.mark,
                 lastVisit: visits[.topic(card.id)], isCurrent: isCurrent, unopened: card.state != .live,
                 activity: members.map(\.sessionActivity).max() ?? 0,
@@ -202,7 +180,7 @@ public struct GoToInput {
         let settledOn = record.settledDate?.formatted(date: .abbreviated, time: .omitted) ?? record.settledAt
         return PickCandidate(
             id: id.accessibilityID, kind: .settled, symbol: "✓", title: labels.label(of: record),
-            fields: [.typeWord("settled")] + SearchField.tags(tags?.shown(record.tags) ?? []),
+            fields: [.typeWord("settled")],
             note: [record.note, settledOn].compactMap { $0 }.joined(separator: " · "),
             trailing: ["Reopen", age(.topic(id))].compactMap { $0 }.joined(separator: " · "), mark: CardMark(unread: record.isUnread, agent: nil),
             lastVisit: visits[.topic(id)], isSetAside: true,
@@ -270,12 +248,12 @@ public struct GoToAnswer: Codable, Equatable, Sendable {
         /// Stable across queries for one row.
         public let id: String
         /// The Row kind, in the words `show` takes: `topic`, `settled`, `session`, `topic-session`, `session-path`,
-        /// `worktree` or `tag`.
+        /// `worktree`.
         public let kind: String
         public let title: Text
         public let detail: Text
-        /// The Tags of the row's Topic, as chips after the title.
-        public let tags: [Text]
+        /// Always `[]`: the key stays for a client that reads it (ADR 0132).
+        public let tags = RetiredTags()
         /// The right column: "2h", "Reopen · 2d", "Current".
         public let trailing: String
         @EncodesNull public var mark: CardMark?
@@ -298,7 +276,7 @@ public struct GoToAnswer: Codable, Equatable, Sendable {
             Section(id: section.id, title: section.title, rows: section.rows.compactMap { row in
                 row.pick.payload.map { target in
                     Row(id: row.id, kind: row.kind.rawValue, title: Text(row.title), detail: Text(row.detail),
-                        tags: row.tags.map { Text($0.text) }, trailing: row.trailing, mark: row.mark, target: target)
+                        trailing: row.trailing, mark: row.mark, target: target)
                 }
             })
         }

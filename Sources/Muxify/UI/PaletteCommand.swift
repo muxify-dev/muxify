@@ -20,7 +20,6 @@ enum PaletteCommand: String, CaseIterable {
     case setTopicNote = "Set Topic Note"
     case clearTopicNote = "Clear Topic Note"
     case renameWindow = "Rename a Window"
-    case editTags = "Edit Tags…"
     case moveTopicUp = "Move Topic Up"
     case moveTopicDown = "Move Topic Down"
     case pinTopic = "Pin"
@@ -164,7 +163,6 @@ enum PaletteCommand: String, CaseIterable {
         case .renameTopic: .verb(.topicRename)
         case .setTopicNote, .clearTopicNote: .verb(.topicNote)
         case .renameWindow: .verb(.windowRename)
-        case .editTags: .verb(.topicTag)
         case .moveTopicUp, .moveTopicDown: .verbs([.topicMove, .sessionMove])
         case .chooseUnbenched: .verb(.topicChooseUnbenched)
         case .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove, .moveBenchLineBelow: .verb(.boardBenchLine)
@@ -226,7 +224,7 @@ enum PaletteCommand: String, CaseIterable {
         case .switchToBoard: .switchToSessions
         case .newTopic, .markAllRead, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .newWindowIn, .settleTopic,
              .removeSessionFromTopic, .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .clearTopicNote,
-             .renameWindow, .editTags, .moveTopicUp, .moveTopicDown, .maximizeTerminal, .maximizeBrowser, .focusTerminal,
+             .renameWindow, .moveTopicUp, .moveTopicDown, .maximizeTerminal, .maximizeBrowser, .focusTerminal,
              .focusBrowser, .zoomPane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight,
              .splitWindowDown, .equalizePanes, .chooseUnbenched, .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove,
              .moveBenchLineBelow, .replaceFromBench, .nextSession, .previousSession, .nextTopic, .previousTopic, .newAppWindow,
@@ -270,7 +268,6 @@ extension CommandPalette {
             case .movePaneWithTab: return canChangeTopics && store.selectedWindow != nil && store.currentBrowser?.activeTab != nil
             case .addSession, .settleTopic: return canChangeTopics && hasOpenTopic
             case .newWindowIn: return canChangeTopics && hasOpenTopic && store.link.features.contains(.topicWindows)
-            case .editTags: return canChangeTopics && hasOpenTopic && store.topicConfig.tags != nil
             case .forgetTopic, .renameTopic, .setTopicNote: return canChangeTopics && hasOpenTopic && store.board.mode == .board
             case .forgetSettledOlderThan: return canChangeTopics && store.records.contains { $0.settledAt != nil }
             case .clearTopicNote:
@@ -355,7 +352,7 @@ extension CommandPalette {
         }
         switch command {
         case .newTopic, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .newWindowIn, .settleTopic,
-             .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .renameWindow, .editTags, .chooseUnbenched, .replaceFromBench, .clearBrowserHistory,
+             .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .renameWindow, .chooseUnbenched, .replaceFromBench, .clearBrowserHistory,
              .newWorktree, .removeWorktree: break
         default: close()
         }
@@ -379,7 +376,6 @@ extension CommandPalette {
         case .clearTopicNote: if let id = store.activeTopicID { store.setTopicNote(of: id, nil) }
         case .renameWindow:
             if let window = store.selectedWindow { begin(.text(.renameWindow(window)), text: window.name, keepingHistory: true) }
-        case .editTags: if let id = store.activeTopicID { store.presentEditTags(of: id, keepingHistory: true) }
         case .unbench: if let card = store.currentActionCard { store.unbench(card) }
         case .bench: if let card = store.currentActionCard { store.bench(card) }
         case .moveTopicUp: store.moveActiveCard(.previous)

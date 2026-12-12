@@ -299,9 +299,6 @@ struct BoardModel {
         let isExpanded: Bool
         /// Nil for a Settled Topic.
         let state: TopicState?
-        /// In Config order, then the Tags the Config no longer defines. A Board Session has none, and with Tags
-        /// off no Topic has any.
-        var tags: [ShownTag] = []
         /// The Topic Note from the record. A Board Session has none.
         var note: String? = nil
         /// The Topic Windows of the card: the live Sessions in Session order, and in each the order of tmux's Window
@@ -323,8 +320,6 @@ struct BoardModel {
             var seen: Set<String> = []
             return topicWindows.map(\.item.window).filter { seen.insert($0.id).inserted }
         }
-        /// True for no Tag, so a missing filter keeps every row.
-        func has(_ tag: Tag?) -> Bool { tag.map { tag in tags.contains { $0.tag == tag } } ?? true }
         /// "Dormant", or "Empty" for an open Topic that remembers no Session and offers Add a Session.
         var idleLabel: String? {
             switch state {
@@ -571,8 +566,6 @@ struct BoardModel {
     let topicsEnabled: Bool
     let sessionsEnabled: Bool
     let mode: SidebarMode
-    /// `topics.tags`; nil while Tags are off.
-    let tags: ConfigTags?
     var showsToggle: Bool { topicsEnabled && sessionsEnabled }
 
     init(records: [TopicRecord], benchLine: Double = TopicContents.lineAfterEveryCard, boardSessions: [BoardSession] = [], windows: [TmuxWindow], config: Config,
@@ -583,7 +576,6 @@ struct BoardModel {
          agents: [Agent] = [], panes: [TmuxPane]? = nil) {
         topicsEnabled = config.sidebar.board
         sessionsEnabled = config.sidebar.sessions
-        tags = config.topics.tags
         self.mode = config.sidebar.shownMode(chosen: mode)
         let marks = AgentMarks(agents, notifications: config.notifications)
         let board = Board(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, marks: marks, topics: config.topics)
@@ -648,7 +640,7 @@ struct BoardModel {
             }
             return Row(id: id, title: card.label, kind: .open, mark: card.mark, agentSpines: spines,
                        usesRowMarks: usesRowMarks, isUnread: card.record?.isUnread ?? false,
-                       isPinned: card.isPinned, sessions: sessions, isExpanded: openTopics.contains(id), state: card.state, tags: card.tags,
+                       isPinned: card.isPinned, sessions: sessions, isExpanded: openTopics.contains(id), state: card.state,
                        note: card.record?.note)
         }
         let labels = board.labels
@@ -678,12 +670,12 @@ struct BoardModel {
         if let page, let row = rows.first(where: { $0.id == page }) {
             emptyTopic = row
         } else if case .topic(let id)? = page, let record = settled.first(where: { $0.id == id }) {
-            emptyTopic = Self.settledRow(record, labels: labels, sessionPaths: config.sessionPaths, tags: config.topics.tags, expanded: openTopics)
+            emptyTopic = Self.settledRow(record, labels: labels, sessionPaths: config.sessionPaths, expanded: openTopics)
         } else {
             emptyTopic = nil
         }
         let settledRows = settled.prefix(groupsState.settledPages * TopicGroupsState.pageSize)
-            .map { Self.settledRow($0, labels: labels, sessionPaths: config.sessionPaths, tags: config.topics.tags, expanded: openTopics) }
+            .map { Self.settledRow($0, labels: labels, sessionPaths: config.sessionPaths, expanded: openTopics) }
         groups = self.mode == .board ? [
             Group(kind: .settled, topics: settledRows,
                   hiddenCount: settled.count - settledRows.count, isExpanded: groupsState.open == .settled),
@@ -739,7 +731,7 @@ struct BoardModel {
     }
 
     /// A Settled Topic's row, with the Sessions and Windows its record remembers.
-    static func settledRow(_ record: TopicRecord, labels: TopicLabels, sessionPaths: [SessionPath], tags: ConfigTags?,
+    static func settledRow(_ record: TopicRecord, labels: TopicLabels, sessionPaths: [SessionPath],
                            expanded: Set<TopicGroupID>) -> Row {
         let id = TopicGroupID.topic(record.id)
         let settledDate = record.settledDate
@@ -755,7 +747,7 @@ struct BoardModel {
         }
         return Row(id: id, title: labels.label(of: record), kind: .settled(settledDate: settledDate),
                    mark: CardMark(unread: record.isUnread, agent: nil), isPinned: record.isPinned, sessions: sessions,
-                   isExpanded: expanded.contains(id), state: nil, tags: tags?.shown(record.tags) ?? [], note: record.note)
+                   isExpanded: expanded.contains(id), state: nil, note: record.note)
     }
 
     /// A Window that left its Session's Worktree for the main working copy of the SessionPath.

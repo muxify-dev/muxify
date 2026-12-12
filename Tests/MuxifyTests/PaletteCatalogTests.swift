@@ -256,7 +256,7 @@ final class PaletteCatalogTests: XCTestCase {
                 var folders = catalog
                 folders.sessionPathParents = [parent("/other", root: 0), parent("/work", root: 1)]
                 assertShowsOnlyItsKinds(list) { folders.newFolderParentList("fresh", query: "", rules: $0) }
-            case .tags, .worktreeStart, .newWorktree, .removeWorktree: break
+            case .worktreeStart, .newWorktree, .removeWorktree: break
             }
         }
     }
@@ -323,7 +323,6 @@ final class PaletteCatalogTests: XCTestCase {
         XCTAssertEqual(Set(narrowed.config.pickLists.keys), Set(ActionList.allCases))
         let standard = WorkspaceStore(configStore: ConfigStore(path: directory.appendingPathComponent("none.yaml").path),
                                       defaults: isolatedDefaults(), visitStore: isolatedVisits())
-        let defined = ConfigTags([TagDefinition(tag: Tag(name: "backend")!), TagDefinition(tag: Tag(name: "ops")!)])
         let draft = WorktreeStartDraft(topic: TopicRecord(id: "t", title: "T"), choice: SessionChoice(sessionPath: game, worktree: nil))
         draft.starts = .ready([WorktreeStartChoice(branch: "main", checkedOutAt: "/work/game/main"),
                                WorktreeStartChoice(branch: "feature", checkedOutAt: nil)])
@@ -332,8 +331,7 @@ final class PaletteCatalogTests: XCTestCase {
                                                                                    path: "/trees/game/fix", branch: "fix", base: "abc"),
                                                       state: .clean, sessions: [], topic: nil)])
         // New Worktree lists the WorkspaceStore's SessionPaths, which only discovery fills: none here to check.
-        for (list, flow, query) in [(ActionList.tags, PaletteFlow.text(.tags(TagField(mode: .newTopic, defined: defined))), "#"),
-                                    (.worktreeStart, .worktreeStart(draft), ""), (.removeWorktree, .removeWorktree(removing), "")] {
+        for (list, flow, query) in [(ActionList.worktreeStart, PaletteFlow.worktreeStart(draft), ""), (.removeWorktree, .removeWorktree(removing), "")] {
             narrowed.palette.query = query
             standard.palette.query = query
             let built = standard.palette.flowResults(flow)

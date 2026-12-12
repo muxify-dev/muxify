@@ -6,7 +6,7 @@ import MuxifyCore
 struct RequestInvocation: Equatable {
     enum Command: Equatable {
         /// An Empty Topic.
-        case new(title: String, tags: [Tag])
+        case new(title: String)
         /// `directory` resolves to its row of the New Topic list. `newWorktree` asks for a new Worktree from that
         /// row's Worktree, which starts as it says. `name` is the Session's exact name in the Topic, which the caller chose:
         /// a Session of the Topic that has it is found, not made again. `command` is the argument vector after `--`,
@@ -31,7 +31,6 @@ struct RequestInvocation: Equatable {
         case status(sessionPath: String?)
         /// One changeset across the live Sessions since each one's base. `stat` prints a summary, not the patch.
         case diff(sessionPath: String?, stat: Bool)
-        case tag(TopicTagChange)
         case rename(title: String)
         /// A Dormant or Settled Topic has no Pane, so these take only `--topic`, or a Dormant Board Session by its id.
         case reopen(recreateWorktrees: Bool = false)
@@ -98,7 +97,7 @@ struct RequestInvocation: Equatable {
         var targets: [TargetOption] {
             switch self {
             case .new: return []
-            case .addSession, .settle, .forget, .show, .open, .exec, .status, .diff, .tag, .note, .rename, .moveCard, .placeCard,
+            case .addSession, .settle, .forget, .show, .open, .exec, .status, .diff, .note, .rename, .moveCard, .placeCard,
                  .sortSessions:
                 return [.topic, .window, .pane]
             case .moveSession: return [.session, .boardSession, .pane]
@@ -140,7 +139,7 @@ struct RequestInvocation: Equatable {
                 return .read
             // Each of these gives one end state however many times it runs: it sets a value, or it finds what its
             // first run made.
-            case .new, .tag, .note, .rename, .pin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions, .visitSessionPath,
+            case .new, .note, .rename, .pin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions, .visitSessionPath,
                  .visitSession:
                 return .rerun
             // Without a new Worktree, a second run finds the Session by its name. A new Worktree has setup that only
@@ -165,10 +164,10 @@ struct RequestInvocation: Equatable {
             }
         }
 
-        /// A Tag change needs no SessionPath, and a command that shows a Topic finds only the SessionPaths of its Sessions.
+        /// A Note change needs no SessionPath, and a command that shows a Topic finds only the SessionPaths of its Sessions.
         var findsAllSessionPaths: Bool {
             switch self {
-            case .new, .environmentShow, .tag, .note, .pin, .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .chooseUnbenched, .replaceFromBench, .moveSession, .sortSessions, .markRead, .markAllRead,
+            case .new, .environmentShow, .note, .pin, .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .chooseUnbenched, .replaceFromBench, .moveSession, .sortSessions, .markRead, .markAllRead,
                  .forgetSettled, .placeWindow, .zoomPane, .createWorktree, .removeWorktree, .listWorktrees, .visitSessionPath, .visitSession: return false
             default: return !showsTopic
             }
@@ -189,7 +188,6 @@ struct RequestInvocation: Equatable {
             case .exec: return "topic exec"
             case .status: return "topic status"
             case .diff: return "topic diff"
-            case .tag: return "topic tag"
             case .note: return "topic note"
             case .rename: return "topic rename"
             case .reopen: return "topic reopen"
@@ -510,11 +508,11 @@ extension RequestInvocation {
             case .topics(let topics):
                 // One line per Topic, so a label keeps no tab or line break.
                 for topic in topics {
-                    line(Self.line(id: topic.id, label: topic.label, tags: topic.tags))
+                    line(Self.line(id: topic.id, label: topic.label))
                 }
             case .topic(let topic):
                 // One line for the Topic, then one for each live Session, with tab-separated fields as in topic list.
-                line(Self.line(id: topic.id, label: topic.label, tags: topic.tags))
+                line(Self.line(id: topic.id, label: topic.label))
                 for session in topic.sessions {
                     line([session.name, session.baseName, session.directory,
                           session.worktree?.branch ?? ""].map(\.oneLineField).joined(separator: "\t"))
@@ -543,10 +541,9 @@ extension RequestInvocation {
         return RequestReply(stdout: stdout, stderr: error.message, exitCode: error.exitCode)
     }
 
-    /// A Topic's line in `topic list` and `topic show`: id, label, and its Tags with `#`, which an empty field
-    /// gives when it has none.
-    private static func line(id: String, label: String, tags: [Tag]) -> String {
-        [id, label.oneLineField, tags.map(\.description).joined(separator: " ")].joined(separator: "\t")
+    /// A Topic's line in `topic list` and `topic show`: id and label.
+    private static func line(id: String, label: String) -> String {
+        [id, label.oneLineField].joined(separator: "\t")
     }
 
     /// `topic show --conversations`: the Topic as `topic show` prints it, then the conversation of each Agent in its live
@@ -596,7 +593,7 @@ extension RequestInvocation {
 
     private func request(sessionPaths: [SessionPath], service: EnvironmentService) throws -> EnvironmentCommand {
         switch command {
-        case .new(let title, let tags): return .create(title: title, tags: tags.isEmpty ? nil : tags)
+        case .new(let title): return .create(title: title)
         case .addSession(let path, let newWorktree, let name, let command):
             let directory = try Self.directory(path)
             // A folder in no SessionPath goes to the service as typed, which fails with the Config's own words.
@@ -630,7 +627,6 @@ extension RequestInvocation {
         case .createWorktree(let name, let from, let start, let open): return .createWorktree(name: name, from: from, start: start, open: open)
         case .removeWorktree(let worktree, let kill, let force): return .removeWorktree(worktree, kill: kill, force: force)
         case .listWorktrees(let from): return .listWorktrees(all: from == nil, from: from)
-        case .tag(let change): return .tags(change)
         case .note(let note): return .note(note)
         case .list: return .list
         // A visit changes no Topic and nothing in tmux, so `answer` records it without a request to the Environment.

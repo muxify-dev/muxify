@@ -15,8 +15,8 @@ struct MoveDraft {
 }
 
 enum PaletteText {
-    /// New Topic, or Edit Tags: one field of chips that holds the Topic's Tags, and ↩ writes them.
-    case tags(TagField)
+    /// New Topic: the title of an Empty Topic.
+    case newTopic
     case renameTopic(TopicRecord)
     /// Set Topic Note: the field starts with the current Note, and ↩ on an empty field clears it.
     case topicNote(TopicRecord)
@@ -160,7 +160,7 @@ enum PaletteFlow {
 
     @MainActor var placeholder: String {
         switch self {
-        case .check: "Topics and Board Sessions, or #tag"
+        case .check: "Topics and Board Sessions"
         case .order(let draft): "What goes at position \(draft.position)?"
         case .replaceFromBench: "What comes above the Bench line?"
         case .clearHistory: "Which visits?"
@@ -177,11 +177,6 @@ enum PaletteFlow {
         case .text(.renameSession): "Session name"
         case .text(.topicNote): "What were you doing here?"
         case .text(.forgetSettledDays): "Days"
-        case .text(.tags(let field)):
-            switch field.mode {
-            case .newTopic: "Untitled"
-            case .editTags: "#tag"
-            }
         case .text: "Untitled"
         case .confirm(let draft):
             switch draft.target {
@@ -198,8 +193,6 @@ enum PaletteChoice: Equatable {
     case folder(String)
     /// A row of a check step: Space or a click checks it, and ↩ goes on (`CheckDraft.goingOn`).
     case check(TopicGroupID)
-    /// A Tag row of a field that takes Tags: ⇥ or ↩ makes it a chip.
-    case tag(Tag)
     case session(String)
     case worktree(String)
     case worktreeStart(WorktreeStart)
@@ -219,7 +212,6 @@ enum PaletteChoice: Equatable {
 
 extension CommandPalette {
     var breadcrumb: String? {
-        if case .search(let config, let tag?) = presentation { return "\(config.name) › " + tag.description }
         guard let flow else { return nil }
         switch flow {
         case .move(let draft): return "\(draft.scope.rawValue) \(draft.window.displayTitle) › Move to"
@@ -244,11 +236,7 @@ extension CommandPalette {
         case .order(let draft): return "Choose Unbenched › Position \(draft.position)"
         case .replaceFromBench(let card): return "\(cardTitle(card)) › Replace from Bench"
         case .clearHistory: return "Clear Browser History"
-        case .text(.tags(let field)):
-            switch field.mode {
-            case .newTopic: return "New Topic"
-            case .editTags(let topic): return "\(topicTitle(topic)) › Edit Tags"
-            }
+        case .text(.newTopic): return "New Topic"
         case .text(.renameTopic(let topic)): return "\(topicTitle(topic)) › Rename"
         case .text(.topicNote(let topic)): return "\(topicTitle(topic)) › Topic Note"
         case .text(.renameWindow(let window)): return "\(window.displayTitle) › Rename"
@@ -275,11 +263,7 @@ extension CommandPalette {
         }
         switch flow {
         case .move(let draft) where draft.resolution == .loading: return "Reading the active Pane…"
-        case .text(.tags(let field)):
-            if case .newTopic = field.mode {
-                return store.newTopicFailure ?? tagNote(field) ?? "Makes an empty Topic. Its first Session comes next."
-            }
-            return tagNote(field)
+        case .text(.newTopic): return store.newTopicFailure ?? "Makes an empty Topic. Its first Session comes next."
         case .text(.renameTopic): return "Leave it blank for an Untitled Topic."
         case .text(.topicNote): return "Leave it blank to clear the Note."
         case .worktreeStart(let draft):
@@ -353,8 +337,7 @@ extension CommandPalette {
             return false
         }
         switch flow {
-        case .text(.renameWindow), .text(.renameSession), .text(.worktreeName): return !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .text(.tags(let field)): return field.text(query).canAccept
+        case .text(.newTopic), .text(.renameWindow), .text(.renameSession), .text(.worktreeName): return !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         case .text(.forgetSettledDays): return forgetSettledChoice?.topics.isEmpty == false
         default: break
         }
@@ -412,7 +395,6 @@ extension CommandPalette {
         case .startSession: return catalog?.startSessionList(query: query, rules: store.config.rules(for: .startSession)) ?? .empty
         case .newFolder(let draft):
             return catalog?.newFolderParentList(draft.name, query: query, rules: store.config.rules(for: .newFolder)) ?? .empty
-        case .text(.tags(let field)): return tagRows(field, rules: store.config.rules(for: .tags))
         case .text(.forgetSettledDays): return FuzzyRanker.fixed([forgetSettledRow()])
         case .text: return .empty
         case .confirm(let draft): return confirmationRows(draft)
@@ -632,8 +614,6 @@ extension CommandPalette {
     }
 
     func acceptSelected(commandReturn: Bool = false) {
-        // Before `canAccept`: the draft that a Tag row completes is a Tag word that no Tag matches yet.
-        if case .choice(.tag(let tag))? = selected(in: results)?.pick.payload?.ref { accept(.tag(tag)); return }
         guard canAccept else { return }
         if requiresCommandReturn && !commandReturn { return }
         if flow == nil, commandReturn, case .command(let command)? = selected(in: results)?.pick.payload?.ref,
@@ -650,7 +630,7 @@ extension CommandPalette {
     func toggleSelected() {
         guard case .choice(let choice) = selected(in: results)?.pick.payload?.ref else { return }
         switch choice {
-        case .session, .worktree, .tag, .force: accept(choice)
+        case .session, .worktree, .force: accept(choice)
         default: break
         }
     }
@@ -723,17 +703,13 @@ extension CommandPalette {
         case (.clearHistory, .clearHistory(let range)):
             close()
             store.browserHistory.clear(range)
-        case (_, .tag(let tag)): addTagChip(tag)
         case (.text(let text), .accept):
             let value = query
             switch text {
-            case .tags(let field):
-                let typed = field.text(value)
-                guard typed.canAccept else { return }
-                switch field.mode {
-                case .newTopic: store.createTopic(title: typed.title, tags: typed.tags)
-                case .editTags(let topic): store.setTags(of: topic.id, typed.tags)
-                }
+            case .newTopic:
+                let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !title.isEmpty else { return }
+                store.createTopic(title: title)
             case .renameTopic(let topic): store.renameTopic(topic.id, to: value)
             case .topicNote(let topic): store.setTopicNote(of: topic.id, value)
             case .renameWindow(let window):
@@ -798,11 +774,6 @@ extension CommandPalette {
             }
             if trigger == KeyTrigger(modifiers: .command, key: .character("a")) { checkShown(); return true }
         }
-        if trigger == KeyTrigger(modifiers: [], key: .special(.tab)), case .choice(.tag(let tag))? = selected(in: results)?.pick.payload?.ref {
-            addTagChip(tag)
-            return true
-        }
-        if trigger == KeyTrigger(modifiers: [], key: .character(" ")), completeTagDraft() { return true }
         if let action = store?.config.paletteKeybinds.action(for: trigger) {
             switch action {
             case .choosePane: changeMoveScope(.pane)

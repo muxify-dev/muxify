@@ -10,7 +10,7 @@ final class TopicWireTests: XCTestCase {
 
     func testRequestsRoundTripAndUseOnlyNewPublicTerms() throws {
         let session = SessionID(rawValue: "$1")!
-        let commands: [EnvironmentCommand] = [.list, .show, .create(title: "Fix", tags: [Tag(name: "backend")!]),
+        let commands: [EnvironmentCommand] = [.list, .show, .create(title: "Fix"),
             .addSession(sessionPath: "/work", workingCopy: .directory, name: "debug"),
             .addSession(sessionPath: "/work", workingCopy: .newWorktree(from: "/work", start: .ref("main"))),
             .addSession(sessionPath: "/work", workingCopy: .newWorktree(from: "/work", start: .branch("fix"))),
@@ -20,7 +20,7 @@ final class TopicWireTests: XCTestCase {
             .settle(choices: []), .forget(choices: [], worktrees: []),
             .removeFromTopic, .removeAndKill(worktrees: []), .rename(title: "Next"), .reopen, .startFresh,
             .moveSession(to: .before(session)), .moveSession(to: .up), .moveSession(to: .down), .sortSessions,
-            .tags(.set([Tag(name: "backend")!])), .note("Bisect"), .note(nil),
+            .note("Bisect"), .note(nil),
             .newWindow(command: ["make", "test"]), .newWindow(command: nil, directory: "/work"), .newSession(sessionPath: "/work", name: "notes"), .renameSession(name: "n"),
             .newSession(sessionPath: "/work", name: nil, command: ["claude", "Read x.md"]),
             .addSession(sessionPath: "/work", workingCopy: .directory, chosenName: "agent", command: ["claude", "Read x.md"]),
@@ -81,9 +81,29 @@ final class TopicWireTests: XCTestCase {
         XCTAssertEqual(try json(TopicSummary(id: "a", label: "Fix", pinned: true)), #"{"id":"a","label":"Fix","pinned":true,"tags":[]}"#)
     }
 
+    /// ADR 0132: no Tags, but a message key is never removed within a protocol (ADR 0086), so `tags` stays and is `[]`.
+    func testTheRetiredTagsKeyIsWrittenEmptyAndReadsWhateverAnOlderPeerSentOrNothing() throws {
+        let summary = TopicSummary(id: "a", label: "Fix", pinned: true)
+        for text in [#"{"id":"a","label":"Fix","pinned":true,"tags":["backend","release"]}"#, #"{"id":"a","label":"Fix","pinned":true}"#,
+                     ##"{"id":"a","label":"Fix","pinned":true,"tags":[{"marks":[],"text":"#x"}]}"##] {
+            XCTAssertEqual(try JSONDecoder().decode(TopicSummary.self, from: Data(text.utf8)), summary, text)
+        }
+        XCTAssertEqual(try json(RetiredTags()), "[]")
+        XCTAssertEqual(try json(summary), #"{"id":"a","label":"Fix","pinned":true,"tags":[]}"#)
+    }
+
+    func testAnOldConfigWithTopicsTagsGivesTheUnknownKeyProblemAndTheRestLoads() throws {
+        let config = try Config.load(path: "/c.yaml") { _ in
+            "topics:\n  tags:\n    work: {color: blue}\nui:\n  font_size: 14\n"
+        }.get()
+        XCTAssertEqual(config.problems.map(\.line), [2])
+        XCTAssertTrue(config.problems.first?.message.contains("topics.tags") == true, "\(config.problems)")
+        XCTAssertNotEqual(config.interfaceFontSize, InterfaceFontSize(), "the rest of the Config loads")
+    }
+
     func testSessionDetailUsesNameBaseAndDirectoryRatherThanRepositoryIdentity() throws {
         let detail = TopicDetail(id: "a", label: "Fix", title: "Fix", slug: "fix", createdAt: nil, state: .live,
-            tags: [], sessions: [.init(id: "$2", name: "debug/fix", baseName: "debug", directory: "/work", worktree: nil, windows: [])])
+            sessions: [.init(id: "$2", name: "debug/fix", baseName: "debug", directory: "/work", worktree: nil, windows: [])])
         let response = EnvironmentResponse.topic(detail)
         let text = try json(response)
         XCTAssertFalse(text.contains("project"))

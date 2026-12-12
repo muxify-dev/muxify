@@ -380,7 +380,7 @@ enum CLIVerbs {
                 Muxify shows them: the Sessions in tmux order, then the Pinned cards, the
                 cards above the Bench line, the Bench line, and the Bench cards below it, each with its
                 Sessions, and each No Topic Session. JSON includes each Session's Windows in tmux index order,
-                with marks, and the Tags that the Config defines. JSON also has `sidebar`,
+                with marks. JSON also has `sidebar`,
                 {"topics":bool,"sessions":bool}: which of the two views the Config shows, the
                 Board and the Sessions (sidebar.board, sidebar.sessions; both true when unset).
                 JSON keeps `unpinned` in the form `in_play`, with the cards above the line as
@@ -502,15 +502,6 @@ enum CLIVerbs {
         return value
     }
 
-    private static func tags(_ words: [String]) throws -> [Tag] {
-        try words.map { word in
-            guard let tag = Tag(typed: word) else {
-                throw CLIError("\(word) is not a Tag: use lower case letters, digits and -, e.g. backend", exitCode: 2)
-            }
-            return tag
-        }
-    }
-
     /// The forms of `topic new` before ADR 0039, when it also started a Session or moved the caller's Pane.
     private static let removedTopicNew: [RemovedForm] = [
         RemovedForm(options: [.value("--directory")], matches: { $0.flag("--directory") }) { parsed in
@@ -560,16 +551,15 @@ enum CLIVerbs {
             guard parsed.operands.isEmpty else { throw CLIError.usage }
             return .request(try RequestInvocation(.open, parsed: parsed))
         },
-        topicVerb(.topicNew, synopsis: "\"title\" [--tag <tag>]... [--json]", options: [.value("--tag")], removed: removedTopicNew,
+        topicVerb(.topicNew, synopsis: "\"title\" [--json]", removed: removedTopicNew,
                   help: """
                   Makes an Empty Topic with this title, as New Topic does. Its card goes
                   directly above the Bench line. Move it with topic move, or to the Bench with
                   topic bench. It starts no Session, so it also works outside
                   tmux. Add a Session with topic add-session.
-                    --tag <tag>     give the Topic this Tag; give --tag again for more Tags
                   """) { parsed in
             guard parsed.operands.count == 1, !parsed.operands[0].allSatisfy(\.isWhitespace) else { throw CLIError.usage }
-            return .new(title: parsed.operands[0], tags: try tags(parsed.values("--tag")))
+            return .new(title: parsed.operands[0])
         },
         CLIVerb(path: .topicSessionPaths, synopsis: "\(topicTarget) [--json]", options: [.flag("--json")],
                 targets: [.topic, .window, .pane],
@@ -596,8 +586,8 @@ enum CLIVerbs {
             guard parsed.operands.count == 1 else { throw CLIError.usage }
             return .request(try RequestInvocation(.visitSessionPath(directory: parsed.operands[0], at: parsed.now), parsed: parsed))
         },
-        CLIVerb(path: .goTo, synopsis: "[--query <text>] [--current-session <name>] [--tag <tag>] [--json]",
-                options: [.value("--query"), .value("--current-session"), .value("--tag"), .flag("--json")],
+        CLIVerb(path: .goTo, synopsis: "[--query <text>] [--current-session <name>] [--json]",
+                options: [.value("--query"), .value("--current-session"), .flag("--json")],
                 help: """
                 Prints this machine's Go to… list as the Mac app gives it: the Topics, the
                 Sessions and the Session Paths of the Go to… palette, with its show,
@@ -605,12 +595,10 @@ enum CLIVerbs {
                   --query <text>             only the rows that match <text>
                   --current-session <name>   the Session that the caller shows: its row and
                                              its Topic's row go last when there is no <text>
-                  --tag <tag>                only the Topics that have this Tag
                 """) { parsed in
             guard parsed.operands.isEmpty else { throw CLIError.usage }
-            let tag = try parsed.value("--tag").map { try tags([$0])[0] }
             return .goTo(GoToInvocation(GoToRequest(query: try parsed.value("--query") ?? "",
-                                                    currentSession: try parsed.value("--current-session"), tag: tag), parsed: parsed))
+                                                    currentSession: try parsed.value("--current-session")), parsed: parsed))
         },
         CLIVerb(path: .goToVisit, synopsis: "<session> [--json]", options: [.flag("--json")],
                 help: """
@@ -712,22 +700,6 @@ enum CLIVerbs {
                   """) { parsed in
             guard parsed.operands.isEmpty else { throw CLIError.usage }
             return .settle(removeWorktrees: parsed.flag("--remove-worktrees"), killSessions: parsed.flag("--kill-sessions"))
-        },
-        topicVerb(.topicTag, synopsis: "(add | remove | set) [<tag>...] \(topicTarget) [--json]",
-                  help: """
-                  Adds Tags to this Pane's Topic, removes them, or sets them, so that the
-                  Topic has exactly these Tags: set with no Tag removes every Tag. Only a Tag
-                  that the Config lists in topics.tags can be added, such as backend; upper case
-                  becomes lower case. The # is optional, and the shell reads an unquoted # as a comment.
-                  """) { parsed in
-            guard let change = parsed.operands.first else { throw CLIError.usage }
-            let tags = try tags(Array(parsed.operands.dropFirst()))
-            switch change {
-            case "set": return .tag(.set(tags))
-            case "add" where !tags.isEmpty: return .tag(.add(tags))
-            case "remove" where !tags.isEmpty: return .tag(.remove(tags))
-            default: throw CLIError.usage
-            }
         },
         topicVerb(.topicRename, synopsis: "\"title\" \(topicTarget) [--json]",
                   help: "Gives this Pane's Topic a new title, as Rename Topic does.") { parsed in
@@ -946,7 +918,7 @@ enum CLIVerbs {
         },
         topicVerb(.topicList, synopsis: "[--json]",
                   help: """
-                  Prints each open Topic's id, label and Tags without starting Muxify, in the order of
+                  Prints each open Topic's id and label without starting Muxify, in the order of
                   the Board: Pinned Topics first. With --json, also whether each is Pinned.
                   """) { parsed in
             guard parsed.operands.isEmpty else { throw CLIError.usage }
@@ -954,7 +926,7 @@ enum CLIVerbs {
         },
         topicVerb(.topicShow, synopsis: "[--conversations] \(topicTarget) [--json]", options: [.flag("--conversations")],
                   help: """
-                  Prints this Pane's Topic: its id, label and Tags, then a line for each live
+                  Prints this Pane's Topic: its id and label, then a line for each live
                   Session: its name, base name, folder and branch. With --json, also its
                   Windows and Panes, and the Agent, Status, Unread and conversation of each Pane.
                     --conversations      also a line for the conversation of each Agent that

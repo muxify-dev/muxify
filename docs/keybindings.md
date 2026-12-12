@@ -138,32 +138,6 @@ Note. ↩ writes the Note, and ↩ on an empty field clears it. ⎋ changes noth
 Clear Topic Note runs at once. The actions menu of a Topic row has both, and
 the context menu of a Topic card has Set Topic Note… and Clear Topic Note.
 
-In a field with chips (New Topic and Edit Tags), ← at the start
-of the text selects the last chip, and ← and → move the selection. → after the
-last chip puts the caret back in the text. ⌫ removes the selected chip and
-selects the chip to its left, and ⌦ removes it and selects the chip to its
-right. A letter puts the caret back and types. ⌫ in an empty field removes the
-last chip.
-
-A word that starts with `#` in the query of a palette with the topics Source,
-such as Go to…, matches the Tags of the Topics, not the words in their titles. Each Topic row shows its Tags, also with no query. With a
-query, Go to… also lists the Tags after the Topics. ↩ on
-a Tag row makes it a filter chip, "Go to… › #backend", and the list then shows
-only the Topics with the Tag: open and Settled. ⌫ in the empty field removes
-the chip.
-
-Only the Tags that the Config lists in `topics.tags` exist (see
-[Tags](configuration.md#tags)). In New Topic, a word that starts with `#` is a
-Tag, not a part of the title. While you type it, the rows show the Tags of the
-Config that match it by name or display name, in Config order. When none
-matches, a row says so, the word cannot become a chip, and ↩ does nothing
-while it is in the field. ⇥ or ↩ on a row makes the Tag a chip. A space after
-a complete Tag also makes it a chip, so you can type `#backend ` and go on.
-Without `topics.tags`, `#` is plain title text and Edit Tags… is not offered. ⌫ in an empty field removes the last chip. Commands also lists Edit Tags…
-for the Active Topic, and the actions menu of a Topic row has it too. Its field
-holds the Topic's Tags as chips. Type a Tag, with or without `#`, to add it.
-↩ writes the Tags, and an empty field removes all of them.
-
 Commands also lists Show Next Session, Show Previous Session, Show Next Topic
 and Show Previous Topic. They do what `select_next_session`,
 `select_prev_session`, `select_next_topic` and `select_prev_topic` do: Show Next
@@ -375,7 +349,6 @@ conflict with the actions above:
 | `add_session_to_topic` | Unbound | Add a running Session or launch a new one in the highlighted Topic |
 | `new_window_in` | Unbound | Open New Window in… for the highlighted Topic |
 | `rename` | Unbound | Rename the highlighted Topic, Session or Window |
-| `edit_tags` | Unbound | Open Edit Tags for the highlighted Topic |
 | `set_topic_note` | Unbound | Open Set Topic Note for the highlighted Topic |
 | `clear_topic_note` | Unbound | Clear the Topic Note of the highlighted Topic. The action shows only while the Topic has a Note |
 | `settle_topic` | Unbound | Settle the highlighted Topic |

@@ -335,7 +335,7 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   move up` and `down` move its card, and `--board-session <id>` names it, also a
   Dormant one. Pin and Unpin work on it as on a Topic, and a Pinned one stays
   among the Pinned cards, also Dormant. It is never on the Bench. Settle, Forget,
-  the Topic Note and Tags are for Topics only. On the Board, its card shows a
+  the Topic Note is for Topics only. On the Board, its card shows a
   small terminal glyph before its title. A Topic's card has none, and Sessions
   mode does not show the glyph. A Dormant Board Session keeps its position above
   the line, and Reopen and Start Fresh bring it back there.
@@ -380,7 +380,7 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
 - Choose Unbenched… (`choose_unbenched`, ⇧⌥⌘S) sets which cards are above the
   line, and in what order. It opens in the palette with a box on each open Topic
   that is not Pinned and on each Board Session, in the order of the Board. The
-  cards above the line start checked. A query such as `#work` narrows the rows.
+  cards above the line start checked.
   Space in an empty field, ⇥ or a click checks or unchecks a row, and ⌘A checks
   every row that shows. ↩ goes on with the checked cards, or with the highlighted
   card when none is checked. Then you give each checked card a position: the steps
@@ -397,7 +397,7 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   verb.
 - Replace from Bench… (`replace_from_bench`, ⌥⌘S) works on the card that you
   are on while it is above the line, a Topic or a Board Session. Choose a Benched
-  Topic in the palette; a query such as `#work` narrows the rows. The Topic that
+  Topic in the palette. The Topic that
   you choose takes the position, your card goes to the end of the list, and you go
   to the Topic that you chose. A Board Session leaves the Board instead, because
   the Bench holds only Topics. Both Actions show in the Board view and in Sessions
@@ -423,49 +423,14 @@ line is kept by the machine that has the Topics, so the Mac, a Remote App Window
 and the phone show the same split. The Sessions mode and the Settled group have
 no Bench.
 
-## Tags
-
-```yaml
-topics:
-  tags:
-    work:
-      color: blue
-    personal:
-      color: {light: '#5E8C6A', dark: '#7FA88A'}
-    gs: {}
-```
-
-`topics.tags` lists every Tag that a Topic can have, in the order Muxify shows
-them. Each key is a Tag: lower case letters, digits and `-`, as a Topic record
-stores it. A key that breaks this rule is a Config problem with its line
-number, and that Tag does not exist.
-
-A Tag shows as its key everywhere: on cards, in the palette, in Edit Tags and
-in the CLI. Its only setting is `color`, the color of its mark on a Topic card
-and of its chips and rows in the Command Palette, written as in
-[Agent colors](#agent-colors). A Tag without a `color` gets a fixed color made
-from its name. Any other key, such as an old `display_name`, is a Config
-problem with its line number, and the Tag still loads with its color.
-
-Only these Tags can be added: in New Topic, in Edit Tags, and with
-`muxify topic tag`, which fails with an error that names `topics.tags` and
-writes nothing. New Topic and Edit Tags suggest the Tags in Config order, also
-a Tag that no Topic has. A `#word` that no Tag matches cannot become a chip,
-and ↩ does nothing while it is in the field.
+## New Topic
 
 New Topic needs a title, as `muxify topic new` does. ↩ does nothing while the title has only
-spaces or Tags, and the note under the field says "Give the Topic a title." Rename Topic
+spaces, and the note under the field says "Give the Topic a title." Rename Topic
 still takes a blank title, which makes an Untitled Topic.
 
-A Topic record can hold a Tag that the Config does not define, such as a Tag
-that you removed or renamed here. Muxify does not change the record. The card
-shows that Tag dimmed and with no color. Edit Tags can remove it, but nothing
-can add it again, and Go to… does not list it.
-
-Without `topics.tags`, or with an empty one, Tags are off: `#` in New Topic is
-plain title text, Edit Tags is not offered, and no card, palette row or Format
-shows a Tag. Each App Window uses its Environment's Config, so its Tags come
-from that Config.
+An older Config can still have `topics.tags`. Tags are gone (ADR 0132), so that key is
+an unknown key: a Config problem with its line number. The rest of the Config loads.
 
 ## Order of a Topic's Sessions
 
@@ -783,7 +748,7 @@ These follow the size:
   their titles, Summaries, Topic Notes, the Pin mark, "N more…", a Settled
   Topic's age and the Settle and Reopen links; the Session headings and the
   idle labels of a Topic; Window, Pane and Agent rows with their
-  Summaries and custom parts; remembered Windows; Tag chips and Tag Marks; the
+  Summaries and custom parts; remembered Windows; the
   Bench line, the "N more" pills over the list's edges; the Settled group's header and "Show N more"; the Board and Sessions
   buttons; the Agents heading and
   the empty states. The symbols beside that text grow with it: card and row
@@ -834,8 +799,8 @@ These follow the size:
   the App Window. A menu leaves the keys with the Git View and a prompt gives
   them to its field, at every size.
 - Every Command Palette, in each of its steps: the search field with its icon
-  and Tag chips, the breadcrumb and notes, the section headers, the rows with
-  their titles, details, trailing text, status, Tag chips and icons, the boxes
+  the breadcrumb and notes, the section headers, the rows with
+  their titles, details, trailing text, status and icons, the boxes
   of a check step, the Source buttons, the Actions panel, the key caps, and the
   footer with its buttons. So do the heights that hold that text: 52 points for
   a row, 24 for a section header, 62 for the search field's row, 26 for the
@@ -1399,7 +1364,7 @@ rule that differs decides:
   run first, as the `command_runs` table of this Mac's `muxify.db` keeps it.
 - `activity`: the most recent tmux activity first.
 - `length`: the shorter name first, as fzf's default `--tiebreak=length`.
-  Commands and Tags skip it and keep their Config order.
+  Commands skip it and keep their Config order.
 
 A rule that is not listed does not count, and the Source order decides last.
 The time of each visit is in the `visits` table of `muxify.db` on the machine
@@ -1460,7 +1425,6 @@ the palette lists the path again.
 | `window` | A Window |
 | `agent` | An Agent |
 | `command` | A Command, or a choice in an Action |
-| `tag` | A Tag |
 
 A Window with an Agent is left out while the Agents Source button is on. ⎋ closes the
 palette without a change. In an Action, ⌫ in an empty field goes back one step.
@@ -1495,7 +1459,6 @@ pick_lists:
 | `add_session` | Add a Session, also after New Topic | `session`, `topic-session`, `session-path`, `worktree` |
 | `move` | Move to…, the Topic step | `topic` |
 | `move_session` | Move to…, the step that chooses a Session | `session`, `topic-session` |
-| `tags` | The Tags of New Topic and Edit Tags… | `tag` |
 | `worktree_start` | Add a Session › New Worktree from, and New Worktree's start | `command` |
 | `new_worktree` | New Worktree, the checkout it starts from | `session-path`, `worktree` |
 | `remove_worktree` | Remove Worktree | `muxify-worktree` |
@@ -1840,7 +1803,7 @@ See [Hints and shortcut positions](keybindings.md#hints) for key remaps and hold
 ## Sidebar
 
 `sidebar.board` and `sidebar.sessions` enable the two Sidebar views, the Board and the Sessions. Both default to `true`.
-`muxify environment show --json` reports both as `"sidebar":{"topics":true,"sessions":true}`, next to `tags`,
+`muxify environment show --json` reports both as `"sidebar":{"topics":true,"sessions":true}`, 
 with the defaults when a key is absent. There, `topics` is the Board.
 Muxify Mobile reads it to show the same tabs as the Mac.
 `sidebar.topics` is the old name of `sidebar.board`. Muxify still reads it, and the Config problems banner shows
@@ -1959,45 +1922,9 @@ sidebar:
   session_cards: one
 ```
 
-### Tags on Topic cards
-
-`sidebar.tag_placement` sets where a Topic card shows its [Tags](#tags):
-
-| Value | Tags shown |
-| --- | --- |
-| `none` (default) | No Tags on the cards. |
-| `corner` | One Tag Mark per Tag, a small square in the Tag's color, at the right end of the title's first line, on closed and open cards. |
-| `title` | The first Tag as a chip, then a `+N` chip for the others, at the right end of the title's first line. A long title wraps under them at the full card width. |
-| `line` | Chips on their own line under the title, before Dormant or Empty. When they do not all fit, the line ends with `+N`. |
-
-In `corner` and `title`, the title line is, from left to right: the title, the
-Hint, the Pin mark, and the Tags. Tag editing
-does not depend on this setting: Edit Tags… and `#` in New Topic work whenever
-`topics.tags` exists.
-
-The hover label and the accessibility value of the Tags name every Tag. A
-closed card in the Settled group shows no Tags; an opened one shows
-them as an open card does. Board Sessions and Session cards show no Tags.
-
-```yaml
-sidebar:
-  tag_placement: corner
-  formats:
-    topic:
-      tags: '#{T:#{tag}}'
-```
-
-`sidebar.formats.topic.tags` gives the text of each Tag: each pass of the `T`
-loop is one chip, or one Tag Mark's hover text. A pass with no text leaves its
-Tag out, and `''` hides the Tags. Text outside the `T` loop does not show.
-Muxify draws the `+N` itself, so one Format serves every placement. It can
-differ by Sidebar mode, as other parts can; Topic cards show only in the Board
-view. `null` keeps the default. To show Tags as plain text instead, set
-`tags: ''` and put `#{topic_tags}` in the Summary.
-
 ### Formats
 
-`sidebar.formats` sets the title and Summary of Topic cards, Session cards, Window rows, Pane rows, and Agent rows, and the Tags of Topic cards.
+`sidebar.formats` sets the title and Summary of Topic cards, Session cards, Window rows, Pane rows, and Agent rows.
 Each `title` or `summary` accepts a string, or a mapping with `board` and `sessions` values.
 An empty Summary hides its line. An empty title uses the default title.
 Card Summaries appear only when the card is closed.
@@ -2067,7 +1994,6 @@ The built-in right part shows a Tab badge only when Tabs exist. It shows a Pane 
 | `#{=N:name}`, `#{=-N:name}` | The first or last N characters of the variable. A nested expression can replace the variable name. |
 | `#{b:name}` | The last nonempty part of a path. A nested expression can replace the variable name. |
 | `#{S:body}`, `#{W:body}`, `#{P:body}` | Repeat the body for each contained Session, Window, or Pane. |
-| `#{T:body}` | Repeat the body for each Tag of the Topic, in Config order, then the Tags the Config no longer defines. |
 | `#,`, `##`, `#}` | A literal comma, hash, or closing brace. |
 
 Expressions can nest, up to 64 levels. Both branches of a conditional must be valid.
@@ -2078,9 +2004,8 @@ A loop that the current object does not contain produces no text.
 
 | Object | Variables | Loops |
 | --- | --- | --- |
-| Topic | `topic_title`, `topic_note`, `topic_pinned_flag`, `topic_dormant_flag`, `topic_tags`, `tag_count`, `session_count`, `window_count`, `pane_count`, `agent_count`, `agents_working`, `agents_unread` | S, W, P, T |
-| Tag, inside `T` | Its Topic's variables, plus `tag` | None |
-| Session | `session_name`, `session_base_name`, `branch`, `topic_title`, `topic_tags`, `window_count`, `pane_count`, `agent_count`, `agents_working`, `agents_unread` | W, P |
+| Topic | `topic_title`, `topic_note`, `topic_pinned_flag`, `topic_dormant_flag`, `session_count`, `window_count`, `pane_count`, `agent_count`, `agents_working`, `agents_unread` | S, W, P |
+| Session | `session_name`, `session_base_name`, `branch`, `topic_title`, `window_count`, `pane_count`, `agent_count`, `agents_working`, `agents_unread` | W, P |
 | Window | Its Session variables, plus `window_index`, `window_name`, `window_title`, `window_panes`, `window_zoomed_flag`, `pane_current_command`, `pane_current_path`, `tab_count`, `agent_kind`, `agent_status` | P |
 | Pane | Its Window and Session variables, plus `pane_index`, `pane_label`, `pane_title`, `pane_current_command`, `pane_current_path`, `pane_active_flag`, `agent_kind`, `agent_status`, `agent_unread_flag`, `agent_group` | None |
 | Agent | Its Pane variables, including its own Window, Session, and Topic values | None |
@@ -2104,10 +2029,6 @@ Muxify reads the repository files directly and caches each file read for one ref
 card already shows the Note on its own line, so the default Formats do not use
 the placeholder.
 
-`tag` is the Tag's name, as the record stores it. `tag_count` is the number of the Topic's Tags.
-`topic_tags` is the Topic's Tags as plain text, such as `#work #personal`. It is also on Session, Window, Pane and Agent rows, for their Topic. The color of a
-Tag is not a Format value: the card draws it. With Tags off, these values are empty.
-
 The default Formats preserve the existing text. Window and Pane Summaries are empty.
 
 | Line | Default Format |
@@ -2120,4 +2041,3 @@ The default Formats preserve the existing text. Window and Pane Summaries are em
 | Pane title | `#{pane_label}` |
 | Agent title | `#{pane_label}` |
 | Agent Summary | `#{agent_group}` |
-| Topic Tags | `#{T:#{tag}}` |

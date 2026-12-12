@@ -30,14 +30,12 @@ final class GoToTests: XCTestCase {
     }
 
     private func input(records: [TopicRecord] = [], boardSessions: [BoardSession] = [], windows: [TmuxWindow], current: GoToLocation? = nil,
-                       visits: [VisitKey: TimeInterval] = [:], agents: [Agent] = [], sessionPaths: [SessionPath]? = nil,
-                       tags: ConfigTags? = nil) -> GoToInput {
-        var topics = Config.Topics()
-        topics.tags = tags
+                       visits: [VisitKey: TimeInterval] = [:], agents: [Agent] = [], sessionPaths: [SessionPath]? = nil) -> GoToInput {
+        let topics = Config.Topics()
         let marks = AgentMarks(agents, notifications: Config.Notifications())
         let board = Board(records: records, benchLine: TopicContents.lineAfterEveryCard, boardSessions: boardSessions, windows: windows, marks: marks, topics: topics)
         return GoToInput(board: board, records: records, windows: windows, sessionPaths: sessionPaths ?? [game, notes], sessionMarks: marks.sessions,
-                         tags: tags, visits: visits.mapValues(Date.init(timeIntervalSince1970:)), current: current, home: "/home", now: now)
+                         visits: visits.mapValues(Date.init(timeIntervalSince1970:)), current: current, home: "/home", now: now)
     }
 
     private func list(_ input: GoToInput, _ sources: [PaletteSource]? = nil, query: String, rules: PickRules = .standard,
@@ -282,36 +280,11 @@ final class GoToTests: XCTestCase {
         XCTAssertEqual(ids(list(input, [.topics], query: "dormant")), ["topic-c"], "a better match still outranks running Topics")
     }
 
-    func testATagIsARowForAQueryAndItsFilterListsOnlyItsTopicsOpenAndSettled() throws {
-        let backend = try XCTUnwrap(Tag(name: "backend"))
-        var tagged = topic("a", "Alpha")
-        tagged.tags = [backend]
-        var settled = topic("s", "Settled")
-        settled.settledAt = "2026-01-01T00:00:00Z"
-        settled.tags = [backend]
-        let input = input(records: [tagged, topic("b", "Beta"), settled], windows: [], tags: ConfigTags([TagDefinition(tag: backend)]))
-        XCTAssertFalse(ids(list(input, query: "")).contains("tag-backend"), "a Tag shows for a query only")
-        let typed = list(input, query: "#back")
-        XCTAssertEqual(typed.sections.map(\.id), ["topics", "tags"])
-        XCTAssertEqual(typed.sections[1].rows.map(\.pick.payload), [.tag(backend)])
-        XCTAssertEqual(typed.sections[1].rows.map(\.trailing), ["2 Topics"])
-        XCTAssertEqual(typed.sections[0].rows.first?.tags.map(\.text.text), ["#backend"])
-        let filtered = input.list(goTo, query: "", tagFilter: backend, rules: .standard, order: .grouped, payload: { $0 })
-        XCTAssertEqual(ids(filtered), ["topic-a", "topic-s"])
-    }
-
-    func testALoneHashListsTheNameOfEachConfigTagThatATopicHasAndNoOtherTag() throws {
-        let plain = try XCTUnwrap(Tag(name: "plain")), orphan = try XCTUnwrap(Tag(name: "orphan")), empty = try XCTUnwrap(Tag(name: "empty"))
-        var tagged = topic("a", "Alpha")
-        tagged.tags = [plain, orphan]
-        let input = input(records: [tagged], windows: [], tags: ConfigTags([TagDefinition(tag: plain), TagDefinition(tag: empty)]))
-        for query in ["#", "#pla"] {
-            let tags = list(input, query: query).sections.first { $0.id == "tags" }?.rows ?? []
-            XCTAssertEqual(tags.map(\.id), ["tag-plain"], "\(query): a Tag the Config does not define, or that no Topic has, is listed")
-            XCTAssertEqual(tags.first?.title.text, "#plain", query)
-        }
-        let row = list(input, query: "#pla").rows.first { $0.id == "topic-a" }
-        XCTAssertEqual(row?.tags.map(\.text.text), ["#plain"], "the Topic row shows a Tag the Config does not define")
+    func testAHashQueryIsPlainTextAndListsNoTagSection() {
+        let input = input(records: [topic("a", "Alpha #work")], windows: [])
+        let typed = list(input, query: "#work")
+        XCTAssertEqual(typed.sections.map(\.id), ["topics"])
+        XCTAssertEqual(ids(typed), ["topic-a"])
     }
 
     func testWithoutABoardTheTopicsSourceHasNoRows() {
@@ -330,7 +303,6 @@ final class GoToTests: XCTestCase {
             (.boardSession(id: "s1"), #"{"board_session":{"id":"s1"}}"#),
             (.session(id: "$1", name: "api"), #"{"session":{"id":"$1","name":"api"}}"#),
             (.sessionPath(directory: "/code/api", name: "api"), #"{"session_path":{"directory":"/code/api","name":"api"}}"#),
-            (.tag(try XCTUnwrap(Tag(name: "backend"))), #"{"tag":{"name":"backend"}}"#),
         ]
         for (target, json) in pinned {
             XCTAssertEqual(String(decoding: try encoder.encode(target), as: UTF8.self), json)

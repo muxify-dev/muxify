@@ -153,7 +153,7 @@ public struct ConfigShape: Equatable {
     public var model: ConfigValue?
     /// The words a scalar, or each word of a list, takes, when they are a fixed list.
     public var choices: [String] = []
-    /// The keys a mapping knows, for its Add menu. Empty when its keys are the user's own, as Tag names.
+    /// The keys a mapping knows, for its Add menu. Empty when its keys are the user's own, as the paths of `sessions.aliases`.
     public var keys: [String] = []
     public var userKeys = false
     /// A key trigger, such as `cmd+shift+p`.
@@ -180,7 +180,7 @@ extension ConfigSetting {
 
     private func findShape(at path: [ConfigPath]) -> ConfigShape {
         guard let tree = templateTree else { return ConfigShape() }
-        // A key the template does not have, as `move` in pick_lists or a Tag name of the user's own, goes in as a copy
+        // A key the template does not have, as `move` in pick_lists or a path of the user's own, goes in as a copy
         // of its first entry, so the probes ask the reader about that very key.
         let steps = resolve(path, in: tree)
         let template = tree.adding(steps)

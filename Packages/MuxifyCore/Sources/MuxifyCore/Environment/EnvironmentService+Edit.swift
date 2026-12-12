@@ -132,12 +132,10 @@ extension EnvironmentService {
             return (resolved.source, resolved.snapshot)
         }
         switch request.command {
-        case .list, .show, .environmentShow, .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .replaceFromBench, .unbenchTopic, .benchTopic,
+        case .list, .show, .environmentShow, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .replaceFromBench, .unbenchTopic, .benchTopic,
              .chooseInPlay, .makeGuest, .fillOpenPlace, .markRead, .markAllRead, .forgetSettled, .createWorktree, .removeWorktree, .listWorktrees:
             throw TopicRequestError.noTarget
-        case .create(let title, let tags):
-            let tags = Set(tags ?? [])
-            try checkDefined(.add(Array(tags)), on: [])
+        case .create(let title):
             let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
             // The Topic of a Request has the Request's id, so the Request finds the Topic that its first run made and
             // makes no second one.
@@ -145,8 +143,7 @@ extension EnvironmentService {
             if let made = records.first(where: { $0.id == id }) {
                 return Planned(edit: TopicEdit(record: made, commands: [], selection: .emptyTopic(id)), madeByRequest: true)
             }
-            var record = TopicRecord(newTopic: id, title: title, slug: TopicNaming.slug(title: title, records: records), now: Date())
-            record.tags = tags
+            let record = TopicRecord(newTopic: id, title: title, slug: TopicNaming.slug(title: title, records: records), now: Date())
             return Planned(edit: TopicEdit(record: record, commands: [], selection: .emptyTopic(record.id)))
         case .addSession(let repositoryPath, let choice, let name, let chosenName, _):
             let topic = try openTopic(request.target, caller: request.caller, records: records, snapshot: snapshot, client: client)

@@ -108,7 +108,7 @@ final class SessionPathAliasTests: XCTestCase {
         var settled = record
         settled.settledAt = "2026-01-01T00:00:00Z"
         settled.sessions.append(.object(["id": .string("notes"), "name": .string("notes/write"), "base_name": .string("notes"), "directory": .string("/work/vault")]))
-        XCTAssertEqual(BoardModel.settledRow(settled, labels: TopicLabels([settled]), sessionPaths: [vault, game], tags: nil, expanded: []).sessions.map(\.baseName),
+        XCTAssertEqual(BoardModel.settledRow(settled, labels: TopicLabels([settled]), sessionPaths: [vault, game], expanded: []).sessions.map(\.baseName),
                         ["debug", "notes"])
         XCTAssertEqual(SessionNaming.available(vault.name, topic: "write-notes", taken: []), "vault/write-notes")
     }

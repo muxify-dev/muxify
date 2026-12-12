@@ -130,26 +130,24 @@ class CLIIntegrationTestCase: XCTestCase {
     }
 }
 
-/// Topics: list, new, add-session and its Worktrees, settle, rename, reopen and start-fresh, forget, tag, forget-settled,
+/// Topics: list, new, add-session and its Worktrees, settle, rename, reopen and start-fresh, forget, forget-settled,
 /// pin, the In Play verbs, open, the failures and --json.
 final class CLITopicIntegrationTests: CLIIntegrationTestCase {
-    /// One line per open Topic: its id, its label on one line, and its Tags.
-    func testTopicListPrintsTheIdLabelAndTagsOfEachOpenTopicOnALine() async throws {
+    /// One line per open Topic: its id and its label on one line.
+    func testTopicListPrintsTheIdAndLabelOfEachOpenTopicOnALine() async throws {
         let state = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-cli-golden-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: state) }
-        var tagged = TopicRecord(id: "b-tags", title: "Ship")
-        tagged.tags = [Tag(name: "release")!, Tag(name: "backend")!]
         try TopicStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent")).write { topics in
-            for record in [TopicRecord(id: "a-tabs", title: "Fix\treward\nflow\r\nnow"), tagged, TopicRecord(id: "c-untitled")] {
+            for record in [TopicRecord(id: "a-tabs", title: "Fix\treward\nflow\r\nnow"), TopicRecord(id: "b-ship", title: "Ship"), TopicRecord(id: "c-untitled")] {
                 try topics.create(record)
             }
         }
         let result = try await run(cli, arguments: ["topic", "list"], environment: ["XDG_STATE_HOME": state.path])
         XCTAssertEqual(result.status, 0, result.output)
         XCTAssertEqual(Array(result.output.utf8), Array("""
-            a-tabs\tFix reward flow\r now\t
-            b-tags\tShip\t#backend #release
-            c-untitled\tUntitled 1\t
+            a-tabs\tFix reward flow\r now
+            b-ship\tShip
+            c-untitled\tUntitled 1
 
             """.utf8))
     }
@@ -170,14 +168,14 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
             .write(to: file)
         let result = try await run(binary, arguments: ["topic", "list"], environment: ["XDG_STATE_HOME": state.path])
         XCTAssertEqual(result.status, 0, result.output)
-        XCTAssertEqual(result.stdout, "a\tValid\t\n")
+        XCTAssertEqual(result.stdout, "a\tValid\n")
         let problems = result.stderr.split(separator: "\n").map(String.init)
         XCTAssertEqual(problems.count, 3, result.stderr)
         XCTAssertTrue(problems[0].hasPrefix("muxify: \(file.path): records[1] (id d) is not a valid Topic record"), problems[0])
         XCTAssertTrue(problems[1].hasPrefix("muxify: \(file.path): records[2] is not a valid Topic record"), problems[1])
         XCTAssertEqual(problems[2], "muxify: \(file.path): records[3] (id a) repeats the id of an earlier record, so Muxify did not import it")
         let again = try await run(binary, arguments: ["topic", "list"], environment: ["XDG_STATE_HOME": state.path])
-        XCTAssertEqual(again.output, "a\tValid\t\n", "the import ran once")
+        XCTAssertEqual(again.output, "a\tValid\n", "the import ran once")
     }
 
     func testTopicNewThenAddSessionLeavesEveryClientWhereItWas() async throws {
@@ -318,31 +316,6 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(try sandbox.sessions(), ["main"])
     }
 
-    func testTopicTagAddsRemovesAndSetsTheTagsOfTheTopicInTheRecord() async throws {
-        let sandbox = try TopicSandbox()
-        defer { sandbox.stop() }
-        let id = try await newTopic("Ship", in: sandbox.game, sandbox: sandbox)
-        let add = try await run(cli, arguments: ["topic", "tag", "add", "Release", "#backend"],
-                                environment: sandbox.cliEnvironment(pane: try sandbox.pane(of: "game/ship")))
-        XCTAssertEqual(add.status, 0, add.output)
-        XCTAssertEqual(add.stdout, id + "\n", "a write prints the id of the Topic it changed")
-        XCTAssertEqual(try XCTUnwrap(sandbox.records().only).tags.map(\.name).sorted(), ["backend", "release"])
-        let undefined = try await run(cli, arguments: ["topic", "tag", "set", "backend", "bazel", "--topic", "Ship"],
-                                      environment: sandbox.cliEnvironment(pane: nil))
-        XCTAssertNotEqual(undefined.status, 0, undefined.output)
-        XCTAssertTrue(undefined.stderr.contains("#bazel") && undefined.stderr.contains("topics.tags"), undefined.stderr)
-        XCTAssertEqual(try XCTUnwrap(sandbox.records().only).tags.map(\.name).sorted(), ["backend", "release"],
-                       "a Tag that the Config does not define writes nothing")
-        let remove = try await run(cli, arguments: ["topic", "tag", "remove", "release", "--topic", "Ship"], environment: sandbox.cliEnvironment(pane: nil))
-        XCTAssertEqual(remove.status, 0, remove.output)
-        XCTAssertEqual(try XCTUnwrap(sandbox.records().only).tags.map(\.name).sorted(), ["backend"])
-        let set = try await run(cli, arguments: ["topic", "tag", "set", "--topic", id, "--json"], environment: sandbox.cliEnvironment(pane: nil))
-        XCTAssertEqual(set.status, 0, set.output)
-        XCTAssertEqual(try XCTUnwrap(try jsonLine(set.stdout)["changed"] as? [String: Any], set.stdout)["topic_id"] as? String, id)
-        XCTAssertEqual(try XCTUnwrap(sandbox.records().only).tags, [], "set with no Tag removes the key")
-        XCTAssertEqual(try sandbox.sessions(), ["game/ship", "main"], "a Tag change changes nothing in tmux")
-    }
-
     /// Each Bench verb through the binary, from its command line to its step, and a refused step. BenchLineTests and
     /// TopicServiceCardTests prove what each step does. `environment show --json` keeps the `in_play` form in `unpinned`, and
     /// has the Bench line form in `bench_line_board`.
@@ -422,7 +395,7 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
         let config = try String(contentsOf: sandbox.config, encoding: .utf8)
-        try Data(config.replacingOccurrences(of: "topics:\n", with: "topics:\n  forget_settled_older_than: 30\n").utf8).write(to: sandbox.config)
+        try Data((config + "topics:\n  forget_settled_older_than: 30\n").utf8).write(to: sandbox.config)
         let worktree = sandbox.root.appendingPathComponent("work/kept-tree", isDirectory: true)
         try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
         func ago(_ days: Int) -> String { ISO8601DateFormatter().string(from: Date().addingTimeInterval(-Double(days) * 86_400)) }
@@ -441,7 +414,7 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
 
         let byConfig = try await run(cli, arguments: ["topic", "forget-settled"], environment: environment)
         XCTAssertEqual(byConfig.status, 0, byConfig.output)
-        XCTAssertEqual(byConfig.stdout, "old\tOld\t\n", "without --older-than, topics.forget_settled_older_than gives 30 days")
+        XCTAssertEqual(byConfig.stdout, "old\tOld\n", "without --older-than, topics.forget_settled_older_than gives 30 days")
         XCTAssertEqual(try ids(), ["middle", "open", "recent"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: worktree.path), "Forget Settled Older Than… removed a Worktree")
 
@@ -528,11 +501,9 @@ final class CLITopicIntegrationTests: CLIIntegrationTestCase {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
         let id = try await newTopic("Ship", in: sandbox.game, sandbox: sandbox)
-        let tagged = try await run(cli, arguments: ["topic", "tag", "add", "backend", "--topic", id], environment: sandbox.cliEnvironment(pane: nil))
-        XCTAssertEqual(tagged.status, 0, tagged.output)
         let result = try await run(cli, arguments: ["topic", "list", "--json"], environment: sandbox.cliEnvironment(pane: nil))
         XCTAssertEqual(result.status, 0, result.output)
-        XCTAssertEqual(result.stdout, #"{"topics":[{"id":""# + id + #"","label":"Ship","pinned":false,"tags":["backend"]}]}"# + "\n")
+        XCTAssertEqual(result.stdout, #"{"topics":[{"id":""# + id + #"","label":"Ship","pinned":false,"tags":[]}]}"# + "\n")
     }
 
     func testTopicForgetForgetsALiveOrASettledTopicAndItsSession() async throws {
@@ -1697,8 +1668,6 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         XCTAssertEqual(added.status, 0, added.output)
         let agent = try sandbox.fakeAgent(in: "game/ship", status: "blocked", unread: true)
         let shell = try sandbox.pane(of: "tools/ship")
-        let tagged = try await run(cli, arguments: ["topic", "tag", "add", "#backend", "--topic", id], environment: sandbox.cliEnvironment(pane: nil))
-        XCTAssertEqual(tagged.status, 0, tagged.output)
 
         let result = try await run(cli, arguments: ["topic", "show", "--topic", "Ship", "--json"], environment: sandbox.cliEnvironment(pane: nil))
         XCTAssertEqual(result.status, 0, result.output)
@@ -1706,7 +1675,7 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         let topic = try XCTUnwrap(try jsonLine(result.stdout)["topic"] as? [String: Any], result.stdout)
         XCTAssertEqual(topic["id"] as? String, id)
         XCTAssertEqual(topic["label"] as? String, "Ship")
-        XCTAssertEqual(topic["tags"] as? [String], ["backend"])
+        XCTAssertEqual(topic["tags"] as? [String], [], "the retired key stays on the wire (ADR 0132)")
         let sessions = try XCTUnwrap(topic["sessions"] as? [[String: Any]], result.stdout)
         XCTAssertEqual(sessions.map { $0["name"] as? String }, ["game/ship", "tools/ship"])
         XCTAssertEqual(sessions.map { $0["base_name"] as? String }, ["game", "tools"])
@@ -1724,15 +1693,12 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         let added = try await run(cli, arguments: ["topic", "add-session", sandbox.tools.path, "--topic", id],
                                   environment: sandbox.cliEnvironment(pane: nil))
         XCTAssertEqual(added.status, 0, added.output)
-        let tagged = try await run(cli, arguments: ["topic", "tag", "set", "release", "backend", "--topic", id],
-                                   environment: sandbox.cliEnvironment(pane: nil))
-        XCTAssertEqual(tagged.status, 0, tagged.output)
         let agent = try sandbox.fakeAgent(in: "tools/ship", status: nil, unread: false)
         let result = try await run(cli, arguments: ["topic", "show"], environment: sandbox.cliEnvironment(pane: agent))
         XCTAssertEqual(result.status, 0, result.output)
         // The Config's glob spells /private/tmp as /tmp.
         let work = sandbox.root.path + "/work"
-        XCTAssertEqual(result.stdout, "\(id)\tShip\t#backend #release\ngame/ship\tgame\t\(work)/game\t\ntools/ship\ttools\t\(work)/tools\t\n")
+        XCTAssertEqual(result.stdout, "\(id)\tShip\ngame/ship\tgame\t\(work)/game\t\ntools/ship\ttools\t\(work)/tools\t\n")
     }
 
     func testTopicShowGivesTheWorktreeOfASessionAndTheBranchItHasNow() async throws {
@@ -2178,21 +2144,24 @@ final class CLIAgentAndEnvironmentIntegrationTests: CLIIntegrationTestCase {
         let made = try await run(cli, arguments: ["topic", "new", "Ship"], environment: environment)
         XCTAssertEqual(made.status, 0, made.output)
         let request = UUID().uuidString
-        let tag = ["topic", "tag", "add", "bazel", "--topic", "Ship", "--json"]
-        let refused = try await run(cli, arguments: tag + ["--request", request], environment: environment)
+        let settled = try await run(cli, arguments: ["topic", "settle", "--topic", "Ship"], environment: environment)
+        XCTAssertEqual(settled.status, 0, settled.output)
+        let note = ["topic", "note", "Later", "--topic", "Ship", "--json"]
+        let refused = try await run(cli, arguments: note + ["--request", request], environment: environment)
         XCTAssertEqual(refused.status, 1, refused.output)
-        XCTAssertEqual(try XCTUnwrap(try jsonLine(refused.stdout)["failed"] as? [String: Any])["kind"] as? String, "tag_undefined")
+        XCTAssertEqual(try XCTUnwrap(try jsonLine(refused.stdout)["failed"] as? [String: Any])["kind"] as? String, "topic_unavailable")
 
-        try Data("sessions:\n  paths:\n    - path: \(sandbox.root.path)/work/*\ntopics:\n  tags:\n    bazel: {}\n".utf8).write(to: sandbox.config)
-        let again = try await run(cli, arguments: tag + ["--request", request], environment: environment)
+        let reopened = try await run(cli, arguments: ["topic", "reopen", "--topic", "Ship"], environment: environment)
+        XCTAssertEqual(reopened.status, 0, reopened.output)
+        let again = try await run(cli, arguments: note + ["--request", request], environment: environment)
         XCTAssertEqual(again.status, refused.status)
         XCTAssertEqual(again.stdout, refused.stdout)
         XCTAssertEqual(again.stderr, refused.stderr)
-        XCTAssertEqual(try XCTUnwrap(sandbox.records().only).tags, [], "the second send changes nothing")
+        XCTAssertNil(try XCTUnwrap(sandbox.records().only).note, "the second send changes nothing")
 
-        let fresh = try await run(cli, arguments: tag + ["--request", UUID().uuidString], environment: environment)
+        let fresh = try await run(cli, arguments: note + ["--request", UUID().uuidString], environment: environment)
         XCTAssertEqual(fresh.status, 0, fresh.output)
-        XCTAssertEqual(try XCTUnwrap(sandbox.records().only).tags.map(\.name).sorted(), ["bazel"], "a new Request sees the Tag that the Config has now")
+        XCTAssertEqual(try XCTUnwrap(sandbox.records().only).note, "Later", "a new Request sees the Topic as it is now")
     }
 
     func testAFailureThatCanChangeIsNotKeptSoTheSameRequestCanRunLater() async throws {
@@ -2652,7 +2621,7 @@ private final class TopicSandbox {
         tools = root.appendingPathComponent("work/tools", isDirectory: true)
         config = root.appendingPathComponent("config.yaml")
         for folder in [game, tools] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
-        try Data("sessions:\n  paths:\n    - path: \(root.path)/work/*\ntopics:\n  tags:\n    backend: {}\n    release: {}\n".utf8).write(to: config)
+        try Data("sessions:\n  paths:\n    - path: \(root.path)/work/*\n".utf8).write(to: config)
         let socketFolder = root.appendingPathComponent("tmux-\(getuid())", isDirectory: true)
         try FileManager.default.createDirectory(at: socketFolder, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])

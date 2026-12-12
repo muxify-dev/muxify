@@ -35,7 +35,6 @@ public enum CLIVerbPath: String, CaseIterable, Sendable {
     case topicForget = "topic forget"
     case topicForgetSettled = "topic forget-settled"
     case topicSettle = "topic settle"
-    case topicTag = "topic tag"
     case topicRename = "topic rename"
     case topicNote = "topic note"
     case topicReopen = "topic reopen"
@@ -115,7 +114,6 @@ extension PaletteAction {
         case .move: .verb(.windowMove)
         case .addSessionToTopic, .toggleNewWorktree: .verb(.topicAddSession)
         case .rename: .verbs([.topicRename, .sessionRename, .windowRename])
-        case .editTags: .verb(.topicTag)
         case .setTopicNote, .clearTopicNote: .verb(.topicNote)
         case .settleTopic: .verb(.topicSettle)
         case .forgetTopic: .verb(.topicForget)

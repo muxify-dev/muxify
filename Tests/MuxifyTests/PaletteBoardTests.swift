@@ -19,9 +19,9 @@ final class PaletteBoardTests: XCTestCase {
     }
 
     func testChooseUnbenchedChecksTheCardsThenGivesEachCheckedCardAPosition() async throws {
-        let app = try AppHarness(self, config: "topics:\n  tags:\n    work: {}\n", topics: [
+        let app = try AppHarness(self, topics: [
             Topic.topic("cu-p", order: -1, pinned: true), Topic.topic("cu-a", order: 0), Topic.topic("cu-b", order: 1),
-            Topic.topic("cu-c", order: 2, tags: ["work"]), Topic.topic("cu-d", order: 3, tags: ["work"]),
+            Topic.topic("cu-c", order: 2), Topic.topic("cu-d", order: 3),
         ], benchLineAfter: "cu-b")
         try await app.show(app.session("base"))
         XCTAssertEqual(board(app, "cu-"), ["cu-p", "cu-a", "cu-b", "bench line"])
@@ -32,9 +32,11 @@ final class PaletteBoardTests: XCTestCase {
         XCTAssertEqual(app.palette.breadcrumb?.contains("Choose Unbenched › Check"), true)
         XCTAssertEqual(rows(), ["topic-cu-a", "topic-cu-b", "topic-cu-c", "topic-cu-d"], "the step lists a Pinned Topic, or not in Board order")
         XCTAssertEqual(checked(), ["topic-cu-a", "topic-cu-b"], "the cards above the line do not start checked")
-        app.palette.type("#work")
-        XCTAssertEqual(rows(), ["topic-cu-c", "topic-cu-d"], "#work did not narrow the rows")
+        app.palette.type("cu-c")
+        XCTAssertEqual(rows(), ["topic-cu-c"], "the query did not narrow the rows")
         app.palette.press("topic-cu-c")
+        app.palette.type("cu-d")
+        XCTAssertEqual(rows(), ["topic-cu-d"], "the query did not narrow the rows")
         app.palette.press("topic-cu-d")
         app.palette.type("")
         XCTAssertEqual(rows().count, 4, "the empty query did not list every card")

@@ -300,7 +300,7 @@ private struct BoardSection: View {
     @ViewBuilder
     private func listCard(_ topic: BoardModel.Row, order: [StackSlot<BoardDragID>]) -> some View {
         let state = store.topicCardState(topic, titles: model.titles, holdsSelection: topic.id == model.activeTopic,
-                                         showsAllRows: showingAllRows.contains(topic.id), showsTags: true)
+                                         showsAllRows: showingAllRows.contains(topic.id))
         if case .session(let boardSession) = topic.id {
             BoardSessionCard(store: store, state: state, boardSession: boardSession,
                        onShowAllRows: { showingAllRows.insert(topic.id) },
@@ -783,7 +783,7 @@ struct TopicCard: View, Equatable {
                    hintTarget: list == nil ? nil : namedTopicID.map { .topic($0) },
                    notes: (topic.isPinned ? ["Pinned"] : []) + (topic.usesRowMarks && topic.isUnread && topic.mark != .unread ? ["unread"] : []) + (topic.idleLabel.map { [$0] } ?? []),
                    summary: list == nil ? "" : formatted.summary, cornerWidth: list == nil ? CardCorner.groupWidth(fontSize) : CardCorner.width(fontSize),
-                   tags: tags, note: topic.note, cornerLabel: settledAge) {
+                   note: topic.note, cornerLabel: settledAge) {
             if list != nil || topic.isExpanded {
                 if let label = topic.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
             }
@@ -806,12 +806,8 @@ struct TopicCard: View, Equatable {
         .accessibilityActions {
             if let list { listActions(list) } else { groupActions }
         }
-        .cardTagsOverlay(tags, onPress: press)
         .cardCornerLabel(settledAge)
     }
-
-    /// A closed card in a group shows no Tags.
-    private var tags: CardTags? { state.tags }
 
     /// The actions of a card in a group: those of the Settled Topic.
     @ViewBuilder

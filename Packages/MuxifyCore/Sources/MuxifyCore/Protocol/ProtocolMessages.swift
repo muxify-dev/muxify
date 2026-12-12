@@ -1280,21 +1280,18 @@ public struct MadeSessionPath: Codable, Equatable, Sendable {
 }
 
 /// `go_to`: the Go to… list for `query`, with every row for "". `current_session` names the Session that the client
-/// shows: its row and its Topic's row are the current ones, which go last for "". `tag` lists only the Topics that
-/// have that Tag, open and Settled, as the app does after a pick of a Tag row.
+/// shows: its row and its Topic's row are the current ones, which go last for "". An older client's `tag` is ignored.
 public struct GoToRequest: Codable, Equatable, Sendable {
     public var query: String
     public var currentSession: String?
-    public var tag: Tag?
 
-    public init(query: String = "", currentSession: String? = nil, tag: Tag? = nil) {
+    public init(query: String = "", currentSession: String? = nil) {
         self.query = query
         self.currentSession = currentSession
-        self.tag = tag
     }
 
     private enum CodingKeys: String, CodingKey {
-        case query, tag
+        case query
         case currentSession = "current_session"
     }
 
@@ -1302,7 +1299,6 @@ public struct GoToRequest: Codable, Equatable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         query = try values.decodeIfPresent(String.self, forKey: .query) ?? ""
         currentSession = try values.decodeIfPresent(String.self, forKey: .currentSession)
-        tag = try values.decodeIfPresent(Tag.self, forKey: .tag)
     }
 }
 

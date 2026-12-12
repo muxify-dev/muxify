@@ -68,15 +68,15 @@ final class TopicStoreTests: XCTestCase {
         let readByB = try XCTUnwrap(b.read().records.first)
         var renamed = readByA
         renamed.title = "New"
-        var tagged = readByB
-        tagged.tags = [Tag(name: "backend")!]
-        tagged.isPinned = true
+        var pinned = readByB
+        pinned.note = "Bisect"
+        pinned.isPinned = true
         try a.write { try $0.apply(TopicRecordChange(before: readByA, after: renamed)) }
-        try b.write { try $0.apply(TopicRecordChange(before: readByB, after: tagged)) }
+        try b.write { try $0.apply(TopicRecordChange(before: readByB, after: pinned)) }
         for store in [a, b, TopicStore(paths: paths)] {
             let record = try XCTUnwrap(records(store).first)
-            XCTAssertEqual(record.title, "New", "the tag change from an older read kept the title")
-            XCTAssertEqual(record.tags, [Tag(name: "backend")!])
+            XCTAssertEqual(record.title, "New", "the note change from an older read kept the title")
+            XCTAssertEqual(record.note, "Bisect")
             XCTAssertTrue(record.isPinned)
         }
     }

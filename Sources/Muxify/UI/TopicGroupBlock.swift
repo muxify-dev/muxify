@@ -48,8 +48,7 @@ struct TopicGroupBlock: View {
                     ForEach(group.topics) { topic in
                         TopicCard(store: store,
                                   state: store.topicCardState(topic, titles: model.titles, holdsSelection: topic.id == model.activeTopic,
-                                                              showsAllRows: showingAllRows.contains(topic.id),
-                                                              showsTags: topic.isExpanded),
+                                                              showsAllRows: showingAllRows.contains(topic.id)),
                                   onShowAllRows: { showingAllRows.insert(topic.id) }, place: .group(now: context.date))
                             .equatable()
                     }

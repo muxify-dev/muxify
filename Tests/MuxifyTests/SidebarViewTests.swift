@@ -4,7 +4,7 @@ import XCTest
 import MuxifyTestSupport
 @testable import MuxifyCore
 
-/// The Sidebar drawn in a hosted window on the App Harness's store: where a card puts its Tags, its Note, its Settle
+/// The Sidebar drawn in a hosted window on the App Harness's store: where a card puts its Note, its Settle
 /// and Reopen controls and its age, what a press on a header does, and the parts of a Window row.
 @MainActor
 final class SidebarViewTests: XCTestCase {
@@ -17,8 +17,6 @@ final class SidebarViewTests: XCTestCase {
         sidebar = nil
         app = nil
     }
-
-    private static let tags = "topics:\n  tags:\n    work: {color: blue}\n    personal: {}\n"
 
     /// The harness with `config`, and the Sidebar as the App Window shows it, at its default width.
     private func show(config: String = "", topics: [TopicRecord] = []) async throws {
@@ -59,72 +57,6 @@ final class SidebarViewTests: XCTestCase {
     /// (left, top, right, bottom) of an element, with y up, as the e2e checks read a frame.
     private func rect(_ id: String) -> Rect? {
         sidebar.element(id).map { ($0.frame.minX, $0.frame.maxY, $0.frame.maxX, $0.frame.minY) }
-    }
-
-    // MARK: Tags
-
-    /// Waits until the card of `id` shows Tags with `names` where `place` holds for the (tags, header) frames.
-    private func tags(_ id: String, _ names: String, _ message: String, file: StaticString = #filePath, line: UInt = #line,
-                      place: @escaping (_ tags: Rect, _ header: Rect) -> Bool = { _, _ in true }) async {
-        await until("\(message): want the Tags \(names), have \(String(describing: sidebar.element("tags-topic-" + id)?.value)) at "
-                    + "\(String(describing: rect("tags-topic-" + id))) in \(String(describing: rect("topic-" + id)))", file: file, line: line) { window in
-            guard window.element("tags-topic-" + id)?.value == names, let tags = self.rect("tags-topic-" + id),
-                  let header = self.rect("topic-" + id) else { return false }
-            return place(tags, header)
-        }
-    }
-
-    func testCornerTagMarksEndTheTitleLineOfAClosedCardWithASummaryInConfigOrder() async throws {
-        try await show(config: Self.tags + "sidebar:\n  tag_placement: corner\n")
-        try app.addTopic(AppHarness.topic("tg-corner", order: 5, pinned: true, tags: ["personal", "gone", "work"]))
-        try app.session("tg-corner", topic: "tg-corner")
-        await tags("tg-corner", "work, personal, gone", "a closed card with a Summary does not show three small Tag Marks in "
-                   + "Config order at the right end of its title line, right of its Pin") { tags, header in
-            header.top - tags.top < 14 && header.top - header.bottom > 30 && header.right - tags.right < 14 && tags.right - tags.left < 40
-        }
-    }
-
-    func testCornerTagMarksEndTheTitleLineOfAnOpenCard() async throws {
-        try await show(config: Self.tags + "sidebar:\n  tag_placement: corner\n")
-        try app.addTopic(AppHarness.topic("tg-open", pinned: true, tags: ["work"]))
-        try await app.show(app.session("tg-open", topic: "tg-open"))
-        await tags("tg-open", "work", "the Active Topic card does not show its Tag Mark at the right end of its title line, right of its Pin") {
-            tags, header in header.top - tags.top < 14 && header.right - tags.right < 14
-        }
-    }
-
-    func testLinePlacementPutsTheChipsOnTheirOwnLineUnderTheTitle() async throws {
-        try await show(config: Self.tags + "sidebar:\n  tag_placement: line\n")
-        try app.addTopic(AppHarness.topic("tg-line", order: 5, tags: ["personal", "work"]))
-        try app.session("tg-line", topic: "tg-line")
-        await tags("tg-line", "work, personal", "the chips are not on their own line under the title") { tags, header in
-            tags.left - header.left < 20 && (14..<40).contains(header.top - tags.top)
-        }
-    }
-
-    func testTitlePlacementPutsTheFirstTagAndPlusNInTheTitleLineAndALongTitleWrapsUnderThem() async throws {
-        try await show(config: Self.tags + "sidebar:\n  tag_placement: title\n")
-        var record = AppHarness.topic("tg-title", order: 5, pinned: true, tags: ["work", "personal"])
-        record.title = "A Topic title long enough to wrap onto a second line in the Sidebar card"
-        try app.addTopic(record)
-        try app.session("tg-title", topic: "tg-title")
-        await tags("tg-title", "work, personal",
-                   "the first chip and +1 are not at the right end of the title line, right of the Pin, over a wrapped title") { tags, header in
-            header.top - tags.top < 14 && tags.left > (header.left + header.right) / 2 && header.right - tags.right < 14
-                && header.top - header.bottom > 60
-        }
-    }
-
-    func testAClosedSettledCardShowsNoTagsAndTheOpenedOneShowsThemInTheTitleLine() async throws {
-        try await show(config: Self.tags + "sidebar:\n  tag_placement: corner\n",
-                 topics: [AppHarness.topic("tg-settled", tags: ["work"], settledAt: "2026-01-01T00:00:00Z")])
-        await open("settled-topics")
-        await until("the Settled card did not show") { $0.element("topic-tg-settled") != nil }
-        XCTAssertNil(sidebar.element("tags-topic-tg-settled"), "a closed Settled card shows Tags")
-        XCTAssertTrue(sidebar.press("topic-tg-settled"))
-        await tags("tg-settled", "work", "the opened Settled card does not show its Tag Mark in its title line") { tags, header in
-            header.top - tags.top < 14
-        }
     }
 
     // MARK: Cards

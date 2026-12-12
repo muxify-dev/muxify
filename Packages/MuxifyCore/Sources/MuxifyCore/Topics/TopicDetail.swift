@@ -79,14 +79,13 @@ public struct TopicDetail: Codable, Hashable, Sendable {
     /// The Topic Note; nil for none.
     @EncodesNull public var note: String?
     public var state: TopicState
-    /// As the Topic's card shows them: in Config order, then those that the Config no longer defines, A→Z. With Tags
-    /// off, none.
-    public var tags: [Tag]
+    /// Always `[]`: the key stays for a peer that reads it (ADR 0132).
+    public var tags = RetiredTags()
     /// The Sessions whose `@muxify_topic` names this Topic, in tmux order. Empty for a Dormant Topic.
     public var sessions: [Session]
 
     public init(id: String, label: String, title: String?, slug: String?, createdAt: String?, note: String? = nil,
-                state: TopicState, tags: [Tag] = [], sessions: [Session]) {
+                state: TopicState, sessions: [Session]) {
         self.id = id
         self.label = label
         self.title = title
@@ -94,7 +93,6 @@ public struct TopicDetail: Codable, Hashable, Sendable {
         self.createdAt = createdAt
         self.note = note
         self.state = state
-        self.tags = tags
         self.sessions = sessions
     }
 
@@ -123,7 +121,7 @@ public struct TopicDetail: Codable, Hashable, Sendable {
                            })
         }
         self.init(id: record.id, label: label, title: record.title, slug: record.slug, createdAt: record.createdAt, note: record.note,
-                  state: TopicState(record: record, hasLiveSession: !sessions.isEmpty), tags: topics.tags?.shown(record.tags).map(\.tag) ?? [],
+                  state: TopicState(record: record, hasLiveSession: !sessions.isEmpty),
                   sessions: sessions)
     }
 

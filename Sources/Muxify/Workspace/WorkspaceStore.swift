@@ -97,26 +97,12 @@ final class WorkspaceStore {
     func presentNewTopic(keepingHistory: Bool = false) {
         guard link.features.contains(.topics), !changingTopic else { return }
         newTopicFailure = nil
-        palette.begin(.text(.tags(TagField(mode: .newTopic, defined: topicConfig.tags))), keepingHistory: keepingHistory)
+        palette.begin(.text(.newTopic), keepingHistory: keepingHistory)
     }
 
     /// Makes an open Topic with no Session and shows it, so the user adds its first SessionPath from there.
-    func createTopic(title: String, tags: [Tag] = []) {
-        perform(EnvironmentRequest(.create(title: title, tags: tags.isEmpty ? nil : tags)), presenting: .newTopic)
-    }
-
-    /// Edit Tags for an open Topic: one field with its Tags as chips.
-    func presentEditTags(of id: String, keepingHistory: Bool = false) {
-        link.reloadTopics()
-        guard !changingTopic, link.features.contains(.topics), let defined = topicConfig.tags,
-              let topic = records.first(where: { $0.id == id && $0.settledAt == nil }) else { return }
-        palette.begin(.text(.tags(TagField(mode: .editTags(topic), defined: defined, chips: defined.shown(topic.tags).map(\.tag)))),
-                      keepingHistory: keepingHistory)
-    }
-
-    /// Tags go through the Topic service, as `muxify topic tag` does (ADR 0032).
-    func setTags(of id: String, _ tags: [Tag]) {
-        perform(EnvironmentRequest(.tags(.set(tags)), target: .topic(.id(id))))
+    func createTopic(title: String) {
+        perform(EnvironmentRequest(.create(title: title)), presenting: .newTopic)
     }
 
     /// Puts a Topic with no live Session in place of the terminal and makes it the Active Topic: an empty Topic
@@ -1183,15 +1169,6 @@ final class WorkspaceStore {
 
     func sidebarText(_ object: SidebarFormats.Object, context: SidebarFormat.Context?) -> SidebarFormats.Text {
         config.sidebar.formats.text(for: object, in: context ?? .init(), mode: board.mode)
-    }
-
-    /// What the `topic.tags` Format gives for each of the card's Tags; nil when it shows none or `tag_placement` is `none`.
-    func cardTags(_ row: BoardModel.Row) -> CardTags? {
-        guard config.sidebar.tagPlacement != .none, !row.tags.isEmpty, let context = sidebarFormatContexts.topics[row.id] else { return nil }
-        let items = config.sidebar.formats.topicTags[board.mode].items(in: context).compactMap { item in
-            row.tags.indices.contains(item.index) ? CardTags.Item(shown: row.tags[item.index], text: item.text) : nil
-        }
-        return items.isEmpty ? nil : CardTags(placement: config.sidebar.tagPlacement, items: items, identifier: row.id.accessibilityID)
     }
 
     /// Whether Show Bench or Hide Bench has something to do: the Bench has a card to show, or it shows and can hide. The

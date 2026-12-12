@@ -450,7 +450,7 @@ rendering or the app's UI reconnect scheduler.
 The Host CLI test runs the app's install over the production SSH script lane,
 expects `installed <version>` and `~/.local/bin/muxify --version` to print
 `build/host-cli/version`, runs the install again and expects `current`, then runs
-the phone's commands (`environment show`, `topic new/show/rename/note/tag set/
+the phone's commands (`environment show`, `topic new/show/rename/note/
 add-session/session-paths/settle/reopen/start-fresh`, `browser open`) with that
 `muxify`, each with JSON that names the Topic, and expects `browser tabs` to exit 1.
 It gives the remote side its own `HOME` and tmux server under a fresh temporary

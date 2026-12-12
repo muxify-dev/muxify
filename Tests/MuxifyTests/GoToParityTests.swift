@@ -70,28 +70,24 @@ final class GoToParityTests: XCTestCase {
         }
     }
 
-    func testTopicsSettledTopicsTagsAndTheRulesOfThePaletteRankTheSameInTheAppAndInTheHostsAnswer() throws {
-        let backend = try XCTUnwrap(Tag(name: "backend"))
-        var config = Config()
-        config.topics.tags = ConfigTags([TagDefinition(tag: backend)])
+    func testTopicsSettledTopicsAndTheRulesOfThePaletteRankTheSameInTheAppAndInTheHostsAnswer() throws {
+        let config = Config()
         var ship = TopicRecord(id: "ship", title: "Ship the muxify release")
-        ship.tags = [backend]
         ship.note = "before Friday"
         var dormant = TopicRecord(id: "music", title: "Music player")
         dormant.sessions = [.object(["id": .string("saved"), "name": .string("music/music"), "base_name": .string("music"),
                                      "directory": .string("/code/music")])]
         var settled = TopicRecord(id: "old", title: "Old muxify notes")
         settled.settledAt = "2026-01-01T00:00:00Z"
-        settled.tags = [backend]
         let windows = [window("@1", "api/ship", topic: "ship", activity: 5), window("@2", "muxify", activity: 9), window("@3", "web", activity: 2),
                        window("@4", "kept", topic: "old")]
         let sessionPaths = ["api", "music", "muxify", "notes"].map { SessionPath(path: "/code/" + $0, name: $0) }
         let visits = hours([.topic(.topic("ship")): 11, .session(name: "api/ship"): 11, .session(name: "web"): 10, .topic(.noTopic): 10,
                             .session(name: "muxify"): 9, .directory("/code/notes"): 8, .topic(.topic("music")): 7, .topic(.topic("old")): 6])
         let narrowed = CommandPaletteConfig(name: "Go to…", triggers: [], sources: [.topics, .sessions], order: .ranked,
-                                            rules: PickRules(show: [.topic, .settled, .session, .sessionPath, .tag], tiebreak: [.open, .visit, .length]))
+                                            rules: PickRules(show: [.topic, .settled, .session, .sessionPath], tiebreak: [.open, .visit, .length]))
         for palette in [CommandPaletteConfig.goTo, narrowed] {
-            for query in ["", "mu", "muxify", "#back", "notes", "dormant", "zzz"] {
+            for query in ["", "mu", "muxify", "notes", "dormant", "zzz"] {
                 for selected in [windows[0], windows[1]] {
                     let (mac, host) = try lists(records: [ship, dormant, settled], windows: windows, selected: selected, sessionPaths: sessionPaths,
                                                 visits: visits, config: config, query: query, palette: palette)

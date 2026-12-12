@@ -150,14 +150,6 @@ _Avoid_: current Topic, selected Topic, focused Topic
 The Topic or Board Session that Muxify opens when the card that the user is on leaves the Sidebar by Settle, Forget or Bench: the nearest card below it that the Sidebar shows. With no such card, the first card above the Bench line, also when the Bench is empty. Else the nearest row below it on the Board that stays, else the nearest such row above it, else No Topic. It is never a Pinned card, and never the Bench line.
 _Avoid_: following Topic, previous Topic, last Topic
 
-**Tag**:
-An optional short name on a Topic, written with `#`, such as `#backend`, that is one of the Tags the Config defines. A Topic can have several Tags. A Tag shows as its name everywhere, and it can have a colour.
-_Avoid_: label, category, folder, group
-
-**Tag Mark**:
-The small coloured square that shows one Tag of a Topic on its card, in the colour of that Tag.
-_Avoid_: dot, badge, chip (when you mean the mark on a card)
-
 **Topic Note**:
 An optional line of text on a Topic that tells the user what they were doing there, such as "Repro with seed 4411, then bisect". The user sets it, changes it or clears it. It stays through Dormant and Settle, so a Reopened Topic still shows it. Every card shows all of it on its own line, and a closed card shows it softer than the card of the Location.
 _Avoid_: next step, comment, description, memo, Summary (when you mean the Note)
@@ -476,7 +468,7 @@ One kind of thing a Command Palette searches: Topics, Sessions, Windows, Agents 
 _Avoid_: provider, category, section
 
 **Row kind**:
-What one row of a Command Palette or of an Action's list is: `topic`, `settled`, `session`, `topic-session`, `session-path`, `worktree`, `muxify-worktree`, `window`, `agent`, `command` or `tag`. A list's `show` names the Row kinds that it lists. A running Session is a `topic-session` when its Topic is not Settled, and a `session` in all other cases. A checkout is a `worktree` when its folder is outside the folder of its Session Path, and a `session-path` in all other cases, so the checkouts inside a bare repository's folder are `session-path` rows. A `muxify-worktree` row is a Muxify Worktree, wherever its folder is.
+What one row of a Command Palette or of an Action's list is: `topic`, `settled`, `session`, `topic-session`, `session-path`, `worktree`, `muxify-worktree`, `window`, `agent` or `command`. A list's `show` names the Row kinds that it lists. A running Session is a `topic-session` when its Topic is not Settled, and a `session` in all other cases. A checkout is a `worktree` when its folder is outside the folder of its Session Path, and a `session-path` in all other cases, so the checkouts inside a bare repository's folder are `session-path` rows. A `muxify-worktree` row is a Muxify Worktree, wherever its folder is.
 _Avoid_: type, category, Source (when you mean one kind of row)
 
 **Pick list**:
@@ -485,7 +477,7 @@ _Avoid_: picker, dropdown, menu
 
 **Check step**:
 A palette step that lists Topics and Board Sessions with a box on each, before an Action on the checked ones. Choose Unbenched… starts with it.
-_Avoid_: pick step, chips, mark, multi-select, selection
+_Avoid_: pick step, mark, multi-select, selection
 
 ### Git
 

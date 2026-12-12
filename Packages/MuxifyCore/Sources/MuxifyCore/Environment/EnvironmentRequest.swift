@@ -336,7 +336,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     case environmentShow
     /// An Empty Topic. It starts no Session and reads no target or caller, so it works outside tmux. A Session comes
     /// with `addSession`, and a Pane moves into a new Topic with `move(to: .newTopic)`.
-    case create(title: String, tags: [Tag]? = nil)
+    case create(title: String)
     /// Adds a Session for `sessionPath` to the target's Topic. `name` starts the Session's name, and a name that a
     /// Session has gets `+2`. `chosenName` is the Session's exact name in the Topic: when the Topic has a Session with
     /// that name, the command finds it and adds nothing, so the command can run again. `command` is typed into the
@@ -372,8 +372,6 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     case moveSession(to: TopicSessionPlacement)
     /// The target Topic lists its Sessions by when tmux created them again, in the Config's order.
     case sortSessions
-    /// Changes the Tags of the target's open Topic. It changes nothing in tmux.
-    case tags(TopicTagChange)
     /// Sets the Topic Note of the target's open Topic; nil clears it. The record keeps the Note as one line, and text
     /// with no words clears it too. It changes nothing in tmux.
     case note(String?)
@@ -452,7 +450,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     case listWorktrees(all: Bool, from: String?)
 
     private enum CodingKeys: String, CodingKey {
-        case list, show, create, settle, forget, move, rename, reopen, tags, note
+        case list, show, create, settle, forget, move, rename, reopen, note
         case environmentShow = "environment_show"
         case startFresh = "start_fresh"
         case forgetSettled = "forget_settled"
@@ -509,7 +507,6 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
         case olderThan = "older_than"
         case asOf = "as_of"
     }
-    private enum TagsCodingKeys: String, CodingKey { case _0 = "change" }
     private enum NoteCodingKeys: String, CodingKey { case _0 = "text" }
     private enum MoveCardCodingKeys: String, CodingKey { case _0 = "move" }
     private enum ChooseInPlayCodingKeys: String, CodingKey { case _0 = "cards" }
@@ -604,19 +601,18 @@ public struct MadeWorktree: Codable, Hashable, Sendable {
 public struct TopicSummary: Codable, Hashable, Sendable {
     public var id: String
     public var label: String
-    /// A→Z.
-    public var tags: [Tag]
+    /// Always `[]`: the key stays for a peer that reads it (ADR 0132).
+    public var tags = RetiredTags()
     public var pinned: Bool
 
-    public init(id: String, label: String, tags: [Tag] = [], pinned: Bool = false) {
+    public init(id: String, label: String, pinned: Bool = false) {
         self.id = id
         self.label = label
-        self.tags = tags
         self.pinned = pinned
     }
 
     public init(record: TopicRecord, labels: TopicLabels) {
-        self.init(id: record.id, label: labels.label(of: record), tags: record.tags.sorted(), pinned: record.isPinned)
+        self.init(id: record.id, label: labels.label(of: record), pinned: record.isPinned)
     }
 }
 
@@ -693,7 +689,6 @@ public struct TopicFailure: Error, Codable, Hashable, Sendable, CustomStringConv
         public static let gitFailed = Kind(rawValue: "git_failed")
         public static let storeBusy = Kind(rawValue: "store_busy")
         public static let storeFailed = Kind(rawValue: "store_failed")
-        public static let tagUndefined = Kind(rawValue: "tag_undefined")
         public static let branchUnavailable = Kind(rawValue: "branch_unavailable")
         public static let branchCheckedOut = Kind(rawValue: "branch_checked_out")
         public static let chooseSession = Kind(rawValue: "choose_session")

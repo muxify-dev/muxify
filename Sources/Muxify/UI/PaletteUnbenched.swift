@@ -53,14 +53,13 @@ extension CommandPalette {
                                                   candidates: candidates)], query: FuzzyQuery(query), rules: PickRules())
     }
 
-    /// A row for a card of the Board: a Topic, or a Board Session. A query such as `#work` narrows by Tag. A step
+    /// A row for a card of the Board: a Topic, or a Board Session.  A step
     /// that follows another one with the same cards gives its rows a `prefix`: SwiftUI keeps the accessibility action of
     /// a row with the same id, so a press there would still check the card.
     func cardCandidate(_ row: BoardModel.Row, choice: PaletteChoice, prefix: String = "") -> PickCandidate<PaletteItem> {
         let kind: RowKind = if case .session = row.id { .session } else { .topic }
         return PickCandidate(id: prefix + row.id.accessibilityID, kind: kind, title: row.title,
-                             fields: (row.idleLabel.map { [.detail($0)] } ?? []) + row.sessions.map { .label($0.baseName) }
-                                + SearchField.tags(row.tags),
+                             fields: (row.idleLabel.map { [.detail($0)] } ?? []) + row.sessions.map { .label($0.baseName) },
                              trailing: store?.board.activeTopic == row.id ? "Active" : "", mark: row.mark,
                              pick: .available(PaletteItem(ref: .choice(choice))))
     }

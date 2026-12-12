@@ -128,7 +128,6 @@ final class RequestLedgerTests: XCTestCase {
     }
 
     func testOnlyARefusalThatChangedNothingIsFinal() {
-        XCTAssertTrue(TopicFailure(kind: .tagUndefined, phase: .nothingChanged, message: "").isRefusal)
         XCTAssertTrue(TopicFailure(kind: .topicUnavailable, phase: .nothingChanged, message: "").isRefusal)
         XCTAssertTrue(TopicFailure(kind: .cardAtEnd, phase: .nothingChanged, message: "").isRefusal)
         for kind in [TopicFailure.Kind.storeBusy, .storeFailed, .tmuxFailed, .gitFailed, .hookFailed, .sourceUnavailable,
