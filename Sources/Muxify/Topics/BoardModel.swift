@@ -351,7 +351,7 @@ struct BoardModel {
     enum BenchPeek: Equatable {
         /// A card above the line crossed the hidden line, or the line is lifted: the Bench shows until the card goes back above the line or the drag ends.
         case all
-        /// The card that a trade sent to the hidden Bench shows under the line, then folds into it.
+        /// The card that a move sent to the hidden Bench shows under the line, then folds into it.
         case card(TopicGroupID)
     }
 
@@ -490,7 +490,7 @@ struct BoardModel {
 
     /// The slots of `list` that the item `id` can reach in a drag: the cards with its Pin and, among the cards that are
     /// not Pinned, the Bench line, which the user drags too, and the opened No Topic Session, which a card passes. A card
-    /// that crosses the line trades with a card on the other side.
+    /// lands next to a card on either side of the line.
     func dragSlots(around id: ListItem.ID) -> [StackSlot<BoardDragID>] {
         func isPinned(_ item: ListItem) -> Bool {
             if case .card(let row) = item { return row.isPinned }

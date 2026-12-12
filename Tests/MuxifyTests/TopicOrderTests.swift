@@ -64,10 +64,10 @@ final class TopicOrderTests: XCTestCase {
             let layout = StackLayout(heights: [.item("x"): height, .item("line"): 20, .item("c"): 40], spacing: 6, dividerItems: ["line"])
             let order: [StackSlot<String>] = [.item("x"), .item("line"), .item("c")]
             let line = layout.top(of: .item("line"), in: order) + 10
-            XCTAssertNil(layout.landing(of: "x", at: line - 1, in: order),
-                         "a card \(height) high is not across before the pointer passes the line's middle")
-            XCTAssertEqual(layout.landing(of: "x", at: line + 1, in: order), .across(trade: nil),
-                           "a card \(height) high is across once the pointer passes the line's middle")
+            XCTAssertFalse(layout.isAcross("x", at: line - 1, in: order),
+                           "a card \(height) high is not across before the pointer passes the line's middle")
+            XCTAssertTrue(layout.isAcross("x", at: line + 1, in: order),
+                          "a card \(height) high is across once the pointer passes the line's middle")
         }
     }
 
@@ -75,22 +75,22 @@ final class TopicOrderTests: XCTestCase {
         // t at 0–300, the line at 306–326 with its middle at 316, c at 332–372.
         let layout = StackLayout(heights: [.item("t"): 300, .item("line"): 20, .item("c"): 40], spacing: 6, dividerItems: ["line"])
         let order: [StackSlot<String>] = [.item("t"), .item("line"), .item("c")]
-        XCTAssertNil(layout.landing(of: "t", at: 306, in: order),
-                     "10 points above the line's middle, the pointer has not crossed, though t's bottom has")
-        XCTAssertEqual(layout.landing(of: "t", at: 326, in: order), .across(trade: nil))
+        XCTAssertFalse(layout.isAcross("t", at: 306, in: order),
+                       "10 points above the line's middle, the pointer has not crossed, though t's bottom has")
+        XCTAssertTrue(layout.isAcross("t", at: 326, in: order))
     }
 
-    func testAcrossTheLineACardTradesWithTheCardUnderThePointer() {
-        // a at 0–40, the line at 46–66, b at 72–172, c at 178–218.
+    func testAcrossTheLineACardLandsNextToTheCardThePointerPassed() {
+        // a at 0–40, the line at 46–66, b at 72–172 with its middle at 122, c at 178–218 with its middle at 198.
         let layout = StackLayout(heights: [.item("a"): 40, .item("line"): 20, .item("b"): 100, .item("c"): 40], spacing: 6, dividerItems: ["line"])
         let order: [StackSlot<String>] = [.item("a"), .item("line"), .item("b"), .item("c")]
-        func landing(_ probe: CGFloat) -> DropLanding<String>? { layout.landing(of: "a", at: probe, in: order) }
-        XCTAssertEqual(landing(70), .across(trade: nil), "past the line, the pointer is on no card yet")
-        XCTAssertEqual(landing(80), .across(trade: "b"), "on b's top, above its middle at 122, it trades with b")
-        XCTAssertEqual(landing(170), .across(trade: "b"), "on b's bottom, past its middle, it still trades with b")
-        XCTAssertEqual(landing(175), .across(trade: "b"), "in the gap after b, the nearest card it reached is b")
-        XCTAssertEqual(landing(180), .across(trade: "c"), "on c's top, above its middle at 198, it trades with c")
-        XCTAssertEqual(landing(500), .across(trade: "c"), "past every card it trades with the last")
+        func placement(_ probe: CGFloat) -> DropPlacement<String>? { layout.placement(of: "a", at: probe, in: order) }
+        XCTAssertNil(placement(70), "past the line, the pointer has passed no card yet: a stays")
+        XCTAssertNil(placement(80), "on b's top, above its middle")
+        XCTAssertEqual(placement(123), .after("b"), "past b's middle, a lands after b, as on its own side")
+        XCTAssertEqual(placement(175), .after("b"), "in the gap after b")
+        XCTAssertEqual(placement(199), .after("c"))
+        XCTAssertEqual(placement(500), .after("c"), "past every card it lands after the last")
     }
 
     func testADraggedCardStopsAtTheEndsOfItsListAndAtTheTopOfTheView() {
@@ -123,37 +123,37 @@ final class TopicOrderTests: XCTestCase {
         XCTAssertEqual(DropPlacement.after("x").placing("a", in: order), order, "an anchor that left keeps the list")
     }
 
-    func testACardThatCrossesTheDividerTradesWithTheCardThePointerReached() {
+    func testACardThatCrossesTheDividerLandsNextToTheCardThePointerPassed() {
         // a at 0–40, b at 46–86, the line at 92–112 with its middle at 102, c at 118–158, d at 164–204.
         let layout = StackLayout(heights: [.item("a"): 40, .item("b"): 40, .item("line"): 20, .item("c"): 40, .item("d"): 40],
                                  spacing: 6, dividerItems: ["line"])
         let order: [StackSlot<String>] = [.item("a"), .item("b"), .item("line"), .item("c"), .item("d")]
-        func landing(_ id: String, _ probe: CGFloat) -> DropLanding<String>? {
-            layout.landing(of: id, at: probe, in: order)
-        }
-        XCTAssertEqual(landing("a", 70), .place(.after("b")), "on its own side it reorders")
-        XCTAssertEqual(landing("a", 101), .place(.after("b")), "the pointer at 101 has not passed the line's middle")
-        XCTAssertEqual(landing("a", 103), .across(trade: nil), "the pointer at 103 passed the line and is on no card")
-        XCTAssertEqual(landing("a", 120), .across(trade: "c"), "the pointer at 120 is on c")
-        XCTAssertEqual(landing("a", 160), .across(trade: "c"), "in the gap after c, the nearest card it reached is c")
-        XCTAssertEqual(landing("a", 170), .across(trade: "d"))
-        XCTAssertEqual(landing("a", 300), .across(trade: "d"), "past every card it trades with the last")
-        XCTAssertEqual(landing("d", 30), .across(trade: "a"), "a Benched card trades up the same way")
-        XCTAssertNil(landing("c", 103), "the pointer at 103 is still under the line's middle")
-        XCTAssertEqual(landing("c", 101), .across(trade: nil), "the pointer at 101 passed the line and is on no card")
-        XCTAssertEqual(landing("c", 88), .across(trade: nil), "in the gap above the line, it reached no card yet")
-        XCTAssertEqual(landing("c", 80), .across(trade: "b"))
+        func placement(_ id: String, _ probe: CGFloat) -> DropPlacement<String>? { layout.placement(of: id, at: probe, in: order) }
+        XCTAssertEqual(placement("a", 70), .after("b"), "on its own side it reorders")
+        XCTAssertFalse(layout.isAcross("a", at: 101, in: order))
+        XCTAssertTrue(layout.isAcross("a", at: 103, in: order), "the pointer at 103 passed the line")
+        XCTAssertEqual(placement("a", 103), .after("b"), "the line is no card, so a stays after b")
+        XCTAssertEqual(placement("a", 139), .after("c"), "the pointer at 139 passed c's middle at 138")
+        XCTAssertEqual(placement("a", 185), .after("d"))
+        XCTAssertEqual(placement("a", 300), .after("d"), "past every card it lands after the last")
+        XCTAssertEqual(placement("d", 30), .before("b"), "a Benched card lands before the card above it the same way")
+        XCTAssertEqual(placement("d", 10), .before("a"))
+        XCTAssertNil(placement("c", 103), "the pointer at 103 is still under the line's middle, and below b's middle at 66")
+        XCTAssertTrue(layout.isAcross("c", at: 101, in: order), "the pointer at 101 passed the line")
+        XCTAssertNil(placement("c", 80), "above the line, it passed no card yet")
+        XCTAssertEqual(placement("c", 60), .before("b"))
         let undivided = StackLayout(heights: layout.heights, spacing: 6)
-        XCTAssertEqual(undivided.landing(of: "a", at: 160, in: order), .place(.after("c")), "a list without a divider only reorders")
+        XCTAssertFalse(undivided.isAcross("a", at: 160, in: order), "a list without a divider has no across")
+        XCTAssertEqual(undivided.placement(of: "a", at: 160, in: order), .after("c"))
     }
 
-    func testATallBenchedCardTradesWithASmallFirstCard() {
+    func testATallBenchedCardLandsBeforeASmallFirstCard() {
         // a at 0–40, the line at 46–66 with its middle at 56, t at 72–272.
         let layout = StackLayout(heights: [.item("a"): 40, .item("line"): 20, .item("t"): 200], spacing: 6, dividerItems: ["line"])
         let order: [StackSlot<String>] = [.item("a"), .item("line"), .item("t")]
         let highest = layout.bounded(-1000, of: "t", in: order)
         XCTAssertEqual(highest, -72, "t stops with its top at the top of a")
-        XCTAssertEqual(layout.landing(of: "t", at: 0, in: order), .across(trade: "a"),
+        XCTAssertEqual(layout.placement(of: "t", at: 0, in: order), .before("a"),
                        "the pointer, held on t, is at a's top")
     }
 
@@ -167,10 +167,10 @@ final class TopicOrderTests: XCTestCase {
                        "without a known view, its bottom reaches the bottom of the line")
         XCTAssertEqual(layout.bounded(1000, of: "b", in: order, footroom: 120), 120,
                        "in a view, its bottom goes past the line to the bottom of the view")
-        XCTAssertEqual(layout.landing(of: "b", at: 60, in: order), nil,
+        XCTAssertFalse(layout.isAcross("b", at: 60, in: order),
                        "a pointer above the line's middle does not cross it, wherever the card's bottom is")
-        XCTAssertEqual(layout.landing(of: "a", at: 112, in: order), .across(trade: nil),
-                       "the pointer, held on a, is at a's bottom, past the line's middle")
+        XCTAssertTrue(layout.isAcross("a", at: 112, in: order),
+                      "the pointer, held on a, is at a's bottom, past the line's middle")
     }
 
     func testADraggedCardStopsAtTheBottomOfTheView() {
@@ -185,49 +185,49 @@ final class TopicOrderTests: XCTestCase {
         var layout = StackLayout(heights: [.item("a"): 40, .item("b"): 40, .item("line"): 20, .item("c"): 40, .item("d"): 40],
                                  spacing: 6, dividerItems: ["line"])
         let order: [StackSlot<String>] = [.item("a"), .item("b"), .item("line"), .item("c"), .item("d")]
-        XCTAssertEqual(layout.landing(of: "a", at: 105, in: order), .across(trade: nil),
-                       "unscrolled, the pointer at 105 is over no card")
-        XCTAssertEqual(layout.landing(of: "d", at: 64, in: order), .across(trade: "b"))
+        XCTAssertEqual(layout.placement(of: "a", at: 105, in: order), .after("b"),
+                       "unscrolled, the pointer at 105 has passed no card below the line")
+        XCTAssertEqual(layout.placement(of: "d", at: 64, in: order), .before("b"))
         layout.areaScroll = 50
         XCTAssertEqual(layout.top(of: .item("line"), in: order), 92)
         XCTAssertEqual(layout.top(of: .item("b"), in: order), 46)
         XCTAssertEqual(layout.top(of: .item("c"), in: order), 68)
-        XCTAssertEqual(layout.landing(of: "a", at: 105, in: order), .across(trade: "c"),
-                       "the pointer at 105 is on c, which the scroll brought up")
-        XCTAssertEqual(layout.landing(of: "d", at: 34, in: order), .across(trade: "a"),
-                       "the pointer at 34 is on a")
+        XCTAssertEqual(layout.placement(of: "a", at: 105, in: order), .after("c"),
+                       "the pointer at 105 passed c's middle at 88, which the scroll brought up")
+        XCTAssertEqual(layout.placement(of: "d", at: 34, in: order), .before("b"),
+                       "the pointer at 34 passed a's middle at 20 and not b's at 66")
         XCTAssertEqual(layout.placement(of: "c", at: 135, in: order), .after("d"), "the pointer at 135 passed d's middle at 134")
         XCTAssertEqual(layout.top(of: .item("b"), in: [.item("a"), .item("b")]), 46, "a list without a divider has no area")
     }
 
-    func testACardCrossesEitherOfTwoDividersAndReordersOnlyInItsOwnSection() {
+    func testACardLandsNextToACardOnEitherSideOfTwoDividers() {
         // a 0–40, b 46–86, upper 92–112, g 118–158, h 164–204, lower 210–230, c 236–276.
         let layout = StackLayout(heights: [.item("a"): 40, .item("b"): 40, .item("upper"): 20, .item("g"): 40, .item("h"): 40,
                                            .item("lower"): 20, .item("c"): 40], spacing: 6, dividerItems: ["upper", "lower"])
         let order: [StackSlot<String>] = [.item("a"), .item("b"), .item("upper"), .item("g"), .item("h"), .item("lower"), .item("c")]
-        XCTAssertEqual(layout.landing(of: "g", at: 185, in: order), .place(.after("h")), "between the dividers, a drag reorders")
-        XCTAssertEqual(layout.landing(of: "g", at: 20, in: order), .across(trade: "a"), "up across the upper divider, it trades")
-        XCTAssertEqual(layout.landing(of: "h", at: 250, in: order), .across(trade: "c"), "down across the lower divider, it trades")
-        XCTAssertEqual(layout.landing(of: "b", at: 260, in: order), .across(trade: "c"), "a card passes both dividers")
-        XCTAssertEqual(layout.landing(of: "a", at: 67, in: order), .place(.after("b")), "above the dividers it reorders")
+        XCTAssertEqual(layout.placement(of: "g", at: 185, in: order), .after("h"), "between the dividers, a drag reorders")
+        XCTAssertEqual(layout.placement(of: "g", at: 10, in: order), .before("a"), "up across the upper divider, it lands before a")
+        XCTAssertEqual(layout.placement(of: "h", at: 260, in: order), .after("c"), "down across the lower divider, it lands after c")
+        XCTAssertEqual(layout.placement(of: "b", at: 260, in: order), .after("c"), "a card passes both dividers")
+        XCTAssertEqual(layout.placement(of: "a", at: 67, in: order), .after("b"), "above the dividers it reorders")
     }
 
-    func testTheBenchLineItemLandsBetweenCardsAlsoAboveTheFirstAndACardTradesAcrossIt() {
+    func testTheBenchLineItemLandsBetweenCardsAlsoAboveTheFirstAndACardLandsNextToACardAcrossIt() {
         // a at 0–40, b at 46–86, the line at 92–112, c at 118–158, d at 164–204.
         var layout = StackLayout(heights: [.item("a"): 40, .item("b"): 40, .item("line"): 20, .item("c"): 40, .item("d"): 40], spacing: 6)
         layout.dividerItems = ["line"]
         let order: [StackSlot<String>] = [.item("a"), .item("b"), .item("line"), .item("c"), .item("d")]
-        XCTAssertEqual(layout.landing(of: "line", at: 200, in: order), .place(.after("d")), "the line goes to the end of the list")
-        XCTAssertEqual(layout.landing(of: "line", at: 150, in: order), .place(.after("c")), "past c's middle at 138")
-        XCTAssertNil(layout.landing(of: "line", at: 130, in: order), "not yet past c's middle: the line stays")
-        XCTAssertEqual(layout.landing(of: "line", at: 60, in: order), .place(.before("b")), "up past b's middle at 66")
-        XCTAssertEqual(layout.landing(of: "line", at: -50, in: order), .place(.before("a")),
+        XCTAssertEqual(layout.placement(of: "line", at: 200, in: order), .after("d"), "the line goes to the end of the list")
+        XCTAssertEqual(layout.placement(of: "line", at: 150, in: order), .after("c"), "past c's middle at 138")
+        XCTAssertNil(layout.placement(of: "line", at: 130, in: order), "not yet past c's middle: the line stays")
+        XCTAssertEqual(layout.placement(of: "line", at: 60, in: order), .before("b"), "up past b's middle at 66")
+        XCTAssertEqual(layout.placement(of: "line", at: -50, in: order), .before("a"),
                        "it lands above the first card, so no card shows under the Pinned cards")
-        XCTAssertEqual(layout.landing(of: "b", at: 150, in: order), .across(trade: "c"), "a card crosses the line item and trades")
-        XCTAssertNil(layout.landing(of: "b", at: 80, in: order), "above the line a card has no landing yet")
+        XCTAssertEqual(layout.placement(of: "b", at: 150, in: order), .after("c"), "a card crosses the line item and lands after c")
+        XCTAssertNil(layout.placement(of: "b", at: 80, in: order), "above the line a card has no landing yet")
     }
 
-    @MainActor private func tradingDrag() -> (ListDrag<String>, [StackSlot<String>]) {
+    @MainActor private func dividedDrag() -> (ListDrag<String>, [StackSlot<String>]) {
         let drag = ListDrag<String>(spacing: 6, dividerItems: ["line"])
         let all: [StackSlot<String>] = [.item("a"), .item("b"), .item("line"), .item("c"), .item("d")]
         drag.measure("line", ItemPlace(height: 20, visibleTop: 1000, footroom: 1000, windowTop: 0))
@@ -237,7 +237,7 @@ final class TopicOrderTests: XCTestCase {
     }
 
     @MainActor func testALiftedCardStaysUnderThePointerWhenTheListScrollsUnderIt() {
-        let (drag, _) = tradingDrag()
+        let (drag, _) = dividedDrag()
         drag.press("c")
         drag.lift("c", pressedAt: 22)
         drag.follow("c", translation: 26, pointer: 500)
@@ -249,84 +249,79 @@ final class TopicOrderTests: XCTestCase {
         XCTAssertEqual(drag.placement, .after("d"), "with no new pointer event, the pointer at 186 passed d's middle")
         drag.measure("c", ItemPlace(height: 40, visibleTop: 980, footroom: 10, windowTop: -20))
         XCTAssertEqual(drag.translation, 46, "a place that did not move changes nothing")
-        drag.end("c", onTap: {}, onDrop: { _ in }, onTrade: { _ in })
+        drag.end("c", onTap: {}, onDrop: { _ in })
         XCTAssertNil(drag.pointer, "let go, the list no longer scrolls for it")
     }
 
     @MainActor func testALiftedCardLandsAgainWhenTheAreaUnderItScrolls() {
-        let (drag, _) = tradingDrag()
+        let (drag, _) = dividedDrag()
         drag.press("a")
         drag.lift("a", pressedAt: 20)
         drag.follow("a", translation: 85)
         XCTAssertTrue(drag.isAcross)
-        XCTAssertNil(drag.tradeTarget, "the pointer at 105 is over no card")
+        XCTAssertEqual(drag.placement, .after("b"), "the pointer at 105 passed b's middle and not c's at 138")
         drag.scrollArea(by: 50)
-        XCTAssertEqual(drag.tradeTarget, "c", "with no new pointer event, the scrolled Bench brought c under a")
-        XCTAssertEqual(drag.tradeGhostOffset(of: "c"), -68, "c shows itself in a's place, 68 points above where it shows")
+        XCTAssertEqual(drag.placement, .after("c"), "with no new pointer event, the scrolled Bench brought c's middle above the pointer")
     }
 
-    @MainActor func testADropOnATradeTargetPassesTheTwoItemsToEachOthersPlaces() {
-        let (drag, all) = tradingDrag()
+    @MainActor func testADropAcrossTheLineMovesTheCardNextToTheCardThePointerPassed() {
+        let (drag, all) = dividedDrag()
         drag.press("a")
         drag.lift("a", pressedAt: 20)
         drag.follow("a", translation: 120)
-        XCTAssertEqual(drag.tradeTarget, "c")
-        XCTAssertNil(drag.placement, "across the line no card makes room")
-        XCTAssertEqual(drag.shift(of: .item("b"), in: all), 0)
-        XCTAssertEqual(drag.tradeGhostOffset(of: "c"), -118, "c shows itself in a's place, 118 points above its own")
-        XCTAssertNil(drag.tradeGhostOffset(of: "d"))
-        drag.end("a", onTap: {}, onDrop: { _ in XCTFail("a trade is no placement") }, onTrade: { _ in })
-        XCTAssertEqual(drag.phase, .trading("a", with: "c"))
-        XCTAssertEqual(drag.tradePath(of: "a")?.to, 118, "a goes down to c's place")
-        XCTAssertEqual(drag.tradePath(of: "c")?.to, -118, "c goes up to a's place")
-        XCTAssertNil(drag.tradePath(of: "b"), "no other item moves")
-        drag.show([.item("a"), .item("b"), .item("line"), .item("c"), .item("d")], at: "a")
-        XCTAssertEqual(drag.phase, .trading("a", with: "c"), "it waits until the list shows a in c's place")
-        drag.show([.item("c"), .item("b"), .item("line"), .item("a"), .item("d")], at: "a")
+        XCTAssertTrue(drag.isAcross)
+        XCTAssertEqual(drag.placement, .after("c"), "the pointer at 140 passed c's middle at 138")
+        XCTAssertEqual(drag.shift(of: .item("b"), in: all), -46, "b makes room: it moves up into a's place")
+        XCTAssertEqual(drag.shift(of: .item("d"), in: all), 0, "d stays")
+        drag.end("a", onTap: {}, onDrop: { _ in })
+        XCTAssertEqual(drag.phase, .settling("a"))
+        drag.show(all, at: "a")
+        XCTAssertEqual(drag.phase, .settling("a"), "it waits until the list shows a after c")
+        drag.show([.item("b"), .item("line"), .item("c"), .item("a"), .item("d")], at: "a")
         XCTAssertEqual(drag.phase, .idle)
     }
 
     @MainActor func testALiftedCardLandsWhereThePointerPressedIt() {
-        for (pressedAt, landing) in [(CGFloat(2), DropLanding<String>.place(.after("b"))), (38, .across(trade: "c"))] {
-            let (drag, _) = tradingDrag()
+        for (pressedAt, landing) in [(CGFloat(2), DropPlacement<String>.after("b")), (38, .after("c"))] {
+            let (drag, _) = dividedDrag()
             drag.press("a")
             drag.lift("a", pressedAt: pressedAt)
-            drag.follow("a", translation: 85)
-            XCTAssertEqual(drag.landing, landing, "pressed \(pressedAt) below a's top, the pointer is at \(pressedAt + 85)")
+            drag.follow("a", translation: 120)
+            XCTAssertEqual(drag.landing, landing, "pressed \(pressedAt) below a's top, the pointer is at \(pressedAt + 120)")
         }
     }
 
     @MainActor func testAPressedCardSinksAndAPressReleasedInPlaceIsAClickAtOnce() {
-        let (drag, _) = tradingDrag()
+        let (drag, _) = dividedDrag()
         drag.press("a")
         XCTAssertEqual(drag.phase, .pressing("a"))
         XCTAssertEqual(drag.scale(of: "a", reducesMotion: false), ListDrag<String>.pressScale, "a pressed card sinks")
         XCTAssertEqual(drag.scale(of: "a", reducesMotion: true), 1, "with Reduce Motion a pressed card keeps its size")
         XCTAssertEqual(drag.scale(of: "b", reducesMotion: false), 1, "the other cards keep their size")
         var taps = 0
-        drag.end("a", onTap: { taps += 1 }, onDrop: { _ in XCTFail("a click is no drop") }, onTrade: { _ in })
+        drag.end("a", onTap: { taps += 1 }, onDrop: { _ in XCTFail("a click is no drop") })
         XCTAssertEqual(taps, 1, "let go in place, the press is a click at once")
         XCTAssertEqual(drag.phase, .idle)
         XCTAssertEqual(drag.scale(of: "a", reducesMotion: false), 1)
     }
 
     @MainActor func testALiftedCardGrowsFromItsPressedSize() {
-        let (drag, _) = tradingDrag()
+        let (drag, _) = dividedDrag()
         drag.press("a")
         drag.lift("a", pressedAt: 20)
         XCTAssertEqual(drag.scale(of: "a", reducesMotion: false), ListDrag<String>.liftScale)
         drag.follow("a", translation: 120)
-        XCTAssertEqual(drag.scale(of: "a", reducesMotion: false), ListDrag<String>.stepAsideScale, "over a trade target it steps aside")
+        XCTAssertEqual(drag.scale(of: "a", reducesMotion: false), ListDrag<String>.liftScale, "across the line it keeps its size")
     }
 
     @MainActor func testAPointerAboveTheViewLandsOnlyAmongTheCardsInView() {
-        let (drag, _) = tradingDrag()
+        let (drag, _) = dividedDrag()
         drag.measure("d", ItemPlace(height: 40, visibleTop: 30, footroom: 1000, windowTop: 0))
         drag.press("d")
         drag.lift("d", pressedAt: 20)
         drag.follow("d", translation: -1000)
         XCTAssertEqual(drag.translation, -29.64, accuracy: 0.01, "d stops with its top at the top of the view")
-        XCTAssertEqual(drag.landing, .place(.before("c")),
+        XCTAssertEqual(drag.landing, .before("c"),
                        "the pointer, held on d, is at d's top, above c's middle, not on a card out of view")
     }
 

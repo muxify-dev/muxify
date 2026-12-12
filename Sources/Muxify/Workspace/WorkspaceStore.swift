@@ -311,9 +311,13 @@ final class WorkspaceStore {
         showAlert("Could not go there", message)
     }
 
-    /// The Sidebar drag: the card goes next to another card.
+    /// The Sidebar drag: the card goes next to another card, also across the Bench line.
     func moveTopic(_ id: BoardCardID, to placement: TopicPlacement) {
         guard let target = Self.target(of: id), let anchor = Self.ref(of: placement.anchorID) else { return }
+        let cut = board.cut
+        if cut.below.contains(where: { $0.id.listID == placement.anchorID }) {
+            peekIfLeavingHiddenBench(cut.above.map(\.id).first { $0.listID == id })
+        }
         let move: CardMove = if case .before = placement { .before(anchor) } else { .after(anchor) }
         perform(EnvironmentRequest(.moveCard(move), target: target))
     }
@@ -367,20 +371,10 @@ final class WorkspaceStore {
         }
     }
 
-    /// The Sidebar drag across the Bench line: the two cards exchange their places. While the Bench is hidden, the card
-    /// that goes to the Bench shows under the line until the Sidebar folds it in.
-    func tradeCard(_ id: BoardCardID, with other: BoardCardID) {
-        let cut = board.cut
-        guard let target = Self.target(of: id), let ref = Self.ref(of: other) else { return }
-        if cut.below.contains(where: { $0.id.listID == id || $0.id.listID == other }) {
-            peekIfLeavingHiddenBench(cut.above.map(\.id).first { $0.listID == id || $0.listID == other })
-        }
-        perform(EnvironmentRequest(.moveCard(.trade(ref)), target: target))
-    }
-
-    /// While the Bench is hidden, a card that goes to the Bench shows under the line until the Sidebar folds it in.
+    /// While the Bench is hidden, a card that goes to the Bench shows under the line until the Sidebar folds it in. It
+    /// takes the place of what a drag showed of the Bench.
     private func peekIfLeavingHiddenBench(_ leaving: TopicGroupID?) {
-        guard let leaving, !benchShown, benchPeek != .all else { return }
+        guard let leaving, !benchShown else { return }
         benchPeek = .card(leaving)
     }
 

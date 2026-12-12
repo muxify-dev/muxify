@@ -256,7 +256,7 @@ final class BenchTests: XCTestCase {
                        "an In Play card that crosses the hidden line opens the Bench")
         XCTAssertEqual(shown(model(inPlay: 2, at: "b", benchPeek: .card(.topic("c")))),
                        ["topic-pinned", "topic-a", "topic-b", "bench-line", "topic-c"],
-                       "the card that a trade sent to the hidden Bench shows under the line until it folds in")
+                       "the card that a move sent to the hidden Bench shows under the line until it folds in")
         XCTAssertEqual(model(inPlay: 2, benchPeek: .all).isBenchShown, true)
     }
 
@@ -267,7 +267,7 @@ final class BenchTests: XCTestCase {
         XCTAssertEqual(topics.dragSlots(around: "topic-a"), unpinned)
         XCTAssertEqual(topics.dragSlots(around: "topic-d"), unpinned)
         XCTAssertEqual(topics.dragSlots(around: "bench-line"), unpinned, "the line slides with the cards it is between")
-        XCTAssertEqual(topics.dragSlots(around: "topic-pinned"), [.item(.card(.topic("pinned")))], "a Pinned card trades with none")
+        XCTAssertEqual(topics.dragSlots(around: "topic-pinned"), [.item(.card(.topic("pinned")))], "a Pinned card reaches no card that is not Pinned")
     }
 
     func testWhileTheBenchIsHiddenEveryCardCanReachTheOtherSideOfTheLine() {

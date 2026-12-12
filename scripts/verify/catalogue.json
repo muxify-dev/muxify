@@ -105,7 +105,7 @@
   },
   "gesture:card-drag": {
     "limit": 3,
-    "proves": "A card follows the pointer, the Bench opens under it, and a drop trades or goes back"
+    "proves": "A card follows the pointer, the Bench opens under it, and a drop lands next to a card, also across the line, or goes back"
   },
   "gesture:row-drag": {
     "limit": 1,

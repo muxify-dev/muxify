@@ -68,9 +68,6 @@ extension EnvironmentService {
             case .after(let ref):
                 let anchor = try listID(ref, contents: contents, snapshot: snapshot)
                 change = { try $0.move(card.id, to: .after(anchor)) }
-            case .trade(let ref):
-                let other = try listID(ref, contents: contents, snapshot: snapshot)
-                change = { try $0.trade(card.id, with: other) }
             }
             try store.write(change)
             return .changed(card.change)

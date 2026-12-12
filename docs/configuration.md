@@ -331,7 +331,7 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   `muxify topic make-guest` is an older name of `topic unbench`.
 - A Board Session is a No Topic Session that has a card on the Board, live or
   Dormant. Its card is Pinned or above the line. Move Topic Up and Move Topic
-  Down, a trade and Choose Unbenched work on it as on a Topic. `muxify session
+  Down, a drag and Choose Unbenched work on it as on a Topic. `muxify session
   move up` and `down` move its card, and `--board-session <id>` names it, also a
   Dormant one. Pin and Unpin work on it as on a Topic, and a Pinned one stays
   among the Pinned cards, also Dormant. It is never on the Bench. Settle, Forget,
@@ -346,7 +346,7 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   --session <name>` and `--board-session <id>` do. A live Session stays as a No
   Topic Session, and a Dormant one is gone. Each move that sends a Board Session
   below the line does the same: Move Topic Down from the last card above the
-  line, Raise the Bench line past it, a trade with a Benched Topic, Replace from
+  line, Raise the Bench line past it, a drag next to a Benched Topic, Replace from
   Bench on it, and Choose Unbenched when it gets no position above the line.
   Raise can end a Dormant Board Session without an Action on that card.
 - Move Topic Up and Move Topic Down have one rule: a card steps past its
@@ -358,21 +358,23 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   next card that shows. After the last card that shows, it opens the first card
   above the line. It never opens a Pinned Topic this way. After Bench, when no
   other card is above the line, you stay on the Benched card.
-- A drag on one side of the line moves the card among the cards on that side.
-- A drag across the line trades: let go on a card on the other side, and the two
-  cards change places. No other card moves, so the line stays under the same
-  number of cards. While the drag is over a card, that card shows a "⇄ Trade"
-  mark, and the place that you lifted your card from shows the card that will
-  land there. Let go across the line but not on a card, and nothing changes.
-  Pinned cards do not trade. A Board Session that a trade sends below the line
+- A drag puts the card before or after the card that the pointer passed, on
+  either side of the line, by one rule. The place where the card will land shows
+  as an outlined slot. The line is no place to land: a drag that ends on the
+  line puts the card after the last card that the pointer passed, so a card
+  dropped on the line from above stays above it. The line stays where it is
+  among the other cards, so a card that crosses it changes the number of cards
+  that show: a card above the line goes to the Bench and one card fewer shows,
+  and a card from the Bench goes above the line and one card more shows. A Pinned card
+  moves only among the Pinned cards. A Board Session that goes below the line
   leaves the Board.
 - A card above the line dragged down past the hidden line shows the Bench until you
   let go. Then the Bench hides again, and the card that went to the Bench goes in
-  under the line. The card that you are on, shown alone under the hidden line, can
-  trade up with any card above the line the same way. The line lifted over a
+  under the line. The card that you are on, shown alone under the hidden line, goes
+  above any card above the line the same way. The line lifted over a
   hidden Bench shows it the same way, so you can drop the line between its cards.
-- `muxify topic move --trade-with <id|label>` and `--trade-with-session
-  <name|id>` make the same trade. They do not change the Location.
+- `muxify topic move --before|--after <id|label>` and `--before-session|--after-session
+  <name|id>` make the same move. They do not change the Location.
 - Pin puts a Topic or a Board Session last among the Pinned cards. Unpin puts the
   card last above the line.
 - Choose Unbenched… (`choose_unbenched`, ⇧⌥⌘S) sets which cards are above the
@@ -783,7 +785,7 @@ These follow the size:
   idle labels of a Topic; Window, Pane and Agent rows with their
   Summaries and custom parts; remembered Windows; Tag chips and Tag Marks; the
   Bench line, the "N more" pills over the list's edges; the Settled group's header and "Show N more"; the Board and Sessions
-  buttons; the drag labels "⇄ Trade" and "lands here"; the Agents heading and
+  buttons; the Agents heading and
   the empty states. The symbols beside that text grow with it: card and row
   icons, chevrons, and the dots of Row marks and Agent marks.
 - The fixed heights and widths in the Sidebar that hold text: the corner of a

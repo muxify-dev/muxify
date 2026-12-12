@@ -1506,7 +1506,7 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         XCTAssertEqual(try topicList(line: true), ["D", "B", "C", "|", "A"])
     }
 
-    func testATradeExchangesThePlacesOfTwoCardsAcrossTheLine() throws {
+    func testAMoveNextToACardAcrossTheLinePutsTheCardThereAndTheLineStays() throws {
         let service = service()
         for title in ["A", "B", "C", "D", "E", "F", "Pinned"] { try regularTopic(title, using: service) }
         _ = try change(service.handle(EnvironmentRequest(.pin, target: .topic(.named("Pinned")))))
@@ -1516,30 +1516,24 @@ final class TopicServiceCardTests: TopicServiceTestCase {
         let notes = try sessionID("notes")
         XCTAssertEqual(try topicList(line: true), ["Pinned", "A", "B", "session:notes", "|", "C", "D", "E", "F"])
 
-        _ = try change(service.handle(EnvironmentRequest(.moveCard(.trade(.topic(.named("E")))), target: .topic(.named("A")))))
-        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "session:notes", "|", "C", "D", "A", "F"],
-                       "a card deep in the Bench trades with a shown card")
+        _ = try change(service.handle(EnvironmentRequest(.moveCard(.before(.topic(.named("A")))), target: .topic(.named("E")))))
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "A", "B", "session:notes", "|", "C", "D", "F"],
+                       "a card deep in the Bench goes before a shown card, and one more card shows")
 
-        let traded = try change(service.handle(EnvironmentRequest(.moveCard(.trade(.topic(.named("D")))), target: .sessionName("notes"))))
-        XCTAssertEqual(traded.session, notes)
-        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "D", "|", "C", "A", "F"], "the Board Session leaves the Board")
+        let moved = try change(service.handle(EnvironmentRequest(.moveCard(.after(.topic(.named("D")))), target: .sessionName("notes"))))
+        XCTAssertEqual(moved.session, notes)
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "A", "B", "|", "C", "D", "F"],
+                       "a Board Session that goes below the line leaves the Board")
         _ = try change(service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName("notes"))))
 
-        let refused: [(EnvironmentTarget, BoardCardRef, TopicFailure.Kind)] = [
-            (.topic(.named("Pinned")), .topic(.named("E")), .cardPinned),
-            (.topic(.named("E")), .topic(.named("Pinned")), .cardPinned),
-            (.topic(.named("E")), .topic(.named("Missing")), .topicUnavailable),
-        ]
-        for (target, other, kind) in refused {
-            let refusal = try failure(service.handle(EnvironmentRequest(.moveCard(.trade(other)), target: target)))
-            XCTAssertEqual(refusal.kind, kind, "\(target) with \(other)")
-            XCTAssertEqual(refusal.phase, .nothingChanged)
-        }
-        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "D", "session:notes", "|", "C", "A", "F"])
+        _ = try change(service.handle(EnvironmentRequest(.moveCard(.after(.topic(.named("C")))), target: .topic(.named("A")))))
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "session:notes", "|", "C", "A", "D", "F"],
+                       "a shown card goes after a Benched card, and one card fewer shows")
 
-        _ = try change(service.handle(EnvironmentRequest(.moveCard(.trade(.liveSession(notes))), target: .topic(.named("A")))))
-        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "D", "A", "|", "C", "F"],
-                       "a Board Session that a trade sends below the line leaves the Board")
+        let refusal = try failure(service.handle(EnvironmentRequest(.moveCard(.after(.topic(.named("Missing")))), target: .topic(.named("E")))))
+        XCTAssertEqual(refusal.kind, .topicUnavailable)
+        XCTAssertEqual(refusal.phase, .nothingChanged)
+        XCTAssertEqual(try topicList(line: true), ["Pinned", "E", "B", "session:notes", "|", "C", "A", "D", "F"])
     }
 
     func testUnbenchPutsABenchedTopicLastAboveTheLineAndBenchTopicPutsItFirstBelowIt() throws {

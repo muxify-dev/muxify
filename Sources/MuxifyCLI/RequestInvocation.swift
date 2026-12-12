@@ -70,8 +70,6 @@ struct RequestInvocation: Equatable {
         case moveCard(CardMove)
         /// The Topic's card next to another card, as a drag inside one section does.
         case placeCard(next: CardName, after: Bool)
-        /// The card that trades places with the Topic's card, as a drag across the Bench line does.
-        case tradeCard(with: CardName)
         /// The cards above the Bench line, in their order; every other card that is not Pinned goes below it (ADR 0107).
         case chooseUnbenched([CardName])
         /// The Bench line one card up or down, or directly after a card (ADR 0106).
@@ -100,7 +98,7 @@ struct RequestInvocation: Equatable {
         var targets: [TargetOption] {
             switch self {
             case .new: return []
-            case .addSession, .settle, .forget, .show, .open, .exec, .status, .diff, .tag, .note, .rename, .moveCard, .placeCard, .tradeCard,
+            case .addSession, .settle, .forget, .show, .open, .exec, .status, .diff, .tag, .note, .rename, .moveCard, .placeCard,
                  .sortSessions:
                 return [.topic, .window, .pane]
             case .moveSession: return [.session, .boardSession, .pane]
@@ -153,7 +151,7 @@ struct RequestInvocation: Equatable {
             // Session or a Window that tmux makes again, a Topic that is no longer where the first run found it.
             case .settle, .forget, .forgetSettled, .reopen, .startFresh, .moveWindow, .placeWindow, .moveToNewTopic, .moveToNewWindow,
                  .removeSessionFromTopic, .removeWindowFromTopic, .newWindow, .newSession, .renameSession, .renameWindow, .zoomPane, .kill,
-                 .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .tradeCard, .replaceFromBench, .moveSession,
+                 .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .replaceFromBench, .moveSession,
                  .moveWholeSession, .createWorktree, .removeWorktree:
                 return .inDoubt
             }
@@ -170,7 +168,7 @@ struct RequestInvocation: Equatable {
         /// A Tag change needs no SessionPath, and a command that shows a Topic finds only the SessionPaths of its Sessions.
         var findsAllSessionPaths: Bool {
             switch self {
-            case .new, .environmentShow, .tag, .note, .pin, .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .tradeCard, .chooseUnbenched, .replaceFromBench, .moveSession, .sortSessions, .markRead, .markAllRead,
+            case .new, .environmentShow, .tag, .note, .pin, .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .chooseUnbenched, .replaceFromBench, .moveSession, .sortSessions, .markRead, .markAllRead,
                  .forgetSettled, .placeWindow, .zoomPane, .createWorktree, .removeWorktree, .listWorktrees, .visitSessionPath, .visitSession: return false
             default: return !showsTopic
             }
@@ -213,7 +211,7 @@ struct RequestInvocation: Equatable {
             case .makeGuest: return "topic make-guest"
             case .benchTopic: return "topic bench"
             case .moveBenchLine: return "board bench-line"
-            case .moveCard, .placeCard, .tradeCard: return "topic move"
+            case .moveCard, .placeCard: return "topic move"
             case .chooseUnbenched: return "topic choose-unbenched"
             case .replaceFromBench: return "topic replace-from-bench"
             case .moveSession, .moveWholeSession: return "session move"
@@ -685,7 +683,6 @@ extension RequestInvocation {
         case .moveBenchLine(.after(let card)): return .moveBenchLine(.after(try card.ref))
         case .moveCard(let move): return .moveCard(move)
         case .placeCard(let other, let after): return .moveCard(after ? .after(try other.ref) : .before(try other.ref))
-        case .tradeCard(let other): return .moveCard(.trade(try other.ref))
         case .chooseUnbenched(let cards): return .chooseUnbenched(try cards.map { try $0.ref })
         case .replaceFromBench(let benched): return .replaceFromBench(with: try benched.ref)
         case .moveSession(let placement): return .moveSession(to: placement)
