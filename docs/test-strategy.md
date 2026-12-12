@@ -11,9 +11,10 @@ The rules that a machine can check are in the code that checks them, and
 
 ## Rules for both apps
 
-These rules hold in this repo and in Muxify Mobile
-(`muxify-dev/muxify-mobile`). Its `docs/test-strategy.md` links here and adds
-only what is particular to the phone. Change a shared rule here, not there.
+These rules hold in this repo and in
+[Muxify Mobile](https://github.com/muxify-dev/muxify-mobile). Its
+[test strategy](https://github.com/muxify-dev/muxify-mobile/blob/master/docs/test-strategy.md)
+links here and adds only what is particular to the phone. Change a shared rule here, not there.
 
 1. **Prove each behaviour once, at the cheapest layer that can see it.** A new
    behaviour gets a unit or harness test when one of them can see it.
