@@ -167,29 +167,49 @@ private struct HeaderBar: View {
         HStack(spacing: spacing) {
             if store.config.statusLine.enabled, let window = store.selectedWindow,
                !store.showsPage {
-                let overSidebar = max(0, panelsLeading - TitlebarMetrics.trafficLightsWidth - spacing)
-                Text(window.sessionName)
-                    .font(fontSize.font(13, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    // Keep the full name whenever it fits. The Window list can collapse first;
-                    // only the room over the sidebar or the remaining titlebar width, not a fixed cap,
-                    // truncates the name.
-                    .layoutPriority(1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(window.sessionName)
-                    .accessibilityIdentifier("header-session-name")
-                    // The name stands for the window's title, so a drag on it moves the window and a double-click
-                    // does what the macOS setting says, as on the header's empty space.
-                    .overlay(WindowDragArea(toolTip: window.sessionName))
-                    .padding(.trailing, 8)
-                    // The Window list starts at the Terminal's edge, never over the sidebar.
-                    // A Session name too long for the sidebar is cut in the middle to stay over it,
-                    // or, with status_line.session.wrap off, pushes the list right.
-                    .frame(minWidth: overSidebar,
-                           maxWidth: store.config.statusLine.wrapsSession && panelsLeading > 0 ? overSidebar : nil,
-                           alignment: .leading)
-                HeaderWindowSelector(store: store, current: window)
+                let strip = store.headerTopicStrip
+                if let strip {
+                    HeaderTextButton(action: { store.peekSidebar() }) {
+                        HStack(spacing: 5) {
+                            if let hint = strip.hint {
+                                Text(String(hint))
+                                    .font(fontSize.font(11, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            Text(strip.title)
+                                .font(fontSize.font(13, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .widthUpTo(fontSize(200))
+                    .help(strip.title)
+                    .accessibilityIdentifier("header-topic-name")
+                } else {
+                    let overSidebar = max(0, panelsLeading - TitlebarMetrics.trafficLightsWidth - spacing)
+                    Text(window.sessionName)
+                        .font(fontSize.font(13, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        // Keep the full name whenever it fits. The Window list can collapse first;
+                        // only the room over the sidebar or the remaining titlebar width, not a fixed cap,
+                        // truncates the name.
+                        .layoutPriority(1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(window.sessionName)
+                        .accessibilityIdentifier("header-session-name")
+                        // The name stands for the window's title, so a drag on it moves the window and a double-click
+                        // does what the macOS setting says, as on the header's empty space.
+                        .overlay(WindowDragArea(toolTip: window.sessionName))
+                        .padding(.trailing, 8)
+                        // The Window list starts at the Terminal's edge, never over the sidebar.
+                        // A Session name too long for the sidebar is cut in the middle to stay over it,
+                        // or, with status_line.session.wrap off, pushes the list right.
+                        .frame(minWidth: overSidebar,
+                               maxWidth: store.config.statusLine.wrapsSession && overSidebar > 0 ? overSidebar : nil,
+                               alignment: .leading)
+                }
+                HeaderWindowSelector(store: store, current: window, strip: strip)
             }
             Spacer(minLength: 12)
             // The app's one update model, so every App Window shows the same update. It leads the right side, so the

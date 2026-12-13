@@ -1,53 +1,125 @@
 import SwiftUI
 import MuxifyCore
 
-/// The Session's tmux status-line window list. Keep every Window visible inline when it fits;
-/// otherwise show the selected Window and offer the same list in a dropdown.
+struct HeaderTopicStrip {
+    let title: String
+    let hint: Int?
+    let windows: [HeaderWindow]
+}
+
+struct HeaderWindow: Identifiable {
+    let window: TmuxWindow
+    var folder: String?
+    var startsSession = false
+    var shortcut: String?
+    var mark: AgentMark?
+    var id: String { window.id }
+    var title: String { "\(window.index): \(window.name)" }
+
+    var panes: String? {
+        guard folder != nil else { return nil }
+        if window.isZoomed { return "⤢ \(window.paneCount)" }
+        return window.paneCount > 1 ? "◫ \(window.paneCount)" : nil
+    }
+
+    var menuTitle: String {
+        [folder, shortcut, title, panes].compactMap { $0 }.joined(separator: "  ")
+    }
+
+    var help: String {
+        guard let folder else { return window.displayTitle }
+        return "\(folder)  \(window.displayTitle)"
+    }
+}
+
+extension WorkspaceStore {
+    var headerTopicStrip: HeaderTopicStrip? {
+        guard sidebarRailShown, board.mode == .board, let card = board.activeCard,
+              let target = card.id.quickSwitchTarget else { return nil }
+        let targets = quickSwitchTargets
+        let hint = targets.cards.firstIndex(of: target).map { $0 + 1 }
+        var shortcuts: [QuickSwitchTarget: String] = [:]
+        for action in ConfigAction.allCases {
+            guard let selection = action.quickSwitchSelection, case .window = selection,
+                  let window = targets.target(for: selection) else { continue }
+            shortcuts[window] = config.keybinds.firstTrigger(for: action)?.symbol
+        }
+        let marks = board.windowMarks
+        var previous: String?
+        let windows = card.distinctWindows.map { row in
+            defer { previous = row.sessionID }
+            let window = row.item.window
+            return HeaderWindow(window: window, folder: row.folderLabel, startsSession: row.sessionID != previous,
+                                shortcut: shortcuts[.window(window.id)], mark: marks[window.id])
+        }
+        return HeaderTopicStrip(title: card.title, hint: hint, windows: windows)
+    }
+}
+
+/// Keep every Window visible inline when it fits. The dropdown lists the same Windows with their Folder labels.
 struct HeaderWindowSelector: View {
     let store: WorkspaceStore
     let current: TmuxWindow
+    let strip: HeaderTopicStrip?
     @State private var hovering = false
     @Environment(\.interfaceFontSize) private var fontSize
 
-    private var windows: [TmuxWindow] {
-        store.windows.filter { $0.sessionID == current.sessionID }.sorted { $0.index < $1.index }
+    private var windows: [HeaderWindow] {
+        strip?.windows ?? store.windows.filter { $0.sessionID == current.sessionID }
+            .sorted { $0.index < $1.index }.map { HeaderWindow(window: $0) }
     }
 
     var body: some View {
+        let items = windows
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 3) {
-                ForEach(windows) { window in
-                    HeaderTextButton(isOn: window.id == current.id, action: { store.select(window) }) {
-                        Text(title(window))
-                            .font(fontSize.font(12, weight: .medium, design: .monospaced))
-                            .lineLimit(1)
+                ForEach(items) { item in
+                    if item.startsSession, let folder = item.folder {
+                        Text(folder).font(fontSize.font(11)).foregroundStyle(.secondary).lineLimit(1)
                     }
-                    .help(window.displayTitle)
-                    .accessibilityIdentifier("header-window-\(window.id)")
-                    .accessibilityValue(window.id == current.id ? "selected" : "")
+                    HeaderTextButton(isOn: item.id == current.id, action: { store.select(item.window) }) {
+                        HStack(spacing: 4) {
+                            if let mark = item.mark { AgentMarkView(mark: mark) }
+                            if let key = item.shortcut {
+                                Text(key).font(fontSize.font(10)).foregroundStyle(.secondary)
+                            }
+                            Text(item.title).font(fontSize.font(12, weight: .medium, design: .monospaced))
+                            if let panes = item.panes {
+                                Text(panes).font(fontSize.font(11))
+                                    .foregroundStyle(item.window.isZoomed ? NoteLine.color : Color.secondary)
+                            }
+                        }
+                        .lineLimit(1)
+                    }
+                    .help(item.help)
+                    .accessibilityIdentifier("header-window-\(item.id)")
+                    .accessibilityLabel(item.menuTitle)
+                    .accessibilityValue(item.id == current.id ? "selected" : "")
                 }
             }
             // Measure the whole list, not a truncated version of it, before choosing the dropdown.
             .fixedSize(horizontal: true, vertical: false)
 
-            dropdown
+            dropdown(items)
         }
     }
 
-    private var dropdown: some View {
-        Menu {
-            ForEach(windows) { window in
-                Button { store.select(window) } label: {
-                    if window.id == current.id {
-                        Label(title(window), systemImage: "checkmark")
+    private func dropdown(_ items: [HeaderWindow]) -> some View {
+        let selected = items.first { $0.id == current.id } ?? HeaderWindow(window: current)
+        return Menu {
+            ForEach(items) { item in
+                Button { store.select(item.window) } label: {
+                    if item.id == current.id {
+                        Label(item.menuTitle, systemImage: "checkmark")
                     } else {
-                        Text(title(window))
+                        Text(item.menuTitle)
                     }
                 }
             }
         } label: {
             HStack(spacing: 6) {
-                Text(title(current))
+                if let mark = selected.mark { AgentMarkView(mark: mark) }
+                Text(selected.menuTitle)
                     .font(fontSize.font(12, weight: .medium, design: .monospaced))
                     .lineLimit(1)
                     .truncationMode(.middle)
@@ -70,14 +142,12 @@ struct HeaderWindowSelector: View {
         .help("Switch Window")
         .accessibilityIdentifier("header-window-menu")
         .accessibilityLabel("Windows")
-        .accessibilityValue(title(current))
+        .accessibilityValue(selected.menuTitle)
         .accessibilityActions {
-            ForEach(windows) { window in
-                Button("Select \(title(window))") { store.select(window) }
+            ForEach(items) { item in
+                Button("Select \(item.menuTitle)") { store.select(item.window) }
             }
         }
         .actsOnFirstClick()
     }
-
-    private func title(_ window: TmuxWindow) -> String { "\(window.index): \(window.name)" }
 }
