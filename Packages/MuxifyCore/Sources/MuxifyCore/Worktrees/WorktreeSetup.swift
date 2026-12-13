@@ -29,6 +29,50 @@ public struct WorktreeSetup: Equatable, Sendable {
         self.preDelete = preDelete
     }
 
+    /// What `muxify worktree init` writes: every key, with empty lists, and a commented example in each. It parses to
+    /// an empty setup, and each example parses once its `//` goes.
+    public static let template = """
+        // The Worktree setup of this repository. Muxify reads it when it makes a Worktree from this checkout.
+        // A checkout with no .worktree.json of its own uses the one of the main working tree.
+        // It is JSON with comments and trailing commas. Remove the // in front of an example to use it.
+        {
+          // Where new Worktrees go: <worktreePath>/<name>, in place of <worktrees.root_path>/<repository>/<name>.
+          // "worktreePath": "~/trees/app",
+
+          "sync": {
+            // Files copied from this checkout into the new Worktree. A missing one is skipped.
+            // A copied file that git does not ignore makes the Worktree unclean, so removing it needs --force.
+            "copyFiles": [
+              // ".envrc",
+              // ".env.local",
+            ],
+            // Folders of this checkout that the new Worktree links to, so both share them.
+            "symlinkDirs": [
+              // "node_modules",
+            ],
+            // Paths left out of copyFiles and symlinkDirs, with everything inside them.
+            "exclude": [
+              // ".env.production",
+            ],
+          },
+
+          "hooks": {
+            // Shell commands run one by one in the new Worktree, in its Session's first Window.
+            // Each runs in bash -lc, and the first that fails stops the rest. Hooks get MUXIFY_WORKTREE_PATH,
+            // MUXIFY_WORKTREE_NAME, MUXIFY_WORKTREE_BRANCH and MUXIFY_REPOSITORY_PATH.
+            "postCreate": [
+              // "direnv allow",
+              // "npm ci",
+            ],
+            // Shell commands run one by one in the Worktree before Muxify removes it. A failed one keeps the Worktree.
+            "preDelete": [
+              // "docker compose down -v --remove-orphans",
+            ],
+          },
+        }
+
+        """
+
     public struct Invalid: Error, Equatable, CustomStringConvertible {
         public let file: String
         public let reason: String

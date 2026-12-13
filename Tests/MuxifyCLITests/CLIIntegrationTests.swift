@@ -1340,6 +1340,34 @@ final class CLIWorktreeIntegrationTests: CLIIntegrationTestCase {
         XCTAssertTrue(again.stderr.contains("is already a Muxify Worktree"), again.stderr)
     }
 
+    func testWorktreeInitWritesTheTemplateAtTheTopOfTheCheckoutOnceAndCreateReadsIt() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let repository = try makeRepository("app", setup: nil, sandbox: sandbox)
+        let inside = repository.appendingPathComponent("shared", isDirectory: true)
+        let environment = sandbox.cliEnvironment(pane: nil)
+        let file = repository.appendingPathComponent(".worktree.json")
+
+        let written = try await run(cli, arguments: ["worktree", "init"], environment: environment, in: inside)
+        XCTAssertEqual(written.status, 0, written.output)
+        XCTAssertEqual(sandbox.real(written.stdout.trimmingCharacters(in: .newlines)), sandbox.real(file.path))
+        XCTAssertEqual(text(file), WorktreeSetup.template)
+
+        try Data("{}\n".utf8).write(to: file)
+        let refused = try await run(cli, arguments: ["worktree", "init"], environment: environment, in: repository)
+        XCTAssertEqual(refused.status, 1, refused.output)
+        XCTAssertTrue(refused.stderr.contains(".worktree.json already exists"), refused.stderr)
+        XCTAssertEqual(text(file), "{}\n", "init overwrote the file")
+
+        let outside = try await run(cli, arguments: ["worktree", "init"], environment: environment, in: sandbox.root)
+        XCTAssertEqual(outside.status, 1, outside.output)
+        XCTAssertTrue(outside.stderr.contains("is not in a git work tree"), outside.stderr)
+
+        try Data(WorktreeSetup.template.utf8).write(to: file)
+        let made = try await run(cli, arguments: ["worktree", "create", "from-template", "--no-open"], environment: environment, in: repository)
+        XCTAssertEqual(made.status, 0, made.output)
+    }
+
     func testWorktreeListShowsOnlyTheMuxifyWorktreesOfTheRepository() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }

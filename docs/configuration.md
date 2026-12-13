@@ -1522,7 +1522,9 @@ Topic that needs a Worktree again, and the Topic stays Dormant. With `true`, it 
 one Diagnostics line for each Worktree it made.
 
 A project sets up its new Worktrees in `.worktree.json`, in the checkout the Worktree
-starts from or in the main working tree. It is JSON with comments and trailing commas:
+starts from or in the main working tree. `muxify worktree init` writes one to the top
+folder of the checkout you are in, with every key and a commented example of each; it
+leaves a file that is already there as it is. It is JSON with comments and trailing commas:
 
 ```jsonc
 {

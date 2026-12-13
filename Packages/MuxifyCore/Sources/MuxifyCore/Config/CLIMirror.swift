@@ -74,6 +74,7 @@ public enum CLIVerbPath: String, CaseIterable, Sendable {
     case agentMarkRead = "agent mark-read"
     case agentMarkUnread = "agent mark-unread"
     case markAllRead = "mark-all-read"
+    case worktreeInit = "worktree init"
     case worktreeCreate = "worktree create"
     case worktreeRemove = "worktree remove"
     case worktreeList = "worktree list"

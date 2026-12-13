@@ -307,6 +307,15 @@ enum CLIVerbs {
     // MARK: - worktree
 
     private static let worktree: [CLIVerb] = [
+        CLIVerb(path: .worktreeInit, synopsis: "", options: [],
+                help: """
+                Writes a .worktree.json to the top folder of the checkout you are in,
+                with every key that worktree create reads and a commented example of
+                each. It refuses when the file is already there.
+                """) { parsed in
+            guard parsed.operands.isEmpty else { throw CLIError.usage }
+            return .worktreeInit(directory: FileManager.default.currentDirectoryPath)
+        },
         CLIVerb(path: .worktreeCreate, synopsis: "<name> [--base <ref> | --branch <name>] [--no-open] [--json]",
                 options: [.value("--base"), .value("--branch"), .flag("--no-open"), .flag("--json")],
                 help: """
