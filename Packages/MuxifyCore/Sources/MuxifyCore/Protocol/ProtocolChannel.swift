@@ -559,11 +559,15 @@ public final class ProtocolIncomingRequest: @unchecked Sendable {
         guard !ended else { channel.state.unlock(); return }
         ended = true
         stopHandlers = []
-        channel.endLocked(self, line: line)
         _ = counted(line, newItem: false)
         let traffic = traffic(.ended(error))
         channel.state.unlock()
+        // The request's log line comes before its end can reach the peer. A peer with every end it waits for may
+        // close, and the server then exits, so a line told after the end came after "exits", or never.
         channel.told(traffic)
+        channel.state.lock()
+        channel.endLocked(self, line: line)
+        channel.state.unlock()
     }
 
     /// The peer's cancel, with `channel.state` locked. Ends the request `cancelled` unless it is a mutation that
