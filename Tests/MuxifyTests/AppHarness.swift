@@ -64,12 +64,11 @@ final class AppHarness {
     static let lineAfterEveryCard = 1e9
 
     /// A Topic record as `muxify topic new` writes it: its id is its title and its slug.
-    static func topic(_ id: String, order: Double? = nil, pinned: Bool = false, tags: [String] = [], note: String? = nil,
+    static func topic(_ id: String, order: Double? = nil, pinned: Bool = false, note: String? = nil,
                       settledAt: String? = nil) -> TopicRecord {
         var record = TopicRecord(id: id, title: id, slug: id)
         record.order = order
         record.isPinned = pinned
-        record.tags = Set(tags.compactMap(Tag.init(name:)))
         record.note = note
         record.settledAt = settledAt
         return record
@@ -99,8 +98,8 @@ final class AppHarness {
     }
 
     /// A Topic with a live Session of the same name that the App Window shows.
-    func showTopic(_ id: String, order: Double? = nil, note: String? = nil, tags: [String] = []) async throws {
-        try addTopic(Self.topic(id, order: order, tags: tags, note: note))
+    func showTopic(_ id: String, order: Double? = nil, note: String? = nil) async throws {
+        try addTopic(Self.topic(id, order: order, note: note))
         try await show(session(id, topic: id))
     }
 
@@ -263,12 +262,6 @@ struct PaletteDriver {
     /// The row's text as the list shows it: its title, detail and trailing text.
     func text(of id: String) -> String? {
         row(id).map { [$0.title.text, $0.detail.text, $0.trailing ?? ""].joined(separator: " ") }
-    }
-
-    /// The Tag chips that the field shows: the Tags of New Topic or Edit Tags, else the Tag filter of a search.
-    var chips: [String] {
-        if let field = palette.flow?.tagField { return field.chipField.chips.map(\.name) }
-        return palette.tagFilter.map { [$0.name] } ?? []
     }
 
     /// Whether the row of a check step shows checked.

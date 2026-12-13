@@ -32,9 +32,9 @@ extension EnvironmentService {
             let board = Board(records: contents.records, benchLine: contents.benchLine, boardSessions: contents.boardSessions,
                               windows: snapshot.windows, marks: marks, topics: topics)
             let input = GoToInput(board: offersTopics ? board : nil, records: contents.records, windows: snapshot.windows, sessionPaths: sessionPaths,
-                                  sessionMarks: marks.sessions, tags: topics.tags, visits: try VisitStore(paths: paths).times(),
+                                  sessionMarks: marks.sessions, visits: try VisitStore(paths: paths).times(),
                                   current: ask.currentSession.map(GoToLocation.session), home: home, now: now)
-            return .success(GoToAnswer(input.list(palette.sources, query: ask.query, tagFilter: ask.tag, rules: palette.rules, order: palette.order,
+            return .success(GoToAnswer(input.list(palette.sources, query: ask.query, rules: palette.rules, order: palette.order,
                                                   payload: { $0 })))
         } catch { return .failure(failure(error, phase: .nothingChanged)) }
     }

@@ -8,7 +8,7 @@ extension PaletteItem {
         case .session(let session): return .session(session.id)
         case .window(let window): return .window(window.id)
         case .agent(let agent): return .pane(agent.paneID)
-        case .sessionPath, .boardSession, .choice, .command, .tag: return nil
+        case .sessionPath, .boardSession, .choice, .command: return nil
         }
     }
 }
@@ -52,7 +52,6 @@ extension CommandPalette {
             case .settleTopic: begin(.confirm(PaletteConfirmation(.settle(topic))), keepingHistory: true)
             case .forgetTopic: begin(.confirm(PaletteConfirmation(.forget(topic))), keepingHistory: true)
             case .rename: begin(.text(.renameTopic(topic)), text: topic.title ?? "", keepingHistory: true)
-            case .editTags: store.presentEditTags(of: id, keepingHistory: true)
             case .setTopicNote: begin(.text(.topicNote(topic)), text: topic.note ?? "", keepingHistory: true)
             case .clearTopicNote: close(); store.setTopicNote(of: id, nil)
             case .addSessionToTopic: store.refreshSessionPaths(); begin(.addSession(topic), keepingHistory: true)

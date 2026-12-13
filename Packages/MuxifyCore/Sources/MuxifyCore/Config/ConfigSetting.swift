@@ -69,7 +69,7 @@ extension Config {
     }
 
     /// A mapping is a group of settings when the reader rejects a key it does not know there. A mapping of the user's
-    /// own keys, such as `topics.tags`, takes any key.
+    /// own keys, such as `sessions.aliases`, takes any key.
     private static func isGroup(_ path: [String], sample: String, in template: ConfigText) -> Bool {
         var probe = ConfigText("")
         probe.set(path + ["zzprobe"], to: template.value(at: path + [sample]) ?? "")

@@ -20,7 +20,6 @@ extension EnvironmentCommand {
         case .startFresh: .verb(.topicStartFresh)
         case .moveSession: .verb(.sessionMove)
         case .sortSessions: .verb(.topicSortSessions)
-        case .tags: .verb(.topicTag)
         case .note: .verb(.topicNote)
         case .newWindow: .verb(.windowNew)
         case .newSession: .verb(.sessionNew)

@@ -438,11 +438,8 @@ final class ProtocolWireTests: XCTestCase {
 
     /// Go to…, pinned in `6-go-to`. No Settled Topic: its detail holds a date that the Host formats in its own locale.
     private func goToFrames() throws -> [Data] {
-        let backend = try XCTUnwrap(Tag(name: "backend"))
-        var topics = Config.Topics()
-        topics.tags = ConfigTags([TagDefinition(tag: backend)])
-        var ship = TopicRecord(id: "t1", title: "Ship music")
-        ship.tags = [backend]
+        let topics = Config.Topics()
+        let ship = TopicRecord(id: "t1", title: "Ship music")
         let logs = BoardSession(id: "s1", order: 1, session: .object([
             "id": .string("s1"), "name": .string("music-logs"), "base_name": .string("music-logs"), "directory": .string("/code/logs"),
             "windows": .array([]),
@@ -453,24 +450,19 @@ final class ProtocolWireTests: XCTestCase {
         let input = GoToInput(
             board: Board(records: [ship], benchLine: TopicContents.lineAfterEveryCard, boardSessions: [logs], windows: windows, marks: marks, topics: topics),
             records: [ship], windows: windows, sessionPaths: ["music", "muxify"].map { SessionPath(path: "/code/" + $0, name: $0) },
-            sessionMarks: marks.sessions, tags: topics.tags,
+            sessionMarks: marks.sessions,
             visits: [.topic(.topic("t1")): Date(timeIntervalSince1970: 1_763_090_000), .session(name: "muxify"): Date(timeIntervalSince1970: 1_763_096_400)],
             current: .session(name: "api/ship"), home: "/home/me", now: Date(timeIntervalSince1970: 1_763_100_000))
         func answer(_ request: GoToRequest) -> GoToAnswer {
-            GoToAnswer(input.list([.topics, .sessions], query: request.query, tagFilter: request.tag, rules: .standard, order: .grouped,
+            GoToAnswer(input.list([.topics, .sessions], query: request.query, rules: .standard, order: .grouped,
                                   payload: { $0 }))
         }
         let typed = GoToRequest(query: "mu", currentSession: "api/ship")
-        let tagged = GoToRequest(tag: backend)
         return [
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build, capabilities: Self.goToCapabilities)),
             try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: Self.goToCapabilities)),
             try ProtocolLine.request(id: 1, HostRequest.goTo(typed)),
             try ProtocolLine.ok(id: 1, answer(typed)),
-            try ProtocolLine.request(id: 2, HostRequest.goTo(GoToRequest(query: "#back", currentSession: "api/ship"))),
-            try ProtocolLine.ok(id: 2, answer(GoToRequest(query: "#back", currentSession: "api/ship"))),
-            try ProtocolLine.request(id: 3, HostRequest.goTo(tagged)),
-            try ProtocolLine.ok(id: 3, answer(tagged)),
             try ProtocolLine.request(id: 4, HostRequest.visitSession(VisitSession(session: "muxify"))),
             try ProtocolLine.ok(id: 4, ProtocolEmpty()),
         ]
@@ -636,7 +628,7 @@ final class ProtocolWireTests: XCTestCase {
         let window = TopicDetail.Window(id: "@2", index: 1, name: "claude", active: true, mark: nil, panes: [pane])
         let session = TopicDetail.Session(id: "$1", name: "game/ship", baseName: "game", directory: "/work/game", worktree: nil, windows: [window])
         return .topic(TopicDetail(id: "t", label: "Ship", title: "Ship", slug: "ship", createdAt: "2026-11-16T10:00:00Z", state: .live,
-                                  tags: [], sessions: [session]))
+                                  sessions: [session]))
     }
 
     private static let sessionPaths = [SessionPath(path: "/work/app", name: "app", alias: "App"), SessionPath(path: "/work/game", name: "game")]
@@ -1097,10 +1089,9 @@ final class ProtocolWireTests: XCTestCase {
     }
 
     func testTheGoToRequestsRoundTripAndNeedTheirCapability() throws {
-        let backend = try XCTUnwrap(Tag(name: "backend"))
         for (request, pinned) in [(HostRequest.goTo(GoToRequest()), #"{"go_to":{"query":""}}"#),
-                                  (.goTo(GoToRequest(query: "mu", currentSession: "api", tag: backend)),
-                                   #"{"go_to":{"current_session":"api","query":"mu","tag":"backend"}}"#),
+                                  (.goTo(GoToRequest(query: "mu", currentSession: "api")),
+                                   #"{"go_to":{"current_session":"api","query":"mu"}}"#),
                                   (.visitSession(VisitSession(session: "api")), #"{"visit_session":{"session":"api"}}"#)] {
             let line = try ProtocolLine.request(id: 3, request)
             XCTAssertEqual(String(decoding: line, as: UTF8.self), #"{"id":3,"kind":"request","request":"# + pinned + "}\n")
@@ -1109,7 +1100,8 @@ final class ProtocolWireTests: XCTestCase {
         }
         XCTAssertEqual(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"go_to":{}}"#.utf8)), .goTo(GoToRequest()),
                        "with no key, the list for no query")
-        XCTAssertThrowsError(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"go_to":{"tag":"Not A Tag"}}"#.utf8)))
+        XCTAssertEqual(try JSONDecoder().decode(HostRequest.self, from: Data(#"{"go_to":{"tag":"backend"}}"#.utf8)), .goTo(GoToRequest()),
+                       "an older phone's tag filter is ignored (ADR 0132)")
         XCTAssertTrue(HostProtocol.capabilities.contains("go-to"), "the server declares it")
         XCTAssertFalse(HostProtocol.macCapabilities.contains("go-to"), "the Mac builds its own list")
     }
@@ -1302,7 +1294,13 @@ final class ProtocolWireTests: XCTestCase {
                 XCTAssertEqual(lines, try colourReportsFrames().map { $0.dropLast() }, "protocol 2's messages still encode as pinned")
             }
             if folder.lastPathComponent == "6-go-to" {
-                XCTAssertEqual(lines, try goToFrames().map { $0.dropLast() }, "the Go to messages still encode as pinned")
+                // Tags are gone (ADR 0132): a row's `tags` is always `[]`, and the Tag requests and answers (lines 5 to 8) have
+                // no encoder now; they stay in the fixture and still decode.
+                let released = lines.enumerated().filter { ![4, 5, 6, 7].contains($0.offset) }.map {
+                    Data(String(decoding: $0.element, as: UTF8.self)
+                        .replacingOccurrences(of: #""tags":\[\{"marks":\[[0-9,]*\],"text":"[^"]*"\}\]"#, with: #""tags":[]"#, options: .regularExpression).utf8)
+                }
+                XCTAssertEqual(released, try goToFrames().map { $0.dropLast() }, "the Go to messages still encode as pinned")
             }
             if folder.lastPathComponent == "5-board" {
                 // The Guest mark is gone from the domain, so the Host sends `"guest":false` where the released frame had

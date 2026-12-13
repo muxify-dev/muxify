@@ -11,7 +11,7 @@ public enum RowKind: String, CaseIterable {
     case worktree
     /// A Worktree that Muxify made and remembers (ADR 0062), wherever its folder is.
     case muxifyWorktree = "muxify-worktree"
-    case window, agent, command, tag
+    case window, agent, command
 
     public static let all = Set(allCases)
 }
@@ -24,8 +24,6 @@ public enum ActionList: String, CaseIterable {
     case move
     /// Move: the destination Session step.
     case moveSession = "move_session"
-    /// Tag completion in New Topic and Edit Tags.
-    case tags
     /// Add a Session › New Worktree from, and New Worktree's start step.
     case worktreeStart = "worktree_start"
     /// New Worktree: the checkout it starts from.
@@ -44,7 +42,6 @@ public enum ActionList: String, CaseIterable {
         case .addSession: [.session, .topicSession, .sessionPath, .worktree]
         case .move: [.topic]
         case .moveSession: [.session, .topicSession]
-        case .tags: [.tag]
         case .worktreeStart: [.command]
         case .newWorktree: [.sessionPath, .worktree]
         case .removeWorktree: [.muxifyWorktree]

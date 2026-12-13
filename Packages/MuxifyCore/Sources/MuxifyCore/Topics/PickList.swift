@@ -14,20 +14,14 @@ public struct SearchField: Equatable {
         /// Matched, never shown: another name the row answers to, such as the title of the Command that the state hides
         /// in its place. A word that matches only here leaves the row with no marks.
         case alias
-        /// A Tag, such as "#backend". Only a word that starts with `#` matches it, and such a word matches nothing
-        /// else. Always shown, as a chip after the title, so a row shows which Tags its Topic has.
-        case tag
     }
 
     public let text: String
     public let place: Place
-    /// The colour of a `.tag` field's chip: its Tag's colour in the Config.
-    public var color: MarkColor? = nil
 
-    public init(text: String, place: Place, color: MarkColor? = nil) {
+    public init(text: String, place: Place) {
         self.text = text
         self.place = place
-        self.color = color
     }
 
     public static func title(_ text: String) -> SearchField { SearchField(text: text, place: .title) }
@@ -36,12 +30,6 @@ public struct SearchField: Equatable {
     public static func hidden(_ text: String) -> SearchField { SearchField(text: text, place: .hidden) }
     public static func alias(_ text: String) -> SearchField { SearchField(text: text, place: .alias) }
     public static func label(_ text: String) -> SearchField { SearchField(text: text, place: .label) }
-    public static func tag(_ definition: TagDefinition) -> SearchField {
-        SearchField(text: definition.tag.description, place: .tag, color: definition.color)
-    }
-
-    /// The chips of a Topic's Tags in the palette. A Tag the Config no longer defines is not listed (ADR 0034).
-    public static func tags(_ shown: [ShownTag]) -> [SearchField] { shown.compactMap(\.definition).map(tag) }
 }
 
 /// The best field per word, summed over words. Nil when some word matches no field at its minimum score.
@@ -60,8 +48,7 @@ public struct FieldsMatch: Equatable {
         var positions: [Int: [Int]] = [:]
         for (word, minimum) in zip(query.words, query.minimumScores) {
             var best: (index: Int, match: FuzzyMatch)?
-            let wantsTag = word.hasPrefix("#")
-            for (index, field) in fields.enumerated() where field.place != .label && (field.place == .tag) == wantsTag {
+            for (index, field) in fields.enumerated() where field.place != .label {
                 guard let match = FuzzyMatcher.match(word, in: field.text, scheme: .history), match.score >= minimum else { continue }
                 if best.map({ match.score > $0.match.score }) ?? true { best = (index, match) }
             }
@@ -134,13 +121,11 @@ public struct PickCandidate<Payload: Equatable> {
     public let pick: Pick<Payload>
     /// The text ⌃Y types where the Focus was before the picker opened, as pop's Yank does. A terminal gets it as one shell word.
     public var paste: String? = nil
-    /// `.tag` when the title is a Tag, such as "#backend", so only a `#` word matches it.
-    public var titlePlace: SearchField.Place = .title
 
     public init(id: String, kind: RowKind, shadowedBy: String? = nil, symbol: String? = nil, title: String, isDestructive: Bool = false,
                 fields: [SearchField] = [], note: String? = nil, trailing: String = "", mark: CardMark? = nil, lastVisit: Date? = nil,
                 isCurrent: Bool = false, isPinned: Bool = false, unopened: Bool = false, activity: Int = 0, isSetAside: Bool = false,
-                pick: Pick<Payload>, paste: String? = nil, titlePlace: SearchField.Place = .title) {
+                pick: Pick<Payload>, paste: String? = nil) {
         self.id = id
         self.kind = kind
         self.shadowedBy = shadowedBy
@@ -159,11 +144,10 @@ public struct PickCandidate<Payload: Equatable> {
         self.isSetAside = isSetAside
         self.pick = pick
         self.paste = paste
-        self.titlePlace = titlePlace
     }
 
     /// The title first: on an equal score the field listed first takes the word, so a title hit wins.
-    public var searchFields: [SearchField] { [SearchField(text: title, place: titlePlace)] + fields }
+    public var searchFields: [SearchField] { [SearchField(text: title, place: .title)] + fields }
 
     /// The same row with another payload, for a list that one builder makes for callers with payloads of their own.
     public func mapPayload<Other>(_ transform: (Payload) -> Other) -> PickCandidate<Other> {
@@ -174,8 +158,7 @@ public struct PickCandidate<Payload: Equatable> {
         }
         return PickCandidate<Other>(id: id, kind: kind, shadowedBy: shadowedBy, symbol: symbol, title: title, isDestructive: isDestructive,
                                     fields: fields, note: note, trailing: trailing, mark: mark, lastVisit: lastVisit, isCurrent: isCurrent,
-                                    isPinned: isPinned, unopened: unopened, activity: activity, isSetAside: isSetAside, pick: mapped, paste: paste,
-                                    titlePlace: titlePlace)
+                                    isPinned: isPinned, unopened: unopened, activity: activity, isSetAside: isSetAside, pick: mapped, paste: paste)
     }
 }
 
@@ -186,37 +169,23 @@ public struct PickRow<Payload: Equatable>: Identifiable, Equatable {
     public let title: Highlighted
     public var isDestructive = false
     public let detail: Highlighted
-    /// The Tags of the row's Topic, each with the marks of the query.
-    public var tags: [RowTag] = []
     public let trailing: String
     public let mark: CardMark?
     public let pick: Pick<Payload>
     public let paste: String?
 
     public init(id: String, kind: RowKind, symbol: String?, title: Highlighted, isDestructive: Bool = false, detail: Highlighted,
-                tags: [RowTag] = [], trailing: String, mark: CardMark?, pick: Pick<Payload>, paste: String?) {
+                trailing: String, mark: CardMark?, pick: Pick<Payload>, paste: String?) {
         self.id = id
         self.kind = kind
         self.symbol = symbol
         self.title = title
         self.isDestructive = isDestructive
         self.detail = detail
-        self.tags = tags
         self.trailing = trailing
         self.mark = mark
         self.pick = pick
         self.paste = paste
-    }
-}
-
-/// A Tag chip after a row's title.
-public struct RowTag: Equatable {
-    public let text: Highlighted
-    public let color: MarkColor?
-
-    public init(text: Highlighted, color: MarkColor?) {
-        self.text = text
-        self.color = color
     }
 }
 
@@ -261,7 +230,7 @@ public struct PickSectionInput<Payload: Equatable> {
     public let rule: SectionRule
     public var candidates: [PickCandidate<Payload>]
     public var currentLast = false
-    /// False for a list whose candidate order means something, such as Commands or Tags in Config order.
+    /// False for a list whose candidate order means something, such as Commands in Config order.
     public var shorterTitleFirst = true
 
     public init(id: String, title: String? = nil, rule: SectionRule, candidates: [PickCandidate<Payload>], currentLast: Bool = false,
@@ -279,10 +248,6 @@ public struct PickSectionInput<Payload: Equatable> {
                                 shorterTitleFirst: shorterTitleFirst)
     }
 
-    /// The `topics.tags` Tags, which keep Config order on a tie.
-    public static func tags(_ candidates: [PickCandidate<Payload>], showsWhenEmpty: Bool) -> PickSectionInput {
-        PickSectionInput(id: "tags", title: "Tags", rule: .ranked(showsWhenEmpty: showsWhenEmpty), candidates: candidates, shorterTitleFirst: false)
-    }
 }
 
 /// A candidate that matched the query, and where it stood among all candidates.
@@ -395,16 +360,8 @@ public enum FuzzyRanker {
         PickRow(id: candidate.id, kind: candidate.kind, symbol: candidate.symbol,
                 title: Highlighted(text: candidate.title, marks: match?.positions[0] ?? []), isDestructive: candidate.isDestructive,
                 detail: detail(candidate.searchFields, note: candidate.note, match: match),
-                tags: tags(candidate.searchFields, match: match),
                 trailing: candidate.trailing, mark: candidate.mark,
                 pick: candidate.pick, paste: candidate.paste)
-    }
-
-    /// The Tag fields after the title, and their marks.
-    public static func tags(_ fields: [SearchField], match: FieldsMatch?) -> [RowTag] {
-        fields.enumerated().dropFirst().filter { $0.element.place == .tag }.map { index, field in
-            RowTag(text: Highlighted(text: field.text, marks: match?.positions[index] ?? []), color: field.color)
-        }
     }
 
     /// The detail line and its marks: what matched, and what always shows.

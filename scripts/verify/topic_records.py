@@ -4,7 +4,7 @@ the `worktrees` table, and `board_sessions()` the Board Sessions of the `board_s
 number, its `order` among the cards' `order`: `bench_line()` reads it, `place_bench_line(above=N)` puts it after the first
 N cards that are not Pinned.
 
-A record is a dict in the shape the old `topics.json` had: the columns by name, with `sessions` and `tags` as lists,
+A record is a dict in the shape the old `topics.json` had: the columns by name, with `sessions` as a list,
 `pinned` and `unread` as `True` or left out, `session_order` as `'manual'` or left out, and every other
 column left out when it is NULL. A write is one transaction that changes only the rows it names. No write takes a lock
 of Muxify's own: SQLite's own locks keep two writers apart, and a writer waits up to 10 seconds for another, as the app
@@ -19,7 +19,7 @@ from pathlib import Path
 # The columns of `topics` besides `id`.
 TEXT = ['title', 'slug', 'created_at', 'settled_at', 'session_order', 'note']
 FLAGS = ['pinned', 'unread']
-LISTS = ['sessions', 'tags']
+LISTS = ['sessions']
 COLUMNS = TEXT + ['order'] + FLAGS + LISTS
 
 # The tables as the app makes them. A helper that runs before the app's first launch makes them too, at the same
@@ -109,9 +109,6 @@ class TopicRecords:
             if row[column]:
                 record[column] = True
         record['sessions'] = json.loads(row['sessions'] or '[]')
-        tags = json.loads(row['tags'] or '[]')
-        if tags:
-            record['tags'] = tags
         return record
 
     def read(self):

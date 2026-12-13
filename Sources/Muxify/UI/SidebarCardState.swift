@@ -101,7 +101,6 @@ struct TopicCardState: Equatable {
     let topic: BoardModel.Row
     let titles: [String: String]
     let formatted: SidebarFormats.Text
-    let tags: CardTags?
     let holdsSelection: Bool
     let showsAllRows: Bool
     /// The selected Window when it is one of the card's.
@@ -117,9 +116,7 @@ struct TopicCardState: Equatable {
 }
 
 extension WorkspaceStore {
-    /// `showsTags` is false for a closed card in a group, which shows no Tags.
-    func topicCardState(_ topic: BoardModel.Row, titles: [String: String], holdsSelection: Bool, showsAllRows: Bool,
-                        showsTags: Bool) -> TopicCardState {
+    func topicCardState(_ topic: BoardModel.Row, titles: [String: String], holdsSelection: Bool, showsAllRows: Bool) -> TopicCardState {
         let items = topic.sessions.flatMap { session -> [BoardModel.SessionChildren.Item] in
             if case .live(let children) = session.contents { return children.items }
             return []
@@ -136,7 +133,7 @@ extension WorkspaceStore {
         case .session(let id): .boardSession(id)
         case .noTopic: nil
         }
-        return TopicCardState(topic: topic, titles: titles, formatted: cardText(topic), tags: showsTags ? cardTags(topic) : nil,
+        return TopicCardState(topic: topic, titles: titles, formatted: cardText(topic),
                               holdsSelection: holdsSelection, showsAllRows: showsAllRows, selectedWindowID: selected,
                               rows: sidebarRowStates(items), boardPresence: boardPresence, canBench: canBench,
                               canMoveBenchLineAbove: card.map { canMoveBenchLine(.above, of: $0) } ?? false,

@@ -130,30 +130,6 @@ final class SidebarFormatContextTests: XCTestCase {
         XCTAssertEqual(Set(model.visibleAgents.map(\.paneID)), ["%1", "%2"])
     }
 
-    func testTopicTagsGiveAnAgentTheTagsOfItsTopicInTheConfigsOrder() throws {
-        let config = try Config.load(path: "/config") { _ in """
-        topics:
-          tags:
-            work: {color: blue}
-            personal: {}
-        sidebar:
-          agents_scope: all
-          formats:
-            agent:
-              title: '#{topic_tags}'
-        """ }.get()
-        XCTAssertEqual(config.problems, [])
-        var record = TopicRecord(id: "topic", title: "Task", slug: "task")
-        record.tags = [try XCTUnwrap(Tag(name: "personal")), try XCTUnwrap(Tag(name: "work"))]
-        let window = window()
-        let pane = TmuxPane(id: "%1", windowID: window.id, title: "Agent task", command: "sleep", agent: "claude", agentStatus: "working", unread: false)
-        let agents = Agent.list(panes: [pane], windows: [window])
-        let model = BoardModel(records: [record], windows: [window], config: config, selection: TopicSelection(), agents: agents)
-        let contexts = SidebarFormatContexts(model: model, windows: [window], panes: [pane], agents: agents, branches: TopicBranches(),
-                                             records: [record], sessionPaths: [], tabCounts: [:], config: config)
-        XCTAssertEqual(config.sidebar.formats.text(for: .agent, in: try XCTUnwrap(contexts.panes["%1"]), mode: .board).title, "#work #personal")
-    }
-
     func testCustomAgentFormatsOfTheConfigFollowTheModeInAScopedSectionAndAnEmptySummaryShowsNone() throws {
         func load(_ text: String) throws -> Config {
             let config = try Config.load(path: "/config") { _ in text }.get()

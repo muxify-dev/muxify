@@ -21,7 +21,6 @@ struct SidebarFormatContexts {
         let panesByWindow = Dictionary(grouping: panes, by: \.windowID)
         let agentsByPane = Dictionary(agents.map { ($0.paneID, $0) }, uniquingKeysWith: { first, _ in first })
         let recordsByID = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        func topicTags(_ shown: [ShownTag]) -> String { shown.map(\.tag.description).joined(separator: " ") }
         func counts(_ agents: [Agent]) -> [Variable: String] {
             [.agent_count: String(agents.count), .agents_working: String(agents.filter { $0.status == .working }.count),
              .agents_unread: String(agents.filter(\.unread).count)]
@@ -39,7 +38,6 @@ struct SidebarFormatContexts {
                 .session_base_name: topicSession?.baseName ?? SessionNaming.base(of: first.sessionName, topic: record),
                 .branch: isOnThisMac ? branches[.local(first.sessionPath)] ?? "" : "",
                 .topic_title: servesTopics ? first.topicID.flatMap { model.titles[$0] } ?? "" : "",
-                .topic_tags: topicTags(record.map { model.tags?.shown($0.tags) ?? [] } ?? []),
                 .window_count: String(members.count),
                 .pane_count: String(members.reduce(0) { $0 + $1.paneCount }),
             ])
@@ -98,10 +96,8 @@ struct SidebarFormatContexts {
                 .topic_title: topic.title, .topic_note: topic.note ?? "", .topic_pinned_flag: topic.isPinned ? "1" : "0",
                 .topic_dormant_flag: topic.state == .dormant ? "1" : "0", .session_count: String(children.count),
                 .window_count: String(allWindows.count), .pane_count: String(allPanes.count),
-                .topic_tags: topicTags(topic.tags), .tag_count: String(topic.tags.count),
             ])
-            let tags = topic.tags.map { Context(values: merged(values, [.tag: $0.tag.name])) }
-            topics[topic.id] = Context(values: values, loops: [.sessions: children, .windows: allWindows, .panes: allPanes, .tags: tags])
+            topics[topic.id] = Context(values: values, loops: [.sessions: children, .windows: allWindows, .panes: allPanes])
         }
     }
 }

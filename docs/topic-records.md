@@ -6,7 +6,7 @@ use `~/.local/state/muxify/muxify.db`. The Mac and each Host have their own. The
 database is in WAL mode; read it with the `sqlite3` command line tool:
 
 ```sh
-sqlite3 ~/.local/state/muxify/muxify.db 'SELECT id, title, tags FROM topics'
+sqlite3 ~/.local/state/muxify/muxify.db 'SELECT id, title, note FROM topics'
 ```
 
 ## The tables
@@ -28,7 +28,7 @@ bytes.
 | `guest` | integer | 1 or 0. No build reads or writes it now. It stays because the schema never drops a column. |
 | `note` | text or NULL | The Topic Note. |
 | `sessions` | JSON text | The remembered Sessions, an array. |
-| `tags` | JSON text | The Tags, an array of names. |
+| `tags` | JSON text | No build writes it now. Tags once were an array of names here (ADR 0132). It stays because the schema never drops a column, and its default `'[]'` keeps an insert valid. |
 
 `bench_line` holds one row, the Bench line of the Board: its `order`, in the
 scale of the records' `order`. The cards that are not Pinned and have a smaller
@@ -46,7 +46,7 @@ free In Play place. No build reads or writes it now, and the Board has no Open
 Place. It stays because the schema never drops a table, so that an older build can
 open the same file.
 
-`sessions` and `tags` are JSON, and Muxify writes each one whole. A remembered
+`sessions` is JSON, and Muxify writes it whole. A remembered
 Session and its Windows are open JSON: Muxify keeps a key that it does not know.
 In JSON, a record reads as one object with these columns as keys, as `muxify`
 prints it and as the old `topics.json` held it:
@@ -60,7 +60,6 @@ prints it and as the old `topics.json` held it:
   "settled_at": null,
   "order": 0,
   "session_order": "manual",
-  "tags": ["backend", "release"],
   "note": "Repro with seed 4411, then bisect",
   "sessions": [
     {
@@ -100,22 +99,6 @@ An absent or null `title` gives an Untitled Topic. A slug such as `untitled-3`
 gives the label `Untitled 3`. Without that slug, the view assigns a free number
 in Topic id order. Manual display order does not change those numbers.
 A non-null `settled_at` removes the Topic from the Board.
-
-`tags` holds the Topic's Tags, without `#`, A→Z. A Tag has only lower case
-letters `a` to `z`, digits and `-`, and it is not empty. Muxify reads an entry
-as the user types a Tag: it makes upper case lower case and removes one `#` at
-the start, so `Backend` and `#backend` are the Tag `backend`. Muxify reads an
-entry that is still not a Tag as no Tag, and a `tags` value that is not an
-array as no Tags. A Topic without Tags has an empty array. The Config's
-`topics.tags` says which Tags exist
-(see [Tags](configuration.md#tags)), so `tags` may hold a name that the Config
-no longer defines, such as a Tag the user removed or renamed there. Muxify
-keeps that name in the record and shows it dimmed. A Tag change can remove it,
-but cannot add it again.
-Edit Tags in the app and `muxify topic tag` change the field through the Topic
-service. They change only the `tags` column, and only for an open Topic. A change
-that adds a Tag the Config does not define fails with the kind `tag_undefined`
-and writes nothing.
 
 `note` holds the Topic Note: one line of text that tells the user what they
 were doing in the Topic. A Topic without a Note has a NULL `note`. Set Topic

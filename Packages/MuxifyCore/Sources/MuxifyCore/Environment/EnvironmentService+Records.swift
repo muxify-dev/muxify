@@ -5,7 +5,6 @@ import Foundation
 extension EnvironmentService {
     func changeRecords(_ request: EnvironmentRequest, client: String?) -> EnvironmentResponse {
         switch request.command {
-        case .tags(let change): return changeTags(request, change, client: client)
         case .note(let note): return setNote(request, note, client: client)
         case .pin: return pin(request, true, client: client)
         case .unpin: return pin(request, false, client: client)
@@ -303,20 +302,7 @@ extension EnvironmentService {
         contents.boardSessions.bySession(in: snapshot.windows, open: contents.records.openTopicIDs)[session]
     }
 
-    /// Tags are one column of one record, so a Tag change writes only that column.
-    private func changeTags(_ request: EnvironmentRequest, _ change: TopicTagChange, client: String?) -> EnvironmentResponse {
-        do {
-            let records = try store.read().records
-            let topic = try openTopic(request.target, caller: request.caller, records: records, snapshot: try serverSnapshot(), client: client)
-            try checkDefined(change, on: topic.tags)
-            try store.write { try $0.changeTags(of: topic.id, change) }
-            return .changed(TopicChange(topicID: topic.id))
-        } catch {
-            return .failed(failure(error, phase: .nothingChanged))
-        }
-    }
-
-    /// The Topic Note is one key of one record, as Tags are.
+    /// The Topic Note is one key of one record, so a Note change writes only that key.
     private func setNote(_ request: EnvironmentRequest, _ note: String?, client: String?) -> EnvironmentResponse {
         do {
             let records = try store.read().records
@@ -326,12 +312,6 @@ extension EnvironmentService {
         } catch {
             return .failed(failure(error, phase: .nothingChanged))
         }
-    }
-
-    /// Only the Tags in `topics.tags` can be added; a Tag the Config no longer defines can stay on its Topic.
-    func checkDefined(_ change: TopicTagChange, on tags: Set<Tag>) throws {
-        let undefined = topics.tags?.undefinedTags(added: change, to: tags) ?? change.applied(to: tags).subtracting(tags).sorted()
-        guard undefined.isEmpty else { throw TopicRequestError.undefinedTags(undefined) }
     }
 }
 

@@ -30,7 +30,7 @@ public enum PaletteTiebreak: String, CaseIterable {
     case visit
     /// The most recent tmux activity first.
     case activity
-    /// The shorter title first, as fzf's default `--tiebreak=length`. Commands and Tags skip it: their Config order counts.
+    /// The shorter title first, as fzf's default `--tiebreak=length`. Commands skip it: their Config order counts.
     case length
 
     /// The order of a palette whose Config gives none, and of every other pick list, such as Add a Session.

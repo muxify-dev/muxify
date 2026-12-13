@@ -107,9 +107,6 @@ struct SpotlightPalette: View {
             Image(systemName: "magnifyingglass")
                 .font(fontSize.font(22))
                 .foregroundStyle(.secondary)
-            ForEach(palette.fieldChips) { chip in
-                FieldChipView(chip: chip, theme: palette.theme)
-            }
             ZStack(alignment: .leading) {
                 if !palette.acceptsText { ghost(selected) }
                 InputField(text: $palette.query, prompt: palette.placeholder, promptColor: .secondaryLabelColor,
@@ -133,14 +130,7 @@ struct SpotlightPalette: View {
             .init("Toggle Choice") { palette.toggleSelected() },
             .init("Space") { _ = palette.handleFlow(KeyTrigger(modifiers: [], key: .character(" "))) },
             .init("Check All Shown") { _ = palette.handleFlow(KeyTrigger(modifiers: .command, key: .character("a"))) },
-            // ← with the caret at the start of the text, →, and ⌫ and ⌦ on a chip.
-            .init("Select Previous Chip") { palette.receiveChipKey(.left(caretAtStart: true)) },
-            .init("Select Next Chip") { palette.receiveChipKey(.right) },
             .init("Select Next Row") { palette.move(1, in: palette.results) },
-            .init("Remove Selected Chip Backward") {
-                if palette.fieldChips.contains(where: \.isSelected) { palette.receiveChipKey(.deleteBackward(textIsEmpty: palette.query.isEmpty)) }
-            },
-            .init("Remove Selected Chip Forward") { palette.receiveChipKey(.deleteForward) },
         ]
     }
 
@@ -281,22 +271,13 @@ struct SpotlightPalette: View {
     }
 
     private func accessibilityLabel(_ row: PickRow<PaletteItem>) -> String {
-        let parts: [String] = [row.mark?.rawValue ?? "", row.title.text] + row.tags.map(\.text.text) + [row.detail.text, row.trailing]
+        let parts: [String] = [row.mark?.rawValue ?? "", row.title.text, row.detail.text, row.trailing]
         return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
-    /// The title, then the Topic's Tags as chips. The title is cut off before a chip is.
     private func titleLine(_ row: PickRow<PaletteItem>, theme: PaletteTheme) -> some View {
-        HStack(spacing: 6) {
-            Text(row.title.attributed).font(fontSize.font(15)).lineLimit(1)
-                .foregroundStyle(row.isDestructive ? AnyShapeStyle(theme.red) : AnyShapeStyle(.primary))
-            ForEach(row.tags, id: \.text.text) { tag in
-                Text(tag.text.attributed)
-                    .lineLimit(1)
-                    .chip(color: tag.color?.color ?? theme.magenta, isSelected: false, theme: theme, size: fontSize(12), cornerRadius: 5)
-                    .fixedSize()
-            }
-        }
+        Text(row.title.attributed).font(fontSize.font(15)).lineLimit(1)
+            .foregroundStyle(row.isDestructive ? AnyShapeStyle(theme.red) : AnyShapeStyle(.primary))
     }
 
     private func row(_ row: PickRow<PaletteItem>, isSelected: Bool, theme: PaletteTheme) -> some View {
@@ -420,11 +401,6 @@ struct PaletteIcon: View {
                 .font(.system(size: size * (kind == .sessionPath ? 0.72 : 0.6)))
                 .foregroundStyle(theme.cyan)
                 .frame(width: size, height: size)
-        case .item(let item, .tag):
-            Image(systemName: "number")
-                .font(.system(size: size * 0.5, weight: .semibold))
-                .foregroundStyle(item.color?.color ?? theme.magenta)
-                .frame(width: size, height: size)
         case .item(let item, let kind) where [.topic, .settled].contains(kind):
             Image(systemName: topicSymbol(item, kind))
                 .font(.system(size: size * 0.6))
@@ -492,28 +468,6 @@ struct PaletteIcon: View {
     }
 }
 
-/// A Tag chip in the search field, in its Tag's colour. ⌫ in the empty field removes the last one, and ← selects one.
-private struct FieldChipView: View {
-    let chip: FieldChip
-    let theme: PaletteTheme
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    var body: some View {
-        Text(chip.title).lineLimit(1)
-            .chip(color: chip.color?.color ?? theme.magenta, isSelected: chip.isSelected, theme: theme, size: fontSize(17), cornerRadius: 7)
-            // As wide as its text, up to one width for every chip; a cut-off title shows whole on hover.
-            .frame(maxWidth: fontSize(180))
-            .fixedSize()
-            .help(chip.title)
-            .accessibilityElement(children: .ignore)
-            // A static text element carries its value into the accessibility tree, where a check reads the selection.
-            .accessibilityAddTraits(.isStaticText)
-            .accessibilityLabel(chip.title)
-            .accessibilityValue(chip.isSelected ? "selected" : "")
-            .accessibilityIdentifier(chip.id)
-    }
-}
-
 /// The box of a check step's row: empty, or a check mark.
 private struct CheckBoxView: View {
     let isChecked: Bool
@@ -545,18 +499,6 @@ private struct KeyCap: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 1)
             .background(RoundedRectangle(cornerRadius: 4).fill(Color.primary.opacity(0.08)))
-    }
-}
-
-private extension View {
-    /// The look of a chip, in the search field and after a row's title, so a Tag looks the same in both. `size` is its
-    /// font's size, already grown with the Interface font size, and its padding follows it.
-    func chip(color: Color, isSelected: Bool, theme: PaletteTheme, size: CGFloat, cornerRadius: CGFloat) -> some View {
-        font(.system(size: size, weight: .medium))
-            .foregroundStyle(isSelected ? theme.background : color)
-            .padding(.horizontal, size * 0.53)
-            .padding(.vertical, size * 0.18)
-            .background(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous).fill(isSelected ? color : color.opacity(0.16)))
     }
 }
 

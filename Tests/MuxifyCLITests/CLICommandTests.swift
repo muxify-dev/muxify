@@ -305,9 +305,8 @@ final class CLICommandTests: XCTestCase {
             .request(RequestInvocation(command: command, target: target, caller: caller, output: output, paths: paths))
         }
         let cases: [([String], [String: String], CLICommand)] = [
-            (["new", "Fix reward"], outside, topic(.new(title: "Fix reward", tags: []), caller: nil)),
-            (["new", "Fix reward", "--tag", "backend", "--tag", "#Release", "--json"], inside,
-             topic(.new(title: "Fix reward", tags: [Tag(name: "backend")!, Tag(name: "release")!]), output: .json)),
+            (["new", "Fix reward"], outside, topic(.new(title: "Fix reward"), caller: nil)),
+            (["new", "Fix reward", "--json"], inside, topic(.new(title: "Fix reward"), output: .json)),
             (["add-session", "tools"], inside, topic(.addSession(directory: "tools", newWorktree: nil))),
             (["add-session", "tools", "--topic", "Fix reward"], outside,
              topic(.addSession(directory: "tools", newWorktree: nil), target: .topic(.named("Fix reward")), caller: nil)),
@@ -320,10 +319,6 @@ final class CLICommandTests: XCTestCase {
             (["settle", "--window", "@12"], inside, topic(.settle(removeWorktrees: false), target: window)),
             (["settle", "--json", "--pane", "%3"], inside, topic(.settle(removeWorktrees: false), target: pane, output: .json)),
             (["settle", "--remove-worktrees"], inside, topic(.settle(removeWorktrees: true))),
-            (["tag", "add", "backend", "#Release"], inside, topic(.tag(.add([Tag(name: "backend")!, Tag(name: "release")!])))),
-            (["tag", "remove", "backend", "--topic", "Fix"], outside,
-             topic(.tag(.remove([Tag(name: "backend")!])), target: .topic(.named("Fix")), caller: nil)),
-            (["tag", "set", "--pane", "%3", "--json"], inside, topic(.tag(.set([])), target: pane, output: .json)),
             (["list"], outside, topic(.list, caller: nil)),
             (["list", "--json"], inside, topic(.list, output: .json)),
             (["show"], inside, topic(.show(conversations: false))),
@@ -582,8 +577,7 @@ final class CLICommandTests: XCTestCase {
                           ["topic", "exec", "--timeout", "-1", "--", "pwd"], ["topic", "show", "--", "pwd"],
                           ["topic", "show", "--timeout", "5"], ["topic", "status", "--stat"], ["topic", "status", "x"],
                           ["topic", "diff", "x"], ["topic", "diff", "--", "pwd"], ["topic", "show", "--stat"],
-                          ["topic", "tag"], ["topic", "tag", "add"], ["topic", "tag", "remove"], ["topic", "tag", "rename", "a"],
-                          ["topic", "tag", "add", "a", "--directory", "tools"]] {
+                          ["topic", "new", "--tag", "backend"]] {
             XCTAssertThrowsError(try CLICommand(arguments: arguments, environment: inside), "\(arguments)") { error in
                 XCTAssertEqual((error as? CLIError)?.exitCode, 2)
                 XCTAssertEqual(error.localizedDescription, CLIVerbs.usage(for: CLIVerbs.scope(of: arguments[...])), "\(arguments)")
@@ -623,9 +617,6 @@ final class CLICommandTests: XCTestCase {
             (["add-session", "tools"], [:], "not inside tmux; name the target with --topic <id|label>, --window <id> or --pane <id>"),
             (["settle"], [:], "not inside tmux; name the target with --topic <id|label>, --window <id> or --pane <id>"),
             (["show"], [:], "not inside tmux; name the target with --topic <id|label>, --window <id> or --pane <id>"),
-            (["tag", "add", "back end"], inside, "back end is not a Tag: use lower case letters, digits and -, e.g. backend"),
-            (["tag", "set", "café"], inside, "café is not a Tag: use lower case letters, digits and -, e.g. backend"),
-            (["tag", "add", "a"], [:], "not inside tmux; name the target with --topic <id|label>, --window <id> or --pane <id>"),
         ]
         for (arguments, environment, message) in cases {
             XCTAssertThrowsError(try CLICommand(arguments: ["topic"] + arguments, environment: environment), "\(arguments)") { error in

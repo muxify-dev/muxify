@@ -73,7 +73,7 @@ public enum SessionPathRows {
         return SessionChoice.launches(in: sessionPaths).map { choice in
             let ids = Set(folders.filter { choice.directory.contains($0.folder) }.map(\.topic))
             let alsoIn = records.filter { $0.settledAt == nil && $0.id != topic?.id && ids.contains($0.id) }
-                .map { TopicSummary(id: $0.id, label: labels.label(of: $0), tags: $0.tags.sorted()) }
+                .map { TopicSummary(id: $0.id, label: labels.label(of: $0)) }
             return SessionPathRow(choice: choice, alsoIn: alsoIn)
         }
     }

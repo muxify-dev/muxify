@@ -34,7 +34,7 @@ Each feature file starts with an H1, one paragraph, a `Suites:` line and a `Guar
 
 ## Features
 
-- [Topics on the Board](./topics-board.md): Topic cards, the Bench, the Settled group, Tags, Worktrees, Reopen.
+- [Topics on the Board](./topics-board.md): Topic cards, the Bench, the Settled group, Worktrees, Reopen.
 - [Sidebar, Sessions and Windows](./sidebar-sessions-windows.md): the Sidebar pages, Window rows, hover labels, the end of a Session, tmux events.
 - [Palettes and Commands](./palette.md): Go to…, Commands, the check step, Session Paths, Quick Switch Hints.
 - [Agents and the Chat View](./agents-chat.md): the Chat View, Approvals, Unread, Agent rows, Working marks.

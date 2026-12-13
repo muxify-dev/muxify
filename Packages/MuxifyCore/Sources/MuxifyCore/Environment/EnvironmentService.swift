@@ -9,7 +9,7 @@ public struct EnvironmentService: Sendable {
     public let server: any TmuxRunning
     /// The SessionPaths a request may name, with the layouts that git reported.
     public let sessionPaths: [SessionPath]
-    /// The Config's `topics`: where a new Session and a new Topic go, and the Tags a request may add.
+    /// The Config's `topics`: where a new Session and a new Topic go.
     public let topics: Config.Topics
     /// The Config's `notifications`: which Agent marks `environment show` shows.
     public let notifications: Config.Notifications
@@ -269,7 +269,6 @@ public struct EnvironmentService: Sendable {
         case let error as TopicRequestError:
             switch error {
             case .invalidURL, .targetAndTopics, .removedForm, .noCardsChosen: return .unsupported
-            case .undefinedTags: return .tagUndefined
             case .noTarget: return .noTarget
             case .sessionPathUnavailable: return .sessionPathUnavailable
             case .sourceHasNoTopic: return .sourceHasNoTopic
@@ -359,7 +358,7 @@ extension EnvironmentCommand {
         case .listWorktrees(let all, let from): return .read(.listWorktrees(all: all, from: from))
         // `.chooseInPlay`, `.makeGuest` and `.fillOpenPlace` are an older client's: `BoardForm.command` maps them first, so the
         // lane that takes them only refuses (ADR 0106, protocol 3 removes them).
-        case .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .replaceFromBench, .unbenchTopic, .benchTopic,
+        case .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched, .replaceFromBench, .unbenchTopic, .benchTopic,
              .markRead, .markAllRead, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return .records
         case .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename,
@@ -383,7 +382,7 @@ extension EnvironmentCommand {
             return .read
         // Each of these gives one end state however many times it runs: it sets a value, or it finds what its first
         // run made. A new Topic takes the Request's id, so a second run finds it.
-        case .create, .tags, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions:
+        case .create, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions:
             return .rerun
         // With its exact name and no new Worktree, a second run finds the Session. A new Worktree has setup that only
         // the first run can type into the Session.
@@ -421,7 +420,6 @@ extension EnvironmentCommand {
         case .show: "Show Topic"
         case .environmentShow: "Show Environment"
         case .listWorktrees: "List Worktrees"
-        case .tags: "Change Tags"
         case .note: "Set Topic Note"
         case .pin: "Pin"
         case .unpin: "Unpin"
@@ -472,7 +470,7 @@ extension EnvironmentCommand {
         case .markRead(_, let scope): return scope == .topic || scope == .topicMark
         case .markAllRead: return false
         case .list, .show, .environmentShow, .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename, .reopen, .startFresh,
-             .moveSession, .sortSessions, .tags, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched,
+             .moveSession, .sortSessions, .note, .pin, .unpin, .moveCard, .moveBenchLine, .chooseUnbenched,
              .replaceFromBench, .unbenchTopic, .benchTopic, .forgetSettled, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return true
         }
@@ -523,7 +521,6 @@ public enum TopicRequestError: Error, CustomStringConvertible {
     case worktreesNotRemade([TopicPlan.RemadeWorktree])
     case sessionUnavailable(String)
     case targetAndTopics
-    case undefinedTags([Tag])
     case branchUnavailable(branch: String, worktree: String)
     case branchCheckedOut(branch: String, worktree: String)
     case chooseSession(topic: String, sessions: [String])
@@ -594,8 +591,6 @@ public enum TopicRequestError: Error, CustomStringConvertible {
         case .branchUnavailable(let branch, let worktree): return "No local branch \(branch) is in the repository of \(worktree)."
         case .branchCheckedOut(let branch, let worktree):
             return "The branch \(branch) is checked out in the Worktree \(worktree). git checks out a branch in one Worktree only."
-        case .undefinedTags(let tags):
-            return "The Config does not define \(tags.map(\.description).joined(separator: ", ")) in topics.tags. Add a Tag there first."
         }
     }
 }

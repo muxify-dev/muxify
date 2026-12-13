@@ -10,15 +10,15 @@ final class GoToInvocationTests: XCTestCase {
         try CLICommand(arguments: arguments, environment: ["HOME": "/home/me"], now: now)
     }
 
-    func testGoToNeedsNoTargetAndTakesAQueryTheCurrentSessionAndATag() throws {
+    func testGoToNeedsNoTargetAndTakesAQueryAndTheCurrentSession() throws {
         guard case .goTo(let plain) = try command(["go-to", "--json"]) else { return XCTFail("Wrong command") }
         XCTAssertEqual(plain.ask, GoToRequest())
         XCTAssertEqual(plain.output, .json)
-        guard case .goTo(let asked) = try command(["go-to", "--query", "mob app", "--current-session", "api", "--tag", "#backend"]) else {
+        guard case .goTo(let asked) = try command(["go-to", "--query", "mob app", "--current-session", "api"]) else {
             return XCTFail("Wrong command")
         }
-        XCTAssertEqual(asked.ask, GoToRequest(query: "mob app", currentSession: "api", tag: Tag(name: "backend")))
-        for arguments in [["go-to", "extra"], ["go-to", "--topic", "fix"], ["go-to", "--tag", "Not A Tag"], ["go-to", "visit"],
+        XCTAssertEqual(asked.ask, GoToRequest(query: "mob app", currentSession: "api"))
+        for arguments in [["go-to", "extra"], ["go-to", "--topic", "fix"], ["go-to", "--tag", "backend"], ["go-to", "visit"],
                           ["go-to", "visit", "a", "b"], ["go-to", "--request", "3F2B8C1E-7A4D-4E9B-9C0A-5D6E7F8A9B0C"]] {
             XCTAssertThrowsError(try command(arguments), "\(arguments)") { XCTAssertEqual(($0 as? CLIError)?.exitCode, 2) }
         }
@@ -37,7 +37,7 @@ final class GoToInvocationTests: XCTestCase {
     func testTheRowsPrintInListOrderWithTheirTargets() throws {
         let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "api", path: "/code/api", sessionPath: "/code/api")
         let input = GoToInput(board: nil, records: [], windows: [window], sessionPaths: [SessionPath(path: "/code/web", name: "web")],
-                              sessionMarks: [:], tags: nil, visits: [.session(name: "api"): now.addingTimeInterval(-7200)], current: nil,
+                              sessionMarks: [:], visits: [.session(name: "api"): now.addingTimeInterval(-7200)], current: nil,
                               home: "/code", now: now)
         let answer = GoToAnswer(input.list([.topics, .sessions], query: "", rules: .standard, order: .ranked, payload: { $0 }))
         XCTAssertEqual(try GoToInvocation.render(answer, output: .json),

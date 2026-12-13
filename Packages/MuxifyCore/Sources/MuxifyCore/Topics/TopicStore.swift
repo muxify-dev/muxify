@@ -158,8 +158,7 @@ public struct TopicTransaction {
     }
 
     /// Writes what a plan changed from the record it read, onto the record as it is now: for each column,
-    /// `after` when it differs from `before`, else the value in the database. A Tag that another writer set while
-    /// the plan ran stays. When two writers change one column, the last write wins for that column. A Topic that is
+    /// `after` when it differs from `before`, else the value in the database. When two writers change one column, the last write wins for that column. A Topic that is
     /// not in the database is created only when the plan read no previous record, as `create` does, in the place of
     /// the Board Session `endedSession`. When the record is there, that card just leaves the Board: its Session went
     /// into the Topic.
@@ -181,13 +180,6 @@ public struct TopicTransaction {
             return put(TopicOrder.inserting(.topic(record), in: cut))
         }
         put(BoardChange([.topic(record)]))
-    }
-
-    /// Changes the Tags of the open Topic `id`, and nothing else in it. The app and the CLI both change Tags here,
-    /// so an `add` or a `remove` applies to the Tags as they are in the database now.
-    public mutating func changeTags(of id: String, _ change: TopicTagChange) throws {
-        guard let index = records.firstIndex(where: { $0.id == id && $0.settledAt == nil }) else { throw Failure.topicUnavailable(id) }
-        records[index].tags = change.applied(to: records[index].tags)
     }
 
     /// Sets the Topic Note of the open Topic `id`, and nothing else in it. Nil, or text with no words, clears it. The

@@ -27,7 +27,7 @@ final class ConfigValueTests: XCTestCase {
 
     func testPickListsKnowTheirListNames() throws {
         let lists = try setting("pick_lists")
-        XCTAssertEqual(Array(lists.shape(at: []).keys.prefix(5)), ["add_session", "move", "move_session", "tags", "worktree_start"])
+        XCTAssertEqual(Array(lists.shape(at: []).keys.prefix(4)), ["add_session", "move", "move_session", "worktree_start"])
         XCTAssertTrue(lists.shape(at: [.key("add_session"), .key("show")]).choices.contains("worktree"))
         XCTAssertEqual(lists.shape(at: [.key("move"), .key("show")]).choices, ["topic"])
     }
@@ -35,12 +35,6 @@ final class ConfigValueTests: XCTestCase {
     func testARemoteEnvironmentOffersItsCommentedKeys() throws {
         let item = try setting("remote_environments").shape(at: [.item(0)])
         XCTAssertEqual(item.keys, ["name", "host", "username", "port", "identity_file", "forward_agent"])
-    }
-
-    func testTagsAreTheUsersOwnKeys() throws {
-        let tags = try setting("topics.tags")
-        XCTAssertTrue(tags.shape(at: []).userKeys)
-        XCTAssertEqual(tags.shape(at: [.key("mine")]).keys, ["color"])
     }
 
     func testATriggerSpellsAsTheConfigDoes() throws {

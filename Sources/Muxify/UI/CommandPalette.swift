@@ -7,8 +7,7 @@ import MuxifyCore
 @MainActor @Observable
 final class CommandPalette {
     enum Presentation {
-        /// A Tag filter shows only the Topics with that Tag.
-        case search(CommandPaletteConfig, tagFilter: Tag? = nil)
+        case search(CommandPaletteConfig)
         case flow(PaletteFlow)
     }
     struct PreviousStep {
@@ -23,11 +22,7 @@ final class CommandPalette {
     /// Add a Session's New Worktree option. Each step starts with it off, so one SessionPath's choice never carries to the next.
     var newWorktree = false
     var current: CommandPaletteConfig? {
-        if case .search(let config, _) = presentation { return config }
-        return nil
-    }
-    var tagFilter: Tag? {
-        if case .search(_, let tag) = presentation { return tag }
+        if case .search(let config) = presentation { return config }
         return nil
     }
     var flow: PaletteFlow? {
@@ -50,8 +45,6 @@ final class CommandPalette {
             if query != oldValue {
                 selectedID = nil
                 queryRevision += 1
-                // Any change of the text, also one that is not a key press, puts the caret back in the text.
-                if let flow = flow?.receiving(.toText) { presentation = .flow(flow) }
             }
         }
     }
@@ -84,7 +77,6 @@ final class CommandPalette {
 
     var placeholder: String {
         if let flow { return flow.placeholder }
-        if let tagFilter { return "Topics with \(tagFilter)" }
         return current?.placeholder ?? ""
     }
 
@@ -136,7 +128,7 @@ final class CommandPalette {
     private func buildResults() -> PickList<PaletteItem> {
         if let flow { return flowResults(flow) }
         guard let catalog else { return .empty }
-        return catalog.list(sourceButtons.filter(selection.contains), query: query, tagFilter: tagFilter,
+        return catalog.list(sourceButtons.filter(selection.contains), query: query,
                             rules: current?.rules ?? .standard, order: current?.order ?? .grouped)
     }
 
@@ -148,7 +140,6 @@ final class CommandPalette {
     func actions(for row: PickRow<PaletteItem>) -> [PaletteAction] {
         guard let item = row.pick.payload else { return [] }
         if flow != nil || row.kind == .command { return [.jumpTo] }
-        if case .tag = item.ref { return [.jumpTo] }
         var actions: [PaletteAction] = [.jumpTo]
         if store?.canChangeRead(.read, in: item.readTarget) == true { actions.append(.markRead) }
         if store?.canChangeRead(.unread, in: item.readTarget) == true { actions.append(.markUnread) }
@@ -160,7 +151,6 @@ final class CommandPalette {
                 if store.link.features.contains(.topicWindows) { actions.append(.newWindowIn) }
                 actions += [.rename, .setTopicNote]
                 if topic.note != nil { actions.append(.clearTopicNote) }
-                if store.topicConfig.tags != nil { actions.append(.editTags) }
                 actions.append(topic.isPinned ? .unpinTopic : .pinTopic)
                 if store.boardPresence(of: .topic(id)) == false { actions.append(.unbench) }
                 if store.canBench(.topic(id)) { actions.append(.bench) }
@@ -191,7 +181,7 @@ final class CommandPalette {
             if let pinned = store?.pinState(of: .boardSession(id)) { actions += [pinned ? .unpinTopic : .pinTopic] }
             if store?.canBench(.boardSession(id)) == true { actions += [.bench] }
             actions += benchLineActions(for: .boardSession(id))
-        case .choice, .command, .tag: break
+        case .choice, .command: break
         }
         if !item.path.isEmpty { actions += [.copyFolder]; if store?.link.isOnThisMac == true { actions += [.revealFolder] } }
         if item.target != nil { actions += [.copyTmuxTarget] }
@@ -217,7 +207,6 @@ final class CommandPalette {
                       store?.records.first(where: { $0.id == id })?.sessions.isEmpty == false else { return "Go to Topic" }
                 return "Reopen Topic"
             case .settled: return "Reopen Topic"
-            case .tag: return flow == nil ? "Show its Topics" : "Choose Tag"
             case .session, .topicSession:
                 if case .boardSession = item.ref { return "Reopen Session" }
                 return "Switch to Session"
@@ -238,7 +227,6 @@ final class CommandPalette {
         case .addSessionToTopic: return "Add a Session"
         case .newWindowIn: return "New Window in…"
         case .rename: return "Rename"
-        case .editTags: return "Edit Tags…"
         case .setTopicNote: return "Set Topic Note"
         case .clearTopicNote: return "Clear Topic Note"
         case .settleTopic: return "Settle"
@@ -319,8 +307,6 @@ final class CommandPalette {
     func back() {
         guard query.isEmpty else { return }
         if showsActions { showsActions = false; return }
-        if receiveChipKey(.deleteBackward(textIsEmpty: true)) { return }
-        if case .search(let config, _?) = presentation { presentation = .search(config); selectedID = nil; return }
         // At the first step ⌫ does nothing: a typo never closes the palette, only ⎋ does.
         guard !history.isEmpty else { return }
         invocation = UUID()
@@ -384,12 +370,6 @@ final class CommandPalette {
             else if choice == .accept { acceptSelected() } else { accept(choice) }
             return
         }
-        if action == .jumpTo, case .tag(let tag) = item.ref, let current {
-            presentation = .search(current, tagFilter: tag)
-            query = ""
-            selectedID = nil
-            return
-        }
         switch action {
         case .jumpTo:
             if case .command(let command) = item.ref {
@@ -406,7 +386,6 @@ final class CommandPalette {
                 if let window = EntryWindow.ofSession(session.windows) { store.select(window) }
             case .sessionPath(let target): store.openDirectory(target)
             case .boardSession(let id): store.reopenBoardSession(id, .reopen)
-            case .tag: break
             case .choice: break
             case .command: break
             }
@@ -456,7 +435,6 @@ final class CommandPalette {
             return false
         }
         if trigger == Self.escape { escape(); return true }
-        if let editor = event.window?.firstResponder as? NSTextView, handleChipKey(trigger, editor: editor) { return true }
         if trigger == KeyTrigger(modifiers: [], key: .special(.backspace)), query.isEmpty {
             back()
             return true
@@ -521,7 +499,6 @@ final class CommandPalette {
     func move(_ delta: Int, in list: PickList<PaletteItem>) {
         let rows = list.rows.filter { $0.pick.payload != nil }
         guard !rows.isEmpty else { return }
-        if let flow = flow?.receiving(.toText) { presentation = .flow(flow) }
         let current = rows.firstIndex { $0.id == selected(in: list)?.id } ?? 0
         selectedID = rows[(current + delta + rows.count) % rows.count].id
         showsActions = false

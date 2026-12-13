@@ -139,7 +139,6 @@ final class LiveHostCLITests: XCTestCase {
         // The phone's commands, as it runs them over SSH, against this test's tmux server.
         let work = home + "/work/app"
         _ = try raw(prefix + "mkdir -p \"$HOME/.config/muxify\" " + Tmux.shellQuote(work)
-                    + " && printf 'topics:\\n  tags:\\n    backend: {}\\n' > \"$HOME/.config/muxify/config.yaml\""
                     + " && git -C " + Tmux.shellQuote(work) + " init -q"
                     + " && tmux -f /dev/null new-session -d -s main -c \"$HOME\"")
         struct Run { let status: Int32; let output: String }
@@ -170,7 +169,6 @@ final class LiveHostCLITests: XCTestCase {
         _ = try json(["topic", "rename", "Renamed live", "--topic", topic, "--json"], naming: topic)
         _ = try json(["topic", "note", "A live note", "--topic", topic, "--json"], naming: topic)
         _ = try json(["topic", "note", "--clear", "--topic", topic, "--json"], naming: topic)
-        _ = try json(["topic", "tag", "set", "backend", "--topic", topic, "--json"], naming: topic)
         _ = try json(["topic", "add-session", work, "--topic", topic, "--json"], naming: topic)
         _ = try json(["topic", "session-paths", "--topic", topic, "--json"], naming: topic)
         _ = try json(["topic", "settle", "--topic", topic, "--json"], naming: topic)

@@ -153,7 +153,12 @@ final class StateDatabaseTests: XCTestCase {
         var expected = ["id"] + TopicTable.columns
         expected.insert("outcome", at: 3)
         expected.insert("guest", at: 9)
-        XCTAssertEqual(columns, expected, "the dead outcome and guest columns stay, since a migration never drops one")
+        expected.append("tags")
+        XCTAssertEqual(columns, expected, "the dead outcome, guest and tags columns stay, since a migration never drops one (ADR 0132)")
+        try connection.execute("INSERT INTO topics (id) VALUES ('no-tags')")
+        XCTAssertEqual(try connection.query("SELECT tags FROM topics WHERE id = 'no-tags'") { $0.text(0) ?? "" }, ["[]"],
+                       "an insert that leaves the column out gets its default")
+        try connection.execute("DELETE FROM topics WHERE id = 'no-tags'")
         XCTAssertEqual(try connection.query("SELECT name FROM pragma_table_info('open_places') ORDER BY cid") { $0.text(0) ?? "" },
                        ["id", "order"])
         try connection.execute("INSERT INTO topics (id, slug) VALUES ('a', 'same'), ('b', 'same')")
@@ -182,13 +187,11 @@ final class StateDatabaseTests: XCTestCase {
         var b = TopicRecord(id: "b", title: "B")
         b.order = 1
         b.isPinned = true
-        b.tags = [Tag(name: "backend")!, Tag(name: "ops")!]
         b.note = "Bisect"
         XCTAssertEqual(contents.records, [a, b])
         XCTAssertEqual(try paths.withStateDatabase { try $0.query("SELECT id FROM topics WHERE guest = 1") { $0.text(0) ?? "" } }, ["a"],
                        "the Guest mark of an old file stays in its column, for the import of the line and for an older build")
         XCTAssertEqual(contents.benchLine, -1, "an Open Place of an older Muxify is no card: the line is the one that the import wrote")
-        XCTAssertEqual(try paths.storedJSON("b", "tags"), .array([.string("backend"), .string("ops")]))
     }
 
     func testTheImportSkipsAnInvalidEntryAndARepeatedIDWithAProblemLineForEach() throws {

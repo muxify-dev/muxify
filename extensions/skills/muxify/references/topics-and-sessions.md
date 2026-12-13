@@ -4,11 +4,11 @@ A Topic is one thing the user wants to get done. It groups Sessions, and its Ses
 
 ## See every Topic and Session
 
-- `muxify environment show` prints every Session in tmux order and the user's Board in the order that Muxify shows it: the Pinned cards, the In Play places, the Guests and the Bench, then the No Topic Sessions. Each card has its mark, and each Topic has its Note, Tags and state (live, Dormant or Empty). With `--json`, a card names its Sessions by id. It does not give Windows or Panes: use `topic show` for those. Use it to see which Topics are In Play, or which Agent waits for an answer.
+- `muxify environment show` prints every Session in tmux order and the user's Board in the order that Muxify shows it: the Pinned cards, the In Play places, the Guests and the Bench, then the No Topic Sessions. Each card has its mark, and each Topic has its Note and state (live, Dormant or Empty). With `--json`, a card names its Sessions by id. It does not give Windows or Panes: use `topic show` for those. Use it to see which Topics are In Play, or which Agent waits for an answer.
 
 ## See the whole Topic
 
-- `muxify topic show` prints the Topic's id, label and Tags, and each live Session's name, folder and branch. With `--json`, also its Windows, Panes and Agents.
+- `muxify topic show` prints the Topic's id and label, and each live Session's name, folder and branch. With `--json`, also its Windows, Panes and Agents.
 - `muxify topic status` prints `git status --short --branch` for each Session. Use it before you report work as done, to find changes in the other repositories of the Topic.
 - `muxify topic diff` prints one patch of the Topic's work in every Session, since each Session's base. `--stat` gives a summary. Use it to review the full change, not only your repository's part.
 - `muxify topic exec -- <command> [<argument>...]` runs the command once in the folder of each Session, all at the same time, and prints each output under a `==> <session> <==` line. It types nothing into a Pane. Use it to run the tests or the build of every repository of the Topic. `--session` runs it in one Session.
@@ -29,6 +29,6 @@ A Topic is one thing the user wants to get done. It groups Sessions, and its Ses
 
 ## Change the Topic
 
-`topic rename`, `topic note`, `topic tag`, `topic pin`, `topic move`, `topic choose-in-play` and the `mark-read` and `mark-unread` verbs change how the user sees their Topics. Run them when the user asks. `topic pin` and `topic unpin` also take a Board Session (`--board-session <id>` or `--session <name>`), and Unpin puts the card at the end of the Guests.
+`topic rename`, `topic note`, `topic pin`, `topic move`, `topic choose-in-play` and the `mark-read` and `mark-unread` verbs change how the user sees their Topics. Run them when the user asks. `topic pin` and `topic unpin` also take a Board Session (`--board-session <id>` or `--session <name>`), and Unpin puts the card at the end of the Guests.
 
 `topic settle` marks the Topic as done. Without flags it keeps the Sessions and Worktrees. With `--kill-sessions` it stops every process in them, and with `--remove-worktrees` it removes the merged Worktrees that the Topic made. Ask the user before you settle.

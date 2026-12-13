@@ -35,10 +35,8 @@ class TopicServiceTestCase: DescriptorCheckedTestCase {
         if let root { try? FileManager.default.removeItem(at: root) }
     }
 
-    fileprivate func service(tags: [String] = ["backend", "release"]) -> EnvironmentService {
-        var topics = Config.Topics()
-        topics.tags = ConfigTags(tags.map { TagDefinition(tag: Tag(name: $0)!) })
-        return EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, tools], topics: topics)
+    fileprivate func service() -> EnvironmentService {
+        EnvironmentService(paths: paths, server: server, sessionPaths: [sessionPath, tools], topics: Config.Topics())
     }
 
     fileprivate func records() throws -> [TopicRecord] { try TopicStore(paths: paths).read().records }
@@ -54,8 +52,8 @@ class TopicServiceTestCase: DescriptorCheckedTestCase {
     }
 
     /// A Topic with one Session at `path`, as the palette's New Topic makes it: an Empty Topic, then Add a Session.
-    fileprivate func topicWithSession(_ title: String, at path: String, tags: [Tag]? = nil, using service: EnvironmentService) throws -> String {
-        let id = try XCTUnwrap(change(service.handle(EnvironmentRequest(.create(title: title, tags: tags)))).topicID)
+    fileprivate func topicWithSession(_ title: String, at path: String, using service: EnvironmentService) throws -> String {
+        let id = try XCTUnwrap(change(service.handle(EnvironmentRequest(.create(title: title)))).topicID)
         _ = try change(service.handle(EnvironmentRequest(.addSession(sessionPath: path, workingCopy: .directory), target: .topic(.id(id)))))
         return id
     }
@@ -301,47 +299,21 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(try records().first?.sessions, [])
     }
 
-    func testATagChangeDuringASettleOfTheSameTopicKeepsBothWrites() throws {
-        let backend = Tag(name: "backend")!
+    func testARenameDuringASettleOfTheSameTopicKeepsBothWrites() throws {
         let id = try topicWithSession("Ship", at: sessionPath.folder.path, using: service())
         let choices = try service().settleChoices(for: .topic(.id(id))).get()
-        let tagger = service()
-        let tagged = Responses()
-        // The Settle has read the records; the Tag change commits before the Settle plans from that read and writes.
+        let renamer = service()
+        let renamed = Responses()
+        // The Settle has read the records; the rename commits before the Settle plans from that read and writes.
         let settler = EnvironmentService(paths: paths, server: Interleaving(server: server) {
-            tagged.append(tagger.handle(EnvironmentRequest(.tags(.add([backend])), target: .topic(.id(id)))))
+            renamed.append(renamer.handle(EnvironmentRequest(.rename(title: "Renamed"), target: .topic(.id(id)))))
         }, sessionPaths: [sessionPath, tools])
         _ = try change(settler.handle(EnvironmentRequest(.settle(choices: choices), target: .topic(.id(id)))))
-        XCTAssertEqual(tagged.all.count, 1, "the Tag change ran inside the Settle")
-        for response in tagged.all { _ = try change(response) }
+        XCTAssertEqual(renamed.all.count, 1, "the rename ran inside the Settle")
+        for response in renamed.all { _ = try change(response) }
         let record = try XCTUnwrap(records().first { $0.id == id })
         XCTAssertNotNil(record.settledAt, "the Settle's write landed")
-        XCTAssertEqual(record.tags, [backend], "the Tag change's write landed")
-    }
-
-    func testTagsChangeOnlyTheTagsOfTheTargetsOpenTopicAndANewTopicGetsItsTags() throws {
-        let backend = Tag(name: "backend")!, release = Tag(name: "release")!
-        let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Fix", tags: [release])))).topicID)
-        func current() throws -> TopicRecord { try XCTUnwrap(records().first { $0.id == id }) }
-        XCTAssertEqual(try current().tags, [release])
-        let before = try current()
-        XCTAssertEqual(try change(service().handle(EnvironmentRequest(.tags(.add([backend])), target: .topic(.named("Fix"))))).topicID, id)
-        XCTAssertEqual(try current().tags, [backend, release])
-        _ = try change(service().handle(EnvironmentRequest(.tags(.remove([release])), target: .topic(.id(id)))))
-        var expected = before
-        expected.tags = [backend]
-        XCTAssertEqual(try current(), expected, "a Tag change changes nothing else in the record")
-        _ = try change(service().handle(EnvironmentRequest(.tags(.set([])), target: .topic(.id(id)))))
-        XCTAssertEqual(try current().tags, [])
-
-        let withSession = try topicWithSession("Live", at: sessionPath.folder.path, tags: [backend], using: service())
-        XCTAssertEqual(try records().first { $0.id == withSession }?.tags, [backend], "Add a Session keeps the Tags of the Topic")
-
-        let missing = try failure(service().handle(EnvironmentRequest(.tags(.add([backend])), target: .topic(.id("nope")))))
-        XCTAssertEqual(missing.kind, .topicUnavailable)
-        XCTAssertEqual(missing.phase, .nothingChanged)
-        let noTarget = try failure(service().handle(EnvironmentRequest(.tags(.add([backend])))))
-        XCTAssertEqual(noTarget.kind, .noTarget)
+        XCTAssertEqual(record.title, "Renamed", "the rename's write landed")
     }
 
     func testATopicNoteChangesOnlyTheNoteOfTheTargetsOpenTopicAndASettledTopicRefusesIt() throws {
@@ -359,30 +331,6 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(settled.phase, .nothingChanged)
         XCTAssertNil(try current().note)
         XCTAssertEqual(try failure(service().handle(EnvironmentRequest(.note("x")))).kind, .noTarget)
-    }
-
-    func testOnlyTheTagsTheConfigDefinesCanBeAddedAndATagItNoLongerDefinesCanStayOrGo() throws {
-        let backend = Tag(name: "backend")!, release = Tag(name: "release")!, old = Tag(name: "old")!
-        let id = try XCTUnwrap(change(service().handle(EnvironmentRequest(.create(title: "Fix", tags: [release])))).topicID)
-        func current() throws -> Set<Tag> { try XCTUnwrap(records().first { $0.id == id }).tags }
-        try TopicStore(paths: paths).write { try $0.changeTags(of: id, .add([old])) }
-
-        let undefined = try failure(service().handle(EnvironmentRequest(.tags(.add([backend, Tag(name: "bazel")!])), target: .topic(.id(id)))))
-        XCTAssertEqual(undefined.kind, .tagUndefined)
-        XCTAssertEqual(undefined.phase, .nothingChanged)
-        XCTAssertTrue(undefined.message.contains("#bazel") && undefined.message.contains("topics.tags"), undefined.message)
-        XCTAssertEqual(try current(), [old, release], "a refused change writes nothing, also not its defined Tags")
-
-        _ = try change(service().handle(EnvironmentRequest(.tags(.set([old, backend])), target: .topic(.id(id)))))
-        XCTAssertEqual(try current(), [old, backend], "a Tag the Config no longer defines stays when the change keeps it")
-        _ = try change(service().handle(EnvironmentRequest(.tags(.remove([old])), target: .topic(.id(id)))))
-        XCTAssertEqual(try current(), [backend])
-        XCTAssertEqual(try failure(service().handle(EnvironmentRequest(.tags(.add([old])), target: .topic(.id(id))))).kind, .tagUndefined,
-                       "nothing adds a Tag the Config no longer defines again")
-
-        let off = try failure(service(tags: []).handle(EnvironmentRequest(.create(title: "Untagged", tags: [backend]))))
-        XCTAssertEqual(off.kind, .tagUndefined, "with Tags off, no Tag can be added")
-        XCTAssertFalse(try records().contains { $0.title == "Untagged" }, "a refused New Topic writes no record")
     }
 
     func testForgetSettledCountsTheDaysFromTheTimeTheUserReviewed() throws {

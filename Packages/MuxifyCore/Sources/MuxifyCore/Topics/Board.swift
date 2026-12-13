@@ -1,7 +1,7 @@
 import Foundation
 
 /// The Board from one read of the records and one tmux snapshot, with every card rule applied once: each card's
-/// Sessions, mark, label, state and Tags, and the cut at the Bench line. `muxify environment show` encodes it and the
+/// Sessions, mark, label, and state, and the cut at the Bench line. `muxify environment show` encodes it and the
 /// Sidebar draws it, so the two cannot disagree.
 public struct Board {
     /// A Topic or a Board Session, live or Dormant, as its card shows it.
@@ -20,8 +20,6 @@ public struct Board {
         public let sessions: [String]
         /// A Board Session is live or Dormant, never Empty.
         public let state: TopicState
-        /// In Config order, then the Tags the Config no longer defines. None with Tags off, and none on a Board Session.
-        public let tags: [ShownTag]
 
         public var id: TopicGroupID {
             switch subject {
@@ -76,14 +74,13 @@ public struct Board {
                 let sessions = TopicSessionOrder.firstWindows(windows, record: nil, order: topics.sessionOrder).map(\.sessionID)
                 return Card(subject: .session(boardSession), label: windows.first?.sessionName ?? boardSession.name,
                             mark: marks.card(sessions: sessions).map(CardMark.agent), sessions: sessions,
-                            state: sessions.isEmpty ? .dormant : .live, tags: [])
+                            state: sessions.isEmpty ? .dormant : .live)
             case .topic(let record):
                 let sessions = TopicSessionOrder.firstWindows(members[.topic(record.id)] ?? [], record: record, order: topics.sessionOrder)
                     .map(\.sessionID)
                 return Card(subject: .topic(record), label: labels.label(of: record),
                             mark: CardMark(unread: record.isUnread, agent: marks.card(sessions: sessions)), sessions: sessions,
-                            state: TopicState(record: record, hasLiveSession: !sessions.isEmpty),
-                            tags: topics.tags?.shown(record.tags) ?? [])
+                            state: TopicState(record: record, hasLiveSession: !sessions.isEmpty))
             }
         }
         self.labels = labels

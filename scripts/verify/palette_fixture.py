@@ -15,16 +15,9 @@ SHELL = '/bin/zsh -f'
 
 
 class PaletteFixture(unittest.TestCase):
-    # The YAML of `topics.tags`: Tag name to its value, in Config order. Empty leaves Tags off.
-    TAGS = {}
-
     @classmethod
-    def config_text(cls, tags=None):
-        tags = cls.TAGS if tags is None else tags
-        text = 'sessions:\n  paths:\n    - path: ' + str(cls.project) + '\n'
-        if tags:
-            text += 'topics:\n  tags:\n' + ''.join('    %s: %s\n' % (name, value) for name, value in tags.items())
-        return text
+    def config_text(cls):
+        return 'sessions:\n  paths:\n    - path: ' + str(cls.project) + '\n'
 
     @classmethod
     def setUpClass(cls):

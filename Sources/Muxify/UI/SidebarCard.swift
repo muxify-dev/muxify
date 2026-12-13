@@ -195,7 +195,6 @@ struct CardHeader<Details: View>: View {
     let summary: String
     /// The room the action in the card's bottom-right corner takes, so the last line of a closed card stops before it.
     var cornerWidth: CGFloat = 0
-    var tags: CardTags? = nil
     /// The Topic Note. Every card shows it whole on its own line, softer on a closed card.
     var note: String? = nil
     /// The characters of the title and of the Note that a search matched, as the card marks them.
@@ -210,30 +209,10 @@ struct CardHeader<Details: View>: View {
     @Environment(\.wrapsCardTitles) private var wrapsTitle
     /// The title line's frame in the header, where a click tool such as Homerow clicks in place of the header's centre.
     @State private var titleLine: CGRect = .zero
-    /// The title line's width, and the width of the Hint and of the marks after the title, for a title that shares its
-    /// first line with Tag chips.
-    @State private var titleLineWidth: CGFloat = 0
-    @State private var hintWidth: CGFloat = 0
-    @State private var titleLineEnd: CGFloat = 0
 
     private static var space: String { "card-header" }
 
     private var showsSummary: Bool { !isOpen && !summary.isEmpty }
-
-    /// Tag Marks and Tag chips sit in the right corner of the title's first line, after the Pin mark.
-    private var tagsInTitleLine: CardTags? {
-        guard let tags, tags.placement == .corner || tags.placement == .title else { return nil }
-        return tags
-    }
-
-    /// With Tag chips in the title line, a long title wraps under them at the full card width, which SwiftUI's
-    /// `Text` cannot do: the title is cut into its first line and the rest.
-    private var titleLines: (first: String, rest: String)? {
-        guard wrapsTitle, tags?.placement == .title, titleLineWidth > 0 else { return nil }
-        // The gaps after the title, after the Hint and before the marks; 2 points against rounding.
-        let room = titleLineWidth - hintWidth - titleLineEnd - 3 * 5 - 2
-        return TitleLines.split(title, font: typography.nsFont(for: .session), width: room)
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -245,8 +224,6 @@ struct CardHeader<Details: View>: View {
                             .font(typography.font(for: .session))
                             .lineLimit(wrapsTitle ? nil : 1)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else if let titleLines {
-                        Text(titleLines.first).font(typography.font(for: .session)).fixedSize()
                     } else {
                         Text(title)
                             .font(typography.font(for: .session))
@@ -258,26 +235,19 @@ struct CardHeader<Details: View>: View {
                         .alignmentGuide(.titleLine) { $0[VerticalAlignment.center] }
                 }
                 if let hintTarget {
-                    CardHintSlot(target: hintTarget).onGeometryChange(for: CGFloat.self) { $0.size.width } action: { hintWidth = $0 }
+                    CardHintSlot(target: hintTarget)
                 }
                 Spacer(minLength: 0)
                 HStack(alignment: .titleLine, spacing: 5) {
                     // The Hint badge takes the mark's place while it shows.
                     if isPinned { PinMark().modifier(HintHidesMark(target: hintTarget)) }
-                    if let tagsInTitleLine { CardTagsSlot(tags: tagsInTitleLine) }
                     // Keeps the title clear of the label, which `cardCornerLabel` shows as its own accessibility element.
                     if let cornerLabel { CardCornerLabelText(label: cornerLabel).hidden() }
                 }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleLineEnd = $0 }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { titleLineWidth = $0 }
             .padding(.trailing, !isOpen && summary.isEmpty && cornerLabel == nil ? cornerWidth : 0)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { titleLine = $0 }
-            if titleMarks.isEmpty, let rest = titleLines?.rest, !rest.isEmpty {
-                Text(rest).font(typography.font(for: .session)).fixedSize(horizontal: false, vertical: true)
-            }
             HStack(spacing: 5) {
-                if let tags, tags.placement == .line { CardTagsSlot(tags: tags) }
                 details()
             }
             if let note {

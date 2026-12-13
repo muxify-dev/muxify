@@ -3,7 +3,7 @@
 The user groups Sessions into Topics. Each Topic is a card in the Sidebar. Cards above the Bench line are on the Board; cards below it wait on the Bench. Settled Topics go to the Settled group, and Reopen brings them back with their Windows.
 
 Suites: `topics_cards_sidebar` `sidebar_layout` `topics_bench_sidebar` `perf_redraw` `topics_board_journey` `topics_option_sidebar` `tmux_events` `perf_tmux_refresh` `window_order_sidebar` `topics_worktrees_sidebar` `topics_unread`
-Guards: `Sources/Muxify/Topics/*` `Sources/Muxify/UI/Bench*` `Sources/Muxify/UI/Board*` `Sources/Muxify/UI/SidebarCard*` `Sources/Muxify/UI/CardTags.swift` `Sources/Muxify/UI/TopicGroupBlock.swift` `Sources/Muxify/UI/TopicMembershipMenu.swift` `Sources/Muxify/UI/DropPlacement+Topics.swift` `Sources/Muxify/UI/ListDrag.swift` `Sources/Muxify/UI/Pill.swift` `Sources/Muxify/Workspace/WorkspaceStore*` `Sources/MuxifyCLI/Topic*` `scripts/verify/topics_sidebar.py` `scripts/verify/topic_records.py`
+Guards: `Sources/Muxify/Topics/*` `Sources/Muxify/UI/Bench*` `Sources/Muxify/UI/Board*` `Sources/Muxify/UI/SidebarCard*` `Sources/Muxify/UI/TopicGroupBlock.swift` `Sources/Muxify/UI/TopicMembershipMenu.swift` `Sources/Muxify/UI/DropPlacement+Topics.swift` `Sources/Muxify/UI/ListDrag.swift` `Sources/Muxify/UI/Pill.swift` `Sources/Muxify/Workspace/WorkspaceStore*` `Sources/MuxifyCLI/Topic*` `scripts/verify/topics_sidebar.py` `scripts/verify/topic_records.py`
 
 ## Sub-features
 
@@ -15,7 +15,6 @@ Guards: `Sources/Muxify/Topics/*` `Sources/Muxify/UI/Bench*` `Sources/Muxify/UI/
 - `overflow` shows the `N more below` pill when the Board does not fit (`sidebar_layout`).
 - `reopen-at-launch` Reopens Dormant Topics at launch with `topics.reopen_at_launch` (`topics_board_journey`).
 - `session-order` orders a Topic's Sessions by creation or as the user moved them (a row of the `gesture:row-drag` check in `window_order_sidebar`).
-- `tags` shows Tag Marks and Tag chips on cards. `SidebarViewTests` proves each placement in a hosted window.
 - `worktrees` makes a Worktree Topic and adds Session Paths in Worktrees (`topics_worktrees_sidebar`).
 - `topic-unread` keeps a Topic's Unread mark without Agents (`topics_unread`). The App Harness proves the reads on a visit and the Empty Topic page, the Sessions mode list, the Bench line and Go to Session (`AppKeysAndVisitsTests`).
 

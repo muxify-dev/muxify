@@ -30,9 +30,8 @@ final class EnvironmentSnapshotTests: XCTestCase {
 
     private func snapshot(_ records: [TopicRecord], benchLine: Double? = nil, boardSessions: [BoardSession] = [], windows: [TmuxWindow],
                           agents: [AgentPane] = [],
-                          inPlay: Int = 3, tags: ConfigTags? = nil) -> EnvironmentSnapshot {
-        var topics = Config.Topics()
-        topics.tags = tags
+                          inPlay: Int = 3) -> EnvironmentSnapshot {
+        let topics = Config.Topics()
         // Without a stored line, the line goes after the first `inPlay` cards that are not Pinned.
         let line = BenchLineFixture(records: records, boardSessions: boardSessions, above: inPlay)
         let panes = agents.enumerated().map { index, agent in
@@ -289,19 +288,6 @@ final class EnvironmentSnapshotTests: XCTestCase {
                              agents: [AgentPane(session: "$1", status: .working), AgentPane(session: "$2", status: .blocked)])
         XCTAssertEqual(topicCard("a", in: shown)?.mark, .agent(.blocked))
         XCTAssertEqual(shown.sessions.map(\.mark), [.agent(.working), .agent(.blocked)])
-    }
-
-    func testATagThatTheConfigNoLongerDefinesStaysOnTheTopicButNotAtTheTop() throws {
-        let backend = try XCTUnwrap(Tag(name: "backend")), ui = try XCTUnwrap(Tag(name: "ui")), old = try XCTUnwrap(Tag(name: "old"))
-        let tags = ConfigTags([TagDefinition(tag: backend, color: .single(.system(.orange))),
-                               TagDefinition(tag: ui, color: .pair(light: .rgb(red: 0x11, green: 0x22, blue: 0x33), dark: .system(.blue)))])
-        var record = topic("a", order: 0)
-        record.tags = [old, backend]
-        let shown = snapshot([record], windows: [], tags: tags)
-        XCTAssertEqual(topicCard("a", in: shown)?.topic.tags, [backend, old], "Config order, then the Tags it no longer defines")
-        XCTAssertEqual(shown.tags.map(\.name), ["backend", "ui"])
-        XCTAssertEqual(shown.tags.map(\.color), [.init(light: "orange", dark: "orange"), .init(light: "#112233", dark: "blue")],
-                       "always a light and dark pair")
     }
 
     func testSessionsAreEachLiveSessionOnceInTmuxOrder() {

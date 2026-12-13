@@ -50,7 +50,7 @@ public struct LegacyUnpinned: Encodable, Equatable, Sendable {
 /// Topics among the Pinned cards, a live Pinned Board Session as a No Topic Session in `no_topic`. A fill of that place
 /// fails, because it is not open (`BoardForm.command`).
 public struct LegacySnapshot: Encodable, Equatable, Sendable {
-    public var tags: [EnvironmentSnapshot.DefinedTag]
+    public var tags = RetiredTags()
     public var sessions: [EnvironmentSnapshot.Session]
     public var pinned: [EnvironmentSnapshot.Card]
     public var unpinned: LegacyUnpinned
@@ -66,7 +66,6 @@ public struct LegacySnapshot: Encodable, Equatable, Sendable {
         switch snapshot.unpinned {
         case .benchLine(let cardsAbove, let cardsBelow): (above, below) = (cardsAbove, cardsBelow)
         }
-        tags = snapshot.tags
         sessions = snapshot.sessions
         if withoutBoard {
             func isDormant(_ card: EnvironmentSnapshot.Card) -> Bool { if case .dormantSession = card { true } else { false } }

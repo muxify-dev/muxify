@@ -27,14 +27,14 @@ final class EnvironmentSnapshotTextTests: XCTestCase {
             $2\tnotes\t\t
             $3\ttools\tworking\t
             Pinned
-            topic\tp\tPinned\tdormant\t\t\t
+            topic\tp\tPinned\tdormant\t\t
             Above the Bench line
-            topic\ta\tFix it\tlive\tblocked\t#backend #release\tgame/fix
+            topic\ta\tFix it\tlive\tblocked\tgame/fix
             session\t$3\ttools\tworking
             dormant session\tboard-1\tchores
             Bench line
             Below the Bench line
-            topic\tb\tUntitled 1\tempty\tunread\t\t
+            topic\tb\tUntitled 1\tempty\tunread\t
             No Topic
             $2\tnotes
 

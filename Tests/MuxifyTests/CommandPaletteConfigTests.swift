@@ -130,7 +130,7 @@ final class CommandPaletteConfigTests: XCTestCase {
         """)
         XCTAssertEqual(config.commandPalettes.map(\.name), ["Go to…", "Everything", "One kind"])
         XCTAssertEqual(config.commandPalettes.map(\.rules.show), [[.topic, .session, .sessionPath, .worktree], RowKind.all, [.agent]])
-        let every = "topic, settled, session, topic-session, session-path, worktree, muxify-worktree, window, agent, command or tag"
+        let every = "topic, settled, session, topic-session, session-path, worktree, muxify-worktree, window, agent or command"
         XCTAssertEqual(config.problems, [
             ConfigProblem(path: root, line: 12, message: "Command Palette show: expected " + every),
             ConfigProblem(path: root, line: 15, message: "Command Palette show: expected a list of " + every),
@@ -168,8 +168,6 @@ final class CommandPaletteConfigTests: XCTestCase {
           move:
             show: [topic]
             order: ranked
-          tags:
-            show: []
           move_session:
             tiebreak: [frecency]
           worktree_start:
@@ -179,14 +177,13 @@ final class CommandPaletteConfigTests: XCTestCase {
         """)
         XCTAssertEqual(config.problems, [
             ConfigProblem(path: root, line: 2, message: "unknown pick list \"add_sesion\": expected add_session, move, move_session, "
-                          + "tags, worktree_start, new_worktree, remove_worktree, start_session or new_folder"),
+                          + "worktree_start, new_worktree, remove_worktree, start_session or new_folder"),
             ConfigProblem(path: root, line: 5, message: "pick_lists.add_session.show: expected session, topic-session, session-path or worktree"),
             ConfigProblem(path: root, line: 8, message: "unknown key \"pick_lists.move.order\""),
-            ConfigProblem(path: root, line: 10, message: "pick_lists.tags.show: expected a list of tag"),
-            ConfigProblem(path: root, line: 12, message: "pick_lists.move_session.tiebreak: expected open, running, visit, activity or length"),
-            ConfigProblem(path: root, line: 16, message: "pick_lists.start_session.show: expected session-path or worktree"),
+            ConfigProblem(path: root, line: 10, message: "pick_lists.move_session.tiebreak: expected open, running, visit, activity or length"),
+            ConfigProblem(path: root, line: 14, message: "pick_lists.start_session.show: expected session-path or worktree"),
         ])
-        for list in [ActionList.addSession, .move, .tags, .moveSession, .startSession] {
+        for list in [ActionList.addSession, .move, .moveSession, .startSession] {
             XCTAssertEqual(config.rules(for: list), .standard, "\(list)")
         }
         XCTAssertEqual(config.rules(for: .worktreeStart), PickRules(show: [.command]), "a good entry applies beside bad ones")

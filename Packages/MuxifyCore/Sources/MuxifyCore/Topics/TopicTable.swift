@@ -3,9 +3,10 @@ import Foundation
 /// The Topic records, the Bench line and the Board Sessions in the state database: the `topics`, `bench_line` and
 /// `board_sessions` tables, how a record maps to a row, and the one-time import of `topics.json`.
 enum TopicTable {
-    /// One row for each Topic, keyed by its id. Each scalar field has a column; `sessions` and `tags` are JSON text,
+    /// One row for each Topic, keyed by its id. Each scalar field has a column; `sessions` is JSON text,
     /// written whole. The slug is not UNIQUE: two Topics made at the same moment may share one. No build writes
-    /// `outcome` now, and it stays because an older build still reads it.
+    /// `outcome` or `tags` now, and they stay because an older build still reads them. `tags` keeps what the user
+    /// set there, and its default `'[]'` keeps an insert valid (ADR 0132).
     static let migration = StateDatabase.Migration(
         """
         CREATE TABLE topics (
@@ -62,7 +63,7 @@ enum TopicTable {
 
     /// The columns of a record besides `id`, in the order `values(of:)` gives them.
     static let columns = ["title", "slug", "order", "created_at", "settled_at", "session_order",
-                          "pinned", "unread", "note", "sessions", "tags"]
+                          "pinned", "unread", "note", "sessions"]
 
     private static let quoted = columns.map { "\"\($0)\"" }
 
@@ -81,12 +82,11 @@ enum TopicTable {
             "unread": SQLiteValue(record.isUnread),
             "note": SQLiteValue(record.note),
             "sessions": .text(json(record.sessions)),
-            "tags": .text(json(record.tags.sorted().map(\.name))),
         ]
     }
 
-    /// The record that a row holds. A `sessions` or `tags` value that is not a JSON array reads as empty, and a tag
-    /// that is not a Tag is left out, so a row that `sqlite3` changed by hand still reads.
+    /// The record that a row holds. A `sessions` value that is not a JSON array reads as empty, so a row that
+    /// `sqlite3` changed by hand still reads.
     static func record(id: String, _ values: [String: SQLiteValue]) -> TopicRecord {
         var record = TopicRecord(id: id, title: values["title"]?.text, slug: values["slug"]?.text)
         record.order = values["order"]?.real
@@ -97,7 +97,6 @@ enum TopicTable {
         record.isUnread = values["unread"]?.isTrue ?? false
         record.note = values["note"]?.text
         record.sessions = decoded([JSONValue].self, values["sessions"]) ?? []
-        record.tags = Set((decoded([JSONValue].self, values["tags"]) ?? []).compactMap { $0.string.flatMap(Tag.init(typed:)) })
         return record
     }
 

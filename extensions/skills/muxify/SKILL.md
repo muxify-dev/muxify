@@ -23,7 +23,7 @@ The other Sessions, Windows and Agents belong to the user or to other Agents tha
 - `topic settle` and `topic forget`, most of all with `--kill-sessions` or `--remove-worktrees`.
 - `worktree remove`, most of all with `--kill` or `--force`.
 
-The Topic's title, Note, Tags, Pin, In Play order, and Read or Unread marks are how the user arranges their day. Change them when the user asks.
+The Topic's title, Note, Pin, In Play order, and Read or Unread marks are how the user arranges their day. Change them when the user asks.
 
 ## Tasks
 

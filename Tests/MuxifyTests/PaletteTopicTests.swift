@@ -122,19 +122,6 @@ final class PaletteTopicTests: XCTestCase {
         XCTAssertFalse(store.palette.isOpen, "the start step did not close once the Session was added")
     }
 
-    func testWithTagsInTheConfigAndNoTagPlacementNoCardShowsTagsAndEditTagsIsStillOffered() async throws {
-        let tags = "topics:\n  tags:\n    work: {color: blue}\n    personal: {}\n"
-        for placement in ["", "sidebar:\n  tag_placement: corner\n"] {
-            let app = try AppHarness(self, config: tags + placement, topics: [AppHarness.topic("tagged", tags: ["work"])])
-            try await app.recordsRead()
-            let store = app.store
-            let row = try XCTUnwrap(store.board.rows.first { $0.id == .topic("tagged") })
-            XCTAssertEqual(store.cardTags(row) == nil, placement.isEmpty, "with \(placement.isEmpty ? "no" : "a") tag_placement")
-            store.showTopic(.topic("tagged"))
-            XCTAssertTrue(store.palette.commands.contains(.editTags), "Edit Tags… is not offered")
-        }
-    }
-
     // MARK: Commands on the Active Topic
 
     func testTheTopicStepsOfCommandsGoBackToTheSearchAndWriteNothing() async throws {

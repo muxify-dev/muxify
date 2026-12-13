@@ -370,7 +370,7 @@ extension TopicFailure {
     /// and `topic_empty` are not here, because a tmux server that does not run gives them too.
     static let refusalKinds: Set<Kind> = [
         .topicUnavailable, .topicMembershipChanged, .topicAmbiguous, .sourceHasNoTopic, .noTarget, .unsupported,
-        .sessionPathUnavailable, .duplicateSession, .tagUndefined, .branchUnavailable, .branchCheckedOut, .chooseSession,
+        .sessionPathUnavailable, .duplicateSession, .branchUnavailable, .branchCheckedOut, .chooseSession,
         .topicsUnavailable, .sessionNameInvalid, .panesChanged, .cardAtEnd, .sessionAtEnd, .cardHidden, .windowNotInSession,
         .cardNotInPlay, .cardNotBenched, .cardNotAboveLine, .cardNotBelowLine, .cardPinned, .placeNotOpen, .worktreeExists, .worktreeUnavailable,
         .worktreeAmbiguous, .worktreeInUse, .worktreeHasChanges, .worktreeSetupInvalid, .worktreeNameInvalid,

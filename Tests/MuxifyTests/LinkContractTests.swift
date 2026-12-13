@@ -206,7 +206,7 @@ final class LinkContractTests: XCTestCase {
                 }
                 seen += try await records()
             }
-            try await step("create", .create(title: "Ship it", tags: nil), nil)
+            try await step("create", .create(title: "Ship it"), nil)
             let topic = try await side.link.writeTopics { $0.records.first?.id ?? "" }
             try await step("new window", .newWindow(command: nil), .window(WindowID(rawValue: "@0")!))
             try await step("move to the Topic", .move(to: .topic(.id(topic))), .session(SessionID(rawValue: "$1")!))

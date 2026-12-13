@@ -842,7 +842,7 @@
     "swift": [
       "PaletteBoardTests.testChooseUnbenchedChecksTheCardsThenGivesEachCheckedCardAPosition"
     ],
-    "asserts": "Choose Unbenched lists the cards that are not Pinned in Board order with those above the line checked, #tag narrows, Space and a press check, then each Position step lists the cards left, Back goes back one, and the cards land above the line in Position order"
+    "asserts": "Choose Unbenched lists the cards that are not Pinned in Board order with those above the line checked, a query narrows, Space and a press check, then each Position step lists the cards left, Back goes back one, and the cards land above the line in Position order"
   },
   "palette_choose_unbenched.PaletteChooseUnbenched.test_command_return_on_a_position_gives_the_cards_with_none_their_list_order_and_ends": {
     "swift": [
@@ -969,25 +969,6 @@
     ],
     "asserts": "Add a Session, Settle, Forget and Rename Topic each open their step, Back goes back to the search, and nothing is sent or written"
   },
-  "palette_goto_tags.PaletteGoToTags.test_return_on_a_tag_row_filters_by_the_tag_and_back_removes_the_filter": {
-    "swift": [
-      "PaletteTagsTests.testReturnOnATagRowInGoToFiltersByTheTagAndBackRemovesTheFilter"
-    ],
-    "asserts": "a press on a Tag row in Go to\u2026 makes the Tag filter, clears the query, lists exactly the Topics with the Tag, Settled too, and Back removes the filter and the breadcrumb"
-  },
-  "palette_goto_tags.PaletteGoToTags.test_tags_show_their_name_and_a_tag_with_no_topic_or_no_definition_is_not_listed": {
-    "swift": [
-      "GoToTests.testALoneHashListsTheNameOfEachConfigTagThatATopicHasAndNoOtherTag",
-      "PaletteTagsTests.testATopicRowShowsItsConfigTagsAsChipsInTheirConfigColour"
-    ],
-    "asserts": "A lone hash lists by name only the config Tags that a Topic has."
-  },
-  "palette_goto_tags.PaletteGoToTags.test_the_tags_section_comes_after_topics_and_only_for_a_query": {
-    "swift": [
-      "GoToTests.testATagIsARowForAQueryAndItsFilterListsOnlyItsTopicsOpenAndSettled"
-    ],
-    "asserts": "both: no Tag row on an empty query, sections topics then tags, count trailing, tag chip on the Topic row; wiring kept by test_return_on_a_tag_row_filters_by_the_tag_and_back_removes_the_filter"
-  },
   "palette_next_topic.PaletteNextTopic.test_settle_of_the_last_card_opens_the_first_card_above_the_bench_line": {
     "swift": [
       "BenchTests.testTheNextTopicIsTheNextCardThatShowsElseTheFirstInPlayCard"
@@ -1007,61 +988,6 @@
       "TopicServiceTests.testSettleKillsOrKeepsEachSessionAsChosen"
     ],
     "asserts": "the next Topic after a card is the card below it; after Settle the app goes to the next Topic's entry Window at its next read; Settle kills the chosen Sessions. The journey proves the Settle note and the move to the next (Dormant) Topic in the app"
-  },
-  "palette_tags.PaletteTags.test_a_lone_hash_in_new_topic_suggests_every_config_tag_in_config_order_with_no_topic_too": {
-    "swift": [
-      "PaletteTagsTests.testALoneHashInNewTopicListsEveryConfigTagInConfigOrderAlsoTheOnesNoTopicHas"
-    ],
-    "asserts": "A lone hash in New Topic lists every config Tag in config order, also Tags no Topic has."
-  },
-  "palette_tags.PaletteTags.test_an_empty_edit_tags_field_removes_every_tag": {
-    "swift": [
-      "PaletteTagsTests.testEditTagsWritesTheChipsThatTheKeysLeaveAndAnEmptyFieldRemovesEveryTag"
-    ],
-    "asserts": "An empty Edit Tags field writes no Tags."
-  },
-  "palette_tags.PaletteTags.test_chip_keys_in_edit_tags_select_and_remove_tags_and_return_writes_the_rest": {
-    "swift": [
-      "PaletteTagsTests.testEditTagsWritesTheChipsThatTheKeysLeaveAndAnEmptyFieldRemovesEveryTag",
-      "PaletteChipsTests.testEditTagsChipKeysChangeTheChipsAndAnyTextChangePutsTheCaretBack"
-    ],
-    "asserts": "Chip keys select and remove chips, and Return writes the chips that are left."
-  },
-  "palette_tags.PaletteTags.test_edit_tags_keeps_a_tag_the_config_no_longer_defines_and_removes_it_but_never_adds_it": {
-    "swift": [
-      "PaletteTagsTests.testEditTagsKeepsATagTheConfigNoLongerDefinesAsAChipThatItRemovesButNeverAddsAgain"
-    ],
-    "asserts": "Edit Tags keeps an undefined Tag as a chip, can remove it, and never offers it again."
-  },
-  "palette_tags.PaletteTags.test_return_in_edit_tags_writes_the_chips_and_the_typed_tags": {
-    "swift": [
-      "PaletteTagsTests.testReturnInEditTagsWritesTheChipsInConfigOrderAndTheTypedTags"
-    ],
-    "asserts": "Edit Tags opens with the Tags as chips in Config order, Space makes a chip, and \u21a9 closes and writes the chips and the typed Tag"
-  },
-  "palette_tags.PaletteTags.test_return_in_new_topic_writes_the_title_and_the_tags": {
-    "swift": [
-      "PaletteTagsTests.testReturnInNewTopicWritesTheTitleAndTheTagsAndGoesOnToAddASession"
-    ],
-    "asserts": "in New Topic Space makes a chip, \u21a9 writes the title and the Tags through the service, and the palette goes on to Add a Session"
-  },
-  "palette_tags.PaletteTags.test_return_on_a_tag_row_makes_a_chip_and_takes_the_draft_out_of_the_field": {
-    "swift": [
-      "PaletteTagsTests.testReturnOrTabOnATagRowMakesAChipAlsoOfATagThatNoTopicHasAndTakesTheDraftOutOfTheField"
-    ],
-    "asserts": "Return on a Tag row makes a chip and takes the draft out of the field."
-  },
-  "palette_tags.PaletteTags.test_tab_on_a_tag_row_makes_a_chip_of_a_tag_that_no_record_has": {
-    "swift": [
-      "PaletteTagsTests.testReturnOrTabOnATagRowMakesAChipAlsoOfATagThatNoTopicHasAndTakesTheDraftOutOfTheField"
-    ],
-    "asserts": "Tab on a Tag row makes a chip of a Tag that no record has."
-  },
-  "palette_tags.PaletteTags.test_with_no_topics_tags_hash_is_title_text_and_edit_tags_is_gone": {
-    "swift": [
-      "PaletteTagsTests.testWithNoTopicsTagsNewTopicKeepsHashWordsInTheTitleAndEditTagsIsNotOffered"
-    ],
-    "asserts": "With no Topics, hash words stay in the New Topic title and Edit Tags is not offered."
   },
   "panels.Panels.test_maximize_marks_the_toggles_hides_the_rest_and_restore_shows_both_sides": {
     "swift": [
@@ -1629,25 +1555,6 @@
     ],
     "asserts": "a store's card lists its Sessions oldest first by default and newest first after a Config reload with topics.session_order: newest_first"
   },
-  "topics_tags_sidebar.TopicsTagsSidebar.test_an_empty_tags_format_part_hides_the_tags": {
-    "swift": [
-      "SidebarFormatTests.testTheTagsPartGivesOneItemPerTagAndAnEmptyItemShowsNoTag"
-    ],
-    "asserts": "empty item shows no tag"
-  },
-  "topics_tags_sidebar.TopicsTagsSidebar.test_by_default_no_card_shows_tags_and_edit_tags_is_still_offered": {
-    "swift": [
-      "PaletteTopicTests.testWithTagsInTheConfigAndNoTagPlacementNoCardShowsTagsAndEditTagsIsStillOffered",
-      "SidebarFormatTests.testConfigParsesTheTagsPartPerModeAndTheTagPlacement"
-    ],
-    "asserts": "with Tags in the Config and no tag_placement the card has no Tags (with corner it has), and Edit Tags\u2026 is in Commands for the Topic shown"
-  },
-  "topics_tags_sidebar.TopicsTagsSidebar.test_topic_tags_names_the_tags_of_an_agents_topic": {
-    "swift": [
-      "SidebarFormatContextTests.testTopicTagsGiveAnAgentTheTagsOfItsTopicInTheConfigsOrder"
-    ],
-    "asserts": "an Agent title Format '#{topic_tags}' from the Config expands to its Topic's Tags in Config order, '#work #personal'"
-  },
   "topics_unread.TopicsUnread.test_dormant_and_settled_records_and_all_read": {
     "swift": [
       "TopicServiceTests.testADormantAndAnOldSettledTopicTakeTheirMarksAndMarkAllAsReadClearsThem",
@@ -2097,36 +2004,6 @@
       "SidebarViewTests.testTheSettledHeaderActionOpensForgetSettledOlderThan"
     ],
     "asserts": "The action of the Settled header opens the Forget Settled Older Than\u2026 step. The fourteen days of the step are an App Harness test"
-  },
-  "topics_tags_sidebar.TopicsTagsSidebar.test_a_closed_settled_card_shows_no_tags_and_the_opened_one_shows_them_in_the_title_line": {
-    "swift": [
-      "SidebarViewTests.testAClosedSettledCardShowsNoTagsAndTheOpenedOneShowsThemInTheTitleLine"
-    ],
-    "asserts": "A closed Settled card shows no Tags, and the opened one shows its Tag Mark in its title line"
-  },
-  "topics_tags_sidebar.TopicsTagsSidebar.test_corner_tag_marks_end_the_title_line_of_a_closed_card_with_a_summary_in_config_order": {
-    "swift": [
-      "SidebarViewTests.testCornerTagMarksEndTheTitleLineOfAClosedCardWithASummaryInConfigOrder"
-    ],
-    "asserts": "A closed pinned card with a Summary shows three small Tag Marks in Config order at the right end of its title line, with the frames of the e2e check"
-  },
-  "topics_tags_sidebar.TopicsTagsSidebar.test_corner_tag_marks_end_the_title_line_of_an_open_card": {
-    "swift": [
-      "SidebarViewTests.testCornerTagMarksEndTheTitleLineOfAnOpenCard"
-    ],
-    "asserts": "The open card of the shown Topic shows its Tag Mark at the right end of its title line"
-  },
-  "topics_tags_sidebar.TopicsTagsSidebar.test_line_placement_puts_the_chips_on_their_own_line_under_the_title": {
-    "swift": [
-      "SidebarViewTests.testLinePlacementPutsTheChipsOnTheirOwnLineUnderTheTitle"
-    ],
-    "asserts": "With tag_placement: line, the chips are on their own line under the title, at its left"
-  },
-  "topics_tags_sidebar.TopicsTagsSidebar.test_title_placement_puts_the_first_tag_and_plus_n_in_the_title_line_and_a_long_title_wraps_under_them": {
-    "swift": [
-      "SidebarViewTests.testTitlePlacementPutsTheFirstTagAndPlusNInTheTitleLineAndALongTitleWrapsUnderThem"
-    ],
-    "asserts": "With tag_placement: title, the first chip and +1 are at the right end of the title line, and the long title wraps under them"
   },
   "window_parts_sidebar.WindowPartsSidebar.test_a_terminal_bell_shows_as_a_bell_symbol": {
     "swift": [

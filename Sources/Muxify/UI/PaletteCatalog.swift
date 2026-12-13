@@ -14,8 +14,6 @@ struct PaletteItem: Equatable {
         case agent(Agent)
         case choice(PaletteChoice)
         case command(PaletteCommand)
-        /// A Tag row of a search: ↩ makes it the search's Tag filter.
-        case tag(Tag)
     }
 
     let ref: Ref
@@ -25,8 +23,6 @@ struct PaletteItem: Equatable {
     var target: String?
     /// A `Resources/Logos` name, for Windows and Agents.
     var logo: String?
-    /// A Tag row's Tag colour in the Config.
-    var color: MarkColor?
     /// An Agent's Status, which its row shows as text.
     var status: AgentStatus?
     var mark: CardMark?
@@ -76,10 +72,9 @@ struct PaletteCatalog {
     /// Whether the topics Source has rows: Topics are on, in a Local App Window.
     var offersTopics: Bool { board?.topicsEnabled == true }
 
-    /// With `tagFilter`, only the Topics that have the Tag: open and Settled.
-    func list(_ sources: [PaletteSource], query: String, tagFilter: Tag? = nil, rules: PickRules,
+    func list(_ sources: [PaletteSource], query: String, rules: PickRules,
               order: PaletteOrder = .grouped) -> PickList<PaletteItem> {
-        goTo.list(sources, query: query, tagFilter: tagFilter, rules: rules, order: order, payload: goToItem) { otherSections($0, among: sources) }
+        goTo.list(sources, query: query, rules: rules, order: order, payload: goToItem) { otherSections($0, among: sources) }
     }
 
     func sections(_ sources: [PaletteSource], ranksSetAside: Bool = false) -> [PickSectionInput<PaletteItem>] {
@@ -88,7 +83,7 @@ struct PaletteCatalog {
 
     private var goTo: GoToInput {
         GoToInput(board: offersTopics ? board?.board : nil, records: records, windows: windows, sessionPaths: sessionPaths,
-                  sessionMarks: board?.sessionMarks ?? [:], tags: board?.tags, visits: visits.times,
+                  sessionMarks: board?.sessionMarks ?? [:], visits: visits.times,
                   current: selectedWindowID.map(GoToLocation.window) ?? board?.activeTopic.map(GoToLocation.page),
                   home: homeDirectory, now: now)
     }
@@ -135,8 +130,6 @@ struct PaletteCatalog {
             case .sessionPath(let directory, let name):
                 return PaletteItem(ref: .sessionPath(OpenDirectory(directory: directories[directory] ?? folders.folder(directory), name: name)),
                                    path: directory)
-            case .tag(let tag):
-                return PaletteItem(ref: .tag(tag), color: board?.tags?.definition(of: tag)?.color)
             }
         }
     }
@@ -146,7 +139,7 @@ struct PaletteCatalog {
     }
 
     private func topicFields(_ row: BoardModel.Row, type: String) -> [SearchField] {
-        [.typeWord(type)] + row.sessions.map { .label($0.baseName) } + SearchField.tags(row.tags)
+        [.typeWord(type)] + row.sessions.map { .label($0.baseName) }
     }
 
     // MARK: Sessions and SessionPaths

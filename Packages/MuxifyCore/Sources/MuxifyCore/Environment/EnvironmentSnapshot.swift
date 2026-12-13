@@ -4,26 +4,6 @@ import Foundation
 /// records and one tmux snapshot: what `muxify environment show` prints. A client draws each array in the order it
 /// comes and sorts nothing, so the card rules stay in MuxifyCore. Every missing value is encoded as null, never left out.
 public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
-    /// A Tag that the Config defines, with its colour for light and dark appearance.
-    public struct DefinedTag: Codable, Hashable, Sendable {
-        public struct Color: Codable, Hashable, Sendable {
-            /// A system colour name or `#rrggbb`.
-            public var light: String
-            public var dark: String
-        }
-
-        public var name: String
-        public var color: Color
-
-        public init(_ definition: TagDefinition) {
-            name = definition.tag.name
-            switch definition.color {
-            case .single(let color): self.color = Color(light: color.text, dark: color.text)
-            case .pair(let light, let dark): color = Color(light: light.text, dark: dark.text)
-            }
-        }
-    }
-
     /// An Agent in a Window's Pane, as a client opens its conversation (ADR 0129).
     public struct PaneAgent: Codable, Hashable, Sendable {
         public enum Phase: String, Codable, Hashable, Sendable {
@@ -96,8 +76,8 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         /// What the card shows: the title, else "Untitled N".
         public var label: String
         @EncodesNull public var note: String?
-        /// The names only, in Config order, then those that the Config no longer defines, A→Z. With Tags off, none.
-        public var tags: [Tag]
+        /// Always `[]`: the key stays for a peer that reads it (ADR 0132).
+        public var tags = RetiredTags()
         public var state: TopicState
 
         private enum CodingKeys: String, CodingKey { case id, label, note, tags, state }
@@ -181,8 +161,8 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         }
     }
 
-    /// The Tags that the Config defines, in Config order.
-    public var tags: [DefinedTag]
+    /// Always `[]`: the key stays for a peer that reads it (ADR 0132).
+    public var tags = RetiredTags()
     /// Every live Session once, in tmux order: Sessions mode.
     public var sessions: [Session]
     /// The Pinned cards, Topics and Board Sessions, in the order the user gave.
@@ -215,7 +195,6 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
             return nil
         }
 
-        tags = topics.tags?.definitions.map(DefinedTag.init) ?? []
         sessions = firsts.map { window in
             Session(id: window.sessionID, name: window.sessionName, activity: window.sessionActivity,
                     mark: marks.sessions[window.sessionID].map(CardMark.agent), topic: topic(of: window),
@@ -238,8 +217,7 @@ extension EnvironmentSnapshot.Card {
         case .session(let boardSession):
             self = card.sessions.first.map { .session($0, mark: card.mark) } ?? .dormantSession(id: boardSession.id, name: card.label)
         case .topic(let record):
-            let topic = EnvironmentSnapshot.Topic(id: record.id, label: card.label, note: record.note, tags: card.tags.map(\.tag),
-                                                  state: card.state)
+            let topic = EnvironmentSnapshot.Topic(id: record.id, label: card.label, note: record.note, state: card.state)
             self = .topic(topic, mark: card.mark, sessions: card.sessions)
         }
     }

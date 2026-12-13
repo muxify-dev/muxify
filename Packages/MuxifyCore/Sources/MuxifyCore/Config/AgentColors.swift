@@ -1,11 +1,11 @@
 import Foundation
 
-/// A macOS system color that `ui.agent_colors` and `topics.tags` can name. Each one adapts to light and dark appearance.
+/// A macOS system color that `ui.agent_colors` can name. Each one adapts to light and dark appearance.
 public enum SystemColorName: String, CaseIterable, Sendable {
     case blue, orange, red, green, yellow, purple, pink, teal, gray
 }
 
-/// The color of one kind of Agent mark, or of a Tag Mark: one color for both appearances, or one for each.
+/// The color of one kind of Agent mark: one color for both appearances, or one for each.
 public enum MarkColor: Hashable, Sendable {
     case single(Single)
     case pair(light: Single, dark: Single)

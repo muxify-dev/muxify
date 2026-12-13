@@ -102,7 +102,7 @@ final class ConfigSettingTests: XCTestCase {
             "override", "ghostty.config_file", "ghostty.theme.light", "ghostty.theme.dark", "git_view.editor", "sessions.paths", "sessions.aliases", "worktrees.root_path",
             "command_palettes", "pick_lists", "remote_environments", "sidebar.agents", "sidebar.panes",
             "sidebar.formats.topic.summary", "sidebar.formats.window.summary", "sidebar.formats.window.left",
-            "sidebar.formats.window.right", "sidebar.formats.agent.title", "agents", "update.channel", "topics.tags",
+            "sidebar.formats.window.right", "sidebar.formats.agent.title", "agents", "update.channel",
         ])
     }
 
@@ -125,8 +125,7 @@ final class ConfigSettingTests: XCTestCase {
         XCTAssertTrue(palettes.templateValue.hasPrefix("- name: Commands"))
         XCTAssertTrue(palettes.help.hasPrefix("A palette opens with its sources selected"))
         XCTAssertTrue(try XCTUnwrap(setting("sessions.aliases")).isBlock)
-        XCTAssertTrue(try XCTUnwrap(setting("topics.tags")).isBlock)
-        XCTAssertNil(setting("topics.tags.work.color"))
+        XCTAssertNil(setting("topics.tags"), "Tags are gone (ADR 0132)")
     }
 
     func testAValueFromAFixedListHasChoices() throws {
