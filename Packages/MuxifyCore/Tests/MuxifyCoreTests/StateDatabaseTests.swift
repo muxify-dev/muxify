@@ -395,6 +395,25 @@ final class StateDatabaseTests: XCTestCase {
         try history.save([entry], removing: [])
         XCTAssertEqual(stored.agentTabs(opening: requests, history: history).map(\.title), ["", "Reference"])
         XCTAssertEqual(stored.agentTabs(opening: requests, history: nil).map(\.title), ["", ""])
+        let titled = StoredBrowser(tabURLs: ["https://other.test/", "about:blank"], titles: ["Other", ""], activeTab: 1)
+        XCTAssertEqual(titled.agentTabs(opening: requests, history: history).map(\.title), ["Other", "Reference"])
+        XCTAssertEqual(titled.agentTabs(opening: requests, history: nil).map(\.title), ["Other", ""], "the stored title needs no History")
+    }
+
+    func testTabSummariesPreferTheStoredTitleToBrowserHistoryAndToNothingAndServeAChangedTitleAtOnce() throws {
+        let github = "https://github.com/", example = "https://example.com/"
+        func entry(_ url: String, _ title: String) -> HistoryEntry { HistoryEntry(key: TabURL.matchKey(url), url: url, title: title, topics: []) }
+        func window(_ titles: [String]) -> TmuxWindow {
+            TmuxWindow.fixture(id: "@1", storedBrowser: StoredBrowser(tabURLs: [github, example], titles: titles))
+        }
+        try BrowserHistoryStore(paths: paths).save([entry(github, "GitHub history"), entry(example, "Example history")], removing: [])
+        let summaries = TabSummaries(paths: paths)
+        func titles(_ window: TmuxWindow, history: Bool = true) -> [String] { summaries.tabs(of: window, history: history).map(\.title) }
+
+        XCTAssertEqual(titles(window(["GitHub stored", ""])), ["GitHub stored", "Example history"])
+        XCTAssertEqual(titles(window(["GitHub stored", ""]), history: false), ["GitHub stored", ""], "a stored title needs no History")
+        XCTAssertEqual(titles(window(["GitHub renamed", ""])), ["GitHub renamed", "Example history"], "a new title is not served from the cache")
+        XCTAssertEqual(titles(window([])), ["GitHub history", "Example history"])
     }
 
     func testTabSummariesReadBrowserHistoryOnlyForAURLWithNoTitleWhenItsWindowsTabsChange() throws {
