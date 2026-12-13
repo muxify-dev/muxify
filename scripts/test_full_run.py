@@ -52,6 +52,10 @@ class FullRunTests(unittest.TestCase):
         bin.mkdir()
         (bin/'gh').write_text('#!/bin/sh\necho "gh $*" >>"$TMP_CALLS"\ncase "$*" in *--label*|*"label list"*) echo "[]";; "-R x/y issue list"*) echo 12;; esac\nexit 0\n')
         (bin/'gh').chmod(0o755)
+        # Only the decoy that this test starts can make its full run wait. A real verify in
+        # another checkout must not stop the fixture before it writes last-run.json.
+        (bin/'pgrep').write_text('#!/bin/sh\nexec /usr/bin/pgrep -P %d "$@"\n' % os.getpid())
+        (bin/'pgrep').chmod(0o755)
         self.env = {**PROCESS, 'PATH': '%s:%s' % (bin, os.environ['PATH']), 'MUXIFY_FULL_RUN_DIR': str(self.state),
                     'MUXIFY_FULL_RUN_GH_REPO': 'x/y', 'MUXIFY_FULL_RUN_CLONE_URL': str(self.origin),
                     'MUXIFY_FULL_RUN_DRY_RUN': '1', 'MUXIFY_FULL_RUN_POLL': '1', 'MUXIFY_FULL_RUN_WAIT': '0',
