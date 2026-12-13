@@ -223,6 +223,22 @@ final class AppWindowsTests: XCTestCase {
         }
     }
 
+    @MainActor func testANewAppWindowRemembersTheRailButNotThePeek() throws {
+        try withWindows { windows, _ in
+            let first = windows.store(for: AppWindowRequest())
+            XCTAssertFalse(first.sidebarRail)
+            first.perform(.toggleSidebarRail)
+            first.perform(.peekSidebar)
+            XCTAssertEqual(first.sidebarPeek, .pinned)
+            let second = windows.store(for: AppWindowRequest())
+            XCTAssertTrue(second.sidebarRailShown)
+            XCTAssertEqual(second.sidebarPeek, .closed)
+            second.perform(.toggleSidebarRail)
+            XCTAssertTrue(first.sidebarRailShown)
+            XCTAssertFalse(second.sidebarRailShown)
+        }
+    }
+
     @MainActor func testSidebarModeSwitchFlipsTheShownModeShowsAHiddenSidebarAndExplainsARemoteAppWindow() throws {
         try withWindows { windows, _ in
             let local = windows.store(for: AppWindowRequest())

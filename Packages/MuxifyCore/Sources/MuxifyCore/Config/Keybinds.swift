@@ -81,6 +81,8 @@ public enum ConfigAction: String, KeybindAction {
     case markUnread = "mark_unread"
     case markAllRead = "mark_all_read"
     case toggleSidebar = "toggle_sidebar"
+    case toggleSidebarRail = "toggle_sidebar_rail"
+    case peekSidebar = "peek_sidebar"
     case toggleSidebarMode = "toggle_sidebar_mode"
     case toggleBench = "toggle_bench"
     case chooseUnbenched = "choose_unbenched"
@@ -183,6 +185,8 @@ public enum ConfigAction: String, KeybindAction {
         .markUnread: ["cmd+shift+u"],
         .markAllRead: [],
         .toggleSidebar: ["cmd+s", "ctrl+cmd+s"],
+        .toggleSidebarRail: [],
+        .peekSidebar: [],
         .toggleSidebarMode: ["alt+cmd+t"],
         .toggleBench: ["shift+cmd+s"],
         .chooseUnbenched: ["shift+alt+cmd+s"],

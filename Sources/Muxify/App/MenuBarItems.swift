@@ -87,6 +87,10 @@ struct MenuCommand {
         return [
             item(store?.sidebarShown == true ? "Hide Sidebar" : "Show Sidebar", keybinds.firstTrigger(for: .toggleSidebar),
                  enabled: store != nil) { store?.toggleSidebar() },
+            item("Use Sidebar Rail", keybinds.firstTrigger(for: .toggleSidebarRail),
+                 enabled: store != nil, checked: store?.sidebarRail == true) { store?.toggleSidebarRail() },
+            item(store?.sidebarPeek == .pinned ? "Close Sidebar Peek" : "Peek Sidebar", keybinds.firstTrigger(for: .peekSidebar),
+                 enabled: store?.sidebarRailShown == true) { store?.peekSidebar() },
             item(store?.sidebarModeSwitchTitle ?? "Switch to Sessions", keybinds.firstTrigger(for: .toggleSidebarMode),
                  enabled: store.map { $0.sidebarModeSwitchRefusal == nil } ?? false) { store?.toggleSidebarMode() },
             item("Show Sessions", enabled: store != nil, checked: store?.sessionsVisible ?? true) { store?.sessionsVisible.toggle() },
@@ -95,8 +99,8 @@ struct MenuCommand {
             item("Show Panes", enabled: store != nil && config.sidebar.panes == nil, checked: store?.panesVisible ?? false) {
                 store?.panesVisible.toggle()
             },
-            item(store?.board.isBenchShown == true ? "Hide Bench" : "Show Bench", keybinds.firstTrigger(for: .toggleBench),
-                 enabled: store?.canToggleBench == true) { store?.toggleBench() },
+            item(store?.presentsBench == true ? "Hide Bench" : "Show Bench", keybinds.firstTrigger(for: .toggleBench),
+                 enabled: store?.canToggleBench == true) { store?.toggleBenchPresentation() },
             item(store?.currentGitView?.isOpen == true ? "Hide Git View" : "Show Git View", keybinds.firstTrigger(for: .toggleGitView),
                  enabled: store.map { $0.selectedWindow != nil && $0.gitViewRefusal == nil } ?? false) { store?.toggleGitView() },
             item(store?.chatPane != nil ? "Show Terminal View" : "Show Chat View", keybinds.firstTrigger(for: .toggleChatView),
