@@ -42,7 +42,11 @@ struct ContentView: View {
             // Panels appear and disappear without animation, so switching
             // between Windows with and without a Browser is instant.
             HStack(spacing: 0) {
-                if store.sidebarShown {
+                if store.sidebarRailShown {
+                    SidebarRail(store: store, peekWidth: fullSidebarWidth)
+                        .frame(width: sidebar)
+                        .chrome(theme: store.theme, material: .sidebar)
+                } else if store.sidebarShown {
                     SidebarView(store: store, fontFamily: store.config.sidebarFontFamily)
                         .frame(width: sidebar)
                         .chrome(theme: store.theme, material: .sidebar)
@@ -145,7 +149,12 @@ struct ContentView: View {
     private var headerHeight: CGFloat { TitlebarMetrics.headerHeight(store.config) }
 
     private var shownSidebarWidth: Double {
-        store.sidebarShown ? SidebarWidth.shown(dragged: sidebarWidth, size: interfaceFontSize) : 0
+        guard store.sidebarShown else { return 0 }
+        return store.sidebarRailShown ? 44 : fullSidebarWidth
+    }
+
+    private var fullSidebarWidth: Double {
+        SidebarWidth.shown(dragged: sidebarWidth, size: interfaceFontSize)
     }
 
     private func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
@@ -165,8 +174,7 @@ private struct HeaderBar: View {
 
     var body: some View {
         HStack(spacing: spacing) {
-            if store.config.statusLine.enabled, let window = store.selectedWindow,
-               !store.showsPage {
+            if store.config.statusLine.enabled {
                 let strip = store.headerTopicStrip
                 if let strip {
                     HeaderTextButton(action: { store.peekSidebar() }) {
@@ -185,7 +193,7 @@ private struct HeaderBar: View {
                     .widthUpTo(fontSize(200))
                     .help(strip.title)
                     .accessibilityIdentifier("header-topic-name")
-                } else {
+                } else if let window = store.selectedWindow, !store.showsPage {
                     let overSidebar = max(0, panelsLeading - TitlebarMetrics.trafficLightsWidth - spacing)
                     Text(window.sessionName)
                         .font(fontSize.font(13, weight: .medium))
@@ -209,7 +217,9 @@ private struct HeaderBar: View {
                                maxWidth: store.config.statusLine.wrapsSession && overSidebar > 0 ? overSidebar : nil,
                                alignment: .leading)
                 }
-                HeaderWindowSelector(store: store, current: window, strip: strip)
+                if let window = store.selectedWindow, !store.showsPage {
+                    HeaderWindowSelector(store: store, current: window, strip: strip)
+                }
             }
             Spacer(minLength: 12)
             // The app's one update model, so every App Window shows the same update. It leads the right side, so the

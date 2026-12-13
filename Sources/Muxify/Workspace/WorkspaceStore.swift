@@ -1189,7 +1189,6 @@ final class WorkspaceStore {
         benchShown.toggle()
     }
 
-    /// A closed peek can still have an expanded Bench. Show Bench must reveal it on the first press.
     var presentsBench: Bool {
         board.isBenchShown == true && (!sidebarRailShown || sidebarPeek == .pinned)
     }
@@ -3752,11 +3751,11 @@ final class WorkspaceStore {
         if palette.isOpen { receiveHintInput(.reset) }
     }
 
-    /// A key down in the App Window `window` that the open palette did not take. In order: the pinned peek, the Git View's keys, the
+    /// A key down in the App Window `window` that the open palette did not take. In order: the Sidebar peek, the Git View's keys, the
     /// find keys (not while an input method composes text), a palette's keybinding, the Config's keybinds. True when
     /// one of them took the key; false passes it on to the view with Focus and to the menu.
     func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
-        if !composing, trigger.modifiers.isEmpty, trigger.key == .special(.escape), sidebarPeek == .pinned, sidebarRailShown {
+        if !composing, trigger.modifiers.isEmpty, trigger.key == .special(.escape), sidebarPeek != .closed, sidebarRailShown {
             sidebarPeek = .closed
             return true
         }

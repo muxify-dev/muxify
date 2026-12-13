@@ -139,6 +139,10 @@
     "limit": 2,
     "proves": "At 12 and 18 points every surface grows, keeps its text whole, and a click picks the row drawn there"
   },
+  "journey:sidebar-rail": {
+    "limit": 1,
+    "proves": "Switch Windows across Sessions in the Topic strip and open the Sidebar peek without resizing the Terminal"
+  },
   "drawing:header-layout": {
     "limit": 1,
     "proves": "The header at several widths: the Session name, the Window list and the buttons"

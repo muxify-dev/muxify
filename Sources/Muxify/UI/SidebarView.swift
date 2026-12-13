@@ -59,18 +59,30 @@ struct SidebarView: View {
                 }
             }
         }
-        .onChange(of: store.selectedWindowID, initial: true) { _, _ in store.updateTopicSelection() }
-        .onChange(of: store.board.activeTopic) { _, _ in store.updateTopicSelection() }
-        .onChange(of: store.board.activeTopicGroup) { _, _ in store.updateTopicSelection() }
-        // Moving to another Session (click, tmux navigation, new Window) opens its card; `session_cards: one`
-        // closes the others. The first call, as the Sidebar appears, is no move: it only opens the Location's card.
-        .onChange(of: store.selectedWindow?.sessionName, initial: true) { previous, name in
-            let moved = previous != name
-            let cards = SessionCardSelection.open(store.openSessionCards, from: moved ? previous : nil, to: name,
-                                                  rule: moved ? store.config.sidebar.sessionCards : .any)
-            guard cards != store.openSessionCards else { return }
-            withAnimation(SwitchPace.animates ? .easeOut(duration: 0.15) : nil) { store.openSessionCards = cards }
-        }
+        .modifier(SidebarSelection(store: store, enabled: !store.sidebarRailShown))
+    }
+}
+
+struct SidebarSelection: ViewModifier {
+    let store: WorkspaceStore
+    var enabled = true
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .onChange(of: store.selectedWindowID, initial: true) { _, _ in store.updateTopicSelection() }
+                .onChange(of: store.board.activeTopic) { _, _ in store.updateTopicSelection() }
+                .onChange(of: store.board.activeTopicGroup) { _, _ in store.updateTopicSelection() }
+                // Moving to another Session (click, tmux navigation, new Window) opens its card; `session_cards: one`
+                // closes the others. The first call, as the Sidebar appears, is no move: it only opens the Location's card.
+                .onChange(of: store.selectedWindow?.sessionName, initial: true) { previous, name in
+                    let moved = previous != name
+                    let cards = SessionCardSelection.open(store.openSessionCards, from: moved ? previous : nil, to: name,
+                                                          rule: moved ? store.config.sidebar.sessionCards : .any)
+                    guard cards != store.openSessionCards else { return }
+                    withAnimation(SwitchPace.animates ? .easeOut(duration: 0.15) : nil) { store.openSessionCards = cards }
+                }
+        } else { content }
     }
 }
 
@@ -79,7 +91,7 @@ private struct WorkSection: View {
 
     var body: some View {
         let model = store.board
-        if model.showsToggle {
+        if model.showsToggle && !store.sidebarRailShown {
             SidebarPager(mode: Binding(get: { model.mode }, set: { store.sidebarMode = $0 }),
                          animateSwitching: store.config.sidebar.animateSwitching,
                          acceptsGestures: !store.palette.isOpen && store.currentGitView?.isOpen != true) {
@@ -134,6 +146,8 @@ private struct BoardSection: View {
     /// The top of the Board's viewport in the window, where a lifted card's pointer is.
     @State private var viewportTop: CGFloat = 0
     @State private var driver = ScrollDriver()
+    @Environment(\.peekAnchor) private var anchor
+    @State private var peekOffset: CGFloat = 0
 
     /// The coordinate space of the Board's content, from the top of its first item.
     static let contentSpace = "topics-content"
@@ -142,7 +156,7 @@ private struct BoardSection: View {
 
     private var geometry: BenchGeometry {
         BenchGeometry(topHeight: topHeight, viewportHeight: viewportHeight, spacing: Self.contentSpacing, inset: Self.contentInset,
-                      fontSize: fontSize)
+                      fontSize: fontSize, peekOffset: peekOffset)
     }
 
     var body: some View {
@@ -177,6 +191,11 @@ private struct BoardSection: View {
                 // One ForEach for both parts, so a card that crosses the line keeps its view.
                 ForEach(model.list) { item in
                     listItem(item)
+                        .onGeometryChange(for: CGFloat?.self) { proxy in
+                            guard let anchor, item.cardID?.quickSwitchTarget == anchor.target else { return nil }
+                            return anchor.offset(cardTop: proxy.frame(in: .named(Self.contentSpace)).minY + Self.contentInset,
+                                                 viewport: viewportHeight)
+                        } action: { if let offset = $0 { peekOffset = offset } }
                         .modifier(BoardPart(part: part(of: item, in: parts), scroll: scroll, geometry: geometry,
                                                  isRaised: isRaised(item),
                                                  dragShift: drag.shift(of: item.dragSlot, in: model.dragSlots(around: item.id)),
@@ -217,6 +236,8 @@ private struct BoardSection: View {
                 if dragged == .benchLine, !store.benchShown, store.benchPeek != .all { store.benchPeek = .all }
             }
             .padding(.horizontal, 6).padding(.vertical, Self.contentInset)
+            .frame(minHeight: peekOffset > 0 ? viewportHeight + peekOffset : nil, alignment: .top)
+            .onChange(of: peekOffset) { _, offset in driver.align(to: offset) }
             // The drag hears the scroll from the action, not from this view's body: a lifted card reads where the
             // area scrolled to when it lands, and nothing reads it while no card is lifted.
             .onGeometryChange(for: CGFloat.self) { hasBench ? -$0.frame(in: .named(TopicCard.viewport)).minY : 0 } action: { offset in
@@ -309,8 +330,7 @@ private struct BoardSection: View {
         } else {
             TopicCard(store: store, state: state,
                       onShowAllRows: { showingAllRows.insert(topic.id) },
-                      place: .list(BoardPlace(drag: drag, order: order, steps: model.steps(of: topic.id),
-                                                  rename: renameTopic)))
+                      place: .list(BoardPlace(drag: drag, order: order, steps: model.steps(of: topic.id))))
                 .equatable()
         }
     }
@@ -338,11 +358,6 @@ private struct BoardSection: View {
             .equatable()
             .tracksEdges(.noTopic, in: scroll)
         }
-    }
-
-    private func renameTopic(_ id: String) {
-        guard let topic = store.records.first(where: { $0.id == id }) else { return }
-        store.palette.begin(.text(.renameTopic(topic)), text: topic.title ?? "")
     }
 }
 
@@ -671,9 +686,7 @@ struct BoardPlace: Equatable {
     /// The Topic and Board Session cards among which it moves, in list order, and the views between them that slide.
     let order: [StackSlot<BoardDragID>]
     let steps: CardSteps
-    let rename: (String) -> Void
 
-    /// The same drag and the same neighbours; `rename` only calls the list.
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.drag === rhs.drag && lhs.order == rhs.order && lhs.steps == rhs.steps
     }
@@ -725,7 +738,7 @@ struct TopicCard: View, Equatable {
                 sessionList
             }
         } menu: {
-            if let list { listMenu(list) } else { groupActions }
+            if let list { menu(list) } else { groupActions }
         }
         .cardCorner { corner.opacity(restingOpacity) }
         .modifier(CardItem(list: list, listID: listID))
@@ -804,7 +817,7 @@ struct TopicCard: View, Equatable {
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(topic.id.accessibilityID)
         .accessibilityActions {
-            if let list { listActions(list) } else { groupActions }
+            if let list { menu(list).actions } else { groupActions }
         }
         .cardCornerLabel(settledAge)
     }
@@ -817,16 +830,48 @@ struct TopicCard: View, Equatable {
         }
     }
 
+    private func menu(_ list: BoardPlace) -> TopicCardMenu {
+        TopicCardMenu(store: store, state: state, steps: list.steps)
+    }
+
+    /// A press on the Active Topic's header opens or closes the card; on another Topic's header it goes to that Topic,
+    /// whose card then opens as the Active Topic's. A Settled one shows its Reopen choice.
+    private func press() {
+        guard !holdsSelection else { return toggle() }
+        store.updateTopicSelection()
+        withAnimation(.easeOut(duration: 0.15)) { store.topicSelection.setTopic(topic.id, open: true) }
+        store.goToTopic(topic.id)
+    }
+
+    private func toggle() {
+        store.updateTopicSelection()
+        withAnimation(.easeOut(duration: 0.15)) { store.topicSelection.setTopic(topic.id, open: !topic.isExpanded) }
+    }
+
+    private var namedTopicID: String? {
+        if case .topic(let id) = topic.id { return id }
+        return nil
+    }
+
+    private var listID: BoardCardID? { topic.id.listID }
+}
+
+struct TopicCardMenu: View {
+    let store: WorkspaceStore
+    let state: TopicCardState
+    let steps: CardSteps
+    private var topic: BoardModel.Row { state.topic }
+
     @ViewBuilder
-    private func listActions(_ list: BoardPlace) -> some View {
+    var actions: some View {
         Button("Go to Topic") { store.goToTopic(topic.id) }
         if case .topic(let id) = topic.id {
             Button("Forget Topic…") { store.presentForgetTopic(id) }.disabled(store.changingTopic)
             pinButton(id)
             unbenchButton(id)
-            CardMoveButtons(store: store, id: .topic(id), steps: list.steps)
+            CardMoveButtons(store: store, id: .topic(id), steps: steps)
             Button("Rename Topic…") {
-                DispatchQueue.main.async { list.rename(id) }
+                DispatchQueue.main.async { renameTopic(id) }
             }
             .disabled(store.changingTopic)
             noteButtons(id)
@@ -836,7 +881,7 @@ struct TopicCard: View, Equatable {
     }
 
     @ViewBuilder
-    private func listMenu(_ list: BoardPlace) -> some View {
+    var body: some View {
         Button("Go to Topic") { store.goToTopic(topic.id) }
             .accessibilityIdentifier("go-to-topic")
         if case .topic(let id) = topic.id {
@@ -855,7 +900,7 @@ struct TopicCard: View, Equatable {
                 .accessibilityIdentifier("settle-topic")
                 .disabled(store.changingTopic)
             Divider()
-            Button("Rename Topic…") { list.rename(id) }
+            Button("Rename Topic…") { renameTopic(id) }
                 .accessibilityIdentifier("rename-topic")
                 .disabled(store.changingTopic)
             noteButtons(id)
@@ -865,7 +910,7 @@ struct TopicCard: View, Equatable {
             Divider()
             pinButton(id)
             unbenchButton(id)
-            CardMoveButtons(store: store, id: .topic(id), steps: list.steps)
+            CardMoveButtons(store: store, id: .topic(id), steps: steps)
         }
     }
 
@@ -910,26 +955,10 @@ struct TopicCard: View, Equatable {
         }
     }
 
-    /// A press on the Active Topic's header opens or closes the card; on another Topic's header it goes to that Topic,
-    /// whose card then opens as the Active Topic's. A Settled one shows its Reopen choice.
-    private func press() {
-        guard !holdsSelection else { return toggle() }
-        store.updateTopicSelection()
-        withAnimation(.easeOut(duration: 0.15)) { store.topicSelection.setTopic(topic.id, open: true) }
-        store.goToTopic(topic.id)
+    private func renameTopic(_ id: String) {
+        guard let topic = store.records.first(where: { $0.id == id }) else { return }
+        store.palette.begin(.text(.renameTopic(topic)), text: topic.title ?? "")
     }
-
-    private func toggle() {
-        store.updateTopicSelection()
-        withAnimation(.easeOut(duration: 0.15)) { store.topicSelection.setTopic(topic.id, open: !topic.isExpanded) }
-    }
-
-    private var namedTopicID: String? {
-        if case .topic(let id) = topic.id { return id }
-        return nil
-    }
-
-    private var listID: BoardCardID? { topic.id.listID }
 }
 
 /// The press on a Topic card's header: on the Board a click, or a drag that moves the card; in a group a click.
@@ -977,80 +1006,22 @@ private struct CardMoveButtons: View {
     }
 }
 
-/// A Board Session among the Topic cards. It has a Topic card's shape and its place in the order, above the Bench
-/// line, but it is a No Topic Session: a terminal glyph leads its title, its title and Summary come from the Session
-/// card Formats, its rows are its Windows with no SessionPath heading, and it offers only what a Session can do.
-private struct BoardSessionCard: View, Equatable {
+struct BoardSessionMenu: View {
     let store: WorkspaceStore
-    /// What the card shows, which its list reads from the store: see SidebarCardState.swift.
     let state: TopicCardState
-    /// The Board Session's id.
     let boardSession: String
-    let onShowAllRows: () -> Void
-    let drag: ListDrag<BoardDragID>
-    let order: [StackSlot<BoardDragID>]
     let steps: CardSteps
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.store === rhs.store && lhs.state == rhs.state && lhs.boardSession == rhs.boardSession && lhs.drag === rhs.drag
-            && lhs.order == rhs.order && lhs.steps == rhs.steps
-    }
-
     private var row: BoardModel.Row { state.topic }
-    private var titles: [String: String] { state.titles }
-    private var holdsSelection: Bool { state.holdsSelection }
-    private var showsAllRows: Bool { state.showsAllRows }
-
     private var id: BoardCardID { .session(boardSession) }
     private var window: TmuxWindow? { row.sessions.first?.windows.first }
     /// tmux has no Session for it, as after a tmux restart: a press creates the Session again.
     private var isDormant: Bool { row.state == .dormant }
     private var goTitle: String { isDormant ? "Reopen" : "Go to Session" }
 
-    private var formatted: SidebarFormats.Text { state.formatted }
-
     var body: some View {
-        SidebarCard(isOpen: row.isExpanded, holdsSelection: holdsSelection, mark: row.mark, viewport: TopicCard.viewport,
-                    restingOpacity: isDormant ? 0.55 : 1, identifier: row.id.accessibilityID) {
-            header
-        } content: {
-            CardList(blocks: row.sessions.compactMap { session in
-                         guard case .live(let children) = session.contents else { return nil }
-                         return CardBlock(id: session.id.session, items: children.items)
-                     },
-                     identifier: row.id.accessibilityID, selectedWindowID: state.selectedWindowID,
-                     showsAll: showsAllRows, onShowAll: onShowAllRows, windows: store.windowRowDrag) { item in
-                TopicItemRow(store: store, item: item, state: state.rows[item.id] ?? store.sidebarRowState(item), titles: titles,
-                             isDimmed: false)
-            }
-        } menu: {
-            Button(goTitle) { store.goToTopic(row.id) }
-            Divider()
-            actions
-        }
-        .listDragItem(.card(id), drag: drag, shown: order, cornerRadius: 9)
-    }
-
-    private var header: some View {
-        CardHeader(title: formatted.title, isOpen: row.isExpanded, mark: row.mark, isPinned: row.isPinned,
-                   isBoardSession: true, hintTarget: .boardSession(boardSession),
-                   notes: (row.isPinned ? ["Pinned"] : []) + (row.idleLabel.map { [$0] } ?? []),
-                   summary: formatted.summary) {
-            if let label = row.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
-            if !row.isExpanded, row.sessions.flatMap(\.windows).contains(where: \.hasBell) {
-                BellMark()
-            }
-        }
-        .listDrag(.card(id), drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
-            if let placement = drop.topicPlacement { store.moveTopic(id, to: placement) }
-        }
-        .accessibilityAction(.default, press)
-        .accessibilityIdentifier(row.id.accessibilityID)
-        .accessibilityActions {
-            Button(goTitle) { store.goToTopic(row.id) }
-            actions
-        }
+        Button(goTitle) { store.goToTopic(row.id) }
+        Divider()
+        actions
     }
 
     /// The Actions of a Board Session. It is not a Topic, so it has no Settle or Forget. Bench takes its card off the
@@ -1087,6 +1058,81 @@ private struct BoardSessionCard: View, Equatable {
             Button("Kill Session…", role: .destructive) { store.palette.begin(.confirm(PaletteConfirmation(.killSession(window)))) }
         }
         CardMoveButtons(store: store, id: id, steps: steps)
+    }
+}
+
+/// A Board Session among the Topic cards. It has a Topic card's shape and its place in the order, above the Bench
+/// line, but it is a No Topic Session: a terminal glyph leads its title, its title and Summary come from the Session
+/// card Formats, its rows are its Windows with no SessionPath heading, and it offers only what a Session can do.
+private struct BoardSessionCard: View, Equatable {
+    let store: WorkspaceStore
+    /// What the card shows, which its list reads from the store: see SidebarCardState.swift.
+    let state: TopicCardState
+    /// The Board Session's id.
+    let boardSession: String
+    let onShowAllRows: () -> Void
+    let drag: ListDrag<BoardDragID>
+    let order: [StackSlot<BoardDragID>]
+    let steps: CardSteps
+    @Environment(\.interfaceFontSize) private var fontSize
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.store === rhs.store && lhs.state == rhs.state && lhs.boardSession == rhs.boardSession && lhs.drag === rhs.drag
+            && lhs.order == rhs.order && lhs.steps == rhs.steps
+    }
+
+    private var row: BoardModel.Row { state.topic }
+    private var titles: [String: String] { state.titles }
+    private var holdsSelection: Bool { state.holdsSelection }
+    private var showsAllRows: Bool { state.showsAllRows }
+
+    private var id: BoardCardID { .session(boardSession) }
+    private var isDormant: Bool { row.state == .dormant }
+
+    private var formatted: SidebarFormats.Text { state.formatted }
+
+    var body: some View {
+        SidebarCard(isOpen: row.isExpanded, holdsSelection: holdsSelection, mark: row.mark, viewport: TopicCard.viewport,
+                    restingOpacity: isDormant ? 0.55 : 1, identifier: row.id.accessibilityID) {
+            header
+        } content: {
+            CardList(blocks: row.sessions.compactMap { session in
+                         guard case .live(let children) = session.contents else { return nil }
+                         return CardBlock(id: session.id.session, items: children.items)
+                     },
+                     identifier: row.id.accessibilityID, selectedWindowID: state.selectedWindowID,
+                     showsAll: showsAllRows, onShowAll: onShowAllRows, windows: store.windowRowDrag) { item in
+                TopicItemRow(store: store, item: item, state: state.rows[item.id] ?? store.sidebarRowState(item), titles: titles,
+                             isDimmed: false)
+            }
+        } menu: {
+            menu
+        }
+        .listDragItem(.card(id), drag: drag, shown: order, cornerRadius: 9)
+    }
+
+    private var header: some View {
+        CardHeader(title: formatted.title, isOpen: row.isExpanded, mark: row.mark, isPinned: row.isPinned,
+                   isBoardSession: true, hintTarget: .boardSession(boardSession),
+                   notes: (row.isPinned ? ["Pinned"] : []) + (row.idleLabel.map { [$0] } ?? []),
+                   summary: formatted.summary) {
+            if let label = row.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
+            if !row.isExpanded, row.sessions.flatMap(\.windows).contains(where: \.hasBell) {
+                BellMark()
+            }
+        }
+        .listDrag(.card(id), drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
+            if let placement = drop.topicPlacement { store.moveTopic(id, to: placement) }
+        }
+        .accessibilityAction(.default, press)
+        .accessibilityIdentifier(row.id.accessibilityID)
+        .accessibilityActions {
+            menu
+        }
+    }
+
+    private var menu: BoardSessionMenu {
+        BoardSessionMenu(store: store, state: state, boardSession: boardSession, steps: steps)
     }
 
     /// As on a Topic card: a press on the Active card opens or closes it; on another card it goes there.
@@ -1159,6 +1205,10 @@ private struct SessionsSection: View {
     /// The cards whose "N more…" the user pressed, by Session ID.
     @State private var showingAllRows: Set<String> = []
 
+    @Environment(\.peekAnchor) private var anchor
+    @State private var driver = ScrollDriver()
+    @State private var peekOffset: CGFloat = 0
+    @State private var viewportHeight: CGFloat = 0
     static let viewport = "sessions-viewport"
 
     var body: some View {
@@ -1177,17 +1227,27 @@ private struct SessionsSection: View {
                                 row(item, state)
                             }
                             .equatable()
+                            .onGeometryChange(for: CGFloat?.self) { geometry in
+                                guard let anchor, anchor.target == .session(card.session.id) else { return nil }
+                                return anchor.offset(cardTop: geometry.frame(in: .named("sessions-content")).minY + 4,
+                                                     viewport: viewportHeight)
+                            } action: { if let offset = $0 { peekOffset = offset } }
                         }
                     }
+                    .coordinateSpace(.named("sessions-content"))
+                    .background { ScrollDriverView(driver: driver) }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
+                    .frame(minHeight: peekOffset > 0 ? viewportHeight + peekOffset : nil, alignment: .top)
+                    .onChange(of: peekOffset) { _, offset in driver.align(to: offset) }
                 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
                 .coordinateSpace(.named(Self.viewport))
                 .scrollIndicators(.never)
                 .accessibilityIdentifier("sessions-list")
                 // The list scrolls to the card that holds the Window.
                 .onChange(of: store.selectedWindow?.sessionID) { _, id in
-                    guard let id else { return }
+                    guard let id, anchor == nil else { return }
                     withAnimation(SwitchPace.animates ? .easeOut(duration: 0.15) : nil) { proxy.scrollTo(id) }
                 }
             }
@@ -1251,6 +1311,41 @@ private struct SessionsSection: View {
     }
 }
 
+struct SessionCardMenu: View {
+    let store: WorkspaceStore
+    let state: SessionCardState
+    private var session: SessionGroup { state.session }
+
+    var body: some View {
+        Button("Go to Session") { store.goToSession(session.id) }
+        if let window = session.windows.first {
+            Divider()
+            TopicMembershipMenu(store: store, source: .session(window))
+        }
+        unbenchButton
+    }
+
+    /// Only a No Topic Session of a Local App Window can be unbenched.
+    @ViewBuilder
+    var unbenchButton: some View {
+        if let onBoard = state.boardPresence {
+            Button(onBoard ? "Bench" : "Unbench") {
+                if onBoard { store.bench(.session(session.id)) } else { store.unbench(.session(session.id)) }
+            }
+                .accessibilityIdentifier(onBoard ? "bench" : "unbench")
+                .disabled(state.changingTopic)
+        }
+        if state.canMoveBenchLineAbove {
+            Button("Move Bench Line Above") { store.moveBenchLine(.above, of: .session(session.id)) }
+                .accessibilityIdentifier("move-bench-line-above")
+        }
+        if state.canMoveBenchLineBelow {
+            Button("Move Bench Line Below") { store.moveBenchLine(.below, of: .session(session.id)) }
+                .accessibilityIdentifier("move-bench-line-below")
+        }
+    }
+}
+
 /// A Session card, in Sessions mode and as the opened No Topic Session in the Board view. Each place gives its own Window and Pane rows.
 /// It shows only `state`, which its list reads from the store, and touches the store only in its actions, so a card whose
 /// values stay the same does not update on a switch elsewhere.
@@ -1287,7 +1382,7 @@ private struct SessionCard<Row: View>: View, Equatable {
             .accessibilityIdentifier(identifier)
             .accessibilityActions {
                 Button("Go to Session") { store.goToSession(session.id) }
-                unbenchButton
+                SessionCardMenu(store: store, state: state).unbenchButton
             }
         } content: {
             CardList(blocks: [CardBlock(id: session.id, items: state.items)],
@@ -1296,32 +1391,7 @@ private struct SessionCard<Row: View>: View, Equatable {
                 row(item, state.rows[item.id] ?? store.sidebarRowState(item))
             }
         } menu: {
-            Button("Go to Session") { store.goToSession(session.id) }
-            if let window = session.windows.first {
-                Divider()
-                TopicMembershipMenu(store: store, source: .session(window))
-            }
-            unbenchButton
-        }
-    }
-
-    /// Only a No Topic Session of a Local App Window can be unbenched.
-    @ViewBuilder
-    private var unbenchButton: some View {
-        if let onBoard = state.boardPresence {
-            Button(onBoard ? "Bench" : "Unbench") {
-                if onBoard { store.bench(.session(session.id)) } else { store.unbench(.session(session.id)) }
-            }
-                .accessibilityIdentifier(onBoard ? "bench" : "unbench")
-                .disabled(state.changingTopic)
-        }
-        if state.canMoveBenchLineAbove {
-            Button("Move Bench Line Above") { store.moveBenchLine(.above, of: .session(session.id)) }
-                .accessibilityIdentifier("move-bench-line-above")
-        }
-        if state.canMoveBenchLineBelow {
-            Button("Move Bench Line Below") { store.moveBenchLine(.below, of: .session(session.id)) }
-                .accessibilityIdentifier("move-bench-line-below")
+            SessionCardMenu(store: store, state: state)
         }
     }
 

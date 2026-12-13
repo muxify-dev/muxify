@@ -397,6 +397,15 @@ _Avoid_: Topic page, empty view, Empty (when you mean the page of a Dormant or S
 A move to a Location that the Terminal does not show yet, such as a click on a Window row before tmux switches the Client. An App Window has at most one Intent, and a new one replaces it.
 _Avoid_: pending selection, navigation, transition
 
+**Sidebar rail**:
+The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint. In Sessions, each Session card has a cell.
+
+**Sidebar peek**:
+The full Sidebar beside the rail, over the Terminal. A hover opens it until the pointer leaves. A pinned peek stays open until the user closes it.
+
+**Topic strip**:
+The status line on the Board with the Sidebar rail. It shows the Active Topic and its Topic Windows in the order of the Window keys.
+
 **Sidebar**:
 The panel on the left of the Muxify window that lists Sessions, Windows and Agents. The Git View's left pane is its List pane, never a sidebar.
 _Avoid_: left sidebar, left panel, collapse other sessions (the Config key `sidebar.session_cards: one` makes a Session card, like a Topic card, the only open one when the Location moves to its Session), toggle Board/Sessions (say Switch to Board / Switch to Sessions; Show Sessions stays the View menu's toggle for the Sessions section)

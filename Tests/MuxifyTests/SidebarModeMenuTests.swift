@@ -39,7 +39,7 @@ final class SidebarModeMenuTests: XCTestCase {
         XCTAssertTrue(app.store.sidebarShown, "Show Sidebar did not show the Sidebar")
     }
 
-    func testRailAndPeekKeysFollowTheViewMenuAndEscapeClosesOnlyAPinnedPeek() async throws {
+    func testRailAndPeekKeysFollowTheViewMenuAndEscapeClosesEitherPeek() async throws {
         let app = try await showingATopic(config: """
         keybindings:
           toggle_sidebar_rail: ctrl+alt+r
@@ -49,6 +49,9 @@ final class SidebarModeMenuTests: XCTestCase {
         XCTAssertFalse(app.menu.choose("View", "Peek Sidebar"))
         app.keys.press("ctrl+alt+r")
         XCTAssertEqual(app.menu.item("View", "Use Sidebar Rail")?.isChecked, true)
+        app.store.sidebarPeek = .hover
+        app.keys.press("escape")
+        XCTAssertEqual(app.store.sidebarPeek, .closed)
         app.store.sidebarPeek = .hover
         app.keys.press("ctrl+alt+p")
         XCTAssertEqual(app.store.sidebarPeek, .pinned)

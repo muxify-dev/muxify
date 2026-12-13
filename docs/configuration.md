@@ -481,7 +481,9 @@ Config problems banner. A YAML syntax error keeps the last good Config.
 `status_line.enabled` replaces tmux's status-line navigation with the current
 Session name and its Window selector, inline
 when the Window list fits and as a dropdown otherwise. The Window list starts
-at the Terminal's left edge, not over the sidebar. It defaults to `true`.
+at the Terminal's left edge with the full Sidebar. On the Board with the
+[Sidebar rail](#use-the-sidebar-rail), the header shows the Active Topic
+and its Windows across Sessions. The setting defaults to `true`.
 Set it to `false` to hide only those two controls; the Git/branch button,
 Environment selector and panel controls stay visible. Changes apply live.
 Removing the setting restores the default. Invalid values use the default and
@@ -1837,6 +1839,22 @@ sidebar:
     board: window
     sessions: all
 ```
+
+### Use the Sidebar rail
+
+Select **View > Use Sidebar Rail** to give the Terminal more room. Muxify
+remembers the choice. Select it again to restore the full Sidebar at its
+previous width.
+
+Rest the pointer on the rail for a quarter of a second to see the full
+Sidebar over the Terminal. Move the pointer into the peek to use the cards,
+the Bench or the Settled group. To keep the peek open, select **View > Peek
+Sidebar** or bind `peek_sidebar`. Press Escape to close it.
+
+With `ui.status_line.enabled` set to `true`, the Board shows the Active
+Topic and its Windows in the header. Select the Topic title to open the
+peek. Select a Window to go to it. The number after ◫ gives the Pane count.
+The ⤢ symbol means that a Pane is Zoomed.
 
 ### Switching the Board and Sessions
 

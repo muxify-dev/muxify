@@ -56,7 +56,6 @@ extension WorkspaceStore {
     }
 }
 
-/// Keep every Window visible inline when it fits. The dropdown lists the same Windows with their Folder labels.
 struct HeaderWindowSelector: View {
     let store: WorkspaceStore
     let current: TmuxWindow

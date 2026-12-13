@@ -69,6 +69,14 @@ import SwiftUI
         }
     }
 
+    func align(to offset: CGFloat) {
+        guard let scrollView, let document else { return }
+        let clip = scrollView.contentView
+        let end = max(0, document.bounds.height - clip.bounds.height)
+        let current = document.isFlipped ? clip.bounds.origin.y : end - clip.bounds.origin.y
+        scroll(by: offset - current)
+    }
+
     /// Glides the content to `offset` points from its top, within its scroll range, as a click on a pill does.
     func scroll(to offset: CGFloat) {
         guard let scrollView, let document = scrollView.documentView else { return }
