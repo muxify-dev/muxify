@@ -11,7 +11,7 @@ final class ViewCommandWireTests: XCTestCase {
 
     func testEveryViewCommandHasPinnedJSONAndRoundTrips() throws {
         let styles = PaneSearch.Styles(match: "bg=#ffff00", current: "bg=#ff8800")
-        let browser = StoredBrowser(tabURLs: ["https://a.test", "about:blank"], activeTab: 1,
+        let browser = StoredBrowser(tabURLs: ["https://a.test", "about:blank"], titles: ["A", ""], activeTab: 1,
                                     layout: PanelLayout(shown: .both, maximized: .browser))
         let pinned: [(ViewCommand, String)] = [
             (.selectPane(target: "%1"), #"{"select_pane":{"target":"%1"}}"#),
@@ -29,7 +29,7 @@ final class ViewCommandWireTests: XCTestCase {
             (.setAgentUnread([PaneUnread(pane: "%1", unread: true), PaneUnread(pane: "%2", unread: false)]),
              #"{"set_agent_unread":{"panes":[{"pane":"%1","unread":true},{"pane":"%2","unread":false}]}}"#),
             (.setBrowser(window: "@2", browser: browser),
-             #"{"set_browser":{"browser":{"active_tab":1,"maximized":"browser","shown":"both","tabs":["https://a.test","about:blank"]},"window":"@2"}}"#),
+             #"{"set_browser":{"browser":{"active_tab":1,"maximized":"browser","shown":"both","tabs":["https://a.test","about:blank"],"titles":["A",""]},"window":"@2"}}"#),
             (.setBrowser(window: "@2", browser: StoredBrowser()),
              #"{"set_browser":{"browser":{"active_tab":0,"shown":"terminal","tabs":[]},"window":"@2"}}"#),
             (.clearOpenRequests(window: "@2"), #"{"clear_open_requests":{"window":"@2"}}"#),

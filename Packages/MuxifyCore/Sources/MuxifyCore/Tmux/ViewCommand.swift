@@ -136,7 +136,7 @@ public enum ViewCommand: Codable, Hashable, Sendable {
 
 extension StoredBrowser: Codable {
     private enum CodingKeys: String, CodingKey {
-        case tabs
+        case tabs, titles
         case activeTab = "active_tab"
         case shown, maximized
     }
@@ -144,6 +144,7 @@ extension StoredBrowser: Codable {
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(tabURLs: try values.decode([String].self, forKey: .tabs),
+                  titles: try values.decodeIfPresent([String].self, forKey: .titles) ?? [],
                   activeTab: try values.decode(Int.self, forKey: .activeTab),
                   layout: PanelLayout(shown: try values.decode(PanelLayout.Shown.self, forKey: .shown),
                                       maximized: try values.decodeIfPresent(PanelLayout.Side.self, forKey: .maximized)))
@@ -152,6 +153,7 @@ extension StoredBrowser: Codable {
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(tabURLs, forKey: .tabs)
+        if !titles.isEmpty { try values.encode(titles, forKey: .titles) }
         try values.encode(activeTab, forKey: .activeTab)
         try values.encode(layout.shown, forKey: .shown)
         try values.encodeIfPresent(layout.maximized, forKey: .maximized)

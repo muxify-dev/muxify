@@ -52,6 +52,30 @@ final class TmuxServerTests: DescriptorCheckedTestCase {
         }
     }
 
+    func testAWindowKeepsTheTitlesOfItsTabsAndDropsThemWhenAnyIsBadOrTheCountDiffers() throws {
+        try other.run(["new-session", "-d", "-s", "work", "-c", directory.path])
+        let windowID = try XCTUnwrap(try other.snapshot().windows.first?.id)
+        let long = String(repeating: "é", count: 300)
+        let stored = StoredBrowser(tabURLs: ["https://a.test", "about:blank", "https://c.test"],
+                                   titles: ["A \"quoted\" ; #{x}", "", long])
+        try other.run(stored.setOptionArgs(windowID: windowID))
+        var read = try XCTUnwrap(try other.snapshot().windows.first?.storedBrowser)
+        XCTAssertEqual(read.titles, ["A \"quoted\" ; #{x}", "", String(long.prefix(200))])
+
+        for bad in ["not json", "[1,2,3]", #"["only one"]"#, ""] {
+            try other.run(["set-option", "-wq", "-t", windowID, Tmux.tabTitlesOption, bad])
+            read = try XCTUnwrap(try other.snapshot().windows.first?.storedBrowser)
+            XCTAssertEqual(read.tabURLs, stored.tabURLs)
+            XCTAssertEqual(read.titles, [], "\(bad)")
+        }
+
+        try other.run(StoredBrowser(tabURLs: stored.tabURLs).setOptionArgs(windowID: windowID))
+        XCTAssertEqual(try other.run(["show-options", "-wqv", "-t", windowID, Tmux.tabTitlesOption]), "", "no title, no option")
+        try other.run(StoredBrowser(tabURLs: ["https://a.test"], titles: ["A"]).setOptionArgs(windowID: windowID))
+        try other.run(StoredBrowser().setOptionArgs(windowID: windowID))
+        XCTAssertEqual(try other.run(["show-options", "-wqv", "-t", windowID, Tmux.tabTitlesOption]), "", "no Tab, no option")
+    }
+
     func testTheLocalServerIsTheDefaultSocketEvenWhenTMUXNamesAnotherServer() throws {
         try other.run(["new-session", "-d", "-s", "elsewhere"])
         let pid = try other.run(["display-message", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)

@@ -82,8 +82,8 @@ public enum TabOpening: Equatable {
 extension StoredBrowser {
     /// The Tabs that the app shows for this Window when it next reads it: the stored Tabs, then each request
     /// queued in `@muxify_open`, opened as the app opens it. `browser tabs` lists them while no app serves the
-    /// Window's tmux server (ADR 0084). Browser History supplies the last recorded title. The position gives each
-    /// Tab an id that stays the same until the Tabs change.
+    /// Window's tmux server (ADR 0084). A Tab's title is the stored title, else the last title that Browser History
+    /// recorded. The position gives each Tab an id that stays the same until the Tabs change.
     public func agentTabs(opening requests: [String], history: BrowserHistoryStore? = nil) -> [BrowserAgentTab] {
         var urls = tabURLs.map { $0 == "about:blank" ? "" : $0 }
         var active = urls.isEmpty ? nil : min(max(activeTab, 0), urls.count - 1)
@@ -97,9 +97,11 @@ extension StoredBrowser {
                 active = urls.count - 1
             }
         }
-        let titles = (try? history?.titles(for: urls)) ?? [:]
+        let recorded = (try? history?.titles(for: urls)) ?? [:]
         return urls.enumerated().map { index, url in
-            BrowserAgentTab(id: Self.storedTabID(index), url: url, title: titles[url] ?? "", active: index == active)
+            let title = url.isEmpty ? "" : title(at: index)
+            return BrowserAgentTab(id: Self.storedTabID(index), url: url, title: title.isEmpty ? recorded[url] ?? "" : title,
+                                   active: index == active)
         }
     }
 
@@ -107,15 +109,15 @@ extension StoredBrowser {
     /// Panes. `target` is a Window or a Pane id. `muxify browser tabs` with no app and the Host Server's
     /// `browser_tabs` both run it, so both answer the same Tabs.
     public static func storedTabsArguments(target: String) -> [String] {
-        let format = [Tmux.tabsOption, Tmux.activeTabOption, Tmux.openOption].map { "#{\($0)}" }.joined(separator: Tmux.separator)
+        let format = [Tmux.tabsOption, Tmux.activeTabOption, Tmux.openOption, Tmux.tabTitlesOption].map { "#{\($0)}" }.joined(separator: Tmux.separator)
         return ["list-panes", "-t", target, "-F", format]
     }
 
     /// The Window's Tabs after queued opens. Returns nil for invalid tmux output.
     public static func agentTabs(listedPanes output: String, paths: MuxifyPaths) -> [BrowserAgentTab]? {
         let fields = output.split(separator: "\n", omittingEmptySubsequences: false).first?.components(separatedBy: Tmux.separator) ?? []
-        guard fields.count == 3 else { return nil }
-        let stored = StoredBrowser(tabs: fields[0], activeTab: fields[1], shown: "", maximized: "")
+        guard fields.count == 4 else { return nil }
+        let stored = StoredBrowser(tabs: fields[0], activeTab: fields[1], shown: "", maximized: "", titles: fields[3])
         let config = Config.load(path: paths.configFile.path, read: { try? String(contentsOfFile: $0, encoding: .utf8) })
         let history = (try? config.get().browser.history) == true ? BrowserHistoryStore(paths: paths) : nil
         return stored.agentTabs(opening: fields[2].split(separator: " ").map(String.init), history: history)

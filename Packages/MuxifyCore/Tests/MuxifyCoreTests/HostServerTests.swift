@@ -1440,6 +1440,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
     func testBrowserTabsAnswersTheWindowsStoredTabsOnlyToAClientThatDeclaredIt() async throws {
         let window = try tmuxOutput(["display-message", "-p", "-t", "=work:", "#{window_id}"])
         try tmux.run(["set-option", "-w", "-t", window, Tmux.tabsOption, "https://github.com/ about:blank"])
+        try tmux.run(["set-option", "-w", "-t", window, Tmux.tabTitlesOption, #"["Stored GitHub",""]"#])
         try tmux.run(["set-option", "-w", "-t", window, Tmux.activeTabOption, "1"])
         try tmux.run(["set-option", "-w", "-t", window, Tmux.openOption, "example.com"])
         let entry = HistoryEntry(key: "https://github.com", url: "https://GitHub.com/#readme", title: "GitHub", topics: [])
@@ -1458,7 +1459,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let client = try await connect(capabilities: [HostCapability.browserTabs.rawValue])
         let tabs = try await client.call(request, as: [BrowserAgentTab].self)
         XCTAssertEqual(tabs.map(\.url), ["https://github.com/", "https://example.com"], "the blank active Tab loads the queued page")
-        XCTAssertEqual(tabs.map(\.title), ["GitHub", ""])
+        XCTAssertEqual(tabs.map(\.title), ["Stored GitHub", ""], "the stored title comes before the History title")
         XCTAssertEqual(tabs.map(\.active), [false, true])
         XCTAssertEqual(try tmuxOutput(["show-options", "-wqv", "-t", window, Tmux.openOption]), "example.com", "a read leaves the queue for the app")
 

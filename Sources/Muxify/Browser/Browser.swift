@@ -50,8 +50,8 @@ final class Browser {
         self.discoversLocalServers = discoversLocalServers
         self.history = history
         layout = stored.layout
-        tabs = stored.tabURLs.map { url in
-            makeTab(url == "about:blank" ? nil : URL(string: url), restored: true)
+        tabs = stored.tabURLs.enumerated().map { index, url in
+            makeTab(url == "about:blank" ? nil : URL(string: url), title: stored.title(at: index), restored: true)
         }
         if tabs.isEmpty {
             layout.closeBrowser()
@@ -67,6 +67,7 @@ final class Browser {
     var stored: StoredBrowser {
         StoredBrowser(
             tabURLs: tabs.map { $0.hasPage ? $0.urlString : "about:blank" },
+            titles: tabs.map { $0.hasPage ? $0.title : "" },
             activeTab: tabs.firstIndex { $0.id == activeTabID } ?? 0,
             layout: layout
         )
@@ -250,8 +251,8 @@ final class Browser {
         return tab
     }
 
-    private func makeTab(_ url: URL?, interactionState: Any? = nil, restored: Bool = false) -> BrowserTab {
-        let tab = BrowserTab(url: url, interactionState: interactionState, restored: restored, scheduler: scheduler)
+    private func makeTab(_ url: URL?, title: String = "", interactionState: Any? = nil, restored: Bool = false) -> BrowserTab {
+        let tab = BrowserTab(url: url, title: title, interactionState: interactionState, restored: restored, scheduler: scheduler)
         bind(tab)
         return tab
     }
@@ -268,7 +269,11 @@ final class Browser {
             guard let self else { return }
             history.record(url: url, title: title, visit: visit, topic: topicID())
         }
-        tab.onTitleChange = { [weak self] url, title in self?.history.updateTitle(of: url, to: title) }
+        tab.onTitleChange = { [weak self] url, title in
+            guard let self else { return }
+            if let url { history.updateTitle(of: url, to: title) }
+            changed()
+        }
     }
 
     private func changed() {

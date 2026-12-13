@@ -4,7 +4,8 @@ import Foundation
 /// `browser_tabs` answers, without its id.
 public struct TabSummary: Codable, Hashable, Sendable {
     public var url: String
-    /// The last title that Browser History recorded for the page; empty when it has none or Browser History is off.
+    /// The title that the Mac stored for the Tab (ADR 0134), else the last title that Browser History recorded for the
+    /// page while it is on; empty when there is none.
     public var title: String
     public var active: Bool
 
@@ -53,7 +54,10 @@ public final class TabSummaries: @unchecked Sendable {
                 forgetUnlistedTitles()
                 if history { readTitles(of: tabs.map(\.url)) }
             }
-            return tabs.map { TabSummary(url: $0.url, title: history ? titles[$0.url] ?? "" : "", active: $0.active) }
+            return tabs.map { tab in
+                let recorded = history ? titles[tab.url] ?? "" : ""
+                return TabSummary(url: tab.url, title: tab.title.isEmpty ? recorded : tab.title, active: tab.active)
+            }
         }
     }
 

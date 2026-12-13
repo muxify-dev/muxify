@@ -106,19 +106,30 @@ public struct TmuxWindow: Identifiable, Hashable {
 /// are space-separated (URLs never contain spaces); an empty Tab is
 /// `about:blank`. `@muxify_browser` holds the toggles (`off`: the Terminal,
 /// `on`: both, `only`: the Browser) and `@muxify_maximize` the Maximized side.
+/// `@muxify_tab_titles` holds the Tabs' titles as a JSON array, in the order of the URLs (ADR 0134).
 public struct StoredBrowser: Hashable, Sendable {
     public var tabURLs: [String] = []
+    /// The title of each Tab, in the order of `tabURLs`; empty where the Mac has none. Holds as many entries as
+    /// `tabURLs`, or none.
+    public var titles: [String] = []
     public var activeTab = 0
     public var layout = PanelLayout()
 
-    public init(tabURLs: [String] = [], activeTab: Int = 0, layout: PanelLayout = PanelLayout()) {
+    public static let titleLimit = 200
+
+    public init(tabURLs: [String] = [], titles: [String] = [], activeTab: Int = 0, layout: PanelLayout = PanelLayout()) {
         self.tabURLs = tabURLs
+        self.titles = titles
         self.activeTab = activeTab
         self.layout = layout
     }
 
-    public init(tabs: String, activeTab: String, shown: String, maximized: String) {
+    /// Reads the option values as tmux holds them. `titles` that are not a JSON array of strings with one entry for
+    /// each URL are no titles.
+    public init(tabs: String, activeTab: String, shown: String, maximized: String, titles: String = "") {
         tabURLs = tabs.split(separator: " ").map(String.init)
+        let decoded = (try? JSONDecoder().decode([String].self, from: Data(titles.utf8))) ?? []
+        self.titles = decoded.count == tabURLs.count ? decoded : []
         self.activeTab = Int(activeTab) ?? 0
         layout = PanelLayout(shown: Self.shownValues.first { $0.value == shown }?.key ?? .terminal,
                              maximized: Self.maximizeValues.first { $0.value == maximized }?.key)
@@ -127,10 +138,21 @@ public struct StoredBrowser: Hashable, Sendable {
     private static let shownValues: [PanelLayout.Shown: String] = [.terminal: "off", .both: "on", .browser: "only"]
     private static let maximizeValues: [PanelLayout.Side: String] = [.terminal: "terminal", .browser: "browser"]
 
+    /// The title of the Tab at `index`; empty when there is none.
+    public func title(at index: Int) -> String { titles.indices.contains(index) ? titles[index] : "" }
+
+    /// The titles as `@muxify_tab_titles` holds them, each cut to `titleLimit` characters. Nil when no Tab has a title.
+    private var titlesOptionValue: String? {
+        guard titles.count == tabURLs.count, titles.contains(where: { !$0.isEmpty }),
+              let data = try? JSONEncoder().encode(titles.map { String($0.prefix(Self.titleLimit)) }) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// `set-option` arguments that write this state onto `windowID`.
     public func setOptionArgs(windowID: String) -> [String] {
         let values: [(option: String, value: String?)] = [
             (Tmux.tabsOption, tabURLs.isEmpty ? nil : tabURLs.joined(separator: " ")),
+            (Tmux.tabTitlesOption, titlesOptionValue),
             (Tmux.activeTabOption, tabURLs.isEmpty ? nil : String(activeTab)),
             (Tmux.shownOption, layout.shown == .terminal ? nil : Self.shownValues[layout.shown]),
             (Tmux.maximizeOption, layout.maximized.flatMap { Self.maximizeValues[$0] }),
@@ -310,6 +332,7 @@ public enum Tmux {
 
     // tmux user options Muxify keeps its state in.
     public static let tabsOption = "@muxify_tabs"
+    public static let tabTitlesOption = "@muxify_tab_titles"
     public static let activeTabOption = "@muxify_active_tab"
     /// The Terminal and Browser toggles and Maximize (`PanelLayout`).
     public static let shownOption = "@muxify_browser"
@@ -415,7 +438,7 @@ public enum Tmux {
             "#{\(tabsOption)}", "#{\(activeTabOption)}", "#{\(shownOption)}", "#{\(openOption)}",
             "#{\(lastWindowOption)}", "#{\(agentOption)}", "#{@muxify_topic}", "#{session_path}", "#{pane_id}", "#{pane_start_command}",
             "#{\(maximizeOption)}", "#{session_created}", "#{window_layout}", "#{@muxify_lock}", "#{@muxify_session_id}",
-            "#{window_zoomed_flag}", "#{window_last_flag}",
+            "#{window_zoomed_flag}", "#{window_last_flag}", "#{\(tabTitlesOption)}",
         ].joined(separator: s)
         let clientFormat = ["C", "#{client_tty}", "#{session_id}", "#{window_id}", "#{client_pid}", "#{client_control_mode}",
                             "#{client_flags}"].joined(separator: s)
@@ -458,7 +481,7 @@ public enum Tmux {
                     hasBell: f[11] == "1",
                     sessionActivity: Int(f[12]) ?? 0,
                     agent: f[18],
-                    storedBrowser: StoredBrowser(tabs: f[13], activeTab: f[14], shown: f[15], maximized: field(23)),
+                    storedBrowser: StoredBrowser(tabs: f[13], activeTab: f[14], shown: f[15], maximized: field(23), titles: field(30)),
                     openRequests: f[16].split(separator: " ").map(String.init),
                     topicID: field(19).isEmpty ? nil : field(19), savedSessionID: field(27), legacyLockOrder: Double(field(26)).flatMap { $0.isFinite ? $0 : nil },
                     sessionPath: field(20),

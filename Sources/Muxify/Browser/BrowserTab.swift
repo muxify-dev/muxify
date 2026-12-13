@@ -43,8 +43,8 @@ final class BrowserTab: NSObject, Identifiable {
     @ObservationIgnored var onCopyURL: ((String) -> Void)?
     /// A main-frame load that Browser History records finished, with its URL and title.
     @ObservationIgnored var onVisit: ((URL, String, HistoryVisit) -> Void)?
-    /// The page of the last recorded visit changed its title, with that page's URL.
-    @ObservationIgnored var onTitleChange: ((String, String) -> Void)?
+    /// The page changed its title. It carries the URL of the last recorded visit, when there is one.
+    @ObservationIgnored var onTitleChange: ((String?, String) -> Void)?
     /// The Browser commands that run on this Tab now (ADR 0058). While one runs, a popup loads in this Tab.
     @ObservationIgnored var agentCommands = 0
     /// A page Focus asked for while the page was not in a window. A Browser that Focus Browser brings back shows its
@@ -99,9 +99,12 @@ final class BrowserTab: NSObject, Identifiable {
         return config
     }()
 
-    /// A `restored` Tab shows a page that the user loaded before, so its first load is not a new visit.
-    init(url: URL?, interactionState: Any? = nil, restored: Bool = false, scheduler: any Scheduler = SystemScheduler.shared) {
+    /// A `restored` Tab shows a page that the user loaded before, so its first load is not a new visit. It keeps the
+    /// `title` that tmux stored until its page loads.
+    init(url: URL?, title: String = "", interactionState: Any? = nil, restored: Bool = false,
+         scheduler: any Scheduler = SystemScheduler.shared) {
         self.scheduler = scheduler
+        self.title = title
         pendingURL = url
         pendingInteractionState = interactionState
         urlString = url?.absoluteString ?? ""
@@ -214,7 +217,7 @@ final class BrowserTab: NSObject, Identifiable {
             webView.observe(\.title, options: [.new]) { [weak self] webView, _ in
                 self?.update { tab in
                     tab.title = webView.title ?? ""
-                    if let visitedURL = tab.visitedURL { tab.onTitleChange?(visitedURL, tab.title) }
+                    tab.onTitleChange?(tab.visitedURL, tab.title)
                 }
             },
             webView.observe(\.canGoBack, options: [.new]) { [weak self] webView, _ in
