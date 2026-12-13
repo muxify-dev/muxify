@@ -53,6 +53,8 @@ Edit › AutoFill › Credit Card… | disabled
 Edit › Emoji & Symbols | ⌘Space
 View
 View › Hide Sidebar | ⌘S
+View › Use Sidebar Rail
+View › Peek Sidebar | disabled
 View › Switch to Sessions | ⌥⌘T
 View › Show Sessions | checked
 View › Show Agents | checked
