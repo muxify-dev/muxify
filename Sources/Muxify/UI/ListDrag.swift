@@ -31,14 +31,6 @@ enum DropPlacement<ID: Hashable>: Equatable {
     }
 }
 
-/// Where a lifted item would land, away from its own place.
-enum DropLanding<ID: Hashable>: Equatable {
-    /// On its own side of the list's divider, next to another item.
-    case place(DropPlacement<ID>)
-    /// Across the divider, on the item it trades places with; nil while it is over no item there.
-    case across(trade: ID?)
-}
-
 /// A place in a list's stack: an item that a drag moves, or a fixed view between the items, such as a line. A fixed
 /// view keeps the number of slots above it, so it slides only when the items above it change height.
 enum StackSlot<ID: Hashable>: Hashable {
@@ -59,8 +51,8 @@ struct StackLayout<ID: Hashable> {
     /// scroll in alone, such as the Bench under the line, while the slots up to the fixed ones stay. Zero in a list
     /// with one scroll, so every top, landing and bound is in the terms of the screen.
     var areaScroll: CGFloat = 0
-    /// Items that are dividers, such as the Bench line: a card trades across one, and one moves among the cards. Like a
-    /// fixed slot, an item of this set ends the area that scrolls alone.
+    /// Items that are dividers, such as the Bench line: a card lands next to a card on either side of one, never next to
+    /// the divider, and one moves among the cards. Like a fixed slot, an item of this set ends the area that scrolls alone.
     var dividerItems: Set<ID> = []
 
     private func isDivider(_ slot: StackSlot<ID>) -> Bool {
@@ -87,44 +79,30 @@ struct StackLayout<ID: Hashable> {
     /// Where `id` lands with the pointer at `probe`, a y in the stack: before the first item above it whose middle the
     /// probe passed, after the last item below it whose middle the probe passed, or nil at its own place. The probe is
     /// the pointer, not an edge of the item, so a tall item and a short one land at the same pointer position.
-    /// A fixed slot is no place to land, so the item passes it as it passes the gap between two items.
-    /// Only the slots in `side` are places to land.
-    func placement(of id: ID, at probe: CGFloat, in order: [StackSlot<ID>], side: Range<Int>? = nil) -> DropPlacement<ID>? {
+    /// A fixed slot or a divider is no place to land, so the item passes it as it passes the gap between two items:
+    /// across a divider, it lands next to a card there as it does on its own side.
+    func placement(of id: ID, at probe: CGFloat, in order: [StackSlot<ID>]) -> DropPlacement<ID>? {
         guard let index = order.firstIndex(of: .item(id)) else { return nil }
-        let side = side ?? order.indices
         let middle = { (slot: StackSlot<ID>) in self.top(of: slot, in: order) + self.height(slot) / 2 }
-        if let passed = order[side.lowerBound..<index].first(where: { $0.item != nil && probe < middle($0) })?.item {
+        let isAnchor = { (slot: StackSlot<ID>) in slot.item != nil && !self.isDivider(slot) }
+        if let passed = order[..<index].first(where: { isAnchor($0) && probe < middle($0) })?.item {
             return .before(passed)
         }
-        if let passed = order[(index + 1)..<side.upperBound].last(where: { $0.item != nil && probe > middle($0) })?.item {
+        if let passed = order[(index + 1)...].last(where: { isAnchor($0) && probe > middle($0) })?.item {
             return .after(passed)
         }
         return nil
     }
 
-    /// Where `id` lands with the pointer at `probe`, in a list that its dividers split into sections. In its own section,
-    /// it lands as `placement` gives. Once the probe passes the middle of the next divider, the item is across, and there
-    /// it trades with the item under the probe, in any section past that divider. In a gap, or past the last item, it
-    /// trades with the nearest item the probe reached; before it reaches one, with none. Without dividers, as `placement`.
-    /// A divider lands among the others as `placement` gives, also above the first of them.
-    func landing(of id: ID, at probe: CGFloat, in order: [StackSlot<ID>]) -> DropLanding<ID>? {
-        guard let index = order.firstIndex(of: .item(id)) else { return nil }
-        if dividerItems.contains(id) {
-            return placement(of: id, at: probe, in: order).map(DropLanding.place)
-        }
+    /// Whether the card `id`, with the pointer at `probe`, is past the middle of a divider that it stands on one side
+    /// of: the list shows what lies across it. A divider is never across.
+    func isAcross(_ id: ID, at probe: CGFloat, in order: [StackSlot<ID>]) -> Bool {
+        guard let index = order.firstIndex(of: .item(id)), !dividerItems.contains(id) else { return false }
+        let middle = { (slot: StackSlot<ID>) in self.top(of: slot, in: order) + self.height(slot) / 2 }
         let lines = order.indices.filter { isDivider(order[$0]) }
-        guard !lines.isEmpty else { return placement(of: id, at: probe, in: order).map(DropLanding.place) }
-        let above = lines.last { $0 < index }, below = lines.first { $0 > index }
-        let top = { (slot: StackSlot<ID>) in self.top(of: slot, in: order) }
-        let middle = { (slot: StackSlot<ID>) in top(slot) + self.height(slot) / 2 }
-        if let below, probe > middle(order[below]) {
-            return .across(trade: order[(below + 1)...].last { $0.item != nil && top($0) <= probe }?.item)
-        }
-        if let above, probe < middle(order[above]) {
-            return .across(trade: order[..<above].first { $0.item != nil && top($0) + self.height($0) >= probe }?.item)
-        }
-        let side = (above.map { $0 + 1 } ?? 0)..<(below ?? order.count)
-        return placement(of: id, at: probe, in: order, side: side).map(DropLanding.place)
+        if let below = lines.first(where: { $0 > index }), probe > middle(order[below]) { return true }
+        if let above = lines.last(where: { $0 < index }), probe < middle(order[above]) { return true }
+        return false
     }
 
     /// `translation` held so `id` stays within the list, from the top of its first item to the bottom of its last, and
@@ -160,9 +138,9 @@ struct ItemPlace: Equatable {
 /// The drag of a list's items. A press that moves a few points lifts the item at once, and a press that lets go before
 /// that is a click. The lifted item follows the pointer, and the items it passes slide aside to leave a placeholder
 /// where it would land. Let go, it glides into the placeholder and stays there until the list shows the new order, so
-/// nothing jumps. A list with a divider, such as the Bench line, trades across it: the lifted item that crosses the
-/// divider lands on an item there, and on the drop the two items pass each other to the other's place. A list holds one
-/// for all its items, since only one item moves at a time.
+/// nothing jumps. A list with a divider, such as the Bench line, treats it as no place to land: the lifted item that
+/// crosses it lands next to an item on the other side as it does on its own. A list holds one for all its items, since
+/// only one item moves at a time.
 @MainActor @Observable
 final class ListDrag<ID: Hashable> {
     enum Phase: Equatable {
@@ -171,9 +149,6 @@ final class ListDrag<ID: Hashable> {
         case lifted(ID)
         /// Let go: the item glides to where it lands and stays there until the list shows the new order.
         case settling(ID)
-        /// Let go on `with` across the divider: the two items pass each other and stay in the other's place until the
-        /// list shows them there.
-        case trading(ID, with: ID)
     }
 
     /// How long a dropped item waits for the list to show the new order before the list goes back to the order it shows.
@@ -183,18 +158,16 @@ final class ListDrag<ID: Hashable> {
     static var liftAnchor: UnitPoint { UnitPoint(x: 0.5, y: 0.3) }
     /// A pressed item sinks to this until it lifts or the press ends, so the handle shows it is ready to drag.
     static var pressScale: CGFloat { 0.98 }
-    /// A lifted item over a trade target shrinks to this as it steps aside.
-    static var stepAsideScale: CGFloat { 0.94 }
-    static var tradeDuration: Double { 0.56 }
 
     private(set) var phase: Phase = .idle
     /// How far the lifted item follows the pointer. Only the lifted item reads it, so the others do not draw again as the
     /// pointer moves.
     private(set) var translation: CGFloat = 0
     /// Where the lifted item would land; nil at its own place.
-    private(set) var landing: DropLanding<ID>?
-    /// How far two traded items went on their paths, from 0 at the drop to 1 in the other's place.
-    private(set) var tradeProgress: CGFloat = 0
+    private(set) var landing: DropPlacement<ID>?
+    /// Whether the lifted item is past the middle of a divider on the other side of it, as when a card above the Bench
+    /// line crossed it.
+    private(set) var isAcross = false
     /// The pointer's y in the window while an item is lifted, nil otherwise. The list reads it to scroll at its edges.
     private(set) var pointer: CGFloat?
     /// The items' heights when the item lifted, and of the items that came into its list since.
@@ -220,53 +193,26 @@ final class ListDrag<ID: Hashable> {
     @ObservationIgnored private var grab: CGFloat = 0
 
     /// `spacing` is the room between two items in the list's stack. `dividerItems` are the items that divide the list, such
-    /// as the Bench line, which the user can drag: a card trades across one, and one lands between cards.
+    /// as the Bench line, which the user can drag: a card lands next to a card across one, and one lands between cards.
     init(spacing: CGFloat, dividerItems: Set<ID> = []) {
         layout = StackLayout(heights: [:], spacing: spacing, dividerItems: dividerItems)
     }
 
     var dragged: ID? {
         switch phase {
-        case .lifted(let id), .settling(let id), .trading(let id, _): return id
+        case .lifted(let id), .settling(let id): return id
         default: return nil
         }
     }
 
-    /// Where the lifted item lands next to another item; nil at its own place and across the divider.
-    var placement: DropPlacement<ID>? {
-        if case .place(let placement) = landing { return placement }
-        return nil
-    }
-
-    var isAcross: Bool {
-        if case .across = landing { return true }
-        return false
-    }
-
-    var tradeTarget: ID? {
-        if case .across(let target) = landing { return target }
-        return nil
-    }
+    /// Where the lifted item lands next to another item; nil at its own place.
+    var placement: DropPlacement<ID>? { landing }
 
     /// How far `slot` moves from its place in `shown`, its list as the stack shows it now, to its place in the order
     /// that the dragged item's placement makes. Zero once the stack shows that order.
     func shift(of slot: StackSlot<ID>, in shown: [StackSlot<ID>]) -> CGFloat {
         guard let dragged, let placement, shown.contains(.item(dragged)) else { return 0 }
         return layout.top(of: slot, in: placement.placing(dragged, in: shown)) - layout.top(of: slot, in: shown)
-    }
-
-    /// How far below its own place the trade target shows the item that would land in the lifted item's place.
-    func tradeGhostOffset(of id: ID) -> CGFloat? {
-        guard let dragged, phase == .lifted(dragged), tradeTarget == id else { return nil }
-        return layout.top(of: .item(dragged), in: order) - layout.top(of: .item(id), in: order)
-    }
-
-    /// The path of a traded item: from where it was let go, down by `from`, to the other's place, down by `to`. `side`
-    /// is how far it bows out on the way, so the two items pass each other on curves.
-    func tradePath(of id: ID) -> (from: CGFloat, to: CGFloat, side: CGFloat)? {
-        guard case .trading(let dragged, let target) = phase, id == dragged || id == target else { return nil }
-        let distance = layout.top(of: .item(target), in: order) - layout.top(of: .item(dragged), in: order)
-        return id == dragged ? (translation, distance, 26) : (0, -distance, -26)
     }
 
     /// An item reports its place in the scroll view each time it changes. When the lifted item's place moves, as when
@@ -295,9 +241,6 @@ final class ListDrag<ID: Hashable> {
         case .settling(id):
             guard let placement, placement.placing(id, in: shown) == shown else { return }
             finish()
-        case .trading(id, let target):
-            guard shown.firstIndex(of: .item(id)) == order.firstIndex(of: .item(target)) else { return }
-            finish()
         default:
             break
         }
@@ -309,7 +252,7 @@ final class ListDrag<ID: Hashable> {
             pointer = nil
             phase = .idle
             landing = nil
-            tradeProgress = 0
+            isAcross = false
         }
     }
 
@@ -319,14 +262,13 @@ final class ListDrag<ID: Hashable> {
         if heights != layout.heights { layout.heights = heights }
     }
 
-    /// How the item `id` is scaled now: a pressed item sinks, but not with Reduce Motion on, and a lifted item grows, or
-    /// shrinks while it steps aside for a trade.
+    /// How the item `id` is scaled now: a pressed item sinks, but not with Reduce Motion on, and a lifted item grows.
     func scale(of id: ID, reducesMotion: Bool) -> CGFloat {
         switch phase {
         case .pressing(id):
             return reducesMotion ? 1 : Self.pressScale
         case .lifted(id):
-            return tradeTarget != nil ? Self.stepAsideScale : Self.liftScale
+            return Self.liftScale
         default:
             return 1
         }
@@ -336,7 +278,7 @@ final class ListDrag<ID: Hashable> {
         timer?.cancel()
         withTransaction(Transaction(animation: nil)) {
             landing = nil
-            tradeProgress = 0
+            isAcross = false
         }
         phase = .pressing(id)
     }
@@ -378,12 +320,12 @@ final class ListDrag<ID: Hashable> {
         // a divider that ends the list.
         let place = layout.top(of: .item(id), in: order), drawn = place + self.translation
         let probe = min(max(place + grab + rawTranslation + placeShift, drawn), drawn + layout.height(.item(id)))
-        let landing = layout.landing(of: id, at: probe, in: order)
+        let isAcross = layout.isAcross(id, at: probe, in: order)
+        if isAcross != self.isAcross { self.isAcross = isAcross }
+        let landing = layout.placement(of: id, at: probe, in: order)
         guard landing != self.landing else { return }
         withAnimation(.spring(duration: 0.3, bounce: 0.15)) { self.landing = landing }
-        if landing != .across(trade: nil) {
-            NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
-        }
+        NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
     }
 
     /// The area after the list's last fixed slot scrolled to `scroll`. The stack shows its items there, and a lifted
@@ -408,11 +350,10 @@ final class ListDrag<ID: Hashable> {
     }
 
     /// The press on `id` ended: a click if the item did not lift. A lifted item glides to where it lands, and `onDrop`
-    /// gets its placement once it is there; with no placement, or across the divider on no item, it glides back. On a
-    /// trade target, the two items pass each other, and `onTrade` gets the target once they are in place.
-    /// `scheduler` is the clock of the wait for the list after a trade: the view's.
+    /// gets its placement once it is there; with no placement it glides back.
+    /// `scheduler` is the clock of the wait for the list after a drop: the view's.
     func end(_ id: ID, scheduler: any Scheduler = SystemScheduler.shared, onTap: () -> Void,
-             onDrop: @escaping (DropPlacement<ID>) -> Void, onTrade: @escaping (ID) -> Void) {
+             onDrop: @escaping (DropPlacement<ID>) -> Void) {
         timer?.cancel()
         switch phase {
         case .pressing(id):
@@ -421,10 +362,6 @@ final class ListDrag<ID: Hashable> {
         case .lifted(id):
             NSCursor.pop()
             pointer = nil
-            if let target = tradeTarget {
-                trade(id, with: target, scheduler: scheduler, onTrade: onTrade)
-                return
-            }
             let placement = placement
             if placement == nil { landing = nil }
             withAnimation(.spring(duration: 0.3, bounce: 0.15)) {
@@ -445,22 +382,6 @@ final class ListDrag<ID: Hashable> {
         }
     }
 
-    private func trade(_ id: ID, with target: ID, scheduler: any Scheduler, onTrade: @escaping (ID) -> Void) {
-        withTransaction(Transaction(animation: nil)) { tradeProgress = 0 }
-        withAnimation(.spring(duration: 0.25)) {
-            phase = .trading(id, with: target)
-            landing = nil
-        }
-        withAnimation(.timingCurve(0.45, 0, 0.2, 1, duration: Self.tradeDuration)) {
-            tradeProgress = 1
-        } completion: { [weak self] in
-            guard let self, phase == .trading(id, with: target) else { return }
-            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-            onTrade(target)
-            waitForTheList(of: id, scheduler: scheduler)
-        }
-    }
-
     private func waitForTheList(of id: ID, scheduler: any Scheduler) {
         timer = Task { [weak self] in
             try? await scheduler.sleep(for: Self.settleLimit)
@@ -468,7 +389,7 @@ final class ListDrag<ID: Hashable> {
             withAnimation(.spring(duration: 0.3)) {
                 self.phase = .idle
                 self.landing = nil
-                self.tradeProgress = 0
+                self.isAcross = false
             }
         }
     }
@@ -484,6 +405,7 @@ final class ListDrag<ID: Hashable> {
             withAnimation(.spring(duration: 0.3)) {
                 phase = .idle
                 landing = nil
+                isAcross = false
             }
         default:
             break
@@ -497,7 +419,6 @@ private struct ListDragHandle<ID: Hashable>: ViewModifier {
     let isEnabled: Bool
     let onTap: () -> Void
     let onDrop: (DropPlacement<ID>) -> Void
-    let onTrade: (ID) -> Void
 
     /// The pointer moved on an item that cannot move: the press is neither a click nor a drag.
     @State private var cancelled = false
@@ -544,7 +465,7 @@ private struct ListDragHandle<ID: Hashable>: ViewModifier {
             cancelled = false
             return
         }
-        drag.end(id, scheduler: scheduler, onTap: onTap, onDrop: onDrop, onTrade: onTrade)
+        drag.end(id, scheduler: scheduler, onTap: onTap, onDrop: onDrop)
     }
 }
 
@@ -581,11 +502,7 @@ private struct ListDragItem<ID: Hashable>: ViewModifier {
     func body(content: Content) -> some View {
         let isPressed = drag.phase == .pressing(id)
         let isLifted = drag.phase == .lifted(id)
-        let path = drag.tradePath(of: id)
-        let isRaised = isLifted || path != nil
-        let isDragged = isRaised || drag.phase == .settling(id)
-        let stepsAside = isLifted && drag.tradeTarget != nil
-        let isTarget = drag.tradeTarget == id
+        let isDragged = isLifted || drag.phase == .settling(id)
         // Its own place in the new order for the dropped item, the placeholder's place for the lifted one, and for the
         // others the place they slide aside to.
         let shift = drag.shift(of: .item(id), in: shown)
@@ -593,31 +510,18 @@ private struct ListDragItem<ID: Hashable>: ViewModifier {
             .transformEnvironment(\.isLiftedByDrag) { if isLifted { $0 = true } }
             .background {
                 // Pressed, the item stands on the plate it lifts with, so the press shows before the pointer moves.
-                if isRaised || isPressed { plate.transition(.opacity) }
+                if isLifted || isPressed { plate.transition(.opacity) }
             }
-            .overlay {
-                if isTarget { TradeMark(cornerRadius: cornerRadius).transition(.opacity) }
-            }
-            .animation(.spring(duration: 0.2), value: isTarget)
             .scaleEffect(drag.scale(of: id, reducesMotion: reduceMotion), anchor: ListDrag<ID>.liftAnchor)
-            .opacity(stepsAside ? 0.9 : 1)
-            .shadow(color: .black.opacity(isRaised ? 0.4 : 0), radius: isRaised ? 14 : 0, y: isRaised ? 10 : 0)
+            .shadow(color: .black.opacity(isLifted ? 0.4 : 0), radius: isLifted ? 14 : 0, y: isLifted ? 10 : 0)
             .animation(.spring(duration: 0.25, bounce: 0.3), value: isLifted)
-            .animation(.spring(duration: 0.25), value: stepsAside)
             // Outside the lift's spring, which wins when the press becomes a lift.
             .animation(.easeOut(duration: 0.12), value: isPressed)
-            .offset(x: stepsAside ? 34 : 0)
             .offset(y: isLifted ? drag.translation : shift)
             // The lifted item stays under the pointer while the others slide; let go, it glides.
             .transaction { if isLifted { $0.animation = nil } }
-            .modifier(TradeArc(progress: path == nil ? 0 : drag.tradeProgress, path: path))
             .background(alignment: .top) {
-                if isLifted { DropSlot(cornerRadius: cornerRadius, trades: stepsAside).offset(y: shift).transition(.opacity) }
-            }
-            .background(alignment: .top) {
-                if let offset = drag.tradeGhostOffset(of: id) {
-                    TradeGhost(cornerRadius: cornerRadius) { content }.offset(y: offset).transition(.opacity)
-                }
+                if isLifted { DropSlot(cornerRadius: cornerRadius).offset(y: shift).transition(.opacity) }
             }
             // Its place without its own offset, in the visible part of the list's scroll view.
             .onGeometryChange(for: ItemPlace.self) { proxy in
@@ -698,84 +602,18 @@ private struct ListDragFixed<ID: Hashable>: ViewModifier {
     }
 }
 
-/// The place a lifted item would land: a slot of its size, outlined. In the trade colour while the lifted item is over
-/// a trade target, as the target lands there.
+/// The place a lifted item would land: a slot of its size, outlined.
 private struct DropSlot: View {
     let cornerRadius: CGFloat
-    let trades: Bool
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let color = trades ? Color.tradeMark : Color.accentColor
-        shape.fill(color.opacity(0.08))
-            .overlay { shape.strokeBorder(color.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
-            .allowsHitTesting(false)
-    }
-}
-
-extension Color {
-    static var tradeMark: Color { .orange }
-}
-
-private struct TradeMark: View {
-    let cornerRadius: CGFloat
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    var body: some View {
-        // Inside the card's frame: the block above the line covers the gap under the Bench line, and would cut a border that
-        // reaches past the top Benched card.
-        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        shape.fill(Color.tradeMark.opacity(0.1))
-            .overlay { shape.strokeBorder(Color.tradeMark, style: StrokeStyle(lineWidth: 2, dash: [5, 4])) }
-            .overlay(alignment: .topTrailing) {
-                Text("⇄ Trade")
-                    .font(fontSize.font(10, weight: .bold)).foregroundStyle(.white)
-                    .padding(.horizontal, 7).padding(.vertical, 1)
-                    .background(Capsule().fill(Color.tradeMark))
-                    .padding(.top, 6).padding(.trailing, 8)
-            }
+        shape.fill(Color.accentColor.opacity(0.08))
+            .overlay { shape.strokeBorder(Color.accentColor.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])) }
             .allowsHitTesting(false)
             .accessibilityElement()
-            .accessibilityLabel("Trade")
-            .accessibilityIdentifier("list-drag-trade-target")
-    }
-}
-
-private struct TradeGhost<Content: View>: View {
-    let cornerRadius: CGFloat
-    @ViewBuilder let content: Content
-    @Environment(\.interfaceFontSize) private var fontSize
-
-    var body: some View {
-        content
-            .opacity(0.45)
-            .overlay(alignment: .bottomTrailing) {
-                Text("lands here")
-                    .font(fontSize.font(10, weight: .semibold)).foregroundStyle(Color.tradeMark)
-                    .padding(.bottom, 4).padding(.trailing, 8)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
-    }
-}
-
-/// Moves a traded item along its path: down from `from` to `to` as `progress` goes from 0 to 1, and out to the side and
-/// back on the way, so two traded items pass each other on curves and do not cover each other.
-private struct TradeArc: GeometryEffect {
-    var progress: CGFloat
-    let path: (from: CGFloat, to: CGFloat, side: CGFloat)?
-
-    var animatableData: CGFloat {
-        get { progress }
-        set { progress = newValue }
-    }
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        guard let path else { return ProjectionTransform() }
-        let bow = sin(.pi * progress)
-        return ProjectionTransform(CGAffineTransform(translationX: path.side * bow,
-                                                     y: path.from + (path.to - path.from) * progress))
+            .accessibilityLabel("Drop here")
+            .accessibilityIdentifier("list-drag-drop-slot")
     }
 }
 
@@ -783,11 +621,9 @@ extension View {
     /// Makes the view the handle of a `ListDrag` item: a click calls `onTap`, a press that moves lifts the item, and
     /// letting go of a lifted item calls `onDrop` with its placement once it glided there. While disabled, a press that
     /// moves does nothing and a click still works.
-    /// In a list with a divider, letting go on a trade target calls `onTrade` with it once the two items passed each other.
     func listDrag<ID: Hashable>(_ id: ID, drag: ListDrag<ID>, isEnabled: Bool = true, onTap: @escaping () -> Void,
-                                     onDrop: @escaping (DropPlacement<ID>) -> Void,
-                                     onTrade: @escaping (ID) -> Void = { _ in }) -> some View {
-        modifier(ListDragHandle(id: id, drag: drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop, onTrade: onTrade))
+                                     onDrop: @escaping (DropPlacement<ID>) -> Void) -> some View {
+        modifier(ListDragHandle(id: id, drag: drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop))
     }
 
     /// Makes the view an item of a `ListDrag` list, whose handle may be the view or a part of it. `shown` is its

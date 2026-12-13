@@ -537,7 +537,7 @@ enum CLIVerbs {
     ]
 
     /// The options of `topic move` that name another card. A command line gives one of them, or up or down.
-    private static let cardMoveOptions = ["--before", "--after", "--before-session", "--after-session", "--trade-with", "--trade-with-session"]
+    private static let cardMoveOptions = ["--before", "--after", "--before-session", "--after-session"]
 
     private static func upOrDown(_ parsed: ParsedArguments) throws -> Bool {
         guard parsed.operands.count == 1, ["up", "down"].contains(parsed.operands[0]) else { throw CLIError.usage }
@@ -806,8 +806,8 @@ enum CLIVerbs {
             return .request(try RequestInvocation(.pin(false), parsed: parsed))
         },
         topicVerb(.topicMove, synopsis: """
-                  (up | down | (--before | --after | --trade-with) <id|label>
-                  | (--before-session | --after-session | --trade-with-session) <name|id>) \(topicTarget) [--json]
+                  (up | down | (--before | --after) <id|label>
+                  | (--before-session | --after-session) <name|id>) \(topicTarget) [--json]
                   """,
                   options: cardMoveOptions.map { .value($0) },
                   removed: [RemovedForm(options: [.value("--before-place"), .value("--after-place")],
@@ -829,19 +829,15 @@ enum CLIVerbs {
                   it goes to the edge of its own Pin group. The same command again changes nothing.
                     --before <id|label>, --after <id|label>             next to this open Topic
                     --before-session, --after-session <name|id>         next to this Board Session
-                  With --trade-with, the two cards change places, as a drag across the Bench line
-                  does, and no other card moves. Neither card can be Pinned.
-                  The Bench holds only Topics: a Board Session that a trade sends below the line
-                  leaves the Board.
-                    --trade-with <id|label>            the open Topic to trade places with
-                    --trade-with-session <name|id>     the Board Session to trade places with
+                  A card goes next to a card on the other side of the Bench line the same way, so
+                  it crosses the line. The Bench holds only Topics: a Board Session that goes
+                  below the line leaves the Board.
                   """) { parsed in
             let named = parsed.values(of: cardMoveOptions)
             guard let (option, value) = named.first else { return .moveCard(try upOrDown(parsed) ? .up : .down) }
             guard named.count == 1, !value.isEmpty, parsed.operands.isEmpty else { throw CLIError.usage }
             let card: RequestInvocation.CardName = option.hasSuffix("-session") ? .session(value)
                 : .topic(value)
-            if option.hasPrefix("--trade-with") { return .tradeCard(with: card) }
             return .placeCard(next: card, after: option.hasPrefix("--after"))
         },
         CLIVerb(path: .topicChooseUnbenched, synopsis: "(--topic <id|label> | --session <name|id> | --board-session <id>)... [--json]",

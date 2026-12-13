@@ -147,9 +147,6 @@ final class CLIVerbsTests: XCTestCase {
             (["topic", "unpin", "--session", "notes"], request(.pin(false), target: .sessionName("notes"))),
             (["topic", "move", "up"], request(.moveCard(.up))),
             (["topic", "move", "down", "--topic", "Fix"], request(.moveCard(.down), target: .topic(.named("Fix")))),
-            (["topic", "move", "--trade-with", "Next"], request(.tradeCard(with: .topic("Next")))),
-            (["topic", "move", "--trade-with-session", "notes", "--topic", "Fix"],
-             request(.tradeCard(with: .session("notes")), target: .topic(.named("Fix")))),
             (["topic", "move", "--before", "Next"], request(.placeCard(next: .topic("Next"), after: false))),
             (["topic", "move", "--after-session", "notes", "--topic", "Fix"],
              request(.placeCard(next: .session("notes"), after: true), target: .topic(.named("Fix")))),
@@ -197,9 +194,7 @@ final class CLIVerbsTests: XCTestCase {
             }
         }
         for arguments in [["topic", "pin", "now"], ["topic", "move"], ["topic", "move", "left"], ["topic", "move", "up", "down"],
-                          ["topic", "move", "up", "--trade-with", "Next"], ["topic", "move", "--trade-with", ""],
-                          ["topic", "move", "--trade-with", "A", "--trade-with-session", "notes"],
-                          ["topic", "move", "--before", "A", "--after", "B"], ["topic", "move", "--before", "A", "--trade-with", "B"],
+                          ["topic", "move", "--before", "A", "--after", "B"],
                           ["topic", "move", "up", "--before", "A"], ["topic", "move", "--after", ""], ["topic", "move", "--before", "A", "B"],
                           ["board", "bench-line"], ["board", "bench-line", "sideways"], ["board", "bench-line", "up", "down"],
                           ["board", "bench-line", "up", "--after", "A"], ["board", "bench-line", "--after", ""],

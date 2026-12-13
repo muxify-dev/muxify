@@ -209,10 +209,6 @@ public struct TopicTransaction {
         put(try TopicOrder.moving(id, to: placement, in: cut))
     }
 
-    public mutating func trade(_ id: BoardCardID, with other: BoardCardID) throws {
-        put(try TopicOrder.trading(id, with: other, in: cut))
-    }
-
     /// Writes what one step of a card does (`TopicCards.step`), with the operation that each effect already has.
     /// `atEnd` and `hidden` change nothing. A new Board Session comes through `addToBoard`.
     public mutating func apply(_ outcome: TopicCards.Outcome, to id: BoardCardID) throws {

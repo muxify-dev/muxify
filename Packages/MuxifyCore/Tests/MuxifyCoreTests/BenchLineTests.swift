@@ -181,18 +181,20 @@ final class BenchLineTests: XCTestCase {
         XCTAssertTrue(board.boardSessions.isEmpty)
     }
 
-    func testATradeBetweenAShownCardAndACardDeepInTheBenchSwapsTheTwo() throws {
+    func testAMoveNextToACardAcrossTheLineLeavesTheLineWhereItIs() throws {
         var board = transaction("a b | c d e f g h")
-        try board.trade(.topic("a"), with: .topic("g"))
-        XCTAssertEqual(sidebar(board), "g b | c d e f a h")
+        try board.move(.topic("a"), to: .after(.topic("g")))
+        XCTAssertEqual(sidebar(board), "b | c d e f g a h", "the card goes to the Bench, and one card fewer shows")
+        try board.move(.topic("h"), to: .before(.topic("b")))
+        XCTAssertEqual(sidebar(board), "h b | c d e f g a", "the card goes above the line, and one more card shows")
     }
 
-    func testATradeThatSendsABoardSessionBelowTheLineTakesItOffTheBoard() throws {
+    func testAMoveThatSendsABoardSessionBelowTheLineTakesItOffTheBoard() throws {
         var board = transaction("a ~s | b")
-        try board.trade(.session("s"), with: .topic("b"))
-        XCTAssertEqual(sidebar(board), "a b |")
+        try board.move(.session("s"), to: .after(.topic("b")))
+        XCTAssertEqual(sidebar(board), "a | b")
         XCTAssertTrue(board.boardSessions.isEmpty)
-        XCTAssertThrowsError(try board.trade(.topic("gone"), with: .topic("a")))
+        XCTAssertThrowsError(try board.move(.topic("gone"), to: .before(.topic("a"))))
     }
 
     func testReplaceFromBenchPutsTheReplacedCardAtTheEndOfTheList() throws {

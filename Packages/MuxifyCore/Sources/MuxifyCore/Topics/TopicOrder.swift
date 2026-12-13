@@ -270,7 +270,7 @@ public enum TopicOrder {
         }
     }
 
-    /// The card `id` when it exists and is not Pinned: the cards that cross the Bench line, trade or anchor it. A card
+    /// The card `id` when it exists and is not Pinned: the cards that cross the Bench line or anchor it. A card
     /// that is not there throws `missing`.
     static func unpinnedCard(_ id: BoardCardID, in cut: BenchLineCut<BoardCard>, missing: Failure = .sourceUnavailable) throws -> BoardCard {
         guard let card = cut.card(id) else { throw missing }
@@ -347,15 +347,6 @@ public enum TopicOrder {
         guard let incoming = cut.below.first(where: { $0.id == benched }) else { throw Failure.notBelowLine }
         return cut.landing(above: cut.above.map { $0.id == card ? incoming : $0 },
                            below: cut.below.filter { $0.id != benched } + [replaced], moved: [.card(card), .card(benched)])
-    }
-
-    /// A trade: two cards that are not Pinned exchange their positions, and no other card moves, across the Bench line
-    /// too. A Board Session that lands below the line leaves the Board.
-    public static func trading(_ card: BoardCardID, with other: BoardCardID, in cut: BenchLineCut<BoardCard>) throws -> BoardChange {
-        let source = try unpinnedCard(card, in: cut)
-        let anchor = try unpinnedCard(other, in: cut, missing: .anchorUnavailable)
-        func swapped(_ cards: [BoardCard]) -> [BoardCard] { cards.map { $0.id == card ? anchor : $0.id == other ? source : $0 } }
-        return cut.landing(above: swapped(cut.above), below: swapped(cut.below), moved: [.card(card), .card(other)])
     }
 
     /// Bench: the card above the Bench line goes first below it. A Board Session leaves the Board.

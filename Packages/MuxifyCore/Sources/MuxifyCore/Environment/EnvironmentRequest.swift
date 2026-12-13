@@ -215,15 +215,12 @@ public struct WorktreeStartChoice: Codable, Equatable, Sendable {
 public enum CardMove: Codable, Hashable, Sendable {
     /// One card up or down in the list of the cards with its Pin, where the Bench line counts as a neighbour (`TopicCards`).
     case up, down
-    /// Next to another card, shown or not, as the Sidebar drag puts it.
+    /// Next to another card, shown or not, as the Sidebar drag puts it, also across the Bench line.
     case before(BoardCardRef)
     case after(BoardCardRef)
-    /// A trade, as the Sidebar drag across the Bench line makes it: the two cards exchange their places.
-    case trade(BoardCardRef)
 
     private enum BeforeCodingKeys: String, CodingKey { case _0 = "card" }
     private enum AfterCodingKeys: String, CodingKey { case _0 = "card" }
-    private enum TradeCodingKeys: String, CodingKey { case _0 = "card" }
 }
 
 /// Where `move_bench_line` puts the Bench line: past one card, or directly after a card (ADR 0106).
@@ -412,7 +409,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     case pin
     case unpin
     /// Moves the card of the target's Topic, or of the target's Board Session, one card up or down in the list of the cards
-    /// with its Pin (the Bench line is a neighbour), or next to or in trade with another card.
+    /// with its Pin (the Bench line is a neighbour), or next to another card.
     case moveCard(CardMove)
     /// Moves the Bench line (ADR 0106). A Board Session that goes below it leaves the Board. It takes no target. Needs a
     /// client that declared `bench-line`.

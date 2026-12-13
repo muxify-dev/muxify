@@ -226,13 +226,9 @@ _Avoid_: End Guest, Bench Topic, Snooze, hide, demote, Unlock, Remove from Board
 Moving the Bench line past one card: Raise the Bench line shows one card fewer, and Lower the Bench line shows one card more. The keybinding actions are `raise_bench_line` and `lower_bench_line`, with no default keys, and the CLI verb is `muxify board bench-line up|down`. A drag of the line, or `muxify board bench-line --after <card>`, puts it between two cards. Move Bench Line Above and Move Bench Line Below, on a card that is not Pinned, put it directly above or below that card (`move_bench_line_above`, `move_bench_line_below`, no default keys), and show only where the line is not there already. No card changes its order. A Board Session that Raise passes leaves the Board: a live Session stays as a No Topic Session, and a Dormant one is gone.
 _Avoid_: Fold, Unfold, move the cut, change the In Play limit
 
-**Trade**:
-A Sidebar drag that takes a card across the Bench line and lets it go on a card on the other side. The two cards exchange their positions on the Board, and no other card moves, so the Bench line stays under the same number of cards. A Board Session that a Trade sends below the Bench line leaves the Board.
-_Avoid_: swap, Replace from Bench (when the replaced card does not go to the end of the Bench), exchange
-
 **Move Up / Move Down**:
 A key step of one card on the Board: Move Topic Up and Move Topic Down, the Move buttons of a card, and `muxify topic move up|down`. The card steps past its neighbour, and the Bench line counts as a neighbour. Down from the last card above the Bench line puts the card first below it, and Up from the first card below puts it last above. A Board Session that steps below the Bench line leaves the Board. A Pinned card moves only among the Pinned cards. The user stays on the card, also on a hidden Bench. Up on the opened No Topic Session, which has no card, is Unbench: it becomes a Board Session last above the Bench line. It has no Down. The CLI uses the same rule. Presses of the key made while a step runs each make one more step, and stop silently at the end.
-_Avoid_: shift, nudge, Trade (when you mean a key step)
+_Avoid_: shift, nudge
 
 **Board**:
 The cards of an Environment's open Topics and Board Sessions in one order, and the Sidebar view that shows them: the Pinned cards, then one list with the Bench line in it. The cards above the Bench line show, and the cards below it are the Bench. Switch to Board shows it, and `muxify environment show` lists it.

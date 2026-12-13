@@ -25,7 +25,7 @@ final class TopicWireTests: XCTestCase {
             .newSession(sessionPath: "/work", name: nil, command: ["claude", "Read x.md"]),
             .addSession(sessionPath: "/work", workingCopy: .directory, chosenName: "agent", command: ["claude", "Read x.md"]),
             .renameWindow(name: "w"), .zoomPane, .killWindow, .killSession, .pin, .unpin, .moveCard(.up), .moveCard(.down),
-            .moveCard(.before(.topic(.id("fix")))), .moveCard(.after(.liveSession(session))), .moveCard(.trade(.topic(.id("fix")))), .replaceFromBench(with: .liveSession(session)),
+            .moveCard(.before(.topic(.id("fix")))), .moveCard(.after(.liveSession(session))), .replaceFromBench(with: .liveSession(session)),
             .chooseInPlay([.liveSession(session), .topic(.named("Fix"))]),
             .forgetSettled(olderThan: 14, asOf: nil), .forgetSettled(olderThan: 14, asOf: Date(timeIntervalSinceReferenceDate: 815_000_000)),
             .moveWindow(to: .before(WindowID(rawValue: "@3")!)), .moveWindow(to: .after(WindowID(rawValue: "@3")!))]
@@ -55,7 +55,6 @@ final class TopicWireTests: XCTestCase {
             #"{"add_session":{"directory":"/work","working_copy":{"directory":{}}}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.moveCard(.up)), #"{"move_card":{"move":{"up":{}}}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.moveCard(.after(.liveSession(session)))), #"{"move_card":{"move":{"after":{"card":{"lock":{"session":"$1"}}}}}}"#)
-        XCTAssertEqual(try json(EnvironmentCommand.moveCard(.trade(.liveSession(session)))), #"{"move_card":{"move":{"trade":{"card":{"lock":{"session":"$1"}}}}}}"#)
         XCTAssertEqual(try json(EnvironmentCommand.chooseInPlay([.liveSession(session)])), #"{"choose_in_play":{"cards":[{"lock":{"session":"$1"}}]}}"#)
         XCTAssertEqual(try JSONDecoder().decode(BoardCardRef.self, from: Data(#"{"openPlace":{"id":"s1"}}"#.utf8)), .boardSession("s1"),
                        "an older client's Open Place ref names the Board Session that it stands for")

@@ -174,7 +174,7 @@ private struct BoardSection: View {
             // Not lazy: a lazy stack is one more accessibility element over all the cards, and a click tool
             // such as Homerow clicks its centre, on whichever card is there.
             VStack(alignment: .leading, spacing: Self.contentSpacing) {
-                // One ForEach for both parts, so a card that trades across the line keeps its view.
+                // One ForEach for both parts, so a card that crosses the line keeps its view.
                 ForEach(model.list) { item in
                     listItem(item)
                         .modifier(BoardPart(part: part(of: item, in: parts), scroll: scroll, geometry: geometry,
@@ -190,8 +190,8 @@ private struct BoardSection: View {
             .coordinateSpace(.named(Self.contentSpace))
             .background { ScrollDriverView(driver: driver) }
             .onOverhangingBottomEdge(of: TopicCard.viewport, upTo: EdgePill.height(fontSize)) { scroll.listEnd = $0 }
-            // A card above the line that crosses it opens the hidden Bench, so the user sees what it can trade with. When
-            // it goes back above the line, the Bench hides again. A drop ends the drag in the phase handler below.
+            // A card above the line that crosses it opens the hidden Bench, so the user sees the cards it can land next to.
+            // When it goes back above the line, the Bench hides again. A drop ends the drag in the phase handler below.
             .onChange(of: drag.isAcross) { _, across in
                 if !across {
                     if case .lifted = drag.phase, store.benchPeek == .all { store.benchPeek = nil }
@@ -203,11 +203,12 @@ private struct BoardSection: View {
                 store.benchPeek = .all
             }
             // What a drag showed of the hidden Bench folds into the line as soon as the cards no longer need it: at
-            // the drop, while a card glides back, or once two traded cards are in their new places.
+            // the drop, while a card glides back, or once a card dropped on the Bench is in its new place.
             .onChange(of: drag.phase) { _, phase in
                 switch phase {
-                case .lifted, .trading: return
+                case .lifted: return
                 case .settling(.benchLine): return
+                case .settling where dropsOnBench: return
                 default: if store.benchPeek != nil { store.benchPeek = nil }
                 }
             }
@@ -287,7 +288,13 @@ private struct BoardSection: View {
     /// A card the drag lifts or moves draws above every other card, also above the block that sticks.
     private func isRaised(_ item: BoardModel.ListItem) -> Bool {
         guard let id = item.dragSlot.item else { return false }
-        return drag.dragged == id || drag.tradePath(of: id) != nil
+        return drag.dragged == id
+    }
+
+    /// The dropped card lands next to a Benched card: the Bench stays shown until the list shows the card there.
+    private var dropsOnBench: Bool {
+        guard case .card(let anchor)? = drag.placement?.anchor else { return false }
+        return TopicGroupID(anchor).map { model.isBenched($0) } == true
     }
 
     @ViewBuilder
@@ -793,8 +800,6 @@ struct TopicCard: View, Equatable {
         }
         .modifier(CardHandle(list: list, listID: listID, isEnabled: !store.changingTopic, onTap: press, onDrop: { drop in
             if let listID, let placement = drop.topicPlacement { store.moveTopic(listID, to: placement) }
-        }, onTrade: { other in
-            if let listID, case .card(let other) = other { store.tradeCard(listID, with: other) }
         }))
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(topic.id.accessibilityID)
@@ -938,11 +943,10 @@ private struct CardHandle: ViewModifier {
     let isEnabled: Bool
     let onTap: () -> Void
     let onDrop: (DropPlacement<BoardDragID>) -> Void
-    let onTrade: (BoardDragID) -> Void
 
     func body(content: Content) -> some View {
         if let list, let listID {
-            content.listDrag(.card(listID), drag: list.drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop, onTrade: onTrade)
+            content.listDrag(.card(listID), drag: list.drag, isEnabled: isEnabled, onTap: onTap, onDrop: onDrop)
         } else {
             content.onTapGesture(perform: onTap).takesFirstClick()
         }
@@ -1044,8 +1048,6 @@ private struct BoardSessionCard: View, Equatable {
         }
         .listDrag(.card(id), drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
             if let placement = drop.topicPlacement { store.moveTopic(id, to: placement) }
-        } onTrade: { other in
-            if case .card(let other) = other { store.tradeCard(id, with: other) }
         }
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(row.id.accessibilityID)
