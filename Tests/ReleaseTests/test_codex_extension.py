@@ -144,21 +144,30 @@ class CodexExtensionTests(unittest.TestCase):
                 self.assertEqual(self.report()["status"], "done")
         self.assertFalse((self.home / ".codex/hooks.json").exists())
 
-    def test_missing_dependency_leaves_codex_setup_unchanged(self):
+    def test_missing_cli_or_dependency_leaves_codex_setup_unchanged(self):
         codex_home = self.home / ".codex"
         codex_home.mkdir()
         config = codex_home / "config.toml"
         config.write_text('# untouched\n')
         tools = self.home / "tools"
         tools.mkdir()
-        for name in ("dirname", "jq", "python3"):
-            if shutil.which(name):
-                (tools / name).symlink_to(shutil.which(name))
+        for name in ("dirname", "jq"):
+            (tools / name).symlink_to(shutil.which(name))
         self.env["PATH"] = str(tools)
+        # No codex CLI: the ChatGPT app's ~/.codex is not a Codex to install into.
+        result = subprocess.run(["/bin/sh", str(ROOT / "extensions/install.sh")], env=self.env,
+                                text=True, capture_output=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn("codex: not found", result.stdout)
+        self.assertEqual(config.read_text(), '# untouched\n')
+        self.assertEqual(list(codex_home.iterdir()), [config])
+        # A codex CLI but no python3: a failure, and still nothing written.
+        (tools / "codex").write_text("#!/bin/sh\nexit 99\n")
+        (tools / "codex").chmod(0o755)
         result = subprocess.run(["/bin/sh", str(ROOT / "extensions/install.sh")], env=self.env,
                                 text=True, capture_output=True, timeout=5)
         self.assertEqual(result.returncode, 1)
-        self.assertIn("codex: failed (codex not found)", result.stdout)
+        self.assertIn("codex: failed (python3 not found)", result.stdout)
         self.assertEqual(config.read_text(), '# untouched\n')
         self.assertEqual(list(codex_home.iterdir()), [config])
 

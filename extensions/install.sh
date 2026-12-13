@@ -5,8 +5,9 @@
 # app; the Extension files are found next to it, so the bundled installer
 # installs the bundled Extensions. An Agent counts as set up when its config
 # directory exists (a Finder-launched app can't rely on PATH to find the
-# Agents' binaries). Running it again updates the Extensions and adds nothing
-# twice.
+# Agents' binaries). Codex also needs the `codex` CLI on PATH: the ChatGPT app
+# makes ~/.codex too, and the install runs the CLI. Running it again updates
+# the Extensions and adds nothing twice.
 #
 # Prints exactly one line per Agent:
 #   <agent>: installed | updated | not found | failed (<reason>)
@@ -213,17 +214,20 @@ install_claude() {
 # script for PermissionRequest, registered in hooks.json, and the muxify skill.
 install_codex() {
 	codex_dir=${CODEX_HOME:-$HOME/.codex}
-	if [ ! -d "$codex_dir" ]; then
+	# The ChatGPT app makes ~/.codex without the codex CLI, and the install runs
+	# the CLI to set the conversation title. Without it Codex is not set up, in
+	# the check too, so the check never asks for an install that must fail.
+	if [ ! -d "$codex_dir" ] || ! command -v codex >/dev/null 2>&1; then
 		echo "codex: not found"
 		return 0
 	fi
-	# The check skips the conversation title, so it needs no codex; python3 only
-	# writes a custom CODEX_HOME into the hook command.
+	# The check skips the conversation title, so it needs no python3, unless
+	# python3 writes a custom CODEX_HOME into the hook command.
 	if [ "$check" = 1 ]; then
 		dependencies=jq
 		[ -z "${CODEX_HOME:-}" ] || dependencies="jq python3"
 	else
-		dependencies="jq python3 codex"
+		dependencies="jq python3"
 	fi
 	for dependency in $dependencies; do
 		if ! command -v "$dependency" >/dev/null 2>&1; then

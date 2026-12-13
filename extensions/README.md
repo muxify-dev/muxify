@@ -132,7 +132,10 @@ For Claude Code (detected by `~/.claude`), the installer:
 
 For Codex, the installer uses `$CODEX_HOME` when set, else `~/.codex`:
 
-- requires `jq`, `python3` and `codex` on PATH;
+- counts Codex as found only when that folder exists and `codex` is on
+  PATH. The ChatGPT app makes `~/.codex` without the CLI, and the install
+  runs the CLI, so without it Codex is `not found`, in the check too;
+- requires `jq` and `python3` on PATH;
 - uses Codex's config editor to put `thread-id` first in `tui.terminal_title`,
   while it preserves the other title items and unrelated settings. When the
   setting is absent, it preserves Codex's default title items. An empty list
@@ -185,7 +188,7 @@ It prints one line per Agent:
 | `<agent>: current`                  | Every part equals the bundled one                    |
 | `<agent>: outdated (<part>, ...)`   | Each part named differs or is missing                |
 | `<agent>: not installed`            | The config directory has no Muxify part at all       |
-| `<agent>: not found`                | The Agent has no config directory                    |
+| `<agent>: not found`                | The Agent has no config directory, or no `codex` CLI |
 | `<agent>: failed (<reason>)`        | The check could not read something                   |
 
 The parts are `status hook`, `approval hook`, `settings.json entries`,

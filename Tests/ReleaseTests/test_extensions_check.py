@@ -85,9 +85,29 @@ class ExtensionsCheckTests(unittest.TestCase):
         self.assertEqual(self.check(), (0, {"claude": "not installed", "codex": "not found",
                                             "opencode": "not found", "pi": "not installed"}))
 
-    def test_codex_needs_no_codex_binary_to_be_checked(self):
+    def test_codex_without_its_cli_is_not_found_even_with_a_muxify_part(self):
+        # The ChatGPT app makes ~/.codex without the codex CLI; the install could not fix an outdated line there.
+        codex = self.home / ".codex"
+        (codex / "skills/muxify/references").mkdir(parents=True)
+        tools = self.home / "tools"
+        tools.mkdir()
+        (tools / "jq").symlink_to(shutil.which("jq"))
+        self.env["PATH"] = str(tools) + os.pathsep + "/usr/bin:/bin"
+        self.assertEqual(self.check(), (0, {"claude": "not found", "codex": "not found",
+                                            "opencode": "not found", "pi": "not found"}))
+        result = self.run_installer()
+        self.assertEqual((result.returncode, result.stdout.splitlines()[1]), (0, "codex: not found"))
+        self.assertEqual([p.name for p in codex.iterdir()], ["skills"])
+
+    def test_codex_is_checked_without_running_its_cli(self):
         codex = self.home / ".codex"
         codex.mkdir()
+        tools = self.home / "tools"
+        tools.mkdir()
+        # A codex that fails if run: the check only looks for it.
+        (tools / "codex").write_text("#!/bin/sh\nexit 99\n")
+        (tools / "codex").chmod(0o755)
+        self.env["PATH"] = str(tools) + os.pathsep + self.env["PATH"]
         self.assertEqual(self.check()[1]["codex"], "not installed")
         (codex / "muxify-status.sh").write_text("old")
         self.assertEqual(self.check(), (3, {"claude": "not found", "codex": "outdated (status hook, approval hook, hooks.json entries, muxify skill)",
