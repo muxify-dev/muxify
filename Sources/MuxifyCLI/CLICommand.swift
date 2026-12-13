@@ -15,6 +15,8 @@ enum CLICommand: Equatable {
     case windowOpen(target: String)
     case extensionsInstall
     case extensionsCheck
+    /// Writes `WorktreeSetup.template` to the top folder of the checkout that holds `directory`.
+    case worktreeInit(directory: String)
     case request(RequestInvocation)
     case sessionList(SessionListInvocation)
     case topicSessionPaths(TopicSessionPathsInvocation)
@@ -118,6 +120,7 @@ enum CLICommand: Equatable {
             let result = try runner.run("/bin/sh", arguments: [installer.path, "--check"], quiet: false)
             print(result.output, terminator: "")
             return result.status
+        case .worktreeInit(let directory): print(try Self.writeWorktreeSetup(from: directory))
         case .browserOpen(let target, let tab, let urls, let json):
             do {
                 for url in urls {
@@ -166,6 +169,18 @@ enum CLICommand: Equatable {
             return await HostServer.run(build: BuildStamp.versionLine, silence: silence, context: context).exitCode
         }
         return 0
+    }
+
+    /// Writes the Worktree setup template into the checkout that holds `directory`, and returns its path. An existing
+    /// file stays as it is.
+    static func writeWorktreeSetup(from directory: String) throws -> String {
+        guard let checkout = try Git.repository(holding: directory) else {
+            throw CLIError("\(directory) is not in a git work tree. Run worktree init in the checkout that new Worktrees start from.")
+        }
+        let file = (checkout.directory as NSString).appendingPathComponent(WorktreeSetup.fileName)
+        do { try Data(WorktreeSetup.template.utf8).write(to: URL(fileURLWithPath: file), options: .withoutOverwriting) }
+        catch CocoaError.fileWriteFileExists { throw CLIError("\(file) already exists. worktree init leaves it as it is.") }
+        return file
     }
 
     private static func appendOpenRequest(target: String, urls: [String], using runner: any CLICommandRunning) throws {

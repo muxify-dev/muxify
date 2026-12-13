@@ -61,6 +61,15 @@ final class MuxifyWorktreeTests: XCTestCase {
         XCTAssertEqual(setup.syncItems, [.copy(".envrc"), .copy("docker-compose.override.yml")])
     }
 
+    func testTemplateSetsUpNothingUntilItsExamplesAreUncommented() throws {
+        XCTAssertEqual(try WorktreeSetup.parse(WorktreeSetup.template, file: ".worktree.json"), WorktreeSetup())
+        let uncommented = WorktreeSetup.template.replacingOccurrences(of: "// \"", with: "\"")
+        XCTAssertEqual(try WorktreeSetup.parse(uncommented, file: ".worktree.json"),
+                       WorktreeSetup(worktreePath: "~/trees/app", copyFiles: [".envrc", ".env.local"], symlinkDirs: ["node_modules"],
+                                     exclude: [".env.production"], postCreate: ["direnv allow", "npm ci"],
+                                     preDelete: ["docker compose down -v --remove-orphans"]))
+    }
+
     func testSetupWithAKeyOfTheWrongTypeFailsAsAWhole() {
         XCTAssertThrowsError(try WorktreeSetup.parse(#"{"hooks": {"postCreate": "make"}}"#, file: "/r/.worktree.json")) { error in
             XCTAssertEqual(String(describing: error), "/r/.worktree.json is not a valid Worktree setup: hooks.postCreate: expected a list of strings. Muxify made no Worktree.")
