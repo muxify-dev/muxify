@@ -42,7 +42,11 @@ struct ContentView: View {
             // Panels appear and disappear without animation, so switching
             // between Windows with and without a Browser is instant.
             HStack(spacing: 0) {
-                if store.sidebarShown {
+                if store.sidebarRailShown {
+                    SidebarRail(store: store, peekWidth: fullSidebarWidth)
+                        .frame(width: sidebar)
+                        .chrome(theme: store.theme, material: .sidebar)
+                } else if store.sidebarShown {
                     SidebarView(store: store, fontFamily: store.config.sidebarFontFamily)
                         .frame(width: sidebar)
                         .chrome(theme: store.theme, material: .sidebar)
@@ -145,7 +149,12 @@ struct ContentView: View {
     private var headerHeight: CGFloat { TitlebarMetrics.headerHeight(store.config) }
 
     private var shownSidebarWidth: Double {
-        store.sidebarShown ? SidebarWidth.shown(dragged: sidebarWidth, size: interfaceFontSize) : 0
+        guard store.sidebarShown else { return 0 }
+        return store.sidebarRailShown ? 44 : fullSidebarWidth
+    }
+
+    private var fullSidebarWidth: Double {
+        SidebarWidth.shown(dragged: sidebarWidth, size: interfaceFontSize)
     }
 
     private func clamp(_ value: Double, _ low: Double, _ high: Double) -> Double {
@@ -165,31 +174,52 @@ private struct HeaderBar: View {
 
     var body: some View {
         HStack(spacing: spacing) {
-            if store.config.statusLine.enabled, let window = store.selectedWindow,
-               !store.showsPage {
-                let overSidebar = max(0, panelsLeading - TitlebarMetrics.trafficLightsWidth - spacing)
-                Text(window.sessionName)
-                    .font(fontSize.font(13, weight: .medium))
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    // Keep the full name whenever it fits. The Window list can collapse first;
-                    // only the room over the sidebar or the remaining titlebar width, not a fixed cap,
-                    // truncates the name.
-                    .layoutPriority(1)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(window.sessionName)
-                    .accessibilityIdentifier("header-session-name")
-                    // The name stands for the window's title, so a drag on it moves the window and a double-click
-                    // does what the macOS setting says, as on the header's empty space.
-                    .overlay(WindowDragArea(toolTip: window.sessionName))
-                    .padding(.trailing, 8)
-                    // The Window list starts at the Terminal's edge, never over the sidebar.
-                    // A Session name too long for the sidebar is cut in the middle to stay over it,
-                    // or, with status_line.session.wrap off, pushes the list right.
-                    .frame(minWidth: overSidebar,
-                           maxWidth: store.config.statusLine.wrapsSession && panelsLeading > 0 ? overSidebar : nil,
-                           alignment: .leading)
-                HeaderWindowSelector(store: store, current: window)
+            if store.config.statusLine.enabled {
+                let strip = store.headerTopicStrip
+                if let strip {
+                    HeaderTextButton(action: { store.peekSidebar() }) {
+                        HStack(spacing: 5) {
+                            if let hint = strip.hint {
+                                Text(String(hint))
+                                    .font(fontSize.font(11, weight: .semibold, design: .monospaced))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            Text(strip.title)
+                                .font(fontSize.font(13, weight: .medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+                    }
+                    .widthUpTo(fontSize(200))
+                    .help(strip.title)
+                    .accessibilityIdentifier("header-topic-name")
+                } else if let window = store.selectedWindow, !store.showsPage {
+                    let overSidebar = max(0, panelsLeading - TitlebarMetrics.trafficLightsWidth - spacing)
+                    Text(window.sessionName)
+                        .font(fontSize.font(13, weight: .medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        // Keep the full name whenever it fits. The Window list can collapse first;
+                        // only the room over the sidebar or the remaining titlebar width, not a fixed cap,
+                        // truncates the name.
+                        .layoutPriority(1)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .help(window.sessionName)
+                        .accessibilityIdentifier("header-session-name")
+                        // The name stands for the window's title, so a drag on it moves the window and a double-click
+                        // does what the macOS setting says, as on the header's empty space.
+                        .overlay(WindowDragArea(toolTip: window.sessionName))
+                        .padding(.trailing, 8)
+                        // The Window list starts at the Terminal's edge, never over the sidebar.
+                        // A Session name too long for the sidebar is cut in the middle to stay over it,
+                        // or, with status_line.session.wrap off, pushes the list right.
+                        .frame(minWidth: overSidebar,
+                               maxWidth: store.config.statusLine.wrapsSession && overSidebar > 0 ? overSidebar : nil,
+                               alignment: .leading)
+                }
+                if let window = store.selectedWindow, !store.showsPage {
+                    HeaderWindowSelector(store: store, current: window, strip: strip)
+                }
             }
             Spacer(minLength: 12)
             // The app's one update model, so every App Window shows the same update. It leads the right side, so the

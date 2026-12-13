@@ -286,13 +286,13 @@ struct CardHeader<Details: View>: View {
 
 /// The Topic Note on a card: a pencil and the whole text, in a yellow that reads on the light and the dark Sidebar. A
 /// closed card shows it softer, so the open card's Note stays the one that stands out.
-private struct NoteLine: View {
+struct NoteLine: View {
     let note: String
     let isOpen: Bool
     var marks: [Int] = []
     @Environment(\.interfaceFontSize) private var fontSize
 
-    private static let color = Color(nsColor: NSColor(name: nil) {
+    static let color = Color(nsColor: NSColor(name: nil) {
         $0.isDark ? NSColor(red: 1, green: 0.765, blue: 0.361, alpha: 1) : NSColor(red: 0.698, green: 0.42, blue: 0, alpha: 1)
     })
 

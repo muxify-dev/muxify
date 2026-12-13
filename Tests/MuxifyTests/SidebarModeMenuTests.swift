@@ -39,6 +39,57 @@ final class SidebarModeMenuTests: XCTestCase {
         XCTAssertTrue(app.store.sidebarShown, "Show Sidebar did not show the Sidebar")
     }
 
+    func testRailAndPeekKeysFollowTheViewMenuAndEscapeClosesEitherPeek() async throws {
+        let app = try await showingATopic(config: """
+        keybindings:
+          toggle_sidebar_rail: ctrl+alt+r
+          peek_sidebar: ctrl+alt+p
+        """)
+        XCTAssertEqual(app.menu.item("View", "Use Sidebar Rail")?.isChecked, false)
+        XCTAssertFalse(app.menu.choose("View", "Peek Sidebar"))
+        app.keys.press("ctrl+alt+r")
+        XCTAssertEqual(app.menu.item("View", "Use Sidebar Rail")?.isChecked, true)
+        app.store.sidebarPeek = .hover
+        app.keys.press("escape")
+        XCTAssertEqual(app.store.sidebarPeek, .closed)
+        app.store.sidebarPeek = .hover
+        app.keys.press("ctrl+alt+p")
+        XCTAssertEqual(app.store.sidebarPeek, .pinned)
+        app.keys.press("escape")
+        XCTAssertEqual(app.store.sidebarPeek, .closed)
+        XCTAssertFalse(app.keys.press("escape", acts: false))
+        XCTAssertTrue(app.menu.choose("View", "Peek Sidebar"))
+        app.keys.press("ctrl+alt+p")
+        XCTAssertEqual(app.store.sidebarPeek, .closed)
+        app.keys.press("ctrl+alt+p")
+        XCTAssertTrue(app.menu.choose("View", "Hide Sidebar"))
+        XCTAssertEqual(app.store.sidebarPeek, .closed)
+        XCTAssertTrue(app.menu.choose("View", "Show Sidebar"))
+        XCTAssertTrue(app.store.sidebarRailShown)
+        app.keys.press("ctrl+alt+p")
+        XCTAssertTrue(app.menu.choose("View", "Use Sidebar Rail"))
+        XCTAssertFalse(app.store.sidebarRailShown)
+        XCTAssertEqual(app.store.sidebarPeek, .closed)
+    }
+
+    func testTheBenchKeyPinsThePeekEvenWhenTheBenchWasAlreadyOpen() async throws {
+        let app = try AppHarness(self, topics: [Topic.topic("a", order: 0), Topic.topic("b", order: 1)], benchLineAfter: "a")
+        let window = try app.session("a", topic: "a")
+        try await app.show(window)
+        try await app.recordsRead()
+        XCTAssertTrue(app.menu.choose("View", "Use Sidebar Rail"))
+        app.keys.press("shift+cmd+s")
+        XCTAssertEqual(app.store.sidebarPeek, .pinned)
+        XCTAssertEqual(app.store.board.isBenchShown, true)
+        app.keys.press("escape")
+        XCTAssertTrue(app.menu.choose("View", "Show Bench"))
+        XCTAssertEqual(app.store.sidebarPeek, .pinned)
+        XCTAssertEqual(app.store.board.isBenchShown, true)
+        app.keys.press("shift+cmd+s")
+        XCTAssertEqual(app.store.sidebarPeek, .closed)
+        XCTAssertEqual(app.store.board.isBenchShown, false)
+    }
+
     func testCommandsOfferOnlyTheSwitchToTheOtherModeAndItRunsAtOnce() async throws {
         let app = try await showingATopic()
         app.palette.open(.commands, query: "Switch to")

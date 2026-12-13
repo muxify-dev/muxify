@@ -2,7 +2,7 @@
 
 The Sidebar shows the user's Sessions and Windows. The user swipes between the Topics page and the Sessions page, selects and drags Window rows, and reads a hover label on a row whose title is cut off. When a Session's last Window closes, the Terminal opens another Session. The header shows the Session name and the Windows.
 
-Suites: `sidebar_layout` `sidebar_pager_scroll` `sidebar_swipe` `window_order_sidebar` `hover_labels_sidebar` `local_session_end` `header_navigation` `tmux_events` `perf_tmux_refresh` `topics_cards_sidebar`
+Suites: `sidebar_rail` `sidebar_layout` `sidebar_pager_scroll` `sidebar_swipe` `window_order_sidebar` `hover_labels_sidebar` `local_session_end` `header_navigation` `tmux_events` `perf_tmux_refresh` `topics_cards_sidebar`
 Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sources/Muxify/UI/HeaderWindowSelector.swift` `Sources/Muxify/UI/Environment*` `Sources/Muxify/UI/RowMark.swift` `Sources/Muxify/UI/ScrollDriver.swift` `Sources/Muxify/UI/SwitchPace.swift` `Sources/Muxify/UI/WindowDragArea.swift` `Sources/Muxify/Tmux/*` `Sources/Muxify/Workspace/WindowNavigation.swift` `Sources/Muxify/Workspace/PaneFinder.swift` `Sources/Muxify/Workspace/FocusRule.swift` `Sources/Muxify/Workspace/ObservedCache.swift` `Sources/Muxify/Workspace/ConnectionCleanup.swift` `Sources/MuxifyCLI/Session*`
 
 ## Sub-features

@@ -36,8 +36,10 @@ listed below.
 | `move_topic_down` | ⌥⌘↓ | Move the card of the Active Topic, or of the current Board Session, one card down among the cards with its Pin, or across the Bench line as for Move Topic Up. It does nothing at the bottom, for No Topic, for a Settled Topic, and in Sessions mode |
 | `toggle_pin_topic` | Unbound | Pin the card of the Active Topic or of the current Board Session, or Unpin it while it is Pinned. Unpin puts the card last above the Bench line. It does nothing for a Settled Topic and for a No Topic Session that has no card |
 | `toggle_sidebar` | ⌘S, ⌃⌘S | Show or hide the Sidebar |
+| `toggle_sidebar_rail` | Unbound | Switch between the full Sidebar and the 44 pt rail. Muxify saves this choice across launches. The View menu calls it Use Sidebar Rail |
+| `peek_sidebar` | Unbound | With the rail visible, pin the full Sidebar over the Terminal. Press the key again or press Escape to close the peek |
 | `toggle_sidebar_mode` | ⌥⌘T | Switch the Sidebar between the Board and Sessions, as the button of the other view does. A hidden Sidebar shows in the other view. While only one view can show (`sidebar.board` or `sidebar.sessions` is off, or a Remote App Window, which shows only Sessions), it changes nothing and an Explanation Pill says why. The Command and the View menu item are "Switch to Sessions" / "Switch to Board" |
-| `toggle_bench` | ⇧⌘S | Show or hide the Bench, the cards below the [Bench line](configuration.md#the-bench-line). It does nothing while the Board has no Bench line |
+| `toggle_bench` | ⇧⌘S | Show or hide the Bench, the cards below the [Bench line](configuration.md#the-bench-line). With the rail visible, this key pins the peek with the Bench open. Press it again to close both. It does nothing while the Board has no Bench line |
 | `choose_unbenched` | ⇧⌥⌘S | Open Choose Unbenched…: check the cards to put above the [Bench line](configuration.md#the-bench-line), then choose a position for each. The old name `choose_in_play` shows a Config problem |
 | `raise_bench_line` | Unbound | Move the Bench line up past one card, so one card fewer shows. A Board Session that it passes leaves the Board. It does nothing while no card is above the line |
 | `lower_bench_line` | Unbound | Move the Bench line down past one card, so one more card shows. It does nothing while no card is below the line |
@@ -208,6 +210,8 @@ keybindings:
   move_topic_down: alt+cmd+down
   toggle_pin_topic: []
   toggle_sidebar: [cmd+s, ctrl+cmd+s]
+  toggle_sidebar_rail: []
+  peek_sidebar: []
   toggle_sidebar_mode: alt+cmd+t
   toggle_bench: shift+cmd+s
   choose_unbenched: shift+alt+cmd+s

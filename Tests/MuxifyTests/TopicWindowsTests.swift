@@ -48,6 +48,35 @@ final class TopicWindowsTests: XCTestCase {
         XCTAssertEqual(row.windows.map(\.id), fixture.all)
     }
 
+    func testTheRailHeaderUsesTheCardOrderAndConfiguredWindowKeysOnTheBoardOnly() async throws {
+        let fixture = try await twoFolders()
+        let store = fixture.app.store
+        XCTAssertNil(store.headerTopicStrip)
+        store.toggleSidebarRail()
+        let strip = try XCTUnwrap(store.headerTopicStrip)
+        XCTAssertEqual(strip.title, store.board.activeCard?.title)
+        XCTAssertEqual(strip.hint, 1)
+        XCTAssertEqual(strip.windows.map(\.id), fixture.all)
+        XCTAssertEqual(strip.windows.map(\.shortcut), ["⌃W", "⌃E", "⌃R", "⌃T"])
+        XCTAssertEqual(strip.windows.map(\.startsSession), [true, false, true, true])
+        XCTAssertEqual(strip.windows.map(\.folder), ["gs", "gs", "client", "gs 2"])
+        XCTAssertTrue(strip.windows[1].menuTitle.hasPrefix("gs  "))
+        XCTAssertTrue(strip.windows[1].help.hasPrefix("gs  "))
+        store.toggleSidebarMode()
+        XCTAssertNil(store.headerTopicStrip)
+    }
+
+    func testTheRailHeaderShowsSplitsAndZoomInTheWindowListAndMenu() {
+        let split = HeaderWindow(window: .fixture(paneCount: 3), folder: "gs")
+        let zoom = HeaderWindow(window: .fixture(paneCount: 2, isZoomed: true), folder: "gs")
+        XCTAssertNil(HeaderWindow(window: .fixture(), folder: "gs").panes)
+        XCTAssertNil(HeaderWindow(window: zoom.window).panes, "The Session header stays unchanged")
+        XCTAssertEqual(split.panes, "◫ 3")
+        XCTAssertTrue(split.menuTitle.hasSuffix("◫ 3"))
+        XCTAssertEqual(zoom.panes, "⤢ 2")
+        XCTAssertTrue(zoom.menuTitle.hasSuffix("⤢ 2"))
+    }
+
     func testTheWindowKeysCountTheTopicsWindowsAcrossItsFolders() async throws {
         let fixture = try await twoFolders()
         let app = fixture.app

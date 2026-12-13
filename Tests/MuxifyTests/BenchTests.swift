@@ -31,6 +31,56 @@ final class BenchTests: XCTestCase {
 
     private func shown(_ model: BoardModel) -> [String] { model.list.map(\.id) }
 
+    func testRailKeepsPinnedAndUnbenchedHintsWhileThePeekShowsTheBench() {
+        for shown in [false, true] {
+            let board = model(inPlay: 2, benchShown: shown, at: "d")
+            let targets = QuickSwitchTargets(model: board, sessions: [], windows: [], tabIDs: [])
+            XCTAssertEqual(board.railRows.map(\.id), [.topic("pinned"), .topic("a"), .topic("b")])
+            XCTAssertEqual(board.railRows.compactMap { $0.id.quickSwitchTarget }, Array(targets.cards.prefix(3)))
+        }
+    }
+
+    func testPeekScrollsTheBlockToTheCellBeforeTheBenchSlidesUnderIt() {
+        let anchor = PeekAnchor(target: .topic("b"), top: 80)
+        let offset = anchor.offset(cardTop: 200, viewport: 600)
+        XCTAssertEqual(offset, 120)
+        let geometry = BenchGeometry(topHeight: 300, viewportHeight: 600, peekOffset: offset)
+        XCTAssertEqual(geometry.stick(at: 120), 0)
+        XCTAssertEqual(geometry.stick(at: 150), 30)
+        XCTAssertEqual(geometry.areaTop, 184)
+    }
+
+    @MainActor
+    func testHoverPeekWaitsForThePointerAndStaysOpenAcrossThePanelEdge() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), scheduler: clock)
+        store.toggleSidebarRail()
+        let pointer = RailPointer()
+        pointer.overRail(true, store: store)
+        clock.advance(by: .milliseconds(249))
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        pointer.overRail(false, store: store)
+        clock.advance(by: .milliseconds(1))
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        pointer.overRail(true, store: store)
+        clock.advance(by: .milliseconds(250))
+        XCTAssertEqual(store.sidebarPeek, .hover)
+        pointer.overRail(false, store: store)
+        clock.advance(by: .milliseconds(299))
+        pointer.overPanel(true, store: store)
+        clock.advance(by: .milliseconds(1))
+        XCTAssertEqual(store.sidebarPeek, .hover)
+        pointer.overPanel(false, store: store)
+        clock.advance(by: .milliseconds(300))
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        pointer.overRail(true, store: store)
+        clock.advance(by: .milliseconds(250))
+        pointer.overRail(false, store: store)
+        store.peekSidebar()
+        clock.advance(by: .milliseconds(300))
+        XCTAssertEqual(store.sidebarPeek, .pinned)
+    }
+
     func testTheBenchLineIsNoCardSoTheKeysNeverGoToIt() {
         let hidden = model(inPlay: 3, at: "@1")
         XCTAssertEqual(shown(hidden), ["topic-pinned", "topic-a", "topic-b", "topic-c", "bench-line", "no-topic"])

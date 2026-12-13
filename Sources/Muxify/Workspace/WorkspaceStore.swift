@@ -3,6 +3,10 @@ import GhosttyKit
 import Observation
 import MuxifyCore
 
+enum SidebarPeek {
+    case closed, hover, pinned
+}
+
 struct SessionGroup: Identifiable, Equatable {
     let id: String
     let name: String
@@ -1185,6 +1189,18 @@ final class WorkspaceStore {
         benchShown.toggle()
     }
 
+    var presentsBench: Bool {
+        board.isBenchShown == true && (!sidebarRailShown || sidebarPeek == .pinned)
+    }
+
+    func toggleBenchPresentation() {
+        guard sidebarRailShown else { return toggleBench() }
+        guard board.isBenchShown != nil else { return }
+        benchShown = !presentsBench
+        benchPeek = nil
+        sidebarPeek = benchShown ? .pinned : .closed
+    }
+
     /// Choose Unbenched needs a card that is not Pinned. In Sessions mode too: the Bench line is in the Board, which
     /// both modes share.
     var canChooseUnbenched: Bool {
@@ -1338,8 +1354,18 @@ final class WorkspaceStore {
         didSet { defaults.set(Array(openSessionCards), forKey: "expandedSessions") }
     }
     var sidebarVisible: Bool {
-        didSet { defaults.set(sidebarVisible, forKey: "sidebarVisible") }
+        didSet {
+            defaults.set(sidebarVisible, forKey: "sidebarVisible")
+            if !sidebarVisible { sidebarPeek = .closed }
+        }
     }
+    private(set) var sidebarRail: Bool {
+        didSet {
+            defaults.set(sidebarRail, forKey: "sidebarRail")
+            if !sidebarRail { sidebarPeek = .closed }
+        }
+    }
+    var sidebarPeek: SidebarPeek = .closed
     /// The sidebar's two sections, shown or hidden from the View menu.
     var sessionsVisible: Bool {
         didSet { defaults.set(sessionsVisible, forKey: "sessionsVisible") }
@@ -1528,6 +1554,7 @@ final class WorkspaceStore {
         visits = VisitLog(times: (try? visitStore.times(environment: environment?.name)) ?? [:])
         sidebarMode = SidebarMode(rawValue: defaults.string(forKey: "sidebarWorkView") ?? "") ?? .board
         openSessionCards = Set(defaults.stringArray(forKey: "expandedSessions") ?? [])
+        sidebarRail = defaults.bool(forKey: "sidebarRail")
         sidebarVisible = defaults.object(forKey: "sidebarVisible") as? Bool ?? true
         sessionsVisible = defaults.object(forKey: "sessionsVisible") as? Bool ?? true
         showAgents = ShowAgents(defaults: defaults)
@@ -3263,6 +3290,17 @@ final class WorkspaceStore {
 
     var sidebarShown: Bool { sidebarVisible && !panelLayout.hidesSidebar }
 
+    var sidebarRailShown: Bool { sidebarRail && sidebarShown }
+
+    func toggleSidebarRail() {
+        sidebarRail.toggle()
+    }
+
+    func peekSidebar() {
+        guard sidebarRailShown else { return }
+        sidebarPeek = sidebarPeek == .pinned ? .closed : .pinned
+    }
+
     func toggleSidebar() {
         commitMaximize()
         sidebarVisible.toggle()
@@ -3312,6 +3350,7 @@ final class WorkspaceStore {
     func toggleMaximize(_ side: PanelLayout.Side) {
         guard let browser = currentBrowser else { return }
         browser.toggleMaximize(side, sidebarShown: sidebarShown)
+        if browser.layout.hidesSidebar { sidebarPeek = .closed }
         if browser.layout.maximized == side { moveFocus(into: side) }
     }
 
@@ -3501,7 +3540,9 @@ final class WorkspaceStore {
         case .markAllRead: changeRead(.read, in: .environment)
         case .toggleSidebar: toggleSidebar()
         case .toggleSidebarMode: toggleSidebarMode()
-        case .toggleBench: toggleBench()
+        case .toggleSidebarRail: toggleSidebarRail()
+        case .peekSidebar: peekSidebar()
+        case .toggleBench: toggleBenchPresentation()
         case .chooseUnbenched: presentChooseUnbenched()
         case .raiseBenchLine: moveBenchLine(.up)
         case .lowerBenchLine: moveBenchLine(.down)
@@ -3710,10 +3751,14 @@ final class WorkspaceStore {
         if palette.isOpen { receiveHintInput(.reset) }
     }
 
-    /// A key down in the App Window `window` that the open palette did not take. In order: the Git View's keys, the
+    /// A key down in the App Window `window` that the open palette did not take. In order: the Sidebar peek, the Git View's keys, the
     /// find keys (not while an input method composes text), a palette's keybinding, the Config's keybinds. True when
     /// one of them took the key; false passes it on to the view with Focus and to the menu.
     func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
+        if !composing, trigger.modifiers.isEmpty, trigger.key == .special(.escape), sidebarPeek != .closed, sidebarRailShown {
+            sidebarPeek = .closed
+            return true
+        }
         if currentGitView?.handle(trigger, in: window) == true { return true }
         let config = self.config
         if !composing, let action = config.findKeybinds.action(for: trigger), performFind(action) { return true }

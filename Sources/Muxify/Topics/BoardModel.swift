@@ -316,9 +316,10 @@ struct BoardModel {
             }
         }
         /// The Windows of `topicWindows`, a Window once however many Pane rows it has.
-        var windows: [TmuxWindow] {
+        var windows: [TmuxWindow] { distinctWindows.map(\.item.window) }
+        var distinctWindows: [TopicWindow] {
             var seen: Set<String> = []
-            return topicWindows.map(\.item.window).filter { seen.insert($0.id).inserted }
+            return topicWindows.filter { seen.insert($0.item.window.id).inserted }
         }
         /// "Dormant", or "Empty" for an open Topic that remembers no Session and offers Add a Session.
         var idleLabel: String? {
@@ -552,6 +553,7 @@ struct BoardModel {
     let agentGroups: [String: String]
     /// The Agent mark each Session card's spine shows in Sessions mode, by Session ID.
     let sessionMarks: [String: AgentMark]
+    let windowMarks: [String: AgentMark]
     /// The Agent mark of each Agent's own row, by Pane ID: its Pane row, its Agents row and its Command Palette result.
     let agentMarks: [String: AgentMark]
     /// The rows under each Session row in Sessions mode, by Session ID.
@@ -588,6 +590,7 @@ struct BoardModel {
         let agentMarks = marks.panes
         self.agentMarks = agentMarks
         sessionMarks = marks.sessions
+        windowMarks = marks.windows
         let panesByWindow = panes.map { Dictionary(grouping: $0, by: \.windowID) }
         let agentsByPane = Dictionary(agents.map { ($0.paneID, $0) }, uniquingKeysWith: { first, _ in first })
         func children(_ windows: [TmuxWindow]) -> SessionChildren {

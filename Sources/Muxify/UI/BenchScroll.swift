@@ -16,6 +16,8 @@ struct BenchGeometry: Equatable {
     var inset: CGFloat = 4
     /// The Interface font size, which the "more above" pill and the least Bench area grow with.
     var fontSize = InterfaceFontSize()
+    /// A peek lets the block scroll up to the cell before the Bench starts to scroll under it.
+    var peekOffset: CGFloat = 0
 
     /// The band at the top of the Bench area that the "more above" pill lies in while cards are above the area.
     var indicatorHeight: CGFloat { EdgePill.height(fontSize) }
@@ -26,7 +28,7 @@ struct BenchGeometry: Equatable {
     var leastAreaHeight: CGFloat { fontSize(Self.designLeastAreaHeight) }
 
     /// How far the block scrolls with the content before it sticks: zero unless the block is tall.
-    var slack: CGFloat { max(0, inset + topHeight - (viewportHeight - leastAreaHeight)) }
+    var slack: CGFloat { max(peekOffset, inset + topHeight - (viewportHeight - leastAreaHeight)) }
     /// Where the Bench area starts in the viewport once the block sticks: the block's bottom edge.
     var areaTop: CGFloat { inset + topHeight - slack }
     var areaHeight: CGFloat { max(0, viewportHeight - areaTop) }

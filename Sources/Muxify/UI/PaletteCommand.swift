@@ -42,6 +42,10 @@ enum PaletteCommand: String, CaseIterable {
     case equalizePanes = "Equalize Panes"
     case showSidebar = "Show Sidebar"
     case hideSidebar = "Hide Sidebar"
+    case useSidebarRail = "Use Sidebar Rail"
+    case useFullSidebar = "Use Full Sidebar"
+    case peekSidebar = "Peek Sidebar"
+    case closeSidebarPeek = "Close Sidebar Peek"
     case switchToSessions = "Switch to Sessions"
     case switchToBoard = "Switch to Board"
     case showBench = "Show Bench"
@@ -127,6 +131,8 @@ enum PaletteCommand: String, CaseIterable {
         case .closeTab: .closeTab
         case .reopenClosedTab: .reopenClosedTab
         case .showSidebar, .hideSidebar: .toggleSidebar
+        case .useSidebarRail, .useFullSidebar: .toggleSidebarRail
+        case .peekSidebar, .closeSidebarPeek: .peekSidebar
         case .switchToSessions, .switchToBoard: .toggleSidebarMode
         case .showBench, .hideBench: .toggleBench
         case .chooseUnbenched: .chooseUnbenched
@@ -181,6 +187,7 @@ enum PaletteCommand: String, CaseIterable {
         case .equalizePanes:
             .noMirror("An Agent spreads a Window's Panes out with tmux's own select-layout.")
         case .maximize, .restore, .maximizeTerminal, .maximizeBrowser, .focusTerminal, .focusBrowser, .showSidebar, .hideSidebar,
+             .useSidebarRail, .useFullSidebar, .peekSidebar, .closeSidebarPeek,
              .switchToSessions, .switchToBoard, .showTerminal, .hideTerminal, .showBrowser, .hideBrowser, .nextSession, .previousSession, .nextTopic, .previousTopic,
              .newAppWindow, .showBench, .hideBench:
             .noMirror("It changes only the view of one App Window.")
@@ -212,6 +219,10 @@ enum PaletteCommand: String, CaseIterable {
         case .markUnread: .markRead
         case .showBench: .hideBench
         case .hideBench: .showBench
+        case .useSidebarRail: .useFullSidebar
+        case .useFullSidebar: .useSidebarRail
+        case .peekSidebar: .closeSidebarPeek
+        case .closeSidebarPeek: .peekSidebar
         case .showSidebar: .hideSidebar
         case .hideSidebar: .showSidebar
         case .showTerminal: .hideTerminal
@@ -247,6 +258,7 @@ enum PaletteCommand: String, CaseIterable {
     var isLayout: Bool {
         switch self {
         case .maximize, .restore, .maximizeTerminal, .maximizeBrowser, .focusTerminal, .focusBrowser,
+             .useSidebarRail, .useFullSidebar, .peekSidebar, .closeSidebarPeek,
              .showSidebar, .hideSidebar, .switchToSessions, .switchToBoard, .showTerminal, .hideTerminal, .showBrowser, .hideBrowser: true
         default: false
         }
@@ -303,12 +315,16 @@ extension CommandPalette {
             case .maximizeBrowser: return store.panelLayout.maximized != .browser && store.canMaximize(.browser)
             case .focusTerminal, .focusBrowser: return store.currentBrowser != nil
             case .zoomPane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight, .splitWindowDown, .equalizePanes, .renameWindow: return store.selectedWindow != nil
+            case .useSidebarRail: return !store.sidebarRail
+            case .useFullSidebar: return store.sidebarRail
+            case .peekSidebar: return store.sidebarRailShown && store.sidebarPeek != .pinned
+            case .closeSidebarPeek: return store.sidebarRailShown && store.sidebarPeek == .pinned
             case .showSidebar: return !store.sidebarShown
             case .hideSidebar: return store.sidebarShown
             case .switchToSessions, .switchToBoard:
                 return store.sidebarModeSwitchRefusal == nil && store.sidebarModeSwitchTitle == command.rawValue
-            case .showBench: return store.board.isBenchShown == false && store.canToggleBench
-            case .hideBench: return store.board.isBenchShown == true
+            case .showBench: return !store.presentsBench && store.canToggleBench
+            case .hideBench: return store.presentsBench
             case .chooseUnbenched: return store.canChooseUnbenched
             case .raiseBenchLine: return store.canMoveBenchLine(.up)
             case .lowerBenchLine: return store.canMoveBenchLine(.down)
@@ -382,7 +398,7 @@ extension CommandPalette {
         case .moveTopicDown: store.moveActiveCard(.next)
         case .pinTopic: if let card = store.currentActionCard { store.pin(card, true) }
         case .unpinTopic: if let card = store.currentActionCard { store.pin(card, false) }
-        case .showBench, .hideBench: store.toggleBench()
+        case .showBench, .hideBench: store.toggleBenchPresentation()
         case .chooseUnbenched: store.presentChooseUnbenched(keepingHistory: true)
         case .raiseBenchLine: store.moveBenchLine(.up)
         case .lowerBenchLine: store.moveBenchLine(.down)
@@ -424,6 +440,7 @@ extension CommandPalette {
         case .developerTools: store.currentBrowser?.activeTab?.showDeveloperTools()
         case .clearBrowserHistory: begin(.clearHistory, keepingHistory: true)
         case .maximize, .restore, .maximizeTerminal, .maximizeBrowser, .focusTerminal, .focusBrowser,
+             .useSidebarRail, .useFullSidebar, .peekSidebar, .closeSidebarPeek,
              .showSidebar, .hideSidebar, .switchToSessions, .switchToBoard, .showTerminal, .hideTerminal, .showBrowser, .hideBrowser: break
         }
     }
