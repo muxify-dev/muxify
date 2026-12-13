@@ -38,6 +38,14 @@ final class BenchScrollTests: XCTestCase {
         XCTAssertEqual(tall.autoScrollRange(at: 200), 504...600)
     }
 
+    func testMoreAboveNeedsRoomToScrollUnderTheLine() {
+        let fit = short.areaHeight - short.spacing
+        XCTAssertFalse(short.canScrollUnderLine(cardCount: 1, lastHeight: 50))
+        XCTAssertFalse(short.canScrollUnderLine(cardCount: 1, lastHeight: fit))
+        XCTAssertTrue(short.canScrollUnderLine(cardCount: 1, lastHeight: fit + 20))
+        XCTAssertTrue(short.canScrollUnderLine(cardCount: 2, lastHeight: 50))
+    }
+
     func testTheTailKeepsTheContentHeightWhenTheBlockOrTheLastCardGrows() {
         func content(_ geometry: BenchGeometry, bench: CGFloat, last: CGFloat) -> CGFloat {
             let (inset, spacing) = (geometry.inset, geometry.spacing)

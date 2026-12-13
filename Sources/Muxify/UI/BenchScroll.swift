@@ -42,6 +42,12 @@ struct BenchGeometry: Equatable {
     /// back what they take, and a hidden Bench with one card does not scroll at all.
     func tail(afterCardOfHeight last: CGFloat) -> CGFloat { max(0, areaHeight - spacing - last - spacing - inset) }
 
+    /// The first card starts one gap below the line. A bounce can report an edge crossing
+    /// even when the last card leaves enough space to keep the whole Bench in view.
+    func canScrollUnderLine(cardCount: Int, lastHeight: CGFloat) -> Bool {
+        cardCount > 1 || (cardCount == 1 && spacing + lastHeight > areaHeight)
+    }
+
     /// The scroll offset that reveals a Benched card whose top is `top` below the top of the list's first item: the
     /// card stands directly under the line, or under the "more above" pill for a card with Benched cards before it,
     /// because the pill shows while those cards are above the area.
