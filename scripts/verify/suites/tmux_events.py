@@ -38,6 +38,8 @@ class TmuxEvents(unittest.TestCase):
             cls.s.tmux('new-session', '-d', '-s', 'main', SHELL)
         # The Agents section stays hidden, so the Topic list has room for each row's Topic card and No Topic card.
         cls.s.launch(['-sidebarVisible', 'YES', '-agentsVisible', 'NO'])
+        # The driver can answer before the Terminal attaches. The first row needs a Client to move from main.
+        cls.s.wait_terminal_client('main:')
 
     def setUp(self):
         self.ensure_app()
