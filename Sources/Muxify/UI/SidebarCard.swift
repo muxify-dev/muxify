@@ -87,11 +87,10 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
         }
         .overlay {
             Group {
-                if holdsSelection {
+                if holdsSelection || !dash.isEmpty {
                     BalatroBorder(angle: turn, shape: shape, dash: dash)
                 } else {
-                    shape.strokeBorder(Color.primary.opacity(dash.isEmpty ? 0.08 : HoverMark.opacity),
-                                       style: StrokeStyle(lineWidth: dash.isEmpty ? 1 : HoverMark.width, dash: dash))
+                    shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
                 }
             }
             .allowsHitTesting(false)
@@ -129,12 +128,10 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     private var dash: [CGFloat] { marksHover || pointerInside ? HoverMark.dash : [] }
 }
 
-/// The border of the card that the pointer is on, or whose rail cell it is on: the dash of a drop slot, darker and
-/// wider than the solid 8% border, so that it shows on a light card.
+/// The border of the card that the pointer is on, or whose rail cell it is on: the many colours of the Location's
+/// border, in the dash of a drop slot.
 enum HoverMark {
     static let dash: [CGFloat] = [5, 4]
-    static let opacity = 0.35
-    static let width: CGFloat = 1.5
 }
 
 private struct MarksHoverKey: EnvironmentKey {
