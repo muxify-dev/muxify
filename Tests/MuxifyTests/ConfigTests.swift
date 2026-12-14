@@ -300,6 +300,24 @@ final class ConfigTests: XCTestCase {
         }
     }
 
+    func testPeekDoubleTapTakesMillisecondsOrFalse() throws {
+        XCTAssertEqual(try load("").sidebar.peekDoubleTap, .init(tap: 0.3, gap: 0.4))
+        XCTAssertEqual(try load("sidebar:\n  peek_double_tap:\n    tap: 250\n    gap: 600").sidebar.peekDoubleTap,
+                       .init(tap: 0.25, gap: 0.6))
+        XCTAssertEqual(try load("sidebar:\n  peek_double_tap:\n    gap: 500").sidebar.peekDoubleTap, .init(tap: 0.3, gap: 0.5))
+        XCTAssertNil(try load("sidebar:\n  peek_double_tap: false").sidebar.peekDoubleTap)
+        XCTAssertEqual(try load("sidebar:\n  peek_double_tap: true").sidebar.peekDoubleTap, .init())
+        for bad in ["tap: 0", "tap: -1", "tap: fast", "tap: false"] {
+            let config = try load("sidebar:\n  peek_double_tap:\n    \(bad)")
+            XCTAssertEqual(config.sidebar.peekDoubleTap, .init(), bad)
+            XCTAssertEqual(config.problems.map(\.message), ["sidebar.peek_double_tap.tap: expected positive milliseconds"], bad)
+        }
+        XCTAssertEqual(try load("sidebar:\n  peek_double_tap:\n    wait: 1").problems.map(\.message),
+                       ["unknown key \"sidebar.peek_double_tap.wait\""])
+        XCTAssertEqual(try load("sidebar:\n  peek_double_tap: 5").problems.map(\.message),
+                       ["sidebar.peek_double_tap: expected a mapping"])
+    }
+
     func testSidebarWrongTypesReportProblemsAndKeepDefaults() throws {
         for value in ["1", "null", "[]", "wrong", "\"false\"", "'true'"] {
             let config = try load("sidebar:\n  board: \(value)\n  sessions: \(value)\n  agents: \(value)\n  panes: \(value)\n  animate_switching: \(value)")

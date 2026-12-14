@@ -3,8 +3,27 @@ import GhosttyKit
 import Observation
 import MuxifyCore
 
-enum SidebarPeek {
-    case closed, hover, held, pinned
+enum SidebarPeek: Equatable {
+    case closed, hover, pinned
+    /// The held peek stays open while its keeper is satisfied.
+    case held(PeekKeeper)
+
+    var isHeld: Bool {
+        if case .held = self { return true }
+        return false
+    }
+}
+
+/// What keeps a held peek open. The peek closes when the modifiers on the keyboard stop satisfying it.
+enum PeekKeeper: Equatable {
+    /// The card modifier that the double tap pressed the second time: exactly these modifiers.
+    case cardModifier(KeyTrigger.Modifiers)
+
+    func keeps(_ modifiers: KeyTrigger.Modifiers) -> Bool {
+        switch self {
+        case .cardModifier(let held): modifiers == held
+        }
+    }
 }
 
 struct SessionGroup: Identifiable, Equatable {
@@ -1382,8 +1401,7 @@ final class WorkspaceStore {
             }
         }
     }
-    @ObservationIgnored private var cardHold = HintHoldState()
-    @ObservationIgnored private var pendingPeek: Scheduled?
+    @ObservationIgnored private var peekGesture = PeekGesture()
     /// The sidebar's two sections, shown or hidden from the View menu.
     var sessionsVisible: Bool {
         didSet {
@@ -3321,38 +3339,25 @@ final class WorkspaceStore {
         sidebarRailShown && sessionsVisible && shownSidebarMode == .board && !palette.isOpen && sidebarPeek != .pinned
     }
 
-    /// The card modifier opens a peek even when hold Hints are off. A number can change the Location
-    /// while the peek stays open until the modifier goes up.
-    func receivePeekInput(_ event: HintHoldState.Event) {
-        if sidebarPeek == .held {
+    /// The double tap of a card modifier opens the held peek, also when hold Hints are off. A number can change
+    /// the Location while the peek stays open until the modifier goes up.
+    func receivePeekInput(_ event: PeekGesture.Event) {
+        peekGesture.configure(config.sidebar.peekDoubleTap.map { PeekGesture.Limits(tap: $0.tap, gap: $0.gap) })
+        let opened = peekGesture.receive(event, at: scheduler.now.timeIntervalSinceReferenceDate)
+        if case .held(let keeper) = sidebarPeek {
             switch event {
-            case .keyDown, .keyUp: return
-            case .modifiers, .reset: break
+            case .reset: sidebarPeek = .closed
+            case .modifiers(let modifiers): if !keeper.keeps(modifiers) { sidebarPeek = .closed }
+            case .keyDown, .keyUp, .mouseDown: break
             }
+            return
         }
-        let before = cardHold.phase
-        let now = scheduler.now.timeIntervalSinceReferenceDate
-        cardHold.receive(event, at: now)
-        switch event {
-        case .reset:
-            if sidebarPeek == .held { sidebarPeek = .closed }
-        case .modifiers(let modifiers):
-            if sidebarPeek == .held && modifiers != cardHold.visibleModifiers { sidebarPeek = .closed }
-        case .keyDown, .keyUp: break
-        }
-        guard before != cardHold.phase else { return }
-        pendingPeek?.cancel()
-        pendingPeek = nil
-        guard case .waiting(let modifiers, let deadline) = cardHold.phase, canHoldPeek,
+        guard let modifiers = opened, canHoldPeek,
               config.keybinds.triggers.contains(where: { action, triggers in
                   guard case .card? = action.quickSwitchSelection else { return false }
                   return triggers.contains { $0.modifiers == modifiers }
               }) else { return }
-        pendingPeek = scheduler.after(.milliseconds(350)) { [weak self] in
-            guard let self, canHoldPeek else { return }
-            cardHold.advance(to: deadline)
-            if cardHold.visibleModifiers == modifiers { sidebarPeek = .held }
-        }
+        sidebarPeek = .held(.cardModifier(modifiers))
     }
 
     func peekSidebar() {
@@ -3748,7 +3753,7 @@ final class WorkspaceStore {
     /// closes the app window (which would quit Muxify).
     /// Other keys in the terminal are left to Ghostty/tmux bindings.
     private func installKeyMonitor() {
-        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged]) { [weak self] event in
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard let self else { return event }
             return self.handleKeyEvent(event)
         }
@@ -3787,6 +3792,12 @@ final class WorkspaceStore {
 
     func handleKeyEvent(_ event: NSEvent) -> NSEvent? {
         guard !isShuttingDown, let window = terminalHost.window, event.window === window else { return event }
+        switch event.type {
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+            receivePeekInput(.mouseDown)
+            return event
+        default: break
+        }
         if event.type == .flagsChanged {
             receiveModifiers(KeyTrigger.Modifiers(event.modifierFlags))
             return event
@@ -3814,7 +3825,7 @@ final class WorkspaceStore {
     /// find keys (not while an input method composes text), a palette's keybinding, the Config's keybinds. True when
     /// one of them took the key; false passes it on to the view with Focus and to the menu.
     func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
-        if !composing, trigger.modifiers.isEmpty || sidebarPeek == .held,
+        if !composing, trigger.modifiers.isEmpty || sidebarPeek.isHeld,
            trigger.key == .special(.escape), sidebarPeek != .closed, sidebarRailShown {
             sidebarPeek = .closed
             return true

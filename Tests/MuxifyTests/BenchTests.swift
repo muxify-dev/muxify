@@ -91,7 +91,7 @@ final class BenchTests: XCTestCase {
         let hovered = QuickSwitchTarget.topic("c")
         let location = QuickSwitchTarget.topic("b")
         XCTAssertNil(SidebarPeek.closed.boardTarget(hovered: hovered, location: location))
-        XCTAssertEqual(SidebarPeek.held.boardTarget(hovered: hovered, location: location), location)
+        XCTAssertEqual(SidebarPeek.held(.cardModifier(.control)).boardTarget(hovered: hovered, location: location), location)
         XCTAssertEqual(SidebarPeek.hover.boardTarget(hovered: hovered, location: location), hovered)
         XCTAssertNil(SidebarPeek.hover.boardTarget(hovered: nil, location: location))
         XCTAssertEqual(SidebarPeek.pinned.boardTarget(hovered: hovered, location: location), location)
@@ -112,23 +112,70 @@ final class BenchTests: XCTestCase {
         XCTAssertTrue(held.arrive(at: .topic("a"), opensAtTop: true), "a step scrolls to show the new Location")
     }
 
+    /// Taps `modifiers` and presses them again, as fast as a hand does.
     @MainActor
-    func testHoldingTheCardModifierOpensThePeekWithoutHoldHints() {
+    private func doubleTap(_ store: WorkspaceStore, _ clock: VirtualScheduler, _ modifiers: KeyTrigger.Modifiers = .control) {
+        store.receiveModifiers([])
+        store.receiveModifiers(modifiers)
+        clock.advance(by: .milliseconds(100))
+        store.receiveModifiers([])
+        clock.advance(by: .milliseconds(100))
+        store.receiveModifiers(modifiers)
+    }
+
+    @MainActor
+    func testDoubleTappingTheCardModifierOpensThePeekAtOnceWithoutHoldHints() {
         let clock = VirtualScheduler()
         let store = store(on: FakeEnvironmentLink(), config: "hints: {hold_delay: false}", scheduler: clock)
         store.toggleSidebarRail()
         store.receiveModifiers(.control)
-        clock.advance(by: .milliseconds(349))
-        XCTAssertEqual(store.sidebarPeek, .closed)
-        store.receiveModifiers(.control)
-        clock.advance(by: .milliseconds(1))
+        clock.advance(by: .seconds(2))
+        XCTAssertEqual(store.sidebarPeek, .closed, "a long hold is a resting finger, not a tap")
+        store.receiveModifiers([])
+        doubleTap(store, clock)
         XCTAssertNil(store.hintHold.visibleModifiers)
-        XCTAssertEqual(store.sidebarPeek, .held)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "the second press opens it with no wait")
         store.receiveHintInput(.keyDown(18))
         store.receiveHintInput(.keyUp(18))
-        XCTAssertEqual(store.sidebarPeek, .held)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
         store.receiveModifiers([])
         XCTAssertEqual(store.sidebarPeek, .closed)
+    }
+
+    @MainActor
+    func testTheDoubleTapLimitsComeFromTheConfigAndFalseTurnsItOff() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), config: "sidebar: {peek_double_tap: {tap: 500, gap: 1000}}", scheduler: clock)
+        store.toggleSidebarRail()
+        store.receiveModifiers(.control)
+        clock.advance(by: .milliseconds(450))
+        store.receiveModifiers([])
+        clock.advance(by: .milliseconds(950))
+        store.receiveModifiers(.control)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
+
+        let off = self.store(on: FakeEnvironmentLink(), config: "sidebar: {peek_double_tap: false}", scheduler: clock)
+        off.toggleSidebarRail()
+        doubleTap(off, clock)
+        XCTAssertEqual(off.sidebarPeek, .closed)
+    }
+
+    @MainActor
+    func testAClickBetweenTheTapsOrAKeyInThemIsNoDoubleTap() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), scheduler: clock)
+        store.toggleSidebarRail()
+        store.receiveModifiers(.control)
+        store.receivePeekInput(.mouseDown)
+        store.receiveModifiers([])
+        store.receiveModifiers(.control)
+        XCTAssertEqual(store.sidebarPeek, .closed, "a Control-click is no tap")
+        store.receiveModifiers([])
+        store.receiveModifiers(.control)
+        store.receiveModifiers([])
+        store.receivePeekInput(.mouseDown)
+        store.receiveModifiers(.control)
+        XCTAssertEqual(store.sidebarPeek, .closed, "a click between the taps")
     }
 
     @MainActor
@@ -137,49 +184,42 @@ final class BenchTests: XCTestCase {
         let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_card_1: ctrl+alt+1}", scheduler: clock)
         store.toggleSidebarRail()
         let chord: KeyTrigger.Modifiers = [.option, .control]
-        store.receiveModifiers(.option)
-        clock.advance(by: .milliseconds(350))
+        doubleTap(store, clock, .option)
         XCTAssertEqual(store.sidebarPeek, .closed)
-        store.receiveModifiers(chord)
-        clock.advance(by: .milliseconds(350))
-        XCTAssertEqual(store.sidebarPeek, .held)
+        doubleTap(store, clock, chord)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(chord)))
         XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .special(.escape)), in: nil))
         XCTAssertEqual(store.sidebarPeek, .closed)
         store.receiveModifiers([])
-        store.receiveModifiers(chord)
-        clock.advance(by: .milliseconds(350))
-        XCTAssertEqual(store.sidebarPeek, .held)
+        doubleTap(store, clock, chord)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(chord)))
         store.receiveHintInput(.reset)
         XCTAssertEqual(store.sidebarPeek, .closed)
         store.receiveModifiers([])
         store.receiveModifiers(chord)
         store.receiveHintInput(.keyDown(18))
         store.receiveHintInput(.keyUp(18))
-        clock.advance(by: .milliseconds(350))
+        store.receiveModifiers([])
+        store.receiveModifiers(chord)
         XCTAssertEqual(store.sidebarPeek, .closed)
     }
 
     @MainActor
-    func testOnlyTheBoardRailOpensOnHoldAndPinSurvivesRelease() {
+    func testOnlyTheBoardRailOpensOnDoubleTapAndPinSurvivesRelease() {
         let clock = VirtualScheduler()
         let store = store(on: FakeEnvironmentLink(), scheduler: clock)
-        func hold() {
-            store.receiveModifiers([])
-            store.receiveModifiers(.control)
-            clock.advance(by: .milliseconds(350))
-        }
-        hold()
+        doubleTap(store, clock)
         XCTAssertEqual(store.sidebarPeek, .closed)
         store.toggleSidebarRail()
-        hold()
-        XCTAssertEqual(store.sidebarPeek, .held)
+        doubleTap(store, clock)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
         store.sidebarMode = .sessions
         XCTAssertEqual(store.sidebarPeek, .closed)
-        hold()
+        doubleTap(store, clock)
         XCTAssertEqual(store.sidebarPeek, .closed)
         store.sidebarMode = .board
-        hold()
-        XCTAssertEqual(store.sidebarPeek, .held)
+        doubleTap(store, clock)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
         store.peekSidebar()
         store.receiveModifiers([])
         XCTAssertEqual(store.sidebarPeek, .pinned)

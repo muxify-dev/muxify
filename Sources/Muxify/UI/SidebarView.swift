@@ -204,7 +204,7 @@ private struct BoardSection: View {
                             return proxy.frame(in: .named(Self.contentSpace)).offsetBy(dx: 0, dy: Self.contentInset)
                         } action: { frame in
                             guard let frame, let peekTarget else { return }
-                            if peekPosition.arrive(at: peekTarget, opensAtTop: store.sidebarPeek == .held) { driver.reveal(frame) }
+                            if peekPosition.arrive(at: peekTarget, opensAtTop: store.sidebarPeek.isHeld) { driver.reveal(frame) }
                         }
                         .modifier(BoardPart(part: part(of: item, in: parts), scroll: scroll, geometry: geometry,
                                                  isRaised: isRaised(item),

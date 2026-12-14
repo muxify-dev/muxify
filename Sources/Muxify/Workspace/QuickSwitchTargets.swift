@@ -187,7 +187,7 @@ extension WorkspaceStore {
     func receiveHintInput(_ event: HintHoldState.Event) {
         hintHold.configure(delay: config.hints.holdDelay)
         hintHold.receive(event)
-        receivePeekInput(event)
+        receivePeekInput(PeekGesture.Event(event))
     }
 
     func quickSwitch(_ selection: QuickSwitchSelection) {
@@ -221,6 +221,17 @@ extension WorkspaceStore {
                 browser.jumpTo(tab)
             }
         case .terminal: focus(.terminal)
+        }
+    }
+}
+
+extension PeekGesture.Event {
+    init(_ event: HintHoldState.Event) {
+        switch event {
+        case .modifiers(let modifiers): self = .modifiers(modifiers)
+        case .keyDown(let key): self = .keyDown(key)
+        case .keyUp(let key): self = .keyUp(key)
+        case .reset: self = .reset
         }
     }
 }

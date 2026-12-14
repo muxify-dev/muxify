@@ -16,6 +16,11 @@ struct HintVerification: ViewModifier {
                     Button("Hold Command") { store.receiveHintInput(.modifiers(.command)) }
                     Button("Hold Option") { store.receiveHintInput(.modifiers(.option)) }
                     Button("Hold Control Command") { store.receiveHintInput(.modifiers([.control, .command])) }
+                    Button("Double tap Control") {
+                        store.receiveHintInput(.modifiers(.control))
+                        store.receiveHintInput(.modifiers([]))
+                        store.receiveHintInput(.modifiers(.control))
+                    }
                     Button("Release modifiers") { store.receiveHintInput(.modifiers([])) }
                     Button("Other key") {
                         store.receiveHintInput(.keyDown(0))

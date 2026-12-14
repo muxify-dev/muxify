@@ -315,8 +315,10 @@ Each Hint shows the trigger from the current Config. Its modifiers must match ex
 For example, holding Control does not show a shortcut that needs Control and Command.
 Letter remaps and multiple triggers appear as configured. Terminal Hints show numeric triggers only.
 
-On the Board rail, hold the card modifier alone for 0.35 seconds to see the cards above the Bench line.
-The default modifier is Control. The peek starts at the top, even with hold Hints off.
+On the Board rail, tap the card modifier and press it again, keeping it down, to see the cards above the Bench line.
+The second press opens the peek at once. The default modifier is Control. A press longer than 0.3 seconds,
+or a tap with a key, another modifier or a click in it, does not count. The second press must start within 0.4 seconds.
+[`sidebar.peek_double_tap`](configuration.md#use-the-sidebar-rail) changes the limits. The peek starts at the top, even with hold Hints off.
 Scroll to see any cards that do not fit. Press a card key to move the Location mark without scrolling the list.
 Release the modifier to close the peek.
 

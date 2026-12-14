@@ -71,10 +71,16 @@ class SidebarRail(unittest.TestCase):
         s.act('hover', 'toggle-sidebar')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'the hover peek stayed open')
 
+        s.act('action', 'quick-switch-input', 'Hold Control')
+        # absence: a lone hold is a resting finger, so it opens no peek however long it lasts.
+        opened, _ = s.rows_until(lambda rs: s.has('sidebar-peek', rs), seconds=0.8)
+        self.assertIsNone(opened, 'a long hold of Control opened the peek')
+        s.act('action', 'quick-switch-input', 'Release modifiers')
+
         s.act('hover', 'rail-cell-4')
         s.wait_rows(shows_all_cards, 'the hover peek did not reopen with every card in view')
-        s.act('action', 'quick-switch-input', 'Hold Control')
-        s.wait_rows(shows_all_cards, 'holding Control did not show the cards from the top')
+        s.act('action', 'quick-switch-input', 'Double tap Control')
+        s.wait_rows(shows_all_cards, 'the double tap of Control did not show the cards from the top')
         s.act('hover', 'toggle-sidebar')
         # absence: a hover peek closes 300 ms after the pointer leaves; only the held peek stays open.
         closed, _ = s.rows_until(lambda rs: not s.has('sidebar-peek', rs), seconds=0.8)
@@ -87,7 +93,7 @@ class SidebarRail(unittest.TestCase):
                     and shows_all_cards(rs), 'the jump to card 3 did not keep all four cards in view')
         s.act('action', 'quick-switch-input', 'Release modifiers')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'release left the temporary peek open')
-        s.act('action', 'quick-switch-input', 'Hold Control')
+        s.act('action', 'quick-switch-input', 'Double tap Control')
         s.wait_rows(shows_all_cards, 'the peek did not start at the top with card 3 selected')
         s.act('action', 'quick-switch-input', 'Press ⌃1')
         s.wait_shown(second)
