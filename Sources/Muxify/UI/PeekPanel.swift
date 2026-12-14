@@ -148,9 +148,11 @@ struct PeekPanel: NSViewRepresentable {
 
         func refresh() {
             guard let window, let root else { return close() }
-            if let host = panel?.contentView as? NSHostingView<PeekContent> {
+            root.store.closePeekPanel = { [weak self] in self?.hide() }
+            if let panel, let host = panel.contentView as? NSHostingView<PeekContent> {
                 host.rootView = root
                 position()
+                if panel.parent == nil { show(panel, in: window) }
                 return
             }
             // Measure the first card at the final width. A zero-width panel wraps every title.
@@ -166,14 +168,25 @@ struct PeekPanel: NSViewRepresentable {
             panel.contentView = host
             self.panel = panel
             position()
+            show(panel, in: window)
+        }
+
+        private func show(_ panel: NSPanel, in window: NSWindow) {
             window.addChildWindow(panel, ordered: .above)
             panel.orderFront(nil)
         }
 
-        func close() {
+        /// Takes the panel off the screen and keeps its views, which can be in the middle of an update: the store
+        /// can close the peek from one of them. The next update of the rail closes the panel.
+        private func hide() {
             guard let panel else { return }
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)
+        }
+
+        func close() {
+            guard let panel else { return }
+            hide()
             panel.contentView = nil
             self.panel = nil
         }

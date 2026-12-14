@@ -1185,7 +1185,7 @@ final class WorkspaceStore {
         // Topic records and SessionPaths are on this Mac; a Remote App Window shows Sessions only.
         if !link.features.contains(.topics) { config.sidebar.board = false }
         return BoardModel(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, config: config,
-                           selection: topicSelection, location: location, mode: sidebarPeek.isHeld ? .board : sidebarMode, groups: topicGroups, benchShown: benchShown,
+                           selection: topicSelection, location: location, mode: chosenSidebarMode, groups: topicGroups, benchShown: benchShown,
                            benchPeek: benchPeek, agents: agents,
                            panes: panesVisible ? panes : nil)
     }
@@ -1407,12 +1407,16 @@ final class WorkspaceStore {
     }
     var sidebarPeek: SidebarPeek = .closed {
         didSet {
-            if sidebarPeek == .closed && oldValue != .closed {
-                peekBenchShown = false
-                benchPeek = nil
-            }
+            guard sidebarPeek == .closed && oldValue != .closed else { return }
+            closePeekPanel?()
+            // Each write tells the Board to build again, also when the value stays the same.
+            if peekBenchShown { peekBenchShown = false }
+            if benchPeek != nil { benchPeek = nil }
         }
     }
+    /// Takes the peek panel off the screen at once. Without it, the panel goes only in the next SwiftUI update of the
+    /// rail, which comes after the update of the whole Sidebar.
+    @ObservationIgnored var closePeekPanel: (() -> Void)?
     @ObservationIgnored private var peekGesture = PeekGesture()
     /// The sidebar's two sections, shown or hidden from the View menu.
     var sessionsVisible: Bool {
@@ -1432,8 +1436,12 @@ final class WorkspaceStore {
     var shownSidebarMode: SidebarMode {
         var sidebar = configStore.config.sidebar
         if !link.features.contains(.topics) { sidebar.board = false }
-        // The held peek shows the Board in both modes, and its keys go to the Board's cards.
-        return sidebar.shownMode(chosen: sidebarPeek.isHeld ? .board : sidebarMode)
+        return sidebar.shownMode(chosen: chosenSidebarMode)
+    }
+    /// The held peek shows the Board in both modes, and its keys go to the Board's cards. It reads the peek only in
+    /// Sessions mode, so that in Board mode the Board is not built again each time the peek opens and closes.
+    private var chosenSidebarMode: SidebarMode {
+        sidebarMode == .board || !sidebarPeek.isHeld ? sidebarMode : .board
     }
     /// Whether this App Window has a Board to show.
     private var boardAvailable: Bool {
