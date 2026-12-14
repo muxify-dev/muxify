@@ -58,8 +58,8 @@ notifications:
         transcript = self.s.root/'transcripts'/topic/(CONVERSATION + '.jsonl')
         transcript.parent.mkdir(parents=True, exist_ok=True)
         transcript.write_bytes(FIXTURE.read_bytes())
-        socket = self.s.tmux('display-message', '-p', '#{socket_path}')
-        status_env = dict(self.s.env, TMUX='%s,1,0' % socket, TMUX_PANE=pane)
+        socket, server = self.s.tmux('display-message', '-p', '#{socket_path} #{pid}').split()
+        status_env = dict(self.s.env, TMUX='%s,%s,0' % (socket, server), TMUX_PANE=pane)
         def status(event):
             """Runs the Extension's status hook in the Agent's Pane, as Claude Code runs it for the event."""
             body = dict(session_id=CONVERSATION, transcript_path=str(transcript), hook_event_name=event)
