@@ -1855,7 +1855,7 @@ A card that the pointer is on has a dashed border too.
 
 On the Board, tap Control and press it again, keeping it down, to look. The
 second press opens the peek at once. Press a number
-to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. If you change the
+to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. ⌃N and ⌃P step to the next and previous card while the peek is open (`peek_next_card` and `peek_prev_card`). If you change the
 card bindings, use the exact modifiers of a card binding instead. This
 works even with `hints.hold_delay: false`.
 

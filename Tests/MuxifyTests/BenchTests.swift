@@ -205,6 +205,41 @@ final class BenchTests: XCTestCase {
     }
 
     @MainActor
+    func testThePeekKeysStepOnlyWhileTheHeldPeekIsOpenAndLeaveItOpen() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), scheduler: clock)
+        store.toggleSidebarRail()
+        let next = KeyTrigger(modifiers: .control, key: .character("n"))
+        let previous = KeyTrigger(modifiers: .control, key: .character("p"))
+        XCTAssertEqual(store.config.keybinds.triggers[.peekNextCard], [next], "the defaults")
+        XCTAssertEqual(store.config.keybinds.triggers[.peekPrevCard], [previous])
+        XCTAssertFalse(store.performConfiguredShortcut(next), "without a peek the key goes on to the Terminal")
+        store.sidebarPeek = .hover
+        XCTAssertFalse(store.performConfiguredShortcut(next), "a hover peek is no held peek")
+        store.sidebarPeek = .pinned
+        XCTAssertFalse(store.performConfiguredShortcut(previous))
+        store.sidebarPeek = .closed
+        doubleTap(store, clock)
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertTrue(store.performConfiguredShortcut(previous))
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "a step leaves the peek open")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        XCTAssertFalse(store.performConfiguredShortcut(next))
+    }
+
+    @MainActor
+    func testThePeekKeysAreConfigurable() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {peek_next_card: ctrl+j, peek_prev_card: ctrl+k}", scheduler: clock)
+        store.toggleSidebarRail()
+        doubleTap(store, clock)
+        XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("n"))))
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("j"))))
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("k"))))
+    }
+
+    @MainActor
     func testOnlyTheBoardRailOpensOnDoubleTapAndPinSurvivesRelease() {
         let clock = VirtualScheduler()
         let store = store(on: FakeEnvironmentLink(), scheduler: clock)

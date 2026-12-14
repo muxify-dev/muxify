@@ -39,6 +39,9 @@ extension ConfigAction {
         }
     }
 
+    /// The peek keys act only while the held Sidebar peek is open.
+    var actsOnlyInHeldPeek: Bool { self == .peekNextCard || self == .peekPrevCard }
+
     var step: (level: StepLevel, direction: StepDirection)? {
         switch self {
         case .selectNextWindow: (.window, .next)

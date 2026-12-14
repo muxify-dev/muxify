@@ -3657,6 +3657,8 @@ final class WorkspaceStore {
              .selectTab6, .selectTab7, .selectTab8, .selectTab9:
             if let selection = action.quickSwitchSelection { quickSwitch(selection) }
         case .toggleLastWindow: selectLastWindow()
+        case .peekNextCard: step(.topic, .next)
+        case .peekPrevCard: step(.topic, .previous)
         case .selectNextWindow, .selectPrevWindow, .selectNextTopicWindow, .selectPrevTopicWindow,
              .selectNextSession, .selectPrevSession, .selectNextTopic, .selectPrevTopic:
             guard let step = action.step else { return }
@@ -3762,6 +3764,8 @@ final class WorkspaceStore {
     @discardableResult
     func performConfiguredShortcut(_ trigger: KeyTrigger) -> Bool {
         guard !isShuttingDown, let action = config.keybinds.action(for: trigger, focus: keyFocus) else { return false }
+        // The peek keys belong to the held peek: without it the key goes on to the Terminal, the Browser or the menu.
+        if action.actsOnlyInHeldPeek, !sidebarPeek.isHeld { return false }
         perform(action)
         return true
     }
@@ -3772,7 +3776,7 @@ final class WorkspaceStore {
     /// Performs the keybind action as its key does, with no key: only while the side it requires has Focus (ADR
     /// 0042). False when it does not act. For the test driver's `keybind` (scripts/verify/README.md).
     func performKeybind(_ action: ConfigAction) -> Bool {
-        guard !isShuttingDown, action.acts(whileFocus: keyFocus) else { return false }
+        guard !isShuttingDown, action.acts(whileFocus: keyFocus), !action.actsOnlyInHeldPeek || sidebarPeek.isHeld else { return false }
         perform(action)
         return true
     }

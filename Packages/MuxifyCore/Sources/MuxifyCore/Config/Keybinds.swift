@@ -163,6 +163,8 @@ public enum ConfigAction: String, KeybindAction {
     case selectPrevSession = "select_prev_session"
     case selectNextTopic = "select_next_topic"
     case selectPrevTopic = "select_prev_topic"
+    case peekNextCard = "peek_next_card"
+    case peekPrevCard = "peek_prev_card"
 
     public static let defaultSpelling: KeyValuePairs<ConfigAction, [String]> = [
         .newAppWindow: ["cmd+shift+n"],
@@ -267,6 +269,8 @@ public enum ConfigAction: String, KeybindAction {
         .selectPrevSession: [],
         .selectNextTopic: [],
         .selectPrevTopic: [],
+        .peekNextCard: ["ctrl+n"],
+        .peekPrevCard: ["ctrl+p"],
     ]
 
     public static let defaultTriggers = parse(defaultSpelling)
