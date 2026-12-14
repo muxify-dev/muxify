@@ -1214,24 +1214,26 @@ final class WorkspaceStore {
         return shown || !board.cut.below.isEmpty
     }
 
-    /// Shows or hides the Bench, while the Board has one.
+    /// Shows or hides the Bench, while the Board has one. On the rail an open peek stays as it is: a hover peek still
+    /// closes when the pointer leaves. With no peek open, the Bench opens in a pinned peek.
     func toggleBench() {
         guard board.isBenchShown != nil else { return }
         benchPeek = nil
         if sidebarRail {
             peekBenchShown.toggle()
-            sidebarPeek = .pinned
+            if sidebarPeek == .closed { sidebarPeek = .pinned }
         } else {
             fullBenchShown.toggle()
         }
     }
 
     var presentsBench: Bool {
-        board.isBenchShown == true && (!sidebarRailShown || sidebarPeek == .pinned)
+        board.isBenchShown == true && (!sidebarRailShown || sidebarPeek != .closed)
     }
 
+    /// Show Bench and Hide Bench. Hide Bench closes a pinned peek, which Show Bench opened, and keeps any other peek open.
     func toggleBenchPresentation() {
-        if sidebarRailShown && presentsBench {
+        if sidebarRailShown && presentsBench && sidebarPeek == .pinned {
             sidebarPeek = .closed
         } else {
             toggleBench()

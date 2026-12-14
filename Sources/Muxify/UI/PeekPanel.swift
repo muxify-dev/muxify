@@ -18,6 +18,14 @@ import SwiftUI
         update(store)
     }
 
+    /// Where the pointer is after a menu or a press ends. AppKit can hold back an exit while a menu or a drag has the
+    /// pointer, so a hover peek checks where the pointer is then.
+    func pointerFound(onRail: Bool, onPanel: Bool, store: WorkspaceStore) {
+        self.onRail = onRail
+        self.onPanel = onPanel
+        update(store)
+    }
+
     func panelClosed() {
         pending?.cancel()
         onPanel = false
@@ -114,6 +122,16 @@ private struct PeekContent: View {
     }
 }
 
+/// The peek's panel. A press in it goes to it until the button goes up, also outside it, as at the end of a card drag.
+private final class PeekWindow: NSPanel {
+    var released: ((NSPoint) -> Void)?
+
+    override func sendEvent(_ event: NSEvent) {
+        super.sendEvent(event)
+        if event.type == .leftMouseUp { released?(convertPoint(toScreen: event.locationInWindow)) }
+    }
+}
+
 struct PeekPanel: NSViewRepresentable {
     let store: WorkspaceStore
     let width: CGFloat
@@ -126,7 +144,8 @@ struct PeekPanel: NSViewRepresentable {
     final class Edge: NSView {
         fileprivate var root: PeekContent?
         var width: CGFloat = 0
-        private var panel: NSPanel?
+        private var panel: PeekWindow?
+        private var menuEnds: Any?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -155,8 +174,13 @@ struct PeekPanel: NSViewRepresentable {
             }
             // Measure the first card at the final width. A zero-width panel wraps every title.
             let size = NSSize(width: width, height: bounds.height)
-            let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
-                                backing: .buffered, defer: true)
+            let panel = PeekWindow(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                                   backing: .buffered, defer: true)
+            panel.released = { [weak self] in self?.check(pointerAt: $0) }
+            menuEnds = NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil,
+                                                              queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.check(pointerAt: NSEvent.mouseLocation) }
+            }
             panel.becomesKeyOnlyIfNeeded = true
             panel.hidesOnDeactivate = false
             panel.setAccessibilityIdentifier("sidebar-peek")
@@ -170,7 +194,16 @@ struct PeekPanel: NSViewRepresentable {
             panel.orderFront(nil)
         }
 
+        /// Tells the rail's pointer whether `point`, on the screen, is on the rail or on the panel.
+        private func check(pointerAt point: NSPoint) {
+            guard let window, let panel, let root else { return }
+            let rail = window.convertToScreen(convert(bounds, to: nil))
+            root.pointer.pointerFound(onRail: rail.contains(point), onPanel: panel.frame.contains(point), store: root.store)
+        }
+
         func close() {
+            if let menuEnds { NotificationCenter.default.removeObserver(menuEnds) }
+            menuEnds = nil
             guard let panel else { return }
             panel.parent?.removeChildWindow(panel)
             panel.orderOut(nil)

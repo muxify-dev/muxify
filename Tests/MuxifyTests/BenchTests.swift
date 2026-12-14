@@ -386,6 +386,33 @@ final class BenchTests: XCTestCase {
     }
 
     @MainActor
+    func testShowBenchKeepsAnOpenPeekAsItIsAndPinsOnlyAClosedOne() {
+        let clock = VirtualScheduler()
+        let (_, store) = boardStore(records, above: 2, scheduler: clock)
+        store.toggleSidebarRail()
+        store.sidebarPeek = .hover
+        store.toggleBenchPresentation()
+        XCTAssertEqual(store.sidebarPeek, .hover, "Show Bench leaves a hover peek a hover peek")
+        XCTAssertEqual(store.board.isBenchShown, true)
+        XCTAssertTrue(store.presentsBench, "the menu offers Hide Bench")
+        store.toggleBenchPresentation()
+        XCTAssertEqual(store.sidebarPeek, .hover, "Hide Bench in a hover peek hides only the Bench")
+        XCTAssertEqual(store.board.isBenchShown, false)
+        store.sidebarPeek = .closed
+        doubleTap(store, clock)
+        store.toggleBench()
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "a held peek stays held")
+        XCTAssertEqual(store.board.isBenchShown, true)
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed, "the held peek still closes when Control goes up")
+        store.toggleBenchPresentation()
+        XCTAssertEqual(store.sidebarPeek, .pinned, "with no peek open, Show Bench opens a pinned peek")
+        XCTAssertEqual(store.board.isBenchShown, true)
+        store.toggleBenchPresentation()
+        XCTAssertEqual(store.sidebarPeek, .closed, "Hide Bench closes the pinned peek that Show Bench opened")
+    }
+
+    @MainActor
     func testThePeekForgetsShowBenchAndTheFullSidebarKeepsIt() {
         let (_, store) = boardStore(records, above: 2)
         store.toggleBench()
@@ -394,7 +421,7 @@ final class BenchTests: XCTestCase {
         store.sidebarPeek = .hover
         XCTAssertEqual(store.board.isBenchShown, false)
         store.toggleBench()
-        XCTAssertEqual(store.sidebarPeek, .pinned)
+        XCTAssertEqual(store.sidebarPeek, .hover)
         XCTAssertEqual(store.board.isBenchShown, true)
         store.peekSidebar()
         store.peekSidebar()
