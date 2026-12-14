@@ -401,7 +401,7 @@ _Avoid_: pending selection, navigation, transition
 The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint. In Sessions, each Session card has a cell.
 
 **Sidebar peek**:
-The full Sidebar beside the rail, over the Terminal. Hover over a Board cell to see its card at the top. Hold a card modifier on the Board to see the Location and follow card jumps until release. A pinned peek stays open until the user closes it. The Board scrolls as one list in the peek. Each peek starts with the Bench hidden.
+The full Sidebar beside the rail, over the Terminal. Hover over a Board cell to see its card at the top. Hold a card modifier on the Board to see the cards above the Bench line from the top. A jump changes the Location mark without scrolling the list. A pinned peek stays open until the user closes it. The Board scrolls as one list in the peek. Each peek starts with the Bench hidden.
 
 **Topic strip**:
 The status line on the Board with the Sidebar rail. It shows the Active Topic and its Topic Windows in the order of the Window keys.

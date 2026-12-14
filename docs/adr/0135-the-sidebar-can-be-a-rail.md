@@ -6,7 +6,7 @@ The rail keeps the switch between the Board and Sessions. On the Board it shows 
 
 After 0.25 seconds on the rail, the pointer opens a Sidebar peek. On the Board, the hovered card goes to the top, even for the last card. A tinted edge marks the card until the pointer leaves the cell or the user scrolls. In Sessions, the card lines up with its cell where space permits. The peek closes 0.3 seconds after the pointer leaves both areas.
 
-Hold a card modifier alone for 0.35 seconds on the Board rail to look at the Location. Press a card key to jump. The peek follows the jump until the user releases the modifier, presses Escape or leaves the App Window. The hold works even when the Config turns off hold Hints.
+Hold a card modifier alone for 0.35 seconds on the Board rail to see the cards above the Bench line. The peek starts at the top, even if a hover peek was open. Aligning the Location to the top hid the cards above it. The peek marks the Location instead. If the cards do not fit, scroll to see the rest. Press a card key to jump. The mark moves to the new Location without scrolling the list. The peek closes when the user releases the modifier, presses Escape or leaves the App Window. The hold works even when the Config turns off hold Hints.
 
 The `peek_sidebar` Action and the Topic title open a pinned peek. Show Bench also pins the peek. Releasing a modifier leaves a pinned peek open. Use the Action again or press Escape to close it. Each peek starts with the Bench hidden. A Benched Location still shows its own card. The full Sidebar keeps its own Show Bench setting.
 

@@ -64,6 +64,18 @@ final class BenchTests: XCTestCase {
         XCTAssertEqual(view.contentView.bounds.minY, 25)
     }
 
+    func testHeldPeekHasNoBoardAnchorEvenWhenTheLocationChanges() {
+        let hovered = QuickSwitchTarget.topic("c")
+        let location = QuickSwitchTarget.topic("b")
+        XCTAssertNil(SidebarPeek.held.boardAnchor(hovered: hovered, location: location))
+        XCTAssertNil(SidebarPeek.held.boardAnchor(hovered: nil, location: .topic("a")))
+        XCTAssertEqual(SidebarPeek.hover.boardAnchor(hovered: hovered, location: location),
+                       PeekAnchor(target: hovered, top: 0))
+        XCTAssertNil(SidebarPeek.hover.boardAnchor(hovered: nil, location: location))
+        XCTAssertEqual(SidebarPeek.pinned.boardAnchor(hovered: hovered, location: location),
+                       PeekAnchor(target: location, top: 0))
+    }
+
     func testPeekAlignsOncePerTargetAndKeepsSpaceWhenThePointerLeaves() {
         var position = PeekPosition()
         position.align(.topic("b"), at: 200)
