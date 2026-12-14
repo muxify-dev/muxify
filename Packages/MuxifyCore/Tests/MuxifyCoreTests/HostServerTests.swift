@@ -41,10 +41,12 @@ final class HostServerTests: DescriptorCheckedTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tmux = TmuxServer(socketPath: socket, configPath: "/dev/null")
         paths = MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path], home: "/nonexistent")
-        for name in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR", "MUXIFY_RUNTIME_DIR"] { saved[name] = ProcessInfo.processInfo.environment[name] }
+        for name in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR", "MUXIFY_RUNTIME_DIR", "SHELL"] { saved[name] = ProcessInfo.processInfo.environment[name] }
         unsetenv("TMUX")
         unsetenv("TMUX_PANE")
         setenv("TMUX_TMPDIR", directory.path, 1)
+        // As in the e2e Sandbox, keep the user's shell startup files out of the throwaway server.
+        setenv("SHELL", "/bin/sh", 1)
         // Each Host Server's context takes its Approval folders from here.
         setenv("MUXIFY_RUNTIME_DIR", runtime.path, 1)
         try tmux.run(["new-session", "-d", "-s", "work", "-x", "120", "-y", "40", "-c", directory.path])
