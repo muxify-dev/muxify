@@ -343,6 +343,14 @@ final class WorkspaceStore {
         perform(EnvironmentRequest(.moveCard(move), target: target))
     }
 
+    /// A drop next to the Bench line on its far side, where no card is next to it there: from the Bench the card goes
+    /// last above the line, as Unbench does, and to the Bench it goes first below it, as Bench does.
+    func dropNextToBenchLine(_ id: BoardCardID, onBench: Bool) {
+        guard let target = Self.target(of: id) else { return }
+        if onBench { peekIfLeavingHiddenBench(board.cut.above.map(\.id).first { $0.listID == id }) }
+        perform(EnvironmentRequest(onBench ? .benchTopic : .unbenchTopic, target: target))
+    }
+
     /// Whether Raise or Lower the Bench line has a card to pass. Raise stops at the Pinned cards, and Lower at the end of
     /// the list.
     func canMoveBenchLine(_ direction: BenchLineMove) -> Bool {

@@ -327,6 +327,7 @@ private struct BoardSection: View {
 
     /// The dropped card lands next to a Benched card: the Bench stays shown until the list shows the card there.
     private var dropsOnBench: Bool {
+        if case .after(.benchLine)? = drag.placement { return true }
         guard case .card(let anchor)? = drag.placement?.anchor else { return false }
         return TopicGroupID(anchor).map { model.isBenched($0) } == true
     }
@@ -825,7 +826,7 @@ struct TopicCard: View, Equatable {
             }
         }
         .modifier(CardHandle(list: list, listID: listID, isEnabled: !store.changingTopic, onTap: press, onDrop: { drop in
-            if let listID, let placement = drop.topicPlacement { store.moveTopic(listID, to: placement) }
+            if let listID { drop.move(listID, in: store) }
         }))
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(topic.id.accessibilityID)
@@ -1135,7 +1136,7 @@ private struct BoardSessionCard: View, Equatable {
             }
         }
         .listDrag(.card(id), drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
-            if let placement = drop.topicPlacement { store.moveTopic(id, to: placement) }
+            drop.move(id, in: store)
         }
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(row.id.accessibilityID)

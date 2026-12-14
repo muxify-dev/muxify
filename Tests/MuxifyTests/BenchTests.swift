@@ -779,6 +779,32 @@ final class BenchTests: XCTestCase {
     }
 
     @MainActor
+    func testADropNextToTheBenchLineUnbenchesOrBenchesTheCard() async {
+        let (link, store) = boardStore([topic("a", order: 0), topic("b", order: 1), topic("c", order: 2)], above: 1)
+        await eventually("the Board did not read its records") { store.board.cut.below.count == 2 }
+        func drop(_ id: String, _ placement: DropPlacement<BoardDragID>) async -> EnvironmentRequest? {
+            let sent = link.requests.count
+            placement.move(.topic(id), in: store)
+            await eventually("the drop sent no request") { link.requests.count > sent && !store.changingTopic }
+            return link.requests.last
+        }
+        let up = await drop("b", .before(.benchLine))
+        XCTAssertEqual(up, EnvironmentRequest(.unbenchTopic, target: .topic(.id("b"))), "last above the line is Unbench")
+        let down = await drop("a", .after(.benchLine))
+        XCTAssertEqual(down, EnvironmentRequest(.benchTopic, target: .topic(.id("a"))), "first on the Bench is Bench")
+        let next = await drop("c", .after(.card(.topic("a"))))
+        XCTAssertEqual(next, EnvironmentRequest(.moveCard(.after(.topic(.id("a")))), target: .topic(.id("c"))))
+    }
+
+    func testAPinnedCardDroppedFarBelowStaysAmongThePinnedCards() {
+        let topics = model(inPlay: 2, benchShown: true, at: "@1")
+        let order = topics.dragSlots(around: "topic-pinned")
+        let layout = StackLayout(heights: Dictionary(uniqueKeysWithValues: order.map { ($0, 40) }), spacing: 6, dividerItems: [.benchLine])
+        XCTAssertNil(layout.placement(of: .card(.topic("pinned")), at: 1000, in: order),
+                     "the Bench line is not in a Pinned card's list, so the card cannot cross it")
+    }
+
+    @MainActor
     func testMoveTopicDownAndUpMoveTheCardOfTheLocationAndKeepTheLocation() async {
         let (link, store) = boardStore([topic("a", order: 0), topic("b", order: 1), topic("c", order: 2), topic("d", order: 3)], above: 2)
         store.showTopic(.topic("b"))

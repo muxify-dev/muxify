@@ -360,9 +360,10 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   other card is above the line, you stay on the Benched card.
 - A drag puts the card before or after the card that the pointer passed, on
   either side of the line, by one rule. The place where the card will land shows
-  as an outlined slot. The line is no place to land: a drag that ends on the
-  line puts the card after the last card that the pointer passed, so a card
-  dropped on the line from above stays above it. The line stays where it is
+  as an outlined slot. When the pointer is past the middle of the line, and the
+  card passed no card on the other side, the card lands next to the line there:
+  a card from below goes last above the line, and a card from above goes first
+  on the Bench. The line stays where it is
   among the other cards, so a card that crosses it changes the number of cards
   that show: a card above the line goes to the Bench and one card fewer shows,
   and a card from the Bench goes above the line and one card more shows. A Pinned card
