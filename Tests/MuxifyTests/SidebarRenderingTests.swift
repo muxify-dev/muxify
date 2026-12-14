@@ -56,6 +56,48 @@ final class SidebarRenderingTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(ink[false]), try XCTUnwrap(ink[true]), "titles.wrap: false did not cut the long title to one line")
     }
 
+    /// The card that the pointer hovers over in the peek draws its border in dashes. Both borders have a gap between the
+    /// dashes where the card is under the pointer, and none where it is not.
+    @MainActor func testTheHoveredCardDrawsADashedBorderAndOthersASolidOne() throws {
+        for holdsSelection in [false, true] {
+            let solid = try borderRuns(holdsSelection: holdsSelection, marksHover: false)
+            let dashed = try borderRuns(holdsSelection: holdsSelection, marksHover: true)
+            XCTAssertEqual(solid, 1, "holdsSelection: \(holdsSelection)")
+            XCTAssertGreaterThan(dashed, 3, "holdsSelection: \(holdsSelection)")
+        }
+    }
+
+    /// The runs of border colour along the top edge of a closed card, between its rounded corners.
+    @MainActor private func borderRuns(holdsSelection: Bool, marksHover: Bool) throws -> Int {
+        _ = NSApplication.shared
+        let card = SidebarCard(isOpen: false, holdsSelection: holdsSelection, mark: nil, identifier: "dash",
+                               header: { Color.clear.frame(height: 40) }, content: { EmptyView() }, menu: { EmptyView() })
+            .environment(\.marksHover, marksHover)
+            .frame(width: 180).background(Color.white)
+            .environment(\.colorScheme, .light)
+        let host = NSHostingView(rootView: card)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        host.window?.layoutIfNeeded()
+        host.layoutSubtreeIfNeeded()
+        waitForTheMainQueue()
+        let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: image)
+        let row = 1
+        var runs = 0
+        var inside = false
+        for x in (image.pixelsWide / 8)..<(image.pixelsWide * 7 / 8) {
+            let color = try XCTUnwrap(image.colorAt(x: x, y: row)?.usingColorSpace(.sRGB))
+            let drawn = min(color.redComponent, color.greenComponent, color.blueComponent) < 0.97
+            if drawn && !inside { runs += 1 }
+            inside = drawn
+        }
+        withExtendedLifetime(window) {}
+        return runs
+    }
+
     @MainActor func testEmptyWindowPartsDrawNoAppIconAndNoBadge() throws {
         let config = try Config.load(path: "/config") { _ in
             "sidebar:\n  formats:\n    window:\n      left: ''\n      right: ''\n      title: 'Hidden parts'\n"

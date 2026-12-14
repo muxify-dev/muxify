@@ -23,6 +23,7 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chromeTheme) private var chromeTheme
+    @Environment(\.marksHover) private var marksHover
     /// The card's frame in the viewport, kept as it was while a drag lifts the card, so the header does not stick to the
     /// top of the viewport when the card is dragged past it.
     @State private var frame: CGRect = .zero
@@ -84,7 +85,11 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
         }
         .overlay {
             Group {
-                if holdsSelection { BalatroBorder(angle: turn, shape: shape) } else { shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 1) }
+                if holdsSelection {
+                    BalatroBorder(angle: turn, shape: shape, dash: dash)
+                } else {
+                    shape.strokeBorder(Color.primary.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: dash))
+                }
             }
             .allowsHitTesting(false)
         }
@@ -117,6 +122,24 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 9, style: .continuous) }
+    private var dash: [CGFloat] { marksHover ? HoverMark.dash : [] }
+}
+
+/// The dashes of the border of the card that the pointer hovers over in the Sidebar peek: the dash of a drop slot.
+enum HoverMark {
+    static let dash: [CGFloat] = [5, 4]
+}
+
+private struct MarksHoverKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    /// The card draws its border dashed: it is the card that the pointer hovers over in the Sidebar peek.
+    var marksHover: Bool {
+        get { self[MarksHoverKey.self] }
+        set { self[MarksHoverKey.self] = newValue }
+    }
 }
 
 /// The border of the card that holds the selected Window: the colours of a
@@ -126,6 +149,7 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
 struct BalatroBorder: View, Animatable {
     var angle: Double
     let shape: RoundedRectangle
+    var dash: [CGFloat] = []
 
     var animatableData: Double {
         get { angle }
@@ -138,7 +162,8 @@ struct BalatroBorder: View, Animatable {
     }
 
     var body: some View {
-        shape.strokeBorder(AngularGradient(colors: Self.colors, center: .center, angle: .degrees(angle)), lineWidth: 2)
+        shape.strokeBorder(AngularGradient(colors: Self.colors, center: .center, angle: .degrees(angle)),
+                           style: StrokeStyle(lineWidth: 2, dash: dash))
             .saturation(1.15)
             .drawingGroup()
     }

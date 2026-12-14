@@ -1849,7 +1849,7 @@ previous width.
 
 Rest the pointer on the rail for a quarter of a second to open the Sidebar
 peek over the Terminal. On the Board the card under the pointer goes to the
-top. Its tinted edge disappears when you leave the cell or scroll.
+top. Its border turns dashed, and the dashes disappear when you leave the cell or scroll.
 
 On the Board, hold Control alone for 0.35 seconds to look. Press a number
 to jump to a card. Release Control to close the peek. If you change the

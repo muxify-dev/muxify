@@ -50,6 +50,8 @@ import SwiftUI
         waits = observer
     }
 
+    /// Called when the user starts to scroll: a wheel, a trackpad or a scroll bar, not a move of the driver.
+    var onLiveScroll: (() -> Void)?
     private var pending: CGFloat = 0
     private var alignment: CGFloat?
     private var waits: CFRunLoopObserver?
@@ -144,7 +146,10 @@ struct ScrollDriverView: NSViewRepresentable {
             }
         }
 
-        @objc private func cancelAlignment(_ notification: Notification) { driver?.align(to: nil) }
+        @objc private func cancelAlignment(_ notification: Notification) {
+            driver?.align(to: nil)
+            driver?.onLiveScroll?()
+        }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }

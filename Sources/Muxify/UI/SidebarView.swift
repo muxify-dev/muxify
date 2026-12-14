@@ -194,12 +194,7 @@ private struct BoardSection: View {
                 // One ForEach for both parts, so a card that crosses the line keeps its view.
                 ForEach(model.list) { item in
                     listItem(item)
-                        .overlay(alignment: .leading) {
-                            if let marked, item.cardID?.quickSwitchTarget == marked {
-                                Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, 6)
-                                    .allowsHitTesting(false)
-                            }
-                        }
+                        .environment(\.marksHover, marked != nil && item.cardID?.quickSwitchTarget == marked)
                         .onGeometryChange(for: CGFloat?.self) { proxy in
                             guard viewportHeight > 0, let anchor, item.cardID?.quickSwitchTarget == anchor.target else { return nil }
                             return proxy.frame(in: .named(Self.contentSpace)).minY + Self.contentInset
@@ -1232,6 +1227,8 @@ private struct SessionsSection: View {
     @State private var driver = ScrollDriver()
     @State private var peekOffset: CGFloat = 0
     @State private var viewportHeight: CGFloat = 0
+    /// The user scrolled since the peek last aimed at a card: its hover mark is gone.
+    @State private var scrolled = false
     static let viewport = "sessions-viewport"
 
     var body: some View {
@@ -1250,6 +1247,7 @@ private struct SessionsSection: View {
                                 row(item, state)
                             }
                             .equatable()
+                            .environment(\.marksHover, marks(.session(card.session.id)))
                             .onGeometryChange(for: CGFloat?.self) { geometry in
                                 guard let anchor, anchor.target == .session(card.session.id) else { return nil }
                                 return geometry.frame(in: .named("sessions-content")).minY + 4
@@ -1262,6 +1260,8 @@ private struct SessionsSection: View {
                     .padding(.vertical, 4)
                     .frame(minHeight: peekOffset > 0 ? viewportHeight + peekOffset : nil, alignment: .top)
                     .onChange(of: peekOffset) { _, offset in driver.align(to: offset) }
+                    .onChange(of: anchor) { scrolled = false }
+                    .onAppear { driver.onLiveScroll = { scrolled = true } }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
                 .coordinateSpace(.named(Self.viewport))
@@ -1281,6 +1281,11 @@ private struct SessionsSection: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    /// The hovered card of a hover peek has the mark, until the user scrolls.
+    private func marks(_ target: QuickSwitchTarget) -> Bool {
+        store.sidebarPeek == .hover && !scrolled && anchor?.target == target
     }
 
     @ViewBuilder
