@@ -5,8 +5,8 @@ extension SidebarPeek {
     func boardAnchor(hovered: QuickSwitchTarget?, location: QuickSwitchTarget?) -> PeekAnchor? {
         switch self {
         case .closed, .held: nil
-        case .hover: hovered.map { PeekAnchor(target: $0, top: 0) }
-        case .pinned: location.map { PeekAnchor(target: $0, top: 0) }
+        case .hover: hovered.map { PeekAnchor(target: $0) }
+        case .pinned: location.map { PeekAnchor(target: $0) }
         }
     }
 }
@@ -16,7 +16,6 @@ struct SidebarRail: View {
     let peekWidth: CGFloat
     @State private var pointer = RailPointer()
     @State private var hovered: QuickSwitchTarget?
-    @State private var tops: [QuickSwitchTarget: CGFloat] = [:]
 
     private var location: QuickSwitchTarget? {
         store.shownSidebarMode == .board ? store.board.activeTopic?.quickSwitchTarget
@@ -27,9 +26,7 @@ struct SidebarRail: View {
         if store.shownSidebarMode == .board {
             return store.sidebarPeek.boardAnchor(hovered: hovered, location: location)
         }
-        let target = store.sidebarPeek == .hover ? hovered ?? location : location
-        guard let target, let top = tops[target] else { return nil }
-        return PeekAnchor(target: target, top: top - (store.board.showsToggle ? 30 : 0))
+        return (store.sidebarPeek == .hover ? hovered ?? location : location).map { PeekAnchor(target: $0) }
     }
 
     var body: some View {
@@ -55,7 +52,7 @@ struct SidebarRail: View {
                                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                                     if let target = row.id.quickSwitchTarget {
                                         boardCell(row, hint: index + 1, board: board)
-                                            .modifier(CellPosition(target: target, tops: $tops, hovered: $hovered, clearOnExit: true))
+                                            .modifier(CellPosition(target: target, hovered: $hovered, clearOnExit: true))
                                     }
                                 }
                                 if board.isBenchShown != nil {
@@ -69,7 +66,7 @@ struct SidebarRail: View {
                                              go: { store.goToSession(session.id) }) { _ in
                                         SessionCardMenu(store: store, state: state).body
                                     }
-                                    .modifier(CellPosition(target: .session(session.id), tops: $tops, hovered: $hovered))
+                                    .modifier(CellPosition(target: .session(session.id), hovered: $hovered))
                                 }
                             }
                         }
@@ -124,20 +121,15 @@ struct SidebarRail: View {
 
 private struct CellPosition: ViewModifier {
     let target: QuickSwitchTarget
-    @Binding var tops: [QuickSwitchTarget: CGFloat]
     @Binding var hovered: QuickSwitchTarget?
     var clearOnExit = false
 
     func body(content: Content) -> some View {
         content
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("sidebar-rail")).minY } action: {
-                tops[target] = $0
-            }
             .onSidebarHover { inside in
                 if inside { hovered = target }
                 else if clearOnExit && hovered == target { hovered = nil }
             }
-            .onDisappear { tops[target] = nil }
             .id(target)
     }
 }

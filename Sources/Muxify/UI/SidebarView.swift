@@ -1252,8 +1252,7 @@ private struct SessionsSection: View {
                             .equatable()
                             .onGeometryChange(for: CGFloat?.self) { geometry in
                                 guard let anchor, anchor.target == .session(card.session.id) else { return nil }
-                                return anchor.offset(cardTop: geometry.frame(in: .named("sessions-content")).minY + 4,
-                                                     viewport: viewportHeight)
+                                return geometry.frame(in: .named("sessions-content")).minY + 4
                             } action: { if let offset = $0 { peekOffset = offset } }
                         }
                     }

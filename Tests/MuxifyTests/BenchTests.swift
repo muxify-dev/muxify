@@ -70,10 +70,10 @@ final class BenchTests: XCTestCase {
         XCTAssertNil(SidebarPeek.held.boardAnchor(hovered: hovered, location: location))
         XCTAssertNil(SidebarPeek.held.boardAnchor(hovered: nil, location: .topic("a")))
         XCTAssertEqual(SidebarPeek.hover.boardAnchor(hovered: hovered, location: location),
-                       PeekAnchor(target: hovered, top: 0))
+                       PeekAnchor(target: hovered))
         XCTAssertNil(SidebarPeek.hover.boardAnchor(hovered: nil, location: location))
         XCTAssertEqual(SidebarPeek.pinned.boardAnchor(hovered: hovered, location: location),
-                       PeekAnchor(target: location, top: 0))
+                       PeekAnchor(target: location))
     }
 
     func testPeekAlignsOncePerTargetAndKeepsSpaceWhenThePointerLeaves() {

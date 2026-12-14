@@ -45,11 +45,6 @@ import SwiftUI
 
 struct PeekAnchor: Equatable {
     let target: QuickSwitchTarget
-    let top: CGFloat
-
-    func offset(cardTop: CGFloat, viewport: CGFloat) -> CGFloat {
-        max(0, cardTop - min(max(0, top), max(0, viewport - 34)))
-    }
 }
 
 /// Only a change of target can move the Board. Keep the extra space below the last card
@@ -87,7 +82,6 @@ private struct PeekContent: View {
         SidebarView(store: store, fontFamily: store.config.sidebarFontFamily)
             // A hold can take over a hover peek. Start with a fresh scroll position and no hover mark.
             .id(store.sidebarPeek == .held)
-            .padding(.top, store.board.showsToggle ? 30 : 0)
             .chrome(theme: store.theme, material: .sidebar)
             .environment(\.peekAnchor, anchor)
             .environment(\.scheduler, store.scheduler)
