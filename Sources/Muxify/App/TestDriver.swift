@@ -1049,6 +1049,18 @@ enum TestDriver {
             }
             view = current.superview
         }
+        // A tracking view behind a row lets the row take clicks, so it is outside the hit-test path.
+        func collect(_ view: NSView) {
+            let local = view.convert(point, from: nil)
+            guard !view.isHidden, view.visibleRect.contains(local) else { return }
+            if let region = view as? SidebarHoverView, region.bounds.contains(local) {
+                for area in region.trackingAreas where area.owner === region {
+                    entered.append((region, area, window))
+                }
+            }
+            for child in view.subviews { collect(child) }
+        }
+        if let content = window.contentView { collect(content) }
         for left in hovered {
             if let exit = crossing(.mouseExited, left.area, in: left.window) { left.owner.mouseExited(with: exit) }
         }

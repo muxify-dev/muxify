@@ -11,7 +11,7 @@ Run from the repo root after `make build`:
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, e2e, known_flake, scaled
+from scripts.verify.sandbox import Sandbox, e2e, scaled
 from scripts.verify.topic_records import TopicRecords
 
 SHELL = '/bin/zsh -f'
@@ -122,25 +122,6 @@ class HoverLabelsSidebar(unittest.TestCase):
                 texts.append(text)
         return texts
 
-    @known_flake(
-        symptom=r'no (hover label|truncated tooltip|initial tooltip)',
-        cause='While the user works at the Mac, a hover of the driver sometimes gets no onHover call at all from SwiftUI, '
-              'and the row stays without a label until the Sidebar is built again. On 2026-12-10 the suite alone failed '
-              'in 13 of 20 rounds while the user worked, and in 0 of 27 rounds while the Mac was idle. The place of the '
-              'real pointer is not the cause: with NSEvent.mouseLocation answering the virtual pointer it failed in 7 of 10 '
-              'rounds. The App Window\'s state is not the cause either: in the runs of 2026-12-10 all 85 row hovers, in '
-              'passing and failing runs alike, logged the same state (visible 0, app active 0, key 0, no real pointer '
-              'events dropped). Two parts of a user\'s presence alone do not cause it: on 2026-12-11, with the Mac idle for '
-              '14 hours, it passed in 20 of 20 rounds with caffeinate -u -d holding UserIsActive and the display on, and '
-              'in 20 of 20 rounds while a script moved the real pointer in a circle every 100 ms. What is left is the '
-              'keyboard, a change of the frontmost app, and the work of the user\'s own apps.',
-        certainty='guess',
-        remedy='Reproduce it while someone works at the Mac, and log what the user does (the frontmost app, keys) next '
-               'to each "driver hover" and "onHover" line of app-logs. A driver hover with no onHover '
-               'line after it is this flake. The window state on the "driver hover" line is the same for both.',
-        reruns=1,
-        seen='2026-12-10 run 20261210-174218-b4dbed',
-    )
     @e2e('gesture:hover')
     def test_a_hover_label_opens_after_a_rest_shows_what_the_row_cuts_off_and_follows_the_policy(self):
         rows = [

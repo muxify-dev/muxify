@@ -80,7 +80,7 @@ private struct PeekContent: View {
             .environment(\.agentColors, colors)
             .environment(\.chromeTheme, store.theme)
             .environment(\.interfaceFontSize, store.config.interfaceFontSize)
-            .onHover { pointer.overPanel($0, store: store) }
+            .onSidebarHover { pointer.overPanel($0, store: store) }
             .onChange(of: store.selectedWindowID) {
                 if store.sidebarPeek == .hover { store.sidebarPeek = .closed }
             }
