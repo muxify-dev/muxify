@@ -24,6 +24,8 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.chromeTheme) private var chromeTheme
     @Environment(\.marksHover) private var marksHover
+    /// The pointer is on the card: in the full Sidebar or in the peek.
+    @State private var pointerInside = false
     /// The card's frame in the viewport, kept as it was while a drag lifts the card, so the header does not stick to the
     /// top of the viewport when the card is dragged past it.
     @State private var frame: CGRect = .zero
@@ -88,11 +90,13 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
                 if holdsSelection {
                     BalatroBorder(angle: turn, shape: shape, dash: dash)
                 } else {
-                    shape.strokeBorder(Color.primary.opacity(0.08), style: StrokeStyle(lineWidth: 1, dash: dash))
+                    shape.strokeBorder(Color.primary.opacity(dash.isEmpty ? 0.08 : HoverMark.opacity),
+                                       style: StrokeStyle(lineWidth: dash.isEmpty ? 1 : HoverMark.width, dash: dash))
                 }
             }
             .allowsHitTesting(false)
         }
+        .onSidebarHover { pointerInside = $0 }
         // On the whole card, so the space around the rows has it too. A row or heading with its own menu keeps that one.
         .contextMenu { menu() }
         .opacity(restingOpacity)
@@ -122,12 +126,15 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 9, style: .continuous) }
-    private var dash: [CGFloat] { marksHover ? HoverMark.dash : [] }
+    private var dash: [CGFloat] { marksHover || pointerInside ? HoverMark.dash : [] }
 }
 
-/// The dashes of the border of the card that the pointer hovers over in the Sidebar peek: the dash of a drop slot.
+/// The border of the card that the pointer is on, or whose rail cell it is on: the dash of a drop slot, darker and
+/// wider than the solid 8% border, so that it shows on a light card.
 enum HoverMark {
     static let dash: [CGFloat] = [5, 4]
+    static let opacity = 0.35
+    static let width: CGFloat = 1.5
 }
 
 private struct MarksHoverKey: EnvironmentKey {
