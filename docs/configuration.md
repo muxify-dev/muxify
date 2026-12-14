@@ -1851,7 +1851,7 @@ Rest the pointer on the rail for a quarter of a second to open the Sidebar
 peek over the Terminal. The peek scrolls only when the card under the pointer
 is out of view, and only as far as it needs to show that card at the bottom
 or at the top. Its border turns dashed, and the dashes disappear when you leave the cell or scroll.
-A card that the pointer is on has a dashed border too.
+A card that the pointer is on has a dashed border too. The current card keeps its solid border.
 
 On the rail, in the Board or in Sessions, tap Control and press it again, keeping it down, to look. The
 second press opens the peek at once. Press a number

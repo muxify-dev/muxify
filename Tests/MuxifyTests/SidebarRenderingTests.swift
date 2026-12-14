@@ -56,15 +56,13 @@ final class SidebarRenderingTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(ink[false]), try XCTUnwrap(ink[true]), "titles.wrap: false did not cut the long title to one line")
     }
 
-    /// The card that the pointer hovers over in the peek draws its border in dashes. Both borders have a gap between the
-    /// dashes where the card is under the pointer, and none where it is not.
+    /// The card that the pointer hovers over in the peek draws its border in dashes, and the other cards a solid one.
+    /// The Location keeps its solid border under the pointer, because it is already the Location.
     @MainActor func testTheHoveredCardDrawsADashedBorderAndOthersASolidOne() throws {
-        for holdsSelection in [false, true] {
-            let solid = try borderRuns(holdsSelection: holdsSelection, marksHover: false)
-            let dashed = try borderRuns(holdsSelection: holdsSelection, marksHover: true)
-            XCTAssertEqual(solid, 1, "holdsSelection: \(holdsSelection)")
-            XCTAssertGreaterThan(dashed, 3, "holdsSelection: \(holdsSelection)")
-        }
+        XCTAssertEqual(try borderRuns(holdsSelection: false, marksHover: false), 1)
+        XCTAssertGreaterThan(try borderRuns(holdsSelection: false, marksHover: true), 3)
+        XCTAssertEqual(try borderRuns(holdsSelection: true, marksHover: false), 1)
+        XCTAssertEqual(try borderRuns(holdsSelection: true, marksHover: true), 1, "the hovered Location drew dashes")
     }
 
     /// The runs of border colour along the top edge of a closed card, between its rounded corners.

@@ -125,11 +125,12 @@ struct SidebarCard<Header: View, Content: View, CardMenu: View>: View {
     }
 
     private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 9, style: .continuous) }
-    private var dash: [CGFloat] { marksHover || pointerInside ? HoverMark.dash : [] }
+    /// The Location keeps its solid border under the pointer: the pointer is already where the card would take it.
+    private var dash: [CGFloat] { (marksHover || pointerInside) && !holdsSelection ? HoverMark.dash : [] }
 }
 
-/// The border of the card that the pointer is on, or whose rail cell it is on: the many colours of the Location's
-/// border, in the dash of a drop slot.
+/// The border of the card that the pointer is on, or whose rail cell it is on, when it is not the Location: the many
+/// colours of the Location's border, in the dash of a drop slot.
 enum HoverMark {
     static let dash: [CGFloat] = [5, 4]
 }
