@@ -102,6 +102,24 @@ final class SessionHelperTests: XCTestCase {
         XCTAssertEqual(responsibleFor(server), owner, "the server does not count as the helper")
     }
 
+    func testAnOwnerThatExitsBeforeServingGetsReplacedBeforeTheFirstSession() throws {
+        let program = directory.appendingPathComponent("tmux")
+        environment["TEST_TMUX"] = tmux
+        try """
+        #!/bin/sh
+        case " $* " in
+            *" -D "*) if mkdir "$TMUX_TMPDIR/first-owner" 2>/dev/null; then exit 1; fi ;;
+        esac
+        exec "$TEST_TMUX" "$@"
+        """.write(to: program, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+        tmux = program.path
+        XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"]), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("first-owner").path))
+        let owner = parent(of: try serverPID())
+        XCTAssertTrue(runsHelper(owner), "the server's parent runs \(executable(of: owner)), not the Session Helper")
+    }
+
     /// The helper starts the owner through LaunchServices, which gives an app none of the caller's environment and starts
     /// it in `/`. The server still gets the caller's whole environment, and it does not keep the caller's folder.
     func testTheServerGetsTheCallersEnvironmentAndKeepsNoFolder() throws {
@@ -161,6 +179,9 @@ final class SessionHelperTests: XCTestCase {
         XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"]), 0)
         let server = try serverPID()
         let owner = parent(of: server)
+        guard runsHelper(owner) else {
+            return XCTFail("the server has no Session Helper parent (pid \(owner), \(executable(of: owner)))")
+        }
         // The helper turns exit-empty on once the first Session exists; `-D` turned it off.
         eventually("exit-empty stays off") { (try? tmuxCommand(["show-options", "-sv", "exit-empty"]))?.hasPrefix("on") == true }
         _ = try tmuxCommand(["kill-session", "-t", "work"])
