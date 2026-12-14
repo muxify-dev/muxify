@@ -291,6 +291,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
 
     // A login shell can change the Window name and the Pane command between a push and a read.
     private func startQuietPane() async throws {
+        // tmux can still rename the Window after the Pane already reports sleep.
+        try tmux.run(["rename-window", "-t", "=work:", "work"])
         try tmux.run(["respawn-pane", "-k", "-t", "=work:", "exec sleep 600"])
         try await eventually("the Pane does not run its program") {
             try self.tmuxOutput(["display-message", "-p", "-t", "=work:", "#{pane_current_command}"]) == "sleep"
