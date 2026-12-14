@@ -41,10 +41,12 @@ final class HostServerTests: DescriptorCheckedTestCase {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         tmux = TmuxServer(socketPath: socket, configPath: "/dev/null")
         paths = MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path], home: "/nonexistent")
-        for name in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR", "MUXIFY_RUNTIME_DIR"] { saved[name] = ProcessInfo.processInfo.environment[name] }
+        for name in ["TMUX", "TMUX_PANE", "TMUX_TMPDIR", "MUXIFY_RUNTIME_DIR", "SHELL"] { saved[name] = ProcessInfo.processInfo.environment[name] }
         unsetenv("TMUX")
         unsetenv("TMUX_PANE")
         setenv("TMUX_TMPDIR", directory.path, 1)
+        // As in the e2e Sandbox, keep the user's shell startup files out of the throwaway server.
+        setenv("SHELL", "/bin/sh", 1)
         // Each Host Server's context takes its Approval folders from here.
         setenv("MUXIFY_RUNTIME_DIR", runtime.path, 1)
         try tmux.run(["new-session", "-d", "-s", "work", "-x", "120", "-y", "40", "-c", directory.path])
@@ -287,9 +289,18 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(try windows(of: "work").count, before.count + 1)
     }
 
+    // A login shell can change the Window name and the Pane command between a push and a read.
+    private func startQuietPane() async throws {
+        try tmux.run(["respawn-pane", "-k", "-t", "=work:", "exec sleep 600"])
+        try await eventually("the Pane does not run its program") {
+            try self.tmuxOutput(["display-message", "-p", "-t", "=work:", "#{pane_current_command}"]) == "sleep"
+        }
+    }
+
     // MARK: - The topic subscription
 
     func testATopicSubscriptionPushesTheDetailFirstThenAfterASplitAndARenameAsShowAnswersIt() async throws {
+        try await startQuietPane()
         try TopicStore(paths: paths).write { try $0.create(TopicRecord(id: "t", title: "Topic")) }
         try tmux.run(["set-option", "-t", "=work:", "@muxify_topic", "t"])
         let tap = FrameTap()
@@ -306,8 +317,10 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let shown = try await client.call(show, as: EnvironmentResponse.self)
         XCTAssertEqual(recorder.latest, .some(shown), "the item is not what show answers")
 
-        try tmux.run(["split-window", "-d", "-t", "=work:"])
-        await eventually("a split of the Topic's Session did not push its detail") { recorder.detail?.sessions.first?.windows.first?.panes.count == 2 }
+        try tmux.run(["split-window", "-d", "-t", "=work:", "exec sleep 600"])
+        await eventually("a split of the Topic's Session did not push both Pane commands") {
+            recorder.detail?.sessions.first?.windows.first?.panes.map(\.command) == ["sleep", "sleep"]
+        }
         try await settle(recorder)
 
         _ = try await client.call(HostRequest.environment(EnvironmentRequest(.rename(title: "Renamed"), target: .topic(.id("t")))),
@@ -437,12 +450,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
     // MARK: - The snapshot subscription
 
     func testASnapshotSubscriberGetsTheViewWithItsSidebarFirstAndANewItemOnlyWhenAnotherProcessMakesATopic() async throws {
-        // A shell names its Window as it starts, which is a change the view shows, and a busy machine can start it
-        // late: the Pane runs a program that writes nothing, so tmux never names the Window after it.
-        try tmux.run(["respawn-pane", "-k", "-t", "=work:", "exec sleep 600"])
-        try await eventually("the Pane does not run its program") {
-            try self.tmuxOutput(["display-message", "-p", "-t", "=work:", "#{pane_current_command}"]) == "sleep"
-        }
+        try await startQuietPane()
         let client = try await connect(capabilities: ["snapshot", "board", "bench-line"])
         let recorder = subscribeSnapshot(client)
 
