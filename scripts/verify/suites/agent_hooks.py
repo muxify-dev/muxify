@@ -326,14 +326,17 @@ trust_level = "trusted"
         report = self.home/'.local/state/muxify/codex'/(self.conversations[0]+'.json')
         report.unlink(missing_ok=True)
         prompt = 'Verify the local provider connection only %s.' % uuid.uuid4().hex[:6]
-        self.s.tmux('send-keys', '-t', self.panes[0], '-l', prompt)
+        # Codex can treat Enter after a burst of keys as a newline in the paste, even after it drew the text.
+        self.s.tmux('set-buffer', '-b', 'prompt', prompt)
+        self.s.tmux('paste-buffer', '-b', 'prompt', '-d', '-p', '-t', self.panes[0])
         wait(lambda: prompt in self.s.tmux('capture-pane', '-p', '-t', self.panes[0]),
              'Codex did not read the verification prompt')
         self.s.tmux('send-keys', '-t', self.panes[0], 'Enter')
         def working_report():
             record = json.loads(report.read_text())
             return record if record.get('status') == 'working' else None
-        record = wait(working_report, 'The real Codex daemon did not run the Extension for its prompt')
+        record = wait(working_report, lambda: 'The real Codex daemon did not run the Extension for its prompt\n'
+                      + self.s.tmux('capture-pane', '-p', '-t', self.panes[0]))
         transcript = pathlib.Path(record.pop('transcript'))
         self.assertEqual(record, dict(version=1, conversation=self.conversations[0], status='working'))
         self.assertTrue(transcript.is_file() and transcript.name.endswith('-'+self.conversations[0]+'.jsonl'), transcript)
