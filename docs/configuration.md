@@ -404,7 +404,7 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   mode. `muxify topic replace-from-bench` makes the same change, but it does not
   change the Location, as `muxify topic move` does not. Its `--session` and
   `--board-session` options name a Board Session to replace.
-- The Bench stays as you leave it. Going to a card, by a click, a Hint, a
+- In the full Sidebar the Bench stays as you leave it. Going to a card, by a click, a Hint, a
   Topic step or a Command Palette, does not show or hide it.
 - The card that you are on always shows. When it is on the Bench, after a
   Command Palette jump for example, it shows directly under the line: alone
@@ -414,8 +414,9 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
 - The No Topic Session that you are on shows directly under the line, above the
   first Benched card.
 - Hints and ⌃1 … ⌃9 number only the cards that show, and never the line. To reach a
-  hidden Benched card, show the Bench or use a Command Palette. Show Next Topic, Move
-  Topic Up and Move Topic Down still go through every card.
+  hidden Benched card, show the Bench or use a Command Palette. Show Next Topic
+  and Show Previous Topic cycle only through Pinned cards and the other cards
+  above the Bench line. Move Topic Up and Move Topic Down can cross the line.
 - The "N more below" pill counts only the cards that show.
 
 Each App Window shows or hides its own Bench, and a restart hides it. The Bench
@@ -1846,10 +1847,20 @@ Select **View > Use Sidebar Rail** to give the Terminal more room. Muxify
 remembers the choice. Select it again to restore the full Sidebar at its
 previous width.
 
-Rest the pointer on the rail for a quarter of a second to see the full
-Sidebar over the Terminal. Move the pointer into the peek to use the cards,
-the Bench or the Settled group. To keep the peek open, select **View > Peek
-Sidebar** or bind `peek_sidebar`. Press Escape to close it.
+Rest the pointer on the rail for a quarter of a second to open the Sidebar
+peek over the Terminal. On the Board the card under the pointer goes to the
+top. Its tinted edge disappears when you leave the cell or scroll.
+
+On the Board, hold Control alone for 0.35 seconds to look. Press a number
+to jump to a card. Release Control to close the peek. If you change the
+card bindings, use the exact modifiers of a card binding instead. This
+works even with `hints.hold_delay: false`.
+
+To keep the peek open, select **View > Peek Sidebar** or bind
+`peek_sidebar`. Show Bench also pins the peek. Press Escape to close it.
+The Board scrolls as one list in the peek. Each peek starts with the Bench
+hidden except for the card of a Benched Location. Closing the peek leaves
+the full Sidebar's Bench setting unchanged.
 
 With `ui.status_line.enabled` set to `true`, the Board shows the Active
 Topic and its Windows in the header. Select the Topic title to open the

@@ -147,7 +147,7 @@ The Topic of the App Window's Location: the Topic of its Window or of its Empty 
 _Avoid_: current Topic, selected Topic, focused Topic
 
 **Next Topic**:
-The Topic or Board Session that Muxify opens when the card that the user is on leaves the Sidebar by Settle, Forget or Bench: the nearest card below it that the Sidebar shows. With no such card, the first card above the Bench line, also when the Bench is empty. Else the nearest row below it on the Board that stays, else the nearest such row above it, else No Topic. It is never a Pinned card, and never the Bench line.
+The Topic or Board Session that Muxify opens when the card that the user is on leaves the Sidebar by Settle, Forget or Bench: the nearest card below it that the Sidebar shows. With no such card, the first card above the Bench line, also when the Bench is empty. Else the nearest row below it on the Board that stays, else the nearest such row above it, else No Topic. It is never a Pinned card, and never the Bench line. The separate Commands Show Next Topic and Show Previous Topic cycle through all cards above the line, including Pinned cards and Board Sessions.
 _Avoid_: following Topic, previous Topic, last Topic
 
 **Topic Note**:
@@ -401,7 +401,7 @@ _Avoid_: pending selection, navigation, transition
 The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint. In Sessions, each Session card has a cell.
 
 **Sidebar peek**:
-The full Sidebar beside the rail, over the Terminal. A hover opens it until the pointer leaves. A pinned peek stays open until the user closes it.
+The full Sidebar beside the rail, over the Terminal. Hover over a Board cell to see its card at the top. Hold a card modifier on the Board to see the Location and follow card jumps until release. A pinned peek stays open until the user closes it. The Board scrolls as one list in the peek. Each peek starts with the Bench hidden.
 
 **Topic strip**:
 The status line on the Board with the Sidebar rail. It shows the Active Topic and its Topic Windows in the order of the Window keys.

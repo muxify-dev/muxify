@@ -14,8 +14,13 @@ class SidebarRail(unittest.TestCase):
         cls.addClassCleanup(s.teardown)
         records = TopicRecords(s.root/'state/muxify')
         records.put(dict(id='rail', title='Build', slug='rail', order=1))
-        records.put(dict(id='later', title='Later', slug='later', order=2))
-        records.place_bench_line(above=1)
+        for i in range(2, 5):
+            records.put(dict(id=f'item{i}', title=f'Work {i}', slug=f'item{i}', order=i))
+        records.put(dict(id='later', title='Later', slug='later', order=5))
+        for i in range(6, 32):
+            records.put(dict(id=f'bench{i}', title=f'Later {i}', slug=f'bench{i}', order=i))
+        records.place_bench_line(above=4)
+        (s.root/'config/muxify/config.yaml').write_text('hints:\n  hold_delay: false\n')
         cls.windows = []
         for name in ['api', 'web']:
             window = s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', name,
@@ -37,7 +42,7 @@ class SidebarRail(unittest.TestCase):
             'sidebar-rail', 'rail-cell-1', 'header-topic-name', 'header-window-' + first, 'header-window-' + second]),
             'the rail and Topic Windows did not show together')
         self.assertEqual(float(re.findall(r'-?[\d.]+', s.row('sidebar-rail', rail)['accessibilityFrame'])[2]), 44)
-        self.assertFalse(s.has('rail-cell-2', rail))
+        self.assertFalse(s.has('rail-cell-5', rail))
         self.assertTrue(s.has('rail-pin-1', rail))
         s.act('press', 'header-window-' + second)
         s.wait_shown(second)
@@ -46,14 +51,32 @@ class SidebarRail(unittest.TestCase):
         terminal = s.row('terminal-panel', rows)['accessibilityFrame']
 
         s.act('hover', 'toggle-sidebar')
-        s.act('hover', 'rail-cell-1')
-        peek = s.wait_rows(lambda rs: s.has('sidebar-peek', rs) and s.has('topic-rail', rs),
-                           lambda: 'hover did not open the Board in a peek: %s' % s.ids())
+        s.act('hover', 'rail-cell-4')
+        peek = s.wait_rows(lambda rs: s.has('sidebar-peek', rs) and s.has('topic-item4', rs)
+                           and abs(frame(s.row('topic-item4', rs))[1] - frame(s.row('topics-list', rs))[1]) <= 5,
+                           'the last rail card did not reach the top of the peek')
         self.assertFalse(s.has('sidebar-view-sessions', peek))
-        self.assertAlmostEqual(frame(s.row('topic-rail', peek))[1], frame(s.row('rail-cell-1', peek))[1], delta=2)
+        self.assertFalse(s.has('topic-later', peek))
         self.assertEqual(s.row('terminal-panel', peek)['accessibilityFrame'], terminal)
+        s.act('hover', 'topic-item4')
+        # absence: crossing to the child panel must cancel the 300 ms close delay.
+        closed, _ = s.rows_until(lambda rs: not s.has('sidebar-peek', rs), seconds=0.5)
+        self.assertIsNone(closed, 'the peek closed while the pointer was over a card')
         s.act('hover', 'toggle-sidebar')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'the hover peek stayed open')
+        s.act('action', 'quick-switch-input', 'Hold Control')
+        held = s.wait_rows(lambda rs: s.has('sidebar-peek', rs) and s.has('topic-rail', rs),
+                           'holding the card modifier did not open a peek with hold Hints off')
+        self.assertFalse(s.has('topic-later', held))
+        self.assertEqual(s.row('terminal-panel', held)['accessibilityFrame'], terminal)
+        s.act('action', 'quick-switch-input', 'Press ⌃3')
+        s.wait_rows(lambda rs: s.row('rail-cell-3', rs).get('accessibilityValue') == 'selected'
+                    and abs(frame(s.row('topic-item3', rs))[1] - frame(s.row('topics-list', rs))[1]) <= 5,
+                    'the held peek did not follow the jump to card 3')
+        s.act('action', 'quick-switch-input', 'Press ⌃1')
+        s.wait_shown(second)
+        s.act('action', 'quick-switch-input', 'Release modifiers')
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'release left the temporary peek open')
         s.act('press', 'header-topic-name')
         s.wait_rows(lambda rs: s.has('topic-rail', rs), 'the Topic title did not open the peek')
         s.act('press', 'rail-settle-1')
@@ -66,6 +89,16 @@ class SidebarRail(unittest.TestCase):
         self.assertTrue(s.keybind('toggle_bench'))
         bench = s.wait_rows(lambda rs: s.has('topic-later', rs), 'Show Bench did not open the peek with the Bench')
         self.assertEqual(s.row('terminal-panel', bench)['accessibilityFrame'], terminal)
+        key = 'topic-later'
+        scroll = s.act('scroll', 'topics-list', by=360, steps=12, wheel=True, watch=[key], watch_seconds=0.2)
+        positions = [rect[1] for rect in scroll['frames'][key]]
+        self.assertGreaterEqual(positions[-1] - positions[0], 350, positions)
+        self.assertEqual(positions, sorted(positions), 'the peek pulled the list back during a wheel gesture')
+        self.assertTrue(s.keybind('peek_sidebar'))
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'the pinned peek stayed open')
+        self.assertTrue(s.keybind('peek_sidebar'))
+        s.wait_rows(lambda rs: s.has('topic-rail', rs) and not s.has('topic-later', rs),
+                    'the peek kept the Bench open after close')
         self.assertTrue(s.keybind('toggle_sidebar_rail'))
         s.wait_rows(lambda rs: s.has('sidebar-panel', rs) and s.has('header-session-name', rs)
                     and not s.has('sidebar-peek', rs), 'the full Sidebar did not replace the rail and peek')

@@ -651,6 +651,8 @@ public struct Config: Equatable {
         #   # elsewhere, their keys go on to Ghostty, the page or the menu.
         #   # resize_pane_* move the Pane's border 10 cells and are unbound.
         #   # Hold the exact modifiers alone to show Hints after hints.hold_delay.
+        #   # On the Board rail, hold the modifiers of a card key alone for
+        #   # 0.35 seconds to open the Sidebar peek, even with hold Hints off.
         #   # Hints show the resolved triggers. The shortcuts act without a wait.
         #   # select_window_1 through select_window_9 pick the first through
         #   # ninth Windows, not their tmux indices. In the Board view they are
@@ -671,8 +673,9 @@ public struct Config: Equatable {
         #   # select the next or previous Tab instead.
         #   # select_next_session and select_prev_session step through the
         #   # Sessions the Sidebar shows: in the Board view, those of the Active
-        #   # Topic. select_next_topic and select_prev_topic go to the Topic
-        #   # below or above on the Board. All four wrap and are unbound.
+        #   # Topic. select_next_topic and select_prev_topic visit only cards
+        #   # above the Bench line, including Pinned cards and Board Sessions,
+        #   # even when the Bench shows. All four wrap and are unbound.
         #   # The defaults:
         \(spell(ConfigAction.defaultSpelling, indent: "   "))
         #   # While a Command Palette is open, these act instead:

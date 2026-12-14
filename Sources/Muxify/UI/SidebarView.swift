@@ -147,7 +147,8 @@ private struct BoardSection: View {
     @State private var viewportTop: CGFloat = 0
     @State private var driver = ScrollDriver()
     @Environment(\.peekAnchor) private var anchor
-    @State private var peekOffset: CGFloat = 0
+    @State private var peekPosition = PeekPosition()
+    @State private var marked: QuickSwitchTarget?
 
     /// The coordinate space of the Board's content, from the top of its first item.
     static let contentSpace = "topics-content"
@@ -156,7 +157,7 @@ private struct BoardSection: View {
 
     private var geometry: BenchGeometry {
         BenchGeometry(topHeight: topHeight, viewportHeight: viewportHeight, spacing: Self.contentSpacing, inset: Self.contentInset,
-                      fontSize: fontSize, peekOffset: peekOffset)
+                      fontSize: fontSize)
     }
 
     var body: some View {
@@ -179,7 +180,9 @@ private struct BoardSection: View {
 
     private var boardList: some View {
         BodyCount.tick("Board")
-        let parts = model.listParts
+        // In the peek the Bench line scrolls with the cards, even when no rail cell matches the Location.
+        let parts: (top: ArraySlice<BoardModel.ListItem>, bench: ArraySlice<BoardModel.ListItem>?) =
+            store.sidebarRailShown ? (model.list[...], nil) : model.listParts
         // The line shows also above no Benched card that shows, and then no area scrolls under the block: the end of the list is
         // the end of the content.
         let hasBench = parts.bench.map { !$0.isEmpty } ?? false
@@ -191,11 +194,19 @@ private struct BoardSection: View {
                 // One ForEach for both parts, so a card that crosses the line keeps its view.
                 ForEach(model.list) { item in
                     listItem(item)
+                        .overlay(alignment: .leading) {
+                            if let marked, item.cardID?.quickSwitchTarget == marked {
+                                Capsule().fill(Color.accentColor).frame(width: 3).padding(.vertical, 6)
+                                    .allowsHitTesting(false)
+                            }
+                        }
                         .onGeometryChange(for: CGFloat?.self) { proxy in
-                            guard let anchor, item.cardID?.quickSwitchTarget == anchor.target else { return nil }
-                            return anchor.offset(cardTop: proxy.frame(in: .named(Self.contentSpace)).minY + Self.contentInset,
-                                                 viewport: viewportHeight)
-                        } action: { if let offset = $0 { peekOffset = offset } }
+                            guard viewportHeight > 0, let anchor, item.cardID?.quickSwitchTarget == anchor.target else { return nil }
+                            return proxy.frame(in: .named(Self.contentSpace)).minY + Self.contentInset
+                        } action: { top in
+                            guard let top, let anchor else { return }
+                            peekPosition.align(anchor.target, at: top)
+                        }
                         .modifier(BoardPart(part: part(of: item, in: parts), scroll: scroll, geometry: geometry,
                                                  isRaised: isRaised(item),
                                                  dragShift: drag.shift(of: item.dragSlot, in: model.dragSlots(around: item.id)),
@@ -236,8 +247,20 @@ private struct BoardSection: View {
                 if dragged == .benchLine, !store.benchShown, store.benchPeek != .all { store.benchPeek = .all }
             }
             .padding(.horizontal, 6).padding(.vertical, Self.contentInset)
-            .frame(minHeight: peekOffset > 0 ? viewportHeight + peekOffset : nil, alignment: .top)
-            .onChange(of: peekOffset) { _, offset in driver.align(to: offset) }
+            .frame(minHeight: peekPosition.offset > 0 ? viewportHeight + peekPosition.offset : nil, alignment: .top)
+            .onChange(of: anchor) { _, target in
+                if target == nil { peekPosition.target = nil }
+                marked = nil
+            }
+            .onChange(of: peekPosition) { _, position in
+                driver.align(to: position.target == nil ? nil : position.offset)
+                marked = store.sidebarPeek == .hover ? position.target : nil
+            }
+            .onGeometryChange(for: Bool.self) { proxy in
+                marked != nil && abs(proxy.frame(in: .named(TopicCard.viewport)).minY + peekPosition.offset) < 1
+            } action: { aligned in
+                if !aligned, marked != nil { marked = nil }
+            }
             // The drag hears the scroll from the action, not from this view's body: a lifted card reads where the
             // area scrolled to when it lands, and nothing reads it while no card is lifted.
             .onGeometryChange(for: CGFloat.self) { hasBench ? -$0.frame(in: .named(TopicCard.viewport)).minY : 0 } action: { offset in
@@ -259,7 +282,7 @@ private struct BoardSection: View {
         }
         .accessibilityIdentifier("topics-list")
         .onChange(of: model.activeTopic) { _, card in
-            guard let card, model.isBenched(card), scroll.places[card]?.isOutOfView == true else { return }
+            guard !store.sidebarRailShown, let card, model.isBenched(card), scroll.places[card]?.isOutOfView == true else { return }
             // On the next turn of the main queue, after the layout of the change that is in progress: the card
             // the user leaves can close then, and the block that sticks gets shorter with it.
             DispatchQueue.main.async { reveal(card) }
@@ -286,7 +309,7 @@ private struct BoardSection: View {
         switch item {
         case .card(let topic):
             listCard(topic, order: model.dragSlots(around: item.id)).tracksEdges(topic.id, in: scroll)
-                .modifier(KeepsPlaceWhenBenchShows(isBenchedLocation: topic.id == model.benchedLocation,
+                .modifier(KeepsPlaceWhenBenchShows(isBenchedLocation: !store.sidebarRailShown && topic.id == model.benchedLocation,
                                                    isBenchShown: model.isBenchShown == true, hasCardsAbove: hasCardsAbove(topic.id),
                                                    indicatorHeight: geometry.indicatorHeight, driver: driver))
         case .benchLine(let isBenchShown):
@@ -342,7 +365,7 @@ private struct BoardSection: View {
     /// the cards before it are then above the area, and any other card at the top of the list.
     private func reveal(_ card: TopicGroupID) {
         guard let top = scroll.tops[card] else { return }
-        driver.scroll(to: model.isBenched(card) ? geometry.revealOffset(cardTop: top, hasCardsAbove: hasCardsAbove(card))
+        driver.scroll(to: !store.sidebarRailShown && model.isBenched(card) ? geometry.revealOffset(cardTop: top, hasCardsAbove: hasCardsAbove(card))
                                                 : top + Self.contentInset)
     }
 

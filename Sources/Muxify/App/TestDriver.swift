@@ -1029,8 +1029,11 @@ enum TestDriver {
     private static func hover(_ target: String) -> Bool {
         guard let screen = (dump().first { $0.row["accessibilityIdentifier"] == target }?.object
                                 .value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
-              let window = NSApp.windows.first(where: { $0.isVisible && $0.frame.contains(NSPoint(x: screen.midX, y: screen.midY)) })
-        else { return false }
+              let parent = NSApp.windows.first(where: { $0.isVisible && !$0.ignoresMouseEvents &&
+                  $0.frame.contains(NSPoint(x: screen.midX, y: screen.midY)) }) else { return false }
+        // A child panel can cover its App Window at the target, even when NSApp lists the parent first.
+        let window = parent.childWindows?.first { $0.isVisible && !$0.ignoresMouseEvents &&
+            $0.frame.contains(NSPoint(x: screen.midX, y: screen.midY)) } ?? parent
         let point = window.convertPoint(fromScreen: NSPoint(x: screen.midX, y: screen.midY))
         guard let event = NSEvent.mouseEvent(with: .mouseMoved, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                              windowNumber: window.windowNumber, context: nil, eventNumber: ownEventNumber, clickCount: 0,

@@ -425,6 +425,8 @@ struct BoardModel {
     /// The Pinned cards and the cards above the Bench line, then the Bench line, the opened No Topic Session and the Benched cards that
     /// show, in list order. Without a Bench: the cards of `rows`, then the opened No Topic Session.
     let list: [ListItem]
+    /// The rail and the Topic step keys share this order, even while the Sidebar shows Sessions.
+    let rowsAboveBenchLine: [Row]
     /// The Board in two parts: the items that stay at the top of the Sidebar (the Pinned cards and the cards above the line, the
     /// Bench line and the opened No Topic Session), and the Benched cards that show, which scroll alone under them.
     /// `bench` is nil without a Bench line, and then every item is in `top`.
@@ -665,7 +667,8 @@ struct BoardModel {
         topicSessions = Dictionary((rows.flatMap(\.sessions) + noTopicSessions).map { ($0.id.session, $0) },
                                    uniquingKeysWith: { first, _ in first })
         self.rows = rows
-        list = Self.list(rows, cut: self.mode == .board ? cut : nil, benchShown: benchShown,
+        rowsAboveBenchLine = rows.filter(\.isPinned) + cut.above
+        list = Self.list(self.mode == .board ? rowsAboveBenchLine : rows, cut: self.mode == .board ? cut : nil, benchShown: benchShown,
                          peek: benchPeek, location: active, noTopic: openedNoTopicSession)
         let settled = records.filter { $0.settledAt != nil }
             .sorted { ($0.settledAt ?? "", $0.id) > ($1.settledAt ?? "", $1.id) }
@@ -727,7 +730,7 @@ struct BoardModel {
                              noTopic: Session?) -> [ListItem] {
         let opened = noTopic.map { [ListItem.noTopicSession($0)] } ?? []
         guard let cut else { return rows.map(ListItem.card) + opened }
-        let front = rows.filter(\.isPinned).map(ListItem.card) + cut.above.map(ListItem.card)
+        let front = rows.map(ListItem.card)
         let shown = benchShown || peek == .all
         let benchCards = shown ? cut.below : cut.below.filter { $0.id == location || peek == .card($0.id) }
         return front + [.benchLine(isBenchShown: shown)] + opened + benchCards.map(ListItem.card)

@@ -88,7 +88,7 @@ struct QuickSwitchTargets {
     let tabs: [QuickSwitchTarget]
     /// The Sessions a Session step goes through: every Session in Sessions mode, the Active Topic's in the Board view.
     let sessions: [QuickSwitchTarget]
-    /// The rows of the Board, Board Sessions included, in either Sidebar mode. The Bench line is no row.
+    /// Pinned cards and the other cards above the Bench line, including Board Sessions.
     let topics: [QuickSwitchTarget]
 
     func target(for selection: QuickSwitchSelection) -> QuickSwitchTarget? {
@@ -113,12 +113,6 @@ struct QuickSwitchTargets {
         }
         guard !targets.isEmpty else { return nil }
         guard let index = current.flatMap(targets.firstIndex(of:)) else {
-            // A current card that no Topic step stops on goes to the card beside it.
-            if level == .topic, let current, let position = cards.firstIndex(of: current) {
-                let beside = direction == .next ? cards[(position + 1)...].first(where: targets.contains)
-                    : cards[..<position].last(where: targets.contains)
-                if let beside { return beside }
-            }
             return direction == .next ? targets.first : targets.last
         }
         let offset = direction == .next ? 1 : -1
@@ -129,8 +123,7 @@ struct QuickSwitchTargets {
 extension QuickSwitchTargets {
     init(model: BoardModel, sessions: [SessionGroup], windows: [TmuxWindow], tabIDs: [UUID]) {
         // No Topic Sessions get no number: the Board shows at most one of them, and only while it is open.
-        // A Board Session's card is numbered by its place among the Topics. A hidden Benched card gets no number,
-        // and a Topic step skips it, so repeated steps do not go through the whole Bench.
+        // Numbered jumps can reach a visible Benched card. Topic steps always stop at the Bench line.
         let cards: [QuickSwitchTarget] = model.list.compactMap { $0.cardID?.quickSwitchTarget }
         let allSessions = sessions.map { QuickSwitchTarget.session($0.id) }
         let sessionWindows = windows.map { QuickSwitchTarget.window($0.id) }
@@ -139,7 +132,7 @@ extension QuickSwitchTargets {
         self.init(cards: model.mode == .board ? cards : allSessions, windows: sessionWindows,
                   topicWindows: topicWindows ?? shown.map { $0.flatMap(\.windows).map { .window($0.id) } } ?? sessionWindows,
                   tabs: tabIDs.map { .tab($0) }, sessions: shown.map { $0.map { .session($0.id.session) } } ?? allSessions,
-                  topics: cards)
+                  topics: model.rowsAboveBenchLine.compactMap { $0.id.quickSwitchTarget })
     }
 
     /// The Sessions the Active Topic's card shows. No Topic has no card, so it gives its Sessions that have no
@@ -194,6 +187,7 @@ extension WorkspaceStore {
     func receiveHintInput(_ event: HintHoldState.Event) {
         hintHold.configure(delay: config.hints.holdDelay)
         hintHold.receive(event)
+        receivePeekInput(event)
     }
 
     func quickSwitch(_ selection: QuickSwitchSelection) {

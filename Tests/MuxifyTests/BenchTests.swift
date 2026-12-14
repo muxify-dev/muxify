@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import MuxifyCore
 import MuxifyTestSupport
@@ -35,19 +36,140 @@ final class BenchTests: XCTestCase {
         for shown in [false, true] {
             let board = model(inPlay: 2, benchShown: shown, at: "d")
             let targets = QuickSwitchTargets(model: board, sessions: [], windows: [], tabIDs: [])
-            XCTAssertEqual(board.railRows.map(\.id), [.topic("pinned"), .topic("a"), .topic("b")])
-            XCTAssertEqual(board.railRows.compactMap { $0.id.quickSwitchTarget }, Array(targets.cards.prefix(3)))
+            XCTAssertEqual(board.rowsAboveBenchLine.map(\.id), [.topic("pinned"), .topic("a"), .topic("b")])
+            XCTAssertEqual(board.rowsAboveBenchLine.compactMap { $0.id.quickSwitchTarget }, Array(targets.cards.prefix(3)))
         }
     }
 
-    func testPeekScrollsTheBlockToTheCellBeforeTheBenchSlidesUnderIt() {
-        let anchor = PeekAnchor(target: .topic("b"), top: 80)
-        let offset = anchor.offset(cardTop: 200, viewport: 600)
-        XCTAssertEqual(offset, 120)
-        let geometry = BenchGeometry(topHeight: 300, viewportHeight: 600, peekOffset: offset)
-        XCTAssertEqual(geometry.stick(at: 120), 0)
-        XCTAssertEqual(geometry.stick(at: 150), 30)
-        XCTAssertEqual(geometry.areaTop, 184)
+    @MainActor
+    func testPeekCanRequestAlignmentBeforeTheScrollViewJoinsThePanel() {
+        final class Document: NSView { override var isFlipped: Bool { true } }
+        let driver = ScrollDriver()
+        let view = NSScrollView(frame: NSRect(x: 0, y: 0, width: 200, height: 300))
+        let document = Document(frame: view.contentView.bounds)
+        view.documentView = document
+        let anchor = ScrollDriverView.Anchor()
+        anchor.driver = driver
+        driver.align(to: 180)
+        document.addSubview(anchor)
+        anchor.viewDidMoveToWindow()
+        document.setFrameSize(NSSize(width: 200, height: 480))
+        XCTAssertEqual(view.contentView.bounds.minY, 180)
+        view.contentView.scroll(to: NSPoint(x: 0, y: 25))
+        document.setFrameSize(NSSize(width: 200, height: 520))
+        XCTAssertEqual(view.contentView.bounds.minY, 25)
+        driver.align(to: 260)
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: view)
+        document.setFrameSize(NSSize(width: 200, height: 600))
+        XCTAssertEqual(view.contentView.bounds.minY, 25)
+    }
+
+    func testPeekAlignsOncePerTargetAndKeepsSpaceWhenThePointerLeaves() {
+        var position = PeekPosition()
+        position.align(.topic("b"), at: 200)
+        XCTAssertEqual(position.offset, 200)
+        position.align(.topic("b"), at: 240)
+        XCTAssertEqual(position.offset, 200)
+        position.target = nil
+        XCTAssertEqual(position.offset, 200)
+        position.align(.topic("b"), at: 240)
+        XCTAssertEqual(position.offset, 240)
+        let before = position
+        position.align(.topic("c"), at: 240)
+        XCTAssertNotEqual(position, before)
+        position.align(.topic("a"), at: 0)
+        XCTAssertEqual(position.offset, 0)
+    }
+
+    @MainActor
+    func testHoldingTheCardModifierOpensThePeekWithoutHoldHints() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), config: "hints: {hold_delay: false}", scheduler: clock)
+        store.toggleSidebarRail()
+        store.receiveModifiers(.control)
+        clock.advance(by: .milliseconds(349))
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        store.receiveModifiers(.control)
+        clock.advance(by: .milliseconds(1))
+        XCTAssertNil(store.hintHold.visibleModifiers)
+        XCTAssertEqual(store.sidebarPeek, .held)
+        store.receiveHintInput(.keyDown(18))
+        store.receiveHintInput(.keyUp(18))
+        XCTAssertEqual(store.sidebarPeek, .held)
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed)
+    }
+
+    @MainActor
+    func testPeekNeedsTheExactCardModifiersAndClosesOnEscapeOrFocusLoss() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_card_1: ctrl+alt+1}", scheduler: clock)
+        store.toggleSidebarRail()
+        let chord: KeyTrigger.Modifiers = [.option, .control]
+        store.receiveModifiers(.option)
+        clock.advance(by: .milliseconds(350))
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        store.receiveModifiers(chord)
+        clock.advance(by: .milliseconds(350))
+        XCTAssertEqual(store.sidebarPeek, .held)
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .special(.escape)), in: nil))
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        store.receiveModifiers([])
+        store.receiveModifiers(chord)
+        clock.advance(by: .milliseconds(350))
+        XCTAssertEqual(store.sidebarPeek, .held)
+        store.receiveHintInput(.reset)
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        store.receiveModifiers([])
+        store.receiveModifiers(chord)
+        store.receiveHintInput(.keyDown(18))
+        store.receiveHintInput(.keyUp(18))
+        clock.advance(by: .milliseconds(350))
+        XCTAssertEqual(store.sidebarPeek, .closed)
+    }
+
+    @MainActor
+    func testOnlyTheBoardRailOpensOnHoldAndPinSurvivesRelease() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), scheduler: clock)
+        func hold() {
+            store.receiveModifiers([])
+            store.receiveModifiers(.control)
+            clock.advance(by: .milliseconds(350))
+        }
+        hold()
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        store.toggleSidebarRail()
+        hold()
+        XCTAssertEqual(store.sidebarPeek, .held)
+        store.sidebarMode = .sessions
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        hold()
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        store.sidebarMode = .board
+        hold()
+        XCTAssertEqual(store.sidebarPeek, .held)
+        store.peekSidebar()
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .pinned)
+    }
+
+    @MainActor
+    func testThePeekForgetsShowBenchAndTheFullSidebarKeepsIt() {
+        let (_, store) = boardStore(records, above: 2)
+        store.toggleBench()
+        XCTAssertEqual(store.board.isBenchShown, true)
+        store.toggleSidebarRail()
+        store.sidebarPeek = .hover
+        XCTAssertEqual(store.board.isBenchShown, false)
+        store.toggleBench()
+        XCTAssertEqual(store.sidebarPeek, .pinned)
+        XCTAssertEqual(store.board.isBenchShown, true)
+        store.peekSidebar()
+        store.peekSidebar()
+        XCTAssertEqual(store.board.isBenchShown, false)
+        store.toggleSidebarRail()
+        XCTAssertEqual(store.board.isBenchShown, true)
     }
 
     @MainActor
@@ -56,6 +178,13 @@ final class BenchTests: XCTestCase {
         let store = store(on: FakeEnvironmentLink(), scheduler: clock)
         store.toggleSidebarRail()
         let pointer = RailPointer()
+        pointer.overRail(true, store: store)
+        clock.advance(by: .milliseconds(249))
+        pointer.overRail(true, store: store)
+        clock.advance(by: .milliseconds(1))
+        XCTAssertEqual(store.sidebarPeek, .hover, "moving across the rail keeps the first deadline")
+        pointer.overRail(false, store: store)
+        clock.advance(by: .milliseconds(300))
         pointer.overRail(true, store: store)
         clock.advance(by: .milliseconds(249))
         XCTAssertEqual(store.sidebarPeek, .closed)
@@ -93,8 +222,10 @@ final class BenchTests: XCTestCase {
         let open = model(inPlay: 3, benchShown: true, at: "@1")
         let all = QuickSwitchTargets(model: open, sessions: [], windows: [], tabIDs: [])
         XCTAssertEqual(all.cards, [.topic("pinned"), .topic("a"), .topic("b"), .topic("c"), .topic("d")])
-        XCTAssertEqual(all.step(.topic, .next, from: .topic("c")), .topic("d"), "Next Topic steps over the line to the first Benched card")
-        XCTAssertEqual(all.step(.topic, .previous, from: .topic("d")), .topic("c"), "and back over it")
+        XCTAssertEqual(all.step(.topic, .next, from: .topic("c")), .topic("pinned"))
+        XCTAssertEqual(all.step(.topic, .previous, from: .topic("pinned")), .topic("c"))
+        XCTAssertEqual(all.step(.topic, .previous, from: .topic("d")), .topic("c"))
+        XCTAssertEqual(all.target(for: .card(5)), .topic("d"))
     }
 
     func testMoveBenchLineAboveAndBelowNameTheDragThatPutsTheLineNextToTheCard() {
@@ -348,7 +479,7 @@ final class BenchTests: XCTestCase {
         let targets = QuickSwitchTargets(model: hidden, sessions: [], windows: [], tabIDs: [])
         XCTAssertEqual(targets.target(for: .card(4)), .topic("d"))
         XCTAssertNil(targets.target(for: .card(5)), "past the cards that show, a card key does nothing")
-        XCTAssertEqual(targets.step(.topic, .next, from: .topic("b")), .topic("d"), "a Topic step skips the hidden Bench")
+        XCTAssertEqual(targets.step(.topic, .next, from: .topic("b")), .topic("pinned"), "skip the Benched Location")
         XCTAssertEqual(targets.step(.topic, .next, from: .topic("d")), .topic("pinned"), "and wraps after the cards that show")
         XCTAssertEqual(hidden.nextTopic(after: .topic("b")), .topic("d"), "the Next Topic after Settle is the next card that shows")
         XCTAssertEqual(cards(model(inPlay: 2, benchShown: true, at: "@1")),
@@ -360,8 +491,19 @@ final class BenchTests: XCTestCase {
     }
 
     func testSessionsModeHasNoBench() {
-        let sessions = BoardModel(records: records, windows: windows, config: Config(), selection: TopicSelection(), mode: .sessions)
+        let line = BenchLineFixture(records: records, above: 2)
+        let sessions = BoardModel(records: line.records, benchLine: line.benchLine, windows: windows, config: Config(),
+                                  selection: TopicSelection(), mode: .sessions)
         XCTAssertNil(sessions.isBenchShown)
+        let targets = QuickSwitchTargets(model: sessions, sessions: [], windows: [], tabIDs: [])
+        XCTAssertEqual(targets.topics, [.topic("pinned"), .topic("a"), .topic("b")])
+    }
+
+    func testTopicStepsStayPutWhenEveryTopicIsBenched() {
+        let board = model(inPlay: 0, benchShown: true, at: "a", records: [topic("a", order: 0)])
+        let targets = QuickSwitchTargets(model: board, sessions: [], windows: [], tabIDs: [])
+        XCTAssertNil(targets.step(.topic, .next, from: .topic("a")))
+        XCTAssertNil(targets.step(.topic, .previous, from: .topic("a")))
     }
 
     // MARK: The Commands of the Board

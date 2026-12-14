@@ -4,7 +4,7 @@ import Observation
 import MuxifyCore
 
 enum SidebarPeek {
-    case closed, hover, pinned
+    case closed, hover, held, pinned
 }
 
 struct SessionGroup: Identifiable, Equatable {
@@ -1139,8 +1139,9 @@ final class WorkspaceStore {
 
     /// Whether the Settled group is open, and the Settled pages shown.
     var topicGroups = TopicGroupsState()
-    /// Whether the Bench shows. Only the user shows or hides it. Each App Window has its own, and no restart keeps it.
-    var benchShown = false
+    private var fullBenchShown = false
+    private var peekBenchShown = false
+    var benchShown: Bool { sidebarRail ? peekBenchShown : fullBenchShown }
     var benchPeek: BoardModel.BenchPeek?
 
     /// Built again only after a change to what it reads. The Sidebar, the menus
@@ -1186,7 +1187,12 @@ final class WorkspaceStore {
     func toggleBench() {
         guard board.isBenchShown != nil else { return }
         benchPeek = nil
-        benchShown.toggle()
+        if sidebarRail {
+            peekBenchShown.toggle()
+            sidebarPeek = .pinned
+        } else {
+            fullBenchShown.toggle()
+        }
     }
 
     var presentsBench: Bool {
@@ -1194,11 +1200,11 @@ final class WorkspaceStore {
     }
 
     func toggleBenchPresentation() {
-        guard sidebarRailShown else { return toggleBench() }
-        guard board.isBenchShown != nil else { return }
-        benchShown = !presentsBench
-        benchPeek = nil
-        sidebarPeek = benchShown ? .pinned : .closed
+        if sidebarRailShown && presentsBench {
+            sidebarPeek = .closed
+        } else {
+            toggleBench()
+        }
     }
 
     /// Choose Unbenched needs a card that is not Pinned. In Sessions mode too: the Bench line is in the Board, which
@@ -1345,7 +1351,10 @@ final class WorkspaceStore {
     var sidebarMode: SidebarMode {
         didSet {
             defaults.set(sidebarMode.rawValue, forKey: "sidebarWorkView")
-            if sidebarMode != oldValue { DiagnosticsInput.countUserAction(\.sidebarSwitches) }
+            if sidebarMode != oldValue {
+                DiagnosticsInput.countUserAction(\.sidebarSwitches)
+                receivePeekInput(.reset)
+            }
         }
     }
     /// The open Session cards, by name (names survive tmux server restarts, ids don't). Sessions mode and the
@@ -1365,10 +1374,22 @@ final class WorkspaceStore {
             if !sidebarRail { sidebarPeek = .closed }
         }
     }
-    var sidebarPeek: SidebarPeek = .closed
+    var sidebarPeek: SidebarPeek = .closed {
+        didSet {
+            if sidebarPeek == .closed && oldValue != .closed {
+                peekBenchShown = false
+                benchPeek = nil
+            }
+        }
+    }
+    @ObservationIgnored private var cardHold = HintHoldState()
+    @ObservationIgnored private var pendingPeek: Scheduled?
     /// The sidebar's two sections, shown or hidden from the View menu.
     var sessionsVisible: Bool {
-        didSet { defaults.set(sessionsVisible, forKey: "sessionsVisible") }
+        didSet {
+            defaults.set(sessionsVisible, forKey: "sessionsVisible")
+            if !sessionsVisible { receivePeekInput(.reset) }
+        }
     }
     private var showAgents: ShowAgents
     /// Show Agents for the Sidebar mode shown now; each mode keeps its own value.
@@ -3296,6 +3317,44 @@ final class WorkspaceStore {
         sidebarRail.toggle()
     }
 
+    private var canHoldPeek: Bool {
+        sidebarRailShown && sessionsVisible && shownSidebarMode == .board && !palette.isOpen && sidebarPeek != .pinned
+    }
+
+    /// The card modifier opens a peek even when hold Hints are off. A number can change the Location
+    /// while the peek stays open until the modifier goes up.
+    func receivePeekInput(_ event: HintHoldState.Event) {
+        if sidebarPeek == .held {
+            switch event {
+            case .keyDown, .keyUp: return
+            case .modifiers, .reset: break
+            }
+        }
+        let before = cardHold.phase
+        let now = scheduler.now.timeIntervalSinceReferenceDate
+        cardHold.receive(event, at: now)
+        switch event {
+        case .reset:
+            if sidebarPeek == .held { sidebarPeek = .closed }
+        case .modifiers(let modifiers):
+            if sidebarPeek == .held && modifiers != cardHold.visibleModifiers { sidebarPeek = .closed }
+        case .keyDown, .keyUp: break
+        }
+        guard before != cardHold.phase else { return }
+        pendingPeek?.cancel()
+        pendingPeek = nil
+        guard case .waiting(let modifiers, let deadline) = cardHold.phase, canHoldPeek,
+              config.keybinds.triggers.contains(where: { action, triggers in
+                  guard case .card? = action.quickSwitchSelection else { return false }
+                  return triggers.contains { $0.modifiers == modifiers }
+              }) else { return }
+        pendingPeek = scheduler.after(.milliseconds(350)) { [weak self] in
+            guard let self, canHoldPeek else { return }
+            cardHold.advance(to: deadline)
+            if cardHold.visibleModifiers == modifiers { sidebarPeek = .held }
+        }
+    }
+
     func peekSidebar() {
         guard sidebarRailShown else { return }
         sidebarPeek = sidebarPeek == .pinned ? .closed : .pinned
@@ -3755,7 +3814,8 @@ final class WorkspaceStore {
     /// find keys (not while an input method composes text), a palette's keybinding, the Config's keybinds. True when
     /// one of them took the key; false passes it on to the view with Focus and to the menu.
     func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
-        if !composing, trigger.modifiers.isEmpty, trigger.key == .special(.escape), sidebarPeek != .closed, sidebarRailShown {
+        if !composing, trigger.modifiers.isEmpty || sidebarPeek == .held,
+           trigger.key == .special(.escape), sidebarPeek != .closed, sidebarRailShown {
             sidebarPeek = .closed
             return true
         }
