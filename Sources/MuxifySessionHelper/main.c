@@ -417,8 +417,40 @@ static char **open_line(const char *bundle, char **arguments, int argument_count
     return line;
 }
 
+// A process can have a pid long before macOS runs its first instruction. The owner's lock starts
+// the socket deadline. Query it without taking it away from a helper that is just starting.
+static int owner_running(int fd) {
+    struct flock lock = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    return fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type != F_UNLCK;
+}
+
+// Allow up to 45 seconds for macOS to launch each owner, within the caller's 120 second limit.
+// Once an owner has the lock, tmux has the same ten seconds to listen as before.
+static void wait_for_start(pid_t *child, int fd, const char *socket_path) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    double deadline = now.tv_sec + now.tv_nsec / 1e9 + 45;
+    int claimed = 0;
+    while (!serving(socket_path)) {
+        if (*child > 0) {
+            pid_t ended = waitpid(*child, NULL, WNOHANG);
+            if (ended == *child || (ended < 0 && errno != EINTR)) *child = -1;
+        }
+        int running = owner_running(fd);
+        if (!running && (claimed || *child < 0)) break;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        double current = now.tv_sec + now.tv_nsec / 1e9;
+        if (running && !claimed) {
+            claimed = 1;
+            deadline = current + 10;
+        }
+        if (current >= deadline) break;
+        pause_ms(10);
+    }
+}
+
 // With -W, open ends if the owner exits early. Once tmux listens, only the launcher has to go.
-static int open_owner(char **line, int count, const char *socket_path) {
+static int open_owner(char **line, int count, const char *socket_path, int fd) {
     char bundle[PATH_MAX];
     if (!realpath(line[0], bundle)) return 0;
     // <bundle>/Contents/MacOS/<executable>
@@ -440,14 +472,11 @@ static int open_owner(char **line, int count, const char *socket_path) {
     posix_spawn_file_actions_destroy(&actions);
     free(open_words);
     if (opener < 0) return 0;
-    for (int tries = 0; tries < 1000; tries++) {
-        pid_t ended = waitpid(opener, NULL, WNOHANG);
-        if (ended == opener || (ended < 0 && errno != EINTR)) return serving(socket_path);
-        if (serving(socket_path)) break;
-        pause_ms(10);
+    wait_for_start(&opener, fd, socket_path);
+    if (opener > 0) {
+        kill(opener, SIGKILL);
+        wait_for(opener);
     }
-    kill(opener, SIGKILL);
-    wait_for(opener);
     return serving(socket_path);
 }
 
@@ -457,7 +486,8 @@ static int claim_and_serve(const char *attempt, char **argv, int argc) {
     int claim = open(attempt, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
     if (claim < 0) return 1;
     struct stat info;
-    if (flock(claim, LOCK_EX | LOCK_NB) || fstat(claim, &info) || !info.st_nlink || serving(argv[0])) {
+    struct flock lock = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    if (fcntl(claim, F_SETLK, &lock) || fstat(claim, &info) || !info.st_nlink || serving(argv[0])) {
         close(claim);
         return 1;
     }
@@ -499,18 +529,11 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
         line[4] = (char *)tmux;
         memcpy(line + 5, options, option_count * sizeof *line);
 
-        if (!open_owner(line, count, socket_path)) {
+        if (!open_owner(line, count, socket_path, fd)) {
             fprintf(stderr, "Muxify Session Helper: LaunchServices did not start the server, so its Panes may not read "
                             "the login keychain.\n");
             pid_t owner = spawn_owner(line);
-            if (owner > 0) {
-                for (int tries = 0; tries < 1000 && !serving(socket_path); tries++) {
-                    // A late GUI owner can hold the lock while the replacement exits.
-                    if (owner > 0 && waitpid(owner, NULL, WNOHANG) == owner) owner = -1;
-                    if (owner < 0 && flock(fd, LOCK_EX | LOCK_NB) == 0) break;
-                    pause_ms(10);
-                }
-            }
+            if (owner > 0) wait_for_start(&owner, fd, socket_path);
         }
         unlink(attempt);
         close(fd);
