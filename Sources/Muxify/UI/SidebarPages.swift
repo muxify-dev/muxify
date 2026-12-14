@@ -235,8 +235,13 @@ struct SidebarPages<Topics: View, Sessions: View>: NSViewRepresentable {
         // A fixed identity on each root makes SwiftUI build the page's accessibility elements when an assistive app
         // first reads them. Without one, a page at rest before that read, as when VoiceOver or the verify driver
         // starts after the window, has no elements until its content changes.
-        view.hosts[0].rootView = AnyView(topics.environment(\.self, context.environment).id(0))
-        view.hosts[1].rootView = AnyView(sessions.environment(\.self, context.environment).id(1))
+        // Reading the whole environment does not subscribe this container to a change of Hints alone.
+        let hints = context.environment.quickSwitchHints
+        func page(_ content: some View, id: Int) -> AnyView {
+            AnyView(content.environment(\.quickSwitchHints, hints).environment(\.self, context.environment).id(id))
+        }
+        view.hosts[0].rootView = page(topics, id: 0)
+        view.hosts[1].rootView = page(sessions, id: 1)
     }
 }
 

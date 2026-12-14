@@ -21,6 +21,7 @@ final class SidebarPagerTests: XCTestCase {
         var titles: [String: String] = [:]
         /// How many times a card's body ran, on either page.
         var cards = 0
+        var hinted: [String: Bool] = [:]
     }
 
     private struct Page: View {
@@ -39,6 +40,7 @@ final class SidebarPagerTests: XCTestCase {
                 .accessibilityIdentifier(id)
                 .background {
                     VStack {
+                        HintProbe(id: id, seen: seen)
                         ForEach(0..<3) { number in Card(name: "\(id) \(number)", seen: seen) }
                         // A real Sidebar card with a Hint, which reads the Hints that change with the mode.
                         SidebarCard(isOpen: false, holdsSelection: false, mark: nil, identifier: id + "-card") {
@@ -51,6 +53,18 @@ final class SidebarPagerTests: XCTestCase {
                         }
                     }
                 }
+        }
+    }
+
+    /// Each page must receive the new Hints before its card counts can prove anything.
+    private struct HintProbe: View {
+        let id: String
+        let seen: Seen
+        @Environment(\.quickSwitchHints) private var hints
+
+        var body: some View {
+            let _ = seen.hinted[id] = !hints[Pager.hintTarget(id)].isEmpty
+            Color.clear.frame(height: 0)
         }
     }
 
@@ -315,17 +329,18 @@ final class SidebarPagerTests: XCTestCase {
     /// A swipe, a committed mode and a change of motion move layers and tell AppKit which page takes input. A page's
     /// root does not depend on the mode, and a card draws the Hints that move with the mode in an overlay of its own,
     /// so no card's body runs again on either page.
-    // known-flake symptom: a swipe or a mode commit ran the cards' bodies again
-    // known-flake cause (guess): every card body on both pages runs again (6 to 15, and the Sidebar cards 2 to 7), as
-    //   for a change of the environment from outside the test, not for one step of the swipe. A probe that counted the
-    //   bodies after each step did not fail in 10 runs under make test-stress; the failures came on a busy Mac.
-    // known-flake remedy: rerun it alone. If it fails again, or the counts grow by less than a whole page of cards,
-    //   a page's root or a card now reads the mode: that is a regression, not this flake.
-    // known-flake reruns: 1
-    // known-flake seen: 2026-12-05 make test-stress 20261205-161043
     func testASwipeAndAModeCommitRunNoCardBodiesWhileNewContentStillReachesItsPage() {
         let pages = pages
         let slide = pages.slide
+        func waitForHints(on mode: SidebarMode) {
+            let expected = ["topics-page": mode == .board, "sessions-page": mode == .sessions]
+            eventually("the pages did not receive the Hints for \(mode): \(seen.hinted)") {
+                settle()
+                for host in pages.hosts { host.layoutSubtreeIfNeeded() }
+                return seen.hinted == expected
+            }
+        }
+        waitForHints(on: .board)
         let cards = seen.cards
         XCTAssertGreaterThanOrEqual(cards, 6, "the pages did not draw their cards")
         let sidebarCards = BodyCount.counts["SidebarCard", default: 0]
@@ -337,14 +352,16 @@ final class SidebarPagerTests: XCTestCase {
             settle()
         }
         let destination = slide.release(translation: -80, velocity: -2000, cancelled: false)
+        XCTAssertEqual(destination, .sessions)
         model.mode = destination
         slide.settle(destination)
-        settle()
+        waitForHints(on: .sessions)
+        XCTAssertEqual(slide.mode, .sessions)
         // Motion turned off, then a press back to Topics.
         model.animates = false
         settle()
         model.mode = .board
-        settle()
+        waitForHints(on: .board)
         XCTAssertGreaterThan(slide.updates, updates, "the committed mode never reached the pages container")
         XCTAssertEqual(slide.mode, .board)
         XCTAssertEqual(seen.cards, cards, "a swipe or a mode commit ran the cards' bodies again")
