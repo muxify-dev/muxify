@@ -398,10 +398,11 @@ static pid_t spawn_owner(char **line) {
 static char **open_line(const char *bundle, char **arguments, int argument_count, char **environment) {
     int variable_count = 0;
     while (environment[variable_count]) variable_count++;
-    char **line = calloc(6 + 2 * variable_count + 1 + argument_count + 1, sizeof *line);
+    char **line = calloc(7 + 2 * variable_count + 1 + argument_count + 1, sizeof *line);
     int count = 0;
     line[count++] = "/usr/bin/open";
     line[count++] = "-n";
+    line[count++] = "-W";
     line[count++] = "-g";
     line[count++] = "-j";
     line[count++] = "-a";
@@ -416,10 +417,8 @@ static char **open_line(const char *bundle, char **arguments, int argument_count
     return line;
 }
 
-// Starts the owner `line` in the GUI login through LaunchServices, and answers whether LaunchServices started it. Its
-// pid stays unknown: LaunchServices, not this process, is its parent. The owner is an app of its own there, so it
-// needs no disclaim.
-static int open_owner(char **line, int count) {
+// With -W, open ends if the owner exits early. Once tmux listens, only the launcher has to go.
+static int open_owner(char **line, int count, const char *socket_path) {
     char bundle[PATH_MAX];
     if (!realpath(line[0], bundle)) return 0;
     // <bundle>/Contents/MacOS/<executable>
@@ -437,29 +436,18 @@ static int open_owner(char **line, int count) {
     posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
     pid_t opener;
-    int opened = 0;
-    if (posix_spawn(&opener, open_words[0], &actions, NULL, open_words, environ) == 0) {
-        int status, tries = 0;
-        pid_t ended;
-        while ((ended = waitpid(opener, &status, WNOHANG)) == 0 && tries++ < 1000) pause_ms(10);
-        if (ended == opener) opened = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-        else {
-            kill(opener, SIGKILL);
-            waitpid(opener, &status, 0);
-        }
-    }
+    if (posix_spawn(&opener, open_words[0], &actions, NULL, open_words, environ) != 0) opener = -1;
     posix_spawn_file_actions_destroy(&actions);
     free(open_words);
-    return opened;
-}
-
-// A successful open means LaunchServices accepted the request. The owner can still exit before tmux listens.
-static int wait_for_server(const char *socket_path, pid_t owner) {
+    if (opener < 0) return 0;
     for (int tries = 0; tries < 1000; tries++) {
-        if (serving(socket_path)) return 1;
-        if (owner > 0 && waitpid(owner, NULL, WNOHANG) == owner) break;
+        pid_t ended = waitpid(opener, NULL, WNOHANG);
+        if (ended == opener || (ended < 0 && errno != EINTR)) return serving(socket_path);
+        if (serving(socket_path)) break;
         pause_ms(10);
     }
+    kill(opener, SIGKILL);
+    wait_for(opener);
     return serving(socket_path);
 }
 
@@ -501,7 +489,7 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
             close(lock);
             return;
         }
-        close(fd);
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
         int count = option_count + 5;
         char **line = calloc(count + 1, sizeof *line);
         line[0] = self;
@@ -511,14 +499,21 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
         line[4] = (char *)tmux;
         memcpy(line + 5, options, option_count * sizeof *line);
 
-        int opened = open_owner(line, count);
-        if ((!opened || !wait_for_server(socket_path, -1)) && !serving(socket_path)) {
+        if (!open_owner(line, count, socket_path)) {
             fprintf(stderr, "Muxify Session Helper: LaunchServices did not start the server, so its Panes may not read "
                             "the login keychain.\n");
             pid_t owner = spawn_owner(line);
-            if (owner > 0) wait_for_server(socket_path, opened ? -1 : owner);
+            if (owner > 0) {
+                for (int tries = 0; tries < 1000 && !serving(socket_path); tries++) {
+                    // A late GUI owner can hold the lock while the replacement exits.
+                    if (owner > 0 && waitpid(owner, NULL, WNOHANG) == owner) owner = -1;
+                    if (owner < 0 && flock(fd, LOCK_EX | LOCK_NB) == 0) break;
+                    pause_ms(10);
+                }
+            }
         }
         unlink(attempt);
+        close(fd);
         free(line);
     }
     close(lock);

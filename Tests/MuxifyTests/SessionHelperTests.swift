@@ -29,6 +29,7 @@ final class SessionHelperTests: XCTestCase {
         environment["TMUX_TMPDIR"] = directory.path
         // The helper keeps its copies under HOME: here in the run's folder, not in the user's Library.
         environment["HOME"] = directory.path
+        environment["SHELL"] = "/bin/sh"
     }
 
     override func tearDownWithError() throws {
@@ -136,7 +137,7 @@ final class SessionHelperTests: XCTestCase {
     }
 
     func testCheckPrintsOneLineForEachGrant() throws {
-        let output = try CommandRunner().run(CommandInvocation(executable: helper, arguments: ["--check"]), timeout: 10,
+        let output = try CommandRunner().run(CommandInvocation(executable: helper, arguments: ["--check"]), timeout: scaled(10),
                                              environment: environment)
         let lines = output.split(separator: "\n").map(String.init)
         XCTAssertEqual(lines.map { $0.split(separator: " ").first.map(String.init) }, Grant.allCases.map(\.rawValue), "the lines: \(lines)")
