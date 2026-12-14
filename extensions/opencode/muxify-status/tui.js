@@ -24,10 +24,22 @@ function setup(api) {
 	const pane = process.env.TMUX_PANE;
 	if (!pane) return;
 
+	// Writes only to the tmux server that started this Agent. TMUX is "socket,server pid,session". A new server can
+	// take the socket path while the old server still runs this Agent, and there TMUX_PANE is another Agent's Pane.
+	// Without a pid in TMUX there is nothing to compare, so the write goes on.
+	const fields = (process.env.TMUX ?? "").split(",");
+	const server = fields.length >= 3 ? fields[fields.length - 2] : "";
+	function ours() {
+		if (server === "") return true;
+		const read = execFileSync("tmux", ["display", "-p", "-t", pane, "#{pid}"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 2000 });
+		return read.trim() === server;
+	}
+
 	// Synchronous, so writes land in event order. tmux errors (no server, a
 	// closed Pane) are ignored: reporting must never disturb OpenCode.
 	function tmux(args) {
 		try {
+			if (!ours()) return;
 			execFileSync("tmux", args, { stdio: "ignore", timeout: 2000 });
 		} catch {}
 	}

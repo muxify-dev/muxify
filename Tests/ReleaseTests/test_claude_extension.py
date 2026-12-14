@@ -37,11 +37,13 @@ class ClaudeExtensionTests(unittest.TestCase):
         if socket.startswith(self.directory):
             self.tmux("kill-server")
 
-    def hook(self, event, **fields):
+    def hook(self, event, tmux=None, **fields):
         env = dict(self.env, TMUX_PANE=self.pane)
+        if tmux is not None:
+            env["TMUX"] = tmux
         result = subprocess.run(
             ["sh", str(SCRIPT)],
-            input=json.dumps(dict(hook_event_name=event, session_id=CONVERSATION, transcript_path=TRANSCRIPT, **fields)),
+            input=json.dumps({"hook_event_name": event, "session_id": CONVERSATION, "transcript_path": TRANSCRIPT, **fields}),
             text=True, capture_output=True, env=env, timeout=10,
         )
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
@@ -68,6 +70,23 @@ class ClaudeExtensionTests(unittest.TestCase):
         self.assertEqual(self.options(), dict.fromkeys(OPTIONS, ""))
         for name in OPTIONS:
             self.assertEqual(self.tmux("show", "-p", "-t", self.pane, name).stdout, "", name)
+
+    def server_variable(self, pid):
+        socket = self.tmux("display", "-p", "#{socket_path}").stdout.strip()
+        return f"{socket},{pid},0"
+
+    def test_the_agent_of_the_server_that_started_it_marks_its_pane(self):
+        self.hook("UserPromptSubmit", tmux=self.server_variable(self.tmux("display", "-p", "#{pid}").stdout.strip()))
+        self.assertEqual(self.options()["@muxify_agent_conversation"], CONVERSATION)
+
+    def test_an_agent_of_an_older_server_on_the_same_socket_changes_nothing(self):
+        # A new server took the socket path, and the Pane id in TMUX_PANE now names another Agent's Pane.
+        self.hook("Stop")
+        before = self.options()
+        for event in ("SessionStart", "UserPromptSubmit", "SessionEnd"):
+            with self.subTest(event=event):
+                self.hook(event, tmux=self.server_variable(1), session_id="old-server-conversation")
+                self.assertEqual(self.options(), before)
 
     def test_a_subagent_payload_changes_nothing(self):
         self.hook("Stop")

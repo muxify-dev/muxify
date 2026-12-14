@@ -34,13 +34,27 @@ EOF
 pane=$TMUX_PANE
 launcher=${MUXIFY_AGENT_LAUNCHER:-}
 
+# Writes only to the tmux server that started this Agent. $TMUX is
+# "socket,server pid,session". A new server can take the socket path while the
+# old server still runs this Agent, and there $TMUX_PANE is another Agent's
+# Pane. Without a pid in $TMUX there is nothing to compare, so the write goes on.
+case ${TMUX:-} in
+*,*,*) server=${TMUX%,*} server=${server##*,} ;;
+*) server= ;;
+esac
+ours() {
+	[ -z "$server" ] || [ "$(tmux display -p -t "$pane" '#{pid}' 2>/dev/null)" = "$server" ]
+}
+
 case $event in
 SessionStart)
+	ours || exit 0
 	# Name the Agent, but leave the Status alone: no turn has run yet.
 	tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" \; set -p -t "$pane" @muxify_agent_launcher "$launcher" >/dev/null 2>&1
 	exit 0
 	;;
 SessionEnd)
+	ours || exit 0
 	tmux set -p -u -t "$pane" @muxify_agent \; set -p -u -t "$pane" @muxify_agent_status \; set -p -u -t "$pane" @muxify_agent_conversation \; set -p -u -t "$pane" @muxify_agent_transcript \; set -p -u -t "$pane" @muxify_agent_launcher >/dev/null 2>&1
 	exit 0
 	;;
@@ -61,6 +75,8 @@ StopFailure)
 	exit 0
 	;;
 esac
+
+ours || exit 0
 
 # Name the Agent with every Status, so an Extension installed in the middle of
 # a conversation (after its SessionStart) still shows up.

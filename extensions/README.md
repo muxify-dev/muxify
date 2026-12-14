@@ -31,6 +31,12 @@ Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pa
 | `@muxify_agent_launcher` | The command that started the Agent, from `MUXIFY_AGENT_LAUNCHER`; empty when the Agent ran as itself |
 
 - Every write targets the Agent's own Pane: `tmux set -p -t "$TMUX_PANE" …`.
+- Before it writes, an Extension compares the server pid in `$TMUX`
+  (`socket,pid,session`) with `#{pid}` of the server that answers, and writes
+  nothing when they differ. A new tmux server can take the socket path while
+  the old server still runs the Agent. On the new server `$TMUX_PANE` can name
+  another Agent's Pane, and the Chat View then shows that Agent the wrong
+  conversation.
 - Status reporting also names the Agent and its conversation, so an Extension
   installed during a conversation can report it.
 - When the Agent exits normally, every option is unset (`set -p -u`).
