@@ -398,10 +398,11 @@ static pid_t spawn_owner(char **line) {
 static char **open_line(const char *bundle, char **arguments, int argument_count, char **environment) {
     int variable_count = 0;
     while (environment[variable_count]) variable_count++;
-    char **line = calloc(6 + 2 * variable_count + 1 + argument_count + 1, sizeof *line);
+    char **line = calloc(7 + 2 * variable_count + 1 + argument_count + 1, sizeof *line);
     int count = 0;
     line[count++] = "/usr/bin/open";
     line[count++] = "-n";
+    line[count++] = "-W";
     line[count++] = "-g";
     line[count++] = "-j";
     line[count++] = "-a";
@@ -416,10 +417,40 @@ static char **open_line(const char *bundle, char **arguments, int argument_count
     return line;
 }
 
-// Starts the owner `line` in the GUI login through LaunchServices, and answers whether LaunchServices started it. Its
-// pid stays unknown: LaunchServices, not this process, is its parent. The owner is an app of its own there, so it
-// needs no disclaim.
-static int open_owner(char **line, int count) {
+// A process can have a pid long before macOS runs its first instruction. The owner's lock starts
+// the socket deadline. Query it without taking it away from a helper that is just starting.
+static int owner_running(int fd) {
+    struct flock lock = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    return fcntl(fd, F_GETLK, &lock) == 0 && lock.l_type != F_UNLCK;
+}
+
+// Allow up to 45 seconds for macOS to launch each owner, within the caller's 120 second limit.
+// Once an owner has the lock, tmux has the same ten seconds to listen as before.
+static void wait_for_start(pid_t *child, int fd, const char *socket_path) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    double deadline = now.tv_sec + now.tv_nsec / 1e9 + 45;
+    int claimed = 0;
+    while (!serving(socket_path)) {
+        if (*child > 0) {
+            pid_t ended = waitpid(*child, NULL, WNOHANG);
+            if (ended == *child || (ended < 0 && errno != EINTR)) *child = -1;
+        }
+        int running = owner_running(fd);
+        if (!running && (claimed || *child < 0)) break;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        double current = now.tv_sec + now.tv_nsec / 1e9;
+        if (running && !claimed) {
+            claimed = 1;
+            deadline = current + 10;
+        }
+        if (current >= deadline) break;
+        pause_ms(10);
+    }
+}
+
+// With -W, open ends if the owner exits early. Once tmux listens, only the launcher has to go.
+static int open_owner(char **line, int count, const char *socket_path, int fd) {
     char bundle[PATH_MAX];
     if (!realpath(line[0], bundle)) return 0;
     // <bundle>/Contents/MacOS/<executable>
@@ -437,20 +468,32 @@ static int open_owner(char **line, int count) {
     posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
     posix_spawn_file_actions_addopen(&actions, 2, "/dev/null", O_WRONLY, 0);
     pid_t opener;
-    int opened = 0;
-    if (posix_spawn(&opener, open_words[0], &actions, NULL, open_words, environ) == 0) {
-        int status, tries = 0;
-        pid_t ended;
-        while ((ended = waitpid(opener, &status, WNOHANG)) == 0 && tries++ < 1000) pause_ms(10);
-        if (ended == opener) opened = WIFEXITED(status) && WEXITSTATUS(status) == 0;
-        else {
-            kill(opener, SIGKILL);
-            waitpid(opener, &status, 0);
-        }
-    }
+    if (posix_spawn(&opener, open_words[0], &actions, NULL, open_words, environ) != 0) opener = -1;
     posix_spawn_file_actions_destroy(&actions);
     free(open_words);
-    return opened;
+    if (opener < 0) return 0;
+    wait_for_start(&opener, fd, socket_path);
+    if (opener > 0) {
+        kill(opener, SIGKILL);
+        wait_for(opener);
+    }
+    return serving(socket_path);
+}
+
+// The GUI owner and its fallback share one start attempt. Only one can run tmux, and a late launch
+// cannot claim a start that the command has already finished.
+static int claim_and_serve(const char *attempt, char **argv, int argc) {
+    int claim = open(attempt, O_RDWR | O_CLOEXEC | O_NOFOLLOW);
+    if (claim < 0) return 1;
+    struct stat info;
+    struct flock lock = { .l_type = F_WRLCK, .l_whence = SEEK_SET };
+    if (fcntl(claim, F_SETLK, &lock) || fstat(claim, &info) || !info.st_nlink || serving(argv[0])) {
+        close(claim);
+        return 1;
+    }
+    int result = serve(argv, argc);
+    close(claim);
+    return result;
 }
 
 // Starts the owner, its own responsible process in its own session, and waits until its server accepts connections.
@@ -469,29 +512,31 @@ static void start_server(const char *socket_path, const char *tmux, char **optio
     if (lock < 0) return;
     if (flock(lock, LOCK_EX) == 0 && !serving(socket_path)) {
         runner(self, sizeof self);
-        int count = option_count + 4;
+        char attempt[PATH_MAX];
+        snprintf(attempt, sizeof attempt, "%s.muxify-owner.XXXXXX", socket_path);
+        int fd = mkstemp(attempt);
+        if (fd < 0) {
+            close(lock);
+            return;
+        }
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        int count = option_count + 5;
         char **line = calloc(count + 1, sizeof *line);
         line[0] = self;
         line[1] = "--serve";
-        line[2] = (char *)socket_path;
-        line[3] = (char *)tmux;
-        memcpy(line + 4, options, option_count * sizeof *line);
+        line[2] = attempt;
+        line[3] = (char *)socket_path;
+        line[4] = (char *)tmux;
+        memcpy(line + 5, options, option_count * sizeof *line);
 
-        // -1 while the owner's pid is unknown, as when LaunchServices started it.
-        pid_t owner = -1;
-        int started = open_owner(line, count);
-        if (!started) {
+        if (!open_owner(line, count, socket_path, fd)) {
             fprintf(stderr, "Muxify Session Helper: LaunchServices did not start the server, so its Panes may not read "
                             "the login keychain.\n");
-            started = (owner = spawn_owner(line)) > 0;
+            pid_t owner = spawn_owner(line);
+            if (owner > 0) wait_for_start(&owner, fd, socket_path);
         }
-        if (started) {
-            int status;
-            for (int tries = 0; tries < 1000 && !serving(socket_path); tries++) {
-                if (owner > 0 && waitpid(owner, &status, WNOHANG) == owner) break;
-                pause_ms(10);
-            }
-        }
+        unlink(attempt);
+        close(fd);
         free(line);
     }
     close(lock);
@@ -505,7 +550,7 @@ int main(int argc, char **argv) {
         return prompt < 0 ? 1 : wait_for(prompt);
     }
     if (argc == 3 && !strcmp(argv[1], "--prompt") && !strcmp(argv[2], "accessibility")) return prompt_accessibility();
-    if (argc >= 3 && !strcmp(argv[1], "--serve")) return serve(argv + 2, argc - 2);
+    if (argc >= 5 && !strcmp(argv[1], "--serve")) return claim_and_serve(argv[2], argv + 3, argc - 3);
     int separator = 0;
     for (int i = 3; i < argc && !separator; i++) if (!strcmp(argv[i], "--")) separator = i;
     if (!separator) {
