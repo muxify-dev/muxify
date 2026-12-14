@@ -1,6 +1,19 @@
 import MuxifyCore
 import SwiftUI
 
+extension BoardModel {
+    /// The open cards that the Board shows under its line, in list order: a Benched Location and the opened No Topic
+    /// Session. The rail shows a cell for each under its line. They have no card key, so a cell shows the title's first letter.
+    var openBelowBenchLine: [QuickSwitchTarget] {
+        let benched = benchedLocation.flatMap(\.quickSwitchTarget)
+        let noTopic = list.lazy.compactMap { item -> QuickSwitchTarget? in
+            if case .noTopicSession(let opened) = item { return .session(opened.id.session) }
+            return nil
+        }.first
+        return [noTopic, benched].compactMap { $0 }
+    }
+}
+
 extension SidebarPeek {
     /// The card that a peek of the Board shows: the hovered card, or the Location in a held or pinned peek.
     func boardTarget(hovered: QuickSwitchTarget?, location: QuickSwitchTarget?) -> QuickSwitchTarget? {
@@ -56,8 +69,13 @@ struct SidebarRail: View {
                                             .modifier(CellPosition(target: target, hovered: $hovered, clearOnExit: true))
                                     }
                                 }
-                                if board.isBenchShown != nil {
+                                let opened = board.openBelowBenchLine
+                                if board.isBenchShown != nil || !opened.isEmpty {
                                     Divider().frame(width: 30).padding(.top, 4)
+                                }
+                                ForEach(opened, id: \.self) { target in
+                                    openedCell(target, board: board)
+                                        .modifier(CellPosition(target: target, hovered: $hovered, clearOnExit: true))
                                 }
                             } else if board.sessionsEnabled {
                                 ForEach(Array(store.sessions.enumerated()), id: \.element.id) { index, session in
@@ -106,7 +124,20 @@ struct SidebarRail: View {
     }
 
     @ViewBuilder
-    private func boardCell(_ row: BoardModel.Row, hint: Int, board: BoardModel) -> some View {
+    private func openedCell(_ target: QuickSwitchTarget, board: BoardModel) -> some View {
+        if let row = board.rows.first(where: { $0.id.quickSwitchTarget == target }) {
+            boardCell(row, hint: nil, board: board)
+        } else if case .session(let id) = target, let session = store.sessions.first(where: { $0.id == id }) {
+            let state = store.sessionCardState(session, showsAllRows: false)
+            RailCell(store: store, hint: nil, title: state.formatted.title, mark: state.mark, selected: state.holdsSelection,
+                     go: { store.goToSession(session.id) }) { _ in
+                SessionCardMenu(store: store, state: state).body
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func boardCell(_ row: BoardModel.Row, hint: Int?, board: BoardModel) -> some View {
         let state = store.topicCardState(row, titles: board.titles, holdsSelection: row.id == board.activeTopic, showsAllRows: false)
         RailCell(store: store, hint: hint, title: state.formatted.title, mark: row.mark, selected: state.holdsSelection,
                  row: row, go: { store.goToTopic(row.id) }) { accessibility in
@@ -137,7 +168,8 @@ private struct CellPosition: ViewModifier {
 
 private struct RailCell<Menu: View>: View {
     let store: WorkspaceStore
-    let hint: Int
+    /// The card key's number; nil for an open card under the Bench line, which has none.
+    let hint: Int?
     let title: String
     let mark: CardMark?
     let selected: Bool
@@ -149,7 +181,7 @@ private struct RailCell<Menu: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Button(action: go) {
-            Text(String(hint))
+            Text(hint.map(String.init) ?? String(title.prefix(1)).uppercased())
                 .font(.system(size: 13, weight: .semibold).monospacedDigit())
                 .frame(width: 34, height: 34)
                 .background(shape.fill(.primary.opacity(selected ? 0.1 : 0.04)))
@@ -165,9 +197,9 @@ private struct RailCell<Menu: View>: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(hint) \(title)")
+        .accessibilityLabel(hint.map { "\($0) \(title)" } ?? title)
         .accessibilityValue(selected ? "selected" : "")
-        .accessibilityIdentifier("rail-cell-\(hint)")
+        .accessibilityIdentifier("rail-cell-\(key)")
         .accessibilityActions { menu(true) }
         .contextMenu { menu(false) }
         .overlay(alignment: .trailing) {
@@ -176,7 +208,7 @@ private struct RailCell<Menu: View>: View {
                     if case .topic(let id) = row.id {
                         pin(.topic(id), pinned: row.isPinned)
                         Spacer(minLength: 0)
-                        corner("checkmark", label: "Settle", id: "rail-settle-\(hint)") {
+                        corner("checkmark", label: "Settle", id: "rail-settle-\(key)") {
                             store.presentSettleTopic(id)
                         }
                     } else if case .session(let id) = row.id {
@@ -191,8 +223,11 @@ private struct RailCell<Menu: View>: View {
         .onSidebarHover { hovering = $0 }
     }
 
+    /// The identifier part of the cell: its number, or "below" for an open card under the Bench line.
+    private var key: String { hint.map(String.init) ?? "below-\(title)" }
+
     private func pin(_ card: WorkspaceStore.ActionCard, pinned: Bool) -> some View {
-        corner(pinned ? "pin.fill" : "pin", label: pinned ? "Unpin" : "Pin", id: "rail-pin-\(hint)") {
+        corner(pinned ? "pin.fill" : "pin", label: pinned ? "Unpin" : "Pin", id: "rail-pin-\(key)") {
             store.pin(card, !pinned)
         }
     }

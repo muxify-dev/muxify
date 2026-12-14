@@ -648,6 +648,14 @@ final class BenchTests: XCTestCase {
         XCTAssertNil(model(inPlay: 2, benchShown: true, at: "@1").benchedLocation, "the opened No Topic Session is not on the Bench")
     }
 
+    func testTheRailShowsTheOpenCardsUnderTheBenchLine() {
+        XCTAssertEqual(model(inPlay: 2, at: "d").openBelowBenchLine, [.topic("d")], "a Benched Location")
+        XCTAssertEqual(model(inPlay: 2, benchShown: true, at: "d").openBelowBenchLine, [.topic("d")],
+                       "only the open card, not the whole Bench")
+        XCTAssertEqual(model(inPlay: 2, at: "@1").openBelowBenchLine, [.session(TmuxWindow.fixture().sessionID)], "the opened No Topic Session")
+        XCTAssertEqual(model(inPlay: 2, at: "a").openBelowBenchLine, [], "a card above the line has its numbered cell")
+    }
+
     func testTheListSplitsIntoTheTopThatStaysAndTheBenchedCardsThatScroll() {
         let topics = model(inPlay: 2, benchShown: true, at: "@1")
         XCTAssertEqual(topics.listParts.top.map(\.id), ["topic-pinned", "topic-a", "topic-b", "bench-line", "no-topic"])
