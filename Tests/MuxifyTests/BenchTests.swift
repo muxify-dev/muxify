@@ -50,66 +50,132 @@ final class BenchTests: XCTestCase {
         view.documentView = document
         let anchor = ScrollDriverView.Anchor()
         anchor.driver = driver
-        driver.align(to: 180)
+        // A card at 300...380, below the view, and not yet in the document: it comes to the bottom edge, at 80.
+        driver.reveal(CGRect(x: 0, y: 300, width: 200, height: 80))
         document.addSubview(anchor)
         anchor.viewDidMoveToWindow()
+        XCTAssertEqual(view.contentView.bounds.minY, 0)
         document.setFrameSize(NSSize(width: 200, height: 480))
-        XCTAssertEqual(view.contentView.bounds.minY, 180)
+        XCTAssertEqual(view.contentView.bounds.minY, 80)
         view.contentView.scroll(to: NSPoint(x: 0, y: 25))
         document.setFrameSize(NSSize(width: 200, height: 520))
         XCTAssertEqual(view.contentView.bounds.minY, 25)
-        driver.align(to: 260)
+        // A card in view does not scroll the list.
+        driver.reveal(CGRect(x: 0, y: 100, width: 200, height: 80))
+        XCTAssertEqual(view.contentView.bounds.minY, 25)
+        // A scroll by the user cancels a request that has not run.
+        driver.reveal(CGRect(x: 0, y: 560, width: 200, height: 80))
         NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: view)
-        document.setFrameSize(NSSize(width: 200, height: 600))
+        document.setFrameSize(NSSize(width: 200, height: 700))
         XCTAssertEqual(view.contentView.bounds.minY, 25)
     }
 
-    func testHeldPeekHasNoBoardAnchorEvenWhenTheLocationChanges() {
-        let hovered = QuickSwitchTarget.topic("c")
-        let location = QuickSwitchTarget.topic("b")
-        XCTAssertNil(SidebarPeek.held.boardAnchor(hovered: hovered, location: location))
-        XCTAssertNil(SidebarPeek.held.boardAnchor(hovered: nil, location: .topic("a")))
-        XCTAssertEqual(SidebarPeek.hover.boardAnchor(hovered: hovered, location: location),
-                       PeekAnchor(target: hovered, top: 0))
-        XCTAssertNil(SidebarPeek.hover.boardAnchor(hovered: nil, location: location))
-        XCTAssertEqual(SidebarPeek.pinned.boardAnchor(hovered: hovered, location: location),
-                       PeekAnchor(target: location, top: 0))
+    func testPeekScrollsOnlyAsFarAsNeededToShowTheCard() {
+        let viewport: CGFloat = 300
+        func offset(_ top: CGFloat, _ height: CGFloat, at current: CGFloat) -> CGFloat? {
+            PeekScroll.offset(showing: CGRect(x: 0, y: top, width: 100, height: height), viewport: viewport, current: current)
+        }
+        XCTAssertNil(offset(100, 80, at: 0), "a card in view")
+        XCTAssertNil(offset(220, 80, at: 0), "a card whose bottom is at the bottom of the view")
+        XCTAssertNil(offset(0, 80, at: 0), "a card whose top is at the top of the view")
+        XCTAssertEqual(offset(221, 80, at: 0), 1, "a card below the view comes to the bottom edge")
+        XCTAssertEqual(offset(900, 80, at: 0), 680)
+        XCTAssertEqual(offset(100, 80, at: 150), 100, "a card above the view comes to the top edge")
+        XCTAssertEqual(offset(149, 80, at: 150), 149)
+        XCTAssertEqual(offset(400, 500, at: 0), 400, "a card taller than the view shows its top")
+        XCTAssertEqual(offset(400, 500, at: 900), 400)
+        XCTAssertNil(offset(400, 500, at: 400))
     }
 
-    func testPeekAlignsOncePerTargetAndKeepsSpaceWhenThePointerLeaves() {
-        var position = PeekPosition()
-        position.align(.topic("b"), at: 200)
-        XCTAssertEqual(position.offset, 200)
-        position.align(.topic("b"), at: 240)
-        XCTAssertEqual(position.offset, 200)
-        position.target = nil
-        XCTAssertEqual(position.offset, 200)
-        position.align(.topic("b"), at: 240)
-        XCTAssertEqual(position.offset, 240)
-        let before = position
-        position.align(.topic("c"), at: 240)
-        XCTAssertNotEqual(position, before)
-        position.align(.topic("a"), at: 0)
-        XCTAssertEqual(position.offset, 0)
+    func testPeekTargetIsTheHoveredCardOrTheLocationAndAHeldPeekTracksTheLocation() {
+        let hovered = QuickSwitchTarget.topic("c")
+        let location = QuickSwitchTarget.topic("b")
+        XCTAssertNil(SidebarPeek.closed.boardTarget(hovered: hovered, location: location))
+        XCTAssertEqual(SidebarPeek.held(.cardModifier(.control)).boardTarget(hovered: hovered, location: location), location)
+        XCTAssertEqual(SidebarPeek.hover.boardTarget(hovered: hovered, location: location), hovered)
+        XCTAssertNil(SidebarPeek.hover.boardTarget(hovered: nil, location: location))
+        XCTAssertEqual(SidebarPeek.pinned.boardTarget(hovered: hovered, location: location), location)
+    }
+
+    func testPeekScrollsOncePerTargetAndAHeldPeekOpensAtItsTop() {
+        var hover = PeekPosition()
+        XCTAssertTrue(hover.arrive(at: .topic("b"), opensAtTop: false))
+        XCTAssertFalse(hover.arrive(at: .topic("b"), opensAtTop: false), "the same target scrolls once")
+        XCTAssertTrue(hover.arrive(at: .topic("c"), opensAtTop: false))
+        hover.target = nil
+        XCTAssertTrue(hover.arrive(at: .topic("c"), opensAtTop: false), "the pointer came back to the card")
+
+        var held = PeekPosition()
+        XCTAssertFalse(held.arrive(at: .topic("b"), opensAtTop: true), "a held peek opens at its top")
+        XCTAssertFalse(held.arrive(at: .topic("b"), opensAtTop: true))
+        XCTAssertTrue(held.arrive(at: .topic("c"), opensAtTop: true), "a jump scrolls to show the new Location")
+        XCTAssertTrue(held.arrive(at: .topic("a"), opensAtTop: true), "a step scrolls to show the new Location")
+    }
+
+    /// Taps `modifiers` and presses them again, as fast as a hand does.
+    @MainActor
+    private func doubleTap(_ store: WorkspaceStore, _ clock: VirtualScheduler, _ modifiers: KeyTrigger.Modifiers = .control) {
+        store.receiveModifiers([])
+        store.receiveModifiers(modifiers)
+        clock.advance(by: .milliseconds(100))
+        store.receiveModifiers([])
+        clock.advance(by: .milliseconds(100))
+        store.receiveModifiers(modifiers)
     }
 
     @MainActor
-    func testHoldingTheCardModifierOpensThePeekWithoutHoldHints() {
+    func testDoubleTappingTheCardModifierOpensThePeekAtOnceWithoutHoldHints() {
         let clock = VirtualScheduler()
         let store = store(on: FakeEnvironmentLink(), config: "hints: {hold_delay: false}", scheduler: clock)
         store.toggleSidebarRail()
         store.receiveModifiers(.control)
-        clock.advance(by: .milliseconds(349))
-        XCTAssertEqual(store.sidebarPeek, .closed)
-        store.receiveModifiers(.control)
-        clock.advance(by: .milliseconds(1))
+        clock.advance(by: .seconds(2))
+        XCTAssertEqual(store.sidebarPeek, .closed, "a long hold is a resting finger, not a tap")
+        store.receiveModifiers([])
+        doubleTap(store, clock)
         XCTAssertNil(store.hintHold.visibleModifiers)
-        XCTAssertEqual(store.sidebarPeek, .held)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "the second press opens it with no wait")
         store.receiveHintInput(.keyDown(18))
         store.receiveHintInput(.keyUp(18))
-        XCTAssertEqual(store.sidebarPeek, .held)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
         store.receiveModifiers([])
         XCTAssertEqual(store.sidebarPeek, .closed)
+    }
+
+    @MainActor
+    func testTheDoubleTapLimitsComeFromTheConfigAndFalseTurnsItOff() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), config: "sidebar: {peek_double_tap: {tap: 500, gap: 1000}}", scheduler: clock)
+        store.toggleSidebarRail()
+        store.receiveModifiers(.control)
+        clock.advance(by: .milliseconds(450))
+        store.receiveModifiers([])
+        clock.advance(by: .milliseconds(950))
+        store.receiveModifiers(.control)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
+
+        let off = self.store(on: FakeEnvironmentLink(), config: "sidebar: {peek_double_tap: false}", scheduler: clock)
+        off.toggleSidebarRail()
+        doubleTap(off, clock)
+        XCTAssertEqual(off.sidebarPeek, .closed)
+    }
+
+    @MainActor
+    func testAClickBetweenTheTapsOrAKeyInThemIsNoDoubleTap() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), scheduler: clock)
+        store.toggleSidebarRail()
+        store.receiveModifiers(.control)
+        store.receivePeekInput(.mouseDown)
+        store.receiveModifiers([])
+        store.receiveModifiers(.control)
+        XCTAssertEqual(store.sidebarPeek, .closed, "a Control-click is no tap")
+        store.receiveModifiers([])
+        store.receiveModifiers(.control)
+        store.receiveModifiers([])
+        store.receivePeekInput(.mouseDown)
+        store.receiveModifiers(.control)
+        XCTAssertEqual(store.sidebarPeek, .closed, "a click between the taps")
     }
 
     @MainActor
@@ -118,52 +184,205 @@ final class BenchTests: XCTestCase {
         let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_card_1: ctrl+alt+1}", scheduler: clock)
         store.toggleSidebarRail()
         let chord: KeyTrigger.Modifiers = [.option, .control]
-        store.receiveModifiers(.option)
-        clock.advance(by: .milliseconds(350))
+        doubleTap(store, clock, .option)
         XCTAssertEqual(store.sidebarPeek, .closed)
-        store.receiveModifiers(chord)
-        clock.advance(by: .milliseconds(350))
-        XCTAssertEqual(store.sidebarPeek, .held)
+        doubleTap(store, clock, chord)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(chord)))
         XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .special(.escape)), in: nil))
         XCTAssertEqual(store.sidebarPeek, .closed)
         store.receiveModifiers([])
-        store.receiveModifiers(chord)
-        clock.advance(by: .milliseconds(350))
-        XCTAssertEqual(store.sidebarPeek, .held)
+        doubleTap(store, clock, chord)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(chord)))
         store.receiveHintInput(.reset)
         XCTAssertEqual(store.sidebarPeek, .closed)
         store.receiveModifiers([])
         store.receiveModifiers(chord)
         store.receiveHintInput(.keyDown(18))
         store.receiveHintInput(.keyUp(18))
-        clock.advance(by: .milliseconds(350))
+        store.receiveModifiers([])
+        store.receiveModifiers(chord)
         XCTAssertEqual(store.sidebarPeek, .closed)
     }
 
     @MainActor
-    func testOnlyTheBoardRailOpensOnHoldAndPinSurvivesRelease() {
+    func testThePeekKeysStepOnlyWhileTheHeldPeekIsOpenAndLeaveItOpen() {
         let clock = VirtualScheduler()
         let store = store(on: FakeEnvironmentLink(), scheduler: clock)
-        func hold() {
-            store.receiveModifiers([])
-            store.receiveModifiers(.control)
-            clock.advance(by: .milliseconds(350))
-        }
-        hold()
-        XCTAssertEqual(store.sidebarPeek, .closed)
         store.toggleSidebarRail()
-        hold()
-        XCTAssertEqual(store.sidebarPeek, .held)
+        let next = KeyTrigger(modifiers: .control, key: .character("n"))
+        let previous = KeyTrigger(modifiers: .control, key: .character("p"))
+        XCTAssertEqual(store.config.keybinds.triggers[.peekNextCard], [next], "the defaults")
+        XCTAssertEqual(store.config.keybinds.triggers[.peekPrevCard], [previous])
+        XCTAssertFalse(store.performConfiguredShortcut(next), "without a peek the key goes on to the Terminal")
+        store.sidebarPeek = .hover
+        XCTAssertFalse(store.performConfiguredShortcut(next), "a hover peek is no held peek")
+        store.sidebarPeek = .pinned
+        XCTAssertFalse(store.performConfiguredShortcut(previous))
+        store.sidebarPeek = .closed
+        doubleTap(store, clock)
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertTrue(store.performConfiguredShortcut(previous))
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "a step leaves the peek open")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        XCTAssertFalse(store.performConfiguredShortcut(next))
+    }
+
+    @MainActor
+    func testThePeekKeysAreConfigurable() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {peek_next_card: ctrl+j, peek_prev_card: ctrl+k}", scheduler: clock)
+        store.toggleSidebarRail()
+        doubleTap(store, clock)
+        XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("n"))))
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("j"))))
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("k"))))
+    }
+
+    @MainActor
+    func testATopicStepKeyOpensThePeekWhileItsModifiersStayDown() {
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: cmd+shift+right_bracket, select_prev_topic: cmd+shift+left_bracket}")
+        let next = KeyTrigger(modifiers: [.command, .shift], key: .character("]"))
+        let previous = KeyTrigger(modifiers: [.command, .shift], key: .character("["))
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertEqual(store.sidebarPeek, .closed, "the full Sidebar has no peek")
+        store.toggleSidebarRail()
+        store.receiveModifiers([.command, .shift])
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut([.command, .shift])))
+        XCTAssertTrue(store.performConfiguredShortcut(previous))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut([.command, .shift])), "each press steps with the peek open")
+        store.receiveModifiers([.command, .shift])
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut([.command, .shift])))
+        store.receiveModifiers(.command)
+        XCTAssertEqual(store.sidebarPeek, .closed, "releasing one of the modifiers closes it")
+    }
+
+    @MainActor
+    func testACardKeyOnTheBoardOpensThePeekUntilItsModifierGoesUpAndInSessionsItOpensNone() {
+        let store = store(on: FakeEnvironmentLink())
+        store.toggleSidebarRail()
+        store.receiveModifiers(.control)
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("2"))))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(.control)), "the jump keeps the peek open")
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("1"))))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(.control)), "the next jump keeps it open")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed, "releasing Control closes it")
         store.sidebarMode = .sessions
+        store.receiveModifiers(.control)
+        store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("1")))
+        XCTAssertEqual(store.sidebarPeek, .closed, "in Sessions the number is a Session's, so no Board peek opens")
+    }
+
+    @MainActor
+    func testTheStepRuleReadsTheModifiersOfTheKeyThatMatchedSoARebindingWorks() {
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: ctrl+alt+down, select_prev_topic: left_bracket}")
+        store.toggleSidebarRail()
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: [.control, .option], key: .special(.down))))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut([.control, .option])))
+        store.receiveModifiers([])
         XCTAssertEqual(store.sidebarPeek, .closed)
-        hold()
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: [], key: .character("["))))
+        XCTAssertEqual(store.sidebarPeek, .closed, "a key with no modifier holds nothing")
+    }
+
+    @MainActor
+    func testAStepWithNoKeyOpensNothingAndAKeyKeepsAnotherPeekAsItIs() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: cmd+shift+right_bracket}", scheduler: clock)
+        store.toggleSidebarRail()
+        store.step(.topic, .next)
+        XCTAssertEqual(store.sidebarPeek, .closed, "a step with no key opens no peek")
+        let next = KeyTrigger(modifiers: [.command, .shift], key: .character("]"))
+        store.sidebarPeek = .pinned
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertEqual(store.sidebarPeek, .pinned)
+        store.sidebarPeek = .closed
+        doubleTap(store, clock)
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "the peek keeps what holds it")
+    }
+
+    @MainActor
+    func testThePeekKeysWorkInAPeekAStepShortcutOpened() {
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: cmd+shift+right_bracket}")
+        store.toggleSidebarRail()
+        let chord: KeyTrigger.Modifiers = [.command, .shift]
+        XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: [.command, .shift, .control], key: .character("n"))))
+        store.receiveModifiers(chord)
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord, key: .character("]"))))
+        store.receiveModifiers(chord.union(.control))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(chord)), "Control on top of the chord keeps the peek")
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("n"))))
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("p"))))
+        XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("x"))))
+        store.receiveModifiers(.control)
         XCTAssertEqual(store.sidebarPeek, .closed)
+    }
+
+    @MainActor
+    func testTheDoubleTapOpensThePeekOnTheRailOnlyAndAPinSurvivesRelease() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), scheduler: clock)
+        doubleTap(store, clock)
+        XCTAssertEqual(store.sidebarPeek, .closed, "the full Sidebar has no peek")
+        store.toggleSidebarRail()
+        doubleTap(store, clock)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
+        store.sidebarMode = .sessions
+        XCTAssertEqual(store.sidebarPeek, .closed, "a switch of the Sidebar mode closes the peek")
         store.sidebarMode = .board
-        hold()
-        XCTAssertEqual(store.sidebarPeek, .held)
+        doubleTap(store, clock)
         store.peekSidebar()
         store.receiveModifiers([])
         XCTAssertEqual(store.sidebarPeek, .pinned)
+    }
+
+    @MainActor
+    func testInSessionsModeTheHeldPeekShowsTheBoardAndItsKeysGoToTheBoardsCards() {
+        let clock = VirtualScheduler()
+        let (_, store) = boardStore(records, above: 2, scheduler: clock)
+        store.sidebarMode = .sessions
+        store.toggleSidebarRail()
+        XCTAssertEqual(store.shownSidebarMode, .sessions)
+        XCTAssertEqual(store.quickSwitchTargets.cards, [])
+        doubleTap(store, clock)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
+        XCTAssertEqual(store.shownSidebarMode, .board)
+        XCTAssertEqual(store.board.mode, .board)
+        XCTAssertEqual(store.quickSwitchTargets.cards, [.topic("pinned"), .topic("a"), .topic("b")],
+                       "a Hint in view goes to the card it is on")
+        store.quickSwitch(.card(2))
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "a jump leaves the peek open")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        XCTAssertEqual(store.shownSidebarMode, .sessions, "the Sidebar shows Sessions again")
+        XCTAssertEqual(store.board.mode, .sessions)
+        XCTAssertEqual(store.sidebarMode, .sessions)
+        XCTAssertEqual(store.quickSwitchTargets.cards, [])
+    }
+
+    @MainActor
+    func testAStepShortcutOpensTheBoardPeekInSessionsModeAndNoBoardMeansNoPeek() {
+        let clock = VirtualScheduler()
+        let config = "keybindings: {select_next_topic: cmd+shift+right_bracket}"
+        let (_, store) = boardStore(records, above: 2, config: config, scheduler: clock)
+        store.sidebarMode = .sessions
+        store.toggleSidebarRail()
+        let chord: KeyTrigger.Modifiers = [.command, .shift]
+        store.receiveModifiers(chord)
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord, key: .character("]"))))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(chord)))
+        XCTAssertEqual(store.shownSidebarMode, .board)
+        XCTAssertEqual(store.sidebarMode, .sessions, "the choice of the user stays")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.shownSidebarMode, .sessions)
+
+        let withoutBoard = self.store(on: FakeEnvironmentLink(), config: "sidebar: {board: false}", scheduler: clock)
+        withoutBoard.toggleSidebarRail()
+        doubleTap(withoutBoard, clock)
+        XCTAssertEqual(withoutBoard.sidebarPeek, .closed, "with no Board there is nothing to peek at")
     }
 
     @MainActor
@@ -429,6 +648,14 @@ final class BenchTests: XCTestCase {
         XCTAssertNil(model(inPlay: 2, benchShown: true, at: "@1").benchedLocation, "the opened No Topic Session is not on the Bench")
     }
 
+    func testTheRailShowsTheOpenCardsUnderTheBenchLine() {
+        XCTAssertEqual(model(inPlay: 2, at: "d").openBelowBenchLine, [.topic("d")], "a Benched Location")
+        XCTAssertEqual(model(inPlay: 2, benchShown: true, at: "d").openBelowBenchLine, [.topic("d")],
+                       "only the open card, not the whole Bench")
+        XCTAssertEqual(model(inPlay: 2, at: "@1").openBelowBenchLine, [.session(TmuxWindow.fixture().sessionID)], "the opened No Topic Session")
+        XCTAssertEqual(model(inPlay: 2, at: "a").openBelowBenchLine, [], "a card above the line has its numbered cell")
+    }
+
     func testTheListSplitsIntoTheTopThatStaysAndTheBenchedCardsThatScroll() {
         let topics = model(inPlay: 2, benchShown: true, at: "@1")
         XCTAssertEqual(topics.listParts.top.map(\.id), ["topic-pinned", "topic-a", "topic-b", "bench-line", "no-topic"])
@@ -522,11 +749,11 @@ final class BenchTests: XCTestCase {
 
     /// A store whose link has `records` behind a Bench line after the first `above` cards.
     @MainActor
-    private func boardStore(_ records: [TopicRecord], above: Int) -> (FakeEnvironmentLink, WorkspaceStore) {
+    private func boardStore(_ records: [TopicRecord], above: Int, config: String = "", scheduler: any Scheduler = SystemScheduler.shared) -> (FakeEnvironmentLink, WorkspaceStore) {
         let line = BenchLineFixture(records: records, above: above)
         let link = FakeEnvironmentLink()
         link.initial = [.topics(TopicContents(records: line.records, benchLine: line.benchLine))]
-        let store = store(on: link)
+        let store = store(on: link, config: config, scheduler: scheduler)
         store.sidebarMode = .board
         return (link, store)
     }

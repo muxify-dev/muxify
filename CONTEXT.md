@@ -398,10 +398,10 @@ A move to a Location that the Terminal does not show yet, such as a click on a W
 _Avoid_: pending selection, navigation, transition
 
 **Sidebar rail**:
-The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint. In Sessions, each Session card has a cell.
+The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint. Under the line, a Benched Location and the opened No Topic Session have a cell with the first letter of the title. In Sessions, each Session card has a cell.
 
 **Sidebar peek**:
-The full Sidebar beside the rail, over the Terminal. Hover over a Board cell to see its card at the top. Hold a card modifier on the Board to see the cards above the Bench line from the top. A jump changes the Location mark without scrolling the list. A pinned peek stays open until the user closes it. The Board scrolls as one list in the peek. Each peek starts with the Bench hidden.
+The full Sidebar beside the rail, over the Terminal. Hover over a Board cell to see its card: the peek scrolls only when the card is out of view, and then only as far as needed. The peek starts at its top. Double tap a card modifier on the rail (tap, then press it again and keep it down) to see the cards above the Bench line from the top. A jump or a step in it (a card key, or the peek keys ⌃N and ⌃P) changes the Location mark, and scrolls the list only when the Location is out of view. A key that steps to the next or previous Topic opens the same peek and keeps it open while the user holds its modifiers. On the Board a card key (⌃3) does too, so the peek shows where the jump went. In Sessions mode this peek shows the Board, and the card keys go to its cards. A pinned peek stays open until the user closes it. The Board scrolls as one list in the peek. Each peek starts with the Bench hidden.
 
 **Topic strip**:
 The status line on the Board with the Sidebar rail. It shows the Active Topic and its Topic Windows in the order of the Window keys.

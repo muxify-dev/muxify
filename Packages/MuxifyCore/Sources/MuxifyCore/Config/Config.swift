@@ -193,6 +193,20 @@ public struct Config: Equatable {
         public var cardRows: Int? = 5
         public var windowTooltips = WindowTooltips.always
         public var sessionCards = SessionCards.any
+        /// `peek_double_tap`: the limits of the double tap that opens the held peek on the rail. Nil (`false`)
+        /// turns the double tap off.
+        public var peekDoubleTap: PeekDoubleTap? = PeekDoubleTap()
+
+        /// A tap of the card modifier is a press up to `tap` seconds long. The second press must start within
+        /// `gap` seconds after the tap goes up.
+        public struct PeekDoubleTap: Equatable {
+            public var tap: TimeInterval = 0.3
+            public var gap: TimeInterval = 0.4
+            public init(tap: TimeInterval = 0.3, gap: TimeInterval = 0.4) {
+                self.tap = tap
+                self.gap = gap
+            }
+        }
 
         /// Which Session cards stay open when the Location moves to a Session. Topic cards keep their own rule.
         public enum SessionCards: String {
@@ -528,6 +542,12 @@ public struct Config: Equatable {
         #   # Session cards open when the Location moves to their Session: one
         #   # keeps only that card open, any keeps every card the user opened.
         #   session_cards: any
+        #   # On the rail, tap the card modifier and press it again to open the held peek.
+        #   # tap is the longest press that counts as a tap, gap the longest wait between
+        #   # the two presses, both in milliseconds. false turns the double tap off.
+        #   peek_double_tap:
+        #     tap: 300
+        #     gap: 400
         #   # Titles and summaries set plain text. Each Format can have topics/sessions values.
         #   # An empty summary hides its line. An empty title uses its default.
         #   formats:
@@ -676,6 +696,9 @@ public struct Config: Equatable {
         #   # Topic. select_next_topic and select_prev_topic visit only cards
         #   # above the Bench line, including Pinned cards and Board Sessions,
         #   # even when the Bench shows. All four wrap and are unbound.
+        #   # peek_next_card and peek_prev_card step the same way, but act only
+        #   # while the held Sidebar peek is open. Otherwise the key goes on to
+        #   # the Terminal, the Browser or the menu.
         #   # The defaults:
         \(spell(ConfigAction.defaultSpelling, indent: "   "))
         #   # While a Command Palette is open, these act instead:
@@ -1215,6 +1238,8 @@ private struct ConfigReader {
                     continue
                 }
                 config.sidebar.sessionCards = cards
+            case "peek_double_tap":
+                readPeekDoubleTap(value)
             case "agents_scope":
                 config.sidebar.agentsScope = perMode(value, "sidebar.agents_scope", config.sidebar.agentsScope,
                                                      expected: "active, window or all") { node in
@@ -1224,6 +1249,27 @@ private struct ConfigReader {
                 problem(at: key, "unknown key \"sidebar.\(name)\"")
             }
         }
+    }
+
+    private mutating func readPeekDoubleTap(_ node: Node) {
+        if node.tag == Yams.Tag(.bool), let enabled = node.bool {
+            config.sidebar.peekDoubleTap = enabled ? Config.Sidebar.PeekDoubleTap() : nil
+            return
+        }
+        var limits = Config.Sidebar.PeekDoubleTap()
+        for (name, key, value) in entries(of: node, "sidebar.peek_double_tap") {
+            guard name == "tap" || name == "gap" else {
+                problem(at: key, "unknown key \"sidebar.peek_double_tap.\(name)\"")
+                continue
+            }
+            guard value.tag == Yams.Tag(.int) || value.tag == Yams.Tag(.float), let milliseconds = value.float,
+                  milliseconds.isFinite, milliseconds > 0 else {
+                problem(at: value, "sidebar.peek_double_tap.\(name): expected positive milliseconds")
+                continue
+            }
+            if name == "tap" { limits.tap = milliseconds / 1000 } else { limits.gap = milliseconds / 1000 }
+        }
+        config.sidebar.peekDoubleTap = limits
     }
 
     private mutating func readSidebarFormats(_ node: Node) {

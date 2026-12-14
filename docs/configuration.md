@@ -1848,18 +1848,35 @@ remembers the choice. Select it again to restore the full Sidebar at its
 previous width.
 
 Rest the pointer on the rail for a quarter of a second to open the Sidebar
-peek over the Terminal. On the Board the card under the pointer goes to the
-top. Its tinted edge disappears when you leave the cell or scroll.
+peek over the Terminal. The peek scrolls only when the card under the pointer
+is out of view, and only as far as it needs to show that card at the bottom
+or at the top. Its border turns dashed, and the dashes disappear when you leave the cell or scroll.
+A card that the pointer is on has a dashed border too.
 
-On the Board, hold Control alone for 0.35 seconds to look. Press a number
-to jump to a card. Release Control to close the peek. If you change the
+On the rail, in the Board or in Sessions, tap Control and press it again, keeping it down, to look. The
+second press opens the peek at once. Press a number
+to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. ⌃N and ⌃P step to the next and previous card while the peek is open (`peek_next_card` and `peek_prev_card`). A key bound to `select_next_topic` or `select_prev_topic` that has modifiers goes to the card and opens the same peek, which stays open while you hold those modifiers. If you change the
 card bindings, use the exact modifiers of a card binding instead. This
 works even with `hints.hold_delay: false`.
+
+A tap is a press of the modifier alone, with no key, other modifier or click, and
+it ends within `tap` milliseconds. The second press must start within `gap`
+milliseconds after the tap ends. A longer press, such as a finger that rests on
+Control, opens nothing. `false` turns the double tap off. It defaults to 300
+and 400, apart from `hints.hold_delay`. If macOS uses Press Control Key Twice for
+Dictation, turn that shortcut off in System Settings.
+
+```yaml
+sidebar:
+  peek_double_tap:
+    tap: 300
+    gap: 400
+```
 
 To keep the peek open, select **View > Peek Sidebar** or bind
 `peek_sidebar`. Show Bench also pins the peek. Press Escape to close it.
 The Board scrolls as one list in the peek. Each peek starts with the Bench
-hidden except for the card of a Benched Location. Closing the peek leaves
+hidden except for the card of a Benched Location. In Sessions the peek that Control or a step key opens shows the Board, with `sidebar.board` on, and ⌃1 … ⌃9 go to its cards until it closes. Closing the peek leaves
 the full Sidebar's Bench setting unchanged.
 
 With `ui.status_line.enabled` set to `true`, the Board shows the Active

@@ -20,7 +20,9 @@ class SidebarRail(unittest.TestCase):
         for i in range(6, 32):
             records.put(dict(id=f'bench{i}', title=f'Later {i}', slug=f'bench{i}', order=i))
         records.place_bench_line(above=4)
-        (s.root/'config/muxify/config.yaml').write_text('hints:\n  hold_delay: false\n')
+        (s.root/'config/muxify/config.yaml').write_text(
+            'hints:\n  hold_delay: false\nkeybindings:\n  select_next_topic: cmd+shift+right_bracket\n'
+            '  select_prev_topic: cmd+shift+left_bracket\n')
         cls.windows = []
         for name in ['api', 'web']:
             window = s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', name,
@@ -53,11 +55,14 @@ class SidebarRail(unittest.TestCase):
         s.act('hover', 'toggle-sidebar')
         s.act('hover', 'rail-cell-4')
 
-        def last_card_first(rs):
-            return (s.has('sidebar-peek', rs) and s.has('topic-item4', rs)
-                    and abs(frame(s.row('topic-item4', rs))[1] - frame(s.row('topics-list', rs))[1]) <= 5)
+        def shows_all_cards(rs):
+            if not all(s.has(key, rs) for key in ['sidebar-peek', 'topics-list', 'topic-rail',
+                                                 'topic-item2', 'topic-item3', 'topic-item4']):
+                return False
+            bottom, top = frame(s.row('topics-list', rs))
+            return abs(frame(s.row('topic-rail', rs))[1] - top) <= 5 and frame(s.row('topic-item4', rs))[0] >= bottom
 
-        peek = s.wait_rows(last_card_first, 'the last rail card did not reach the top of the peek')
+        peek = s.wait_rows(shows_all_cards, 'the hover peek scrolled although every card fits in its view')
         self.assertFalse(s.has('sidebar-view-sessions', peek))
         self.assertFalse(s.has('topic-later', peek))
         self.assertEqual(s.row('terminal-panel', peek)['accessibilityFrame'], terminal)
@@ -68,31 +73,49 @@ class SidebarRail(unittest.TestCase):
         s.act('hover', 'toggle-sidebar')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'the hover peek stayed open')
 
-        def shows_all_cards(rs):
-            if not all(s.has(key, rs) for key in ['sidebar-peek', 'topics-list', 'topic-rail',
-                                                 'topic-item2', 'topic-item3', 'topic-item4']):
-                return False
-            bottom, top = frame(s.row('topics-list', rs))
-            return abs(frame(s.row('topic-rail', rs))[1] - top) <= 5 and frame(s.row('topic-item4', rs))[0] >= bottom
+        s.act('action', 'quick-switch-input', 'Hold Control')
+        # absence: a lone hold is a resting finger, so it opens no peek however long it lasts.
+        opened, _ = s.rows_until(lambda rs: s.has('sidebar-peek', rs), seconds=0.8)
+        self.assertIsNone(opened, 'a long hold of Control opened the peek')
+        s.act('action', 'quick-switch-input', 'Release modifiers')
 
         s.act('hover', 'rail-cell-4')
-        s.wait_rows(last_card_first, 'the hover peek did not reopen at card 4')
-        s.act('action', 'quick-switch-input', 'Hold Control')
-        held = s.wait_rows(shows_all_cards, 'holding Control did not reset the hover peek to the first card')
+        s.wait_rows(shows_all_cards, 'the hover peek did not reopen with every card in view')
+        s.act('action', 'quick-switch-input', 'Double tap Control')
+        s.wait_rows(shows_all_cards, 'the double tap of Control did not show the cards from the top')
         s.act('hover', 'toggle-sidebar')
+        # absence: a hover peek closes 300 ms after the pointer leaves; only the held peek stays open.
+        closed, _ = s.rows_until(lambda rs: not s.has('sidebar-peek', rs), seconds=0.8)
+        self.assertIsNone(closed, 'the peek closed although Control is held')
+        held = s.wait_rows(shows_all_cards, 'the held peek did not show the cards from the top')
         self.assertFalse(s.has('topic-later', held))
         self.assertEqual(s.row('terminal-panel', held)['accessibilityFrame'], terminal)
         s.act('action', 'quick-switch-input', 'Press ⌃3')
         s.wait_rows(lambda rs: s.row('rail-cell-3', rs).get('accessibilityValue') == 'selected'
                     and shows_all_cards(rs), 'the jump to card 3 did not keep all four cards in view')
+        s.act('action', 'quick-switch-input', 'Press ⌃N')
+        s.wait_rows(lambda rs: s.row('rail-cell-4', rs).get('accessibilityValue') == 'selected'
+                    and shows_all_cards(rs), 'the peek key ⌃N did not step to card 4 inside the open peek')
+        s.act('action', 'quick-switch-input', 'Press ⌃P')
+        s.wait_rows(lambda rs: s.row('rail-cell-3', rs).get('accessibilityValue') == 'selected'
+                    and shows_all_cards(rs), 'the peek key ⌃P did not step back to card 3')
         s.act('action', 'quick-switch-input', 'Release modifiers')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'release left the temporary peek open')
-        s.act('action', 'quick-switch-input', 'Hold Control')
+        s.act('action', 'quick-switch-input', 'Double tap Control')
         s.wait_rows(shows_all_cards, 'the peek did not start at the top with card 3 selected')
         s.act('action', 'quick-switch-input', 'Press ⌃1')
         s.wait_shown(second)
         s.act('action', 'quick-switch-input', 'Release modifiers')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'release left the temporary peek open')
+        s.act('action', 'quick-switch-input', 'Hold Command Shift')
+        s.act('action', 'quick-switch-input', 'Press ⇧⌘]')
+        s.wait_rows(lambda rs: s.row('rail-cell-2', rs).get('accessibilityValue') == 'selected'
+                    and shows_all_cards(rs), 'a step shortcut did not go to card 2 and open the peek')
+        s.act('action', 'quick-switch-input', 'Press ⇧⌘[')
+        s.wait_rows(lambda rs: s.row('rail-cell-1', rs).get('accessibilityValue') == 'selected'
+                    and shows_all_cards(rs), 'the second step did not go back to card 1 inside the open peek')
+        s.act('action', 'quick-switch-input', 'Release modifiers')
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'releasing the step modifiers left the peek open')
         s.act('press', 'header-topic-name')
         s.wait_rows(lambda rs: s.has('topic-rail', rs), 'the Topic title did not open the peek')
         s.act('press', 'rail-settle-1')
@@ -115,6 +138,27 @@ class SidebarRail(unittest.TestCase):
         self.assertTrue(s.keybind('peek_sidebar'))
         s.wait_rows(lambda rs: s.has('topic-rail', rs) and not s.has('topic-later', rs),
                     'the peek kept the Bench open after close')
+        self.assertTrue(s.keybind('peek_sidebar'))
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'the pinned peek stayed open')
+        s.act('press', 'rail-mode')
+        s.wait_rows(lambda rs: s.has('rail-cell-2', rs) and not s.has('rail-cell-3', rs),
+                    'the rail did not switch to the Sessions')
+        s.act('action', 'quick-switch-input', 'Double tap Control')
+        s.wait_rows(lambda rs: shows_all_cards(rs) and s.has('rail-cell-3', rs),
+                    'the double tap in Sessions mode did not open the peek with the Board')
+        s.act('action', 'quick-switch-input', 'Press ⌃3')
+        s.wait_rows(lambda rs: s.row('rail-cell-3', rs).get('accessibilityValue') == 'selected' and shows_all_cards(rs),
+                    '⌃3 in the Board peek did not go to the Board card 3')
+        s.act('action', 'quick-switch-input', 'Press ⌃N')
+        s.wait_rows(lambda rs: s.row('rail-cell-4', rs).get('accessibilityValue') == 'selected' and shows_all_cards(rs),
+                    '⌃N in the Board peek did not step to card 4')
+        s.act('action', 'quick-switch-input', 'Press ⌃1')
+        s.wait_shown(second)
+        s.act('action', 'quick-switch-input', 'Release modifiers')
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs) and s.has('rail-cell-2', rs) and not s.has('rail-cell-3', rs),
+                    'the Sidebar did not show the Sessions again after the peek')
+        s.act('press', 'rail-mode')
+        s.wait_rows(lambda rs: s.has('rail-cell-3', rs), 'the rail did not switch back to the Board')
         self.assertTrue(s.keybind('toggle_sidebar_rail'))
         s.wait_rows(lambda rs: s.has('sidebar-panel', rs) and s.has('header-session-name', rs)
                     and not s.has('sidebar-peek', rs), 'the full Sidebar did not replace the rail and peek')
