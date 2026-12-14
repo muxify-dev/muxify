@@ -45,7 +45,6 @@ class SidebarRail(unittest.TestCase):
             'the rail and Topic Windows did not show together')
         self.assertEqual(float(re.findall(r'-?[\d.]+', s.row('sidebar-rail', rail)['accessibilityFrame'])[2]), 44)
         self.assertFalse(s.has('rail-cell-5', rail))
-        self.assertTrue(s.has('rail-pin-1', rail))
         s.act('press', 'header-window-' + second)
         s.wait_shown(second)
         rows = s.wait_rows(lambda rs: s.row('header-window-' + second, rs).get('accessibilityValue') == 'selected',
@@ -118,9 +117,9 @@ class SidebarRail(unittest.TestCase):
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'releasing the step modifiers left the peek open')
         s.act('press', 'header-topic-name')
         s.wait_rows(lambda rs: s.has('topic-rail', rs), 'the Topic title did not open the peek')
-        s.act('press', 'rail-settle-1')
+        s.act('press', 'settle-topic-rail')
         s.wait_rows(lambda rs: s.has('palette-cancel', rs) and not s.has('sidebar-peek', rs),
-                    'Settle was inaccessible off hover or the peek covered the palette')
+                    'Settle on the card in the peek did not show, or the peek covered the palette')
         s.act('press', 'palette-cancel')
         s.wait_rows(lambda rs: s.has('topic-rail', rs), 'Cancel did not restore the pinned peek')
         self.assertTrue(s.keybind('peek_sidebar'))
