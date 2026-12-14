@@ -53,7 +53,7 @@ import SwiftUI
     /// Called when the user starts to scroll: a wheel, a trackpad or a scroll bar, not a move of the driver.
     var onLiveScroll: (() -> Void)?
     private var pending: CGFloat = 0
-    private var alignment: CGFloat?
+    private var alignment: CGRect?
     private var waits: CFRunLoopObserver?
     private var resizes: NSObjectProtocol?
 
@@ -74,20 +74,22 @@ import SwiftUI
         alignIfReady()
     }
 
-    // A peek can measure its target before AppKit attaches the document or adds the
-    // space below the last card. Consume the request once, when the card can reach the top.
-    func align(to offset: CGFloat?) {
-        alignment = offset
+    /// Scrolls only as far as needed to show `card`, a frame in the content (see `PeekScroll`), or cancels a request
+    /// with nil. A peek can measure its target before AppKit attaches the document or gives it the card's height, so the
+    /// request waits and is consumed once, when the scroll view can reach the offset.
+    func reveal(_ card: CGRect?) {
+        alignment = card
         alignIfReady()
     }
 
     private func alignIfReady() {
-        guard let offset = alignment, let scrollView, let document else { return }
+        guard let card = alignment, let scrollView, let document else { return }
         let clip = scrollView.contentView
         let end = max(0, document.bounds.height - clip.bounds.height)
-        guard clip.bounds.height > 0, end + 0.5 >= offset else { return }
+        guard clip.bounds.height > 0, document.bounds.height + 0.5 >= card.maxY else { return }
         alignment = nil
         let current = document.isFlipped ? clip.bounds.origin.y : end - clip.bounds.origin.y
+        guard let offset = PeekScroll.offset(showing: card, viewport: clip.bounds.height, current: current) else { return }
         _ = move(by: offset - current)
     }
 
@@ -147,7 +149,7 @@ struct ScrollDriverView: NSViewRepresentable {
         }
 
         @objc private func cancelAlignment(_ notification: Notification) {
-            driver?.align(to: nil)
+            driver?.reveal(nil)
             driver?.onLiveScroll?()
         }
 

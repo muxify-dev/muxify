@@ -2,11 +2,12 @@ import MuxifyCore
 import SwiftUI
 
 extension SidebarPeek {
-    func boardAnchor(hovered: QuickSwitchTarget?, location: QuickSwitchTarget?) -> PeekAnchor? {
+    /// The card that a peek of the Board shows: the hovered card, or the Location in a held or pinned peek.
+    func boardTarget(hovered: QuickSwitchTarget?, location: QuickSwitchTarget?) -> QuickSwitchTarget? {
         switch self {
-        case .closed, .held: nil
-        case .hover: hovered.map { PeekAnchor(target: $0) }
-        case .pinned: location.map { PeekAnchor(target: $0) }
+        case .closed: nil
+        case .hover: hovered
+        case .held, .pinned: location
         }
     }
 }
@@ -22,11 +23,11 @@ struct SidebarRail: View {
             : store.selectedWindow.map { .session($0.sessionID) }
     }
 
-    private var anchor: PeekAnchor? {
+    private var target: QuickSwitchTarget? {
         if store.shownSidebarMode == .board {
-            return store.sidebarPeek.boardAnchor(hovered: hovered, location: location)
+            return store.sidebarPeek.boardTarget(hovered: hovered, location: location)
         }
-        return (store.sidebarPeek == .hover ? hovered ?? location : location).map { PeekAnchor(target: $0) }
+        return store.sidebarPeek == .hover ? hovered ?? location : location
     }
 
     var body: some View {
@@ -97,7 +98,7 @@ struct SidebarRail: View {
         }
         .onDisappear { pointer.cancel() }
         .background {
-            PeekPanel(store: store, width: peekWidth, pointer: pointer, anchor: anchor,
+            PeekPanel(store: store, width: peekWidth, pointer: pointer, target: target,
                       peek: store.palette.isOpen ? .closed : store.sidebarPeek)
         }
         .accessibilityElement(children: .contain)

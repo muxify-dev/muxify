@@ -43,38 +43,55 @@ import SwiftUI
     }
 }
 
-struct PeekAnchor: Equatable {
-    let target: QuickSwitchTarget
-}
-
-/// Only a change of target can move the Board. Keep the extra space below the last card
-/// when the pointer leaves its cell, so moving into the peek does not move the list.
+/// Only a change of target can move the list: the list shows each target once, and the user can scroll away.
 struct PeekPosition: Equatable {
     var target: QuickSwitchTarget?
-    var offset: CGFloat = 0
+    private var hasTarget = false
 
-    mutating func align(_ target: QuickSwitchTarget, at top: CGFloat) {
-        guard target != self.target else { return }
+    /// Records `target`. True when the list must scroll to show it. A peek that `opensAtTop` only records its first
+    /// target: it starts at its top, and the next target scrolls it.
+    mutating func arrive(at target: QuickSwitchTarget, opensAtTop: Bool) -> Bool {
+        guard target != self.target else { return false }
         self.target = target
-        offset = max(0, top)
+        defer { hasTarget = true }
+        return hasTarget || !opensAtTop
     }
 }
 
-private struct PeekAnchorKey: EnvironmentKey {
-    static let defaultValue: PeekAnchor? = nil
+/// The offset that shows a card in a list, scrolling only as far as needed.
+enum PeekScroll {
+    /// `card` is the card's frame in the list's content, `viewport` the height of the view, `current` the scroll offset.
+    /// Nil when the card is in view. A card below the view comes to its bottom, a card above it to its top, and a card
+    /// taller than the view shows its top.
+    static func offset(showing card: CGRect, viewport: CGFloat, current: CGFloat) -> CGFloat? {
+        let target: CGFloat
+        if card.height > viewport || card.minY < current {
+            target = card.minY
+        } else if card.maxY > current + viewport {
+            target = card.maxY - viewport
+        } else {
+            return nil
+        }
+        return target == current ? nil : target
+    }
+}
+
+private struct PeekTargetKey: EnvironmentKey {
+    static let defaultValue: QuickSwitchTarget? = nil
 }
 
 extension EnvironmentValues {
-    var peekAnchor: PeekAnchor? {
-        get { self[PeekAnchorKey.self] }
-        set { self[PeekAnchorKey.self] = newValue }
+    /// The card that the peek shows: the hovered one, or the Location.
+    var peekTarget: QuickSwitchTarget? {
+        get { self[PeekTargetKey.self] }
+        set { self[PeekTargetKey.self] = newValue }
     }
 }
 
 private struct PeekContent: View {
     let store: WorkspaceStore
     let pointer: RailPointer
-    let anchor: PeekAnchor?
+    let target: QuickSwitchTarget?
     let colors: AgentColors
     let pulses: Bool
 
@@ -83,7 +100,7 @@ private struct PeekContent: View {
             // A hold can take over a hover peek. Start with a fresh scroll position and no hover mark.
             .id(store.sidebarPeek == .held)
             .chrome(theme: store.theme, material: .sidebar)
-            .environment(\.peekAnchor, anchor)
+            .environment(\.peekTarget, target)
             .environment(\.scheduler, store.scheduler)
             .environment(\.quickSwitchHints, store.hintPresentation)
             .environment(\.pulses, pulses)
@@ -101,7 +118,7 @@ struct PeekPanel: NSViewRepresentable {
     let store: WorkspaceStore
     let width: CGFloat
     let pointer: RailPointer
-    let anchor: PeekAnchor?
+    let target: QuickSwitchTarget?
     let peek: SidebarPeek
     @Environment(\.agentColors) private var colors
     @Environment(\.pulses) private var pulses
@@ -166,7 +183,7 @@ struct PeekPanel: NSViewRepresentable {
 
     func updateNSView(_ view: Edge, context: Context) {
         view.width = width
-        view.root = peek == .closed ? nil : PeekContent(store: store, pointer: pointer, anchor: anchor,
+        view.root = peek == .closed ? nil : PeekContent(store: store, pointer: pointer, target: target,
                                                         colors: colors, pulses: pulses)
         view.refresh()
     }

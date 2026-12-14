@@ -146,9 +146,13 @@ private struct BoardSection: View {
     /// The top of the Board's viewport in the window, where a lifted card's pointer is.
     @State private var viewportTop: CGFloat = 0
     @State private var driver = ScrollDriver()
-    @Environment(\.peekAnchor) private var anchor
+    @Environment(\.peekTarget) private var peekTarget
     @State private var peekPosition = PeekPosition()
-    @State private var marked: QuickSwitchTarget?
+    /// The user scrolled since the peek last aimed at a card: its hover mark is gone.
+    @State private var scrolled = false
+
+    /// The hovered card of a hover peek has the mark until the pointer leaves its cell or the user scrolls.
+    private var marked: QuickSwitchTarget? { store.sidebarPeek == .hover && !scrolled ? peekTarget : nil }
 
     /// The coordinate space of the Board's content, from the top of its first item.
     static let contentSpace = "topics-content"
@@ -195,12 +199,12 @@ private struct BoardSection: View {
                 ForEach(model.list) { item in
                     listItem(item)
                         .environment(\.marksHover, marked != nil && item.cardID?.quickSwitchTarget == marked)
-                        .onGeometryChange(for: CGFloat?.self) { proxy in
-                            guard viewportHeight > 0, let anchor, item.cardID?.quickSwitchTarget == anchor.target else { return nil }
-                            return proxy.frame(in: .named(Self.contentSpace)).minY + Self.contentInset
-                        } action: { top in
-                            guard let top, let anchor else { return }
-                            peekPosition.align(anchor.target, at: top)
+                        .onGeometryChange(for: CGRect?.self) { proxy in
+                            guard viewportHeight > 0, let peekTarget, item.cardID?.quickSwitchTarget == peekTarget else { return nil }
+                            return proxy.frame(in: .named(Self.contentSpace)).offsetBy(dx: 0, dy: Self.contentInset)
+                        } action: { frame in
+                            guard let frame, let peekTarget else { return }
+                            if peekPosition.arrive(at: peekTarget, opensAtTop: store.sidebarPeek == .held) { driver.reveal(frame) }
                         }
                         .modifier(BoardPart(part: part(of: item, in: parts), scroll: scroll, geometry: geometry,
                                                  isRaised: isRaised(item),
@@ -242,20 +246,11 @@ private struct BoardSection: View {
                 if dragged == .benchLine, !store.benchShown, store.benchPeek != .all { store.benchPeek = .all }
             }
             .padding(.horizontal, 6).padding(.vertical, Self.contentInset)
-            .frame(minHeight: peekPosition.offset > 0 ? viewportHeight + peekPosition.offset : nil, alignment: .top)
-            .onChange(of: anchor) { _, target in
+            .onChange(of: peekTarget) { _, target in
                 if target == nil { peekPosition.target = nil }
-                marked = nil
+                scrolled = false
             }
-            .onChange(of: peekPosition) { _, position in
-                driver.align(to: position.target == nil ? nil : position.offset)
-                marked = store.sidebarPeek == .hover ? position.target : nil
-            }
-            .onGeometryChange(for: Bool.self) { proxy in
-                marked != nil && abs(proxy.frame(in: .named(TopicCard.viewport)).minY + peekPosition.offset) < 1
-            } action: { aligned in
-                if !aligned, marked != nil { marked = nil }
-            }
+            .onAppear { driver.onLiveScroll = { scrolled = true } }
             // The drag hears the scroll from the action, not from this view's body: a lifted card reads where the
             // area scrolled to when it lands, and nothing reads it while no card is lifted.
             .onGeometryChange(for: CGFloat.self) { hasBench ? -$0.frame(in: .named(TopicCard.viewport)).minY : 0 } action: { offset in
@@ -1223,9 +1218,9 @@ private struct SessionsSection: View {
     /// The cards whose "N more…" the user pressed, by Session ID.
     @State private var showingAllRows: Set<String> = []
 
-    @Environment(\.peekAnchor) private var anchor
+    @Environment(\.peekTarget) private var peekTarget
     @State private var driver = ScrollDriver()
-    @State private var peekOffset: CGFloat = 0
+    @State private var peekPosition = PeekPosition()
     @State private var viewportHeight: CGFloat = 0
     /// The user scrolled since the peek last aimed at a card: its hover mark is gone.
     @State private var scrolled = false
@@ -1248,19 +1243,23 @@ private struct SessionsSection: View {
                             }
                             .equatable()
                             .environment(\.marksHover, marks(.session(card.session.id)))
-                            .onGeometryChange(for: CGFloat?.self) { geometry in
-                                guard let anchor, anchor.target == .session(card.session.id) else { return nil }
-                                return geometry.frame(in: .named("sessions-content")).minY + 4
-                            } action: { if let offset = $0 { peekOffset = offset } }
+                            .onGeometryChange(for: CGRect?.self) { geometry in
+                                guard viewportHeight > 0, peekTarget == .session(card.session.id) else { return nil }
+                                return geometry.frame(in: .named("sessions-content")).offsetBy(dx: 0, dy: 4)
+                            } action: { frame in
+                                guard let frame, let peekTarget else { return }
+                                if peekPosition.arrive(at: peekTarget, opensAtTop: false) { driver.reveal(frame) }
+                            }
                         }
                     }
                     .coordinateSpace(.named("sessions-content"))
                     .background { ScrollDriverView(driver: driver) }
                     .padding(.horizontal, 6)
                     .padding(.vertical, 4)
-                    .frame(minHeight: peekOffset > 0 ? viewportHeight + peekOffset : nil, alignment: .top)
-                    .onChange(of: peekOffset) { _, offset in driver.align(to: offset) }
-                    .onChange(of: anchor) { scrolled = false }
+                    .onChange(of: peekTarget) { _, target in
+                        if target == nil { peekPosition.target = nil }
+                        scrolled = false
+                    }
                     .onAppear { driver.onLiveScroll = { scrolled = true } }
                 }
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewportHeight = $0 }
@@ -1269,7 +1268,7 @@ private struct SessionsSection: View {
                 .accessibilityIdentifier("sessions-list")
                 // The list scrolls to the card that holds the Window.
                 .onChange(of: store.selectedWindow?.sessionID) { _, id in
-                    guard let id, anchor == nil else { return }
+                    guard let id, peekTarget == nil else { return }
                     withAnimation(SwitchPace.animates ? .easeOut(duration: 0.15) : nil) { proxy.scrollTo(id) }
                 }
             }
@@ -1285,7 +1284,7 @@ private struct SessionsSection: View {
 
     /// The hovered card of a hover peek has the mark, until the user scrolls.
     private func marks(_ target: QuickSwitchTarget) -> Bool {
-        store.sidebarPeek == .hover && !scrolled && anchor?.target == target
+        store.sidebarPeek == .hover && !scrolled && peekTarget == target
     }
 
     @ViewBuilder

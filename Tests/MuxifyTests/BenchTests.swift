@@ -50,47 +50,66 @@ final class BenchTests: XCTestCase {
         view.documentView = document
         let anchor = ScrollDriverView.Anchor()
         anchor.driver = driver
-        driver.align(to: 180)
+        // A card at 300...380, below the view, and not yet in the document: it comes to the bottom edge, at 80.
+        driver.reveal(CGRect(x: 0, y: 300, width: 200, height: 80))
         document.addSubview(anchor)
         anchor.viewDidMoveToWindow()
+        XCTAssertEqual(view.contentView.bounds.minY, 0)
         document.setFrameSize(NSSize(width: 200, height: 480))
-        XCTAssertEqual(view.contentView.bounds.minY, 180)
+        XCTAssertEqual(view.contentView.bounds.minY, 80)
         view.contentView.scroll(to: NSPoint(x: 0, y: 25))
         document.setFrameSize(NSSize(width: 200, height: 520))
         XCTAssertEqual(view.contentView.bounds.minY, 25)
-        driver.align(to: 260)
+        // A card in view does not scroll the list.
+        driver.reveal(CGRect(x: 0, y: 100, width: 200, height: 80))
+        XCTAssertEqual(view.contentView.bounds.minY, 25)
+        // A scroll by the user cancels a request that has not run.
+        driver.reveal(CGRect(x: 0, y: 560, width: 200, height: 80))
         NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: view)
-        document.setFrameSize(NSSize(width: 200, height: 600))
+        document.setFrameSize(NSSize(width: 200, height: 700))
         XCTAssertEqual(view.contentView.bounds.minY, 25)
     }
 
-    func testHeldPeekHasNoBoardAnchorEvenWhenTheLocationChanges() {
-        let hovered = QuickSwitchTarget.topic("c")
-        let location = QuickSwitchTarget.topic("b")
-        XCTAssertNil(SidebarPeek.held.boardAnchor(hovered: hovered, location: location))
-        XCTAssertNil(SidebarPeek.held.boardAnchor(hovered: nil, location: .topic("a")))
-        XCTAssertEqual(SidebarPeek.hover.boardAnchor(hovered: hovered, location: location),
-                       PeekAnchor(target: hovered))
-        XCTAssertNil(SidebarPeek.hover.boardAnchor(hovered: nil, location: location))
-        XCTAssertEqual(SidebarPeek.pinned.boardAnchor(hovered: hovered, location: location),
-                       PeekAnchor(target: location))
+    func testPeekScrollsOnlyAsFarAsNeededToShowTheCard() {
+        let viewport: CGFloat = 300
+        func offset(_ top: CGFloat, _ height: CGFloat, at current: CGFloat) -> CGFloat? {
+            PeekScroll.offset(showing: CGRect(x: 0, y: top, width: 100, height: height), viewport: viewport, current: current)
+        }
+        XCTAssertNil(offset(100, 80, at: 0), "a card in view")
+        XCTAssertNil(offset(220, 80, at: 0), "a card whose bottom is at the bottom of the view")
+        XCTAssertNil(offset(0, 80, at: 0), "a card whose top is at the top of the view")
+        XCTAssertEqual(offset(221, 80, at: 0), 1, "a card below the view comes to the bottom edge")
+        XCTAssertEqual(offset(900, 80, at: 0), 680)
+        XCTAssertEqual(offset(100, 80, at: 150), 100, "a card above the view comes to the top edge")
+        XCTAssertEqual(offset(149, 80, at: 150), 149)
+        XCTAssertEqual(offset(400, 500, at: 0), 400, "a card taller than the view shows its top")
+        XCTAssertEqual(offset(400, 500, at: 900), 400)
+        XCTAssertNil(offset(400, 500, at: 400))
     }
 
-    func testPeekAlignsOncePerTargetAndKeepsSpaceWhenThePointerLeaves() {
-        var position = PeekPosition()
-        position.align(.topic("b"), at: 200)
-        XCTAssertEqual(position.offset, 200)
-        position.align(.topic("b"), at: 240)
-        XCTAssertEqual(position.offset, 200)
-        position.target = nil
-        XCTAssertEqual(position.offset, 200)
-        position.align(.topic("b"), at: 240)
-        XCTAssertEqual(position.offset, 240)
-        let before = position
-        position.align(.topic("c"), at: 240)
-        XCTAssertNotEqual(position, before)
-        position.align(.topic("a"), at: 0)
-        XCTAssertEqual(position.offset, 0)
+    func testPeekTargetIsTheHoveredCardOrTheLocationAndAHeldPeekTracksTheLocation() {
+        let hovered = QuickSwitchTarget.topic("c")
+        let location = QuickSwitchTarget.topic("b")
+        XCTAssertNil(SidebarPeek.closed.boardTarget(hovered: hovered, location: location))
+        XCTAssertEqual(SidebarPeek.held.boardTarget(hovered: hovered, location: location), location)
+        XCTAssertEqual(SidebarPeek.hover.boardTarget(hovered: hovered, location: location), hovered)
+        XCTAssertNil(SidebarPeek.hover.boardTarget(hovered: nil, location: location))
+        XCTAssertEqual(SidebarPeek.pinned.boardTarget(hovered: hovered, location: location), location)
+    }
+
+    func testPeekScrollsOncePerTargetAndAHeldPeekOpensAtItsTop() {
+        var hover = PeekPosition()
+        XCTAssertTrue(hover.arrive(at: .topic("b"), opensAtTop: false))
+        XCTAssertFalse(hover.arrive(at: .topic("b"), opensAtTop: false), "the same target scrolls once")
+        XCTAssertTrue(hover.arrive(at: .topic("c"), opensAtTop: false))
+        hover.target = nil
+        XCTAssertTrue(hover.arrive(at: .topic("c"), opensAtTop: false), "the pointer came back to the card")
+
+        var held = PeekPosition()
+        XCTAssertFalse(held.arrive(at: .topic("b"), opensAtTop: true), "a held peek opens at its top")
+        XCTAssertFalse(held.arrive(at: .topic("b"), opensAtTop: true))
+        XCTAssertTrue(held.arrive(at: .topic("c"), opensAtTop: true), "a jump scrolls to show the new Location")
+        XCTAssertTrue(held.arrive(at: .topic("a"), opensAtTop: true), "a step scrolls to show the new Location")
     }
 
     @MainActor
