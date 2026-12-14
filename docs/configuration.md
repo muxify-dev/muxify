@@ -1844,8 +1844,9 @@ sidebar:
 ### Use the Sidebar rail
 
 Select **View > Use Sidebar Rail** to give the Terminal more room. Muxify
-remembers the choice. Select it again to restore the full Sidebar at its
-previous width.
+remembers the choice for each Sidebar mode, so the Board can use the rail
+while Sessions keeps the full Sidebar. Both start with the full Sidebar.
+Select it again to restore the full Sidebar at its previous width.
 
 Rest the pointer on the rail for a quarter of a second to open the Sidebar
 peek over the Terminal. The peek scrolls only when the card under the pointer

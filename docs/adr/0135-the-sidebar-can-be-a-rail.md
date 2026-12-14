@@ -1,6 +1,6 @@
 # The Sidebar can be a rail. The full Sidebar peeks over the Terminal and the header shows the Topic's Windows
 
-The full Sidebar stays the default. A user who needs more Terminal columns can select the 44 pt rail in View or bind `toggle_sidebar_rail`. Muxify saves this choice separately from the width of the full Sidebar.
+The full Sidebar stays the default. A user who needs more Terminal columns can select the 44 pt rail in View or bind `toggle_sidebar_rail`. Muxify saves this choice separately from the width of the full Sidebar. Each Sidebar mode keeps its own choice, off until the user turns it on, because the rail suits the Board's few cards and not the long list of Sessions. A switch of the mode takes that mode's choice. The held peek shows the Board in Sessions mode, but it keeps the rail of Sessions, the mode that the user chose.
 
 The rail keeps the switch between the Board and Sessions. On the Board it shows a Hint cell for each card above the Bench line, including Pinned cards. Under the line it shows a cell for each open card that the Board shows there: a Benched Location and the opened No Topic Session. These cells have no card key, so they show the first letter of the title. The cell keeps the Agent mark and the card's accessibility actions. Pin and Settle stay accessible when the pointer leaves and their icons disappear.
 

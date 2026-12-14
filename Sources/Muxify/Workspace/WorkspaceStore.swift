@@ -1385,6 +1385,7 @@ final class WorkspaceStore {
             if sidebarMode != oldValue {
                 DiagnosticsInput.countUserAction(\.sidebarSwitches)
                 receivePeekInput(.reset)
+                if !sidebarRail { sidebarPeek = .closed }
             }
         }
     }
@@ -1399,11 +1400,10 @@ final class WorkspaceStore {
             if !sidebarVisible { sidebarPeek = .closed }
         }
     }
-    private(set) var sidebarRail: Bool {
-        didSet {
-            defaults.set(sidebarRail, forKey: "sidebarRail")
-            if !sidebarRail { sidebarPeek = .closed }
-        }
+    /// Use Sidebar Rail for the Sidebar mode that the user chose; each mode keeps its own value.
+    var sidebarRail: Bool { sidebarRails[chosenShownMode] }
+    private var sidebarRails: SidebarRails {
+        didSet { if !sidebarRail { sidebarPeek = .closed } }
     }
     var sidebarPeek: SidebarPeek = .closed {
         didSet {
@@ -1430,10 +1430,16 @@ final class WorkspaceStore {
     /// The Sidebar mode on screen. Reads only the Config and `sidebarMode`, so a menu that shows it is not
     /// rebuilt on every tmux refresh, as it would be through `topics`.
     var shownSidebarMode: SidebarMode {
+        // The held peek shows the Board in both modes, and its keys go to the Board's cards.
+        sidebarPeek.isHeld ? shownMode(chosen: .board) : chosenShownMode
+    }
+    /// The Sidebar mode that the user chose, as the Config allows it. The held peek does not change it, so the rail
+    /// that the held peek opened from stays.
+    private var chosenShownMode: SidebarMode { shownMode(chosen: sidebarMode) }
+    private func shownMode(chosen: SidebarMode) -> SidebarMode {
         var sidebar = configStore.config.sidebar
         if !link.features.contains(.topics) { sidebar.board = false }
-        // The held peek shows the Board in both modes, and its keys go to the Board's cards.
-        return sidebar.shownMode(chosen: sidebarPeek.isHeld ? .board : sidebarMode)
+        return sidebar.shownMode(chosen: chosen)
     }
     /// Whether this App Window has a Board to show.
     private var boardAvailable: Bool {
@@ -1610,7 +1616,7 @@ final class WorkspaceStore {
         visits = VisitLog(times: (try? visitStore.times(environment: environment?.name)) ?? [:])
         sidebarMode = SidebarMode(rawValue: defaults.string(forKey: "sidebarWorkView") ?? "") ?? .board
         openSessionCards = Set(defaults.stringArray(forKey: "expandedSessions") ?? [])
-        sidebarRail = defaults.bool(forKey: "sidebarRail")
+        sidebarRails = SidebarRails(defaults: defaults)
         sidebarVisible = defaults.object(forKey: "sidebarVisible") as? Bool ?? true
         sessionsVisible = defaults.object(forKey: "sessionsVisible") as? Bool ?? true
         showAgents = ShowAgents(defaults: defaults)
@@ -3349,7 +3355,7 @@ final class WorkspaceStore {
     var sidebarRailShown: Bool { sidebarRail && sidebarShown }
 
     func toggleSidebarRail() {
-        sidebarRail.toggle()
+        sidebarRails[chosenShownMode].toggle()
     }
 
     private var canHoldPeek: Bool {

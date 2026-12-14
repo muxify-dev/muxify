@@ -141,6 +141,9 @@ class SidebarRail(unittest.TestCase):
         self.assertTrue(s.keybind('peek_sidebar'))
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'the pinned peek stayed open')
         s.act('press', 'rail-mode')
+        s.wait_rows(lambda rs: s.has('sidebar-panel', rs) and not s.has('sidebar-rail', rs),
+                    'Sessions took the Board\'s rail instead of its own full Sidebar')
+        s.press_menu_item('Use Sidebar Rail')
         s.wait_rows(lambda rs: s.has('rail-cell-2', rs) and not s.has('rail-cell-3', rs),
                     'the rail did not switch to the Sessions')
         s.act('action', 'quick-switch-input', 'Double tap Control')
