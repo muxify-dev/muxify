@@ -298,7 +298,7 @@ private struct BoardSection: View {
             MoreBelowPill(model: model, scroll: scroll, hasBench: hasBench, theme: store.theme, reveal: reveal)
         }
         .overlay(alignment: .top) {
-            if hasBench {
+            if let bench = parts.bench, geometry.canScrollUnderLine(cardCount: bench.count, lastHeight: lastBenchHeight) {
                 MoreAbovePill(model: model, scroll: scroll, geometry: geometry, theme: store.theme, reveal: reveal)
             }
         }
