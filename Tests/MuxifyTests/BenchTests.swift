@@ -249,13 +249,30 @@ final class BenchTests: XCTestCase {
         store.toggleSidebarRail()
         store.receiveModifiers([.command, .shift])
         XCTAssertTrue(store.performConfiguredShortcut(next))
-        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut([.command, .shift])))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut([.command, .shift])))
         XCTAssertTrue(store.performConfiguredShortcut(previous))
-        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut([.command, .shift])), "each press steps with the peek open")
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut([.command, .shift])), "each press steps with the peek open")
         store.receiveModifiers([.command, .shift])
-        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut([.command, .shift])))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut([.command, .shift])))
         store.receiveModifiers(.command)
         XCTAssertEqual(store.sidebarPeek, .closed, "releasing one of the modifiers closes it")
+    }
+
+    @MainActor
+    func testACardKeyOnTheBoardOpensThePeekUntilItsModifierGoesUpAndInSessionsItOpensNone() {
+        let store = store(on: FakeEnvironmentLink())
+        store.toggleSidebarRail()
+        store.receiveModifiers(.control)
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("2"))))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(.control)), "the jump keeps the peek open")
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("1"))))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(.control)), "the next jump keeps it open")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed, "releasing Control closes it")
+        store.sidebarMode = .sessions
+        store.receiveModifiers(.control)
+        store.performConfiguredShortcut(KeyTrigger(modifiers: .control, key: .character("1")))
+        XCTAssertEqual(store.sidebarPeek, .closed, "in Sessions the number is a Session's, so no Board peek opens")
     }
 
     @MainActor
@@ -263,7 +280,7 @@ final class BenchTests: XCTestCase {
         let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: ctrl+alt+down, select_prev_topic: left_bracket}")
         store.toggleSidebarRail()
         XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: [.control, .option], key: .special(.down))))
-        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut([.control, .option])))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut([.control, .option])))
         store.receiveModifiers([])
         XCTAssertEqual(store.sidebarPeek, .closed)
         XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: [], key: .character("["))))
@@ -296,7 +313,7 @@ final class BenchTests: XCTestCase {
         store.receiveModifiers(chord)
         XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord, key: .character("]"))))
         store.receiveModifiers(chord.union(.control))
-        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut(chord)), "Control on top of the chord keeps the peek")
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(chord)), "Control on top of the chord keeps the peek")
         XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("n"))))
         XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("p"))))
         XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("x"))))
@@ -356,7 +373,7 @@ final class BenchTests: XCTestCase {
         let chord: KeyTrigger.Modifiers = [.command, .shift]
         store.receiveModifiers(chord)
         XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord, key: .character("]"))))
-        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut(chord)))
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(chord)))
         XCTAssertEqual(store.shownSidebarMode, .board)
         XCTAssertEqual(store.sidebarMode, .sessions, "the choice of the user stays")
         store.receiveModifiers([])

@@ -18,20 +18,20 @@ enum SidebarPeek: Equatable {
 enum PeekKeeper: Equatable {
     /// The card modifier that the double tap pressed the second time: exactly these modifiers.
     case cardModifier(KeyTrigger.Modifiers)
-    /// The modifiers of the Show Next Topic or Show Previous Topic key that opened the peek: they, and any more.
-    case stepShortcut(KeyTrigger.Modifiers)
+    /// The modifiers of the step or card key that opened the peek: they, and any more.
+    case shortcut(KeyTrigger.Modifiers)
 
     func keeps(_ modifiers: KeyTrigger.Modifiers) -> Bool {
         switch self {
         case .cardModifier(let held): modifiers == held
-        case .stepShortcut(let held): modifiers.isSuperset(of: held)
+        case .shortcut(let held): modifiers.isSuperset(of: held)
         }
     }
 
     /// The trigger a peek key is matched as. A peek opened by a step shortcut keeps its modifiers down, so a peek
     /// key pressed with them is matched without them: ⌃N pressed over ⌘⇧ is ⌃N.
     func peekKey(_ trigger: KeyTrigger) -> KeyTrigger {
-        guard case .stepShortcut(let held) = self, trigger.modifiers.isSuperset(of: held) else { return trigger }
+        guard case .shortcut(let held) = self, trigger.modifiers.isSuperset(of: held) else { return trigger }
         return KeyTrigger(modifiers: trigger.modifiers.subtracting(held), key: trigger.key)
     }
 }
@@ -3377,11 +3377,14 @@ final class WorkspaceStore {
         sidebarPeek = .held(.cardModifier(modifiers))
     }
 
-    /// A Topic step key that has modifiers opens the held peek, which stays open while the user holds them. A step
-    /// from Commands or the menu has no key, so it opens nothing. A held peek keeps its keeper.
+    /// A Topic step key or a card key that has modifiers opens the held peek, which stays open while the user holds
+    /// them. A card key opens it only on the Board: in Sessions the peek's Board would give its number another card.
+    /// A step from Commands or the menu has no key, so it opens nothing. A held peek keeps its keeper.
     private func holdPeek(for action: ConfigAction, pressedAs trigger: KeyTrigger) {
-        guard action.step?.level == .topic, !trigger.modifiers.isEmpty, canHoldPeek, !sidebarPeek.isHeld else { return }
-        sidebarPeek = .held(.stepShortcut(trigger.modifiers))
+        let isCardKey = if case .card? = action.quickSwitchSelection { true } else { false }
+        guard action.step?.level == .topic || isCardKey && shownSidebarMode == .board,
+              !trigger.modifiers.isEmpty, canHoldPeek, !sidebarPeek.isHeld else { return }
+        sidebarPeek = .held(.shortcut(trigger.modifiers))
     }
 
     func peekSidebar() {

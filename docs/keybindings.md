@@ -328,6 +328,7 @@ While the peek is open, `peek_next_card` (⌃N) and `peek_prev_card` (⌃P) go t
 Show Next Topic and Show Previous Topic also open this peek when a key that has modifiers presses them, such as ⇧⌘] in a Config that binds it.
 Muxify goes to the card and keeps the peek open while you hold the key's modifiers, so the next press steps again with the list in view.
 The peek keys work in this peek too. In Sessions mode this peek shows the Board, and while it is open the card keys (⌃1 … ⌃9) and the peek keys go to the Board's cards. When it closes, the Sidebar shows Sessions again.
+On the Board, a card key such as ⌃3 opens the same peek: Muxify jumps to the card and keeps the peek open until you release Control. In Sessions mode a card key opens no peek.
 Release a modifier to close it. A key with no modifier steps and opens no peek.
 A step from Commands or the menu opens no peek either.
 Release the modifier to close the peek.
