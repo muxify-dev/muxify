@@ -50,6 +50,9 @@ final class ViewCommandWireTests: XCTestCase {
             (.killSession(session: "$9"), #"{"kill_session":{"session":"$9"}}"#),
             (.clientPane(client: "/dev/ttys001"), #"{"client_pane":{"client":"/dev/ttys001"}}"#),
             (.paste(pane: "%1", text: "/tmp/a b"), #"{"paste":{"pane":"%1","text":"/tmp/a b"}}"#),
+            (.startPending(pane: "%1", command: "claude --resume 'a'", agent: .claude),
+             #"{"start_pending":{"agent":"claude","command":"claude --resume 'a'","pane":"%1"}}"#),
+            (.startPending(pane: "%1", command: "membr default", agent: nil), #"{"start_pending":{"command":"membr default","pane":"%1"}}"#),
         ]
         for (command, text) in pinned {
             XCTAssertEqual(try json(command), text)
@@ -78,6 +81,17 @@ final class ViewCommandWireTests: XCTestCase {
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .setBrowser(window: "@2", browser: browser)), browser.setOptionArgs(windowID: "@2"))
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .newWindow(target: "$1:", after: false, directory: "/h", command: "vi")),
                        ["new-window", "-d", "-P", "-F", "#{window_id}", "-t", "$1:", "-c", "/h", "vi"])
+        let typing = ["send-keys", "-c", "", "-t", "%1", "Enter"]
+        XCTAssertEqual(ViewCommandExecutor.arguments(for: .startPending(pane: "%1", command: "membr default", agent: nil)),
+                       ["set-option", "-pqu", "-t", "%1", Tmux.pendingStartOption, ";",
+                        "send-keys", "-c", "", "-l", "-t", "%1", "--", "membr default", ";"] + typing,
+                       "the option goes in the same tmux command that types it, so the command runs once")
+        XCTAssertEqual(ViewCommandExecutor.arguments(for: .startPending(pane: "%1", command: "claude --resume 'a'", agent: .claude),
+                                                     now: Date(timeIntervalSince1970: 1_800_000_000)),
+                       ["set-option", "-pqu", "-t", "%1", Tmux.pendingStartOption, ";",
+                        "set-option", "-p", "-t", "%1", Tmux.agentStartingOption, "claude 1800000000", ";",
+                        "send-keys", "-c", "", "-l", "-t", "%1", "--", "claude --resume 'a'", ";"] + typing,
+                       "an Agent's start is recorded at the time of the typing, before the keys")
     }
 }
 
@@ -148,6 +162,20 @@ final class ViewCommandExecutorTests: DescriptorCheckedTestCase {
             return fields.count == 2 && !fields[0].isEmpty
         }) else { throw TmuxError.timedOut }
         return ViewCommandExecutor.Client(tty: fields[0], pid: try XCTUnwrap(Int(fields[1])))
+    }
+
+    func testStartPendingClearsTheOptionAndTypesTheCommandWithEnter() throws {
+        let pane = try tmux(["new-window", "-P", "-F", "#{pane_id}", "-t", "=work:", "exec cat"])
+        try server.run(["set-option", "-p", "-t", pane, Tmux.pendingStartOption, "echo started"])
+        let before = Int(Date().timeIntervalSince1970)
+        try executor.run(.startPending(pane: pane, command: "echo started", agent: .claude))
+        XCTAssertEqual(try tmux(["display-message", "-p", "-t", pane, "#{\(Tmux.pendingStartOption)}"]), "")
+        let recorded = try XCTUnwrap(AgentStart(option: try tmux(["display-message", "-p", "-t", pane, "#{\(Tmux.agentStartingOption)}"])))
+        XCTAssertEqual(recorded.kind, .claude)
+        XCTAssertGreaterThanOrEqual(recorded.since, before, "the start counts from the typing, not from the Reopen")
+        XCTAssertTrue(eventually("cat never got the line", until: {
+            (try? tmux(["capture-pane", "-p", "-t", pane]))?.components(separatedBy: "\n").filter { $0 == "echo started" }.count == 2
+        }), "cat echoes the typed line after Enter, so the line shows twice")
     }
 
     func testSplitPaneAndSelectPane() throws {

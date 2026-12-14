@@ -91,6 +91,9 @@ public enum ViewCommand: Codable, Hashable, Sendable {
     case clientPane(client: String)
     /// Pastes `text` into `pane` as a bracketed paste, its line breaks kept.
     case paste(pane: String, text: String)
+    /// Types `command` and Enter into `pane`, the command that Reopen left there, and clears `@muxify_pending_start`
+    /// (ADR 0136). When `agent` starts, its start is recorded first, at the time of the typing (`AgentStart`).
+    case startPending(pane: String, command: String, agent: AgentKind?)
 
     private enum CodingKeys: String, CodingKey {
         case selectPane = "select_pane"
@@ -113,6 +116,7 @@ public enum ViewCommand: Codable, Hashable, Sendable {
         case killSession = "kill_session"
         case clientPane = "client_pane"
         case paste
+        case startPending = "start_pending"
     }
 
     private enum SetAgentUnreadCodingKeys: String, CodingKey { case _0 = "panes" }
@@ -213,7 +217,7 @@ public struct ViewCommandExecutor {
         if case .switchClient(let client, let target) = command, let switchOnListener, try switchOnListener(client, target) {
             return ""
         }
-        guard case .paste(let pane, let text) = command else { return try execute(Self.arguments(for: command)) }
+        guard case .paste(let pane, let text) = command else { return try execute(Self.arguments(for: command, now: Date())) }
         // One tmux invocation per step: tmux refuses a command line past about 16 KiB, which one long text would be.
         let buffer = Self.pasteBuffer()
         // `paste-buffer -d` deletes the buffer; this deletes it when the paste fails after `set-buffer`.
@@ -243,8 +247,9 @@ public struct ViewCommandExecutor {
             + [["paste-buffer", "-d", "-p", "-r", "-b", buffer, "-t", pane]]
     }
 
-    /// The one tmux invocation of `command`, without the own-Client check. Commands are joined by `;`.
-    public static func arguments(for command: ViewCommand) -> [String] {
+    /// The one tmux invocation of `command`, without the own-Client check. Commands are joined by `;`. `now` is the time
+    /// of an Agent start that `startPending` records.
+    public static func arguments(for command: ViewCommand, now: Date = Date()) -> [String] {
         switch command {
         case .selectPane(let target, let move):
             switch move {
@@ -301,6 +306,11 @@ public struct ViewCommandExecutor {
             return ["kill-session", "-t", session]
         case .clientPane(let client):
             return ["display-message", "-p", "-c", client, "#{pane_id}"]
+        case .startPending(let pane, let command, let agent):
+            return ["set-option", "-pqu", "-t", pane, Tmux.pendingStartOption, ";"]
+                + (agent.map { AgentStart.recording($0, in: pane, now: now) + [";"] } ?? [])
+                + Tmux.sendKeysArguments(target: pane, keys: [command], literal: true, client: nil) + [";"]
+                + Tmux.sendKeysArguments(target: pane, keys: ["Enter"], literal: false, client: nil)
         case .paste(let pane, let text):
             // `run` sends these steps one by one, so a text too long for one command line still pastes.
             return Array(pasteSteps(text, into: pane, buffer: pasteBuffer()).joined(separator: [";"]))

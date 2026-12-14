@@ -125,12 +125,18 @@ final class TopicLifecycleTests: XCTestCase {
         let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
         let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
         XCTAssertTrue(edit.commands.contains(.tmux(["select-layout", "-t", "=debug/fix:$", source.layout])))
-        XCTAssertTrue(edit.commands.contains(.sendKeys(target: "=debug/fix:$.+1", keys: ["claude --resume 'abc'"], literal: true)))
+        XCTAssertTrue(edit.commands.contains(.tmux(["set-option", "-p", "-t", "=debug/fix:$.+1", Tmux.pendingStartOption, "claude claude --resume 'abc'"])))
         XCTAssertTrue(edit.commands.contains(.sendKeys(target: "=debug/fix:$.+2", keys: ["node server.js"], literal: true)))
         XCTAssertFalse(edit.commands.contains(.sendKeys(target: "=debug/fix:$.+2", keys: ["Enter"], literal: false)))
         XCTAssertTrue(edit.commands.contains(.tmux(source.storedBrowser.setOptionArgs(windowID: "=debug/fix:$"))))
         let fresh = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true, choice: .startFresh).edit
-        XCTAssertFalse(fresh.commands.contains { if case .sendKeys = $0 { return true }; return false })
+        XCTAssertFalse(fresh.commands.contains { command in
+            switch command {
+            case .sendKeys: return true
+            case .tmux(let arguments): return arguments.contains(Tmux.pendingStartOption)
+            default: return false
+            }
+        }, "Start Fresh types and leaves nothing")
     }
 
     func testReopenStartsEachProgramTheWayItsPaneSaid() throws {
@@ -151,19 +157,22 @@ final class TopicLifecycleTests: XCTestCase {
         }
         let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
         let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
-        let typed = edit.commands.compactMap { command -> String? in
-            if case .sendKeys(let target, let keys, _) = command { return target + " " + keys.joined(separator: " ") }
-            return nil
+        let started = edit.commands.compactMap { command -> String? in
+            switch command {
+            case .sendKeys(let target, let keys, _): return "typed " + target + " " + keys.joined(separator: " ")
+            case .tmux(let arguments) where arguments.contains(Tmux.pendingStartOption):
+                return "waits " + arguments[3] + " " + arguments[5]
+            default: return nil
+            }
         }
-        XCTAssertEqual(typed, [
-            "=debug/fix:$.+1 claude-personal --resume 'abc'", "=debug/fix:$.+1 Enter",
-            "=debug/fix:$.+2 membr default", "=debug/fix:$.+2 Enter",
-            "=debug/fix:$ bun /home/me/.local/bin/membr",
-        ], "the Launcher resumes the Agent, the Resume Command runs, and a Claude mark with no conversation is typed by its command line")
+        XCTAssertEqual(started, [
+            "waits =debug/fix:$.+1 claude claude-personal --resume 'abc'",
+            "waits =debug/fix:$.+2 - membr default",
+            "typed =debug/fix:$ bun /home/me/.local/bin/membr",
+        ], "the Launcher resumes the Agent and the Resume Command runs once the Terminal shows the Window; a Claude mark with no conversation is typed by its command line")
     }
 
-    func testReopenRecordsAnAgentStartBeforeItTypesTheAgentsCommand() throws {
-        let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func testReopenLeavesEachAgentsKindWithItsStartAndRecordsNoStartBeforeTheTerminalTypesIt() throws {
         var source = window()
         source.activePaneID = "%1"
         source.layout = "5e2c,160x40,0,0{80x40,0,0,1,79x40,81,0[79x20,81,0,2,79x19,81,21,3]}"
@@ -179,24 +188,26 @@ final class TopicLifecycleTests: XCTestCase {
             "710 710 710 ttys010 claude --resume abc\n711 711 711 ttys011 bun /home/me/.local/bin/membr\n712 712 712 ttys012 node server.js\n"
         }
         let saved = try XCTUnwrap(topic.remembering(live, order: .oldestFirst))
-        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true, now: now).edit
-        func recording(_ kind: String, _ target: String) -> TopicPlan.Command {
-            .tmux(["set-option", "-p", "-t", target, "@muxify_agent_starting", "\(kind) 1800000000"])
+        let edit = try TopicReopenPlan(topic: saved, records: [saved], windows: [], sessionPaths: [], folders: .empty, remakesWorktrees: true).edit
+        let waiting = edit.commands.compactMap { command -> String? in
+            guard case .tmux(let words) = command, words.contains(Tmux.pendingStartOption) else { return nil }
+            return words[3] + " " + words[5]
         }
-        let typed = edit.commands.filter {
-            switch $0 {
-            case .sendKeys(_, let keys, _): return keys != ["Enter"]
-            case .tmux(let words): return words.first == "set-option" && words.contains("@muxify_agent_starting")
-            default: return false
-            }
-        }
-        XCTAssertEqual(typed, [
-            recording("claude", "=debug/fix:$.+1"),
-            .sendKeys(target: "=debug/fix:$.+1", keys: ["claude-personal --resume 'abc'"], literal: true),
-            recording("claude", "=debug/fix:$.+2"),
-            .sendKeys(target: "=debug/fix:$.+2", keys: ["claude --resume 0d3a1c1e-7b1d-4c6e-9a55-3f2f2f1b9a10"], literal: true),
-            .sendKeys(target: "=debug/fix:$", keys: ["node server.js"], literal: true),
-        ], "each Agent is recorded before its command is typed, and a program that is no Agent is not")
+        XCTAssertEqual(waiting, [
+            "=debug/fix:$.+1 claude claude-personal --resume 'abc'",
+            "=debug/fix:$.+2 claude claude --resume 0d3a1c1e-7b1d-4c6e-9a55-3f2f2f1b9a10",
+        ], "an Agent through its Launcher and a Resume Command that starts an Agent each wait with the Agent's kind")
+        XCTAssertFalse(edit.commands.contains { command in
+            guard case .tmux(let words) = command else { return false }
+            return words.contains(Tmux.agentStartingOption)
+        }, "a start recorded now would end before the Terminal types the command")
+        let parsed = waiting.map { AgentStart.pending(option: String($0.drop { $0 != " " }.dropFirst())) }
+        XCTAssertEqual(parsed.map { $0?.kind }, [.claude, .claude])
+        XCTAssertEqual(parsed.map { $0?.command }, ["claude-personal --resume 'abc'", "claude --resume 0d3a1c1e-7b1d-4c6e-9a55-3f2f2f1b9a10"])
+        XCTAssertEqual(AgentStart.pending(option: "- membr default")?.command, "membr default")
+        XCTAssertNil(AgentStart.pending(option: "- membr default")?.kind)
+        XCTAssertNil(AgentStart.pending(option: "membr"), "a value with no command is no start")
+        XCTAssertNil(AgentStart.pending(option: ""))
     }
 
     private func worktreeSession(_ name: String, path: String, directory: String, created: Bool, recordID: String? = nil) -> JSONValue {

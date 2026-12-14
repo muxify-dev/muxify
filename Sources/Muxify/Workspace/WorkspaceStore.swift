@@ -1462,6 +1462,8 @@ final class WorkspaceStore {
     @ObservationIgnored private var dirtyBrowsers: [String: UUID] = [:]
     /// Windows whose `@muxify_open` we consumed and are clearing.
     @ObservationIgnored private var consumingOpen = Set<String>()
+    /// The Panes whose waiting start this App Window is typing, so a read before tmux clears the option types it once.
+    @ObservationIgnored private var startingPanes = Set<String>()
     @ObservationIgnored private var rememberedWindowID: String?
     @ObservationIgnored private var clientTTY: String?
     @ObservationIgnored private var lastStartedRead = 0
@@ -1836,6 +1838,7 @@ final class WorkspaceStore {
         removeChatViews()
         repositoryFacts.removeAll()
         consumingOpen.removeAll()
+        startingPanes.removeAll()
         agentStatuses.removeAll()
         readVisits = AgentReadVisits()
         readWindowID = nil
@@ -2135,6 +2138,7 @@ final class WorkspaceStore {
             moveFocusIntoWindow()
         }
         recordVisit()
+        startWaitingPanes(snapshot.panes)
         consumeOpenRequests()
         publishBrowserSocket(snapshot)
         updateOpenConsumer()
@@ -3468,6 +3472,20 @@ final class WorkspaceStore {
         browser(for: id).open(url)
     }
 
+    /// Types the start that Reopen left on each Pane of the Window that the Terminal shows (ADR 0136). The Terminal's
+    /// Client is in that Window by now, so a program that asks tmux which terminal shows it, as Claude Code does once at
+    /// its start, gets the answer.
+    private func startWaitingPanes(_ panes: [TmuxPane]) {
+        guard let window = readWindowID else { return }
+        for pane in panes where pane.windowID == window && !startingPanes.contains(pane.id) {
+            guard let start = AgentStart.pending(option: pane.pendingStart) else { continue }
+            startingPanes.insert(pane.id)
+            sendView(.startPending(pane: pane.id, command: start.command, agent: start.kind)) { [weak self] _ in
+                self?.startingPanes.remove(pane.id)
+            }
+        }
+    }
+
     /// Programs inside a Window open Tabs with
     /// `tmux set -w -t "$TMUX_PANE" @muxify_open <url>` (several URLs may be
     /// space-separated); we open them and clear the option.
@@ -3987,7 +4005,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
             true
         case .resizePane, .selectLayout, .setLastWindow, .setAgentUnread, .setBrowser, .clearOpenRequests,
              .setBrowserSocket, .activePane, .paneIsActive, .findInPane, .cancelFind, .capturePane, .sendKeys,
-             .newWindow, .killSession, .clientPane, .paste:
+             .newWindow, .killSession, .clientPane, .paste, .startPending:
             false
         }
     }

@@ -101,6 +101,15 @@ final class TopicWireTests: XCTestCase {
         XCTAssertNotEqual(config.interfaceFontSize, InterfaceFontSize(), "the rest of the Config loads")
     }
 
+    func testAPaneCarriesTheStartThatReopenLeftAndAnOlderHostsPaneHasNone() throws {
+        var pane = TmuxPane(id: "%3", windowID: "@1", command: "zsh", agent: "", agentStatus: "", unread: false)
+        pane.pendingStart = "claude --resume 'abc'"
+        let text = try json(pane)
+        XCTAssertTrue(text.contains(#""pending_start":"claude --resume 'abc'""#), text)
+        XCTAssertEqual(try JSONDecoder().decode(TmuxPane.self, from: Data(text.utf8)), pane)
+        XCTAssertEqual(try JSONDecoder().decode(TmuxPane.self, from: Data(#"{"id":"%3"}"#.utf8)).pendingStart, "")
+    }
+
     func testSessionDetailUsesNameBaseAndDirectoryRatherThanRepositoryIdentity() throws {
         let detail = TopicDetail(id: "a", label: "Fix", title: "Fix", slug: "fix", createdAt: nil, state: .live,
             sessions: [.init(id: "$2", name: "debug/fix", baseName: "debug", directory: "/work", worktree: nil, windows: [])])

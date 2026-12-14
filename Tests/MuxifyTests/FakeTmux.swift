@@ -12,6 +12,8 @@ import MuxifyTestSupport
 final class FakeTmux {
     private(set) var windows: [TmuxWindow] = []
     private(set) var panes: [TmuxPane] = []
+    /// Each command that `startPending` typed with Enter, with its Pane and the Agent whose start it recorded, in order.
+    private(set) var started: [(pane: String, command: String, agent: AgentKind?)] = []
     /// The Clients attached from outside the app: Terminals and other screens. The Listener is not one of them; a read
     /// lists it while the link listens.
     private(set) var clients: [TmuxClient] = []
@@ -215,6 +217,7 @@ final class FakeTmux {
         case "@muxify_agent_conversation": pane.agentConversation = value ?? ""
         case "@muxify_agent_transcript": pane.agentTranscript = value ?? ""
         case Tmux.agentUnreadOption: pane = pane.copy(unread: value == "1")
+        case Tmux.pendingStartOption: pane.pendingStart = value ?? ""
         default: throw Self.unmodelled(["set-option", "-p", option])
         }
         panes[at] = pane
@@ -347,6 +350,13 @@ final class FakeTmux {
             return ""
         case .sendKeys(let target, _, _, _):
             _ = try pane(target)
+            return ""
+        // `set-option -pqu` answers nothing for a Pane that is gone; then `send-keys` fails on it.
+        case .startPending(let target, let command, let agent):
+            let at = try pane(target)
+            panes[at].pendingStart = ""
+            started.append((panes[at].id, command, agent))
+            tell(.heard)
             return ""
         }
     }
@@ -651,6 +661,7 @@ extension TmuxPane {
         pane.resumeCommand = resumeCommand
         pane.resumePID = resumePID
         pane.agentAdapter = agentAdapter
+        pane.pendingStart = pendingStart
         return pane
     }
 }

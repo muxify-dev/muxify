@@ -538,7 +538,7 @@ class TmuxConnectionLink {
     }
 
     nonisolated func retire(flushing commands: [ViewCommand]) {
-        connection?.retire(flushing: commands.map(ViewCommandExecutor.arguments(for:)))
+        connection?.retire(flushing: commands.map { ViewCommandExecutor.arguments(for: $0) })
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.didRetire() }
         }

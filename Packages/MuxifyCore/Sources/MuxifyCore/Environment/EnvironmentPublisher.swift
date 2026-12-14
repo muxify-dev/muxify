@@ -846,7 +846,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
                            "pane_current_command", "pane_tty", Tmux.agentOption, Tmux.agentStatusOption,
                            Tmux.agentUnreadOption, Tmux.agentConversationOption, Tmux.agentLauncherOption,
                            Tmux.resumeCommandOption, Tmux.resumePIDOption, Tmux.agentAdapterOption,
-                           Tmux.agentStartingOption])
+                           Tmux.agentStartingOption, Tmux.pendingStartOption])
         return "#{S:\(session)#{W:\(window)#{P:\(pane)/}|}^}"
     }()
 }

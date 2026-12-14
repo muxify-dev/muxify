@@ -1536,9 +1536,10 @@
   },
   "topics_reopen_at_launch.ReopenAtLaunchOn.test_reopen_runs_a_panes_resume_command_and_resumes_an_agent_through_its_launcher": {
     "swift": [
-      "TopicServiceTests.testReopenRunsAPanesResumeCommandAndResumesAnAgentThroughItsLauncherInARealShell"
+      "TopicServiceTests.testReopenLeavesEachStartForTheTerminalWhichRunsAResumeCommandAndAnAgentsLauncherInARealShell",
+      "PendingStartTests.testAStartThatReopenLeftRunsOnceWhenTheTerminalShowsItsWindowAndNotBefore"
     ],
-    "asserts": "Reopen on a throwaway tmux server makes a real /bin/sh run the remembered Resume Command and the Agent's Launcher with '--resume abc'"
+    "asserts": "Reopen on a throwaway tmux server leaves each start on its Pane until the Terminal shows the Window, and then a real /bin/sh runs the remembered Resume Command and the Agent's Launcher with '--resume abc'"
   },
   "topics_session_order_sidebar.TopicsSessionOrderSidebar.test_move_up_keeps_the_users_order_in_the_record_and_sort_by_creation_ends_it": {
     "swift": [
