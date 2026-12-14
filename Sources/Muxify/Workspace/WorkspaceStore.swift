@@ -28,10 +28,13 @@ enum PeekKeeper: Equatable {
         }
     }
 
-    /// The trigger a peek key is matched as. A peek opened by a step shortcut keeps its modifiers down, so a peek
-    /// key pressed with them is matched without them: ⌃N pressed over ⌘⇧ is ⌃N.
+    /// The trigger a peek key is matched as. The keeper's modifiers stay down, so a peek key pressed with them is
+    /// matched without them: B pressed over ⌘⇧ or over the double tap's ⌃ is B.
     func peekKey(_ trigger: KeyTrigger) -> KeyTrigger {
-        guard case .shortcut(let held) = self, trigger.modifiers.isSuperset(of: held) else { return trigger }
+        let held = switch self {
+        case .cardModifier(let held), .shortcut(let held): held
+        }
+        guard trigger.modifiers.isSuperset(of: held) else { return trigger }
         return KeyTrigger(modifiers: trigger.modifiers.subtracting(held), key: trigger.key)
     }
 }
@@ -3686,8 +3689,9 @@ final class WorkspaceStore {
              .selectTab6, .selectTab7, .selectTab8, .selectTab9:
             if let selection = action.quickSwitchSelection { quickSwitch(selection) }
         case .toggleLastWindow: selectLastWindow()
-        case .peekNextCard: step(.topic, .next)
-        case .peekPrevCard: step(.topic, .previous)
+        case .peekNextCard: peekStep(.next)
+        case .peekPrevCard: peekStep(.previous)
+        case .peekToggleBench: toggleBench()
         case .selectNextWindow, .selectPrevWindow, .selectNextTopicWindow, .selectPrevTopicWindow,
              .selectNextSession, .selectPrevSession, .selectNextTopic, .selectPrevTopic:
             guard let step = action.step else { return }
@@ -3793,18 +3797,20 @@ final class WorkspaceStore {
     @discardableResult
     func performConfiguredShortcut(_ trigger: KeyTrigger) -> Bool {
         guard !isShuttingDown else { return false }
-        let keybinds = config.keybinds
-        var action = keybinds.action(for: trigger, focus: keyFocus)
-        if action == nil, case .held(let keeper) = sidebarPeek {
-            action = keybinds.action(for: keeper.peekKey(trigger), focus: keyFocus).flatMap { $0.actsOnlyInHeldPeek ? $0 : nil }
-        }
-        guard let action else { return false }
+        guard let action = heldPeekAction(for: trigger) ?? config.keybinds.action(for: trigger, focus: keyFocus) else { return false }
         // The peek keys belong to the held peek: without it the key goes on to the Terminal, the Browser or the menu.
         if action.actsOnlyInHeldPeek, !sidebarPeek.isHeld { return false }
         // The peek opens first, so the step shows its card in the peek.
         holdPeek(for: action, pressedAs: trigger)
         perform(action)
         return true
+    }
+
+    /// The peek key that `trigger` presses in the held peek, or nil. The held peek's keys win over every other key,
+    /// so ⇧⌘B over a step key's ⇧⌘ shows the Bench and does not toggle the Browser.
+    private func heldPeekAction(for trigger: KeyTrigger) -> ConfigAction? {
+        guard case .held(let keeper) = sidebarPeek else { return nil }
+        return config.keybinds.action(for: keeper.peekKey(trigger), focus: keyFocus).flatMap { $0.actsOnlyInHeldPeek ? $0 : nil }
     }
 
     private static let closeWindow = KeyTrigger(modifiers: .command, key: .character("w"))
@@ -3862,7 +3868,7 @@ final class WorkspaceStore {
         if palette.isOpen { receiveHintInput(.reset) }
     }
 
-    /// A key down in the App Window `window` that the open palette did not take. In order: the Sidebar peek, the Git View's keys, the
+    /// A key down in the App Window `window` that the open palette did not take. In order: the Sidebar peek and its keys, the Git View's keys, the
     /// find keys (not while an input method composes text), a palette's keybinding, the Config's keybinds. True when
     /// one of them took the key; false passes it on to the view with Focus and to the menu.
     func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
@@ -3871,6 +3877,7 @@ final class WorkspaceStore {
             sidebarPeek = .closed
             return true
         }
+        if heldPeekAction(for: trigger) != nil { return performConfiguredShortcut(trigger) }
         if currentGitView?.handle(trigger, in: window) == true { return true }
         let config = self.config
         if !composing, let action = config.findKeybinds.action(for: trigger), performFind(action) { return true }

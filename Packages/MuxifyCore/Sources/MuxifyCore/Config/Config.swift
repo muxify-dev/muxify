@@ -696,9 +696,11 @@ public struct Config: Equatable {
         #   # Topic. select_next_topic and select_prev_topic visit only cards
         #   # above the Bench line, including Pinned cards and Board Sessions,
         #   # even when the Bench shows. All four wrap and are unbound.
-        #   # peek_next_card and peek_prev_card step the same way, but act only
-        #   # while the held Sidebar peek is open. Otherwise the key goes on to
-        #   # the Terminal, the Browser or the menu.
+        #   # peek_next_card and peek_prev_card step the same way, and into a
+        #   # Bench that shows, but act only while the held Sidebar peek is open.
+        #   # peek_toggle_bench shows or hides the Bench in it. Press these over
+        #   # the held modifiers: they win over the other keybinds then.
+        #   # Otherwise the key goes on to the Terminal, the Browser or the menu.
         #   # The defaults:
         \(spell(ConfigAction.defaultSpelling, indent: "   "))
         #   # While a Command Palette is open, these act instead:

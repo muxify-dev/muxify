@@ -209,10 +209,11 @@ final class BenchTests: XCTestCase {
         let clock = VirtualScheduler()
         let store = store(on: FakeEnvironmentLink(), scheduler: clock)
         store.toggleSidebarRail()
-        let next = KeyTrigger(modifiers: .control, key: .character("n"))
-        let previous = KeyTrigger(modifiers: .control, key: .character("p"))
+        let next = KeyTrigger(modifiers: [], key: .character("n"))
+        let previous = KeyTrigger(modifiers: [], key: .character("p"))
         XCTAssertEqual(store.config.keybinds.triggers[.peekNextCard], [next], "the defaults")
         XCTAssertEqual(store.config.keybinds.triggers[.peekPrevCard], [previous])
+        XCTAssertEqual(store.config.keybinds.triggers[.peekToggleBench], [KeyTrigger(modifiers: [], key: .character("b"))])
         XCTAssertFalse(store.performConfiguredShortcut(next), "without a peek the key goes on to the Terminal")
         store.sidebarPeek = .hover
         XCTAssertFalse(store.performConfiguredShortcut(next), "a hover peek is no held peek")
@@ -309,16 +310,78 @@ final class BenchTests: XCTestCase {
         let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: cmd+shift+right_bracket}")
         store.toggleSidebarRail()
         let chord: KeyTrigger.Modifiers = [.command, .shift]
-        XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: [.command, .shift, .control], key: .character("n"))))
+        XCTAssertFalse(store.handleKey(KeyTrigger(modifiers: chord, key: .character("x")), in: nil))
         store.receiveModifiers(chord)
         XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord, key: .character("]"))))
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .character("n")), in: nil), "N over the chord")
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .character("p")), in: nil))
+        XCTAssertFalse(store.handleKey(KeyTrigger(modifiers: chord, key: .character("x")), in: nil))
         store.receiveModifiers(chord.union(.control))
         XCTAssertEqual(store.sidebarPeek, .held(.shortcut(chord)), "Control on top of the chord keeps the peek")
-        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("n"))))
-        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("p"))))
-        XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("x"))))
+        XCTAssertFalse(store.handleKey(KeyTrigger(modifiers: chord.union(.control), key: .character("n")), in: nil),
+                       "⌃N over the chord is no peek key now")
         store.receiveModifiers(.control)
         XCTAssertEqual(store.sidebarPeek, .closed)
+    }
+
+    @MainActor
+    func testThePeekKeysWinOverThePaletteKeysAndTheKeybindsOfTheKeepersModifiers() {
+        let clock = VirtualScheduler()
+        let (_, store) = boardStore(records, above: 2, config: "keybindings: {select_next_topic: cmd+shift+right_bracket}",
+                                    scheduler: clock)
+        store.toggleSidebarRail()
+        let chord: KeyTrigger.Modifiers = [.command, .shift]
+        store.receiveModifiers(chord)
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .character("]")), in: nil))
+        XCTAssertEqual(store.board.isBenchShown, false)
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .character("b")), in: nil))
+        XCTAssertEqual(store.board.isBenchShown, true, "B over the chord shows the Bench in the peek")
+        XCTAssertEqual(store.sidebarPeek, .held(.shortcut(chord)), "the peek stays held")
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .character("p")), in: nil))
+        XCTAssertFalse(store.palette.isOpen, "⇧⌘P in the peek is P, not Commands")
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .character("b")), in: nil))
+        XCTAssertEqual(store.board.isBenchShown, false, "B again hides the Bench")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed)
+
+        doubleTap(store, clock)
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: .control, key: .character("b")), in: nil))
+        XCTAssertEqual(store.board.isBenchShown, true, "⌃B over the double tap's ⌃ is B")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.board.isBenchShown, false, "the next peek starts with the Bench hidden")
+        XCTAssertFalse(store.handleKey(KeyTrigger(modifiers: .control, key: .character("b")), in: nil),
+                       "with no peek ⌃B goes on to the Terminal")
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: chord, key: .character("p")), in: nil))
+        XCTAssertTrue(store.palette.isOpen, "with no peek ⇧⌘P opens Commands")
+    }
+
+    @MainActor
+    func testWhileTheBenchShowsInThePeekThePeekKeysStepThroughTheBenchedCards() {
+        let clock = VirtualScheduler()
+        let (_, store) = boardStore(records, above: 2, scheduler: clock)
+        store.toggleSidebarRail()
+        let next = KeyTrigger(modifiers: .control, key: .character("n"))
+        let previous = KeyTrigger(modifiers: .control, key: .character("p"))
+        let location = { store.board.activeTopic?.quickSwitchTarget }
+        doubleTap(store, clock)
+        store.quickSwitch(.card(3))
+        XCTAssertEqual(location(), .topic("b"), "the last card above the Bench line")
+        XCTAssertTrue(store.handleKey(next, in: nil))
+        XCTAssertEqual(location(), .topic("pinned"), "with the Bench hidden the step wraps at the Bench line")
+        XCTAssertTrue(store.handleKey(previous, in: nil))
+        XCTAssertEqual(location(), .topic("b"))
+        XCTAssertTrue(store.handleKey(KeyTrigger(modifiers: .control, key: .character("b")), in: nil))
+        XCTAssertTrue(store.handleKey(next, in: nil))
+        XCTAssertEqual(location(), .topic("c"), "N goes on to the first Benched card")
+        XCTAssertTrue(store.handleKey(next, in: nil))
+        XCTAssertEqual(location(), .topic("d"))
+        XCTAssertTrue(store.handleKey(next, in: nil))
+        XCTAssertEqual(location(), .topic("pinned"), "the step wraps after the last Benched card")
+        XCTAssertTrue(store.handleKey(previous, in: nil))
+        XCTAssertEqual(location(), .topic("d"), "P goes back into the Bench")
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
+        store.step(.topic, .next)
+        XCTAssertEqual(location(), .topic("pinned"), "Show Next Topic still stops at the Bench line")
     }
 
     @MainActor

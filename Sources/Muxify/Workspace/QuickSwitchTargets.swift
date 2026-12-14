@@ -40,7 +40,7 @@ extension ConfigAction {
     }
 
     /// The peek keys act only while the held Sidebar peek is open.
-    var actsOnlyInHeldPeek: Bool { self == .peekNextCard || self == .peekPrevCard }
+    var actsOnlyInHeldPeek: Bool { self == .peekNextCard || self == .peekPrevCard || self == .peekToggleBench }
 
     var step: (level: StepLevel, direction: StepDirection)? {
         switch self {
@@ -93,6 +93,8 @@ struct QuickSwitchTargets {
     let sessions: [QuickSwitchTarget]
     /// Pinned cards and the other cards above the Bench line, including Board Sessions.
     let topics: [QuickSwitchTarget]
+    /// The cards the peek keys go through: `topics`, and the Benched cards after them while the Bench shows.
+    var peekCards: [QuickSwitchTarget] = []
 
     func target(for selection: QuickSwitchSelection) -> QuickSwitchTarget? {
         let targets: [QuickSwitchTarget]
@@ -114,6 +116,16 @@ struct QuickSwitchTargets {
         case .session: sessions
         case .topic: topics
         }
+        return Self.step(through: targets, direction, from: current)
+    }
+
+    /// A step of the peek keys. While the Bench shows, it goes on past the Bench line through the Benched cards.
+    func peekStep(_ direction: StepDirection, from current: QuickSwitchTarget?) -> QuickSwitchTarget? {
+        Self.step(through: peekCards, direction, from: current)
+    }
+
+    private static func step(through targets: [QuickSwitchTarget], _ direction: StepDirection,
+                             from current: QuickSwitchTarget?) -> QuickSwitchTarget? {
         guard !targets.isEmpty else { return nil }
         guard let index = current.flatMap(targets.firstIndex(of:)) else {
             return direction == .next ? targets.first : targets.last
@@ -126,8 +138,10 @@ struct QuickSwitchTargets {
 extension QuickSwitchTargets {
     init(model: BoardModel, sessions: [SessionGroup], windows: [TmuxWindow], tabIDs: [UUID]) {
         // No Topic Sessions get no number: the Board shows at most one of them, and only while it is open.
-        // Numbered jumps can reach a visible Benched card. Topic steps always stop at the Bench line.
+        // Numbered jumps can reach a visible Benched card. Topic steps always stop at the Bench line; the peek keys
+        // go on to the Benched cards while the Bench shows.
         let cards: [QuickSwitchTarget] = model.list.compactMap { $0.cardID?.quickSwitchTarget }
+        let topics = model.rowsAboveBenchLine.compactMap { $0.id.quickSwitchTarget }
         let allSessions = sessions.map { QuickSwitchTarget.session($0.id) }
         let sessionWindows = windows.map { QuickSwitchTarget.window($0.id) }
         let shown = model.mode == .board ? Self.sessions(of: model) : nil
@@ -135,7 +149,7 @@ extension QuickSwitchTargets {
         self.init(cards: model.mode == .board ? cards : allSessions, windows: sessionWindows,
                   topicWindows: topicWindows ?? shown.map { $0.flatMap(\.windows).map { .window($0.id) } } ?? sessionWindows,
                   tabs: tabIDs.map { .tab($0) }, sessions: shown.map { $0.map { .session($0.id.session) } } ?? allSessions,
-                  topics: model.rowsAboveBenchLine.compactMap { $0.id.quickSwitchTarget })
+                  topics: topics, peekCards: model.mode == .board && model.isBenchShown == true ? cards : topics)
     }
 
     /// The Sessions the Active Topic's card shows. No Topic has no card, so it gives its Sessions that have no
@@ -210,6 +224,11 @@ extension WorkspaceStore {
 
     func step(_ level: StepLevel, _ direction: StepDirection) {
         if let target = stepTarget(level, direction) { go(to: target) }
+    }
+
+    /// A peek key's step from the Active Topic's card, into the Benched cards while the Bench shows in the peek.
+    func peekStep(_ direction: StepDirection) {
+        if let target = quickSwitchTargets.peekStep(direction, from: board.activeTopic?.quickSwitchTarget) { go(to: target) }
     }
 
     private func go(to target: QuickSwitchTarget) {

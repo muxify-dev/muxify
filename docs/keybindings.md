@@ -109,8 +109,9 @@ select the next or previous Tab, so Windows and Tabs share their step keys.
 | `select_prev_session` | Unbound | Go to the previous Session the Sidebar shows, wrapping to the last. In the Board view, only the Active Topic's Sessions take part |
 | `select_next_topic` | Unbound | Go to the next card above the Bench line, wrapping to the first. Include Pinned cards and Board Sessions in Board order. Skip Benched Topics even when the Bench shows. From the Bench, start at the first card. This works in both Sidebar modes |
 | `select_prev_topic` | Unbound | Use the same cards in reverse order. From the first card or the Bench, go to the last card above the line |
-| `peek_next_card` | ⌃N | While the held Sidebar peek is open, go to the next card, as `select_next_topic` does. The peek stays open. When no held peek is open, the key goes on to the Terminal, the Browser or the menu |
-| `peek_prev_card` | ⌃P | While the held Sidebar peek is open, go to the previous card, as `select_prev_topic` does |
+| `peek_next_card` | N | While the held Sidebar peek is open, go to the next card, as `select_next_topic` does. While the Bench shows in the peek, go on through the Benched cards too. The peek stays open. When no held peek is open, the key goes on to the Terminal, the Browser or the menu |
+| `peek_prev_card` | P | While the held Sidebar peek is open, go to the previous card, as `select_prev_topic` does. While the Bench shows in the peek, go back through the Benched cards too |
+| `peek_toggle_bench` | B | While the held Sidebar peek is open, show or hide the Bench in it. The peek stays held |
 
 The default [Command Palettes](configuration.md#command-palettes) are
 **Commands** on ⌘⇧P and **Go to…** on ⌘P. `open_switcher` is gone.
@@ -269,8 +270,9 @@ keybindings:
   select_prev_session: ctrl+cmd+up
   select_next_topic: ctrl+alt+cmd+down
   select_prev_topic: ctrl+alt+cmd+up
-  peek_next_card: ctrl+n
-  peek_prev_card: ctrl+p
+  peek_next_card: n
+  peek_prev_card: p
+  peek_toggle_bench: b
 ```
 
 Triggers use Ghostty-style names: `cmd`, `ctrl`, `alt` (Option), and `shift`,
@@ -324,7 +326,10 @@ The second press opens the peek at once. The default modifier is Control. A pres
 or a tap with a key, another modifier or a click in it, does not count. The second press must start within 0.4 seconds.
 [`sidebar.peek_double_tap`](configuration.md#use-the-sidebar-rail) changes the limits. The peek starts at the top, even with hold Hints off.
 Scroll to see any cards that do not fit. Press a card key to move the Location mark without scrolling the list.
-While the peek is open, `peek_next_card` (⌃N) and `peek_prev_card` (⌃P) go to the next and previous card, as the Topic steps do. The mark moves and the peek stays open.
+While the peek is open, it has its own keys. Press them with the modifiers still down: Muxify takes off the modifiers that keep the peek open.
+`peek_next_card` (N) and `peek_prev_card` (P) go to the next and previous card, as the Topic steps do. The mark moves and the peek stays open.
+`peek_toggle_bench` (B) shows or hides the Bench in the peek. While the Bench shows, N and P step through the Benched cards too.
+In the held peek these keys win over the other keybinds: ⇧⌘B over ⇧⌘ shows the Bench, also when `toggle_browser` is ⇧⌘B. Focus stays where it is.
 Show Next Topic and Show Previous Topic also open this peek when a key that has modifiers presses them, such as ⇧⌘] in a Config that binds it.
 Muxify goes to the card and keeps the peek open while you hold the key's modifiers, so the next press steps again with the list in view.
 The peek keys work in this peek too. In Sessions mode this peek shows the Board, and while it is open the card keys (⌃1 … ⌃9) and the peek keys go to the Board's cards. When it closes, the Sidebar shows Sessions again.

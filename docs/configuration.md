@@ -1855,7 +1855,7 @@ A card that the pointer is on has a dashed border too.
 
 On the rail, in the Board or in Sessions, tap Control and press it again, keeping it down, to look. The
 second press opens the peek at once. Press a number
-to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. ⌃N and ⌃P step to the next and previous card while the peek is open (`peek_next_card` and `peek_prev_card`). A key bound to `select_next_topic` or `select_prev_topic` that has modifiers goes to the card and opens the same peek, which stays open while you hold those modifiers. If you change the
+to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. While the peek is open, press N and P with Control still down to step to the next and previous card (`peek_next_card` and `peek_prev_card`), and B to show or hide the Bench (`peek_toggle_bench`). While the Bench shows, N and P step through the Benched cards too. A key bound to `select_next_topic` or `select_prev_topic` that has modifiers goes to the card and opens the same peek, which stays open while you hold those modifiers. If you change the
 card bindings, use the exact modifiers of a card binding instead. This
 works even with `hints.hold_delay: false`.
 

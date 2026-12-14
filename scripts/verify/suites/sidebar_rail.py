@@ -93,12 +93,18 @@ class SidebarRail(unittest.TestCase):
         s.act('action', 'quick-switch-input', 'Press ⌃3')
         s.wait_rows(lambda rs: s.row('rail-cell-3', rs).get('accessibilityValue') == 'selected'
                     and shows_all_cards(rs), 'the jump to card 3 did not keep all four cards in view')
-        s.act('action', 'quick-switch-input', 'Press ⌃N')
+        s.act('action', 'quick-switch-input', 'Press N')
         s.wait_rows(lambda rs: s.row('rail-cell-4', rs).get('accessibilityValue') == 'selected'
-                    and shows_all_cards(rs), 'the peek key ⌃N did not step to card 4 inside the open peek')
-        s.act('action', 'quick-switch-input', 'Press ⌃P')
+                    and shows_all_cards(rs), 'the peek key N did not step to card 4 inside the open peek')
+        s.act('action', 'quick-switch-input', 'Press P')
         s.wait_rows(lambda rs: s.row('rail-cell-3', rs).get('accessibilityValue') == 'selected'
-                    and shows_all_cards(rs), 'the peek key ⌃P did not step back to card 3')
+                    and shows_all_cards(rs), 'the peek key P did not step back to card 3')
+        s.act('action', 'quick-switch-input', 'Press B')
+        s.wait_rows(lambda rs: s.has('topic-later', rs) and s.has('sidebar-peek', rs),
+                    'the peek key B did not show the Bench in the held peek')
+        s.act('action', 'quick-switch-input', 'Press B')
+        s.wait_rows(lambda rs: not s.has('topic-later', rs) and shows_all_cards(rs),
+                    'the peek key B did not hide the Bench again')
         s.act('action', 'quick-switch-input', 'Release modifiers')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'release left the temporary peek open')
         s.act('action', 'quick-switch-input', 'Double tap Control')
@@ -149,9 +155,9 @@ class SidebarRail(unittest.TestCase):
         s.act('action', 'quick-switch-input', 'Press ⌃3')
         s.wait_rows(lambda rs: s.row('rail-cell-3', rs).get('accessibilityValue') == 'selected' and shows_all_cards(rs),
                     '⌃3 in the Board peek did not go to the Board card 3')
-        s.act('action', 'quick-switch-input', 'Press ⌃N')
+        s.act('action', 'quick-switch-input', 'Press N')
         s.wait_rows(lambda rs: s.row('rail-cell-4', rs).get('accessibilityValue') == 'selected' and shows_all_cards(rs),
-                    '⌃N in the Board peek did not step to card 4')
+                    'N in the Board peek did not step to card 4')
         s.act('action', 'quick-switch-input', 'Press ⌃1')
         s.wait_shown(second)
         s.act('action', 'quick-switch-input', 'Release modifiers')
