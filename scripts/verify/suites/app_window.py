@@ -163,6 +163,8 @@ exec /bin/sh -c "$command"
     @e2e('drawing:shell')
     def test_the_window_parts_are_where_the_swiftui_shell_put_them(self):
         self.addCleanup(self.choose_if_shown, 'Browser', 'Hide Browser')
+        # The item is enabled once the App Window has its current Window, which can come after the launch returns.
+        wait(lambda: (self.item('Browser', 'Show Browser') or {}).get('enabled'), 'Browser › Show Browser is not enabled', seconds=10)
         self.s.act('menu', path=['Browser', 'Show Browser'])
         for name, row in [
             ('with the Browser shown, each part is where it was recorded', self.parts_are_where_they_were_recorded),
