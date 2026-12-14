@@ -85,7 +85,8 @@ final class SidebarRenderingTests: XCTestCase {
         waitForTheMainQueue()
         let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: image)
-        let row = 1
+        // The middle of the 1 pt border, at any backing scale: row 0 at 1x (CI), row 1 at 2x.
+        let row = image.pixelsHigh / Int(host.bounds.height) / 2
         var runs = 0
         var inside = false
         for x in (image.pixelsWide / 8)..<(image.pixelsWide * 7 / 8) {
