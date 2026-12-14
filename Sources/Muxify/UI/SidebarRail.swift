@@ -82,7 +82,7 @@ struct SidebarRail: View {
         .coordinateSpace(name: "sidebar-rail")
         .modifier(SidebarSelection(store: store))
         .contentShape(Rectangle())
-        .onHover { pointer.overRail($0, store: store) }
+        .onSidebarHover { pointer.overRail($0, store: store) }
         .onChange(of: store.sidebarPeek) { _, peek in
             if peek == .closed {
                 hovered = nil
@@ -128,7 +128,7 @@ private struct CellPosition: ViewModifier {
             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("sidebar-rail")).minY } action: {
                 tops[target] = $0
             }
-            .onHover { inside in
+            .onSidebarHover { inside in
                 if inside { hovered = target }
             }
             .onDisappear { tops[target] = nil }
@@ -189,7 +189,7 @@ private struct RailCell<Menu: View>: View {
                 .disabled(store.changingTopic)
             }
         }
-        .onHover { hovering = $0 }
+        .onSidebarHover { hovering = $0 }
     }
 
     private func pin(_ card: WorkspaceStore.ActionCard, pinned: Bool) -> some View {
