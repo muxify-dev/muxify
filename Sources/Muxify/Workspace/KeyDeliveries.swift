@@ -5,7 +5,8 @@ import AppKit
 /// second delivery as a new press: the Hints and the double tap would then wait for a key up that never comes.
 @MainActor
 enum KeyDeliveries {
-    private static let seen = NSHashTable<NSEvent>.weakObjects()
+    /// By identity: `NSEvent.isEqual` compares the event's values, so another press of the same key would match.
+    private static let seen = NSHashTable<NSEvent>(options: [.weakMemory, .objectPointerPersonality])
 
     /// True the first time the app delivers `event`, and records it.
     static func isFirst(_ event: NSEvent) -> Bool {

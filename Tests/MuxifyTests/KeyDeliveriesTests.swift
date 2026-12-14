@@ -55,4 +55,15 @@ final class KeyDeliveriesTests: XCTestCase {
         try doubleTapControl(app, in: window)
         XCTAssertEqual(app.store.sidebarPeek, .held(.cardModifier(.control)))
     }
+
+    /// Another press of the same key is a new `NSEvent` with the same values, and a new press.
+    func testAnotherPressOfTheSameKeyIsANewPress() throws {
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let presses = try (0..<50).map { _ in try event(.keyDown, in: window, characters: "n", keyCode: 0x2D) }
+        for press in presses {
+            XCTAssertTrue(KeyDeliveries.isFirst(press))
+            XCTAssertFalse(KeyDeliveries.isFirst(press), "the same event delivered again is no press")
+        }
+    }
 }
