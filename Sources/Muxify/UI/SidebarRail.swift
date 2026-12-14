@@ -1,6 +1,16 @@
 import MuxifyCore
 import SwiftUI
 
+extension SidebarPeek {
+    func boardAnchor(hovered: QuickSwitchTarget?, location: QuickSwitchTarget?) -> PeekAnchor? {
+        switch self {
+        case .closed, .held: nil
+        case .hover: hovered.map { PeekAnchor(target: $0, top: 0) }
+        case .pinned: location.map { PeekAnchor(target: $0, top: 0) }
+        }
+    }
+}
+
 struct SidebarRail: View {
     let store: WorkspaceStore
     let peekWidth: CGFloat
@@ -15,8 +25,7 @@ struct SidebarRail: View {
 
     private var anchor: PeekAnchor? {
         if store.shownSidebarMode == .board {
-            guard let target = store.sidebarPeek == .hover ? hovered : location else { return nil }
-            return PeekAnchor(target: target, top: 0)
+            return store.sidebarPeek.boardAnchor(hovered: hovered, location: location)
         }
         let target = store.sidebarPeek == .hover ? hovered ?? location : location
         guard let target, let top = tops[target] else { return nil }

@@ -85,6 +85,8 @@ private struct PeekContent: View {
 
     var body: some View {
         SidebarView(store: store, fontFamily: store.config.sidebarFontFamily)
+            // A hold can take over a hover peek. Start with a fresh scroll position and no hover mark.
+            .id(store.sidebarPeek == .held)
             .padding(.top, store.board.showsToggle ? 30 : 0)
             .chrome(theme: store.theme, material: .sidebar)
             .environment(\.peekAnchor, anchor)

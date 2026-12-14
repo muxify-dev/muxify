@@ -315,6 +315,11 @@ Each Hint shows the trigger from the current Config. Its modifiers must match ex
 For example, holding Control does not show a shortcut that needs Control and Command.
 Letter remaps and multiple triggers appear as configured. Terminal Hints show numeric triggers only.
 
+On the Board rail, hold the card modifier alone for 0.35 seconds to see the cards above the Bench line.
+The default modifier is Control. The peek starts at the top, even with hold Hints off.
+Scroll to see any cards that do not fit. Press a card key to move the Location mark without scrolling the list.
+Release the modifier to close the peek.
+
 Card positions follow Pinned Topics, then other open Topics. No Topic Sessions have no position.
 In Sessions mode, they follow the Session cards. The Agents section has no Hints.
 Jump To a Dormant Topic Reopens it when it remembers a Session, and shows its empty Topic view when it does not.
