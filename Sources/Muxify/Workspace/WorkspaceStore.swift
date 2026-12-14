@@ -3853,6 +3853,7 @@ final class WorkspaceStore {
             receiveHintInput(.keyUp(event.keyCode))
             return event
         }
+        guard KeyDeliveries.isFirst(event) else { return event }
         receiveHintInput(.keyDown(event.keyCode))
         guard let trigger = KeyTrigger(event) else { return event }
         if palette.handle(trigger, in: event) { return nil }
