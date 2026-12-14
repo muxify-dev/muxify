@@ -51,8 +51,9 @@ struct StackLayout<ID: Hashable> {
     /// scroll in alone, such as the Bench under the line, while the slots up to the fixed ones stay. Zero in a list
     /// with one scroll, so every top, landing and bound is in the terms of the screen.
     var areaScroll: CGFloat = 0
-    /// Items that are dividers, such as the Bench line: a card lands next to a card on either side of one, never next to
-    /// the divider, and one moves among the cards. Like a fixed slot, an item of this set ends the area that scrolls alone.
+    /// Items that are dividers, such as the Bench line: a card that crosses one lands next to it on the far side, or
+    /// next to a card there, and one moves among the cards. Like a fixed slot, an item of this set ends the area that
+    /// scrolls alone.
     var dividerItems: Set<ID> = []
 
     private func isDivider(_ slot: StackSlot<ID>) -> Bool {
@@ -79,19 +80,24 @@ struct StackLayout<ID: Hashable> {
     /// Where `id` lands with the pointer at `probe`, a y in the stack: before the first item above it whose middle the
     /// probe passed, after the last item below it whose middle the probe passed, or nil at its own place. The probe is
     /// the pointer, not an edge of the item, so a tall item and a short one land at the same pointer position.
-    /// A fixed slot or a divider is no place to land, so the item passes it as it passes the gap between two items:
-    /// across a divider, it lands next to a card there as it does on its own side.
+    /// A fixed slot is no place to land, so the item passes it as it passes the gap between two items. Past the middle
+    /// of a divider, with no item on its far side passed yet, the item lands next to the divider on that side: last
+    /// above it from below, first below it from above. Past an item there, it lands next to that item.
     func placement(of id: ID, at probe: CGFloat, in order: [StackSlot<ID>]) -> DropPlacement<ID>? {
         guard let index = order.firstIndex(of: .item(id)) else { return nil }
         let middle = { (slot: StackSlot<ID>) in self.top(of: slot, in: order) + self.height(slot) / 2 }
         let isAnchor = { (slot: StackSlot<ID>) in slot.item != nil && !self.isDivider(slot) }
-        if let passed = order[..<index].first(where: { isAnchor($0) && probe < middle($0) })?.item {
-            return .before(passed)
+        let lines = dividerItems.contains(id) ? [] : order.indices.filter { isDivider(order[$0]) }
+        let above = order[..<index].firstIndex { isAnchor($0) && probe < middle($0) }
+        if let line = lines.last(where: { $0 < index }), probe < middle(order[line]), above.map({ $0 > line }) ?? true {
+            return order[..<line].last(where: isAnchor).map { .after($0.item!) } ?? .before(order[line].item!)
         }
-        if let passed = order[(index + 1)...].last(where: { isAnchor($0) && probe > middle($0) })?.item {
-            return .after(passed)
+        if let above { return .before(order[above].item!) }
+        let below = order[(index + 1)...].lastIndex { isAnchor($0) && probe > middle($0) }
+        if let line = lines.first(where: { $0 > index }), probe > middle(order[line]), below.map({ $0 < line }) ?? true {
+            return order[(line + 1)...].first(where: isAnchor).map { .before($0.item!) } ?? .after(order[line].item!)
         }
-        return nil
+        return below.map { .after(order[$0].item!) }
     }
 
     /// Whether the card `id`, with the pointer at `probe`, is past the middle of a divider that it stands on one side
@@ -138,9 +144,9 @@ struct ItemPlace: Equatable {
 /// The drag of a list's items. A press that moves a few points lifts the item at once, and a press that lets go before
 /// that is a click. The lifted item follows the pointer, and the items it passes slide aside to leave a placeholder
 /// where it would land. Let go, it glides into the placeholder and stays there until the list shows the new order, so
-/// nothing jumps. A list with a divider, such as the Bench line, treats it as no place to land: the lifted item that
-/// crosses it lands next to an item on the other side as it does on its own. A list holds one for all its items, since
-/// only one item moves at a time.
+/// nothing jumps. A list with a divider, such as the Bench line, lets the lifted item cross it: past its middle, the
+/// item lands next to it on the other side, or next to the item it passed there. A list holds one for all its items,
+/// since only one item moves at a time.
 @MainActor @Observable
 final class ListDrag<ID: Hashable> {
     enum Phase: Equatable {
@@ -193,7 +199,7 @@ final class ListDrag<ID: Hashable> {
     @ObservationIgnored private var grab: CGFloat = 0
 
     /// `spacing` is the room between two items in the list's stack. `dividerItems` are the items that divide the list, such
-    /// as the Bench line, which the user can drag: a card lands next to a card across one, and one lands between cards.
+    /// as the Bench line, which the user can drag: a card lands next to one on its far side, and one lands between cards.
     init(spacing: CGFloat, dividerItems: Set<ID> = []) {
         layout = StackLayout(heights: [:], spacing: spacing, dividerItems: dividerItems)
     }

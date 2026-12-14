@@ -21,6 +21,14 @@ final class PeekGestureTests: XCTestCase {
         XCTAssertEqual(gesture.phase, .idle)
     }
 
+    func testAKeyThatOnlyMacOSSawSpoilsThePress() {
+        _ = send(.modifiers(.control), at: 0)
+        _ = send(.unseenKey, at: 0.1)
+        _ = send(.modifiers([]), at: 0.1)
+        XCTAssertEqual(gesture.phase, .idle)
+        XCTAssertNil(send(.modifiers(.control), at: 0.2), "the press with a key in it counted as a tap")
+    }
+
     func testLimitsAreInclusive() {
         _ = send(.modifiers(.control), at: 0)
         _ = send(.modifiers([]), at: 0.3)

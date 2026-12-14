@@ -80,7 +80,7 @@ struct SidebarRail: View {
                             } else if board.sessionsEnabled {
                                 ForEach(Array(store.sessions.enumerated()), id: \.element.id) { index, session in
                                     let state = store.sessionCardState(session, showsAllRows: false)
-                                    RailCell(store: store, hint: index + 1, title: state.formatted.title,
+                                    RailCell(hint: index + 1, title: state.formatted.title,
                                              mark: state.mark, selected: state.holdsSelection,
                                              go: { store.goToSession(session.id) }) { _ in
                                         SessionCardMenu(store: store, state: state).body
@@ -129,7 +129,7 @@ struct SidebarRail: View {
             boardCell(row, hint: nil, board: board)
         } else if case .session(let id) = target, let session = store.sessions.first(where: { $0.id == id }) {
             let state = store.sessionCardState(session, showsAllRows: false)
-            RailCell(store: store, hint: nil, title: state.formatted.title, mark: state.mark, selected: state.holdsSelection,
+            RailCell(hint: nil, title: state.formatted.title, mark: state.mark, selected: state.holdsSelection,
                      go: { store.goToSession(session.id) }) { _ in
                 SessionCardMenu(store: store, state: state).body
             }
@@ -139,8 +139,8 @@ struct SidebarRail: View {
     @ViewBuilder
     private func boardCell(_ row: BoardModel.Row, hint: Int?, board: BoardModel) -> some View {
         let state = store.topicCardState(row, titles: board.titles, holdsSelection: row.id == board.activeTopic, showsAllRows: false)
-        RailCell(store: store, hint: hint, title: state.formatted.title, mark: row.mark, selected: state.holdsSelection,
-                 row: row, go: { store.goToTopic(row.id) }) { accessibility in
+        RailCell(hint: hint, title: state.formatted.title, mark: row.mark, selected: state.holdsSelection,
+                 go: { store.goToTopic(row.id) }) { accessibility in
             if case .session(let id) = row.id {
                 BoardSessionMenu(store: store, state: state, boardSession: id, steps: board.steps(of: row.id)).body
             } else {
@@ -167,16 +167,13 @@ private struct CellPosition: ViewModifier {
 }
 
 private struct RailCell<Menu: View>: View {
-    let store: WorkspaceStore
     /// The card key's number; nil for an open card under the Bench line, which has none.
     let hint: Int?
     let title: String
     let mark: CardMark?
     let selected: Bool
-    var row: BoardModel.Row?
     let go: () -> Void
     @ViewBuilder var menu: (Bool) -> Menu
-    @State private var hovering = false
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -202,45 +199,8 @@ private struct RailCell<Menu: View>: View {
         .accessibilityIdentifier("rail-cell-\(key)")
         .accessibilityActions { menu(true) }
         .contextMenu { menu(false) }
-        .overlay(alignment: .trailing) {
-            if let row {
-                VStack(spacing: 0) {
-                    if case .topic(let id) = row.id {
-                        pin(.topic(id), pinned: row.isPinned)
-                        Spacer(minLength: 0)
-                        corner("checkmark", label: "Settle", id: "rail-settle-\(key)") {
-                            store.presentSettleTopic(id)
-                        }
-                    } else if case .session(let id) = row.id {
-                        pin(.boardSession(id), pinned: row.isPinned)
-                        Spacer(minLength: 0)
-                    }
-                }
-                .padding(2)
-                .disabled(store.changingTopic)
-            }
-        }
-        .onSidebarHover { hovering = $0 }
     }
 
     /// The identifier part of the cell: its number, or "below" for an open card under the Bench line.
     private var key: String { hint.map(String.init) ?? "below-\(title)" }
-
-    private func pin(_ card: WorkspaceStore.ActionCard, pinned: Bool) -> some View {
-        corner(pinned ? "pin.fill" : "pin", label: pinned ? "Unpin" : "Pin", id: "rail-pin-\(key)") {
-            store.pin(card, !pinned)
-        }
-    }
-
-    private func corner(_ image: String, label: String, id: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: image).font(.system(size: 9, weight: .medium))
-                .foregroundStyle(hovering ? Color.primary : Color.clear)
-                .frame(width: 12, height: 12)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("\(label) \(title)")
-        .accessibilityIdentifier(id)
-    }
 }

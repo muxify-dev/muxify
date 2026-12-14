@@ -446,14 +446,14 @@ final class AppWindowsTests: XCTestCase {
             try (Self.config + "\nkeybindings:\n  new_app_window: cmd+n\n")
                 .write(toFile: path, atomically: true, encoding: .utf8)
             windows.configStore.reload()
-            XCTAssertNil(first.handleKeyEvent(commandN))
+            XCTAssertNil(first.handleKeyEvent(try again(commandN)))
             XCTAssertEqual(opened.count, 2)
 
             try (Self.config + "\nkeybindings:\n  new_app_window: []\n  toggle_sidebar: cmd+shift+n\n")
                 .write(toFile: path, atomically: true, encoding: .utf8)
             windows.configStore.reload()
             let wasVisible = first.sidebarVisible
-            XCTAssertNil(first.handleKeyEvent(commandShiftN))
+            XCTAssertNil(first.handleKeyEvent(try again(commandShiftN)))
             XCTAssertEqual(first.sidebarVisible, !wasVisible)
             XCTAssertEqual(opened.count, 2)
         }
@@ -543,15 +543,16 @@ final class AppWindowsTests: XCTestCase {
             try (Self.config + "\nkeybindings:\n  focus_terminal: [ctrl+cmd+t, cmd+backquote]\n")
                 .write(toFile: path, atomically: true, encoding: .utf8)
             windows.configStore.reload()
-            XCTAssertTrue(first.handleKeyEvent(controlBackquote) === controlBackquote)
+            let controlBackquoteAgain = try again(controlBackquote)
+            XCTAssertTrue(first.handleKeyEvent(controlBackquoteAgain) === controlBackquoteAgain)
             let remapped = try keyEvent(window: native, flags: [.control, .command], characters: "t", keyCode: 0x11)
             XCTAssertNil(first.handleKeyEvent(remapped))
-            XCTAssertNil(first.handleKeyEvent(commandBackquote), "An explicit binding may reclaim the old shortcut")
+            XCTAssertNil(first.handleKeyEvent(try again(commandBackquote)), "An explicit binding may reclaim the old shortcut")
 
             try (Self.config + "\nkeybindings:\n  focus_terminal: []\n")
                 .write(toFile: path, atomically: true, encoding: .utf8)
             windows.configStore.reload()
-            for event in [controlBackquote, commandBackquote, reverseCycle, remapped] {
+            for event in try [controlBackquote, commandBackquote, reverseCycle, remapped].map(again) {
                 XCTAssertTrue(first.handleKeyEvent(event) === event, "No hardcoded fallback after disabling")
             }
         }
@@ -611,6 +612,14 @@ final class AppWindowsTests: XCTestCase {
             XCTAssertEqual(local.config.interfaceFontSize, InterfaceFontSize(12))
             XCTAssertEqual(windows.configStore.problems, [])
         }
+    }
+
+    /// Another press of the same key. A press is always a new `NSEvent`: the key monitor skips one that it has seen.
+    @MainActor private func again(_ event: NSEvent) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(with: event.type, location: .zero, modifierFlags: event.modifierFlags,
+                                      timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil,
+                                      characters: event.characters ?? "", charactersIgnoringModifiers: event.charactersIgnoringModifiers ?? "",
+                                      isARepeat: false, keyCode: event.keyCode))
     }
 
     @MainActor private func keyEvent(window: NSWindow, flags: NSEvent.ModifierFlags,

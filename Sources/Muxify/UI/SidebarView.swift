@@ -14,6 +14,7 @@ struct SidebarView: View {
     /// The share of the sidebar's height the Agents section gets.
     @AppStorage("sidebarAgentsFraction") private var agentsFraction: Double = 0.35
     @State private var swipeArea = SidebarSwipeArea()
+    @State private var cardPointer = CardPointer()
 
     var body: some View {
         // A swipe anywhere in the Sidebar switches Topics and Sessions, also over Agents.
@@ -21,6 +22,7 @@ struct SidebarView: View {
             .environment(\.sidebarTypography, SidebarTypography(fontSize: fontSize, fontFamily: fontFamily))
             .environment(\.wrapsCardTitles, store.config.sidebar.wrapsTitles)
             .environment(\.cardRowLimit, store.config.sidebar.cardRows)
+            .environment(cardPointer)
     }
 
     @ViewBuilder
@@ -198,7 +200,7 @@ private struct BoardSection: View {
                 // One ForEach for both parts, so a card that crosses the line keeps its view.
                 ForEach(model.list) { item in
                     listItem(item)
-                        .environment(\.marksHover, marked != nil && item.cardID?.quickSwitchTarget == marked)
+                        .environment(\.hoverMark, CardHover(mark: marked, card: item.cardID?.quickSwitchTarget))
                         .onGeometryChange(for: CGRect?.self) { proxy in
                             guard viewportHeight > 0, let peekTarget, item.cardID?.quickSwitchTarget == peekTarget else { return nil }
                             return proxy.frame(in: .named(Self.contentSpace)).offsetBy(dx: 0, dy: Self.contentInset)
@@ -327,6 +329,7 @@ private struct BoardSection: View {
 
     /// The dropped card lands next to a Benched card: the Bench stays shown until the list shows the card there.
     private var dropsOnBench: Bool {
+        if case .after(.benchLine)? = drag.placement { return true }
         guard case .card(let anchor)? = drag.placement?.anchor else { return false }
         return TopicGroupID(anchor).map { model.isBenched($0) } == true
     }
@@ -825,7 +828,7 @@ struct TopicCard: View, Equatable {
             }
         }
         .modifier(CardHandle(list: list, listID: listID, isEnabled: !store.changingTopic, onTap: press, onDrop: { drop in
-            if let listID, let placement = drop.topicPlacement { store.moveTopic(listID, to: placement) }
+            if let listID { drop.move(listID, in: store) }
         }))
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(topic.id.accessibilityID)
@@ -1135,7 +1138,7 @@ private struct BoardSessionCard: View, Equatable {
             }
         }
         .listDrag(.card(id), drag: drag, isEnabled: !store.changingTopic, onTap: press) { drop in
-            if let placement = drop.topicPlacement { store.moveTopic(id, to: placement) }
+            drop.move(id, in: store)
         }
         .accessibilityAction(.default, press)
         .accessibilityIdentifier(row.id.accessibilityID)
@@ -1242,7 +1245,7 @@ private struct SessionsSection: View {
                                 row(item, state)
                             }
                             .equatable()
-                            .environment(\.marksHover, marks(.session(card.session.id)))
+                            .environment(\.hoverMark, CardHover(mark: marked, card: .session(card.session.id)))
                             .onGeometryChange(for: CGRect?.self) { geometry in
                                 guard viewportHeight > 0, peekTarget == .session(card.session.id) else { return nil }
                                 return geometry.frame(in: .named("sessions-content")).offsetBy(dx: 0, dy: 4)
@@ -1283,9 +1286,7 @@ private struct SessionsSection: View {
     }
 
     /// The hovered card of a hover peek has the mark, until the user scrolls.
-    private func marks(_ target: QuickSwitchTarget) -> Bool {
-        store.sidebarPeek == .hover && !scrolled && peekTarget == target
-    }
+    private var marked: QuickSwitchTarget? { store.sidebarPeek == .hover && !scrolled ? peekTarget : nil }
 
     @ViewBuilder
     private func row(_ item: BoardModel.SessionChildren.Item, _ state: SidebarRowState) -> some View {

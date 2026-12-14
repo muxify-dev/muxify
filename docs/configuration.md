@@ -360,9 +360,10 @@ the last Guest of the older Muxify, so every card stays on the side it was on.
   other card is above the line, you stay on the Benched card.
 - A drag puts the card before or after the card that the pointer passed, on
   either side of the line, by one rule. The place where the card will land shows
-  as an outlined slot. The line is no place to land: a drag that ends on the
-  line puts the card after the last card that the pointer passed, so a card
-  dropped on the line from above stays above it. The line stays where it is
+  as an outlined slot. When the pointer is past the middle of the line, and the
+  card passed no card on the other side, the card lands next to the line there:
+  a card from below goes last above the line, and a card from above goes first
+  on the Bench. The line stays where it is
   among the other cards, so a card that crosses it changes the number of cards
   that show: a card above the line goes to the Bench and one card fewer shows,
   and a card from the Bench goes above the line and one card more shows. A Pinned card
@@ -1844,33 +1845,49 @@ sidebar:
 ### Use the Sidebar rail
 
 Select **View > Use Sidebar Rail** to give the Terminal more room. Muxify
-remembers the choice. Select it again to restore the full Sidebar at its
-previous width.
+remembers the choice for each Sidebar mode, so the Board can use the rail
+while Sessions keeps the full Sidebar. Both start with the full Sidebar.
+Select it again to restore the full Sidebar at its previous width.
 
 Rest the pointer on the rail for a quarter of a second to open the Sidebar
 peek over the Terminal. The peek scrolls only when the card under the pointer
 is out of view, and only as far as it needs to show that card at the bottom
 or at the top. Its border turns dashed, and the dashes disappear when you leave the cell or scroll.
-A card that the pointer is on has a dashed border too.
+A card that the pointer is on has a dashed border too. The current card keeps its solid border,
+and while the pointer is on another card, the current card has no coloured border, so only one card has it.
 
 On the rail, in the Board or in Sessions, tap Control and press it again, keeping it down, to look. The
 second press opens the peek at once. Press a number
-to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. ⌃N and ⌃P step to the next and previous card while the peek is open (`peek_next_card` and `peek_prev_card`). A key bound to `select_next_topic` or `select_prev_topic` that has modifiers goes to the card and opens the same peek, which stays open while you hold those modifiers. If you change the
+to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. While the peek is open, press N and P with Control still down to step to the next and previous card (`peek_next_card` and `peek_prev_card`), and B to show or hide the Bench (`peek_toggle_bench`). While the Bench shows, N and P step through the Benched cards too. A key bound to `select_next_topic` or `select_prev_topic` that has modifiers goes to the card at once and opens the same peek, which stays open while you hold those modifiers. If you change the
 card bindings, use the exact modifiers of a card binding instead. This
 works even with `hints.hold_delay: false`.
 
 A tap is a press of the modifier alone, with no key, other modifier or click, and
 it ends within `tap` milliseconds. The second press must start within `gap`
 milliseconds after the tap ends. A longer press, such as a finger that rests on
-Control, opens nothing. `false` turns the double tap off. It defaults to 300
-and 400, apart from `hints.hold_delay`. If macOS uses Press Control Key Twice for
+Control, opens nothing. A press of Control with a key that macOS uses itself,
+such as ⌃→ for Spaces, is no tap either. `false` turns the double tap off. It
+defaults to 200 and 250, apart from `hints.hold_delay`. Make them shorter if
+the peek opens while you use Control with other keys. If macOS uses Press Control Key Twice for
 Dictation, turn that shortcut off in System Settings.
 
 ```yaml
 sidebar:
   peek_double_tap:
-    tap: 300
-    gap: 400
+    tap: 200
+    gap: 250
+```
+
+The peek of a step key, or of a card key such as ⌃3, shows only after you
+hold the modifiers for `peek_hold_delay` seconds. A quick step switches with no
+peek. A second step, card or peek key in the same hold shows the peek at once.
+In Sessions mode the rail changes to the Board only when the peek shows. While
+the peek waits, Escape goes on to the Terminal. The double tap shows the peek
+at once. The default is 0.3. `0` shows the peek on the first key.
+
+```yaml
+sidebar:
+  peek_hold_delay: 0.3
 ```
 
 To keep the peek open, select **View > Peek Sidebar** or bind

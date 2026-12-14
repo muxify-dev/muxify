@@ -46,7 +46,7 @@ final class PeekPanelTests: XCTestCase {
         var changed = false
         withObservationTracking { _ = app.store.board } onChange: { changed = true }
         doubleTapControl(app)
-        XCTAssertEqual(app.store.sidebarPeek, .held(.cardModifier(.control)))
+        XCTAssertEqual(app.store.sidebarPeek, .held(.cardModifier(.control), .shown))
         app.store.receiveModifiers([])
         XCTAssertEqual(app.store.sidebarPeek, .closed)
         XCTAssertFalse(changed, "opening and closing the peek built the Board again")

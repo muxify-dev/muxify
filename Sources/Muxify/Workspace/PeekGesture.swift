@@ -17,6 +17,8 @@ struct PeekGesture {
         case keyDown(UInt16)
         case keyUp(UInt16)
         case mouseDown
+        /// macOS used a key before the app saw it, such as ⌃→ for Spaces: the press had a key in it.
+        case unseenKey
         case reset
     }
 
@@ -57,6 +59,8 @@ struct PeekGesture {
         case .mouseDown:
             if case .secondPress = phase { return nil }
             phase = modifiers.isEmpty && pressedKeys.isEmpty ? .idle : .spoiled
+        case .unseenKey:
+            if case .firstPress = phase { phase = .spoiled }
         case .reset:
             pressedKeys.removeAll()
             phase = modifiers.isEmpty ? .idle : .spoiled

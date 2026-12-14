@@ -5,13 +5,34 @@ import MuxifyCore
 
 enum SidebarPeek: Equatable {
     case closed, hover, pinned
-    /// The held peek stays open while its keeper is satisfied.
-    case held(PeekKeeper)
+    /// The held peek stays open while its keeper is satisfied. It takes its keys in both phases.
+    case held(PeekKeeper, HeldPhase)
 
     var isHeld: Bool {
         if case .held = self { return true }
         return false
     }
+
+    /// Whether the peek is on the screen. A held peek that waits is open only for its keys.
+    var isShown: Bool {
+        switch self {
+        case .closed, .held(_, .waiting): false
+        case .hover, .pinned, .held(_, .shown): true
+        }
+    }
+
+    /// A held peek on the screen shows the Board in both Sidebar modes.
+    var showsHeldBoard: Bool {
+        if case .held(_, .shown) = self { return true }
+        return false
+    }
+}
+
+/// A held peek that a step or card key opened waits `sidebar.peek_hold_delay` before it shows, so a quick step
+/// switches with no peek. The double tap shows it at once.
+enum HeldPhase: Equatable {
+    case waiting(until: TimeInterval)
+    case shown
 }
 
 /// What keeps a held peek open. The peek closes when the modifiers on the keyboard stop satisfying it.
@@ -28,10 +49,13 @@ enum PeekKeeper: Equatable {
         }
     }
 
-    /// The trigger a peek key is matched as. A peek opened by a step shortcut keeps its modifiers down, so a peek
-    /// key pressed with them is matched without them: ⌃N pressed over ⌘⇧ is ⌃N.
+    /// The trigger a peek key is matched as. The keeper's modifiers stay down, so a peek key pressed with them is
+    /// matched without them: B pressed over ⌘⇧ or over the double tap's ⌃ is B.
     func peekKey(_ trigger: KeyTrigger) -> KeyTrigger {
-        guard case .shortcut(let held) = self, trigger.modifiers.isSuperset(of: held) else { return trigger }
+        let held = switch self {
+        case .cardModifier(let held), .shortcut(let held): held
+        }
+        guard trigger.modifiers.isSuperset(of: held) else { return trigger }
         return KeyTrigger(modifiers: trigger.modifiers.subtracting(held), key: trigger.key)
     }
 }
@@ -341,6 +365,14 @@ final class WorkspaceStore {
         }
         let move: CardMove = if case .before = placement { .before(anchor) } else { .after(anchor) }
         perform(EnvironmentRequest(.moveCard(move), target: target))
+    }
+
+    /// A drop next to the Bench line on its far side, where no card is next to it there: from the Bench the card goes
+    /// last above the line, as Unbench does, and to the Bench it goes first below it, as Bench does.
+    func dropNextToBenchLine(_ id: BoardCardID, onBench: Bool) {
+        guard let target = Self.target(of: id) else { return }
+        if onBench { peekIfLeavingHiddenBench(board.cut.above.map(\.id).first { $0.listID == id }) }
+        perform(EnvironmentRequest(onBench ? .benchTopic : .unbenchTopic, target: target))
     }
 
     /// Whether Raise or Lower the Bench line has a card to pass. Raise stops at the Pinned cards, and Lower at the end of
@@ -1214,24 +1246,26 @@ final class WorkspaceStore {
         return shown || !board.cut.below.isEmpty
     }
 
-    /// Shows or hides the Bench, while the Board has one.
+    /// Shows or hides the Bench, while the Board has one. On the rail an open peek stays as it is: a hover peek still
+    /// closes when the pointer leaves. With no peek open, the Bench opens in a pinned peek.
     func toggleBench() {
         guard board.isBenchShown != nil else { return }
         benchPeek = nil
         if sidebarRail {
             peekBenchShown.toggle()
-            sidebarPeek = .pinned
+            if sidebarPeek == .closed { sidebarPeek = .pinned }
         } else {
             fullBenchShown.toggle()
         }
     }
 
     var presentsBench: Bool {
-        board.isBenchShown == true && (!sidebarRailShown || sidebarPeek == .pinned)
+        board.isBenchShown == true && (!sidebarRailShown || sidebarPeek != .closed)
     }
 
+    /// Show Bench and Hide Bench. Hide Bench closes a pinned peek, which Show Bench opened, and keeps any other peek open.
     func toggleBenchPresentation() {
-        if sidebarRailShown && presentsBench {
+        if sidebarRailShown && presentsBench && sidebarPeek == .pinned {
             sidebarPeek = .closed
         } else {
             toggleBench()
@@ -1385,6 +1419,7 @@ final class WorkspaceStore {
             if sidebarMode != oldValue {
                 DiagnosticsInput.countUserAction(\.sidebarSwitches)
                 receivePeekInput(.reset)
+                if !sidebarRail { sidebarPeek = .closed }
             }
         }
     }
@@ -1399,11 +1434,10 @@ final class WorkspaceStore {
             if !sidebarVisible { sidebarPeek = .closed }
         }
     }
-    private(set) var sidebarRail: Bool {
-        didSet {
-            defaults.set(sidebarRail, forKey: "sidebarRail")
-            if !sidebarRail { sidebarPeek = .closed }
-        }
+    /// Use Sidebar Rail for the Sidebar mode that the user chose; each mode keeps its own value.
+    var sidebarRail: Bool { sidebarRails[chosenShownMode] }
+    private var sidebarRails: SidebarRails {
+        didSet { if !sidebarRail { sidebarPeek = .closed } }
     }
     var sidebarPeek: SidebarPeek = .closed {
         didSet {
@@ -1418,6 +1452,9 @@ final class WorkspaceStore {
     /// rail, which comes after the update of the whole Sidebar.
     @ObservationIgnored var closePeekPanel: (() -> Void)?
     @ObservationIgnored private var peekGesture = PeekGesture()
+    /// Seconds since the last key down that macOS saw in any app, also one that it used itself, such as ⌃→ for Spaces.
+    /// Nil until the key monitor is on, so tests see only the keys they send.
+    @ObservationIgnored var systemKeyDownAge: () -> TimeInterval? = { nil }
     /// The sidebar's two sections, shown or hidden from the View menu.
     var sessionsVisible: Bool {
         didSet {
@@ -1433,15 +1470,19 @@ final class WorkspaceStore {
     }
     /// The Sidebar mode on screen. Reads only the Config and `sidebarMode`, so a menu that shows it is not
     /// rebuilt on every tmux refresh, as it would be through `topics`.
-    var shownSidebarMode: SidebarMode {
+    var shownSidebarMode: SidebarMode { shownMode(chosen: chosenSidebarMode) }
+    /// The Sidebar mode that the user chose, as the Config allows it. The held peek does not change it, so the rail
+    /// that the held peek opened from stays.
+    private var chosenShownMode: SidebarMode { shownMode(chosen: sidebarMode) }
+    private func shownMode(chosen: SidebarMode) -> SidebarMode {
         var sidebar = configStore.config.sidebar
         if !link.features.contains(.topics) { sidebar.board = false }
-        return sidebar.shownMode(chosen: chosenSidebarMode)
+        return sidebar.shownMode(chosen: chosen)
     }
     /// The held peek shows the Board in both modes, and its keys go to the Board's cards. It reads the peek only in
     /// Sessions mode, so that in Board mode the Board is not built again each time the peek opens and closes.
     private var chosenSidebarMode: SidebarMode {
-        sidebarMode == .board || !sidebarPeek.isHeld ? sidebarMode : .board
+        sidebarMode == .board || !sidebarPeek.showsHeldBoard ? sidebarMode : .board
     }
     /// Whether this App Window has a Board to show.
     private var boardAvailable: Bool {
@@ -1618,7 +1659,7 @@ final class WorkspaceStore {
         visits = VisitLog(times: (try? visitStore.times(environment: environment?.name)) ?? [:])
         sidebarMode = SidebarMode(rawValue: defaults.string(forKey: "sidebarWorkView") ?? "") ?? .board
         openSessionCards = Set(defaults.stringArray(forKey: "expandedSessions") ?? [])
-        sidebarRail = defaults.bool(forKey: "sidebarRail")
+        sidebarRails = SidebarRails(defaults: defaults)
         sidebarVisible = defaults.object(forKey: "sidebarVisible") as? Bool ?? true
         sessionsVisible = defaults.object(forKey: "sessionsVisible") as? Bool ?? true
         showAgents = ShowAgents(defaults: defaults)
@@ -3357,7 +3398,7 @@ final class WorkspaceStore {
     var sidebarRailShown: Bool { sidebarRail && sidebarShown }
 
     func toggleSidebarRail() {
-        sidebarRail.toggle()
+        sidebarRails[chosenShownMode].toggle()
     }
 
     private var canHoldPeek: Bool {
@@ -3368,12 +3409,17 @@ final class WorkspaceStore {
     /// the Location while the peek stays open until the modifier goes up.
     func receivePeekInput(_ event: PeekGesture.Event) {
         peekGesture.configure(config.sidebar.peekDoubleTap.map { PeekGesture.Limits(tap: $0.tap, gap: $0.gap) })
-        let opened = peekGesture.receive(event, at: scheduler.now.timeIntervalSinceReferenceDate)
-        if case .held(let keeper) = sidebarPeek {
+        let now = scheduler.now.timeIntervalSinceReferenceDate
+        if case .modifiers = event, case .firstPress(_, let since) = peekGesture.phase,
+           let age = systemKeyDownAge(), now - age > since {
+            _ = peekGesture.receive(.unseenKey, at: now)
+        }
+        let opened = peekGesture.receive(event, at: now)
+        if case .held(let keeper, _) = sidebarPeek {
             switch event {
             case .reset: sidebarPeek = .closed
             case .modifiers(let modifiers): if !keeper.keeps(modifiers) { sidebarPeek = .closed }
-            case .keyDown, .keyUp, .mouseDown: break
+            case .keyDown, .keyUp, .mouseDown, .unseenKey: break
             }
             return
         }
@@ -3382,17 +3428,37 @@ final class WorkspaceStore {
                   guard case .card? = action.quickSwitchSelection else { return false }
                   return triggers.contains { $0.modifiers == modifiers }
               }) else { return }
-        sidebarPeek = .held(.cardModifier(modifiers))
+        sidebarPeek = .held(.cardModifier(modifiers), .shown)
     }
 
     /// A Topic step key or a card key that has modifiers opens the held peek, which stays open while the user holds
     /// them. A card key opens it only on the Board: in Sessions the peek's Board would give its number another card.
     /// A step from Commands or the menu has no key, so it opens nothing. A held peek keeps its keeper.
+    ///
+    /// The peek waits `sidebar.peek_hold_delay` before it shows, so a quick step switches with no peek. A second
+    /// step, card or peek key in the same hold shows it at once: the user looks for a card.
     private func holdPeek(for action: ConfigAction, pressedAs trigger: KeyTrigger) {
         let isCardKey = if case .card? = action.quickSwitchSelection { true } else { false }
+        if case .held(let keeper, .waiting) = sidebarPeek {
+            if action.step?.level == .topic || isCardKey || action.actsOnlyInHeldPeek { sidebarPeek = .held(keeper, .shown) }
+            return
+        }
         guard action.step?.level == .topic || isCardKey && shownSidebarMode == .board,
               !trigger.modifiers.isEmpty, canHoldPeek, !sidebarPeek.isHeld else { return }
-        sidebarPeek = .held(.shortcut(trigger.modifiers))
+        let keeper = PeekKeeper.shortcut(trigger.modifiers)
+        let delay = config.sidebar.peekHoldDelay
+        // A hover peek is on the screen already, so the hold keeps it there.
+        guard delay > 0, sidebarPeek != .hover else {
+            sidebarPeek = .held(keeper, .shown)
+            return
+        }
+        let waiting = SidebarPeek.held(keeper, .waiting(until: scheduler.now.timeIntervalSinceReferenceDate + delay))
+        sidebarPeek = waiting
+        // A peek that closed or showed before the deadline is no longer `waiting`, so the timer leaves it as it is.
+        scheduler.after(.seconds(delay)) { [weak self] in
+            guard let self, sidebarPeek == waiting else { return }
+            sidebarPeek = .held(keeper, .shown)
+        }
     }
 
     func peekSidebar() {
@@ -3692,8 +3758,9 @@ final class WorkspaceStore {
              .selectTab6, .selectTab7, .selectTab8, .selectTab9:
             if let selection = action.quickSwitchSelection { quickSwitch(selection) }
         case .toggleLastWindow: selectLastWindow()
-        case .peekNextCard: step(.topic, .next)
-        case .peekPrevCard: step(.topic, .previous)
+        case .peekNextCard: peekStep(.next)
+        case .peekPrevCard: peekStep(.previous)
+        case .peekToggleBench: toggleBench()
         case .selectNextWindow, .selectPrevWindow, .selectNextTopicWindow, .selectPrevTopicWindow,
              .selectNextSession, .selectPrevSession, .selectNextTopic, .selectPrevTopic:
             guard let step = action.step else { return }
@@ -3790,6 +3857,7 @@ final class WorkspaceStore {
     /// closes the app window (which would quit Muxify).
     /// Other keys in the terminal are left to Ghostty/tmux bindings.
     private func installKeyMonitor() {
+        systemKeyDownAge = { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown) }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]) { [weak self] event in
             guard let self else { return event }
             return self.handleKeyEvent(event)
@@ -3799,18 +3867,20 @@ final class WorkspaceStore {
     @discardableResult
     func performConfiguredShortcut(_ trigger: KeyTrigger) -> Bool {
         guard !isShuttingDown else { return false }
-        let keybinds = config.keybinds
-        var action = keybinds.action(for: trigger, focus: keyFocus)
-        if action == nil, case .held(let keeper) = sidebarPeek {
-            action = keybinds.action(for: keeper.peekKey(trigger), focus: keyFocus).flatMap { $0.actsOnlyInHeldPeek ? $0 : nil }
-        }
-        guard let action else { return false }
+        guard let action = heldPeekAction(for: trigger) ?? config.keybinds.action(for: trigger, focus: keyFocus) else { return false }
         // The peek keys belong to the held peek: without it the key goes on to the Terminal, the Browser or the menu.
         if action.actsOnlyInHeldPeek, !sidebarPeek.isHeld { return false }
         // The peek opens first, so the step shows its card in the peek.
         holdPeek(for: action, pressedAs: trigger)
         perform(action)
         return true
+    }
+
+    /// The peek key that `trigger` presses in the held peek, or nil. The held peek's keys win over every other key,
+    /// so ⇧⌘B over a step key's ⇧⌘ shows the Bench and does not toggle the Browser.
+    private func heldPeekAction(for trigger: KeyTrigger) -> ConfigAction? {
+        guard case .held(let keeper, _) = sidebarPeek else { return nil }
+        return config.keybinds.action(for: keeper.peekKey(trigger), focus: keyFocus).flatMap { $0.actsOnlyInHeldPeek ? $0 : nil }
     }
 
     private static let closeWindow = KeyTrigger(modifiers: .command, key: .character("w"))
@@ -3853,6 +3923,7 @@ final class WorkspaceStore {
             receiveHintInput(.keyUp(event.keyCode))
             return event
         }
+        guard KeyDeliveries.isFirst(event) else { return event }
         receiveHintInput(.keyDown(event.keyCode))
         guard let trigger = KeyTrigger(event) else { return event }
         if palette.handle(trigger, in: event) { return nil }
@@ -3868,15 +3939,16 @@ final class WorkspaceStore {
         if palette.isOpen { receiveHintInput(.reset) }
     }
 
-    /// A key down in the App Window `window` that the open palette did not take. In order: the Sidebar peek, the Git View's keys, the
+    /// A key down in the App Window `window` that the open palette did not take. In order: the Sidebar peek and its keys, the Git View's keys, the
     /// find keys (not while an input method composes text), a palette's keybinding, the Config's keybinds. True when
     /// one of them took the key; false passes it on to the view with Focus and to the menu.
     func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
         if !composing, trigger.modifiers.isEmpty || sidebarPeek.isHeld,
-           trigger.key == .special(.escape), sidebarPeek != .closed, sidebarRailShown {
+           trigger.key == .special(.escape), sidebarPeek.isShown, sidebarRailShown {
             sidebarPeek = .closed
             return true
         }
+        if heldPeekAction(for: trigger) != nil { return performConfiguredShortcut(trigger) }
         if currentGitView?.handle(trigger, in: window) == true { return true }
         let config = self.config
         if !composing, let action = config.findKeybinds.action(for: trigger), performFind(action) { return true }

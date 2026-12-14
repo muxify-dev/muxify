@@ -98,7 +98,7 @@ enum BrowserPageScripts {
             }
         }
 
-        func send(to webView: WKWebView, down: Bool, isRepeat: Bool) {
+        @MainActor func send(to webView: WKWebView, down: Bool, isRepeat: Bool) {
             let (code, character, flags) = key
             guard let scalar = UnicodeScalar(character),
                   let event = NSEvent.keyEvent(with: down ? .keyDown : .keyUp, location: .zero, modifierFlags: flags,
@@ -106,7 +106,12 @@ enum BrowserPageScripts {
                                                windowNumber: webView.window?.windowNumber ?? 0, context: nil,
                                                characters: String(scalar), charactersIgnoringModifiers: String(scalar),
                                                isARepeat: isRepeat, keyCode: code) else { return }
-            if down { webView.keyDown(with: event) } else { webView.keyUp(with: event) }
+            if down {
+                KeyDeliveries.sent(event)
+                webView.keyDown(with: event)
+            } else {
+                webView.keyUp(with: event)
+            }
         }
     }
 

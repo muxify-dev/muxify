@@ -366,11 +366,11 @@ class TopicsBenchSidebar(TopicsSidebar):
         self.run_rows([
             ('a card In Play onto a card In Play', 'bench-in-play', self.in_play_onto_in_play),
             ('a card In Play to the hidden line follows the pointer', 'bench-past-line', self.in_play_follows_the_pointer_past_the_hidden_line),
-            ('a card In Play across the hidden line, let go on the line', 'bench-hidden-drop', self.in_play_let_go_on_the_hidden_line),
+            ('a card In Play let go past the middle of the hidden line', 'bench-hidden-drop', self.in_play_let_go_on_the_hidden_line),
             ('a card In Play held back above the hidden line', 'bench-back-up', self.in_play_held_back_above_the_hidden_line),
             ('a card In Play past the hidden line, let go after a Benched card', 'bench-hidden-move', self.in_play_onto_a_hidden_benched_card),
             ('a Benched card across the shown line, let go before a card In Play', 'bench-drag', self.benched_onto_in_play),
-            ('a card let go on the shown line', 'bench-line-drop', self.let_go_on_the_shown_line),
+            ('a card let go on the shown line, then past its middle', 'bench-line-drop', self.let_go_on_the_shown_line),
             ('the Benched card of the Location, let go before a card In Play', 'bench-visit-drag', self.location_card_onto_in_play),
             ('the Benched card of the Location back below the hidden line', 'bench-visit-back', self.location_card_back_below_the_line),
             ('a held drag onto the top Benched card shows the slot after it', 'bench-slot',
@@ -423,13 +423,12 @@ class TopicsBenchSidebar(TopicsSidebar):
         before = ['topic-%s-a' % prefix, LINE]
         s.wait_rows(lambda rs: self.cards(prefix, rs) == before,
                     lambda: 'the hidden Bench shows cards: %s' % self.cards(prefix, s.rows()))
-        saved = self.orders(prefix)
+        # The lower quarter of the line is past its middle, so a, which passed no Benched card, goes first on the Bench.
         s.act('drag', 'topic-%s-a' % prefix, LINE, edge='bottom')
-        s.wait_rows(lambda rs: self.cards(prefix, rs) == before and self.line(rs) == 'Bench',
+        wait(lambda: self.layout(prefix) == '| a b c',
+             lambda: 'a card let go past the middle of the line did not go first on the Bench: %s' % self.layout(prefix), seconds=5)
+        s.wait_rows(lambda rs: self.cards(prefix, rs)[:1] == [LINE] and self.line(rs) == 'Bench',
                     lambda: 'the Bench that the drag opened did not hide again: %s' % self.cards(prefix, s.rows()))
-        # absence: the card let go on the line, past no card, does not change the order that the app writes.
-        time.sleep(scaled(1))
-        self.assertEqual(self.orders(prefix), saved, 'a card let go on the line changed the order')
 
     def in_play_held_back_above_the_hidden_line(self, prefix):
         # The drag rests under the middle of the line, where the Bench opens, then holds the card at its own place.
@@ -481,7 +480,8 @@ class TopicsBenchSidebar(TopicsSidebar):
                     lambda: 'the Benched card did not go before the card In Play, with the line after a: %s' % self.cards(prefix, s.rows()))
 
     def let_go_on_the_shown_line(self, prefix):
-        # The line is between the cards, so a card that reaches only the line has not passed the card under it.
+        # A card that reaches the line on its own side of the middle has not crossed it. Past the middle, it lands next
+        # to the line on the other side.
         s = self.s
         self.bench_topics(prefix)
         self.show_bench()
@@ -496,6 +496,11 @@ class TopicsBenchSidebar(TopicsSidebar):
         time.sleep(scaled(2))
         self.assertEqual(self.cards(prefix, s.rows()), before, 'a card let go on the line moved')
         self.assertEqual(self.orders(prefix), saved, 'a card let go on the line changed the order')
+        # The upper quarter of the line is past its middle from below, so b goes last above the line.
+        s.act('drag', b, LINE)
+        wait(lambda: self.layout(prefix) == 'a b | c',
+             lambda: 'a Benched card let go past the middle of the line did not go last above it: %s' % self.layout(prefix),
+             seconds=5)
 
     def location_card_onto_in_play(self, prefix):
         s = self.s

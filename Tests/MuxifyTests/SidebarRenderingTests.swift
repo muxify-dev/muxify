@@ -56,23 +56,32 @@ final class SidebarRenderingTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(ink[false]), try XCTUnwrap(ink[true]), "titles.wrap: false did not cut the long title to one line")
     }
 
-    /// The card that the pointer hovers over in the peek draws its border in dashes. Both borders have a gap between the
-    /// dashes where the card is under the pointer, and none where it is not.
+    /// The card that the pointer hovers over in the peek draws its border in dashes, and the other cards a solid one.
+    /// The Location keeps its solid border under the pointer, because it is already the Location.
     @MainActor func testTheHoveredCardDrawsADashedBorderAndOthersASolidOne() throws {
-        for holdsSelection in [false, true] {
-            let solid = try borderRuns(holdsSelection: holdsSelection, marksHover: false)
-            let dashed = try borderRuns(holdsSelection: holdsSelection, marksHover: true)
-            XCTAssertEqual(solid, 1, "holdsSelection: \(holdsSelection)")
-            XCTAssertGreaterThan(dashed, 3, "holdsSelection: \(holdsSelection)")
-        }
+        XCTAssertEqual(try border(holdsSelection: false, hover: .none).runs, 1)
+        XCTAssertGreaterThan(try border(holdsSelection: false, hover: .here).runs, 3)
+        XCTAssertEqual(try border(holdsSelection: true, hover: .none).runs, 1)
+        XCTAssertEqual(try border(holdsSelection: true, hover: .here).runs, 1, "the hovered Location drew dashes")
+        XCTAssertEqual(try border(holdsSelection: false, hover: .elsewhere).runs, 1)
     }
 
-    /// The runs of border colour along the top edge of a closed card, between its rounded corners.
-    @MainActor private func borderRuns(holdsSelection: Bool, marksHover: Bool) throws -> Int {
+    /// Only one card has the many colours: while the pointer is on another card, the Location has the faint border.
+    @MainActor func testTheLocationGivesUpItsColoursWhileThePointerIsOnAnotherCard() throws {
+        XCTAssertTrue(try border(holdsSelection: true, hover: .none).isColoured)
+        XCTAssertTrue(try border(holdsSelection: true, hover: .here).isColoured)
+        XCTAssertFalse(try border(holdsSelection: true, hover: .elsewhere).isColoured,
+                       "the Location kept its colours while the pointer was on another card")
+        XCTAssertFalse(try border(holdsSelection: false, hover: .none).isColoured)
+    }
+
+    /// The runs of border colour along the top edge of a closed card, between its rounded corners, and if any of it
+    /// has a hue.
+    @MainActor private func border(holdsSelection: Bool, hover: CardHover) throws -> (runs: Int, isColoured: Bool) {
         _ = NSApplication.shared
         let card = SidebarCard(isOpen: false, holdsSelection: holdsSelection, mark: nil, identifier: "dash",
                                header: { Color.clear.frame(height: 40) }, content: { EmptyView() }, menu: { EmptyView() })
-            .environment(\.marksHover, marksHover)
+            .environment(\.hoverMark, hover)
             .frame(width: 180).background(Color.white)
             .environment(\.colorScheme, .light)
         let host = NSHostingView(rootView: card)
@@ -89,14 +98,17 @@ final class SidebarRenderingTests: XCTestCase {
         let row = image.pixelsHigh / Int(host.bounds.height) / 2
         var runs = 0
         var inside = false
+        var isColoured = false
         for x in (image.pixelsWide / 8)..<(image.pixelsWide * 7 / 8) {
             let color = try XCTUnwrap(image.colorAt(x: x, y: row)?.usingColorSpace(.sRGB))
-            let drawn = min(color.redComponent, color.greenComponent, color.blueComponent) < 0.97
+            let parts = [color.redComponent, color.greenComponent, color.blueComponent]
+            let drawn = parts.min()! < 0.97
             if drawn && !inside { runs += 1 }
             inside = drawn
+            if parts.max()! - parts.min()! > 0.15 { isColoured = true }
         }
         withExtendedLifetime(window) {}
-        return runs
+        return (runs, isColoured)
     }
 
     @MainActor func testEmptyWindowPartsDrawNoAppIconAndNoBadge() throws {

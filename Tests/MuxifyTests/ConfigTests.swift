@@ -301,10 +301,10 @@ final class ConfigTests: XCTestCase {
     }
 
     func testPeekDoubleTapTakesMillisecondsOrFalse() throws {
-        XCTAssertEqual(try load("").sidebar.peekDoubleTap, .init(tap: 0.3, gap: 0.4))
+        XCTAssertEqual(try load("").sidebar.peekDoubleTap, .init(tap: 0.2, gap: 0.25))
         XCTAssertEqual(try load("sidebar:\n  peek_double_tap:\n    tap: 250\n    gap: 600").sidebar.peekDoubleTap,
                        .init(tap: 0.25, gap: 0.6))
-        XCTAssertEqual(try load("sidebar:\n  peek_double_tap:\n    gap: 500").sidebar.peekDoubleTap, .init(tap: 0.3, gap: 0.5))
+        XCTAssertEqual(try load("sidebar:\n  peek_double_tap:\n    gap: 500").sidebar.peekDoubleTap, .init(tap: 0.2, gap: 0.5))
         XCTAssertNil(try load("sidebar:\n  peek_double_tap: false").sidebar.peekDoubleTap)
         XCTAssertEqual(try load("sidebar:\n  peek_double_tap: true").sidebar.peekDoubleTap, .init())
         for bad in ["tap: 0", "tap: -1", "tap: fast", "tap: false"] {
@@ -316,6 +316,17 @@ final class ConfigTests: XCTestCase {
                        ["unknown key \"sidebar.peek_double_tap.wait\""])
         XCTAssertEqual(try load("sidebar:\n  peek_double_tap: 5").problems.map(\.message),
                        ["sidebar.peek_double_tap: expected a mapping"])
+    }
+
+    func testPeekHoldDelayTakesNonnegativeSeconds() throws {
+        XCTAssertEqual(try load("").sidebar.peekHoldDelay, 0.3)
+        XCTAssertEqual(try load("sidebar:\n  peek_hold_delay: 0.5").sidebar.peekHoldDelay, 0.5)
+        XCTAssertEqual(try load("sidebar:\n  peek_hold_delay: 0").sidebar.peekHoldDelay, 0)
+        for bad in ["-1", "fast", "false", ".inf"] {
+            let config = try load("sidebar:\n  peek_hold_delay: \(bad)")
+            XCTAssertEqual(config.sidebar.peekHoldDelay, 0.3, bad)
+            XCTAssertEqual(config.problems.map(\.message), ["sidebar.peek_hold_delay: expected nonnegative seconds"], bad)
+        }
     }
 
     func testSidebarWrongTypesReportProblemsAndKeepDefaults() throws {
