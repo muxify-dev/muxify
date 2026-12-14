@@ -142,7 +142,8 @@ final class WorkspaceStore {
     /// offers Add a Session, a Dormant or Settled one offers Reopen and Start Fresh. Selecting a Window ends it.
     func showEmptyTopic(_ id: String) {
         route(.go(.emptyTopic(.topic(id))))
-        sidebarMode = .board
+        // The held peek shows the Board already, and closing it must leave the Sidebar as it was.
+        if !sidebarPeek.isHeld { sidebarMode = .board }
         if !palette.isOpen { terminal?.window?.makeFirstResponder(nil) }
     }
 
@@ -262,7 +263,8 @@ final class WorkspaceStore {
         else {
             let page: TopicGroupID = if case .session(let boardSessionID) = id, boardSession(boardSessionID) != nil { id } else { .noTopic }
             route(.go(.emptyTopic(page)))
-            sidebarMode = .board
+            // The held peek shows the Board already, and closing it must leave the Sidebar as it was.
+            if !sidebarPeek.isHeld { sidebarMode = .board }
             if !palette.isOpen { terminalHost.window?.makeFirstResponder(nil) }
         }
     }
@@ -1183,7 +1185,7 @@ final class WorkspaceStore {
         // Topic records and SessionPaths are on this Mac; a Remote App Window shows Sessions only.
         if !link.features.contains(.topics) { config.sidebar.board = false }
         return BoardModel(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, config: config,
-                           selection: topicSelection, location: location, mode: sidebarMode, groups: topicGroups, benchShown: benchShown,
+                           selection: topicSelection, location: location, mode: sidebarPeek.isHeld ? .board : sidebarMode, groups: topicGroups, benchShown: benchShown,
                            benchPeek: benchPeek, agents: agents,
                            panes: panesVisible ? panes : nil)
     }
@@ -1430,7 +1432,12 @@ final class WorkspaceStore {
     var shownSidebarMode: SidebarMode {
         var sidebar = configStore.config.sidebar
         if !link.features.contains(.topics) { sidebar.board = false }
-        return sidebar.shownMode(chosen: sidebarMode)
+        // The held peek shows the Board in both modes, and its keys go to the Board's cards.
+        return sidebar.shownMode(chosen: sidebarPeek.isHeld ? .board : sidebarMode)
+    }
+    /// Whether this App Window has a Board to show.
+    private var boardAvailable: Bool {
+        configStore.config.sidebar.board && link.features.contains(.topics)
     }
     /// One value for both Sidebar modes, off until the user turns it on.
     var panesVisible: Bool {
@@ -3346,7 +3353,7 @@ final class WorkspaceStore {
     }
 
     private var canHoldPeek: Bool {
-        sidebarRailShown && sessionsVisible && shownSidebarMode == .board && !palette.isOpen && sidebarPeek != .pinned
+        sidebarRailShown && sessionsVisible && boardAvailable && !palette.isOpen && sidebarPeek != .pinned
     }
 
     /// The double tap of a card modifier opens the held peek, also when hold Hints are off. A number can change
@@ -3789,8 +3796,9 @@ final class WorkspaceStore {
         guard let action else { return false }
         // The peek keys belong to the held peek: without it the key goes on to the Terminal, the Browser or the menu.
         if action.actsOnlyInHeldPeek, !sidebarPeek.isHeld { return false }
-        perform(action)
+        // The peek opens first, so the step shows its card in the peek.
         holdPeek(for: action, pressedAs: trigger)
+        perform(action)
         return true
     }
 

@@ -1853,7 +1853,7 @@ is out of view, and only as far as it needs to show that card at the bottom
 or at the top. Its border turns dashed, and the dashes disappear when you leave the cell or scroll.
 A card that the pointer is on has a dashed border too.
 
-On the Board, tap Control and press it again, keeping it down, to look. The
+On the rail, in the Board or in Sessions, tap Control and press it again, keeping it down, to look. The
 second press opens the peek at once. Press a number
 to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. ⌃N and ⌃P step to the next and previous card while the peek is open (`peek_next_card` and `peek_prev_card`). A key bound to `select_next_topic` or `select_prev_topic` that has modifiers goes to the card and opens the same peek, which stays open while you hold those modifiers. If you change the
 card bindings, use the exact modifiers of a card binding instead. This
@@ -1876,7 +1876,7 @@ sidebar:
 To keep the peek open, select **View > Peek Sidebar** or bind
 `peek_sidebar`. Show Bench also pins the peek. Press Escape to close it.
 The Board scrolls as one list in the peek. Each peek starts with the Bench
-hidden except for the card of a Benched Location. Closing the peek leaves
+hidden except for the card of a Benched Location. In Sessions the peek that Control or a step key opens shows the Board, with `sidebar.board` on, and ⌃1 … ⌃9 go to its cards until it closes. Closing the peek leaves
 the full Sidebar's Bench setting unchanged.
 
 With `ui.status_line.enabled` set to `true`, the Board shows the Active

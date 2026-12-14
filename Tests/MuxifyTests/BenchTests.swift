@@ -305,24 +305,67 @@ final class BenchTests: XCTestCase {
     }
 
     @MainActor
-    func testOnlyTheBoardRailOpensOnDoubleTapAndPinSurvivesRelease() {
+    func testTheDoubleTapOpensThePeekOnTheRailOnlyAndAPinSurvivesRelease() {
         let clock = VirtualScheduler()
         let store = store(on: FakeEnvironmentLink(), scheduler: clock)
         doubleTap(store, clock)
-        XCTAssertEqual(store.sidebarPeek, .closed)
+        XCTAssertEqual(store.sidebarPeek, .closed, "the full Sidebar has no peek")
         store.toggleSidebarRail()
         doubleTap(store, clock)
         XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
         store.sidebarMode = .sessions
-        XCTAssertEqual(store.sidebarPeek, .closed)
-        doubleTap(store, clock)
-        XCTAssertEqual(store.sidebarPeek, .closed)
+        XCTAssertEqual(store.sidebarPeek, .closed, "a switch of the Sidebar mode closes the peek")
         store.sidebarMode = .board
         doubleTap(store, clock)
-        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
         store.peekSidebar()
         store.receiveModifiers([])
         XCTAssertEqual(store.sidebarPeek, .pinned)
+    }
+
+    @MainActor
+    func testInSessionsModeTheHeldPeekShowsTheBoardAndItsKeysGoToTheBoardsCards() {
+        let clock = VirtualScheduler()
+        let (_, store) = boardStore(records, above: 2, scheduler: clock)
+        store.sidebarMode = .sessions
+        store.toggleSidebarRail()
+        XCTAssertEqual(store.shownSidebarMode, .sessions)
+        XCTAssertEqual(store.quickSwitchTargets.cards, [])
+        doubleTap(store, clock)
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)))
+        XCTAssertEqual(store.shownSidebarMode, .board)
+        XCTAssertEqual(store.board.mode, .board)
+        XCTAssertEqual(store.quickSwitchTargets.cards, [.topic("pinned"), .topic("a"), .topic("b")],
+                       "a Hint in view goes to the card it is on")
+        store.quickSwitch(.card(2))
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "a jump leaves the peek open")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        XCTAssertEqual(store.shownSidebarMode, .sessions, "the Sidebar shows Sessions again")
+        XCTAssertEqual(store.board.mode, .sessions)
+        XCTAssertEqual(store.sidebarMode, .sessions)
+        XCTAssertEqual(store.quickSwitchTargets.cards, [])
+    }
+
+    @MainActor
+    func testAStepShortcutOpensTheBoardPeekInSessionsModeAndNoBoardMeansNoPeek() {
+        let clock = VirtualScheduler()
+        let config = "keybindings: {select_next_topic: cmd+shift+right_bracket}"
+        let (_, store) = boardStore(records, above: 2, config: config, scheduler: clock)
+        store.sidebarMode = .sessions
+        store.toggleSidebarRail()
+        let chord: KeyTrigger.Modifiers = [.command, .shift]
+        store.receiveModifiers(chord)
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord, key: .character("]"))))
+        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut(chord)))
+        XCTAssertEqual(store.shownSidebarMode, .board)
+        XCTAssertEqual(store.sidebarMode, .sessions, "the choice of the user stays")
+        store.receiveModifiers([])
+        XCTAssertEqual(store.shownSidebarMode, .sessions)
+
+        let withoutBoard = self.store(on: FakeEnvironmentLink(), config: "sidebar: {board: false}", scheduler: clock)
+        withoutBoard.toggleSidebarRail()
+        doubleTap(withoutBoard, clock)
+        XCTAssertEqual(withoutBoard.sidebarPeek, .closed, "with no Board there is nothing to peek at")
     }
 
     @MainActor
@@ -681,11 +724,11 @@ final class BenchTests: XCTestCase {
 
     /// A store whose link has `records` behind a Bench line after the first `above` cards.
     @MainActor
-    private func boardStore(_ records: [TopicRecord], above: Int) -> (FakeEnvironmentLink, WorkspaceStore) {
+    private func boardStore(_ records: [TopicRecord], above: Int, config: String = "", scheduler: any Scheduler = SystemScheduler.shared) -> (FakeEnvironmentLink, WorkspaceStore) {
         let line = BenchLineFixture(records: records, above: above)
         let link = FakeEnvironmentLink()
         link.initial = [.topics(TopicContents(records: line.records, benchLine: line.benchLine))]
-        let store = store(on: link)
+        let store = store(on: link, config: config, scheduler: scheduler)
         store.sidebarMode = .board
         return (link, store)
     }

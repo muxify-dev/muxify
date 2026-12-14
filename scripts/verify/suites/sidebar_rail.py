@@ -138,6 +138,27 @@ class SidebarRail(unittest.TestCase):
         self.assertTrue(s.keybind('peek_sidebar'))
         s.wait_rows(lambda rs: s.has('topic-rail', rs) and not s.has('topic-later', rs),
                     'the peek kept the Bench open after close')
+        self.assertTrue(s.keybind('peek_sidebar'))
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'the pinned peek stayed open')
+        s.act('press', 'rail-mode')
+        s.wait_rows(lambda rs: s.has('rail-cell-2', rs) and not s.has('rail-cell-3', rs),
+                    'the rail did not switch to the Sessions')
+        s.act('action', 'quick-switch-input', 'Double tap Control')
+        s.wait_rows(lambda rs: shows_all_cards(rs) and s.has('rail-cell-3', rs),
+                    'the double tap in Sessions mode did not open the peek with the Board')
+        s.act('action', 'quick-switch-input', 'Press ⌃3')
+        s.wait_rows(lambda rs: s.row('rail-cell-3', rs).get('accessibilityValue') == 'selected' and shows_all_cards(rs),
+                    '⌃3 in the Board peek did not go to the Board card 3')
+        s.act('action', 'quick-switch-input', 'Press ⌃N')
+        s.wait_rows(lambda rs: s.row('rail-cell-4', rs).get('accessibilityValue') == 'selected' and shows_all_cards(rs),
+                    '⌃N in the Board peek did not step to card 4')
+        s.act('action', 'quick-switch-input', 'Press ⌃1')
+        s.wait_shown(second)
+        s.act('action', 'quick-switch-input', 'Release modifiers')
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs) and s.has('rail-cell-2', rs) and not s.has('rail-cell-3', rs),
+                    'the Sidebar did not show the Sessions again after the peek')
+        s.act('press', 'rail-mode')
+        s.wait_rows(lambda rs: s.has('rail-cell-3', rs), 'the rail did not switch back to the Board')
         self.assertTrue(s.keybind('toggle_sidebar_rail'))
         s.wait_rows(lambda rs: s.has('sidebar-panel', rs) and s.has('header-session-name', rs)
                     and not s.has('sidebar-peek', rs), 'the full Sidebar did not replace the rail and peek')
