@@ -5,13 +5,34 @@ import MuxifyCore
 
 enum SidebarPeek: Equatable {
     case closed, hover, pinned
-    /// The held peek stays open while its keeper is satisfied.
-    case held(PeekKeeper)
+    /// The held peek stays open while its keeper is satisfied. It takes its keys in both phases.
+    case held(PeekKeeper, HeldPhase)
 
     var isHeld: Bool {
         if case .held = self { return true }
         return false
     }
+
+    /// Whether the peek is on the screen. A held peek that waits is open only for its keys.
+    var isShown: Bool {
+        switch self {
+        case .closed, .held(_, .waiting): false
+        case .hover, .pinned, .held(_, .shown): true
+        }
+    }
+
+    /// A held peek on the screen shows the Board in both Sidebar modes.
+    var showsHeldBoard: Bool {
+        if case .held(_, .shown) = self { return true }
+        return false
+    }
+}
+
+/// A held peek that a step or card key opened waits `sidebar.peek_hold_delay` before it shows, so a quick step
+/// switches with no peek. The double tap shows it at once.
+enum HeldPhase: Equatable {
+    case waiting(until: TimeInterval)
+    case shown
 }
 
 /// What keeps a held peek open. The peek closes when the modifiers on the keyboard stop satisfying it.
@@ -1185,7 +1206,7 @@ final class WorkspaceStore {
         // Topic records and SessionPaths are on this Mac; a Remote App Window shows Sessions only.
         if !link.features.contains(.topics) { config.sidebar.board = false }
         return BoardModel(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, config: config,
-                           selection: topicSelection, location: location, mode: sidebarPeek.isHeld ? .board : sidebarMode, groups: topicGroups, benchShown: benchShown,
+                           selection: topicSelection, location: location, mode: sidebarPeek.showsHeldBoard ? .board : sidebarMode, groups: topicGroups, benchShown: benchShown,
                            benchPeek: benchPeek, agents: agents,
                            panes: panesVisible ? panes : nil)
     }
@@ -1433,7 +1454,7 @@ final class WorkspaceStore {
         var sidebar = configStore.config.sidebar
         if !link.features.contains(.topics) { sidebar.board = false }
         // The held peek shows the Board in both modes, and its keys go to the Board's cards.
-        return sidebar.shownMode(chosen: sidebarPeek.isHeld ? .board : sidebarMode)
+        return sidebar.shownMode(chosen: sidebarPeek.showsHeldBoard ? .board : sidebarMode)
     }
     /// Whether this App Window has a Board to show.
     private var boardAvailable: Bool {
@@ -3361,7 +3382,7 @@ final class WorkspaceStore {
     func receivePeekInput(_ event: PeekGesture.Event) {
         peekGesture.configure(config.sidebar.peekDoubleTap.map { PeekGesture.Limits(tap: $0.tap, gap: $0.gap) })
         let opened = peekGesture.receive(event, at: scheduler.now.timeIntervalSinceReferenceDate)
-        if case .held(let keeper) = sidebarPeek {
+        if case .held(let keeper, _) = sidebarPeek {
             switch event {
             case .reset: sidebarPeek = .closed
             case .modifiers(let modifiers): if !keeper.keeps(modifiers) { sidebarPeek = .closed }
@@ -3374,17 +3395,37 @@ final class WorkspaceStore {
                   guard case .card? = action.quickSwitchSelection else { return false }
                   return triggers.contains { $0.modifiers == modifiers }
               }) else { return }
-        sidebarPeek = .held(.cardModifier(modifiers))
+        sidebarPeek = .held(.cardModifier(modifiers), .shown)
     }
 
     /// A Topic step key or a card key that has modifiers opens the held peek, which stays open while the user holds
     /// them. A card key opens it only on the Board: in Sessions the peek's Board would give its number another card.
     /// A step from Commands or the menu has no key, so it opens nothing. A held peek keeps its keeper.
+    ///
+    /// The peek waits `sidebar.peek_hold_delay` before it shows, so a quick step switches with no peek. A second
+    /// step, card or peek key in the same hold shows it at once: the user looks for a card.
     private func holdPeek(for action: ConfigAction, pressedAs trigger: KeyTrigger) {
         let isCardKey = if case .card? = action.quickSwitchSelection { true } else { false }
+        if case .held(let keeper, .waiting) = sidebarPeek {
+            if action.step?.level == .topic || isCardKey || action.actsOnlyInHeldPeek { sidebarPeek = .held(keeper, .shown) }
+            return
+        }
         guard action.step?.level == .topic || isCardKey && shownSidebarMode == .board,
               !trigger.modifiers.isEmpty, canHoldPeek, !sidebarPeek.isHeld else { return }
-        sidebarPeek = .held(.shortcut(trigger.modifiers))
+        let keeper = PeekKeeper.shortcut(trigger.modifiers)
+        let delay = config.sidebar.peekHoldDelay
+        // A hover peek is on the screen already, so the hold keeps it there.
+        guard delay > 0, sidebarPeek != .hover else {
+            sidebarPeek = .held(keeper, .shown)
+            return
+        }
+        let waiting = SidebarPeek.held(keeper, .waiting(until: scheduler.now.timeIntervalSinceReferenceDate + delay))
+        sidebarPeek = waiting
+        // A peek that closed or showed before the deadline is no longer `waiting`, so the timer leaves it as it is.
+        scheduler.after(.seconds(delay)) { [weak self] in
+            guard let self, sidebarPeek == waiting else { return }
+            sidebarPeek = .held(keeper, .shown)
+        }
     }
 
     func peekSidebar() {
@@ -3793,7 +3834,7 @@ final class WorkspaceStore {
         guard !isShuttingDown else { return false }
         let keybinds = config.keybinds
         var action = keybinds.action(for: trigger, focus: keyFocus)
-        if action == nil, case .held(let keeper) = sidebarPeek {
+        if action == nil, case .held(let keeper, _) = sidebarPeek {
             action = keybinds.action(for: keeper.peekKey(trigger), focus: keyFocus).flatMap { $0.actsOnlyInHeldPeek ? $0 : nil }
         }
         guard let action else { return false }
@@ -3865,7 +3906,7 @@ final class WorkspaceStore {
     /// one of them took the key; false passes it on to the view with Focus and to the menu.
     func handleKey(_ trigger: KeyTrigger, in window: NSWindow?, composing: Bool = false) -> Bool {
         if !composing, trigger.modifiers.isEmpty || sidebarPeek.isHeld,
-           trigger.key == .special(.escape), sidebarPeek != .closed, sidebarRailShown {
+           trigger.key == .special(.escape), sidebarPeek.isShown, sidebarRailShown {
             sidebarPeek = .closed
             return true
         }

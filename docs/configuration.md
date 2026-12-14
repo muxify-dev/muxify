@@ -1855,7 +1855,7 @@ A card that the pointer is on has a dashed border too.
 
 On the rail, in the Board or in Sessions, tap Control and press it again, keeping it down, to look. The
 second press opens the peek at once. Press a number
-to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. ⌃N and ⌃P step to the next and previous card while the peek is open (`peek_next_card` and `peek_prev_card`). A key bound to `select_next_topic` or `select_prev_topic` that has modifiers goes to the card and opens the same peek, which stays open while you hold those modifiers. If you change the
+to jump to a card. The peek scrolls only when the new card is out of view. Release Control to close the peek. ⌃N and ⌃P step to the next and previous card while the peek is open (`peek_next_card` and `peek_prev_card`). A key bound to `select_next_topic` or `select_prev_topic` that has modifiers goes to the card at once and opens the same peek, which stays open while you hold those modifiers. If you change the
 card bindings, use the exact modifiers of a card binding instead. This
 works even with `hints.hold_delay: false`.
 
@@ -1871,6 +1871,18 @@ sidebar:
   peek_double_tap:
     tap: 300
     gap: 400
+```
+
+The peek of a step key, or of a card key such as ⌃3, shows only after you
+hold the modifiers for `peek_hold_delay` seconds. A quick step switches with no
+peek. A second step, card or peek key in the same hold shows the peek at once.
+In Sessions mode the rail changes to the Board only when the peek shows. While
+the peek waits, Escape goes on to the Terminal. The double tap shows the peek
+at once. The default is 0.3. `0` shows the peek on the first key.
+
+```yaml
+sidebar:
+  peek_hold_delay: 0.3
 ```
 
 To keep the peek open, select **View > Peek Sidebar** or bind

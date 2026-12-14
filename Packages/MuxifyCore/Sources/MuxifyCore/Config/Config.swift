@@ -196,6 +196,8 @@ public struct Config: Equatable {
         /// `peek_double_tap`: the limits of the double tap that opens the held peek on the rail. Nil (`false`)
         /// turns the double tap off.
         public var peekDoubleTap: PeekDoubleTap? = PeekDoubleTap()
+        /// `peek_hold_delay`: the seconds a held peek that a step or card key opened waits before it shows. 0 shows it at once.
+        public var peekHoldDelay: TimeInterval = 0.3
 
         /// A tap of the card modifier is a press up to `tap` seconds long. The second press must start within
         /// `gap` seconds after the tap goes up.
@@ -548,6 +550,9 @@ public struct Config: Equatable {
         #   peek_double_tap:
         #     tap: 300
         #     gap: 400
+        #   # Seconds that the held peek of a step or card key waits before it shows,
+        #   # so a quick step shows no peek. 0 shows it at once.
+        #   peek_hold_delay: 0.3
         #   # Titles and summaries set plain text. Each Format can have topics/sessions values.
         #   # An empty summary hides its line. An empty title uses its default.
         #   formats:
@@ -1240,6 +1245,13 @@ private struct ConfigReader {
                 config.sidebar.sessionCards = cards
             case "peek_double_tap":
                 readPeekDoubleTap(value)
+            case "peek_hold_delay":
+                guard value.tag == Yams.Tag(.int) || value.tag == Yams.Tag(.float), let delay = value.float,
+                      delay.isFinite, delay >= 0 else {
+                    problem(at: value, "sidebar.peek_hold_delay: expected nonnegative seconds")
+                    continue
+                }
+                config.sidebar.peekHoldDelay = delay
             case "agents_scope":
                 config.sidebar.agentsScope = perMode(value, "sidebar.agents_scope", config.sidebar.agentsScope,
                                                      expected: "active, window or all") { node in

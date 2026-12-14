@@ -318,6 +318,17 @@ final class ConfigTests: XCTestCase {
                        ["sidebar.peek_double_tap: expected a mapping"])
     }
 
+    func testPeekHoldDelayTakesNonnegativeSeconds() throws {
+        XCTAssertEqual(try load("").sidebar.peekHoldDelay, 0.3)
+        XCTAssertEqual(try load("sidebar:\n  peek_hold_delay: 0.5").sidebar.peekHoldDelay, 0.5)
+        XCTAssertEqual(try load("sidebar:\n  peek_hold_delay: 0").sidebar.peekHoldDelay, 0)
+        for bad in ["-1", "fast", "false", ".inf"] {
+            let config = try load("sidebar:\n  peek_hold_delay: \(bad)")
+            XCTAssertEqual(config.sidebar.peekHoldDelay, 0.3, bad)
+            XCTAssertEqual(config.problems.map(\.message), ["sidebar.peek_hold_delay: expected nonnegative seconds"], bad)
+        }
+    }
+
     func testSidebarWrongTypesReportProblemsAndKeepDefaults() throws {
         for value in ["1", "null", "[]", "wrong", "\"false\"", "'true'"] {
             let config = try load("sidebar:\n  board: \(value)\n  sessions: \(value)\n  agents: \(value)\n  panes: \(value)\n  animate_switching: \(value)")

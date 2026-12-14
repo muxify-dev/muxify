@@ -183,8 +183,8 @@ struct PeekPanel: NSViewRepresentable {
 
     func updateNSView(_ view: Edge, context: Context) {
         view.width = width
-        view.root = peek == .closed ? nil : PeekContent(store: store, pointer: pointer, target: target,
-                                                        colors: colors, pulses: pulses)
+        view.root = peek.isShown ? PeekContent(store: store, pointer: pointer, target: target,
+                                               colors: colors, pulses: pulses) : nil
         view.refresh()
     }
 
