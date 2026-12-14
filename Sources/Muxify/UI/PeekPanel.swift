@@ -8,6 +8,7 @@ import SwiftUI
     private var pending: Scheduled?
 
     func overRail(_ inside: Bool, store: WorkspaceStore) {
+        guard inside != onRail else { return }
         onRail = inside
         update(store)
     }
@@ -48,6 +49,19 @@ struct PeekAnchor: Equatable {
 
     func offset(cardTop: CGFloat, viewport: CGFloat) -> CGFloat {
         max(0, cardTop - min(max(0, top), max(0, viewport - 34)))
+    }
+}
+
+/// Only a change of target can move the Board. Keep the extra space below the last card
+/// when the pointer leaves its cell, so moving into the peek does not move the list.
+struct PeekPosition: Equatable {
+    var target: QuickSwitchTarget?
+    var offset: CGFloat = 0
+
+    mutating func align(_ target: QuickSwitchTarget, at top: CGFloat) {
+        guard target != self.target else { return }
+        self.target = target
+        offset = max(0, top)
     }
 }
 
@@ -126,12 +140,16 @@ struct PeekPanel: NSViewRepresentable {
                 position()
                 return
             }
-            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+            // Measure the first card at the final width. A zero-width panel wraps every title.
+            let size = NSSize(width: width, height: bounds.height)
+            let panel = NSPanel(contentRect: NSRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],
+                                backing: .buffered, defer: true)
             panel.becomesKeyOnlyIfNeeded = true
             panel.hidesOnDeactivate = false
             panel.setAccessibilityIdentifier("sidebar-peek")
             let host = NSHostingView(rootView: root)
             host.sizingOptions = []
+            host.frame = NSRect(origin: .zero, size: size)
             panel.contentView = host
             self.panel = panel
             position()

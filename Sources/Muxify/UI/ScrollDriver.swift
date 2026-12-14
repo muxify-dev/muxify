@@ -51,6 +51,7 @@ import SwiftUI
     }
 
     private var pending: CGFloat = 0
+    private var alignment: CGFloat?
     private var waits: CFRunLoopObserver?
     private var resizes: NSObjectProtocol?
 
@@ -63,18 +64,29 @@ import SwiftUI
         resizes = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: document,
                                                          queue: nil) { [weak self] _ in
             MainActor.assumeIsolated {
-                guard let self, self.pending != 0 else { return }
-                self.pending = self.move(by: self.pending)
+                guard let self else { return }
+                if self.pending != 0 { self.pending = self.move(by: self.pending) }
+                self.alignIfReady()
             }
         }
+        alignIfReady()
     }
 
-    func align(to offset: CGFloat) {
-        guard let scrollView, let document else { return }
+    // A peek can measure its target before AppKit attaches the document or adds the
+    // space below the last card. Consume the request once, when the card can reach the top.
+    func align(to offset: CGFloat?) {
+        alignment = offset
+        alignIfReady()
+    }
+
+    private func alignIfReady() {
+        guard let offset = alignment, let scrollView, let document else { return }
         let clip = scrollView.contentView
         let end = max(0, document.bounds.height - clip.bounds.height)
+        guard clip.bounds.height > 0, end + 0.5 >= offset else { return }
+        alignment = nil
         let current = document.isFlipped ? clip.bounds.origin.y : end - clip.bounds.origin.y
-        scroll(by: offset - current)
+        _ = move(by: offset - current)
     }
 
     /// Glides the content to `offset` points from its top, within its scroll range, as a click on a pill does.
@@ -123,8 +135,16 @@ struct ScrollDriverView: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let scrollView = enclosingScrollView { driver?.attach(scrollView) }
+            let center = NotificationCenter.default
+            center.removeObserver(self, name: NSScrollView.willStartLiveScrollNotification, object: nil)
+            if let scrollView = enclosingScrollView {
+                driver?.attach(scrollView)
+                center.addObserver(self, selector: #selector(cancelAlignment), name: NSScrollView.willStartLiveScrollNotification,
+                                   object: scrollView)
+            }
         }
+
+        @objc private func cancelAlignment(_ notification: Notification) { driver?.align(to: nil) }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
     }

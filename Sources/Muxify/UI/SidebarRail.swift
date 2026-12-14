@@ -1,15 +1,6 @@
 import MuxifyCore
 import SwiftUI
 
-extension BoardModel {
-    var railRows: [Row] {
-        listParts.top.compactMap { item in
-            if case .card(let row) = item { return row }
-            return nil
-        }
-    }
-}
-
 struct SidebarRail: View {
     let store: WorkspaceStore
     let peekWidth: CGFloat
@@ -23,6 +14,10 @@ struct SidebarRail: View {
     }
 
     private var anchor: PeekAnchor? {
+        if store.shownSidebarMode == .board {
+            guard let target = store.sidebarPeek == .hover ? hovered : location else { return nil }
+            return PeekAnchor(target: target, top: 0)
+        }
         let target = store.sidebarPeek == .hover ? hovered ?? location : location
         guard let target, let top = tops[target] else { return nil }
         return PeekAnchor(target: target, top: top - (store.board.showsToggle ? 30 : 0))
@@ -47,11 +42,11 @@ struct SidebarRail: View {
                     VStack(spacing: 4) {
                         if store.sessionsVisible {
                             if board.mode == .board {
-                                let rows = board.railRows
+                                let rows = board.rowsAboveBenchLine
                                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                                     if let target = row.id.quickSwitchTarget {
                                         boardCell(row, hint: index + 1, board: board)
-                                            .modifier(CellPosition(target: target, tops: $tops, hovered: $hovered))
+                                            .modifier(CellPosition(target: target, tops: $tops, hovered: $hovered, clearOnExit: true))
                                     }
                                 }
                                 if board.isBenchShown != nil {
@@ -122,6 +117,7 @@ private struct CellPosition: ViewModifier {
     let target: QuickSwitchTarget
     @Binding var tops: [QuickSwitchTarget: CGFloat]
     @Binding var hovered: QuickSwitchTarget?
+    var clearOnExit = false
 
     func body(content: Content) -> some View {
         content
@@ -130,6 +126,7 @@ private struct CellPosition: ViewModifier {
             }
             .onSidebarHover { inside in
                 if inside { hovered = target }
+                else if clearOnExit && hovered == target { hovered = nil }
             }
             .onDisappear { tops[target] = nil }
             .id(target)

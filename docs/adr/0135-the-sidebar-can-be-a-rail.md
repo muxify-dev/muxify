@@ -4,9 +4,17 @@ The full Sidebar stays the default. A user who needs more Terminal columns can s
 
 The rail keeps the switch between the Board and Sessions. On the Board it shows a Hint cell for each card above the Bench line, including Pinned cards. The cell keeps the Agent mark and the card's accessibility actions. Pin and Settle stay accessible when the pointer leaves and their icons disappear.
 
-After 0.25 seconds on the rail, the pointer opens a peek. The card under the pointer lines up with its cell where space permits. The peek closes 0.3 seconds after the pointer leaves both areas. The `peek_sidebar` Action opens a pinned peek at the Location. Show Bench also pins the peek. The key again or Escape closes it. This lets the user drag cards and manage Settled Topics.
+After 0.25 seconds on the rail, the pointer opens a Sidebar peek. On the Board, the hovered card goes to the top, even for the last card. A tinted edge marks the card until the pointer leaves the cell or the user scrolls. In Sessions, the card lines up with its cell where space permits. The peek closes 0.3 seconds after the pointer leaves both areas.
 
-An AppKit child panel hosts the existing Sidebar without its mode switch. The panel leaves keyboard focus in the App Window. Opening the peek does not resize the Terminal or make tmux redraw its Panes.
+Hold a card modifier alone for 0.35 seconds on the Board rail to look at the Location. Press a card key to jump. The peek follows the jump until the user releases the modifier, presses Escape or leaves the App Window. The hold works even when the Config turns off hold Hints.
+
+The `peek_sidebar` Action and the Topic title open a pinned peek. Show Bench also pins the peek. Releasing a modifier leaves a pinned peek open. Use the Action again or press Escape to close it. Each peek starts with the Bench hidden. A Benched Location still shows its own card. The full Sidebar keeps its own Show Bench setting.
+
+The Board in the peek scrolls as one list. In the full Sidebar the top cards stay above the scrolling Bench. Applying this same offset in the peek moved the card that controlled alignment. Each change could pull the list back during a scroll. The peek now aligns once per target and lets the user scroll away.
+
+Show Next Topic and Show Previous Topic cycle through Pinned cards and the other cards above the Bench line, including Board Sessions. This applies in both Sidebar layouts and in Sessions. From a Benched Topic the keys start at the first and last cards respectively. With no card above the line the keys do nothing. Show Bench still lets the user jump to a Benched card by number. The separate Next Topic rule after Settle, Forget or Bench stays the same.
+
+An AppKit child panel hosts the existing Sidebar without its mode switch. AppKit tracks the rail and the panel separately so the pointer can cross from one to the other. The panel has its final width before the Sidebar measures the cards. This keeps wrapped titles from changing the first alignment. The panel leaves keyboard focus in the App Window. Opening the peek does not resize the Terminal or make tmux redraw its Panes.
 
 With the rail on the Board, the status line shows the Active Topic and its Windows in the order of the Window keys across Sessions. It shows the Pane count for a split Window and marks Zoom. The list folds into a menu before it displaces header buttons. The full Sidebar and Sessions keep the Session header.
 

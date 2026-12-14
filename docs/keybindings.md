@@ -107,8 +107,8 @@ select the next or previous Tab, so Windows and Tabs share their step keys.
 | --- | --- | --- |
 | `select_next_session` | Unbound | Go to the next Session the Sidebar shows, wrapping to the first. In the Board view, only the Active Topic's Sessions take part; for No Topic, the No Topic Sessions |
 | `select_prev_session` | Unbound | Go to the previous Session the Sidebar shows, wrapping to the last. In the Board view, only the Active Topic's Sessions take part |
-| `select_next_topic` | Unbound | Go to the Topic below on the Board, wrapping to the first. Board Sessions take part in their place; No Topic and Benched cards that do not show do not. A Dormant Topic is Reopened. Works in both Sidebar modes |
-| `select_prev_topic` | Unbound | Go to the Topic above on the Board, wrapping to the last |
+| `select_next_topic` | Unbound | Go to the next card above the Bench line, wrapping to the first. Include Pinned cards and Board Sessions in Board order. Skip Benched Topics even when the Bench shows. From the Bench, start at the first card. This works in both Sidebar modes |
+| `select_prev_topic` | Unbound | Use the same cards in reverse order. From the first card or the Bench, go to the last card above the line |
 
 The default [Command Palettes](configuration.md#command-palettes) are
 **Commands** on ⌘⇧P and **Go to…** on ⌘P. `open_switcher` is gone.
@@ -142,8 +142,8 @@ the context menu of a Topic card has Set Topic Note… and Clear Topic Note.
 
 Commands also lists Show Next Session, Show Previous Session, Show Next Topic
 and Show Previous Topic. They do what `select_next_session`,
-`select_prev_session`, `select_next_topic` and `select_prev_topic` do: Show Next
-Topic goes to the Topic below on the Board. Each row shows its configured
+`select_prev_session`, `select_next_topic` and `select_prev_topic` do.
+With no card above the Bench line, both Topic steps do nothing. Each row shows its configured
 shortcut.
 
 Commands also lists the layout and Focus actions: Maximize or Restore, Maximize

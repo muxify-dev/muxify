@@ -135,11 +135,11 @@ struct ContentView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { notification in
             if let window = notification.object as? NSWindow, window === store.terminalHost.window {
-                store.hintHold.receive(.reset)
+                store.receiveHintInput(.reset)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
-            store.hintHold.receive(.reset)
+            store.receiveHintInput(.reset)
         }
         .modifier(AppWindowEnvironment(store: store, config: configStore.config))
     }

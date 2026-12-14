@@ -324,7 +324,7 @@ final class CommandPalette {
     }
 
     private func open() {
-        store?.hintHold.receive(.reset)
+        store?.receiveHintInput(.reset)
         if !isOpen {
             store?.reloadVisits()
             store?.reloadCommandRuns()
