@@ -13,6 +13,7 @@ struct HintVerification: ViewModifier {
                 .accessibilityIdentifier("quick-switch-input")
                 .accessibilityActions {
                     Button("Hold Control") { store.receiveHintInput(.modifiers(.control)) }
+                    Button("Hold Command Shift") { store.receiveHintInput(.modifiers([.command, .shift])) }
                     Button("Hold Command") { store.receiveHintInput(.modifiers(.command)) }
                     Button("Hold Option") { store.receiveHintInput(.modifiers(.option)) }
                     Button("Hold Control Command") { store.receiveHintInput(.modifiers([.control, .command])) }

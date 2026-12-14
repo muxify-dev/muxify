@@ -18,11 +18,21 @@ enum SidebarPeek: Equatable {
 enum PeekKeeper: Equatable {
     /// The card modifier that the double tap pressed the second time: exactly these modifiers.
     case cardModifier(KeyTrigger.Modifiers)
+    /// The modifiers of the Show Next Topic or Show Previous Topic key that opened the peek: they, and any more.
+    case stepShortcut(KeyTrigger.Modifiers)
 
     func keeps(_ modifiers: KeyTrigger.Modifiers) -> Bool {
         switch self {
         case .cardModifier(let held): modifiers == held
+        case .stepShortcut(let held): modifiers.isSuperset(of: held)
         }
+    }
+
+    /// The trigger a peek key is matched as. A peek opened by a step shortcut keeps its modifiers down, so a peek
+    /// key pressed with them is matched without them: ⌃N pressed over ⌘⇧ is ⌃N.
+    func peekKey(_ trigger: KeyTrigger) -> KeyTrigger {
+        guard case .stepShortcut(let held) = self, trigger.modifiers.isSuperset(of: held) else { return trigger }
+        return KeyTrigger(modifiers: trigger.modifiers.subtracting(held), key: trigger.key)
     }
 }
 
@@ -3360,6 +3370,13 @@ final class WorkspaceStore {
         sidebarPeek = .held(.cardModifier(modifiers))
     }
 
+    /// A Topic step key that has modifiers opens the held peek, which stays open while the user holds them. A step
+    /// from Commands or the menu has no key, so it opens nothing. A held peek keeps its keeper.
+    private func holdPeek(for action: ConfigAction, pressedAs trigger: KeyTrigger) {
+        guard action.step?.level == .topic, !trigger.modifiers.isEmpty, canHoldPeek, !sidebarPeek.isHeld else { return }
+        sidebarPeek = .held(.stepShortcut(trigger.modifiers))
+    }
+
     func peekSidebar() {
         guard sidebarRailShown else { return }
         sidebarPeek = sidebarPeek == .pinned ? .closed : .pinned
@@ -3763,10 +3780,17 @@ final class WorkspaceStore {
 
     @discardableResult
     func performConfiguredShortcut(_ trigger: KeyTrigger) -> Bool {
-        guard !isShuttingDown, let action = config.keybinds.action(for: trigger, focus: keyFocus) else { return false }
+        guard !isShuttingDown else { return false }
+        let keybinds = config.keybinds
+        var action = keybinds.action(for: trigger, focus: keyFocus)
+        if action == nil, case .held(let keeper) = sidebarPeek {
+            action = keybinds.action(for: keeper.peekKey(trigger), focus: keyFocus).flatMap { $0.actsOnlyInHeldPeek ? $0 : nil }
+        }
+        guard let action else { return false }
         // The peek keys belong to the held peek: without it the key goes on to the Terminal, the Browser or the menu.
         if action.actsOnlyInHeldPeek, !sidebarPeek.isHeld { return false }
         perform(action)
+        holdPeek(for: action, pressedAs: trigger)
         return true
     }
 

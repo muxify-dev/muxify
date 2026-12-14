@@ -240,6 +240,71 @@ final class BenchTests: XCTestCase {
     }
 
     @MainActor
+    func testATopicStepKeyOpensThePeekWhileItsModifiersStayDown() {
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: cmd+shift+right_bracket, select_prev_topic: cmd+shift+left_bracket}")
+        let next = KeyTrigger(modifiers: [.command, .shift], key: .character("]"))
+        let previous = KeyTrigger(modifiers: [.command, .shift], key: .character("["))
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertEqual(store.sidebarPeek, .closed, "the full Sidebar has no peek")
+        store.toggleSidebarRail()
+        store.receiveModifiers([.command, .shift])
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut([.command, .shift])))
+        XCTAssertTrue(store.performConfiguredShortcut(previous))
+        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut([.command, .shift])), "each press steps with the peek open")
+        store.receiveModifiers([.command, .shift])
+        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut([.command, .shift])))
+        store.receiveModifiers(.command)
+        XCTAssertEqual(store.sidebarPeek, .closed, "releasing one of the modifiers closes it")
+    }
+
+    @MainActor
+    func testTheStepRuleReadsTheModifiersOfTheKeyThatMatchedSoARebindingWorks() {
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: ctrl+alt+down, select_prev_topic: left_bracket}")
+        store.toggleSidebarRail()
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: [.control, .option], key: .special(.down))))
+        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut([.control, .option])))
+        store.receiveModifiers([])
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: [], key: .character("["))))
+        XCTAssertEqual(store.sidebarPeek, .closed, "a key with no modifier holds nothing")
+    }
+
+    @MainActor
+    func testAStepWithNoKeyOpensNothingAndAKeyKeepsAnotherPeekAsItIs() {
+        let clock = VirtualScheduler()
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: cmd+shift+right_bracket}", scheduler: clock)
+        store.toggleSidebarRail()
+        store.step(.topic, .next)
+        XCTAssertEqual(store.sidebarPeek, .closed, "a step with no key opens no peek")
+        let next = KeyTrigger(modifiers: [.command, .shift], key: .character("]"))
+        store.sidebarPeek = .pinned
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertEqual(store.sidebarPeek, .pinned)
+        store.sidebarPeek = .closed
+        doubleTap(store, clock)
+        XCTAssertTrue(store.performConfiguredShortcut(next))
+        XCTAssertEqual(store.sidebarPeek, .held(.cardModifier(.control)), "the peek keeps what holds it")
+    }
+
+    @MainActor
+    func testThePeekKeysWorkInAPeekAStepShortcutOpened() {
+        let store = store(on: FakeEnvironmentLink(), config: "keybindings: {select_next_topic: cmd+shift+right_bracket}")
+        store.toggleSidebarRail()
+        let chord: KeyTrigger.Modifiers = [.command, .shift]
+        XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: [.command, .shift, .control], key: .character("n"))))
+        store.receiveModifiers(chord)
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord, key: .character("]"))))
+        store.receiveModifiers(chord.union(.control))
+        XCTAssertEqual(store.sidebarPeek, .held(.stepShortcut(chord)), "Control on top of the chord keeps the peek")
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("n"))))
+        XCTAssertTrue(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("p"))))
+        XCTAssertFalse(store.performConfiguredShortcut(KeyTrigger(modifiers: chord.union(.control), key: .character("x"))))
+        store.receiveModifiers(.control)
+        XCTAssertEqual(store.sidebarPeek, .closed)
+    }
+
+    @MainActor
     func testOnlyTheBoardRailOpensOnDoubleTapAndPinSurvivesRelease() {
         let clock = VirtualScheduler()
         let store = store(on: FakeEnvironmentLink(), scheduler: clock)

@@ -325,6 +325,10 @@ or a tap with a key, another modifier or a click in it, does not count. The seco
 [`sidebar.peek_double_tap`](configuration.md#use-the-sidebar-rail) changes the limits. The peek starts at the top, even with hold Hints off.
 Scroll to see any cards that do not fit. Press a card key to move the Location mark without scrolling the list.
 While the peek is open, `peek_next_card` (⌃N) and `peek_prev_card` (⌃P) go to the next and previous card, as the Topic steps do. The mark moves and the peek stays open.
+Show Next Topic and Show Previous Topic also open this peek when a key that has modifiers presses them, such as ⇧⌘] in a Config that binds it.
+Muxify goes to the card and keeps the peek open while you hold the key's modifiers, so the next press steps again with the list in view.
+The peek keys work in this peek too. Release a modifier to close it. A key with no modifier steps and opens no peek.
+A step from Commands or the menu opens no peek either.
 Release the modifier to close the peek.
 
 Card positions follow Pinned Topics, then other open Topics. No Topic Sessions have no position.

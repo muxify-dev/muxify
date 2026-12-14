@@ -20,7 +20,9 @@ class SidebarRail(unittest.TestCase):
         for i in range(6, 32):
             records.put(dict(id=f'bench{i}', title=f'Later {i}', slug=f'bench{i}', order=i))
         records.place_bench_line(above=4)
-        (s.root/'config/muxify/config.yaml').write_text('hints:\n  hold_delay: false\n')
+        (s.root/'config/muxify/config.yaml').write_text(
+            'hints:\n  hold_delay: false\nkeybindings:\n  select_next_topic: cmd+shift+right_bracket\n'
+            '  select_prev_topic: cmd+shift+left_bracket\n')
         cls.windows = []
         for name in ['api', 'web']:
             window = s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', name,
@@ -105,6 +107,15 @@ class SidebarRail(unittest.TestCase):
         s.wait_shown(second)
         s.act('action', 'quick-switch-input', 'Release modifiers')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'release left the temporary peek open')
+        s.act('action', 'quick-switch-input', 'Hold Command Shift')
+        s.act('action', 'quick-switch-input', 'Press ⇧⌘]')
+        s.wait_rows(lambda rs: s.row('rail-cell-2', rs).get('accessibilityValue') == 'selected'
+                    and shows_all_cards(rs), 'a step shortcut did not go to card 2 and open the peek')
+        s.act('action', 'quick-switch-input', 'Press ⇧⌘[')
+        s.wait_rows(lambda rs: s.row('rail-cell-1', rs).get('accessibilityValue') == 'selected'
+                    and shows_all_cards(rs), 'the second step did not go back to card 1 inside the open peek')
+        s.act('action', 'quick-switch-input', 'Release modifiers')
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'releasing the step modifiers left the peek open')
         s.act('press', 'header-topic-name')
         s.wait_rows(lambda rs: s.has('topic-rail', rs), 'the Topic title did not open the peek')
         s.act('press', 'rail-settle-1')
