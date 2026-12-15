@@ -136,7 +136,8 @@ struct HeaderWindowSelector: View {
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .frame(maxWidth: fontSize(220))
+        // The minimum keeps room for the menu when the Topic title (layout priority 1) takes the rest of the header.
+        .frame(minWidth: fontSize(120), maxWidth: fontSize(220))
         .onHover { hovering = $0 }
         .help("Switch Window")
         .accessibilityIdentifier("header-window-menu")

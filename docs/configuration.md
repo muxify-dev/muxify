@@ -1849,6 +1849,9 @@ remembers the choice for each Sidebar mode, so the Board can use the rail
 while Sessions keeps the full Sidebar. Both start with the full Sidebar.
 Select it again to restore the full Sidebar at its previous width.
 
+With the rail on the Board, the header shows the whole title of the Active Topic. When the header is too narrow,
+the Windows fold into a menu first, and the title is cut in the middle only when it and the menu do not fit.
+
 Rest the pointer on the rail for a quarter of a second to open the Sidebar
 peek over the Terminal. The peek scrolls only when the card under the pointer
 is out of view, and only as far as it needs to show that card at the bottom
