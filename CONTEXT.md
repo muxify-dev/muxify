@@ -345,6 +345,9 @@ _Avoid_: alias (a shell alias is not seen by the Extension), wrapper (when you m
 
 **Resume Command**:
 The command that a program in a Pane writes on the Pane so that Reopen runs it to start the program again, such as `membr default`. It holds only while the process that wrote it leads the Pane. It is not an Agent's resume, which Muxify builds from the conversation.
+
+**Waiting Start**:
+The command that Reopen leaves on a Pane, an Agent's resume or a Resume Command, with the Agent that it starts, until the App Window's Terminal shows the Pane's Window. Then the App Window records the Agent Start and types the command with Enter, once. A program started while no Client shows its Window cannot ask tmux which terminal shows it.
 _Avoid_: restore command, start command (tmux's `pane_start_command` is the command the Pane was created with)
 
 **Transcript**:

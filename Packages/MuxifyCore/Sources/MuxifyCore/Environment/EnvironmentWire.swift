@@ -201,6 +201,7 @@ extension TmuxPane: Codable {
         case resumePID = "resume_pid"
         case agentAdapter = "agent_adapter"
         case agentStart = "agent_start"
+        case pendingStart = "pending_start"
     }
 
     public init(from decoder: Decoder) throws {
@@ -221,7 +222,8 @@ extension TmuxPane: Codable {
                   resumeCommand: try values.decodeIfPresent(String.self, forKey: .resumeCommand) ?? "",
                   resumePID: try values.decodeIfPresent(String.self, forKey: .resumePID) ?? "",
                   agentAdapter: try values.decodeIfPresent(String.self, forKey: .agentAdapter) ?? "",
-                  agentStart: try values.decodeIfPresent(AgentStart.self, forKey: .agentStart))
+                  agentStart: try values.decodeIfPresent(AgentStart.self, forKey: .agentStart),
+                  pendingStart: try values.decodeIfPresent(String.self, forKey: .pendingStart) ?? "")
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -243,6 +245,7 @@ extension TmuxPane: Codable {
         try values.encode(resumePID, forKey: .resumePID)
         try values.encode(agentAdapter, forKey: .agentAdapter)
         try values.encodeIfPresent(agentStart, forKey: .agentStart)
+        try values.encode(pendingStart, forKey: .pendingStart)
     }
 }
 

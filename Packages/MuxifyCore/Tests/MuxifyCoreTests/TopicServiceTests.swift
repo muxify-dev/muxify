@@ -480,7 +480,7 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(reopened.shown, WindowID(rawValue: windows[0].id).map { .window($0) })
     }
 
-    func testReopenRunsAPanesResumeCommandAndResumesAnAgentThroughItsLauncherInARealShell() throws {
+    func testReopenLeavesEachStartForTheTerminalWhichRunsAResumeCommandAndAnAgentsLauncherInARealShell() throws {
         // A plain shell, so that no startup file of the user runs in the throwaway server's Panes.
         try server.run(["set-option", "-g", "default-shell", "/bin/sh"])
         let launcher = root.appendingPathComponent("claude-wrapper")
@@ -500,6 +500,17 @@ final class TopicServiceTests: TopicServiceTestCase {
                                     "windows": .array([.object(["name": .string("editor"), "directory": .string(folder), "panes": panes])])])]
         try TopicStore(paths: paths).write { try $0.create(record) }
         _ = try change(service().handle(EnvironmentRequest(.reopen, target: .topic(.id("resume")))))
+        // No Client shows the Session yet, so nothing runs: each Pane holds its start for the App Window (ADR 0136).
+        let waiting = try server.snapshot().panes.filter { !$0.pendingStart.isEmpty }
+        XCTAssertEqual(Set(waiting.map(\.pendingStart)), ["- echo resumed > '\(resumed.path)'",
+                                                         "claude " + AgentKind.claude.resumeCommand(conversation: "abc", launcher: launcher.path)])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: resumed.path), "the Resume Command ran before the Terminal showed its Window")
+        // The App Window's Terminal shows the Window and types each start.
+        let executor = ViewCommandExecutor(run: { try self.server.run($0) })
+        for pane in waiting {
+            let start = try XCTUnwrap(AgentStart.pending(option: pane.pendingStart))
+            try executor.run(.startPending(pane: pane.id, command: start.command, agent: start.kind))
+        }
         try eventually("Reopen did not run the Resume Command and the Launcher in the Panes' shells") {
             FileManager.default.fileExists(atPath: resumed.path) && FileManager.default.fileExists(atPath: launched.path)
         }
@@ -509,12 +520,13 @@ final class TopicServiceTests: TopicServiceTestCase {
     }
 
     /// No Client shows a Session that Reopen makes, so tmux has no colours to answer a program there with. Each Pane
-    /// that Reopen types a command into gets the Colour Report first (ADR 0095).
+    /// that Reopen types a command into gets the Colour Report first (ADR 0095). A command that runs waits for the
+    /// Terminal instead (ADR 0136), so only a typed command line is typed here.
     func testReopenReportsTheColoursToEachPaneBeforeItTypesThere() throws {
         let folder = sessionPath.folder.path
         let panes: JSONValue = .array([
-            .object(["index": .integer(0), "directory": .string(folder), "active": .bool(true), "resume_command": .string("true")]),
-            .object(["index": .integer(1), "directory": .string(folder), "active": .bool(false), "resume_command": .string("true")]),
+            .object(["index": .integer(0), "directory": .string(folder), "active": .bool(true), "command": .string("true")]),
+            .object(["index": .integer(1), "directory": .string(folder), "active": .bool(false), "command": .string("true")]),
         ])
         var record = TopicRecord(id: "colours", title: "Colours")
         record.sessions = [.object(["id": .string("saved"), "name": .string("game/colours"), "directory": .string(folder),

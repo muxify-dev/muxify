@@ -38,6 +38,20 @@ public struct AgentStart: Equatable, Hashable, Sendable, Codable {
         return ["set-hook", "-g", hook, write, ";"] + making + [";", "set-hook", "-gu", hook]
     }
 
+    /// What Reopen writes in `@muxify_pending_start` (ADR 0136): the built-in Agent that `command` starts, or `-` for a
+    /// program that is no Agent, then the command. The start is recorded only when the App Window types the command.
+    static func pending(_ kind: AgentKind?, command: String) -> String { (kind?.rawValue ?? "-") + " " + command }
+
+    /// The Agent and the command of a `@muxify_pending_start` value; nil when the value is empty or malformed.
+    public static func pending(option: String) -> (kind: AgentKind?, command: String)? {
+        guard let space = option.firstIndex(of: " ") else { return nil }
+        let word = String(option[..<space]), command = String(option[option.index(after: space)...])
+        guard !command.isEmpty else { return nil }
+        if word == "-" { return (nil, command) }
+        guard let kind = AgentKind(rawValue: word), kind.isBuiltIn else { return nil }
+        return (kind, command)
+    }
+
     /// The index of Muxify's one-time hook in the hook's array, away from the indexes that a user's config takes.
     private static let hookIndex = 4242
 

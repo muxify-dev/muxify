@@ -1201,7 +1201,7 @@ final class HostEnvironment: @unchecked Sendable {
         switch command {
         case .activePane, .paneIsActive, .capturePane, .clientPane, .findInPane, .cancelFind: false
         case .selectPane, .switchClient, .splitPane, .resizePane, .selectLayout, .setLastWindow, .setAgentUnread, .setBrowser,
-             .clearOpenRequests, .setBrowserSocket, .sendKeys, .newWindow, .killSession, .paste: true
+             .clearOpenRequests, .setBrowserSocket, .sendKeys, .newWindow, .killSession, .paste, .startPending: true
         }
     }
 

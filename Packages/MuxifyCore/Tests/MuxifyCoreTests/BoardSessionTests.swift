@@ -81,7 +81,13 @@ final class BoardSessionTests: XCTestCase {
                       "the new Session points at the same Board Session, so its card keeps its place")
         XCTAssertFalse(edit.commands.contains { if case .tmux(let arguments) = $0 { arguments.first == "new-window" } else { false } },
                        "only one Window")
-        XCTAssertFalse(edit.commands.contains { if case .sendKeys = $0 { true } else { false } }, "no Agent resumes")
+        XCTAssertFalse(edit.commands.contains { command in
+            switch command {
+            case .sendKeys: true
+            case .tmux(let arguments): arguments.contains(Tmux.pendingStartOption)
+            default: false
+            }
+        }, "no Agent resumes")
         XCTAssertTrue(edit.commands.contains(.tmux(StoredBrowser().setOptionArgs(windowID: "=notes+2:$"))), "no Tab comes back")
 
         XCTAssertThrowsError(try BoardSessionReopenPlan(boardSession: dormant, records: [], windows: [window(1)], choice: .startFresh),

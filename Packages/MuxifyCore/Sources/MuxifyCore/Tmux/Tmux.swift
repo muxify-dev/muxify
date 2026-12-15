@@ -217,6 +217,9 @@ public struct TmuxPane: Hashable {
     /// The Agent that starts in the Pane, from the Host's read of its processes and `agentStarting`
     /// (`PaneCommandLines.apply`). Nil until a Host's read sets it.
     public var agentStart: AgentStart?
+    /// `@muxify_pending_start`: the command that Reopen left for the App Window to type once its Terminal shows the Pane's
+    /// Window, empty when none waits (ADR 0136).
+    public var pendingStart = ""
 
     /// The command and arguments of the Chat Adapter that the Agent names, or nil when the option is not a JSON array of
     /// non-empty strings. Muxify runs it with no shell and adds the conversation id as the last argument.
@@ -352,6 +355,8 @@ public enum Tmux {
     // Pane options any program writes, so Reopen starts it again (ADR 0116).
     public static let resumeCommandOption = "@muxify_resume_command"
     public static let resumePIDOption = "@muxify_resume_pid"
+    /// Set by Reopen, cleared by the App Window that types it: the command that starts the Pane's program (ADR 0136).
+    public static let pendingStartOption = "@muxify_pending_start"
     /// Set by Muxify, not the Extension: the Agent finished or got blocked
     /// while you weren't looking at its Window.
     public static let agentUnreadOption = "@muxify_agent_unread"
@@ -448,6 +453,7 @@ public enum Tmux {
             "#{pane_index}", "#{pane_active}", paneFolder, "#{pane_title}", "#{pane_tty}", "#{\(agentTranscriptOption)}",
             "#{\(agentLauncherOption)}", "#{\(resumeCommandOption)}", "#{\(resumePIDOption)}", "#{\(agentAdapterOption)}",
             "#{\(agentStartingOption)}",
+            "#{\(pendingStartOption)}",
         ].joined(separator: s)
 
         return [
@@ -500,7 +506,7 @@ public enum Tmux {
                     title: field(11), path: field(10), command: f[3],
                     agent: f[4], agentStatus: f[5], unread: f[6] == "1", agentConversation: field(7), agentTranscript: field(13), tty: field(12),
                     agentLauncher: field(14), resumeCommand: field(15), resumePID: field(16).trimmingCharacters(in: .whitespaces),
-                    agentAdapter: field(17), agentStarting: field(18)
+                    agentAdapter: field(17), agentStarting: field(18), pendingStart: field(19)
                 ))
             } else if f.first == "S", f.count >= 2 {
                 serverID = f[1]
