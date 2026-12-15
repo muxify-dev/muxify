@@ -6,6 +6,13 @@ import unittest
 from scripts.verify.sandbox import Sandbox, e2e, frame
 from scripts.verify.topic_records import TopicRecords
 
+TITLE = 'Muxify Desktop Sidebar Rail: Whole Topic title in the header proposal'
+
+
+def width(row):
+    nums = re.findall(r'-?[\d.]+', row['accessibilityFrame'])
+    return float(nums[2]) if len(nums) > 2 else row['accessibilityFrame']
+
 
 class SidebarRail(unittest.TestCase):
     @classmethod
@@ -13,7 +20,7 @@ class SidebarRail(unittest.TestCase):
         cls.s = s = Sandbox(__name__.rsplit('.', 1)[-1])
         cls.addClassCleanup(s.teardown)
         records = TopicRecords(s.root/'state/muxify')
-        records.put(dict(id='rail', title='Build', slug='rail', order=1))
+        records.put(dict(id='rail', title=TITLE, slug='rail', order=1))
         for i in range(2, 5):
             records.put(dict(id=f'item{i}', title=f'Work {i}', slug=f'item{i}', order=i))
         records.put(dict(id='later', title='Later', slug='later', order=5))
@@ -32,6 +39,32 @@ class SidebarRail(unittest.TestCase):
         s.launch()
         s.show(cls.windows[0])
 
+    def check_whole_title_in_header(self):
+        """The title takes its own width. A narrow header folds the Windows into the menu first, then cuts the
+        title, and the buttons on the right keep their width."""
+        s = self.s
+        fixed = ['header-environment-selector', 'toggle-git-view']
+        before = s.act('window_size', width=1700, height=700)['size']
+        self.addCleanup(s.act, 'window_size', width=before[0], height=before[1])
+        wide = s.wait_rows(lambda rs: s.has('header-window-' + self.windows[0], rs) and s.has('header-topic-name', rs)
+                           and not s.has('header-window-menu', rs), 'a wide header did not show the Window list')
+        whole = width(s.row('header-topic-name', wide))
+        self.assertGreater(whole, 200, 'the Topic title kept the old 200 pt maximum')
+        s.act('window_size', width=1100, height=700)
+        folded = s.wait_rows(lambda rs: s.has('header-window-menu', rs) and not s.has('header-window-' + self.windows[0], rs),
+                             'a header too narrow for the Window list kept it')
+        self.assertEqual(width(s.row('header-topic-name', folded)), whole,
+                         'the title was cut before the Window list folded into its menu')
+        s.act('window_size', width=1000, height=700)
+        narrow = s.wait_rows(lambda rs: s.has('header-window-menu', rs) and not s.has('header-window-' + self.windows[0], rs),
+                             'a narrow header kept the Window list')
+        cut = width(s.row('header-topic-name', narrow))
+        self.assertTrue(200 < cut < whole, 'the title is not cut between 200 pt and its whole width: %s' % cut)
+        for key in fixed:
+            self.assertEqual(width(s.row(key, narrow)), width(s.row(key, wide)), key + ' changed its width')
+        s.act('window_size', width=1700, height=700)
+        s.wait_rows(lambda rs: s.has('header-window-' + self.windows[0], rs), 'the Window list did not return')
+
     @e2e('journey:sidebar-rail')
     def test_switch_windows_across_sessions_and_peek_without_resizing_the_terminal(self):
         s = self.s
@@ -45,6 +78,7 @@ class SidebarRail(unittest.TestCase):
             'the rail and Topic Windows did not show together')
         self.assertEqual(float(re.findall(r'-?[\d.]+', s.row('sidebar-rail', rail)['accessibilityFrame'])[2]), 44)
         self.assertFalse(s.has('rail-cell-5', rail))
+        self.check_whole_title_in_header()
         s.act('press', 'header-window-' + second)
         s.wait_shown(second)
         rows = s.wait_rows(lambda rs: s.row('header-window-' + second, rs).get('accessibilityValue') == 'selected',

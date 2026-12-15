@@ -16,7 +16,7 @@ Show Next Topic and Show Previous Topic cycle through Pinned cards and the other
 
 An AppKit child panel hosts the existing Sidebar without its mode switch. AppKit tracks the rail and the panel separately so the pointer can cross from one to the other. The panel has its final width before the Sidebar measures the cards. This keeps wrapped titles from changing the first alignment. The panel leaves keyboard focus in the App Window. Opening the peek does not resize the Terminal or make tmux redraw its Panes.
 
-With the rail on the Board, the status line shows the Active Topic and its Windows in the order of the Window keys across Sessions. It shows the Pane count for a split Window and marks Zoom. The list folds into a menu before it displaces header buttons. The full Sidebar and Sessions keep the Session header.
+With the rail on the Board, the status line shows the Active Topic and its Windows in the order of the Window keys across Sessions. It shows the Pane count for a split Window and marks Zoom. The list folds into a menu before it displaces header buttons and before the Topic title is cut. The title takes its own width, and when the title and the menu do not fit together, the title is cut in the middle. The full Sidebar and Sessions keep the Session header.
 
 ## Considered options
 

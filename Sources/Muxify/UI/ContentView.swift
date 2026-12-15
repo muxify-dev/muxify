@@ -187,10 +187,12 @@ private struct HeaderBar: View {
                             Text(strip.title)
                                 .font(fontSize.font(13, weight: .medium))
                                 .lineLimit(1)
-                                .truncationMode(.tail)
+                                .truncationMode(.middle)
                         }
                     }
-                    .widthUpTo(fontSize(200))
+                    // The title takes its own width. The Window list folds into its menu first, and the title is cut
+                    // only when it and the menu's minimum width do not fit.
+                    .layoutPriority(1)
                     .help(strip.title)
                     .accessibilityIdentifier("header-topic-name")
                 } else if let window = store.selectedWindow, !store.showsPage {
