@@ -1,13 +1,14 @@
 import MuxifyCore
 
 extension DropPlacement where ID == BoardDragID {
-    /// The placement of a dragged Topic or Board Session card next to another card, as the Topic order takes it. Nil next
-    /// to the Bench line, which is no card: a card lands next to a card, also across the line.
-    var topicPlacement: TopicPlacement? {
+    /// Moves the dropped Topic or Board Session card `id` here: next to a card, or next to the Bench line where the line
+    /// has no card on that side. Before the line is last above it, as Unbench does; after it is first on the Bench.
+    @MainActor func move(_ id: BoardCardID, in store: WorkspaceStore) {
         switch self {
-        case .before(.card(let id)): return .before(id)
-        case .after(.card(let id)): return .after(id)
-        case .before(.benchLine), .after(.benchLine): return nil
+        case .before(.card(let anchor)): store.moveTopic(id, to: .before(anchor))
+        case .after(.card(let anchor)): store.moveTopic(id, to: .after(anchor))
+        case .before(.benchLine): store.dropNextToBenchLine(id, onBench: false)
+        case .after(.benchLine): store.dropNextToBenchLine(id, onBench: true)
         }
     }
 }

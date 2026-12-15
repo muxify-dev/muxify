@@ -196,13 +196,15 @@ public struct Config: Equatable {
         /// `peek_double_tap`: the limits of the double tap that opens the held peek on the rail. Nil (`false`)
         /// turns the double tap off.
         public var peekDoubleTap: PeekDoubleTap? = PeekDoubleTap()
+        /// `peek_hold_delay`: the seconds a held peek that a step or card key opened waits before it shows. 0 shows it at once.
+        public var peekHoldDelay: TimeInterval = 0.3
 
         /// A tap of the card modifier is a press up to `tap` seconds long. The second press must start within
         /// `gap` seconds after the tap goes up.
         public struct PeekDoubleTap: Equatable {
-            public var tap: TimeInterval = 0.3
-            public var gap: TimeInterval = 0.4
-            public init(tap: TimeInterval = 0.3, gap: TimeInterval = 0.4) {
+            public var tap: TimeInterval = 0.2
+            public var gap: TimeInterval = 0.25
+            public init(tap: TimeInterval = 0.2, gap: TimeInterval = 0.25) {
                 self.tap = tap
                 self.gap = gap
             }
@@ -546,8 +548,11 @@ public struct Config: Equatable {
         #   # tap is the longest press that counts as a tap, gap the longest wait between
         #   # the two presses, both in milliseconds. false turns the double tap off.
         #   peek_double_tap:
-        #     tap: 300
-        #     gap: 400
+        #     tap: 200
+        #     gap: 250
+        #   # Seconds that the held peek of a step or card key waits before it shows,
+        #   # so a quick step shows no peek. 0 shows it at once.
+        #   peek_hold_delay: 0.3
         #   # Titles and summaries set plain text. Each Format can have topics/sessions values.
         #   # An empty summary hides its line. An empty title uses its default.
         #   formats:
@@ -696,9 +701,11 @@ public struct Config: Equatable {
         #   # Topic. select_next_topic and select_prev_topic visit only cards
         #   # above the Bench line, including Pinned cards and Board Sessions,
         #   # even when the Bench shows. All four wrap and are unbound.
-        #   # peek_next_card and peek_prev_card step the same way, but act only
-        #   # while the held Sidebar peek is open. Otherwise the key goes on to
-        #   # the Terminal, the Browser or the menu.
+        #   # peek_next_card and peek_prev_card step the same way, and into a
+        #   # Bench that shows, but act only while the held Sidebar peek is open.
+        #   # peek_toggle_bench shows or hides the Bench in it. Press these over
+        #   # the held modifiers: they win over the other keybinds then.
+        #   # Otherwise the key goes on to the Terminal, the Browser or the menu.
         #   # The defaults:
         \(spell(ConfigAction.defaultSpelling, indent: "   "))
         #   # While a Command Palette is open, these act instead:
@@ -1240,6 +1247,13 @@ private struct ConfigReader {
                 config.sidebar.sessionCards = cards
             case "peek_double_tap":
                 readPeekDoubleTap(value)
+            case "peek_hold_delay":
+                guard value.tag == Yams.Tag(.int) || value.tag == Yams.Tag(.float), let delay = value.float,
+                      delay.isFinite, delay >= 0 else {
+                    problem(at: value, "sidebar.peek_hold_delay: expected nonnegative seconds")
+                    continue
+                }
+                config.sidebar.peekHoldDelay = delay
             case "agents_scope":
                 config.sidebar.agentsScope = perMode(value, "sidebar.agents_scope", config.sidebar.agentsScope,
                                                      expected: "active, window or all") { node in
