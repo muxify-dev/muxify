@@ -6,13 +6,17 @@ public struct TranscriptRoots: Equatable, Sendable {
     public let claude: URL
     public let codex: URL
     public let pi: URL
+    /// The folder in which Claude Code keeps the output files of each session's background tasks:
+    /// `<project>/<session>/tasks/<task-id>.output` below it.
+    public let claudeTasks: URL
 
-    /// Honors CLAUDE_CONFIG_DIR and CODEX_HOME, as the CLIs do.
+    /// Honors CLAUDE_CONFIG_DIR, CLAUDE_CODE_TMPDIR and CODEX_HOME, as the CLIs do.
     public init(environment: [String: String], home: URL) {
         func folder(_ name: String) -> URL? { environment[name].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) } }
         claude = (folder("CLAUDE_CONFIG_DIR") ?? home.appendingPathComponent(".claude")).appendingPathComponent("projects")
         codex = (folder("CODEX_HOME") ?? home.appendingPathComponent(".codex")).appendingPathComponent("sessions")
         pi = home.appendingPathComponent(".pi/agent/sessions")
+        claudeTasks = (folder("CLAUDE_CODE_TMPDIR") ?? URL(fileURLWithPath: "/tmp")).appendingPathComponent("claude-\(getuid())")
     }
 
     /// The folder that holds every Transcript of `kind`, at any depth.

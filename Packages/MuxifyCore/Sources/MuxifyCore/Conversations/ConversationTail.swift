@@ -50,18 +50,28 @@ final class ConversationTail: @unchecked Sendable {
     private var nextObserver = 0
     private(set) var revision = 0
 
-    init(file: URL, kind: AgentKind, opened: @escaping @Sendable () -> Void = {}) {
+    /// Where Claude Code keeps the output files of tasks (`TranscriptRoots.claudeTasks`), if it is known.
+    private let claudeTasks: URL?
+
+    init(file: URL, kind: AgentKind, claudeTasks: URL? = nil, opened: @escaping @Sendable () -> Void = {}) {
         self.file = file
         self.kind = kind
+        self.claudeTasks = claudeTasks
         self.opened = opened
         queue = DispatchQueue(label: "dev.muxify.conversation-tail")
         decoder = TranscriptDecoder(kind: kind, collectTurnUpdates: true, collectTasks: true)
         threads = SubagentThreads(kind: kind, transcript: file)
-        ledger = Self.newLedger(file: file, kind: kind)
+        ledger = Self.newLedger(file: file, kind: kind, claudeTasks: claudeTasks)
     }
 
-    private static func newLedger(file: URL, kind: AgentKind) -> SubagentLedger? {
-        kind == .claude && SubagentThreads.isClaudeThread(file) ? nil : SubagentLedger()
+    private static func newLedger(file: URL, kind: AgentKind, claudeTasks: URL?) -> SubagentLedger? {
+        guard !(kind == .claude && SubagentThreads.isClaudeThread(file)) else { return nil }
+        // `<project>/<session>.jsonl` has its tasks in `<project>/<session>/tasks` below Claude Code's task folder.
+        let tasks = kind == .claude ? claudeTasks.map {
+            $0.appendingPathComponent(file.deletingLastPathComponent().lastPathComponent)
+                .appendingPathComponent(file.deletingPathExtension().lastPathComponent).appendingPathComponent("tasks")
+        } : nil
+        return SubagentLedger(tasksFolder: tasks)
     }
 
     /// Reads the file, then follows it. Observers added after this see the file as it was read.
@@ -190,7 +200,7 @@ final class ConversationTail: @unchecked Sendable {
         guard let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size]) as? UInt64, size < offset else { return false }
         decoder = TranscriptDecoder(kind: kind, collectTurnUpdates: true, collectTasks: true)
         threads = SubagentThreads(kind: kind, transcript: file)
-        ledger = Self.newLedger(file: file, kind: kind)
+        ledger = Self.newLedger(file: file, kind: kind, claudeTasks: claudeTasks)
         deadline?.cancel()
         deadline = nil
         offset = 0

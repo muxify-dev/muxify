@@ -218,7 +218,12 @@ final class ConversationFeedTests: XCTestCase {
 
     override func setUpWithError() throws {
         home = try temporaryFolder(self)
-        roots = TranscriptRoots(environment: [:], home: home)
+        roots = TranscriptRoots(environment: ["CLAUDE_CODE_TMPDIR": home.appendingPathComponent("tmp").path], home: home)
+    }
+
+    /// Claude Code's output file of the task `task` of the session `session`, in the folder that `roots` names.
+    private func output(of task: String, session: String) -> ClaudeFile {
+        ClaudeFile(url: home.appendingPathComponent("tmp/claude-\(getuid())/-work/\(session)/tasks/\(task).output"))
     }
 
     private func transcript(_ id: String) -> ClaudeFile { ClaudeFile(url: roots.claude.appendingPathComponent("-work/\(id).jsonl")) }
@@ -292,6 +297,41 @@ final class ConversationFeedTests: XCTestCase {
 
         try child.append(ClaudeFile.stamped(ClaudeFile.queuedNotification(task: "bsh1", "<status>completed</status>"), t0.addingTimeInterval(15)))
         eventually("a1 stops when its shell's notification came") { received.running("a1") == false }
+    }
+
+    func testASubagentThatWaitsOnItsOwnShellStopsWhenClaudeCodesOutputFileSaysTheShellWasKilled() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-w5", at: t0)
+        try child.append(ClaudeFile.backgroundShell("t1", task: "bsh1").split(separator: "\n").map { ClaudeFile.stamped(String($0) + "\n", t0.addingTimeInterval(2)) }.joined())
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), t0.addingTimeInterval(10)))
+        let file = output(of: "bsh1", session: "c-w5")
+        try file.append("building\nstill building\n")
+        let feed = feed(following: parent, "c-w5")
+        let (subscription, received) = subscribe(feed, subagents: true)
+        defer { subscription.cancel() }
+        eventually("the list") { !received.subagents.isEmpty }
+        XCTAssertEqual(received.running("a1"), true, "a sub-agent that waits on its own open shell stopped at its Notice")
+
+        // No Transcript record follows: only the output file says that the shell ended.
+        try file.append("[killed]\n")
+        eventually("a1 stops when the output file ends with [killed]") { received.running("a1") == false }
+    }
+
+    func testASubagentThatWaitsOnItsOwnShellStopsWhenClaudeCodesOutputFileSaysTheShellExited() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-w6", at: t0)
+        try child.append(ClaudeFile.backgroundShell("t1", task: "bsh1").split(separator: "\n").map { ClaudeFile.stamped(String($0) + "\n", t0.addingTimeInterval(2)) }.joined())
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), t0.addingTimeInterval(10)))
+        let file = output(of: "bsh1", session: "c-w6")
+        try file.append("done soon [exited with code 0]\n")
+        let feed = feed(following: parent, "c-w6")
+        let (subscription, received) = subscribe(feed, subagents: true)
+        defer { subscription.cancel() }
+        eventually("the list") { !received.subagents.isEmpty }
+        XCTAssertEqual(received.running("a1"), true, "a line that only contains the end text is not the end line")
+
+        try file.append("\n[exited with code 0]\n\n")
+        eventually("a1 stops when the output file ends with [exited with code 0]") { received.running("a1") == false }
     }
 
     func testASubagentThatWaitsOnAMonitorStopsWhenTheMonitorExpires() throws {

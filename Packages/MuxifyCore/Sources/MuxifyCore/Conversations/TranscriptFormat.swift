@@ -41,6 +41,9 @@ enum TaskEvent: Equatable {
     case notified(String, ended: Bool, at: Date?)
     /// A `TaskStop` stopped the task at this time.
     case stopped(String, at: Date?)
+    /// Claude Code's output file of the task ends with its end line (`[killed]` or `[exited with code N]`). No Transcript
+    /// records this end.
+    case exited(String)
 }
 
 /// What a line decoder keeps from one record for a record that comes later.

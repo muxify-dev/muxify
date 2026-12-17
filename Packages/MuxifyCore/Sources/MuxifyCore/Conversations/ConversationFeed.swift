@@ -557,7 +557,7 @@ public final class ConversationFeed: @unchecked Sendable {
             tails[key] = held
             return held.tail
         }
-        let tail = ConversationTail(file: file, kind: kind, opened: opened)
+        let tail = ConversationTail(file: file, kind: kind, claudeTasks: roots.claudeTasks, opened: opened)
         tails[key] = Held(tail: tail, conversation: conversation, holders: 1)
         tail.start()
         return tail
