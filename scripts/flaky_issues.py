@@ -14,7 +14,8 @@ own issue. `report` keeps the issues. The contract is the same in muxify-mobile 
 - A closed issue whose check is FLAKY again is reopened, with one comment that says the flake came back.
 - A person closes the issue, with the PR that fixes the flake. A passed check never closes it.
 - An unlimited run (--unlimited, and a run.json that ran every suite) closes, with a comment, each open issue whose check is no longer a test in
-  scripts/verify/suites/.
+  scripts/verify/suites/. It closes only the issue of a check id that a run reports, not one that a person wrote for a
+  Swift test or for a row of a check.
 
 With MUXIFY_FULL_RUN_DRY_RUN=1 each gh command that writes is printed and not run."""
 
@@ -70,6 +71,16 @@ def existing_checks(suites=SUITES):
 def exists(check, names):
     """A fixture error, `setUpClass (suite.Class)`, stands for the class it names."""
     return (check[check.index('(') + 1:-1] if check.endswith(')') else check) in names
+
+
+# The ids that a run reports: `suite.Class.test_name`, or a fixture error such as `setUpClass (suite.Class)`.
+REPORTED = re.compile(r'^(\w+\.\w+\.test_\w+|\w+ \(\w+\.\w+\))$')
+
+
+def reported(check):
+    """Whether a run can report the check. Only such an issue can be closed as gone: a person can write the marker
+    for a Swift test or for a row of a check, which no run reports, so their absence says nothing."""
+    return bool(REPORTED.match(check))
 
 
 class Gh:
@@ -152,7 +163,7 @@ def report(gh, flaky, names, run, unlimited):
                      'The flake came back: run `%s` on commit `%s` saw `%s` FLAKY again.' % (run['run'], run['commit'][:12], check))
     if unlimited:
         for check, (number, is_open, _) in sorted(known.items()):
-            if is_open and check not in flaky and not exists(check, names):
+            if is_open and check not in flaky and reported(check) and not exists(check, names):
                 gh.write('issue', 'close', str(number), '--comment',
                          '`%s` is no longer a check on master (commit `%s`), so this flake is gone.' % (check, run['commit'][:12]))
 

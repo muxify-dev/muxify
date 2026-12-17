@@ -132,6 +132,13 @@ class FlakyIssueTests(unittest.TestCase):
         self.assertIn('issue close 8 --comment', out)
         self.assertNotIn('close 9', out)
 
+    def test_an_issue_of_a_name_that_no_run_reports_stays_open(self):
+        # A Swift test, and a row of a check, have issues that a person wrote with the marker. No run reports them, so
+        # no run can tell that they are gone.
+        self.issues([dict(number=4, state='OPEN', body=marker('EnvironmentPublisherTests.testTheFirstItem')),
+                     dict(number=5, state='OPEN', body=marker('browser.Browser.a_row_of_a_check'))])
+        self.assertEqual(self.report({}, unlimited=True), '')
+
     def test_a_fixture_error_stands_for_its_class(self):
         self.assertTrue(flaky_issues.exists('setUpClass (browser.Browser)', self.names))
         self.assertFalse(flaky_issues.exists('setUpClass (browser.Gone)', self.names))
