@@ -391,6 +391,7 @@ final class HostEnvironment: @unchecked Sendable {
         self.watches = [:]
         lock.unlock()
         publisher?.stop()
+        publisher?.waitForCommandLines()
         watches.forEach { $0.stop() }
         uploads.stop()
         details.stop()

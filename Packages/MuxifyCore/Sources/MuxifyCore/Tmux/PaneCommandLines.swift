@@ -57,14 +57,27 @@ public struct PaneCommandLines: Equatable, Sendable {
     /// such as one that restarted under the same name. `ps` gives the output of `script`, `now` is the Host's clock. A
     /// Pane that keeps its program keeps the time that this Host first saw its Agent.
     public func updating(for snapshot: TmuxSnapshot, now: Date = Date(), ps: () -> String?) -> PaneCommandLines {
-        let panes = snapshot.panes.filter { !$0.tty.isEmpty && !Tmux.shellNames.contains($0.command) }
+        kept(for: snapshot) ?? reading(for: snapshot, output: ps(), now: now)
+    }
+
+    /// The command lines for `snapshot` without `ps`, or nil when a program Pane needs `ps` (see `updating`).
+    public func kept(for snapshot: TmuxSnapshot) -> PaneCommandLines? {
         var kept = PaneCommandLines()
-        for pane in panes {
+        for pane in Self.programPanes(snapshot) {
             guard let entry = entries[pane.id], entry.command == pane.command,
-                  pane.resumePID.isEmpty || entry.pid == pane.resumePID else { return read(panes, ps(), now: now) }
+                  pane.resumePID.isEmpty || entry.pid == pane.resumePID else { return nil }
             kept.entries[pane.id] = entry
         }
         return kept
+    }
+
+    /// The command lines for `snapshot` from `output`, the output of `script` that ran after `snapshot` was read.
+    public func reading(for snapshot: TmuxSnapshot, output: String?, now: Date = Date()) -> PaneCommandLines {
+        read(Self.programPanes(snapshot), output, now: now)
+    }
+
+    private static func programPanes(_ snapshot: TmuxSnapshot) -> [TmuxPane] {
+        snapshot.panes.filter { !$0.tty.isEmpty && !Tmux.shellNames.contains($0.command) }
     }
 
     /// Sets `agentStart` of each Pane in `snapshot`: from the Agent that this read found in the Pane's foreground, else

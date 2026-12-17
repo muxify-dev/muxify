@@ -62,7 +62,9 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private let rememberingOrder: SessionOrder?
     private let delivery: DispatchQueue
     private let report: (String) -> Void
+    private let processes: @Sendable (CommandRunner) -> String?
     private let queue = DispatchQueue(label: "dev.muxify.environment-publisher", qos: .userInitiated)
+    private let commandLineQueue = DispatchQueue(label: "dev.muxify.environment-publisher.ps", qos: .userInitiated)
     private var home: String { topics.paths.home }
 
     // Only `queue` touches these.
@@ -94,6 +96,11 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// `TopicStore.changeToken` at the last good read of the records.
     private var token: Int?
     private var commandLines = PaneCommandLines()
+    /// The number of the `ps` that still runs after its read went on, which `commandLineAnswer` takes.
+    private var slowCommandLineRead: Int?
+    private var commandLineReads = 0
+    /// The answer of a slow `ps`, with the snapshot that asked for it, for the next read.
+    private var lateCommandLines: (snapshot: TmuxSnapshot, output: String?)?
     private var serverRunning = false
     private var readFailed = false
     private var codexPrefixes: [String] = []
@@ -116,6 +123,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private var running = false
     private var readQueued = false
     private var news: ((News) -> Void)?
+    /// Runs this start's `ps`; `stop` cancels it.
+    private var commandLineRunner = CommandRunner()
     private var colours: TerminalColours?
     /// Whether the Terminal's Sessions have no tmux status line, because the App Window's header shows the Session.
     private var hidesStatusLine = false
@@ -132,14 +141,18 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// How often tmux checks the format subscription, with a margin.
     static let subscriptionCheck: TimeInterval = 1.1
     static let readTimeout: TimeInterval = 5
+    /// How long a read waits for `ps`, which is fast, but can stall for seconds on a loaded Mac.
+    static let commandLineWait: TimeInterval = 0.5
 
     /// `startControlClient` starts the control Client; the app passes one on a pty. Events go to the handler on
     /// `delivery`. `clientMarker` names the server option of the subscriber's Client marker, whose Client the
     /// `server` event then carries. With `rememberingOrder`, each read writes the Sessions it gives each Topic onto the
-    /// Topic's record (ADR 0080), as an App Window does for the Local Environment.
+    /// Topic's record (ADR 0080), as an App Window does for the Local Environment. `processes` gives the output of
+    /// `PaneCommandLines.script` on the runner that `stop` cancels.
     public init(server: TmuxServer, topics: TopicStore, delivery: DispatchQueue,
                 startControlClient: @escaping TmuxControlClientStart = PipeControlClient.start,
                 clientMarker: String? = nil, rememberingOrder: SessionOrder? = nil,
+                processes: @escaping @Sendable (CommandRunner) -> String? = EnvironmentPublisher.processes,
                 report: @escaping (String) -> Void = { _ in }) {
         self.server = server
         self.topics = topics
@@ -147,7 +160,18 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         self.startControlClient = startControlClient
         self.clientMarker = clientMarker
         self.rememberingOrder = rememberingOrder
+        self.processes = processes
         self.report = report
+    }
+
+    @Sendable public static func processes(on runner: CommandRunner) -> String? {
+        try? runner.run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", PaneCommandLines.script]))
+    }
+
+    /// Returns once no `ps` of this publisher runs, which `stop` ends. An owner that counts its processes or open files,
+    /// such as a Host Server that exits, waits for it after `stop`.
+    public func waitForCommandLines() {
+        commandLineQueue.sync {}
     }
 
     deinit {
@@ -193,6 +217,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         guard !running else { lock.unlock(); return }
         running = true
         self.news = news
+        commandLineRunner = CommandRunner()
         lock.unlock()
         queue.async { [self] in
             self.handler = handler
@@ -214,7 +239,9 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         lock.lock()
         running = false
         news = nil
+        let commandLineRunner = self.commandLineRunner
         lock.unlock()
+        commandLineRunner.cancel()
         queue.async { [self] in
             timer?.cancel()
             timer = nil
@@ -459,9 +486,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
             readFailed = false
             tell(.heard)
         }
-        commandLines = commandLines.updating(for: snapshot) {
-            try? CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", PaneCommandLines.script]))
-        }
+        updateCommandLines(for: snapshot)
         snapshot.commandLines = commandLines
         commandLines.apply(to: &snapshot)
         serverRunning = snapshot.serverRunning
@@ -481,6 +506,42 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         keepListening(snapshot)
         let imported = importLegacyLocks(snapshot)
         return changes + (remember(snapshot) || imported ? topicChanges() : [])
+    }
+
+    /// The Panes' command lines need `ps`, which runs on `commandLineQueue`. A read waits for it for `commandLineWait`
+    /// at most, so a `ps` that stalls holds back only the command lines, and not the other changes. A slower answer
+    /// applies to the Panes of the snapshot that asked for it, so a program that started after it still runs `ps`
+    /// again, and it starts a read. While it runs, the Panes keep the lines of the last read.
+    private func updateCommandLines(for snapshot: TmuxSnapshot) {
+        if let late = lateCommandLines {
+            lateCommandLines = nil
+            commandLines = commandLines.reading(for: late.snapshot, output: late.output)
+        }
+        if let kept = commandLines.kept(for: snapshot) { return commandLines = kept }
+        guard slowCommandLineRead == nil else { return }
+        commandLineReads += 1
+        let number = commandLineReads
+        let answer = CommandLineAnswer()
+        lock.lock()
+        let runner = commandLineRunner
+        lock.unlock()
+        commandLineQueue.async { [weak self, processes] in
+            answer.output = processes(runner)
+            answer.done.signal()
+            self?.queue.async { self?.commandLineAnswer(number, for: snapshot, output: answer.output) }
+        }
+        if answer.done.wait(timeout: .now() + Self.commandLineWait) == .success {
+            commandLines = commandLines.reading(for: snapshot, output: answer.output)
+        } else {
+            slowCommandLineRead = number
+        }
+    }
+
+    private func commandLineAnswer(_ number: Int, for snapshot: TmuxSnapshot, output: String?) {
+        guard slowCommandLineRead == number else { return }
+        slowCommandLineRead = nil
+        lateCommandLines = (snapshot, output)
+        if handler != nil { readSessions() }
     }
 
     private func importLegacyLocks(_ snapshot: TmuxSnapshot) -> Bool {
@@ -849,4 +910,10 @@ public final class EnvironmentPublisher: @unchecked Sendable {
                            Tmux.agentStartingOption, Tmux.pendingStartOption])
         return "#{S:\(session)#{W:\(window)#{P:\(pane)/}|}^}"
     }()
+}
+
+/// The output of one `ps`, which `done` hands from `commandLineQueue` to the read that waits for it.
+private final class CommandLineAnswer: @unchecked Sendable {
+    var output: String?
+    let done = DispatchSemaphore(value: 0)
 }
