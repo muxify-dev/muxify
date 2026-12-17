@@ -17,8 +17,9 @@ The apps cannot read a Transcript, so only the Host can see these facts. The pho
 - **The Host decides which sub-agents run.** For each sub-agent, `SubagentRun.isRunning` in `MuxifyCore` is:
 
   ```
-  running = result == nil
-         || (isBackgroundLaunch(result) && (lastNotice == nil || lastOwn > lastNotice || waits))
+  running = !stopped
+         && (result == nil
+             || (isBackgroundLaunch(result) && (lastNotice == nil || lastOwn > lastNotice || waits)))
   ```
 
   - `result` is the result of the call that started the sub-agent, in its parent's Transcript.
@@ -26,6 +27,7 @@ The apps cannot read a Transcript, so only the Host can see these facts. The pho
   - `lastOwn` is the time of the latest user or assistant record of the sub-agent's own Transcript.
   - `waits` is true while a background shell or a Monitor that the sub-agent started has not ended. A task ends at a notification with a `<status>`, at a Monitor's `[Monitor expired` event, or at a `TaskStop`. A Monitor that is not `persistent` also ends at its start plus `timeoutMs`, with no record. The Host makes the list again at that time.
   - A Notice with no time cannot be compared. Then only `waits` keeps the sub-agent running.
+  - `stopped` is true when the sub-agent, or a sub-agent above it, was stopped or killed, and the sub-agent wrote no record after that. A parent stops a sub-agent with a `TaskStop` whose `task_id` is the sub-agent's id, and a Notice with `<status>killed</status>` says that the sub-agent was killed. Both are in the parent's Transcript. Claude Code ends the stopped sub-agent's own shells, Monitors and sub-agents with it, and writes no notification for them, so `waits` and a Notice cannot end them. A stop with no time cannot be compared, so the sub-agent stays stopped.
 - **The Conversation Feed sends the whole list.** A Pane's feed sends the item `subagents` on open and each time any value in the list changes. The latest list replaces the ones before. Each element is `{"thread", "parent"?, "title", "name", "running", "tools", "now"?}`:
   - `parent` is the id of the sub-agent that started it. It is absent for a sub-agent of the Pane's Agent.
   - `name` is the `subagent_type` that the call asked for, else the Agent's name.
