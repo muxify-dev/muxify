@@ -59,6 +59,8 @@ public struct ThreadActivity: Equatable, Sendable {
 
 /// The Host's rule of which sub-agents run (ADR 0131). A Notice comes each time a sub-agent stops, and a sub-agent that
 /// waits on its own background task wakes when the task's notification comes to it, so the first Notice is not the end.
+/// A stop or a kill by its parent is the end: it ends the sub-agent's own tasks too, and Claude Code writes no
+/// notification for them.
 enum SubagentRun {
     /// Claude Code's result for a call that started a background sub-agent.
     static func isBackgroundLaunch(_ result: Entry) -> Bool {
@@ -68,8 +70,10 @@ enum SubagentRun {
     /// `call` is the call that started the thread, in its parent's Transcript. `lastNotice` is the latest Notice there that
     /// names the thread, `distantPast` for one with no time. `lastOwn` is the latest record of the thread's own Transcript.
     /// `waits`: the thread's own background task has not ended. A record after a Notice with no time cannot be told, so
-    /// only `waits` keeps that thread running.
-    static func isRunning(call: TranscriptFacts.Call, lastNotice: Date?, lastOwn: Date?, waits: Bool) -> Bool {
+    /// only `waits` keeps that thread running. `stopped` is the latest time that the thread or a thread above it was
+    /// stopped or killed: only a record of its own after that time makes it run again.
+    static func isRunning(call: TranscriptFacts.Call, lastNotice: Date?, stopped: Date?, lastOwn: Date?, waits: Bool) -> Bool {
+        if let stopped, !(stopped > .distantPast && lastOwn.map { $0 > stopped } ?? false) { return false }
         guard case .answered(_, let launch) = call else { return true }
         guard launch else { return false }
         guard let lastNotice else { return true }
@@ -98,6 +102,9 @@ struct TranscriptFacts {
     private(set) var calls: [String: Call] = [:]
     /// The latest time that a Notice named each task, `distantPast` for one with no time.
     private(set) var notified: [String: Date] = [:]
+    /// The latest time that this Transcript stopped each task with `TaskStop`, or that a Notice said the task was killed,
+    /// `distantPast` for one with no time.
+    private(set) var stopped: [String: Date] = [:]
     /// The latest user or assistant record.
     private(set) var lastWrote: Date?
     /// The background tasks that started and did not end, each with its deadline, `distantFuture` for none.
@@ -121,7 +128,9 @@ struct TranscriptFacts {
             calls[id] = .answered(at: calls[id]?.at ?? entry.at, launch: SubagentRun.isBackgroundLaunch(entry))
             open.removeAll { $0.call == id }
         case .notice:
-            if let task = entry.notice?.taskID { note(task, at: entry.at) }
+            guard let notice = entry.notice, let task = notice.taskID else { return }
+            note(task, at: entry.at)
+            if notice.status == "killed" { stop(task, at: entry.at) }
         case .user, .assistant, .command, .commandOutput:
             break
         }
@@ -136,8 +145,9 @@ struct TranscriptFacts {
         case .notified(let task, let ended, let at):
             note(task, at: at)
             if ended { end(task) }
-        case .stopped(let task):
+        case .stopped(let task, let at):
             end(task)
+            stop(task, at: at)
         }
     }
 
@@ -155,6 +165,10 @@ struct TranscriptFacts {
     private mutating func note(_ task: String, at: Date?) {
         let at = at ?? .distantPast
         if at > notified[task] ?? .distantPast || notified[task] == nil { notified[task] = at }
+    }
+
+    private mutating func stop(_ task: String, at: Date?) {
+        stopped[task] = max(stopped[task] ?? .distantPast, at ?? .distantPast)
     }
 
     private mutating func end(_ task: String) {
@@ -186,7 +200,8 @@ struct AdapterSubagents {
     var list: [Subagent] {
         threads.compactMap { thread in
             guard let call = facts.calls[thread.call] else { return nil }
-            let running = SubagentRun.isRunning(call: call, lastNotice: facts.notified[thread.ref.id], lastOwn: nil, waits: false)
+            let running = SubagentRun.isRunning(call: call, lastNotice: facts.notified[thread.ref.id], stopped: facts.stopped[thread.ref.id],
+                                                lastOwn: nil, waits: false)
             let activity = activity[thread.ref.id] ?? ThreadActivity(thread: thread.ref.id)
             return Subagent(thread: thread.ref.id, title: thread.ref.title, name: thread.name, running: running, tools: activity.tools,
                             now: running ? activity.now : nil)

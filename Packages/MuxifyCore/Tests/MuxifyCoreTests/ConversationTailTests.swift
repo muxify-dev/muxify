@@ -25,8 +25,8 @@ private struct ClaudeFile {
     }
 
     /// What Claude Code writes when a background task ends.
-    static func notice(taskID: String) -> String {
-        let text = "<task-notification>\n<task-id>\(taskID)</task-id>\n<status>completed</status>\n<summary>Agent done</summary>\n<result>ok</result>\n</task-notification>"
+    static func notice(taskID: String, status: String = "completed") -> String {
+        let text = "<task-notification>\n<task-id>\(taskID)</task-id>\n<status>\(status)</status>\n<summary>Agent done</summary>\n<result>ok</result>\n</task-notification>"
         return #"{"type":"user","origin":{"kind":"task-notification"},"message":{"role":"user","content":"\#(text.replacingOccurrences(of: "\n", with: "\\n"))"}}"# + "\n"
     }
 
@@ -50,6 +50,12 @@ private struct ClaudeFile {
     static func monitor(_ id: String, task: String, timeoutMs: Int, persistent: Bool = false) -> String {
         toolUse(id, "Monitor", input: #"{"command":"tail -f log","description":"watch the log"}"#)
             + #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\#(id)","content":"Monitor started (task \#(task))"}]},"toolUseResult":{"taskId":"\#(task)","timeoutMs":\#(timeoutMs),"persistent":\#(persistent)}}"# + "\n"
+    }
+
+    /// The Agent's `TaskStop` of `task`: its call, and the result that names the task.
+    static func taskStop(_ id: String, task: String) -> String {
+        toolUse(id, "TaskStop", input: #"{"task_id":"\#(task)"}"#)
+            + #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"\#(id)","content":"Successfully stopped task: \#(task)"}]},"toolUseResult":{"message":"Successfully stopped task: \#(task)","task_id":"\#(task)","task_type":"local_agent"}}"# + "\n"
     }
 
     /// A task notification that Claude Code queues while the Agent works: `body` is `<status>…</status>` for a task that
@@ -314,6 +320,43 @@ final class ConversationFeedTests: XCTestCase {
         eventually("the list") { !lateReceived.subagents.isEmpty }
         XCTAssertEqual(lateReceived.running("a1"), true, "a sub-agent that waits on its own Monitor stopped at its Notice")
         eventually("a1 stops when its Monitor's timeout passed") { lateReceived.running("a1") == false }
+    }
+
+    func testASubagentThatItsParentStopsEndsThoughItsOwnShellIsOpenAndRunsAgainWhenItWritesLater() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-s1", at: t0)
+        try child.append(ClaudeFile.backgroundShell("t1", task: "bsh1").split(separator: "\n").map { ClaudeFile.stamped(String($0) + "\n", t0.addingTimeInterval(2)) }.joined())
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), t0.addingTimeInterval(10)))
+        let feed = feed(following: parent, "c-s1")
+        let (subscription, received) = subscribe(feed, subagents: true)
+        defer { subscription.cancel() }
+        eventually("the list") { !received.subagents.isEmpty }
+        XCTAssertEqual(received.running("a1"), true, "a sub-agent that waits on its own open shell stopped at its Notice")
+
+        // The stop kills the shell, and no Transcript says so.
+        try parent.append(ClaudeFile.taskStop("ts1", task: "a1").split(separator: "\n").map { ClaudeFile.stamped(String($0) + "\n", t0.addingTimeInterval(12)) }.joined())
+        eventually("a1 ends at its parent's TaskStop") { received.running("a1") == false }
+
+        try child.append(ClaudeFile.stamped(ClaudeFile.line("assistant", "a new message woke me"), t0.addingTimeInterval(20)))
+        eventually("a1 runs again when it writes after the stop") { received.running("a1") == true }
+    }
+
+    func testASubagentWhoseParentWasKilledEndsWithNoNoticeOfItsOwn() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-s2", at: t0)
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        try child.append(ClaudeFile.stamped(ClaudeFile.toolUse("toolu_B", "Agent", input: #"{"prompt":"dig","run_in_background":true}"#), t0.addingTimeInterval(2))
+                         + ClaudeFile.stamped(ClaudeFile.toolResult("toolu_B", "Async agent launched successfully. agentId: b2"), t0.addingTimeInterval(2)))
+        try ClaudeFile(url: subagents.appendingPathComponent("agent-b2.jsonl")).append(ClaudeFile.stamped(ClaudeFile.line("user", "dig"), t0.addingTimeInterval(3)))
+        try ClaudeFile.meta(call: "toolu_B", description: "dig deeper", parent: "a1").write(to: subagents.appendingPathComponent("agent-b2.meta.json"))
+        let feed = feed(following: parent, "c-s2")
+        let (subscription, received) = subscribe(feed, subagents: true)
+        defer { subscription.cancel() }
+        eventually("both sub-agents run") { received.running("a1") == true && received.running("b2") == true }
+
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1", status: "killed"), t0.addingTimeInterval(10)))
+        eventually("a1 ends at its Notice") { received.running("a1") == false }
+        XCTAssertEqual(received.running("b2"), false, "a sub-agent of a killed sub-agent still runs")
     }
 
     func testANestedSubagentIsAThreadOfItsParentsChatAndInTheListUnderItsParent() throws {

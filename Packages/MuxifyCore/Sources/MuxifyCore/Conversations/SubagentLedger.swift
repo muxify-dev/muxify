@@ -37,14 +37,15 @@ struct SubagentLedger {
         for thread in threads { read(thread) }
         var made: [(order: (Date, Int), subagent: Subagent)] = []
         var deadline: Date?
+        let byID = Dictionary(threads.map { ($0.ref.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (position, thread) in threads.enumerated() {
             let parent = thread.parent.map { follows[$0]?.facts } ?? pane
             // A sub-agent shows once its parent's Transcript has its call: a meta file of a call not written yet, or of
             // a parent not read yet, waits.
             guard let parent, let call = parent.calls[thread.call] else { continue }
             let own = follows[thread.ref.id]?.facts ?? TranscriptFacts()
-            let running = SubagentRun.isRunning(call: call, lastNotice: parent.notified[thread.ref.id], lastOwn: own.lastWrote,
-                                                waits: own.waits(at: now))
+            let running = SubagentRun.isRunning(call: call, lastNotice: parent.notified[thread.ref.id], stopped: stopped(thread, byID),
+                                                lastOwn: own.lastWrote, waits: own.waits(at: now))
             let activity = own.activity(of: thread.ref.id)
             made.append(((call.at ?? .distantPast, position),
                          Subagent(thread: thread.ref.id, parent: thread.parent, title: thread.ref.title, name: thread.name, running: running,
@@ -60,6 +61,21 @@ struct SubagentLedger {
         guard sorted != list else { return false }
         list = sorted
         return true
+    }
+
+    /// The latest stop or kill of the thread or of a thread above it, each recorded in the Transcript of its own parent.
+    /// Claude Code ends a stopped sub-agent's own sub-agents with it and writes no Notice for them. A meta file can name a
+    /// parent that is not in `byID` yet; a loop of parents ends at the first thread seen again.
+    private func stopped(_ thread: FoundThread, _ byID: [String: FoundThread]) -> Date? {
+        var latest: Date?
+        var seen: Set<String> = []
+        var next: FoundThread? = thread
+        while let current = next, seen.insert(current.ref.id).inserted {
+            let parent = current.parent.map { follows[$0]?.facts } ?? pane
+            if let at = parent?.stopped[current.ref.id] { latest = max(latest ?? at, at) }
+            next = current.parent.flatMap { byID[$0] }
+        }
+        return latest
     }
 
     /// Decodes the bytes of the thread's file after what was read. A file that got shorter is read again from the start.

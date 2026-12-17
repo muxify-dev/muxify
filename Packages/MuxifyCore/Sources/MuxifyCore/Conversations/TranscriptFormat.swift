@@ -39,8 +39,8 @@ enum TaskEvent: Equatable {
     case launched(String, deadline: Date?)
     /// A task notification named the task. `ended`: it says that the task ended, with a status or as a Monitor that expired.
     case notified(String, ended: Bool, at: Date?)
-    /// A `TaskStop` stopped the task.
-    case stopped(String)
+    /// A `TaskStop` stopped the task at this time.
+    case stopped(String, at: Date?)
 }
 
 /// What a line decoder keeps from one record for a record that comes later.
@@ -180,7 +180,7 @@ enum TranscriptFormat {
             let deadline = persistent ? nil : timeout.flatMap { ms in at.map { $0.addingTimeInterval(ms / 1000) } }
             facts.append(.task(.launched(task, deadline: deadline)))
         } else if tool == "TaskStop", let task = result["task_id"] as? String {
-            facts.append(.task(.stopped(task)))
+            facts.append(.task(.stopped(task, at: at)))
         }
         return facts
     }
