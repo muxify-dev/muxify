@@ -485,6 +485,30 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    /// The folder of a Go to row, pinned in `18-go-to-path`: a Session row and a Session Path row have the raw `path` that
+    /// Copy Path and Paste Path give on the Mac, and a Topic row has `null`. The key needs no capability (ADR 0086, rule 1).
+    private func goToPathFrames() throws -> [Data] {
+        let ship = TopicRecord(id: "t1", title: "Ship music")
+        let windows = [TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "api/ship", topicID: "t1", sessionPath: "/code/api"),
+                       .fixture(id: "@2", sessionID: "$2", sessionName: "muxify", sessionPath: "/home/me/code/muxify")]
+        let marks = AgentMarks([], notifications: Config.Notifications())
+        let input = GoToInput(
+            board: Board(records: [ship], benchLine: TopicContents.lineAfterEveryCard, boardSessions: [], windows: windows, marks: marks,
+                         topics: Config.Topics()),
+            records: [ship], windows: windows, sessionPaths: [SessionPath(path: "/home/me/code/music", name: "music")],
+            sessionMarks: marks.sessions, visits: [:], current: .session(name: "api/ship"), home: "/home/me",
+            now: Date(timeIntervalSince1970: 1_763_100_000))
+        let typed = GoToRequest(query: "mu", currentSession: "api/ship")
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase", "subagents", "tasks"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["go-to"])),
+            try ProtocolLine.request(id: 1, HostRequest.goTo(typed)),
+            try ProtocolLine.ok(id: 1, GoToAnswer(input.list([.topics, .sessions], query: typed.query, rules: .standard, order: .grouped,
+                                                             payload: { $0 }))),
+        ]
+    }
+
     /// The movable Bench line (`bench-line`), pinned in `7-bench-line`. The Mac declares the capability and gets the stored
     /// order of the line as an event, with the snapshot's `bench_line` form in `unpinned`. It unbenches a card, moves the
     /// line up, down and after a card, and chooses the cards above it. A refusal names the line.
@@ -1245,10 +1269,10 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(17), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(18), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
                                                                       "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
-                                                                      "15-agent-phase", "16-subagents", "17-tasks"])
+                                                                      "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1265,7 +1289,14 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try tasksFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try goToPathFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                let rows = try XCTUnwrap(try ProtocolFrame.decode(lines[3])).outcome(GoToAnswer.self).get().rows
+                XCTAssertEqual(rows.map(\.kind), ["topic", "session-path", "session"])
+                XCTAssertEqual(rows.map(\.path), [nil, "/home/me/code/music", "/home/me/code/muxify"],
+                               "the raw folder, not the ~ form of the detail; none for a Topic")
+            }
+            if folder.lastPathComponent == "17-tasks" {
+                XCTAssertEqual(lines, try tasksFrames().map { $0.dropLast() }, "the tasks' messages still encode as pinned")
             }
             if folder.lastPathComponent == "16-subagents" {
                 XCTAssertEqual(lines, try subagentsFrames().map { $0.dropLast() }, "the sub-agents' messages still encode as pinned")
@@ -1319,12 +1350,18 @@ final class ProtocolWireTests: XCTestCase {
             }
             if folder.lastPathComponent == "6-go-to" {
                 // Tags are gone (ADR 0132): a row's `tags` is always `[]`, and the Tag requests and answers (lines 5 to 8) have
-                // no encoder now; they stay in the fixture and still decode.
+                // no encoder now; they stay in the fixture and still decode. A row's `path` came later (`18-go-to-path`).
                 let released = lines.enumerated().filter { ![4, 5, 6, 7].contains($0.offset) }.map {
                     Data(String(decoding: $0.element, as: UTF8.self)
                         .replacingOccurrences(of: #""tags":\[\{"marks":\[[0-9,]*\],"text":"[^"]*"\}\]"#, with: #""tags":[]"#, options: .regularExpression).utf8)
                 }
-                XCTAssertEqual(released, try goToFrames().map { $0.dropLast() }, "the Go to messages still encode as pinned")
+                let encoded = try goToFrames().map {
+                    Data(String(decoding: $0.dropLast(), as: UTF8.self)
+                        .replacingOccurrences(of: #","path":(null|"[^"]*")"#, with: "", options: .regularExpression).utf8)
+                }
+                XCTAssertEqual(released, encoded, "the Go to messages still encode as pinned")
+                XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(lines[3])).outcome(GoToAnswer.self).get().rows.compactMap(\.path), [],
+                               "an older Host's rows have no path, and read as rows with no folder")
             }
             if folder.lastPathComponent == "5-board" {
                 // The Guest mark is gone from the domain, so the Host sends `"guest":false` where the released frame had
