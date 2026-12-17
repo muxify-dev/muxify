@@ -1,12 +1,17 @@
 """The Sidebar peek shares the App Window with the rail and leaves the Terminal in place."""
 
 import re
+import subprocess
 import unittest
 
 from scripts.verify.sandbox import Sandbox, e2e, frame
 from scripts.verify.topic_records import TopicRecords
 
 TITLE = 'Muxify Desktop Sidebar Rail: Whole Topic title in the header proposal'
+# The header check folds the Window list at widths that leave room for a Git button at its maximum width. The
+# button shows the branch of the Pane's folder, so the Sessions start in a repository of the check, not in the
+# checkout that runs it, whose branch can be short, as on master or on the detached HEAD of a full run.
+BRANCH = 'muxify-desktop-sidebar-rail-whole-topic-title'
 
 
 def width(row):
@@ -30,10 +35,16 @@ class SidebarRail(unittest.TestCase):
         (s.root/'config/muxify/config.yaml').write_text(
             'hints:\n  hold_delay: false\nkeybindings:\n  select_next_topic: cmd+shift+right_bracket\n'
             '  select_prev_topic: cmd+shift+left_bracket\n')
+        repo = s.root/'projects/rail'
+        repo.mkdir(parents=True)
+        for args in [['init', '-q', '-b', BRANCH], ['-c', 'user.name=Verify', '-c', 'user.email=verify@example.test',
+                                                    '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty',
+                                                    '-m', 'x']]:
+            subprocess.run(['git', '-C', str(repo), *args], env=s.env, check=True, capture_output=True)
         cls.windows = []
         for name in ['api', 'web']:
             window = s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', name,
-                            '-n', name, '/bin/zsh -f')
+                            '-n', name, '-c', str(repo), '/bin/zsh -f')
             s.tmux('set-option', '-t', name, '@muxify_topic', 'rail')
             cls.windows.append(window)
         s.launch()
