@@ -337,13 +337,14 @@ class VerifyRunner(unittest.TestCase):
     def test_a_slow_suite_is_a_warning_in_the_summary_and_its_checks_still_pass(self):
         probes = {'slow': 'time.sleep(1.5)\n', 'quick': 'pass\n', 'broken': 'time.sleep(1.5)\nself.fail("always")\n'}
         limits = dict(slow=1, quick=30, broken=1)
-        with patch.object(run, 'BUSY_LOAD', 1000):
+        # The admission bar holds the next suite on a loaded Mac, and it does not decide whether a time is judged.
+        with patch.object(run, 'BUSY_LOAD', -1), patch.object(run, 'JUDGE_LOAD', 1000):
             verdicts, _ = self.run_round_of(probes, limits=limits)
         self.assertEqual(verdicts, dict(test_slow='pass', test_quick='pass', test_broken='failed'))
         self.assertEqual({suite: pace and pace['verdict'] for suite, pace in self.paces.items()},
                          dict(slow='SLOW', quick='within', broken=None), 'a failed suite is not judged')
         self.assertEqual(self.paces['slow']['limit'], 1)
-        with patch.object(run, 'BUSY_LOAD', -1):
+        with patch.object(run, 'JUDGE_LOAD', -1):
             self.run_round_of(probes, limits=limits)
         self.assertEqual(self.paces['slow']['verdict'], 'busy')
 

@@ -40,6 +40,15 @@ links here and adds only what is particular to the phone. Change a shared rule h
    that test that dependency on purpose keep the real one. Record each test
    seam in an ADR. A test seam is not the catalogue kind `seam:` of rule 1,
    which is a place where the app meets another program.
+6. **A time limit holds the load that the run itself makes.** A suite's
+   limit is about 1.5 times its median time in full runs, so the load of the
+   suites that run beside it is in the limit. The run does not judge a suite's
+   time only when work outside the run loads the Mac. Each app sets that bar
+   from its own full runs: here, 3 times the CPU cores, because 6 suites at the
+   same time load the Mac to 1 to 2 times its cores (`JUDGE_LOAD` in
+   `scripts/verify/run.py`); on the phone, the CPU cores, because its suites run
+   one at a time on each simulator
+   ([e2e/timing.py](https://github.com/muxify-dev/muxify-mobile/blob/master/e2e/timing.py)).
 
 ## Desktop
 
