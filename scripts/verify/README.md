@@ -37,7 +37,7 @@ The checks that fail run again, in `<suite>.rerun`. A rerun starts when the para
 - Each full run that sees the check FLAKY rewrites the issue body: first seen, last seen, times seen, the first failure symptom, and the run and the master commit. It adds no comment. A run counts once.
 - When the issue is closed and the check is FLAKY again, the run reopens it with one comment that says the flake came back.
 - A person closes the issue with the PR that fixes the flake. The full run never closes an issue because the check passed.
-- A full run of every suite closes an open issue, with a comment, when its check is no longer a test in `scripts/verify/suites/`. A run that `MUXIFY_FULL_RUN_SUITES` or `SUITE=` limits closes none.
+- A full run of every suite closes an open issue, with a comment, when its check is no longer a test in `scripts/verify/suites/`. It closes only an issue whose marker is a check id that a run reports, so an issue that a person wrote for a Swift test or for a row of a check stays open. A run that `MUXIFY_FULL_RUN_SUITES` or `SUITE=` limits closes none.
 - A FLAKY check goes to its own issue only. The issue "Full verify failed on master" is for a failed check only: the full run decides pass or fail from the failed checks of `run.json`, not from the exit status of `make verify-all`, which also fails on a FLAKY check that no known-flake record excuses.
 - `MUXIFY_FULL_RUN_DRY_RUN=1 make full-run` prints each `gh` command that writes and runs none.
 
