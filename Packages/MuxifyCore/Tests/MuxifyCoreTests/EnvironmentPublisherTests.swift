@@ -1047,10 +1047,14 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         return recorder
     }
 
-    /// Waits for the control Clients, then for a quiet moment, and forgets what came before.
+    /// Waits for the control Clients, then for a quiet moment, and forgets what came before. Each look waits for the
+    /// reads already asked for: on a busy machine one read can outlast the quiet period, and its events would come after.
     private func settle(_ recorder: Recorder, controlClients count: Int) async throws {
         try await eventually("the publisher did not attach its Listener") { try self.controlClients().count == count }
-        await settled("the publisher did not settle") { recorder.items }
+        await settled("the publisher did not settle") { () async -> [[EnvironmentChange]] in
+            for publisher in publishers { await publisher.caughtUp() }
+            return recorder.items
+        }
         recorder.clear()
     }
 
