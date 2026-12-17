@@ -27,7 +27,7 @@ fails, when a check is FLAKY and no known-flake record excuses it, and, for a fu
 
 Each suite has a time limit in timing.json. When a suite passes in the parallel pass and takes longer than its limit,
 the runner prints SLOW and keeps it in run.json (`slow`). This is only a warning: the exit status stays the same. When
-the 1-minute load average at the suite's start or end is above BUSY_LOAD, the runner does not judge the time.
+the 1-minute load average at the suite's start or end is above JUDGE_LOAD, the runner does not judge the time.
 
 A known-flake record (scripts/known_flakes.py) excuses a FLAKY check when the check's first failure shows the
 record's symptom and the check passed within the record's reruns: 1, the rerun, or 2, the alone run too. For each
@@ -67,6 +67,10 @@ FAILED = ('fail', 'error', 'timeout', 'stopped')
 # Above one process for each core, processes wait for a core, and a suite's time measures the Mac, not the suite. The
 # limits in timing.json come from full runs of 6 jobs, so the load of the run itself is already in them.
 BUSY_LOAD = os.cpu_count()
+# A suite's time is judged up to this load. The 6 jobs of a full run load the Mac to about 1 to 2 times its cores by
+# themselves (14 to 24 on 12 cores, run 20261217-025546-3db5b9), and that load is in the limits. Above 3 times the
+# cores, work outside the run loads the Mac, and the time shows that work, not the suite.
+JUDGE_LOAD = 3 * os.cpu_count()
 # While the load is above BUSY_LOAD, the next suite waits for it to fall, but no longer than this: other work on the Mac
 # then shares it with fewer suites, and a busy Mac only makes the run slower. MUXIFY_VERIFY_ADMISSION=0 starts each
 # suite at once, for a run that stresses the app on purpose.
@@ -294,13 +298,13 @@ def run_round(names, round_dir, jobs, seed, timings, limits):
         # deadlines.
         if not job.ids and outcome['status'] == 'ok' and job.suite in limits:
             limit, load = scaled(limits[job.suite]), [round(value, 1) for value in outcome['load']]
-            verdict = pace(outcome['seconds'], limit, load, BUSY_LOAD)
+            verdict = pace(outcome['seconds'], limit, load, JUDGE_LOAD)
             paces[job.suite] = dict(verdict=verdict, limit=limit, load=load)
             if verdict == 'SLOW':
                 print('SLOW    %-30s %5.1f s, limit %g s (timing.json): a warning, the run does not fail'
                       % (job.suite, outcome['seconds'], limit), flush=True)
             elif verdict == 'busy':
-                print('load too high to judge the time of %s: load %g, above %d' % (job.suite, max(load), BUSY_LOAD),
+                print('load too high to judge the time of %s: load %g, above %d' % (job.suite, max(load), JUDGE_LOAD),
                       flush=True)
         ids = failed_targets(results(job.out)) if outcome['status'] != 'ok' else []
         # A rerun also runs the checks before its targets; only a target that fails again, or a crash of the whole
