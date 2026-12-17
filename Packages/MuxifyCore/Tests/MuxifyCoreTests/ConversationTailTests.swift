@@ -205,6 +205,8 @@ private final class Received: @unchecked Sendable {
     var entries: [ConversationEntry] { items.compactMap { if case .entry(let entry) = $0 { entry } else { nil } } }
     /// Each `subagents` item, in order.
     var subagents: [[Subagent]] { items.compactMap { if case .subagents(let list) = $0 { list } else { nil } } }
+    /// Each `tasks` item, in order.
+    var tasks: [[BackgroundTask]] { items.compactMap { if case .tasks(let list) = $0 { list } else { nil } } }
     /// Each `thread_activity` item, in order.
     var activity: [ThreadActivity] { items.compactMap { if case .threadActivity(let activity) = $0 { activity } else { nil } } }
     /// Whether the latest list says that the sub-agent runs. Nil while no list has it.
@@ -243,9 +245,9 @@ final class ConversationFeedTests: XCTestCase {
     }
 
     private func subscribe(_ feed: ConversationFeed, after: Int? = nil, have: String? = nil,
-                           starts: Bool = true, subagents: Bool = false) -> (ConversationFeed.Subscription, Received) {
+                           starts: Bool = true, subagents: Bool = false, tasks: Bool = false) -> (ConversationFeed.Subscription, Received) {
         let received = Received()
-        return (feed.subscribe(.pane("%1"), after: after, have: have, starts: starts, subagents: subagents) { received.add($0) }, received)
+        return (feed.subscribe(.pane("%1"), after: after, have: have, starts: starts, subagents: subagents, tasks: tasks) { received.add($0) }, received)
     }
 
     /// A Pane whose Agent started the background sub-agent `a1` at `at`, whose own Transcript has one record then.
@@ -432,6 +434,108 @@ final class ConversationFeedTests: XCTestCase {
         eventually("the list to the client that asked") { askedReceived.running("a1") == true }
         eventually("the Entries") { received.entries.count == 3 }
         XCTAssertEqual(received.subagents, [])
+    }
+
+    /// `lines`, each stamped with `at`.
+    private func stamped(_ lines: String, _ at: Date) -> String {
+        lines.split(separator: "\n").map { ClaudeFile.stamped(String($0) + "\n", at) }.joined()
+    }
+
+    func testThePanesOwnBackgroundShellIsATaskWithNoOwnerUntilItsNotification() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let parent = transcript("c-t1")
+        try parent.append(ClaudeFile.stamped(ClaudeFile.line("user", "go"), t0) + stamped(ClaudeFile.backgroundShell("t1", task: "bsh1"), t0.addingTimeInterval(1)))
+        let feed = feed(following: parent, "c-t1")
+        let (subscription, received) = subscribe(feed, tasks: true)
+        defer { subscription.cancel() }
+        eventually("the shell in the list") { received.tasks.last == [BackgroundTask(id: "bsh1", kind: .shell, title: "make test")] }
+
+        try parent.append(ClaudeFile.stamped(ClaudeFile.queuedNotification(task: "bsh1", "<status>completed</status>"), t0.addingTimeInterval(20)))
+        eventually("the list is empty at the notification") { received.tasks.last == [] }
+    }
+
+    func testABackgroundShellIsCalledByItsDescriptionElseByItsCommand() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let parent = transcript("c-t2")
+        // Newer Claude Code writes `run_in_background` as the string "true".
+        let described = ClaudeFile.toolUse("t1", "Bash", input: #"{"command":"make test","description":"Run the suite","run_in_background":"true"}"#)
+            + #"{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"running"}]},"toolUseResult":{"backgroundTaskId":"bsh1"}}"# + "\n"
+        try parent.append(ClaudeFile.stamped(ClaudeFile.line("user", "go"), t0) + stamped(described, t0.addingTimeInterval(1))
+                          + stamped(ClaudeFile.backgroundShell("t2", task: "bsh2"), t0.addingTimeInterval(2)))
+        let feed = feed(following: parent, "c-t2")
+        let (subscription, received) = subscribe(feed, tasks: true)
+        defer { subscription.cancel() }
+        eventually("both shells, in the order they started") {
+            received.tasks.last == [BackgroundTask(id: "bsh1", kind: .shell, title: "Run the suite"),
+                                    BackgroundTask(id: "bsh2", kind: .shell, title: "make test")]
+        }
+    }
+
+    func testASubagentsMonitorIsATaskWithItsOwnerAndTheListOfSubagentsStaysAsItWas() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-t3", at: t0)
+        try child.append(stamped(ClaudeFile.monitor("t1", task: "m1", timeoutMs: 1_800_000), t0.addingTimeInterval(2)))
+        let feed = feed(following: parent, "c-t3")
+        let (subscription, received) = subscribe(feed, subagents: true, tasks: true)
+        defer { subscription.cancel() }
+        eventually("the Monitor in the list") { received.tasks.last == [BackgroundTask(id: "m1", owner: "a1", kind: .monitor, title: "watch the log")] }
+        XCTAssertEqual(received.running("a1"), true)
+
+        try child.append(ClaudeFile.stamped(ClaudeFile.queuedNotification(task: "m1", "<event>[Monitor expired after 30m]</event>"), t0.addingTimeInterval(20)))
+        eventually("the list is empty when the Monitor expired") { received.tasks.last == [] }
+    }
+
+    func testAStoppedSubagentsShellLeavesTheListAndStaysOutWhenItWakes() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-t4", at: t0)
+        try child.append(stamped(ClaudeFile.backgroundShell("t1", task: "bsh1"), t0.addingTimeInterval(2)))
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1"), t0.addingTimeInterval(10)))
+        let feed = feed(following: parent, "c-t4")
+        let (subscription, received) = subscribe(feed, subagents: true, tasks: true)
+        defer { subscription.cancel() }
+        eventually("the shell in the list") { received.tasks.last == [BackgroundTask(id: "bsh1", owner: "a1", kind: .shell, title: "make test")] }
+
+        try parent.append(stamped(ClaudeFile.taskStop("ts1", task: "a1"), t0.addingTimeInterval(12)))
+        eventually("the shell leaves with its sub-agent") { received.tasks.last == [] }
+
+        // The sub-agent wakes and starts a shell of its own: only that one shows.
+        try child.append(ClaudeFile.stamped(ClaudeFile.line("assistant", "a new message woke me"), t0.addingTimeInterval(20))
+                         + stamped(ClaudeFile.backgroundShell("t2", task: "bsh2"), t0.addingTimeInterval(21)))
+        eventually("the new shell") { received.tasks.last == [BackgroundTask(id: "bsh2", owner: "a1", kind: .shell, title: "make test")] }
+    }
+
+    func testTheTasksOfASubagentUnderAKilledSubagentLeaveTheListToo() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let (parent, child) = try launched("c-t5", at: t0)
+        let subagents = parent.url.deletingPathExtension().appendingPathComponent("subagents")
+        try child.append(ClaudeFile.stamped(ClaudeFile.toolUse("toolu_B", "Agent", input: #"{"prompt":"dig","run_in_background":true}"#), t0.addingTimeInterval(2)))
+        let nested = ClaudeFile(url: subagents.appendingPathComponent("agent-b2.jsonl"))
+        try nested.append(ClaudeFile.stamped(ClaudeFile.line("user", "dig"), t0.addingTimeInterval(3)) + stamped(ClaudeFile.monitor("t1", task: "m1", timeoutMs: 1_800_000), t0.addingTimeInterval(4)))
+        try ClaudeFile.meta(call: "toolu_B", description: "dig deeper", parent: "a1").write(to: subagents.appendingPathComponent("agent-b2.meta.json"))
+        let feed = feed(following: parent, "c-t5")
+        let (subscription, received) = subscribe(feed, subagents: true, tasks: true)
+        defer { subscription.cancel() }
+        eventually("the nested Monitor in the list") { received.tasks.last == [BackgroundTask(id: "m1", owner: "b2", kind: .monitor, title: "watch the log")] }
+
+        try parent.append(ClaudeFile.stamped(ClaudeFile.notice(taskID: "a1", status: "killed"), t0.addingTimeInterval(10)))
+        eventually("the list is empty") { received.tasks.last == [] }
+    }
+
+    func testAClientThatDidNotDeclareTasksGetsNoTasksItem() throws {
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        let parent = transcript("c-t6")
+        try parent.append(ClaudeFile.stamped(ClaudeFile.line("user", "go"), t0) + stamped(ClaudeFile.backgroundShell("t1", task: "bsh1"), t0.addingTimeInterval(1)))
+        let feed = feed(following: parent, "c-t6")
+        let (asked, askedReceived) = subscribe(feed, subagents: true, tasks: true)
+        defer { asked.cancel() }
+        let (listed, listedReceived) = subscribe(feed, subagents: true)
+        defer { listed.cancel() }
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the list to the client that asked") { askedReceived.tasks.last?.count == 1 }
+        eventually("the Entries") { received.entries.count == 3 && listedReceived.entries.count == 3 }
+        XCTAssertEqual(received.tasks, [])
+        XCTAssertEqual(listedReceived.tasks, [], "a client that declared only `subagents` got the tasks")
     }
 
     func testOpeningGivesTheHeadAndTheLastEntriesAndThenWhatTheAgentWrites() throws {

@@ -107,8 +107,22 @@ struct TranscriptFacts {
     private(set) var stopped: [String: Date] = [:]
     /// The latest user or assistant record.
     private(set) var lastWrote: Date?
-    /// The background tasks that started and did not end, each with its deadline, `distantFuture` for none.
-    private var launched: [String: Date] = [:]
+    /// A background task that started and did not end.
+    struct OpenTask: Equatable {
+        let id: String
+        let kind: BackgroundTask.Kind
+        let title: String
+        /// The time of the record that started it, nil when it has none.
+        let start: Date?
+        /// When a Monitor that is not persistent ends, `distantFuture` for none.
+        let deadline: Date
+        /// Its place among the tasks of this Transcript, for two that start at one time.
+        fileprivate let order: Int
+    }
+
+    /// The background tasks that started and did not end, by id.
+    private var launched: [String: OpenTask] = [:]
+    private var launches = 0
     /// The tasks whose end came before their start.
     private var endedEarly: Set<String> = []
     private var callCount = 0
@@ -140,8 +154,10 @@ struct TranscriptFacts {
         switch event {
         case .wrote(let at):
             if let at, at > lastWrote ?? .distantPast { lastWrote = at }
-        case .launched(let task, let deadline):
-            if endedEarly.remove(task) == nil { launched[task] = deadline ?? .distantFuture }
+        case .launched(let task, let kind, let title, let deadline):
+            guard endedEarly.remove(task) == nil else { return }
+            launches += 1
+            launched[task] = OpenTask(id: task, kind: kind, title: title, start: lastWrote, deadline: deadline ?? .distantFuture, order: launches)
         case .notified(let task, let ended, let at):
             note(task, at: at)
             if ended { end(task) }
@@ -158,10 +174,15 @@ struct TranscriptFacts {
     var hasOpenTask: Bool { !launched.isEmpty }
 
     /// A background task of this Transcript has not ended at `now`.
-    func waits(at now: Date) -> Bool { launched.values.contains { now < $0 } }
+    func waits(at now: Date) -> Bool { launched.values.contains { now < $0.deadline } }
+
+    /// The tasks that run at `now`, in the order they started: the open ones whose deadline did not pass.
+    func running(at now: Date) -> [OpenTask] {
+        launched.values.filter { now < $0.deadline }.sorted { $0.order < $1.order }
+    }
 
     /// The first deadline after `now` of an open background task: the rule can change then with no new record.
-    func nextDeadline(after now: Date) -> Date? { launched.values.filter { $0 > now && $0 != .distantFuture }.min() }
+    func nextDeadline(after now: Date) -> Date? { launched.values.map(\.deadline).filter { $0 > now && $0 != .distantFuture }.min() }
 
     func activity(of thread: String) -> ThreadActivity {
         ThreadActivity(thread: thread, tools: callCount - open.count,

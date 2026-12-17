@@ -36,7 +36,7 @@ enum TaskEvent: Equatable {
     /// The Agent wrote a user or an assistant record at this time: it works then.
     case wrote(Date?)
     /// A background shell or a Monitor started. A Monitor that is not persistent ends at `deadline` at the latest.
-    case launched(String, deadline: Date?)
+    case launched(String, kind: BackgroundTask.Kind, title: String, deadline: Date?)
     /// A task notification named the task. `ended`: it says that the task ended, with a status or as a Monitor that expired.
     case notified(String, ended: Bool, at: Date?)
     /// A `TaskStop` stopped the task at this time.
@@ -50,6 +50,8 @@ enum TaskEvent: Equatable {
 struct TranscriptMemory {
     /// The tool of each tool call, by the call's id, for the result.
     var toolNames: [String: String] = [:]
+    /// The title of each Bash and Monitor call that has no result yet, by the call's id, for the task that its result names.
+    var taskTitles: [String: String] = [:]
     /// The report that each Claude sub-agent handed back, by its task id, for the task notification after it.
     var handbacks: [String: String] = [:]
     /// The Codex turn that the Entry counter last opened.
@@ -114,7 +116,7 @@ enum TranscriptFormat {
             return []
         }
         let at = date(record["timestamp"])
-        let facts = claudeTaskFacts(record, type: type, memory, at: at)
+        let facts = claudeTaskFacts(record, type: type, &memory, at: at)
         if keepHandback(record["origin"], in: &memory) { return facts }
         guard record["isMeta"] as? Bool != true, let message = record["message"] as? [String: Any], message["role"] as? String == type else { return facts }
         let role: Entry.Role = type == "user" ? .user : .assistant
@@ -149,7 +151,10 @@ enum TranscriptFormat {
             case "tool_use":
                 let name = part["name"] as? String ?? ""
                 let id = part["id"] as? String
-                if let id { memory.toolNames[id] = name }
+                if let id {
+                    memory.toolNames[id] = name
+                    if name == "Bash" || name == "Monitor" { memory.taskTitles[id] = taskTitle(of: part["input"]) }
+                }
                 return [.entry(EntryPart(at: at, role: .toolCall, tool: name, text: compactJSON(part["input"]), call: id))]
             case "tool_result":
                 let id = part["tool_use_id"] as? String
@@ -164,28 +169,40 @@ enum TranscriptFormat {
     /// The task facts of a user or an assistant record: that the Agent wrote it, and what its tool result says of a
     /// background task. Claude Code puts the result's fields in `toolUseResult`: a background shell's `backgroundTaskId`, a
     /// Monitor's `taskId`, `timeoutMs` and `persistent`, and the `task_id` that a `TaskStop` stopped.
-    private static func claudeTaskFacts(_ record: [String: Any], type: String, _ memory: TranscriptMemory, at: Date?) -> [TranscriptItem] {
+    private static func claudeTaskFacts(_ record: [String: Any], type: String, _ memory: inout TranscriptMemory, at: Date?) -> [TranscriptItem] {
         var facts: [TranscriptItem] = [.task(.wrote(at))]
         // A task's notification, also a Monitor's event that is no Notice, and also the meta record that Claude Code writes
         // when it wakes an idle sub-agent for its own task.
         if type == "user", (record["origin"] as? [String: Any])?["kind"] as? String == "task-notification" {
             facts += ClaudeHarnessRecord.notified(in: text(of: (record["message"] as? [String: Any])?["content"]), at: at)
         }
-        guard let result = record["toolUseResult"] as? [String: Any] else { return facts }
         let calls = ((record["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? [])
             .compactMap { $0["type"] as? String == "tool_result" ? $0["tool_use_id"] as? String : nil }
         let tool = calls.first.flatMap { memory.toolNames[$0] }
+        // A call's title is dropped with its result, whether or not the result started a task.
+        let titles = calls.compactMap { memory.taskTitles.removeValue(forKey: $0) }
+        guard let result = record["toolUseResult"] as? [String: Any] else { return facts }
+        let title = titles.first ?? tool ?? "Bash"
         if let task = result["backgroundTaskId"] as? String {
-            facts.append(.task(.launched(task, deadline: nil)))
+            facts.append(.task(.launched(task, kind: .shell, title: title, deadline: nil)))
         } else if tool == "Monitor", let task = result["taskId"] as? String {
             let persistent = result["persistent"] as? Bool ?? false
             let timeout = (result["timeoutMs"] as? NSNumber)?.doubleValue
             let deadline = persistent ? nil : timeout.flatMap { ms in at.map { $0.addingTimeInterval(ms / 1000) } }
-            facts.append(.task(.launched(task, deadline: deadline)))
+            facts.append(.task(.launched(task, kind: .monitor, title: title, deadline: deadline)))
         } else if tool == "TaskStop", let task = result["task_id"] as? String {
             facts.append(.task(.stopped(task, at: at)))
         }
         return facts
+    }
+
+    /// What a background task is called: the call's `description` when it has one, else its command in a few words.
+    private static func taskTitle(of input: Any?) -> String {
+        if let description = (input as? [String: Any])?["description"] as? String {
+            let line = ToolSummary.firstLine(description.trimmingCharacters(in: .whitespacesAndNewlines))
+            if !line.isEmpty { return line }
+        }
+        return ToolSummary.of(compactJSON(input))
     }
 
     /// Claude Code queues what arrives while it works. When it gives a queued text to the model during the turn, it writes

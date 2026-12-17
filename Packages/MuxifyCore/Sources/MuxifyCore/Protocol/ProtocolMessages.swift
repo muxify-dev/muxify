@@ -28,7 +28,7 @@ public enum HostProtocol {
                                                    HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
                                                    HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
                                                    HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue,
-                                                   HostCapability.subagents.rawValue]
+                                                   HostCapability.subagents.rawValue, HostCapability.tasks.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -102,6 +102,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// The `subagents` item of a Pane's `subscribe { conversation }` (ADR 0131): every sub-agent of its conversation at
     /// every depth, and which of them run. A client that did not declare it gets no list, and shows no sub-agent as active.
     case subagents
+    /// The `tasks` item of a Pane's `subscribe { conversation }` (ADR 0137): the background shells and Monitors that run now,
+    /// of the Pane's Agent and of its sub-agents. A client that did not declare it gets no list, and counts no task.
+    case tasks
 }
 
 /// The `kind` of a frame.
@@ -671,11 +674,11 @@ public struct ConversationSaid: Codable, Equatable, Sendable {
 }
 
 /// A `conversation` item has one JSON key. `approval` and `approval_closed` require `approvals`.
-/// `turn` requires `turn-spans`. `subagents` requires `subagents`, and `thread_activity` goes only to a client that did
+/// `turn` requires `turn-spans`. `subagents` requires `subagents`, `tasks` requires `tasks`, and `thread_activity` goes only to a client that did
 /// not declare `subagents` (ADR 0131).
 extension ConversationItem: Codable {
     private enum CodingKeys: String, CodingKey {
-        case head, entry, marker, turn, approval, subagents
+        case head, entry, marker, turn, approval, subagents, tasks
         case approvalClosed = "approval_closed"
         case threadActivity = "thread_activity"
     }
@@ -710,6 +713,8 @@ extension ConversationItem: Codable {
             self = .threadActivity(ThreadActivity(thread: activity.thread, tools: activity.tools, now: activity.now))
         } else if let subagents = try values.decodeIfPresent([Subagent].self, forKey: .subagents) {
             self = .subagents(subagents)
+        } else if let tasks = try values.decodeIfPresent([BackgroundTask].self, forKey: .tasks) {
+            self = .tasks(tasks)
         } else {
             throw ProtocolError(.unsupported, "this Muxify does not know the conversation item")
         }
@@ -728,6 +733,7 @@ extension ConversationItem: Codable {
         case .threadActivity(let activity):
             try values.encode(ActivityBody(thread: activity.thread, tools: activity.tools, now: activity.now), forKey: .threadActivity)
         case .subagents(let subagents): try values.encode(subagents, forKey: .subagents)
+        case .tasks(let tasks): try values.encode(tasks, forKey: .tasks)
         }
     }
 }
@@ -753,6 +759,25 @@ extension Subagent: Codable {
         try values.encode(running, forKey: .running)
         try values.encode(tools, forKey: .tools)
         try values.encodeIfPresent(now, forKey: .now)
+    }
+}
+
+/// `owner` is absent for a task of the Pane's Agent.
+extension BackgroundTask: Codable {
+    private enum CodingKeys: String, CodingKey { case id, owner, kind, title }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(id: try values.decode(String.self, forKey: .id), owner: try values.decodeIfPresent(String.self, forKey: .owner),
+                  kind: try values.decode(Kind.self, forKey: .kind), title: try values.decode(String.self, forKey: .title))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(id, forKey: .id)
+        try values.encodeIfPresent(owner, forKey: .owner)
+        try values.encode(kind, forKey: .kind)
+        try values.encode(title, forKey: .title)
     }
 }
 

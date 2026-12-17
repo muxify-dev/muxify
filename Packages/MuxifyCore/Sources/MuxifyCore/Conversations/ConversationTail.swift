@@ -16,11 +16,13 @@ final class ConversationTail: @unchecked Sendable {
         var restarted = false
         /// The whole list of the conversation's sub-agents, when any value in it changed.
         var subagents: [Subagent]?
+        /// The whole list of the background tasks that run, when it or the sub-agents' list changed.
+        var tasks: [BackgroundTask]?
         /// The running sub-agents of the Pane's Agent whose activity is new or changed, for a client without `subagents`.
         var activity: [ThreadActivity] = []
         var turns: [TurnSpan] = []
         fileprivate(set) var revision = 0
-        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && subagents == nil && activity.isEmpty && turns.isEmpty }
+        var isEmpty: Bool { rewritten.isEmpty && !restarted && !grew && subagents == nil && tasks == nil && activity.isEmpty && turns.isEmpty }
         fileprivate var grew = false
     }
 
@@ -115,6 +117,9 @@ final class ConversationTail: @unchecked Sendable {
     /// Every sub-agent of the conversation at every depth, as the Host's rule says it stands. On the tail's queue.
     var subagents: [Subagent] { ledger?.list ?? [] }
 
+    /// The background shells and Monitors that run now. On the tail's queue.
+    var tasks: [BackgroundTask] { ledger?.tasks ?? [] }
+
     /// The activity of each running sub-agent of the Pane's Agent so far, for a client without `subagents`. On the tail's queue.
     var threadActivity: [ThreadActivity] { ledger?.threadActivity ?? [] }
 
@@ -186,7 +191,7 @@ final class ConversationTail: @unchecked Sendable {
         }
         guard changed || !activity.isEmpty else { return }
         revision += 1
-        var change = Change(subagents: changed ? ledger?.list : nil, activity: activity)
+        var change = Change(subagents: changed ? ledger?.list : nil, tasks: changed ? ledger?.tasks : nil, activity: activity)
         change.revision = revision
         for handler in observers.values { handler(change) }
     }

@@ -16,8 +16,8 @@ struct ChatViewPanel: View {
     private var planHeight: CGFloat { height > 0 ? height * 0.4 : fontSize(320) }
 
     var body: some View {
-        let active = chatView.listedSubagents
-        let activeCount = chatView.activeSubagentCount
+        let rows = chatView.statusRows
+        let active = chatView.active
         VStack(spacing: 0) {
             if let thread = chatView.thread {
                 HStack(spacing: 8) {
@@ -39,8 +39,8 @@ struct ChatViewPanel: View {
                 Divider()
             } else if chatView.head?.agent != nil {
                 TimelineView(.periodic(from: .now, by: 30)) { _ in
-                    if let status = chatView.statusLine(at: .now, activeCount: activeCount) {
-                        statusLine(status, active: active)
+                    if let status = chatView.statusLine(at: .now, active: active) {
+                        statusLine(status, active: active, rows: rows)
                     }
                 }
                 Divider()
@@ -84,16 +84,16 @@ struct ChatViewPanel: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
-        .onChange(of: active.isEmpty) { _, none in if none { listsSubagents = false } }
+        .onChange(of: active.isEmpty && rows.isEmpty) { _, none in if none { listsSubagents = false } }
         .background(Color(nsColor: .windowBackgroundColor))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat-view")
     }
 
-    /// The Status line. With sub-agents running it is a button, and its popover lists them, a nested one under its parent: a
-    /// pick opens that sub-agent's chat, as a click on its row does.
+    /// The Status line. With sub-agents, shells or Monitors running it is a button, and its popover lists them, a nested
+    /// sub-agent under its parent and a task under its owner: a pick opens that sub-agent's chat, as a click on its row does.
     @ViewBuilder
-    private func statusLine(_ status: String, active: [ChatSubagents.Listed]) -> some View {
+    private func statusLine(_ status: String, active: ChatSubagents.Active, rows: [ChatSubagents.Row]) -> some View {
         let text = Text(status)
             .font(fontSize.font(12))
             .foregroundStyle(.secondary)
@@ -101,48 +101,69 @@ struct ChatViewPanel: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .frame(height: fontSize(26))
-        if active.isEmpty {
+        if active.isEmpty && rows.isEmpty {
             text.accessibilityIdentifier("chat-status")
         } else {
             Button { listsSubagents.toggle() } label: { text.contentShape(Rectangle()) }
                 .buttonStyle(.plain)
                 .accessibilityLabel(status)
                 .accessibilityIdentifier("chat-status")
-                .popover(isPresented: $listsSubagents, arrowEdge: .bottom) { subagentList(active) }
+                .popover(isPresented: $listsSubagents, arrowEdge: .bottom) { subagentList(rows) }
         }
     }
 
     /// A parent that does not run shows dimmed, for the place of the running ones under it.
-    private func subagentList(_ active: [ChatSubagents.Listed]) -> some View {
+    private func subagentList(_ rows: [ChatSubagents.Row]) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            ForEach(active, id: \.subagent.thread) { listed in
-                let subagent = listed.subagent
-                Button {
-                    listsSubagents = false
-                    if let ref = chatView.threadRef(of: subagent) { chatView.open(ref) }
-                } label: {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(subagent.title.isEmpty ? subagent.name : "\(subagent.name) · \(subagent.title)")
-                            .font(fontSize.font(12, weight: .medium))
-                            .foregroundStyle(subagent.running ? .primary : .secondary)
-                        if let now = listed.nowUsing {
-                            Text(now).font(fontSize.font(11)).foregroundStyle(.secondary)
-                        }
-                    }
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.leading, 10 + fontSize(14) * CGFloat(listed.depth))
-                    .padding(.trailing, 10)
-                    .padding(.vertical, 5)
-                    .contentShape(Rectangle())
+            ForEach(rows) { row in
+                switch row {
+                case .subagent(let listed): subagentRow(listed)
+                case .task(let task, let depth): taskRow(task, depth: depth)
                 }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier("chat-subagent-\(subagent.thread)")
             }
         }
         .padding(6)
         .frame(width: fontSize(320))
+    }
+
+    /// A background shell or Monitor under its owner. It opens nothing.
+    private func taskRow(_ task: MuxifyCore.BackgroundTask, depth: Int) -> some View {
+        Text(ChatSubagents.words(task))
+            .font(fontSize.font(12))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 10 + fontSize(14) * CGFloat(depth))
+            .padding(.trailing, 10)
+            .padding(.vertical, 5)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("chat-task-\(task.id)")
+    }
+
+    private func subagentRow(_ listed: ChatSubagents.Listed) -> some View {
+        let subagent = listed.subagent
+        return Button {
+            listsSubagents = false
+            if let ref = chatView.threadRef(of: subagent) { chatView.open(ref) }
+        } label: {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(subagent.title.isEmpty ? subagent.name : "\(subagent.name) · \(subagent.title)")
+                    .font(fontSize.font(12, weight: .medium))
+                    .foregroundStyle(subagent.running ? .primary : .secondary)
+                if let now = listed.nowUsing {
+                    Text(now).font(fontSize.font(11)).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, 10 + fontSize(14) * CGFloat(listed.depth))
+            .padding(.trailing, 10)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat-subagent-\(subagent.thread)")
     }
 
     /// An Agent that takes long to start can wait for an answer in its terminal, which only the Terminal View shows.

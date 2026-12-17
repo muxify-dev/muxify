@@ -25,25 +25,75 @@ enum ChatSubagents {
         var nowUsing: String? { subagent.now.map { "now using \($0.tool)" } }
     }
 
-    /// How many sub-agents run, at every depth.
-    static func activeCount(_ list: [Subagent]?) -> Int {
-        list?.count { $0.running } ?? 0
+    /// How many of each thing run, as the Status line counts them. The Host's lists decide (ADR 0131, ADR 0137).
+    struct Active: Equatable {
+        var subagents = 0
+        var shells = 0
+        var monitors = 0
+
+        static let none = Active()
+        var isEmpty: Bool { subagents == 0 && shells == 0 && monitors == 0 }
+    }
+
+    /// One row of the Status line's popover.
+    enum Row: Equatable, Identifiable {
+        case subagent(Listed)
+        /// A background task, one level deeper than its owner's row, or at depth 0 for a task of the Pane's Agent.
+        case task(BackgroundTask, depth: Int)
+
+        var id: String {
+            switch self {
+            case .subagent(let listed): "subagent-\(listed.subagent.thread)"
+            case .task(let task, _): "task-\(task.id)"
+            }
+        }
+
+        var depth: Int {
+            switch self {
+            case .subagent(let listed): listed.depth
+            case .task(_, let depth): depth
+            }
+        }
+
+        /// "shell · make test", or nil for a sub-agent's row.
+        var taskWords: String? {
+            guard case .task(let task, _) = self else { return nil }
+            return ChatSubagents.words(task)
+        }
+    }
+
+    /// What runs, at every depth: sub-agents from `subagents`, shells and Monitors from `tasks`. None runs with no list.
+    static func active(subagents: [Subagent]?, tasks: [BackgroundTask]?) -> Active {
+        Active(subagents: subagents?.count { $0.running } ?? 0, shells: tasks?.count { $0.kind == .shell } ?? 0,
+               monitors: tasks?.count { $0.kind == .monitor } ?? 0)
     }
 
     /// The running sub-agents, each one under its parent, depth first in the order of the list. A parent that does not run
     /// shows when a running one is under it, so a nested one is never out of its place.
     static func listed(_ list: [Subagent]?) -> [Listed] {
-        guard let list else { return [] }
+        rows(subagents: list, tasks: nil).compactMap { if case .subagent(let listed) = $0 { listed } else { nil } }
+    }
+
+    /// The rows of the popover: the Pane's own tasks first, then each running sub-agent with its tasks one level deeper, and
+    /// its sub-agents after them. A sub-agent that does not run shows when a sub-agent or a task under it runs. A task whose
+    /// owner is not in the list counts as the Pane's own, so each counted task has its row.
+    static func rows(subagents: [Subagent]?, tasks: [BackgroundTask]?) -> [Row] {
+        let list = subagents ?? []
         let known = Set(list.map(\.thread))
         var children: [String?: [Subagent]] = [:]
         for subagent in list { children[subagent.parent.flatMap { known.contains($0) ? $0 : nil }, default: []].append(subagent) }
+        var owned: [String?: [BackgroundTask]] = [:]
+        for task in tasks ?? [] { owned[task.owner.flatMap { known.contains($0) ? $0 : nil }, default: []].append(task) }
         func runs(_ subagent: Subagent) -> Bool {
-            subagent.running || (children[subagent.thread] ?? []).contains(where: runs)
+            subagent.running || !(owned[subagent.thread] ?? []).isEmpty || (children[subagent.thread] ?? []).contains(where: runs)
         }
-        func rows(under parent: String?, depth: Int) -> [Listed] {
-            (children[parent] ?? []).filter(runs).flatMap { [Listed(subagent: $0, depth: depth)] + rows(under: $0.thread, depth: depth + 1) }
+        func rows(under parent: String?, depth: Int) -> [Row] {
+            (children[parent] ?? []).filter(runs).flatMap { subagent -> [Row] in
+                [.subagent(Listed(subagent: subagent, depth: depth))] + (owned[subagent.thread] ?? []).map { .task($0, depth: depth + 1) }
+                    + rows(under: subagent.thread, depth: depth + 1)
+            }
         }
-        return rows(under: nil, depth: 0)
+        return (owned[nil] ?? []).map { Row.task($0, depth: 0) } + rows(under: nil, depth: 0)
     }
 
     /// `rows` with each thread row's state filled in from the Host's list, for the rows to draw.
@@ -60,9 +110,16 @@ enum ChatSubagents {
         }
     }
 
-    /// "3 sub-agents active", "1 sub-agent active", or nil with none.
-    static func words(count: Int) -> String? {
-        count == 0 ? nil : "\(count) sub-agent\(count == 1 ? "" : "s") active"
+    /// "1 sub-agent · 2 shells · 1 monitor active": each part only when its count is not 0. Nil when all are 0.
+    static func words(_ active: Active) -> String? {
+        func part(_ count: Int, _ noun: String) -> String? { count == 0 ? nil : "\(count) \(noun)\(count == 1 ? "" : "s")" }
+        let parts = [part(active.subagents, "sub-agent"), part(active.shells, "shell"), part(active.monitors, "monitor")].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ") + " active"
+    }
+
+    /// "shell · make test" or "monitor · Watch the log": a task's row in the popover.
+    static func words(_ task: BackgroundTask) -> String {
+        "\(task.kind.rawValue) · \(task.title)"
     }
 
     /// What a thread row says after its title: the words of a Tool group for a running sub-agent, the count and time of a
