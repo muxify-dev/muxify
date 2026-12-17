@@ -48,7 +48,7 @@ final class SidebarCardsTests: XCTestCase {
     /// Board Session, so four cards show and three wait.
     private func sidebar() -> [String: [String]] {
         let tmux = tmux
-        let model = BoardModel(records: records, benchLine: 4.5, boardSessions: boardSessions, windows: tmux.windows, config: Config(),
+        let model = BoardModel(records: records, benchLine: SortKey(legacyOrder: 4.5), boardSessions: boardSessions, windows: tmux.windows, config: Config(),
                                 selection: TopicSelection(), benchShown: true, agents: tmux.agents)
         var sections: [String: [String]] = [:]
         var section = "pinned"

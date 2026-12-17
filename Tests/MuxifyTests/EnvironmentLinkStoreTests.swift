@@ -197,7 +197,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
 
         store.startLinkForTesting()
         XCTAssertEqual(store.records, first)
-        XCTAssertEqual(store.benchLine, 1)
+        XCTAssertEqual(store.benchLine, SortKey(legacyOrder: 1))
         link.send(.snapshot(snapshot([window("@1"), window("@2", session: "$2")])))
         XCTAssertEqual(store.windows.map(\.id), ["@1", "@2"])
 

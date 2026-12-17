@@ -61,9 +61,18 @@ enum TopicTable {
         #"CREATE TABLE bench_line ("order" REAL NOT NULL)"#
     )
 
+    /// Step 10: the place of a card and of the Bench line in the Board's order, a string key (ADR 0138). `order` stays,
+    /// and the Host keeps it in step with the key as the place of the card, so an older build and an older peer sort
+    /// right. An older build ignores the new columns.
+    static let sortKeyMigration = StateDatabase.Migration(
+        "ALTER TABLE topics ADD COLUMN sort_key TEXT",
+        "ALTER TABLE board_sessions ADD COLUMN sort_key TEXT",
+        "ALTER TABLE bench_line ADD COLUMN sort_key TEXT"
+    )
+
     /// The columns of a record besides `id`, in the order `values(of:)` gives them.
     static let columns = ["title", "slug", "order", "created_at", "settled_at", "session_order",
-                          "pinned", "unread", "note", "sessions"]
+                          "pinned", "unread", "note", "sessions", "sort_key"]
 
     private static let quoted = columns.map { "\"\($0)\"" }
 
@@ -82,6 +91,7 @@ enum TopicTable {
             "unread": SQLiteValue(record.isUnread),
             "note": SQLiteValue(record.note),
             "sessions": .text(json(record.sessions)),
+            "sort_key": SQLiteValue(record.sortKey?.rawValue),
         ]
     }
 
@@ -97,6 +107,7 @@ enum TopicTable {
         record.isUnread = values["unread"]?.isTrue ?? false
         record.note = values["note"]?.text
         record.sessions = decoded([JSONValue].self, values["sessions"]) ?? []
+        record.sortKey = values["sort_key"]?.text.flatMap(SortKey.init)
         return record
     }
 
@@ -113,15 +124,16 @@ enum TopicTable {
 
     // MARK: - Reads and writes
 
-    /// Every record in id order, by bytes, the Bench line's order and the Board Sessions in id order. A Board Session's
+    /// Every record in id order, by bytes, the Bench line's place and the Board Sessions in id order. A Board Session's
     /// `session` that is not JSON reads as an empty object. Every open of the database leaves the Bench line a row
     /// (`importBenchLine`), so a read that finds none finds a database that something else changed.
     static func contents(_ connection: SQLiteConnection) throws -> TopicContents {
         let (records, boardSessions) = try cards(connection)
-        guard let benchLine = try connection.query(#"SELECT "order" FROM bench_line LIMIT 1"#) { $0.double(0) }.first else {
+        guard let line = try connection.query(#"SELECT "order", sort_key FROM bench_line LIMIT 1"#) { ($0.double(0), $0.text(1)) }.first else {
             throw Failure.noBenchLine
         }
-        return TopicContents(records: records, benchLine: benchLine, boardSessions: boardSessions)
+        return TopicContents(records: records, benchLine: line.1.flatMap(SortKey.init) ?? SortKey(legacyOrder: line.0),
+                             benchLineOrder: line.0, boardSessions: boardSessions)
     }
 
     enum Failure: Error, CustomStringConvertible {
@@ -135,8 +147,8 @@ enum TopicTable {
         let records = try connection.query("SELECT id, \(quoted.joined(separator: ", ")) FROM topics ORDER BY id") { row in
             record(id: row.text(0) ?? "", Dictionary(uniqueKeysWithValues: columns.enumerated().map { ($1, row.value(Int32($0 + 1))) }))
         }
-        let boardSessions = try connection.query(#"SELECT id, "order", pinned, session FROM board_sessions ORDER BY id"#) { row in
-            BoardSession(id: row.text(0) ?? "", order: row.double(1), isPinned: row.value(2).isTrue,
+        let boardSessions = try connection.query(#"SELECT id, "order", pinned, session, sort_key FROM board_sessions ORDER BY id"#) { row in
+            BoardSession(id: row.text(0) ?? "", order: row.double(1), sortKey: row.text(4).flatMap(SortKey.init), isPinned: row.value(2).isTrue,
                          session: decoded(JSONValue.self, row.value(3)) ?? .object([:]))
         }
         return (records, boardSessions)
@@ -153,7 +165,8 @@ enum TopicTable {
     /// Writes what changed from `start` to `end`: new records and Board Sessions are inserted, removed ones
     /// deleted, and a changed record or Board Session updates only the columns whose values differ. Nothing changed
     /// writes nothing.
-    static func save(from start: TopicContents, to end: TopicContents, _ connection: SQLiteConnection) throws {
+    static func save(from start: TopicContents, to unmirrored: TopicContents, _ connection: SQLiteConnection) throws {
+        let end = OrderMirror.keeping(unmirrored, after: start)
         let before = Dictionary(start.records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let after = Set(end.records.map(\.id))
         for id in before.keys.sorted() where !after.contains(id) {
@@ -172,9 +185,10 @@ enum TopicTable {
             try statement.bind(changed.map { now[$0] } + [record.id])
             while try statement.step() {}
         }
-        if end.benchLine != start.benchLine {
+        if end.benchLine != start.benchLine || end.benchLineOrder != start.benchLineOrder {
             try connection.execute("DELETE FROM bench_line")
-            try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, end.benchLine)
+            try connection.execute(#"INSERT INTO bench_line ("order", sort_key) VALUES (?, ?)"#,
+                                   end.benchLineOrder ?? 0, end.benchLine.rawValue)
         }
         let boardSessions = Dictionary(start.boardSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let boardSessionIDs = Set(end.boardSessions.map(\.id))
@@ -183,12 +197,16 @@ enum TopicTable {
         }
         for boardSession in end.boardSessions {
             guard let old = boardSessions[boardSession.id] else {
-                try connection.execute(#"INSERT INTO board_sessions (id, "order", pinned, session) VALUES (?, ?, ?, ?)"#,
-                                       boardSession.id, boardSession.order, boardSession.isPinned, json(boardSession.session))
+                try connection.execute(#"INSERT INTO board_sessions (id, "order", sort_key, pinned, session) VALUES (?, ?, ?, ?, ?)"#,
+                                       boardSession.id, boardSession.order, boardSession.sortKey?.rawValue, boardSession.isPinned,
+                                       json(boardSession.session))
                 continue
             }
             if old.order != boardSession.order {
                 try connection.execute(#"UPDATE board_sessions SET "order" = ? WHERE id = ?"#, boardSession.order, boardSession.id)
+            }
+            if old.sortKey != boardSession.sortKey {
+                try connection.execute("UPDATE board_sessions SET sort_key = ? WHERE id = ?", boardSession.sortKey?.rawValue, boardSession.id)
             }
             if old.isPinned != boardSession.isPinned {
                 try connection.execute("UPDATE board_sessions SET pinned = ? WHERE id = ?", boardSession.isPinned, boardSession.id)

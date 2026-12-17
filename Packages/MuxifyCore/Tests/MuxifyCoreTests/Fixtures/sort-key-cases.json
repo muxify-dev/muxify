@@ -1,5 +1,5 @@
 {
-  "about": "The cases of the Board's string sort key (Muxify desktop ADR 0151). Each between case: the key strictly between lower and upper (null is an open end), by the midpoint digit method, in the digits 0-9A-Za-z in byte order. Each seed case: the first key of a card from the seconds since 1970 of its creation, newest first. Each legacy case: the key of an order that an older Muxify wrote as a number. The phone runs the same cases.",
+  "about": "The cases of the Board's string sort key (Muxify desktop ADR 0138). Each between case: the key strictly between lower and upper (null is an open end), by the midpoint digit method, in the digits 0-9A-Za-z in byte order. Each seed case: the first key of a card from the seconds since 1970 of its creation, newest first. Each legacy case: the key of an order that an older Muxify wrote as a number. The phone runs the same cases.",
   "between": [
     {"lower": null, "upper": null, "expected": "V"},
     {"lower": null, "upper": "V", "expected": "F"},

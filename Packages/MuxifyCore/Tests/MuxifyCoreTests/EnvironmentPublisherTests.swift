@@ -324,18 +324,19 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         }
         let recorder = start()
         try await settle(recorder, controlClients: 1)
-        let before = try XCTUnwrap(external.read().benchLine)
+        let before = try XCTUnwrap(external.read().benchLineOrder)
 
         // As `muxify board bench-line up` moves it: another process.
         try external.write { $0.raiseBenchLine() }
         await eventually("no event of a move of the Bench line") { recorder.keys.contains("bench_line") }
         guard case .benchLine(let order)? = recorder.items.joined().last(where: { $0.key == "bench_line" }) else { return XCTFail("no bench_line event") }
-        XCTAssertEqual(order, try external.read().benchLine)
+        XCTAssertEqual(order, try external.read().benchLineOrder)
         XCTAssertNotEqual(order, before)
 
         var state = EnvironmentState()
         state.apply(recorder.items.flatMap { $0 })
-        XCTAssertEqual(state.topicContents.benchLine, order, "a subscriber's contents hold the stored line")
+        XCTAssertEqual(state.topicContents.benchLineOrder, order, "a subscriber's contents hold the stored line")
+        XCTAssertEqual(state.topicContents.benchLine, order.map(SortKey.init(legacyOrder:)))
     }
 
     func testTheListenerSitsInTheSessionTmuxPicksThenFollowsTheMarkedClientWhereverItSwitches() async throws {

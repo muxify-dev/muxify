@@ -54,7 +54,12 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
     public var slug: String?
     public var createdAt: String?
     public var settledAt: String?
+    /// The card's place as an older Muxify and an older peer read it: the Host keeps it in step with `sortKey` whenever the
+    /// order changes (`TopicTable.save`). The Board sorts by `sortKey`.
     public var order: Double?
+    /// The card's place in the Board's order (ADR 0138). Nil for a record that came from a peer or a build that has only
+    /// `order`: the sort reads `SortKey(legacyOrder:)` then. It is not part of the wire form of a record yet.
+    public var sortKey: SortKey?
     public var sessions: [JSONValue] = []
     /// The user ordered the Sessions by hand, so `sessions` gives their order (`session_order: manual`).
     public var hasManualSessionOrder = false

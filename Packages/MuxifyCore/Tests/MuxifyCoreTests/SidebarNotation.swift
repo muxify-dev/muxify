@@ -7,12 +7,14 @@ struct SidebarNotation {
     var records: [TopicRecord] = []
     var boardSessions: [BoardSession] = []
     var line = TopicContents.lineAfterEveryCard
+    var lineOrder: Double?
 
     init(_ sidebar: String) {
         for (order, word) in sidebar.split(separator: " ").enumerated() {
             var name = String(word)
             if name == "|" {
-                line = Double(order)
+                line = SortKey(legacyOrder: Double(order))
+                lineOrder = Double(order)
                 continue
             }
             let pinned = name.hasPrefix("📌")
@@ -35,6 +37,7 @@ struct SidebarNotation {
         var transaction = TopicTransaction(records: records)
         transaction.boardSessions = boardSessions
         transaction.benchLine = line
+        transaction.benchLineOrder = lineOrder
         return transaction
     }
 }

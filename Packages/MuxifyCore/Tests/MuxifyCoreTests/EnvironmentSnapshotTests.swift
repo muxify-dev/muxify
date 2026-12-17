@@ -38,8 +38,8 @@ final class EnvironmentSnapshotTests: XCTestCase {
             TmuxPane(id: "%\(index)", windowID: windows.first { $0.sessionID == agent.session }!.id, command: "claude", agent: "claude",
                      agentStatus: agent.status.rawValue, unread: agent.unread)
         }
-        return EnvironmentSnapshot(contents: TopicContents(records: line.records, benchLine: benchLine ?? line.benchLine,
-                                                           boardSessions: line.boardSessions),
+        return EnvironmentSnapshot(contents: TopicContents(records: line.records, benchLine: benchLine.map(SortKey.init(legacyOrder:)) ?? line.benchLine,
+                                                           benchLineOrder: benchLine ?? line.benchLineOrder, boardSessions: line.boardSessions),
                                    tmux: TmuxSnapshot(windows: windows, clients: [], panes: panes, serverRunning: true),
                                    topics: topics, notifications: Config.Notifications())
     }

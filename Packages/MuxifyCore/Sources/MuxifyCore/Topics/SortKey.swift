@@ -1,7 +1,7 @@
 import Foundation
 
 /// A card's place in the Board's order: a non-empty string of the digits `0-9A-Za-z` that never ends in the lowest digit
-/// `0`, compared by bytes (ADR 0151). The order is one scale that every Host shares, so no Host renumbers the cards of
+/// `0`, compared by bytes (ADR 0138). The order is one scale that every Host shares, so no Host renumbers the cards of
 /// another: a key between two keys always exists, and making it changes no other key. The string reads as a fraction in
 /// base 62, `0.d1d2d3…`, and a key that never ends in `0` has exactly one spelling.
 public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConvertible {

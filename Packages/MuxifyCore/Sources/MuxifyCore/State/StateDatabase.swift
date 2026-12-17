@@ -35,12 +35,14 @@ public enum StateDatabase {
         TopicTable.boardSessionPinsMigration,
         TopicTable.benchLineMigration,
         CommandRunTable.migration,
+        TopicTable.sortKeyMigration,
     ]
 
     /// The one-time imports, run after `migrations` on every open.
     static let imports: [Import] = [
         TopicTable.importRecordsFile,
         TopicTable.importBenchLine,
+        { try TopicTable.importSortKeys($0, $1, report: $2) },
         WorktreeTable.importRecordFiles,
         BrowserHistoryTable.importFile,
     ]

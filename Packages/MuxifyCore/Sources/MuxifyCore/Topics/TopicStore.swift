@@ -1,22 +1,33 @@
 import Foundation
 
-/// The Topic records, the Bench line's order and the Board Sessions at one moment.
+/// The Topic records, the Bench line's place and the Board Sessions at one moment.
 public struct TopicContents: Equatable, Sendable {
     /// The Topic records, in id order.
     public var records: [TopicRecord]
-    /// The stored order of the Bench line (ADR 0106).
-    public var benchLine: Double
+    /// The place of the Bench line in the Board's order (ADR 0106, 0138).
+    public var benchLine: SortKey
+    /// The number that an older Muxify and an older peer read as the Bench line's place: the `order` of the line, as
+    /// `order` is the place of a card. Nil before the Host has kept it (`TopicTable.save`).
+    public var benchLineOrder: Double?
     /// The Board Sessions, live or Dormant, in id order.
     public var boardSessions: [BoardSession] = []
 
-    /// The Bench line's order for a reader that has none stored yet, as before a Mac's first `bench_line` event: after
+    /// The Bench line's place for a reader that has none stored yet, as before a Mac's first `bench_line` event: after
     /// every card, so every card is above the line.
-    public static let lineAfterEveryCard = Double.greatestFiniteMagnitude
+    public static let lineAfterEveryCard = SortKey.afterEveryKey
 
-    public init(records: [TopicRecord], benchLine: Double = lineAfterEveryCard, boardSessions: [BoardSession] = []) {
+    public init(records: [TopicRecord], benchLine: SortKey = lineAfterEveryCard, benchLineOrder: Double? = nil,
+                boardSessions: [BoardSession] = []) {
         self.records = records
         self.benchLine = benchLine
+        self.benchLineOrder = benchLineOrder
         self.boardSessions = boardSessions
+    }
+
+    /// Contents whose Bench line has only a number, as a peer that sends no sort keys gives it: the line's key is the key
+    /// of that number (ADR 0138).
+    public init(records: [TopicRecord], benchLine order: Double, boardSessions: [BoardSession] = []) {
+        self.init(records: records, benchLine: SortKey(legacyOrder: order), benchLineOrder: order, boardSessions: boardSessions)
     }
 }
 
@@ -75,8 +86,10 @@ public struct TopicStore: Sendable {
                 var transaction = TopicTransaction(records: start.records)
                 transaction.boardSessions = start.boardSessions
                 transaction.benchLine = start.benchLine
+                transaction.benchLineOrder = start.benchLineOrder
                 let result = try body(&transaction)
                 try TopicTable.save(from: start, to: TopicContents(records: transaction.records, benchLine: transaction.benchLine,
+                                                                   benchLineOrder: transaction.benchLineOrder,
                                                                    boardSessions: transaction.boardSessions), connection)
                 if let request { try RequestTable.start(request, now: Date(), connection) }
                 return result
@@ -96,8 +109,11 @@ public struct TopicTransaction {
     public private(set) var records: [TopicRecord]
     /// The Board Sessions, live or Dormant, which share the records' order.
     public internal(set) var boardSessions: [BoardSession] = []
-    /// The stored order of the Bench line, which shares the records' order.
+    /// The place of the Bench line, which shares the records' order.
     public internal(set) var benchLine = TopicContents.lineAfterEveryCard
+    /// The number that an older Muxify reads as the line's place (`TopicContents.benchLineOrder`), which the save keeps in
+    /// step with `benchLine`.
+    public internal(set) var benchLineOrder: Double?
 
     init(records: [TopicRecord]) {
         self.records = records
@@ -132,6 +148,7 @@ public struct TopicTransaction {
         if let replaced = boardSessions.first(where: { $0.id == replacedSession }) {
             var placed = record
             placed.order = replaced.order
+            placed.sortKey = replaced.sortKey
             placed.isPinned = replaced.isPinned
             return put(BoardChange([.topic(placed)], endedSessions: [replaced.id]))
         }
