@@ -31,6 +31,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
 
     override func tearDownWithError() throws {
         publishers.forEach { $0.stop() }
+        publishers.forEach { $0.waitForCommandLines() }
         publishers = []
         for process in [clientProcess].compactMap({ $0 }) + otherProcesses where process.isRunning {
             process.terminate()
@@ -144,6 +145,42 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
 
         try server.run(["set-option", "-p", "-t", "work:", Tmux.agentStartingOption, "codex \(now - 60)"])
         await eventually("an old typed start still counts") { self.sentPanes(recorder).first?.agentStart == nil }
+    }
+
+    func testAPsThatStallsHoldsBackOnlyTheCommandLines() async throws {
+        // On a loaded Mac `ps` can stall for seconds; this one waits until the test lets it go.
+        let claude = directory.appendingPathComponent("claude").path
+        try FileManager.default.createSymbolicLink(atPath: claude, withDestinationPath: "/bin/sleep")
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec \(claude) 600"])
+        let stall = DispatchSemaphore(value: 0)
+        defer { stall.signal() }
+        let recorder = start(processes: { stall.wait(); return EnvironmentPublisher.processes(on: $0) })
+
+        await eventually("the first item waited for ps") { !self.sentPanes(recorder).isEmpty }
+        XCTAssertNil(sentPanes(recorder).first?.agentStart, "the Agent's start came without ps")
+        try server.run(["rename-window", "-t", "work:", "renamed"])
+        await eventually("the rename waited for ps") {
+            recorder.items.joined().contains { if case .session(_, let session) = $0 { session?.windows.first?.name == "renamed" } else { false } }
+        }
+
+        stall.signal()
+        await eventually("the answer of the slow ps sent no Agent's start") { self.sentPanes(recorder).first?.agentStart?.kind == .claude }
+    }
+
+    func testStopEndsAPsThatStillRuns() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
+        let started = DispatchSemaphore(value: 0)
+        let recorder = start(processes: { runner in
+            started.signal()
+            return try? runner.run(CommandInvocation(executable: "/bin/sleep", arguments: ["600"]), timeout: 600)
+        })
+        await eventually("no first item") { !self.sentPanes(recorder).isEmpty }
+        XCTAssertEqual(started.wait(timeout: .now() + scaled(5)), .success, "no ps ran")
+
+        let asked = Date()
+        publishers[0].stop()
+        publishers[0].waitForCommandLines()
+        XCTAssertLessThan(Date().timeIntervalSince(asked), scaled(5), "the ps outlived stop")
     }
 
     func testEachChangeSendsOnlyItsKeySoonAfterIt() async throws {
@@ -1066,13 +1103,14 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         func clear() { lock.lock(); log = []; lock.unlock() }
     }
 
-    private func start(clientMarker: String? = nil, sent: SentLines? = nil, news: NewsLog? = nil) -> Recorder {
+    private func start(clientMarker: String? = nil, sent: SentLines? = nil, news: NewsLog? = nil,
+                       processes: @escaping @Sendable (CommandRunner) -> String? = EnvironmentPublisher.processes) -> Recorder {
         let recorder = Recorder()
         let startControlClient: TmuxControlClientStart = sent?.recording() ?? PipeControlClient.start
         let publisher = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),
                                              delivery: DispatchQueue(label: "test.environment-events"),
                                              startControlClient: startControlClient, clientMarker: clientMarker,
-                                             report: recorder.report)
+                                             processes: processes, report: recorder.report)
         publishers.append(publisher)
         if let news {
             publisher.start(news: news.add) { changes, _ in recorder.add(changes) }
