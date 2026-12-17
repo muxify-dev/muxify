@@ -13,6 +13,14 @@ struct SubagentLedger {
         var facts = TranscriptFacts()
     }
 
+    /// How soon the list is made again while a task is open: Claude Code's output file of a task can end with no record.
+    private static let openTaskPoll: TimeInterval = 5
+
+    /// The session's `tasks` folder, with Claude Code's output file of each task. Nil when it is not known.
+    private let tasksFolder: URL?
+
+    init(tasksFolder: URL? = nil) { self.tasksFolder = tasksFolder }
+
     private var pane = TranscriptFacts()
     /// How many of the Pane's Entries were folded.
     private var folded = 0
@@ -35,6 +43,7 @@ struct SubagentLedger {
     /// Reads what each sub-agent's file gained and makes the list again at `now`. Whether the list changed.
     mutating func refresh(threads: [FoundThread], now: Date) -> Bool {
         for thread in threads { read(thread) }
+        endTasksWithEndLine()
         var made: [(order: (Date, Int), subagent: Subagent)] = []
         var deadline: Date?
         let byID = Dictionary(threads.map { ($0.ref.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -52,6 +61,10 @@ struct SubagentLedger {
                                   tools: activity.tools, now: running ? activity.now : nil)))
             if let next = own.nextDeadline(after: now), next < deadline ?? .distantFuture { deadline = next }
         }
+        if pane.hasOpenTask || follows.values.contains(where: { $0.facts.hasOpenTask }) {
+            let poll = now.addingTimeInterval(Self.openTaskPoll)
+            deadline = min(deadline ?? poll, poll)
+        }
         nextDeadline = deadline
         let sorted = made.sorted { $0.order < $1.order }.map(\.subagent)
         threadActivity = sorted.compactMap { subagent in
@@ -61,6 +74,31 @@ struct SubagentLedger {
         guard sorted != list else { return false }
         list = sorted
         return true
+    }
+
+    /// Ends each open task of the Pane and of every followed sub-agent whose output file ends with its end line. Claude Code
+    /// writes no notification for some tasks that were killed or exited. A file that is not there changes nothing.
+    private mutating func endTasksWithEndLine() {
+        guard let tasksFolder else { return }
+        func ended(_ facts: TranscriptFacts) -> [String] {
+            facts.openTasks.filter { Self.endLine(of: tasksFolder.appendingPathComponent($0 + ".output")) }
+        }
+        for task in ended(pane) { pane.add(.exited(task)) }
+        for (id, follow) in follows {
+            for task in ended(follow.facts) { follows[id]?.facts.add(.exited(task)) }
+        }
+    }
+
+    /// Whether the last non-empty line of the file is `[killed]` or `[exited with code N]`. Only its last bytes are read.
+    private static func endLine(of file: URL) -> Bool {
+        guard let handle = try? FileHandle(forReadingFrom: file) else { return false }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd(), (try? handle.seek(toOffset: size - min(size, 256))) != nil,
+              let tail = try? handle.readToEnd() else { return false }
+        let last = String(decoding: tail, as: UTF8.self).split(whereSeparator: \.isNewline)
+            .last { !$0.allSatisfy(\.isWhitespace) }
+        guard let line = last?.trimmingCharacters(in: .whitespaces) else { return false }
+        return line == "[killed]" || line.range(of: #"^\[exited with code -?\d+\]$"#, options: .regularExpression) != nil
     }
 
     /// The latest stop or kill of the thread or of a thread above it, each recorded in the Transcript of its own parent.

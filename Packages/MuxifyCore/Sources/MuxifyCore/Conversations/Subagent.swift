@@ -148,8 +148,14 @@ struct TranscriptFacts {
         case .stopped(let task, let at):
             end(task)
             stop(task, at: at)
+        case .exited(let task):
+            end(task)
         }
     }
+
+    /// The ids of the background tasks that started and did not end.
+    var openTasks: [String] { Array(launched.keys) }
+    var hasOpenTask: Bool { !launched.isEmpty }
 
     /// A background task of this Transcript has not ended at `now`.
     func waits(at now: Date) -> Bool { launched.values.contains { now < $0 } }
