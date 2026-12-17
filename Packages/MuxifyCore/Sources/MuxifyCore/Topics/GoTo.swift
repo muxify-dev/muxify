@@ -258,6 +258,9 @@ public struct GoToAnswer: Codable, Equatable, Sendable {
         public let trailing: String
         @EncodesNull public var mark: CardMark?
         public let target: GoToTarget
+        /// The absolute folder of a Session or Session Path row, as the Mac's Copy Path and Paste Path give it: raw, not
+        /// tildified or quoted. Null for a row with no folder, such as a Topic; an older Host leaves the key out.
+        @EncodesNull public var path: String?
     }
 
     public struct Section: Codable, Equatable, Sendable {
@@ -276,7 +279,7 @@ public struct GoToAnswer: Codable, Equatable, Sendable {
             Section(id: section.id, title: section.title, rows: section.rows.compactMap { row in
                 row.pick.payload.map { target in
                     Row(id: row.id, kind: row.kind.rawValue, title: Text(row.title), detail: Text(row.detail),
-                        trailing: row.trailing, mark: row.mark, target: target)
+                        trailing: row.trailing, mark: row.mark, target: target, path: row.paste)
                 }
             })
         }

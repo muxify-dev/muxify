@@ -42,9 +42,9 @@ final class GoToInvocationTests: XCTestCase {
         let answer = GoToAnswer(input.list([.topics, .sessions], query: "", rules: .standard, order: .ranked, payload: { $0 }))
         XCTAssertEqual(try GoToInvocation.render(answer, output: .json),
                        #"{"sections":[{"id":"results","rows":["#
-                       + #"{"detail":{"marks":[],"text":"1 window · ~/api"},"id":"session:$1","kind":"session","mark":null,"tags":[],"#
+                       + #"{"detail":{"marks":[],"text":"1 window · ~/api"},"id":"session:$1","kind":"session","mark":null,"path":"/code/api","tags":[],"#
                        + #""target":{"session":{"id":"$1","name":"api"}},"title":{"marks":[],"text":"api"},"trailing":"2h"},"#
-                       + #"{"detail":{"marks":[],"text":"~/web"},"id":"session-path:/code/web","kind":"session-path","mark":null,"tags":[],"#
+                       + #"{"detail":{"marks":[],"text":"~/web"},"id":"session-path:/code/web","kind":"session-path","mark":null,"path":"/code/web","tags":[],"#
                        + #""target":{"session_path":{"directory":"/code/web","name":"web"}},"title":{"marks":[],"text":"web"},"trailing":"↩ open"}],"#
                        + #""title":null}]}"#)
         XCTAssertEqual(try GoToInvocation.render(answer, output: .text), "session\tapi\t1 window · ~/api\t2h\nsession-path\tweb\t~/web\t↩ open")

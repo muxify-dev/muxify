@@ -22,6 +22,7 @@ This amends ADR 0092 and ADR 0093. `session_paths` with a `query` and `visit_ses
 - The detail of a Settled Topic's row holds its date in the words of the Host's locale.
 - A row's Tag chips have no colour. A client reads the colours from the `tags` of the snapshot.
 - The phone still ranks its own list until it moves to `go_to`.
+- A row of a Session or a Session Path has the `path` of its folder, so the phone can copy or paste it as the Mac's Copy Path and Paste Path do. It is the raw absolute folder, not the `~` form of the detail, and it is null for a row with no folder, such as a Topic. The key came after `go-to` and has no capability of its own (ADR 0086's change rule 1). A client reads a key that an older Host leaves out as no folder.
 
 ## Considered Options
 

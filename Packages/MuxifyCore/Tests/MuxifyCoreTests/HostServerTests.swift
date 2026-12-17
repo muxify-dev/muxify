@@ -1416,6 +1416,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(listed.map(\.trailing), ["", "Current", "↩ open"])
         XCTAssertEqual(listed[2].target, .sessionPath(directory: projects.appendingPathComponent("beta").path, name: "beta"))
         guard case .session(_, "alpha") = listed[1].target else { return XCTFail("unexpected \(listed[1].target)") }
+        XCTAssertEqual(listed[1].path, projects.appendingPathComponent("alpha").path, "a Session row has its start folder, as Copy Path gives it")
+        XCTAssertEqual(listed[2].path, projects.appendingPathComponent("beta").path, "a Session Path row has its folder")
 
         _ = try await client.call(HostRequest.visitSession(VisitSession(session: "alpha")), as: ProtocolEmpty.self)
         let alpha = Folder.local(projects.appendingPathComponent("alpha").path)
@@ -1441,6 +1443,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let withTopic = try await rows(GoToRequest(query: "ship"))
         XCTAssertEqual(withTopic.map(\.target), [.topic(id: id, state: .empty)])
         XCTAssertEqual(withTopic.map(\.trailing), ["Empty"])
+        XCTAssertEqual(withTopic.map(\.path), [nil], "a Topic row has no folder")
     }
 
     // MARK: - Browser Tabs
