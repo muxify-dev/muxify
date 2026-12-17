@@ -77,9 +77,42 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         XCTAssertEqual(state.socketPath, socket)
 
         try await settle(recorder, controlClients: 1)
+        let before = recorder.state
         // It returns once the read's events were delivered.
         await publishers[0].read()
-        XCTAssertEqual(recorder.keys, [], "a read of an unchanged server and database sent events")
+        XCTAssertEqual(recorder.keys, [], "a read of an unchanged server and database sent events:\n"
+                       + changedFields(from: before, by: recorder.items.joined()).joined(separator: "\n"))
+    }
+
+    /// What each of `changes` changed in `state`, one field on each line, as `<key> <path>: <old> → <new>`.
+    private func changedFields(from state: EnvironmentState, by changes: some Sequence<EnvironmentChange>) -> [String] {
+        let old = Dictionary(state.all.map { ($0.key, $0) }, uniquingKeysWith: { $1 })
+        return changes.flatMap { change in differences(old[change.key], change).map { change.key + " " + $0 } }
+    }
+
+    /// The paths of the fields in which `new` differs from `old`, each with both values: `windows[0].name: a → b`.
+    private func differences(_ old: Any?, _ new: Any, at path: String = "") -> [String] {
+        let shown = path.isEmpty ? "." : path
+        guard let old else { return ["\(shown): nil → \(new)"] }
+        guard "\(old)" != "\(new)" else { return [] }
+        let mirror = Mirror(reflecting: old)
+        let children = { (value: Any) -> [Mirror.Child] in
+            let mirror = Mirror(reflecting: value)
+            // A dictionary's order is not its contents: pair the entries by their description.
+            return mirror.displayStyle == .dictionary ? mirror.children.sorted { "\($0.value)" < "\($1.value)" } : Array(mirror.children)
+        }
+        let (was, now) = (children(old), children(new))
+        guard !was.isEmpty, was.count == now.count, zip(was, now).allSatisfy({ $0.label == $1.label }) else {
+            return ["\(shown): \(old) → \(new)"]
+        }
+        return zip(was, now).enumerated().flatMap { index, pair in
+            let step = switch mirror.displayStyle {
+            case .enum?, .optional?, .tuple?: ""
+            case .collection?, .dictionary?, .set?: "[\(index)]"
+            default: (path.isEmpty ? "" : ".") + (pair.0.label ?? "\(index)")
+            }
+            return differences(pair.0.value, pair.1.value, at: path + step)
+        }
     }
 
     /// The Panes of the newest event of each Session that the publisher sent.
@@ -1012,12 +1045,12 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     private final class Recorder: @unchecked Sendable {
         private let lock = NSLock()
         private var log: [[EnvironmentChange]] = []
-        private var state = EnvironmentState()
+        private var applied = EnvironmentState()
 
         func add(_ changes: [EnvironmentChange]) {
             lock.lock()
             log.append(changes)
-            state.apply(changes)
+            applied.apply(changes)
             lock.unlock()
         }
 
@@ -1027,7 +1060,9 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         func report(_ line: String) { lock.lock(); reported.append(line); lock.unlock() }
         var reports: [String] { lock.lock(); defer { lock.unlock() }; return reported }
         var keys: Set<String> { Set(items.joined().map(\.key)) }
-        var server: EnvironmentServer? { lock.lock(); defer { lock.unlock() }; return state.server }
+        var server: EnvironmentServer? { lock.lock(); defer { lock.unlock() }; return applied.server }
+        /// What every event so far left, also those that `clear` forgot.
+        var state: EnvironmentState { lock.lock(); defer { lock.unlock() }; return applied }
         func clear() { lock.lock(); log = []; lock.unlock() }
     }
 
