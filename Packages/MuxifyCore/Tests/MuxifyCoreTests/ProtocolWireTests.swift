@@ -240,6 +240,23 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    /// The `tasks` item of a Pane's Conversation Feed (`tasks`, ADR 0137), pinned in `17-tasks`: the whole list on open, then
+    /// the whole list again when it changed. Here the Pane's own shell ended. `owner` is absent for a task of the Pane's Agent.
+    private func tasksFrames() throws -> [Data] {
+        let conversation = "3b6a1f52-0c1d-4e8a-9d7e-5a2f4c8b1e90"
+        let shell = BackgroundTask(id: "bsh1", kind: .shell, title: "make test")
+        let monitor = BackgroundTask(id: "mon1", owner: "a7c3e9d2b14f", kind: .monitor, title: "Watch the build log")
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase", "subagents", "tasks"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation", "tasks"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.conversation(ConversationSubscription(.pane("%2"))))),
+            try ProtocolLine.item(id: 1, ConversationItem.head(ConversationHead(agent: .claude, id: conversation, count: 0, status: .working))),
+            try ProtocolLine.item(id: 1, ConversationItem.tasks([shell, monitor])),
+            try ProtocolLine.item(id: 1, ConversationItem.tasks([monitor])),
+        ]
+    }
+
     /// `make_session_path` (`new-session-path`), pinned in `14-new-session-path`: the Host makes the folder and answers
     /// it as it spells it; a second make of the same folder, now not empty, is refused `failed` with the refusal's words.
     private func newSessionPathFrames() throws -> [Data] {
@@ -920,7 +937,7 @@ final class ProtocolWireTests: XCTestCase {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
                                                    "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                   "subagents"])
+                                                   "subagents", "tasks"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -1060,7 +1077,7 @@ final class ProtocolWireTests: XCTestCase {
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
         XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                      "subagents"],
+                                                      "subagents", "tasks"],
                        "the Mac declares it, so the server serves it")
     }
 
@@ -1167,6 +1184,10 @@ final class ProtocolWireTests: XCTestCase {
                          Subagent(thread: "b2", parent: "a1", title: "Read the parser", name: "general-purpose", running: false, tools: 5)]),
              #"{"subagents":[{"name":"Explore","now":{"summary":"make test","tool":"Bash"},"running":true,"thread":"a1","title":"Find callers","tools":2},"#
                 + #"{"name":"general-purpose","parent":"a1","running":false,"thread":"b2","title":"Read the parser","tools":5}]}"#),
+            (.tasks([BackgroundTask(id: "bsh1", kind: .shell, title: "make test"),
+                     BackgroundTask(id: "mon1", owner: "a1", kind: .monitor, title: "Watch the log")]),
+             #"{"tasks":[{"id":"bsh1","kind":"shell","title":"make test"},{"id":"mon1","kind":"monitor","owner":"a1","title":"Watch the log"}]}"#),
+            (.tasks([]), #"{"tasks":[]}"#),
             (.marker(Marker(before: 6, kind: .compacted)), #"{"marker":{"before":6,"kind":"compacted"}}"#),
             (.marker(Marker(before: 9, kind: .apiError)), #"{"marker":{"before":9,"kind":"api_error"}}"#),
         ] {
@@ -1224,10 +1245,10 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(16), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(17), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
                                                                       "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
-                                                                      "15-agent-phase", "16-subagents"])
+                                                                      "15-agent-phase", "16-subagents", "17-tasks"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1244,7 +1265,10 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try subagentsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try tasksFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+            }
+            if folder.lastPathComponent == "16-subagents" {
+                XCTAssertEqual(lines, try subagentsFrames().map { $0.dropLast() }, "the sub-agents' messages still encode as pinned")
             }
             if folder.lastPathComponent == "15-agent-phase" {
                 XCTAssertEqual(lines, try agentPhaseFrames().map { $0.dropLast() }, "the Agent phase's messages still encode as pinned")

@@ -143,6 +143,9 @@ struct ChatConversation: Equatable {
     /// The Host's list of the sub-agents at every depth: the latest `subagents` item. Nil while the Host sent none, also from
     /// a Host that does not send it: then no sub-agent shows as active (ADR 0131).
     var subagents: [Subagent]?
+    /// The Host's list of the background shells and Monitors that run: the latest `tasks` item. Nil while the Host sent none,
+    /// also from a Host that does not send it: then no task shows (ADR 0137).
+    var tasks: [BackgroundTask]?
     /// A load of older Entries is on its way, so a scroll near the top asks for nothing more.
     var loadingOlder = false
     /// A load of older Entries failed: the list asks for none until the conversation starts again.
@@ -157,7 +160,7 @@ struct ChatConversation: Equatable {
     /// The same conversation for a new subscription: it keeps what the view holds, with no load of older Entries on its way.
     func continued(serial: Int) -> ChatConversation {
         ChatConversation(serial: serial, thread: thread, head: head, entries: entries, markers: markers, turns: turns,
-                         clockOffset: clockOffset, statusReceivedAt: statusReceivedAt, subagents: subagents, approvals: approvals)
+                         clockOffset: clockOffset, statusReceivedAt: statusReceivedAt, subagents: subagents, tasks: tasks, approvals: approvals)
     }
 
     /// Where a subscription starts: after the last Entry held, in the conversation held. Nil asks for the last Entries.
@@ -177,6 +180,7 @@ struct ChatConversation: Equatable {
                     markers = []
                     turns = [:]
                     subagents = nil
+                    tasks = nil
                     olderFailed = false
                 }
                 if changedConversation || new.status != head?.status { statusReceivedAt = receivedAt }
@@ -206,6 +210,8 @@ struct ChatConversation: Equatable {
                 approvals.removeAll { $0.id == closed.id }
             case .subagents(let list):
                 subagents = list
+            case .tasks(let list):
+                tasks = list
             case .threadActivity:
                 // The Host sends it only to a client that did not declare `subagents`, and the Mac declares it (ADR 0131).
                 break
@@ -320,6 +326,7 @@ final class ChatView {
     var turns: [Int: TurnSpan] { shown.turns }
     /// The Host's list of the Pane's sub-agents. A sub-agent's chat shows its rows from it too: the Pane's list has every depth.
     var subagents: [Subagent]? { stack[0].subagents }
+    var tasks: [BackgroundTask]? { stack[0].tasks }
     /// The sub-agent whose conversation shows, nil for the Pane's.
     var thread: ThreadRef? { shown.thread?.ref }
 
@@ -513,7 +520,7 @@ final class ChatView {
 
     // MARK: What it says besides the Entries
 
-    func statusLine(at now: Date, activeCount: Int) -> String? {
+    func statusLine(at now: Date, active: ChatSubagents.Active) -> String? {
         let pane = stack[0]
         guard let agent = pane.head?.agent else { return nil }
         var line = agent.displayName
@@ -522,15 +529,15 @@ final class ChatView {
             let text = ChatTiming.since(since, now: now, clockOffset: pane.clockOffset, fallback: pane.statusReceivedAt)
             line += " · \(status.rawValue) · \(text)"
         }
-        return ChatSubagents.words(count: activeCount).map { line + " · " + $0 } ?? line
+        return ChatSubagents.words(active).map { line + " · " + $0 } ?? line
     }
 
-    /// The running sub-agents at every depth, each under its parent, as the Host's list says. Also while a sub-agent's own
-    /// chat shows.
-    var listedSubagents: [ChatSubagents.Listed] { ChatSubagents.listed(subagents) }
+    /// The rows of the Status line's popover, as the Host's lists say: the running sub-agents at every depth, each under its
+    /// parent, with their tasks under them. Also while a sub-agent's own chat shows.
+    var statusRows: [ChatSubagents.Row] { ChatSubagents.rows(subagents: subagents, tasks: tasks) }
 
-    /// How many sub-agents run at every depth.
-    var activeSubagentCount: Int { ChatSubagents.activeCount(subagents) }
+    /// How many sub-agents, shells and Monitors run.
+    var active: ChatSubagents.Active { ChatSubagents.active(subagents: subagents, tasks: tasks) }
 
     /// The thread of a sub-agent in the Host's list, to open its chat.
     func threadRef(of subagent: Subagent) -> ThreadRef? {

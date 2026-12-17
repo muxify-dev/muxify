@@ -22,12 +22,16 @@ final class ChatSubagentsTests: XCTestCase {
         Subagent(thread: id, parent: parent, title: "Find callers of \(id)", name: "Explore", running: running, tools: tools, now: now)
     }
 
+    private func task(_ id: String, owner: String? = nil, kind: BackgroundTask.Kind, title: String = "work") -> BackgroundTask {
+        BackgroundTask(id: id, owner: owner, kind: kind, title: title)
+    }
+
     func testTheCountIsTheRunningSubagentsAtEveryDepthAndNoneWithNoList() {
         let list = [subagent("a1", running: false), subagent("b2", parent: "a1", running: true), subagent("c3", parent: "b2", running: true),
                     subagent("d4", running: true)]
-        XCTAssertEqual(ChatSubagents.activeCount(list), 3)
-        XCTAssertEqual(ChatSubagents.activeCount([]), 0)
-        XCTAssertEqual(ChatSubagents.activeCount(nil), 0, "a Host that sends no list has no running sub-agent")
+        XCTAssertEqual(ChatSubagents.active(subagents: list, tasks: nil), ChatSubagents.Active(subagents: 3))
+        XCTAssertEqual(ChatSubagents.active(subagents: [], tasks: []), .none)
+        XCTAssertEqual(ChatSubagents.active(subagents: nil, tasks: nil), .none, "a Host that sends no list has no running sub-agent")
         XCTAssertEqual(ChatSubagents.listed(nil), [])
     }
 
@@ -42,9 +46,38 @@ final class ChatSubagentsTests: XCTestCase {
     }
 
     func testTheStatusWordsCountAndSayNothingWithNone() {
-        XCTAssertNil(ChatSubagents.words(count: 0))
-        XCTAssertEqual(ChatSubagents.words(count: 1), "1 sub-agent active")
-        XCTAssertEqual(ChatSubagents.words(count: 3), "3 sub-agents active")
+        XCTAssertNil(ChatSubagents.words(.none))
+        XCTAssertEqual(ChatSubagents.words(.init(subagents: 1)), "1 sub-agent active")
+        XCTAssertEqual(ChatSubagents.words(.init(subagents: 3)), "3 sub-agents active")
+        XCTAssertEqual(ChatSubagents.words(.init(shells: 2)), "2 shells active", "a part with a count of 0 shows")
+        XCTAssertEqual(ChatSubagents.words(.init(monitors: 1)), "1 monitor active")
+        XCTAssertEqual(ChatSubagents.words(.init(subagents: 1, shells: 1, monitors: 1)), "1 sub-agent · 1 shell · 1 monitor active")
+        XCTAssertEqual(ChatSubagents.words(.init(subagents: 1, shells: 2, monitors: 3)), "1 sub-agent · 2 shells · 3 monitors active")
+        XCTAssertEqual(ChatSubagents.words(.init(subagents: 0, shells: 2, monitors: 1)), "2 shells · 1 monitor active", "the order is sub-agents, shells, monitors")
+    }
+
+    func testTasksAreCountedByKindFromTheHostsList() {
+        let tasks = [task("s1", kind: .shell), task("m1", kind: .monitor), task("s2", owner: "a1", kind: .shell)]
+        XCTAssertEqual(ChatSubagents.active(subagents: [subagent("a1", running: true)], tasks: tasks), .init(subagents: 1, shells: 2, monitors: 1))
+        XCTAssertEqual(ChatSubagents.active(subagents: nil, tasks: tasks), .init(shells: 2, monitors: 1), "a Host that sends no sub-agents still sends tasks")
+    }
+
+    func testThePopoverHasThePanesTasksFirstAndEachSubagentsTasksOneLevelUnderIt() {
+        let list = [subagent("a1", running: true), subagent("b2", parent: "a1", running: true), subagent("d4", running: true)]
+        let tasks = [task("s1", owner: "b2", kind: .shell, title: "make test"), task("m1", kind: .monitor, title: "Watch the log"),
+                     task("s2", owner: "a1", kind: .shell, title: "npm run dev")]
+        let rows = ChatSubagents.rows(subagents: list, tasks: tasks)
+        XCTAssertEqual(rows.map(\.id), ["task-m1", "subagent-a1", "task-s2", "subagent-b2", "task-s1", "subagent-d4"])
+        XCTAssertEqual(rows.map(\.depth), [0, 0, 1, 1, 2, 0])
+        XCTAssertEqual(rows.compactMap(\.taskWords), ["monitor · Watch the log", "shell · npm run dev", "shell · make test"])
+    }
+
+    func testASubagentThatDoesNotRunShowsForTheTaskThatRunsUnderIt() {
+        let list = [subagent("a1", running: false), subagent("b2", running: false)]
+        let rows = ChatSubagents.rows(subagents: list, tasks: [task("s1", owner: "a1", kind: .shell), task("s2", owner: "gone", kind: .shell)])
+        XCTAssertEqual(rows.map(\.id), ["task-s2", "subagent-a1", "task-s1"], "a task of an unknown owner shows with the Pane's own, a sub-agent with a task shows dimmed, and one with nothing running does not show")
+        XCTAssertEqual(ChatSubagents.rows(subagents: list, tasks: []), [])
+        XCTAssertEqual(ChatSubagents.rows(subagents: nil, tasks: nil), [])
     }
 
     func testARunningRowSaysWhatItUsesAsAToolGroupDoesAndAFinishedOneSaysItsToolsAndTime() {

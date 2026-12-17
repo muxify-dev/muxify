@@ -27,6 +27,9 @@ struct SubagentLedger {
     private var follows: [String: Follow] = [:]
     /// Every sub-agent at every depth whose call its parent's Transcript has, in the order the calls were made.
     private(set) var list: [Subagent] = []
+    /// The background shells and Monitors that run now, in the order they started: the Pane's own, and each followed
+    /// sub-agent's whose call its parent's Transcript has.
+    private(set) var tasks: [BackgroundTask] = []
     /// When a Monitor of a sub-agent ends with no record: the list must be made again then.
     private(set) var nextDeadline: Date?
     /// The same facts in the form of ADR 0119, for a client that did not declare `subagents`: the activity of each running
@@ -40,12 +43,17 @@ struct SubagentLedger {
         for event in tasks { pane.add(event) }
     }
 
-    /// Reads what each sub-agent's file gained and makes the list again at `now`. Whether the list changed.
+    /// Reads what each sub-agent's file gained and makes the lists again at `now`. Whether the list of sub-agents or the list
+    /// of tasks changed.
     mutating func refresh(threads: [FoundThread], now: Date) -> Bool {
         for thread in threads { read(thread) }
         endTasksWithEndLine()
         var made: [(order: (Date, Int), subagent: Subagent)] = []
-        var deadline: Date?
+        // The Pane's own tasks come before a sub-agent's that started at the same time.
+        var live: [(order: (Date, Int), task: BackgroundTask)] = pane.running(at: now).map {
+            (($0.start ?? .distantPast, -1), BackgroundTask(id: $0.id, kind: $0.kind, title: $0.title))
+        }
+        var deadline = pane.nextDeadline(after: now)
         let byID = Dictionary(threads.map { ($0.ref.id, $0) }, uniquingKeysWith: { first, _ in first })
         for (position, thread) in threads.enumerated() {
             let parent = thread.parent.map { follows[$0]?.facts } ?? pane
@@ -53,9 +61,15 @@ struct SubagentLedger {
             // a parent not read yet, waits.
             guard let parent, let call = parent.calls[thread.call] else { continue }
             let own = follows[thread.ref.id]?.facts ?? TranscriptFacts()
-            let running = SubagentRun.isRunning(call: call, lastNotice: parent.notified[thread.ref.id], stopped: stopped(thread, byID),
+            let stoppedAt = stopped(thread, byID)
+            let running = SubagentRun.isRunning(call: call, lastNotice: parent.notified[thread.ref.id], stopped: stoppedAt,
                                                 lastOwn: own.lastWrote, waits: own.waits(at: now))
             let activity = own.activity(of: thread.ref.id)
+            // Claude Code ends the tasks of a stopped sub-agent with it: only a task that started after the stop runs.
+            live += own.running(at: now).filter { task in
+                guard let stoppedAt else { return true }
+                return stoppedAt > .distantPast && task.start.map { $0 > stoppedAt } ?? false
+            }.map { (($0.start ?? .distantPast, position), BackgroundTask(id: $0.id, owner: thread.ref.id, kind: $0.kind, title: $0.title)) }
             made.append(((call.at ?? .distantPast, position),
                          Subagent(thread: thread.ref.id, parent: thread.parent, title: thread.ref.title, name: thread.name, running: running,
                                   tools: activity.tools, now: running ? activity.now : nil)))
@@ -71,9 +85,11 @@ struct SubagentLedger {
             guard subagent.running, subagent.parent == nil, follows[subagent.thread] != nil else { return nil }
             return ThreadActivity(thread: subagent.thread, tools: subagent.tools, now: subagent.now)
         }
-        guard sorted != list else { return false }
+        let tasks = live.sorted { $0.order < $1.order }.map(\.task)
+        let changed = sorted != list || tasks != self.tasks
         list = sorted
-        return true
+        self.tasks = tasks
+        return changed
     }
 
     /// Ends each open task of the Pane and of every followed sub-agent whose output file ends with its end line. Claude Code

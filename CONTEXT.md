@@ -382,6 +382,10 @@ _Avoid_: sub-agent progress, thread status
 A sub-agent of the conversation, at any depth, that the Host's list says runs. Its call has no result. Or its result is the launch of a background sub-agent, and no Notice named it yet, or it wrote after its latest Notice, or it waits on its own background shell or Monitor. The Host sends the list of every sub-agent as the `subagents` item of the Conversation Feed. The Status line of the Chat View counts the active sub-agents and lists them, each under its parent. An app holds no rule of its own (ADR 0131).
 _Avoid_: running agent, live thread
 
+**Background task**:
+A background shell or a Monitor of a Claude Code Agent that runs now. It belongs to the Pane's Agent or to a sub-agent, its owner. The Host sends the list of every one that runs as the `tasks` item of the Conversation Feed, each with its id, owner, kind and title. The Status line of the Chat View counts them apart from the active sub-agents, and its popover lists each under its owner. A task that ended, or whose owner was stopped or killed, is not in the list. An app holds no rule of its own (ADR 0137).
+_Avoid_: job, process, running command
+
 ### Layout
 
 **App Window**:
