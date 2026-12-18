@@ -10,17 +10,22 @@ enum BoardForm: Hashable, CaseIterable {
     case inPlay
     /// `bench-line`, which implies `board`.
     case benchLine
+    /// `sort-keys` as well, which implies `bench-line` (ADR 0139): the newest form, with the key of each card and of the line.
+    case sortKeys
 
     init(declared: (HostCapability) -> Bool) {
-        self = declared(.benchLine) ? .benchLine : declared(.board) ? .inPlay : .withoutBoard
+        self = declared(.benchLine) ? (declared(.sortKeys) ? .sortKeys : .benchLine) : declared(.board) ? .inPlay : .withoutBoard
     }
+
+    /// Whether the client knows the Bench line, so the Board goes out as it is.
+    private var isNewest: Bool { self == .benchLine || self == .sortKeys }
 
     /// The snapshot as a client of this form reads it: the newest form, or the old one (`LegacySnapshot`).
     func snapshot(_ snapshot: EnvironmentSnapshot) -> WireView {
         switch self {
         case .withoutBoard: WireView(LegacySnapshot(snapshot, withoutBoard: true))
         case .inPlay: WireView(LegacySnapshot(snapshot))
-        case .benchLine: WireView(snapshot)
+        case .benchLine, .sortKeys: WireView(snapshot)
         }
     }
 
@@ -28,7 +33,7 @@ enum BoardForm: Hashable, CaseIterable {
         switch self {
         case .withoutBoard: WireView(LegacyShown(shown, withoutBoard: true))
         case .inPlay: WireView(LegacyShown(shown, withoutBoard: false))
-        case .benchLine: WireView(shown)
+        case .benchLine, .sortKeys: WireView(shown)
         }
     }
 
@@ -36,7 +41,7 @@ enum BoardForm: Hashable, CaseIterable {
     /// (ADR 0106, protocol 3 removes them): `make_guest` is Unbench, `choose_in_play` is Choose Unbenched with the cards in
     /// the order that the client sends, and `fill_open_place` is refused, since the Board has no Open Place.
     func command(_ command: EnvironmentCommand) throws -> EnvironmentCommand {
-        guard self != .benchLine else { return command }
+        guard !isNewest else { return command }
         switch command {
         case .makeGuest: return .unbenchTopic
         case .chooseInPlay(let cards): return .chooseUnbenched(cards)
@@ -52,13 +57,13 @@ enum BoardForm: Hashable, CaseIterable {
         switch self {
         case .withoutBoard: state.olderClientChanges(changes, lockOrdersBefore: lockOrders)
         case .inPlay: state.boardClientChanges(changes)
-        case .benchLine: changes
+        case .benchLine, .sortKeys: changes
         }
     }
 
     /// A refusal as a client of this form names it: only the clients that know the Bench line get the kinds named for it.
     func failure(_ failure: TopicFailure) -> TopicFailure {
-        guard self != .benchLine else { return failure }
+        guard !isNewest else { return failure }
         var older = failure
         switch failure.kind {
         case .cardNotAboveLine: older.kind = .cardNotInPlay

@@ -329,7 +329,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         // As `muxify board bench-line up` moves it: another process.
         try external.write { $0.raiseBenchLine() }
         await eventually("no event of a move of the Bench line") { recorder.keys.contains("bench_line") }
-        guard case .benchLine(let order)? = recorder.items.joined().last(where: { $0.key == "bench_line" }) else { return XCTFail("no bench_line event") }
+        guard case .benchLine(let order, _)? = recorder.items.joined().last(where: { $0.key == "bench_line" }) else { return XCTFail("no bench_line event") }
         XCTAssertEqual(order, try external.read().benchLine?.order)
         XCTAssertNotEqual(order, before)
 

@@ -187,7 +187,7 @@ An open Topic that has no live Session and remembers no Session: the user stoppe
 _Avoid_: Dormant (when it remembers no Session), blank, cleared
 
 **Sort key**:
-The text that places one card of the Board, or the Bench line, in the order: a short string of the digits `0-9A-Za-z` that sorts by its bytes. Every Host keeps the cards of its Board in this one scale, so cards from two Hosts can go in one list. A move gives only the moved card a new key, between the keys of its neighbours, so a card that does not move keeps its key. Each new key ends in two random digits, so two Hosts that put a card in the same gap do not get the same key. The record also keeps `order`, the number that an older Muxify reads, in step with the keys. See ADR-0138.
+The text that places one card of the Board, or the Bench line, in the order: a short string of the digits `0-9A-Za-z` that sorts by its bytes. Every Host keeps the cards of its Board in this one scale, so cards from two Hosts can go in one list. A move gives only the moved card a new key, between the keys of its neighbours, so a card that does not move keeps its key. Each new key ends in two random digits, so two Hosts that put a card in the same gap do not get the same key. The record also keeps `order`, the number that an older Muxify reads, in step with the keys. A peer that declares the capability `sort-keys` gets the key of each card and of the Bench line in the `snapshot`, and can put a card at a key with `put_card`. See ADR-0138 and ADR-0139.
 _Avoid_: rank, position number, fractional index (the word is for the technique, not for the key)
 
 **Bench line**:

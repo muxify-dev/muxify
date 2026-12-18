@@ -95,7 +95,10 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         case dormantSession(id: String, name: String)
 
         private enum Kind: String, Codable { case topic, session, dormantSession = "dormant_session" }
-        private enum CodingKeys: String, CodingKey { case kind, mark, topic, sessions, id, name }
+        private enum CodingKeys: String, CodingKey {
+            case kind, mark, topic, sessions, id, name
+            case sortKey = "sort_key"
+        }
 
         public init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -114,8 +117,12 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
             }
         }
 
-        public func encode(to encoder: Encoder) throws {
+        public func encode(to encoder: Encoder) throws { try encode(to: encoder, sortKey: nil) }
+
+        /// With `sortKey`, the card also carries its place on the shared scale (ADR 0139).
+        func encode(to encoder: Encoder, sortKey: SortKey?) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
+            if let sortKey { try values.encode(sortKey, forKey: .sortKey) }
             switch self {
             case .topic(let topic, let mark, let sessions):
                 try values.encode(Kind.topic, forKey: .kind)
@@ -142,7 +149,10 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         case benchLine(above: [Card], below: [Card])
 
         private enum Kind: String, Codable { case benchLine = "bench_line" }
-        private enum CodingKeys: String, CodingKey { case kind, above, below }
+        private enum CodingKeys: String, CodingKey {
+            case kind, above, below
+            case sortKey = "sort_key"
+        }
 
         public init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -150,13 +160,17 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
             self = .benchLine(above: try values.decode([Card].self, forKey: .above), below: try values.decode([Card].self, forKey: .below))
         }
 
-        public func encode(to encoder: Encoder) throws {
+        public func encode(to encoder: Encoder) throws { try encode(to: encoder, keys: nil) }
+
+        /// With `keys`, each card carries its key, and the Bench line its own as `sort_key`, null when it has none.
+        func encode(to encoder: Encoder, keys: SortKeys?) throws {
             var values = encoder.container(keyedBy: CodingKeys.self)
             switch self {
             case .benchLine(let above, let below):
                 try values.encode(Kind.benchLine, forKey: .kind)
-                try values.encode(above, forKey: .above)
-                try values.encode(below, forKey: .below)
+                try values.encode(above.map { KeyedCard(card: $0, key: keys?.cards[$0]) }, forKey: .above)
+                try values.encode(below.map { KeyedCard(card: $0, key: keys?.cards[$0]) }, forKey: .below)
+                if let keys { try values.encode(keys.benchLine, forKey: .sortKey) }
             }
         }
     }
@@ -170,6 +184,15 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
     public var unpinned: Unpinned
     /// The Sessions in no open Topic and not a Board Session, in tmux order. They have no card in the Sidebar.
     public var noTopic: [String]
+    /// The place of each card of the Board and of the Bench line on the scale that every Host shares (ADR 0139). Nil unless
+    /// the snapshot is made for a client that declared `sort-keys`: only then does it go out, and no decoder sets it.
+    public var sortKeys: SortKeys?
+
+    /// The sort keys of the cards of a snapshot, by card.
+    public struct SortKeys: Hashable, Sendable {
+        public var cards: [Card: SortKey]
+        public var benchLine: SortKey?
+    }
 
     /// Every card in list order: the Pinned cards, then the others.
     public var cards: [Card] {
@@ -184,8 +207,9 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
     }
 
     /// `tabs` gives each Window its Browser Tabs, and `listsAgents` its Agents; without them, no Window has the key.
+    /// `withSortKeys` gives the snapshot the place of each card as `contents` holds it.
     public init(contents: TopicContents, tmux: TmuxSnapshot, topics: Config.Topics, notifications: Config.Notifications,
-                tabs: ((TmuxWindow) -> [TabSummary])? = nil, listsAgents: Bool = false) {
+                tabs: ((TmuxWindow) -> [TabSummary])? = nil, listsAgents: Bool = false, withSortKeys: Bool = false) {
         let marks = AgentMarks(tmux.agents, notifications: notifications)
         let list = Board(records: contents.records, benchLine: contents.benchLine?.place, boardSessions: contents.boardSessions, windows: tmux.windows,
                               marks: marks, topics: topics)
@@ -208,7 +232,34 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         let cut = list.cut
         unpinned = .benchLine(above: cut.above.map(Card.init), below: cut.below.map(Card.init))
         noTopic = firsts.filter { list.group(of: $0) == .noTopic }.map(\.sessionID)
+        if withSortKeys {
+            sortKeys = SortKeys(cards: Dictionary((list.pinned + cut.above + cut.below).map { (Card($0), $0.place) }, uniquingKeysWith: { first, _ in first }),
+                                benchLine: contents.benchLine?.place)
+        }
     }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(tags, forKey: .tags)
+        try values.encode(sessions, forKey: .sessions)
+        try values.encode(pinned.map { KeyedCard(card: $0, key: sortKeys?.cards[$0]) }, forKey: .pinned)
+        try values.encode(KeyedUnpinned(unpinned: unpinned, keys: sortKeys), forKey: .unpinned)
+        try values.encode(noTopic, forKey: .noTopic)
+    }
+}
+
+private struct KeyedCard: Encodable {
+    var card: EnvironmentSnapshot.Card
+    var key: SortKey?
+
+    func encode(to encoder: Encoder) throws { try card.encode(to: encoder, sortKey: key) }
+}
+
+private struct KeyedUnpinned: Encodable {
+    var unpinned: EnvironmentSnapshot.Unpinned
+    var keys: EnvironmentSnapshot.SortKeys?
+
+    func encode(to encoder: Encoder) throws { try unpinned.encode(to: encoder, keys: keys) }
 }
 
 extension EnvironmentSnapshot.Card {

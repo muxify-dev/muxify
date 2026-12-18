@@ -33,6 +33,7 @@ extension EnvironmentCommand {
         case .unpin: .verb(.topicUnpin)
         case .moveCard: .verb(.topicMove)
         case .moveBenchLine: .verb(.boardBenchLine)
+        case .putCard: .noMirror("A peer's request, for a key on the scale that every Host shares: the CLI moves a card next to another card (ADR 0139).")
         case .chooseUnbenched: .verb(.topicChooseUnbenched)
         case .replaceFromBench: .verb(.topicReplaceFromBench)
         case .unbenchTopic: .verb(.topicUnbench)

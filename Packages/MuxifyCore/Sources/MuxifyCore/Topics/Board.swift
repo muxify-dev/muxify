@@ -39,6 +39,14 @@ public struct Board {
             case .session(let session): return session.isPinned
             }
         }
+
+        /// The card's place on the shared scale (ADR 0138).
+        public var place: SortKey {
+            switch subject {
+            case .topic(let record): return SortKey.place(key: record.sortKey, order: record.order)
+            case .session(let session): return SortKey.place(key: session.sortKey, order: session.order)
+            }
+        }
     }
 
     /// The same cards as `TopicCards` takes them, cut at the Bench line, for Move Up and Move Down.

@@ -9,6 +9,7 @@ extension EnvironmentService {
         case .pin: return pin(request, true, client: client)
         case .unpin: return pin(request, false, client: client)
         case .moveCard(let move): return moveCard(request, move, client: client)
+        case .putCard(let key): return cardChange(request, client: client) { card in { try $0.place(card.id, at: key) } }
         case .moveBenchLine(let move): return moveBenchLine(move)
         case .chooseUnbenched(let cards): return chooseUnbenched(cards)
         case .replaceFromBench(let benched): return replaceFromBench(request, with: benched, client: client)
