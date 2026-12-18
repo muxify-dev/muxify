@@ -140,6 +140,35 @@ final class SortKeyImportTests: XCTestCase {
         XCTAssertEqual(noted, expected, "a save that moves nothing writes no key and no order")
     }
 
+    /// An older build writes `order` while this build's connection is open. The next write of the open store catches up
+    /// first, so its mirror does not put the old `order` back from stale keys.
+    func testAWriteOfAnOpenStoreKeepsAnOlderBuildsMoveMadeSinceItsOpen() throws {
+        try legacyBoard(try oldDatabase())
+        let store = TopicStore(paths: paths)
+        let first = try store.read()
+        let number = { (id: String) in first.records.first { $0.id == id }!.order! }
+        let older = try StateDatabase.open(paths, migrations: StateDatabase.migrations, imports: [])
+        try older.execute(#"UPDATE topics SET "order" = ? WHERE id = 'a'"#, number("d") + 0.1)
+        try topic(older, "old", order: number("f") + 10)
+        let olderView = shown(byOrder(try raw()))
+
+        try store.write { try $0.setNote(of: "b", "a note") }
+        let after = try store.read()
+        XCTAssertEqual(shown(byOrder(after)), olderView, "the older build's move stays")
+        XCTAssertEqual(shown(after), olderView)
+        assertKeysAndOrderAgree(after)
+        XCTAssertEqual(after.records.first { $0.id == "a" }?.order, number("d") + 0.1)
+        XCTAssertEqual(after.records.first { $0.id == "b" }?.note, "a note")
+
+        // A second write with no other writer in between runs no catch-up and changes no key.
+        try store.write { try $0.setNote(of: "c", "another") }
+        var again = try store.read()
+        again.records[again.records.firstIndex { $0.id == "c" }!].note = nil
+        var expected = after
+        expected.records[expected.records.firstIndex { $0.id == "c" }!].note = nil
+        XCTAssertEqual(again, expected)
+    }
+
     func testACardAnOlderBuildAddedLandsAtItsOrderPlaceAndTheKeysOfTheOthersStay() throws {
         try legacyBoard(try oldDatabase())
         let before = try TopicStore(paths: paths).read()

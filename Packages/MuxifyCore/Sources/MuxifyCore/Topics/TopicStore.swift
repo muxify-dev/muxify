@@ -68,6 +68,8 @@ public struct TopicStore: Sendable {
     public func write<T>(_ body: (inout TopicTransaction) throws -> T) throws -> T {
         try database.use(creating: true) { connection in
             try connection.transaction {
+                // An older build's write since the last look is not in the keys yet (ADR 0138).
+                try database.catchingUp(connection) { try TopicTable.importSortKeys($0) }
                 let start = try TopicTable.contents(connection)
                 var transaction = TopicTransaction(records: start.records)
                 transaction.boardSessions = start.boardSessions

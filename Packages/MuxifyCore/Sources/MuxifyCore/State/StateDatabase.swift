@@ -108,6 +108,8 @@ final class StateConnection: @unchecked Sendable {
     let paths: MuxifyPaths
     private let lock = NSRecursiveLock()
     private var connection: SQLiteConnection?
+    /// `PRAGMA data_version` at the last look of this connection: it moves only when another connection commits.
+    private var seenDataVersion: Int?
 
     init(paths: MuxifyPaths) { self.paths = paths }
 
@@ -118,8 +120,21 @@ final class StateConnection: @unchecked Sendable {
         if connection == nil {
             guard creating || FileManager.default.fileExists(atPath: paths.state.path) else { return nil }
             connection = try StateDatabase.open(paths)
+            seenDataVersion = try Self.dataVersion(connection!)
         }
         return try body(connection!)
+    }
+
+    private static func dataVersion(_ connection: SQLiteConnection) throws -> Int? {
+        try connection.query("PRAGMA data_version") { $0.int(0) }.first
+    }
+
+    /// Runs `catchUp` when another connection committed since this one last looked, and not otherwise. Call it inside a
+    /// `use` body, in the transaction of a write, so what it finds is what the write then changes.
+    func catchingUp(_ connection: SQLiteConnection, _ catchUp: (SQLiteConnection) throws -> Void) throws {
+        let current = try Self.dataVersion(connection)
+        if current != seenDataVersion { try catchUp(connection) }
+        seenDataVersion = current
     }
 }
 
