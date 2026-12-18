@@ -5,8 +5,7 @@ import Foundation
 extension TopicTable {
     /// Gives an Environment its first Bench line, on every open, and does nothing once `bench_line` has its row. The
     /// line goes after the last card that the old Board showed, so no card changes its order unless no finite order fits
-    /// there. A fresh database has no card, so its line is one row with the order -1. The row has no sort key: the next
-    /// import gives it one (`importSortKeys`).
+    /// there. A fresh database has no card, so its line is one row with the order -1.
     static func importBenchLine(_ connection: SQLiteConnection, _ paths: MuxifyPaths, report: (String) -> Void) throws {
         guard try connection.query("SELECT COUNT(*) FROM bench_line") { $0.int(0) }.first == 0 else { return }
         let (records, boardSessions) = try cards(connection)
@@ -19,7 +18,6 @@ extension TopicTable {
         }
         let zone = TopicOrder.sorted(BoardCard.all(records: records, boardSessions: boardSessions)).filter { !$0.isPinned }
         let above = cardsAboveInTheOldSections(zone, guests: guests, openPlaceOrders: openPlaces, places: places)
-        // The line has no number yet; `OrderMirror.placingLine` gives it one between its neighbors.
         let placed = OrderMirror.placingLine(in: zone, after: above)
         for card in zone {
             guard let number = placed.cards[card.id] else { continue }

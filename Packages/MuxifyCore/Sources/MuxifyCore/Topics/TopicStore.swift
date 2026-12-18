@@ -78,7 +78,6 @@ public struct TopicStore: Sendable {
     @discardableResult
     public func write<T>(_ body: (inout TopicTransaction) throws -> T) throws -> T {
         try database.use(creating: true) { connection in
-            // The look is kept only when the write commits: a write that throws rolls its catch-up back too.
             let (result, look) = try connection.transaction {
                 if try watch.hasChanged(connection) { try TopicTable.importSortKeys(connection) }
                 let start = try TopicTable.contents(connection)

@@ -3,10 +3,8 @@ import Foundation
 /// What one store's connection last saw of the Board's rows, to find the write of an older build (ADR 0138). An older
 /// build writes `order` and no key, so the keys of the rows it moved are stale until `importSortKeys` walks the Board.
 /// The walk reads every record, so it runs only when the rows changed: `PRAGMA data_version` says that another
-/// connection committed, and a compare of the Board's columns says whether the commit touched the Board. Used only
-/// inside `StateConnection.use`, which holds the lock.
+/// connection committed, and a compare of the Board's columns says whether the commit touched the Board.
 final class BoardWatch: @unchecked Sendable {
-    /// The Board's rows at one data version.
     struct Look: Equatable {
         let version: Int
         let rows: [[SQLiteValue]]
@@ -38,9 +36,7 @@ final class BoardWatch: @unchecked Sendable {
 }
 
 extension TopicTable {
-    /// The columns that `importSortKeys` reads and an older build writes, of every Board row, in id order. Two Boards
-    /// with the same rows give the same value, and any change of an `order`, a key, a Pin, a Settle, a new row or a
-    /// removed row gives another.
+    /// The columns that `importSortKeys` reads and an older build writes, of every Board row, in id order.
     static func boardRows(_ connection: SQLiteConnection) throws -> [[SQLiteValue]] {
         func rows(_ sql: String, _ width: Int32) throws -> [[SQLiteValue]] {
             try connection.query(sql) { row in (0..<width).map { row.value($0) } }

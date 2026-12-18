@@ -76,7 +76,6 @@ package enum OrderMirror {
         return fits(numbers, lower, upper) ? numbers : nil
     }
 
-    /// Whether `numbers` are finite, strictly increasing and strictly between `lower` and `upper`.
     private static func fits(_ numbers: [Double], _ lower: Double?, _ upper: Double?) -> Bool {
         numbers.allSatisfy(\.isFinite) && zip(numbers, numbers.dropFirst()).allSatisfy { $0 < $1 }
             && numbers.first.map { first in lower.map { first > $0 } ?? true } ?? true

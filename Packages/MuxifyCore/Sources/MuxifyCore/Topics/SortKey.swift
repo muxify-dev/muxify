@@ -142,13 +142,11 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
     /// digits of the key before the neighbor's last one.
     private static func countingDown(from upper: [Int], above lower: [Int]?) -> [Int]? {
         if let next = decremented(Array(upper.dropLast(min(2, upper.count - 1)))), fits(next, above: lower) { return next }
-        // A key never ends in 0, so the last digit can lose 1.
         var wide = Array(upper.prefix(upper.count - 1)) + [upper[upper.count - 1] - 1]
         wide += [Int](repeating: base - 1, count: max(upper.count + 3, 2 * upper.count) - upper.count)
         return fits(wide, above: lower) ? wide : nil
     }
 
-    /// Below `upper` and not a prefix of it, so digits after it still sort below `upper`.
     private static func fits(_ key: [Int], below upper: [Int]?) -> Bool {
         guard let upper else { return true }
         return key.lexicographicallyPrecedes(upper) && !upper.starts(with: key)
@@ -178,7 +176,7 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
         return nil
     }
 
-    /// The key that a card's own `sortKey` gives, else the key of its `order` number: one place for the fallback.
+    /// The key that a card's own `sortKey` gives, else the key of its `order` number.
     public static func place(key: SortKey?, order: Double?) -> SortKey { key ?? SortKey(legacyOrder: order ?? 0) }
 
     // MARK: - The first key of a card

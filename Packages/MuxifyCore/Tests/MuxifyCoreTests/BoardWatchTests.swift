@@ -53,7 +53,7 @@ final class BoardWatchTests: XCTestCase {
 
     // MARK: - A write that throws
 
-    /// Review: the catch-up of a write that throws is rolled back with the write, so the next write runs it again.
+    /// The catch-up of a write that throws is rolled back with the write, so the next write runs it again.
     func testAWriteThatThrowsKeepsTheCatchUpForTheNextWrite() throws {
         try seed(6)
         let store = TopicStore(paths: paths)
@@ -71,7 +71,6 @@ final class BoardWatchTests: XCTestCase {
 
     // MARK: - A read
 
-    /// Step 2 sends the keys, so a read shows the keys that agree with an older build's write.
     func testAReadFindsTheKeysInStepWithAnOlderBuildsWrite() throws {
         try seed(6)
         let store = TopicStore(paths: paths)

@@ -243,14 +243,14 @@ final class SortKeyTests: XCTestCase {
         var longest = 0, state = seed
         for _ in 0..<operations {
             switch choose(&state) {
-            case 0: // New Topic
+            case 0:
                 let key = SortKey.newKeys(1, between: above.last, and: farLine, source, packing: .againstLower)[0]
                 above.append(key); longest = max(longest, key.rawValue.count)
-            case 1 where !above.isEmpty: // Bench
+            case 1 where !above.isEmpty:
                 above.removeLast()
                 let key = SortKey.newKeys(1, between: farLine, and: below.first, source, packing: .againstUpper)[0]
                 below.insert(key, at: 0); longest = max(longest, key.rawValue.count)
-            case 2 where !below.isEmpty: // Unbench
+            case 2 where !below.isEmpty:
                 below.removeFirst()
                 let key = SortKey.newKeys(1, between: above.last, and: farLine, source, packing: .againstLower)[0]
                 above.append(key); longest = max(longest, key.rawValue.count)

@@ -112,7 +112,6 @@ final class StateConnection: @unchecked Sendable {
     private var connection: SQLiteConnection?
     private let onOpen: (SQLiteConnection) throws -> Void
 
-    /// `onOpen` runs in the transaction of the open, after the migrations and imports.
     init(paths: MuxifyPaths, onOpen: @escaping (SQLiteConnection) throws -> Void = { _ in }) {
         self.paths = paths
         self.onOpen = onOpen

@@ -120,7 +120,7 @@ final class SortKeyImportTests: XCTestCase {
         XCTAssertEqual(shown(try store.read()), "a b |")
     }
 
-    /// Review M1: an older build moves a card, adds a card below the line and moves the line. It writes `order` only; the
+    /// An older build moves a card, adds a card below the line and moves the line. It writes `order` only; the
     /// line it writes has no key. The next open makes the keys follow, and the Board is the one the older build left.
     func testAnOlderBuildThatMovesCardsAndTheLineIsFollowedByTheKeysAtTheNextOpen() throws {
         try legacyBoard(try oldDatabase())
