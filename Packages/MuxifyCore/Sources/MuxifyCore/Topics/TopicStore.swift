@@ -228,6 +228,11 @@ public struct TopicTransaction {
         }
     }
 
+    /// Puts the card at the key a peer chose (`TopicOrder.putting`).
+    public mutating func place(_ id: BoardCardID, at key: SortKey) throws {
+        put(try TopicOrder.putting(id, at: key, in: cut))
+    }
+
     /// Pin or Unpin of a Topic or a Board Session. Unpin puts the card last above the Bench line.
     public mutating func pin(_ id: BoardCardID, _ pinned: Bool) throws {
         put(try TopicOrder.pinning(id, pinned, in: cut))

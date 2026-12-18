@@ -337,6 +337,41 @@ public enum TopicOrder {
         return source.isPinned ? numbering(slots, moved: [.card(id)], digits: digits) : cut.landing(slots, moved: [.card(id)], digits: digits)
     }
 
+    /// Puts the card at the key `key`, which a peer chose on the shared scale (ADR 0139). The key is the card's own, so the
+    /// card sorts there, and its side of the Bench line follows from it: a key at or below the line's is above it, a key
+    /// past it is on the Bench, where a Board Session leaves the Board. A Pinned card sorts among the Pinned cards only.
+    /// A key that another card of the card's scale has is taken right after that card, so keys stay unique, and a key
+    /// that the Bench line has puts the card last above it. A card that is already in that place does not change, so a
+    /// second put gives the first one's result.
+    public static func putting(_ id: BoardCardID, at key: SortKey, in cut: BenchLineCut<BoardCard>,
+                               digits: SortKey.DigitSource = .system) throws -> BoardChange {
+        guard let source = cut.card(id) else { throw Failure.sourceUnavailable }
+        let peers: [Slot] = (source.isPinned ? cut.pinned.map(Slot.card) : cut.above.map(Slot.card) + [.line(cut.line)] + cut.below.map(Slot.card))
+            .filter { $0.id != .card(id) }
+        let taken = peers.compactMap(\.key)
+        let own = source.place
+        // The gap that a tie opens: after the card that has the key, or, for the line's key, last above the line. A card
+        // already in that gap keeps its key.
+        let gap: (lower: SortKey?, upper: SortKey?)? = if !source.isPinned, key == cut.line {
+            (taken.filter { $0 < key }.max(), key)
+        } else if taken.contains(key) {
+            (key, taken.filter { $0 > key }.min())
+        } else {
+            nil
+        }
+        var landed = key
+        if let gap {
+            let inGap = (gap.lower.map { own > $0 } ?? true) && (gap.upper.map { own < $0 } ?? true)
+            landed = inGap ? own : SortKey.newKeys(1, between: gap.lower, and: gap.upper, digits)[0]
+        }
+        let crosses = !source.isPinned && cut.line.map { landed > $0 } == true
+        if crosses, case .session(let session) = source, cut.above.contains(where: { $0.id == id }) {
+            return BoardChange(endedSessions: [session.id])
+        }
+        guard source.sortKey != landed else { return BoardChange() }
+        return BoardChange([source.with(key: landed)])
+    }
+
     /// Pin puts the card, a Topic or a Board Session, last among the Pinned cards. Unpin puts it last above the Bench
     /// line (ADR 0106).
     public static func pinning(_ id: BoardCardID, _ pinned: Bool, in cut: BenchLineCut<BoardCard>,

@@ -1,0 +1,128 @@
+import XCTest
+@testable import MuxifyCore
+
+/// "Put this card at this key" (ADR 0139): the card takes the key that a peer chose on the shared scale. A Sidebar is
+/// written as in `BenchLineTests`, and the word at position `n` has the key `n` (1 to 9), so `2V` is between the cards at
+/// 2 and 3.
+final class PutCardTests: XCTestCase {
+    private func board(_ sidebar: String) -> TopicTransaction {
+        var notation = SidebarNotation(sidebar)
+        for index in notation.records.indices { notation.records[index].sortKey = SortKey(String(Int(notation.records[index].order!) + 1)) }
+        for index in notation.boardSessions.indices { notation.boardSessions[index].sortKey = SortKey(String(Int(notation.boardSessions[index].order) + 1)) }
+        if let line = notation.line { notation.line?.sortKey = SortKey(String(Int(line.order) + 1)) }
+        return notation.transaction
+    }
+
+    private func sidebar(_ transaction: TopicTransaction) -> String {
+        let cut = transaction.cut
+        func name(_ card: BoardCard) -> String {
+            switch card {
+            case .topic(let record): record.id
+            case .session(let session): "~" + session.id
+            }
+        }
+        return (cut.pinned.map { "📌" + name($0) } + cut.above.map(name) + ["|"] + cut.below.map(name)).joined(separator: " ")
+    }
+
+    private func key(_ id: String, in transaction: TopicTransaction) -> SortKey? {
+        transaction.entries.first { $0.id == .topic(id) }?.sortKey
+    }
+
+    private func key(_ text: String) -> SortKey { SortKey(text)! }
+
+    func testACardTakesTheKeyAboveTheLineAndKeepsItExactly() throws {
+        var board = board("a b c | d e")
+        try board.place(.topic("d"), at: key("2V"))
+        XCTAssertEqual(sidebar(board), "a b d c | e")
+        XCTAssertEqual(self.key("d", in: board), key("2V"), "the key is the peer's, with no random digits")
+    }
+
+    func testAKeyPastTheLinePutsTheCardOnTheBenchAndAKeyBeforeItBringsItBack() throws {
+        var board = board("a b c | d e")
+        try board.place(.topic("b"), at: key("5V"))
+        XCTAssertEqual(sidebar(board), "a c | d b e", "a move across the line, as Bench makes it")
+        try board.place(.topic("b"), at: key("1V"))
+        XCTAssertEqual(sidebar(board), "a b c | d e")
+    }
+
+    func testAKeyAtTheLinesKeyPutsTheCardLastAboveTheLine() throws {
+        var board = board("a b c | d e")
+        try board.place(.topic("a"), at: key("4"))
+        XCTAssertEqual(sidebar(board), "b c a | d e")
+        let landed = try XCTUnwrap(self.key("a", in: board))
+        XCTAssertTrue(key("3") < landed && landed < key("4"), "\(landed)")
+    }
+
+    func testAKeyThatAnotherCardHasGivesAKeyRightAfterThatCard() throws {
+        var board = board("a b c | d e")
+        try board.place(.topic("d"), at: key("2"))
+        XCTAssertEqual(sidebar(board), "a b d c | e")
+        let landed = try XCTUnwrap(self.key("d", in: board))
+        XCTAssertTrue(key("2") < landed && landed < key("3"), "\(landed)")
+        let keys = board.entries.compactMap(\.sortKey) + [board.benchLine?.sortKey].compactMap { $0 }
+        XCTAssertEqual(Set(keys).count, keys.count, "the keys stay unique")
+
+        try board.place(.topic("a"), at: key("6"))
+        XCTAssertEqual(sidebar(board), "b d c | e a", "a tie with the last card of the Bench goes after it")
+    }
+
+    func testAPinnedCardStaysPinnedAndMovesAmongThePinnedCardsOnly() throws {
+        var board = board("📌p 📌q 📌r a | b")
+        try board.place(.topic("r"), at: key("1V"))
+        XCTAssertEqual(sidebar(board), "📌p 📌r 📌q a | b")
+        try board.place(.topic("p"), at: key("9"))
+        XCTAssertEqual(sidebar(board), "📌r 📌q 📌p a | b", "a key past the line does not unpin")
+        try board.place(.topic("p"), at: key("1V"))
+        XCTAssertEqual(sidebar(board), "📌r 📌p 📌q a | b", "a tie with a Pinned card is after it")
+    }
+
+    func testAPinnedCardsTieIsOnlyWithOtherPinnedCards() throws {
+        var board = board("📌p 📌q a | b")
+        try board.place(.topic("q"), at: key("3"))
+        XCTAssertEqual(sidebar(board), "📌p 📌q a | b", "the key of a card that is not Pinned is not a tie")
+        XCTAssertEqual(self.key("q", in: board), key("3"))
+    }
+
+    func testASecondPutOfTheSameKeyChangesNothing() throws {
+        for requested in ["2V", "2", "4", "6", "5V"] {
+            var board = board("a b c | d e")
+            try board.place(.topic("d"), at: key(requested))
+            let first = (sidebar(board), board.entries, board.benchLine)
+            try board.place(.topic("d"), at: key(requested))
+            XCTAssertEqual(sidebar(board), first.0, requested)
+            XCTAssertEqual(board.entries, first.1, "\(requested): the same keys")
+            XCTAssertEqual(board.benchLine, first.2)
+        }
+    }
+
+    func testAKeyThatTheCardHasWritesNothing() {
+        let board = board("a b c | d e")
+        let change = try? TopicOrder.putting(.topic("b"), at: key("2"), in: board.cut)
+        XCTAssertEqual(change, BoardChange())
+    }
+
+    func testABoardSessionPutPastTheLineLeavesTheBoard() throws {
+        var board = board("a ~s b | c")
+        try board.place(.session("s"), at: key("5"))
+        XCTAssertEqual(sidebar(board), "a b | c")
+        XCTAssertTrue(board.boardSessions.isEmpty)
+
+        var above = self.board("a ~s b | c")
+        try above.place(.session("s"), at: key("3V"))
+        XCTAssertEqual(sidebar(above), "a b ~s | c")
+    }
+
+    func testACardThatIsNotThereOrIsSettledIsTheMovesError() throws {
+        var board = board("a b | c")
+        let moveError = (try? TopicOrder.moving(.topic("nope"), to: .after(.topic("a")), in: board.cut)) == nil
+        XCTAssertTrue(moveError)
+        XCTAssertThrowsError(try board.place(.topic("nope"), at: key("2V"))) { error in
+            XCTAssertEqual("\(error)", TopicOrder.Failure.sourceUnavailable.description, "the error of a move of a card that is gone")
+        }
+        let before = board.records.first { $0.id == "a" }!
+        var settled = before
+        settled.settledAt = "2026-10-30T00:00:00Z"
+        try board.apply(TopicRecordChange(before: before, after: settled))
+        XCTAssertThrowsError(try board.place(.topic("a"), at: key("2V")))
+    }
+}
