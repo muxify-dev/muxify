@@ -65,8 +65,10 @@ public enum StateDatabase {
 
     /// Opens `paths.stateDatabase`, creating the state folder and the file when they are missing, and brings the
     /// schema up to date.
-    public static func open(_ paths: MuxifyPaths) throws -> SQLiteConnection {
-        try open(paths, migrations: migrations, imports: imports)
+    ///
+    /// `onOpen` runs last, in the transaction of the migrations and imports, so what it reads is the state that they left.
+    public static func open(_ paths: MuxifyPaths, onOpen: @escaping (SQLiteConnection) throws -> Void = { _ in }) throws -> SQLiteConnection {
+        try open(paths, migrations: migrations, imports: imports + [{ connection, _, _ in try onOpen(connection) }])
     }
 
     /// `report` takes the problem lines of the imports; by default they go to `reportProblem`, each once.
@@ -108,10 +110,13 @@ final class StateConnection: @unchecked Sendable {
     let paths: MuxifyPaths
     private let lock = NSRecursiveLock()
     private var connection: SQLiteConnection?
-    /// `PRAGMA data_version` at the last look of this connection: it moves only when another connection commits.
-    private var seenDataVersion: Int?
+    private let onOpen: (SQLiteConnection) throws -> Void
 
-    init(paths: MuxifyPaths) { self.paths = paths }
+    /// `onOpen` runs in the transaction of the open, after the migrations and imports.
+    init(paths: MuxifyPaths, onOpen: @escaping (SQLiteConnection) throws -> Void = { _ in }) {
+        self.paths = paths
+        self.onOpen = onOpen
+    }
 
     /// Nil without a connection when `creating` is false and there is no state folder yet, so a read creates nothing.
     func use<T>(creating: Bool, _ body: (SQLiteConnection) throws -> T) throws -> T? {
@@ -119,22 +124,9 @@ final class StateConnection: @unchecked Sendable {
         defer { lock.unlock() }
         if connection == nil {
             guard creating || FileManager.default.fileExists(atPath: paths.state.path) else { return nil }
-            connection = try StateDatabase.open(paths)
-            seenDataVersion = try Self.dataVersion(connection!)
+            connection = try StateDatabase.open(paths, onOpen: onOpen)
         }
         return try body(connection!)
-    }
-
-    private static func dataVersion(_ connection: SQLiteConnection) throws -> Int? {
-        try connection.query("PRAGMA data_version") { $0.int(0) }.first
-    }
-
-    /// Runs `catchUp` when another connection committed since this one last looked, and not otherwise. Call it inside a
-    /// `use` body, in the transaction of a write, so what it finds is what the write then changes.
-    func catchingUp(_ connection: SQLiteConnection, _ catchUp: (SQLiteConnection) throws -> Void) throws {
-        let current = try Self.dataVersion(connection)
-        if current != seenDataVersion { try catchUp(connection) }
-        seenDataVersion = current
     }
 }
 

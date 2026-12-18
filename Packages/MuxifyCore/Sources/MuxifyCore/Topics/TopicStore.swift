@@ -26,11 +26,14 @@ public struct TopicStore: Sendable {
     /// the transaction of the records, so the row is there exactly when the records changed. Nil in the app.
     public let request: PendingRequest?
     private let database: StateConnection
+    private let watch: BoardWatch
 
     public init(paths: MuxifyPaths, request: PendingRequest? = nil) {
         self.paths = paths
         self.request = request
-        database = StateConnection(paths: paths)
+        let watch = BoardWatch()
+        self.watch = watch
+        database = StateConnection(paths: paths) { watch.saw(try watch.look($0)) }
     }
 
     public enum Failure: Error, CustomStringConvertible {
@@ -45,10 +48,18 @@ public struct TopicStore: Sendable {
         }
     }
 
-    /// The records, the Bench line and the Board Sessions as the database has them now. Without a state folder there is nothing
-    /// to read, and the read creates nothing.
+    /// The records, the Bench line and the Board Sessions as the database has them now, with their keys in step with an
+    /// older build's write (`BoardWatch`). Without a state folder there is nothing to read, and the read creates nothing.
     public func read() throws -> TopicContents {
-        try database.use(creating: false) { try TopicTable.contents($0) } ?? TopicContents(records: [])
+        try database.use(creating: false) { connection in
+            if try watch.hasChanged(connection) {
+                watch.saw(try connection.transaction {
+                    try TopicTable.importSortKeys(connection)
+                    return try watch.look(connection)
+                })
+            }
+            return try TopicTable.contents(connection)
+        } ?? TopicContents(records: [])
     }
 
     /// Moves whenever another connection, in this process or another, commits a change to the database, and stays
@@ -67,9 +78,9 @@ public struct TopicStore: Sendable {
     @discardableResult
     public func write<T>(_ body: (inout TopicTransaction) throws -> T) throws -> T {
         try database.use(creating: true) { connection in
-            try connection.transaction {
-                // An older build's write since the last look is not in the keys yet (ADR 0138).
-                try database.catchingUp(connection) { try TopicTable.importSortKeys($0) }
+            // The look is kept only when the write commits: a write that throws rolls its catch-up back too.
+            let (result, look) = try connection.transaction {
+                if try watch.hasChanged(connection) { try TopicTable.importSortKeys(connection) }
                 let start = try TopicTable.contents(connection)
                 var transaction = TopicTransaction(records: start.records)
                 transaction.boardSessions = start.boardSessions
@@ -78,8 +89,10 @@ public struct TopicStore: Sendable {
                 try TopicTable.save(from: start, to: TopicContents(records: transaction.records, benchLine: transaction.benchLine,
                                                                    boardSessions: transaction.boardSessions), connection)
                 if let request { try RequestTable.start(request, now: Date(), connection) }
-                return result
+                return (result, try watch.look(connection))
             }
+            watch.saw(look)
+            return result
         }!
     }
 
