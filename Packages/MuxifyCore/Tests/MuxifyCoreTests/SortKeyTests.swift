@@ -237,6 +237,23 @@ final class SortKeyTests: XCTestCase {
 
     /// Keys of one card each, by the rule of New Topic, Bench and Unbench: the last key above the line, the first key
     /// below it. Returns the longest key made.
+    /// A move to the end of the cards above the line takes the middle, so its key is long, and the next New Topic counts
+    /// up from that long key: its wider counter must not double the length each time.
+    func testNewTopicsAfterMovesToTheEndDoNotDoubleTheirKeys() {
+        let source = SortKey.DigitSource.seeded(7)
+        var last: SortKey?, longest = 0
+        for _ in 0..<1_000 {
+            let created = SortKey.newKeys(1, between: last, and: farLine, source, packing: .againstLower)[0]
+            let moved = SortKey.newKeys(1, between: created, and: farLine, source)[0]
+            XCTAssertLessThan(created, moved)
+            XCTAssertLessThan(moved, farLine)
+            last = moved
+            longest = max(longest, created.rawValue.count, moved.rawValue.count)
+        }
+        print("longest key after 1,000 New Topics and moves to the end: \(longest)")
+        XCTAssertLessThan(longest, 400)
+    }
+
     private func longestKeys(_ operations: Int, seed: UInt64, _ choose: (inout UInt64) -> Int) -> Int {
         let source = SortKey.DigitSource.seeded(seed)
         var above: [SortKey] = [], below: [SortKey] = []

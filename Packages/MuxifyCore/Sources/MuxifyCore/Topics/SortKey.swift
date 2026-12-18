@@ -131,10 +131,11 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
 
     /// A key's counter is the key without its 2 random digits. The next key adds 1 to the counter, as a number of the
     /// same width with a carry, so a width serves every key of its width before the key grows. When the width is used
-    /// up, the key takes a counter of more than twice the width, under the neighbor's own digits (ADR 0138).
+    /// up, the key takes a counter under the neighbor's own digits, about twice as wide, and at most `widest` digits
+    /// wider, so a long neighbor from many moves does not double (ADR 0138).
     private static func countingUp(from lower: [Int], below upper: [Int]?) -> [Int]? {
         if let next = incremented(Array(lower.dropLast(min(2, lower.count - 1)))), fits(next, below: upper) { return next }
-        let wide = lower + [Int](repeating: 0, count: max(lower.count + 2, 2 * lower.count) - lower.count - 1) + [1]
+        let wide = lower + [Int](repeating: 0, count: min(max(2, lower.count), widest) - 1) + [1]
         return fits(wide, below: upper) ? wide : nil
     }
 
@@ -143,9 +144,12 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
     private static func countingDown(from upper: [Int], above lower: [Int]?) -> [Int]? {
         if let next = decremented(Array(upper.dropLast(min(2, upper.count - 1)))), fits(next, above: lower) { return next }
         var wide = Array(upper.prefix(upper.count - 1)) + [upper[upper.count - 1] - 1]
-        wide += [Int](repeating: base - 1, count: max(upper.count + 3, 2 * upper.count) - upper.count)
+        wide += [Int](repeating: base - 1, count: min(max(3, upper.count), widest))
         return fits(wide, above: lower) ? wide : nil
     }
+
+    /// 8 more digits give 62^8 counts before the key grows again, more than any Board takes.
+    private static let widest = 8
 
     private static func fits(_ key: [Int], below upper: [Int]?) -> Bool {
         guard let upper else { return true }

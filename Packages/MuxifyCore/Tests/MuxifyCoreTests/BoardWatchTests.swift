@@ -86,6 +86,26 @@ final class BoardWatchTests: XCTestCase {
         XCTAssertEqual(try store.read(), read, "a second read finds nothing more to do")
     }
 
+    /// A read that must catch up while another connection holds the write lock shows the Board as the file has it, and
+    /// the next read catches up.
+    func testAReadWhileAnotherWriterHoldsTheFileShowsTheBoardAndCatchesUpLater() throws {
+        try seed(6)
+        let store = TopicStore(paths: paths)
+        _ = try store.read()
+        let older = try olderBuild()
+        try older.execute(#"UPDATE topics SET "order" = -1 WHERE id = 't4'"#)
+        let olderView = shown(try TopicTable.contents(older), byKeys: false)
+
+        try older.execute("BEGIN IMMEDIATE")
+        let held = try store.read()
+        try older.execute("COMMIT")
+        XCTAssertEqual(shown(held, byKeys: false), olderView, "the read shows the Board")
+
+        let read = try store.read()
+        XCTAssertEqual(shown(read, byKeys: true), olderView)
+        agree(read)
+    }
+
     /// Each kind of change that an older build can make in the Board's rows is found.
     func testEveryKindOfOlderBuildChangeIsFound() throws {
         let changes: [(String, (SQLiteConnection) throws -> Void)] = [

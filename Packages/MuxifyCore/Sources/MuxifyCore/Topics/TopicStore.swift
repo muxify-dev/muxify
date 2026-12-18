@@ -53,10 +53,14 @@ public struct TopicStore: Sendable {
     public func read() throws -> TopicContents {
         try database.use(creating: false) { connection in
             if try watch.hasChanged(connection) {
-                watch.saw(try connection.transaction {
-                    try TopicTable.importSortKeys(connection)
-                    return try watch.look(connection)
-                })
+                do {
+                    watch.saw(try connection.transaction {
+                        try TopicTable.importSortKeys(connection)
+                        return try watch.look(connection)
+                    })
+                } catch let error as SQLiteError where error.isBusy {
+                    // A writer holds the file: show the Board as it is, and the next read or write catches up.
+                }
             }
             return try TopicTable.contents(connection)
         } ?? TopicContents(records: [])
