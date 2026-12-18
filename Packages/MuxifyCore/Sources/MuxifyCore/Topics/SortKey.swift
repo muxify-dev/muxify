@@ -96,15 +96,67 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
         return key
     }
 
+    /// Where a single new key goes in its gap. A card that goes directly after a card (last above the Bench line, last
+    /// among the Pinned) or directly before one (first below the line) is the common path, and the middle would halve
+    /// the gap each time; the neighbor's next step keeps the gap (ADR 0138).
+    public enum Packing: Sendable {
+        /// The middle of the gap: a move between two cards that the user picked.
+        case middle
+        /// The smallest key above the lower key that keeps room above it.
+        case againstLower
+        /// The largest key below the upper key that keeps room below it.
+        case againstUpper
+    }
+
     /// `count` increasing keys strictly between `lower` and `upper`, each ending in 2 random digits, the last one not `0`.
-    /// A key that `between` would give as a prefix of `upper` is replaced, so no new key lacks its random digits.
-    public static func newKeys(_ count: Int, between lower: SortKey?, and upper: SortKey?, _ source: DigitSource) -> [SortKey] {
+    /// A key that `between` would give as a prefix of `upper` is replaced, so no new key lacks its random digits. One key
+    /// with a `packing` other than `middle` hugs the neighbor that the packing names, when a key of that kind fits.
+    public static func newKeys(_ count: Int, between lower: SortKey?, and upper: SortKey?, _ source: DigitSource,
+                               packing: Packing = .middle) -> [SortKey] {
         guard count > 0 else { return [] }
-        let room = roomy(lower, upper)
-        let key = SortKey(digits: room.values + [source.next() % base, 1 + source.next() % (base - 1)])
+        let room = count == 1 ? packed(packing, lower, upper) : nil
+        let key = SortKey(digits: (room ?? roomy(lower, upper).values) + [source.next() % base, 1 + source.next() % (base - 1)])
         let before = (count - 1) / 2
         return newKeys(before, between: lower, and: key, source) + [key] + newKeys(count - 1 - before, between: key, and: upper, source)
     }
+
+    /// The digits that random digits go after, when `packing` finds a place that fits; nil for the middle.
+    private static func packed(_ packing: Packing, _ lower: SortKey?, _ upper: SortKey?) -> [Int]? {
+        switch (packing, lower, upper) {
+        case (.againstUpper, let lower, let upper?): return stepDown(from: upper.values, above: lower?.values)
+        case (.againstLower, let lower?, _), (.againstUpper, let lower?, nil): return stepUp(from: lower.values, below: upper?.values)
+        default: return nil
+        }
+    }
+
+    /// The shortest key above `lower`, made by adding 1 to one digit of it (a missing digit counts as 0), that is below
+    /// `upper` and not a prefix of it, so digits after it still sort below `upper`.
+    private static func stepUp(from lower: [Int], below upper: [Int]?) -> [Int]? {
+        for length in 1...(max(lower.count, upper?.count ?? 0) + 3) {
+            var key = Array(lower.prefix(length)) + [Int](repeating: 0, count: max(0, length - lower.count))
+            guard key[length - 1] < base - 1 else { continue }
+            key[length - 1] += 1
+            guard let upper else { return key }
+            if key.lexicographicallyPrecedes(upper), !upper.starts(with: key) { return key }
+        }
+        return nil
+    }
+
+    /// The shortest prefix of `upper` with its last digit lowered by 1 that is not below `lower`, so digits after it sort
+    /// below `upper` and above `lower`.
+    private static func stepDown(from upper: [Int], above lower: [Int]?) -> [Int]? {
+        for length in 1...upper.count {
+            var key = Array(upper.prefix(length))
+            guard key[length - 1] > 0 else { continue }
+            key[length - 1] -= 1
+            if let lower, key.lexicographicallyPrecedes(lower) { continue }
+            return key
+        }
+        return nil
+    }
+
+    /// The key that a card's own `sortKey` gives, else the key of its `order` number: one place for the fallback.
+    public static func place(key: SortKey?, order: Double?) -> SortKey { key ?? SortKey(legacyOrder: order ?? 0) }
 
     // MARK: - The first key of a card
 

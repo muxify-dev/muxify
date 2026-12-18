@@ -151,4 +151,84 @@ final class SortKeyTests: XCTestCase {
         }
         print("one-sided: \(edge.rawValue.count) digits after 200 moves")
     }
+
+    // MARK: - The common path: New Topic and Bench
+
+    private func line(_ transaction: TopicTransaction) -> SortKey { transaction.benchLine!.place }
+
+    private func board(cards: Int = 0) throws -> TopicTransaction {
+        var transaction = TopicTransaction(records: [])
+        transaction.benchLine = BenchLinePlace(order: 0, sortKey: try XCTUnwrap(SortKey("V")))
+        for index in 0..<cards { try transaction.create(TopicRecord(id: "seed\(index)")) }
+        return transaction
+    }
+
+    /// New Topic goes last above the Bench line, and nothing else moves. The key of the new card grows by about a digit
+    /// for each 30 Topics, not for each 2: the gap by the line is not halved each time.
+    func testNewTopicsKeepTheirKeysShort() throws {
+        var transaction = try board()
+        var lengths: [Int: Int] = [:]
+        for index in 1...1000 {
+            let before = Dictionary(uniqueKeysWithValues: transaction.records.map { ($0.id, $0.sortKey) })
+            try transaction.create(TopicRecord(id: "t\(index)"))
+            let key = try XCTUnwrap(transaction.records.first { $0.id == "t\(index)" }?.sortKey)
+            XCTAssertLessThan(key, line(transaction))
+            XCTAssertGreaterThanOrEqual(key.rawValue.count, 3)
+            for record in transaction.records where record.id != "t\(index)" { XCTAssertEqual(record.sortKey, before[record.id]!) }
+            lengths[index] = key.rawValue.count
+        }
+        let keys = transaction.records.compactMap(\.sortKey)
+        XCTAssertEqual(keys.count, 1000)
+        XCTAssertEqual(Set(keys).count, 1000)
+        print("sort key length after 1, 10, 300, 1000 New Topics: \(lengths[1]!), \(lengths[10]!), \(lengths[300]!), \(lengths[1000]!)")
+        // About one digit for each 30 Topics (the step digit runs through the room that the random digit before it left).
+        // The middle gave 59 digits after 300.
+        XCTAssertLessThanOrEqual(lengths[300]!, 22)
+        XCTAssertLessThanOrEqual(lengths[1000]!, 50)
+    }
+
+    /// Bench goes first below the line: 300 Benches of the cards that sit above it.
+    func testBenchingKeepsTheKeysShort() throws {
+        var transaction = try board(cards: 300)
+        var longest = 0
+        for index in 0..<300 {
+            let id = BoardCardID.topic("seed\(index)")
+            try transaction.bench(id)
+            let key = try XCTUnwrap(transaction.records.first { $0.id == "seed\(index)" }?.sortKey)
+            XCTAssertGreaterThan(key, line(transaction))
+            XCTAssertEqual(transaction.cut.below.first?.id, id)
+            longest = max(longest, key.rawValue.count)
+        }
+        print("longest sort key after 300 Benches: \(longest)")
+        XCTAssertLessThanOrEqual(longest, 22)
+    }
+
+    /// Pin puts a card last among the Pinned cards: the open end above.
+    func testPinningManyCardsKeepsTheKeysShort() throws {
+        var transaction = try board(cards: 300)
+        for index in 0..<300 { try transaction.pin(.topic("seed\(index)"), true) }
+        let keys = transaction.cut.pinned.compactMap(\.sortKey)
+        XCTAssertEqual(keys, keys.sorted())
+        XCTAssertLessThanOrEqual(keys.map(\.rawValue.count).max()!, 22)
+    }
+
+    func testAPackedKeyIsNextToItsNeighborAndStaysStrictlyBetweenTheBounds() {
+        let keys = ["1", "1V", "1V01", "1ab", "2", "V", "Vz", "W", "zz", "0V", "01", "a1", "a1V", "a2", "10001"].compactMap(SortKey.init).sorted()
+        let ends = [nil] + keys.map(Optional.some)
+        for (index, lower) in ends.enumerated() {
+            for upper in ends.dropFirst(index + (lower == nil ? 0 : 1)) {
+                for packing in [SortKey.Packing.againstLower, .againstUpper] {
+                    for seed in UInt64(1)...4 {
+                        let key = SortKey.newKeys(1, between: lower, and: upper, .seeded(seed), packing: packing)[0]
+                        if let lower { XCTAssertLessThan(lower, key, "\(lower) \(String(describing: upper)) \(packing)") }
+                        if let upper { XCTAssertLessThan(key, upper, "\(String(describing: lower)) \(upper) \(packing)") }
+                        XCTAssertGreaterThanOrEqual(key.rawValue.count, 3)
+                    }
+                }
+            }
+        }
+        let next = SortKey.newKeys(1, between: SortKey("a1"), and: SortKey("a2"), .seeded(1), packing: .againstLower)[0]
+        XCTAssertTrue(next.rawValue.hasPrefix("a1"), "\(next) is above a1 and below a2, in the room of a1")
+        XCTAssertEqual(next.rawValue.count, 5, "a1, a step digit, 2 random digits")
+    }
 }
