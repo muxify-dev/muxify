@@ -59,7 +59,7 @@ public struct Board {
     /// Every card in list order: the Pinned cards, then those above the Bench line, then those below it.
     public var cards: [Card] { cut.pinned + cut.above + cut.below }
 
-    public init(records: [TopicRecord], benchLine: SortKey, boardSessions: [BoardSession] = [], windows: [TmuxWindow], marks: AgentMarks,
+    public init(records: [TopicRecord], benchLine: SortKey?, boardSessions: [BoardSession] = [], windows: [TmuxWindow], marks: AgentMarks,
                 topics: Config.Topics) {
         let order = TopicCards.order(records: records, boardSessions: boardSessions, benchLine: benchLine)
         let open = Set(order.cards.records.map(\.id))

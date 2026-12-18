@@ -462,7 +462,7 @@ final class LinkContractTests: XCTestCase {
         static func line(_ event: EnvironmentEvent) -> String {
             switch event {
             case .topics(let contents):
-                "topics [\(contents.records.map(\.id).joined(separator: " "))] bench line \(contents.benchLineOrder.map { String($0) } ?? "none"), "
+                "topics [\(contents.records.map(\.id).joined(separator: " "))] bench line \(contents.benchLine.map { String($0.order) } ?? "none"), "
                     + "\(contents.boardSessions.count) board sessions"
             case .snapshot(let snapshot): "snapshot of \(snapshot.windows.count) windows"
             case .changed: "changed"

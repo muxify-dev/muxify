@@ -44,9 +44,6 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
         try container.encode(rawValue)
     }
 
-    /// A key above every key that a card gets: the Bench line of a reader that has none stored yet.
-    public static let afterEveryKey = SortKey("zzzzzzzzzzzzzzzzzzzz")!
-
     // MARK: - Between
 
     /// A key strictly between `lower` and `upper`; a nil end is open. Needs `lower < upper`. Deterministic: the middle
@@ -78,9 +75,9 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
         return spread(before, between: lower, and: key) + [key] + spread(count - 1 - before, between: key, and: upper)
     }
 
-    // MARK: - Random digits
+    // MARK: - New keys
 
-    /// Where the random digits of a new key come from. Two Hosts that place a card in the same gap at the same moment
+    /// Where the random digits of a new key come from. Two Hosts that put a card in the same gap at the same moment
     /// get different keys, so the cards do not tie.
     public struct DigitSource {
         /// A digit's value, 0 to 61.
@@ -89,28 +86,24 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
         public init(_ next: @escaping () -> Int) { self.next = next }
 
         public static let system = DigitSource { Int.random(in: 0..<SortKey.base) }
-
-        /// The same digits for the same seed.
-        public static func seeded(_ seed: UInt64) -> DigitSource {
-            var state = seed
-            return DigitSource {
-                state = state &* 6364136223846793005 &+ 1442695040888963407
-                return Int((state >> 33) % UInt64(SortKey.base))
-            }
-        }
     }
 
-    /// The key with 2 random digits after it, the last one not `0`. When that is not below `upper`, the key itself.
-    public func withRandomDigits(_ source: DigitSource, below upper: SortKey?) -> SortKey {
-        let extra = [source.next() % Self.base, 1 + source.next() % (Self.base - 1)]
-        let result = SortKey(digits: values + extra)
-        return upper.map { result < $0 } ?? true ? result : self
+    /// A key strictly between `lower` and `upper` that is not a prefix of `upper`, so any digits after it still sort
+    /// below `upper`.
+    private static func roomy(_ lower: SortKey?, _ upper: SortKey?) -> SortKey {
+        var key = between(lower, upper)
+        while let upper, upper.rawValue.hasPrefix(key.rawValue) { key = between(lower, key) }
+        return key
     }
 
-    /// `count` increasing keys strictly between `lower` and `upper`, each with random digits.
+    /// `count` increasing keys strictly between `lower` and `upper`, each ending in 2 random digits, the last one not `0`.
+    /// A key that `between` would give as a prefix of `upper` is replaced, so no new key lacks its random digits.
     public static func newKeys(_ count: Int, between lower: SortKey?, and upper: SortKey?, _ source: DigitSource) -> [SortKey] {
-        let plain = spread(count, between: lower, and: upper)
-        return plain.indices.map { plain[$0].withRandomDigits(source, below: $0 + 1 < plain.count ? plain[$0 + 1] : upper) }
+        guard count > 0 else { return [] }
+        let room = roomy(lower, upper)
+        let key = SortKey(digits: room.values + [source.next() % base, 1 + source.next() % (base - 1)])
+        let before = (count - 1) / 2
+        return newKeys(before, between: lower, and: key, source) + [key] + newKeys(count - 1 - before, between: key, and: upper, source)
     }
 
     // MARK: - The first key of a card

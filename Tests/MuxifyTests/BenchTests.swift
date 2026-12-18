@@ -26,7 +26,7 @@ final class BenchTests: XCTestCase {
         let location: Location? = place.map { place in
             place.hasPrefix("@") ? .window(WindowID(rawValue: place)!) : .emptyTopic(.topic(place))
         }
-        return BoardModel(records: line.records, benchLine: line.benchLine, boardSessions: line.boardSessions, windows: windows ?? self.windows, config: config,
+        return BoardModel(records: line.records, benchLine: line.benchLine.place, boardSessions: line.boardSessions, windows: windows ?? self.windows, config: config,
                            selection: TopicSelection(), location: location, benchShown: benchShown, benchPeek: benchPeek)
     }
 
@@ -934,7 +934,7 @@ final class BenchTests: XCTestCase {
 
     func testSessionsModeHasNoBench() {
         let line = BenchLineFixture(records: records, above: 2)
-        let sessions = BoardModel(records: line.records, benchLine: line.benchLine, windows: windows, config: Config(),
+        let sessions = BoardModel(records: line.records, benchLine: line.benchLine.place, windows: windows, config: Config(),
                                   selection: TopicSelection(), mode: .sessions)
         XCTAssertNil(sessions.isBenchShown)
         let targets = QuickSwitchTargets(model: sessions, sessions: [], windows: [], tabIDs: [])

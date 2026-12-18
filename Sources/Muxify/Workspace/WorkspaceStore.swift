@@ -1193,7 +1193,7 @@ final class WorkspaceStore {
     /// The Topic records, the Bench line's order and the Board Sessions, as the link's last `topics` event left them.
     private(set) var records: [TopicRecord] = []
     /// The Bench line's order; after every card until the link sends one, so every card shows.
-    private(set) var benchLine = TopicContents.lineAfterEveryCard
+    private(set) var benchLine: BenchLinePlace?
     private(set) var boardSessions: [BoardSession] = []
     var topicSelection = TopicSelection()
     private(set) var topicBranches = TopicBranches()
@@ -1216,7 +1216,7 @@ final class WorkspaceStore {
         var config = self.config
         // Topic records and SessionPaths are on this Mac; a Remote App Window shows Sessions only.
         if !link.features.contains(.topics) { config.sidebar.board = false }
-        return BoardModel(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, config: config,
+        return BoardModel(records: records, benchLine: benchLine?.place, boardSessions: boardSessions, windows: windows, config: config,
                            selection: topicSelection, location: location, mode: chosenSidebarMode, groups: topicGroups, benchShown: benchShown,
                            benchPeek: benchPeek, agents: agents,
                            panes: panesVisible ? panes : nil)
@@ -1904,7 +1904,7 @@ final class WorkspaceStore {
         linkSubscription = nil
         link = next
         records = []
-        benchLine = TopicContents.lineAfterEveryCard
+        benchLine = nil
         boardSessions = []
         subscribeToLink()
         startPolling()

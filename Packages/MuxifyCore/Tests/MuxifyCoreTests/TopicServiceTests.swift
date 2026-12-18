@@ -74,7 +74,7 @@ class TopicServiceTestCase: DescriptorCheckedTestCase {
     fileprivate func topicList(line: Bool = false) throws -> [String] {
         let windows = try server.snapshot().windows
         let contents = try TopicStore(paths: paths).read()
-        let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
+        let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine?.place)
         func names(_ cards: [BoardCard]) -> [String] {
             cards.map { entry in
                 switch entry {

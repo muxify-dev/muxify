@@ -19,35 +19,20 @@ extension TopicTable {
         }
         let zone = TopicOrder.sorted(BoardCard.all(records: records, boardSessions: boardSessions)).filter { !$0.isPinned }
         let above = cardsAboveInTheOldSections(zone, guests: guests, openPlaceOrders: openPlaces, places: places)
-        let line = lineOrder(afterCard: above - 1, in: zone.map(\.number))
-        if line.renumbered {
-            for (card, number) in zip(zone, line.cardNumbers) {
-                switch card {
-                case .topic(let record): try connection.execute(#"UPDATE topics SET "order" = ? WHERE id = ?"#, number, record.id)
-                case .session(let boardSession): try connection.execute(#"UPDATE board_sessions SET "order" = ? WHERE id = ?"#, number, boardSession.id)
-                }
+        // The line has no number yet; the shared walk (`TopicOrder.fillingGaps`) gives it one between its neighbors, and a
+        // number to each card whose own is not in order.
+        let entries = zone[..<above].map { (key: Optional($0.number), moved: false) } + [(key: nil, moved: true)]
+            + zone[above...].map { (key: Optional($0.number), moved: false) }
+        let numbers = TopicOrder.fillingGaps(entries, fill: OrderMirror.fill)
+            ?? Dictionary(uniqueKeysWithValues: entries.indices.map { ($0, Double($0)) })
+        for (index, card) in zone.enumerated() {
+            guard let number = numbers[index < above ? index : index + 1] else { continue }
+            switch card {
+            case .topic(let record): try connection.execute(#"UPDATE topics SET "order" = ? WHERE id = ?"#, number, record.id)
+            case .session(let boardSession): try connection.execute(#"UPDATE board_sessions SET "order" = ? WHERE id = ?"#, number, boardSession.id)
             }
         }
-        try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, line.number)
-    }
-
-    /// The number of the Bench line after the card at `last` of `numbers`, the numbers of the cards in order, or before the
-    /// first card for -1: strictly between the two neighbors, so no card changes its number. When no number fits, because
-    /// the neighbors are equal or have no room between them, each card gets its place as its number and the line the
-    /// number half a place after the card at `last`.
-    private static func lineOrder(afterCard last: Int, in numbers: [Double]) -> (number: Double, renumbered: Bool, cardNumbers: [Double]) {
-        let before = last >= 0 ? numbers[last] : nil
-        let after = last + 1 < numbers.count ? numbers[last + 1] : nil
-        let number: Double
-        switch (before, after) {
-        case (nil, nil): number = -1
-        case (let before?, nil): number = before + 1
-        case (nil, let after?): number = after - 1
-        case (let before?, let after?): number = before / 2 + after / 2
-        }
-        let fits = number.isFinite && before.map { $0 < number } ?? true && after.map { number < $0 } ?? true
-        guard fits else { return (Double(last) + 0.5, true, numbers.indices.map(Double.init)) }
-        return (number, false, numbers)
+        try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, numbers[above]!)
     }
 
     /// How many of `zone`, the open cards that are not Pinned in order, the old Board showed: the count up to the last

@@ -6,7 +6,7 @@ final class TopicNavigationTests: XCTestCase {
     private func model(_ records: [TopicRecord], _ windows: [TmuxWindow], _ selection: TopicSelection,
                        inPlay: Int = 3) -> BoardModel {
         let line = BenchLineFixture(records: records, above: inPlay)
-        return BoardModel(records: line.records, benchLine: line.benchLine, windows: windows, config: Config(), selection: selection,
+        return BoardModel(records: line.records, benchLine: line.benchLine.place, windows: windows, config: Config(), selection: selection,
                         location: selection.windowLocation)
     }
 

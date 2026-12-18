@@ -27,7 +27,7 @@ final class TopicOrderTests: XCTestCase {
 
     /// The Board with its Bench line at `line`; with none, every card is above the line.
     private func cut(_ entries: [BoardCard], line: Double? = nil) -> BenchLineCut<BoardCard> {
-        BenchLineCut(entries, line: line.map(SortKey.init(legacyOrder:)) ?? TopicContents.lineAfterEveryCard)
+        BenchLineCut(entries, line: line.map(SortKey.init(legacyOrder:)))
     }
 
     /// The cards in order; with a `line`, the Bench line is `|` among them.
@@ -407,10 +407,10 @@ final class TopicOrderTests: XCTestCase {
         let extreme = [record("a", order: -.greatestFiniteMagnitude), record("b", order: .greatestFiniteMagnitude)].map(BoardCard.topic)
         let inserted = applying(TopicOrder.inserting(.topic(record("new", order: nil)), in: cut(extreme, line: 0)).entries, to: extreme)
         XCTAssertEqual(shown(inserted, line: 0), ["a", "|", "new", "b"], "first below the line")
-        XCTAssertEqual(Set(inserted.map(\.rank)).count, inserted.count, "every card has a place of its own at both ends of the numbers")
+        XCTAssertEqual(Set(inserted.map(\.place)).count, inserted.count, "every card has a place of its own at both ends of the numbers")
         let bottom = applying(try moving(.topic("a"), .after(.topic("b")), in: extreme, line: 0), to: extreme)
         XCTAssertEqual(shown(bottom, line: 0), ["|", "b", "a"])
-        XCTAssertEqual(Set(bottom.map(\.rank)).count, bottom.count)
+        XCTAssertEqual(Set(bottom.map(\.place)).count, bottom.count)
     }
 
     func testANewBoardSessionGoesDirectlyAboveTheLineAndMovesAsAnUnpinnedTopic() throws {

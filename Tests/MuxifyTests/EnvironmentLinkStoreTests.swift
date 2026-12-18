@@ -145,7 +145,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         store.startLinkForTesting()
         var first = TopicRecord(id: "a", title: "A"), second = TopicRecord(id: "b", title: "B")
         (first.order, second.order) = (0, 1)
-        link.send(.topics(TopicContents(records: [first, second], benchLine: 0.5)))
+        link.send(.topics(TopicContents(records: [first, second], benchLine: BenchLinePlace(order: 0.5))))
         XCTAssertFalse(store.canMoveBenchLine(.up), "Raise needs the Host's bench-line")
         XCTAssertFalse(store.canMoveBenchLine(.down))
         XCTAssertFalse(store.canChooseUnbenched)
@@ -179,10 +179,10 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         XCTAssertTrue(store.link.isOnThisMac)
 
         links[0].send(.snapshot(snapshot([window("@1")])))
-        links[0].send(.topics(TopicContents(records: [TopicRecord(id: "late", title: "Late")], benchLine: 1)))
+        links[0].send(.topics(TopicContents(records: [TopicRecord(id: "late", title: "Late")], benchLine: BenchLinePlace(order: 1))))
         XCTAssertEqual(store.windows, [], "a retired link's late events are dropped")
         XCTAssertEqual(store.records, [])
-        XCTAssertEqual(store.benchLine, TopicContents.lineAfterEveryCard)
+        XCTAssertNil(store.benchLine)
 
         links[1].send(.snapshot(snapshot([window("@2")])))
         XCTAssertEqual(store.windows.map(\.id), ["@2"])
@@ -191,13 +191,13 @@ final class EnvironmentLinkStoreTests: XCTestCase {
     func testALinksFirstEventsFillWindowsRecordsAndTheBenchLineWhole() {
         let link = FakeEnvironmentLink()
         let first = [TopicRecord(id: "a", title: "A"), TopicRecord(id: "b", title: "B")]
-        link.initial = [.topics(TopicContents(records: first, benchLine: 1))]
+        link.initial = [.topics(TopicContents(records: first, benchLine: BenchLinePlace(order: 1)))]
         let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
         XCTAssertEqual(store.records, [], "nothing shows before the store subscribes")
 
         store.startLinkForTesting()
         XCTAssertEqual(store.records, first)
-        XCTAssertEqual(store.benchLine, SortKey(legacyOrder: 1))
+        XCTAssertEqual(store.benchLine?.place, SortKey(legacyOrder: 1))
         link.send(.snapshot(snapshot([window("@1"), window("@2", session: "$2")])))
         XCTAssertEqual(store.windows.map(\.id), ["@1", "@2"])
 
@@ -205,7 +205,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let next = [TopicRecord(id: "c", title: "C")]
         link.send(.topics(TopicContents(records: next)))
         XCTAssertEqual(store.records, next)
-        XCTAssertEqual(store.benchLine, TopicContents.lineAfterEveryCard)
+        XCTAssertNil(store.benchLine)
         link.send(.snapshot(snapshot([window("@3")])))
         XCTAssertEqual(store.windows.map(\.id), ["@3"])
     }

@@ -24,7 +24,7 @@ public enum TopicCards {
     }
 
     /// The open Topics and the Board Sessions, live or Dormant, in list order and cut at the Bench line `benchLine`.
-    public static func order(records: [TopicRecord], boardSessions: [BoardSession] = [], benchLine: SortKey) -> BenchLineCut<BoardCard> {
+    public static func order(records: [TopicRecord], boardSessions: [BoardSession] = [], benchLine: SortKey?) -> BenchLineCut<BoardCard> {
         BenchLineCut(BoardCard.all(records: records, boardSessions: boardSessions), line: benchLine)
     }
 

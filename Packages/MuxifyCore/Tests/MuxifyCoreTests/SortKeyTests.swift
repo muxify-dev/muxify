@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+import MuxifyTestSupport
 
 final class SortKeyTests: XCTestCase {
     private struct Cases: Decodable {
@@ -62,7 +63,6 @@ final class SortKeyTests: XCTestCase {
         XCTAssertEqual(Set(keys).count, keys.count)
         XCTAssertEqual(SortKey(legacyOrder: -0.0), SortKey(legacyOrder: 0))
         XCTAssertEqual(SortKey(legacyOrder: .nan), SortKey(legacyOrder: 0))
-        XCTAssertLessThan(SortKey(legacyOrder: .greatestFiniteMagnitude), SortKey.afterEveryKey)
     }
 
     func testBetweenIsStrictlyBetweenWhateverTheBounds() {
@@ -89,24 +89,39 @@ final class SortKeyTests: XCTestCase {
         XCTAssertEqual(SortKey.spread(0, between: lower, and: upper), [])
     }
 
-    func testRandomDigitsStayBelowTheUpperKeyAndFallBackToThePlainKey() throws {
-        let source = SortKey.DigitSource.seeded(7)
-        let plain = try XCTUnwrap(SortKey("1V")), upper = try XCTUnwrap(SortKey("1W"))
-        for _ in 0..<50 {
-            let key = plain.withRandomDigits(source, below: upper)
-            XCTAssertGreaterThan(key, plain)
-            XCTAssertLessThan(key, upper)
-            XCTAssertEqual(key.rawValue.count, 4)
-            XCTAssertNotEqual(key.rawValue.last, "0")
+    /// Every new key ends in its 2 random digits, whatever the bounds are, even where `between` alone gives a prefix of the
+    /// upper bound, as in `between(nil, "1ab")`.
+    func testEveryNewKeyHasItsTwoRandomDigitsAndStaysStrictlyBetweenTheBounds() {
+        let keys = ["1", "1V", "1V01", "1ab", "2", "V", "Vz", "W", "zz", "0V", "00V", "01", "a1", "a1V", "a2", "10001"].compactMap(SortKey.init).sorted()
+        let ends = [nil] + keys.map(Optional.some)
+        for (index, lower) in ends.enumerated() {
+            for upper in ends.dropFirst(index + (lower == nil ? 0 : 1)) {
+                for seed in UInt64(1)...6 {
+                    for count in [1, 4] {
+                        let made = SortKey.newKeys(count, between: lower, and: upper, .seeded(seed))
+                        XCTAssertEqual(made.count, count)
+                        XCTAssertEqual(made, made.sorted())
+                        XCTAssertEqual(Set(made).count, count)
+                        if let lower { XCTAssertLessThan(lower, made[0], "\(lower) \(String(describing: upper))") }
+                        if let upper { XCTAssertLessThan(made[count - 1], upper, "\(String(describing: lower)) \(upper)") }
+                        for key in made {
+                            XCTAssertGreaterThanOrEqual(key.rawValue.count, 3, "\(key) keeps its 2 random digits")
+                            XCTAssertNotEqual(key.rawValue.last, "0")
+                        }
+                    }
+                    // The one new key ends in the first 2 digits that the source draws.
+                    let source = SortKey.DigitSource.seeded(seed)
+                    let first = source.next() % 62, second = 1 + source.next() % 61
+                    let suffix = String(decoding: [SortKey.digits[first], SortKey.digits[second]], as: UTF8.self)
+                    XCTAssertTrue(SortKey.newKeys(1, between: lower, and: upper, .seeded(seed))[0].rawValue.hasSuffix(suffix))
+                }
+            }
         }
-        // No room above `1V` below `1V0001`: the plain key stays.
-        let tight = try XCTUnwrap(SortKey("1V01"))
-        XCTAssertEqual(plain.withRandomDigits(.seeded(1), below: tight), plain)
     }
 
     func testTwoHostsThatPlaceInOneGapGetDifferentKeys() {
-        let a = SortKey.between(nil, nil).withRandomDigits(.seeded(1), below: nil)
-        let b = SortKey.between(nil, nil).withRandomDigits(.seeded(2), below: nil)
+        let a = SortKey.newKeys(1, between: nil, and: nil, .seeded(1))[0]
+        let b = SortKey.newKeys(1, between: nil, and: nil, .seeded(2))[0]
         XCTAssertNotEqual(a, b)
     }
 

@@ -33,7 +33,7 @@ final class GoToTests: XCTestCase {
                        visits: [VisitKey: TimeInterval] = [:], agents: [Agent] = [], sessionPaths: [SessionPath]? = nil) -> GoToInput {
         let topics = Config.Topics()
         let marks = AgentMarks(agents, notifications: Config.Notifications())
-        let board = Board(records: records, benchLine: TopicContents.lineAfterEveryCard, boardSessions: boardSessions, windows: windows, marks: marks, topics: topics)
+        let board = Board(records: records, benchLine: nil, boardSessions: boardSessions, windows: windows, marks: marks, topics: topics)
         return GoToInput(board: board, records: records, windows: windows, sessionPaths: sessionPaths ?? [game, notes], sessionMarks: marks.sessions,
                          visits: visits.mapValues(Date.init(timeIntervalSince1970:)), current: current, home: "/home", now: now)
     }

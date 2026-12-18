@@ -23,8 +23,9 @@ final class SortKeyImportTests: XCTestCase {
                       id, id, order, created, pinned, settled ? "2026-01-01T00:00:00Z" : nil)
     }
 
+    /// The Board in the order of the keys.
     private func shown(_ contents: TopicContents) -> String {
-        let cut = BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine)
+        let cut = BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine?.place)
         func name(_ card: BoardCard) -> String {
             switch card {
             case .topic(let record): return record.id
@@ -32,6 +33,27 @@ final class SortKeyImportTests: XCTestCase {
             }
         }
         return (cut.pinned.map { "📌" + name($0) } + cut.above.map(name) + ["|"] + cut.below.map(name)).joined(separator: " ")
+    }
+
+    /// The contents as an older build and the Mac's own UI read them: `order` only, with no key.
+    private func byOrder(_ contents: TopicContents) -> TopicContents {
+        var older = contents
+        older.records = contents.records.map(\.withoutSortKey)
+        older.boardSessions = contents.boardSessions.map(\.withoutSortKey)
+        older.benchLine = contents.benchLine.map { BenchLinePlace(order: $0.order) }
+        return older
+    }
+
+    /// The contents as the file holds them, before an import of this open has run.
+    private func raw() throws -> TopicContents {
+        try TopicTable.contents(try StateDatabase.open(paths, migrations: StateDatabase.migrations, imports: []))
+    }
+
+    private func assertKeysAndOrderAgree(_ contents: TopicContents, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(shown(byOrder(contents)), shown(contents), "the order that `order` gives is the order of the keys. \(message)", file: file, line: line)
+        let keys = contents.records.filter { $0.settledAt == nil }.compactMap(\.sortKey) + contents.boardSessions.compactMap(\.sortKey)
+            + [contents.benchLine?.sortKey].compactMap { $0 }
+        XCTAssertEqual(Set(keys).count, keys.count, "no two cards share a key. \(message)", file: file, line: line)
     }
 
     private func legacyBoard(_ c: SQLiteConnection) throws {
@@ -55,20 +77,13 @@ final class SortKeyImportTests: XCTestCase {
         XCTAssertTrue(contents.records.filter { $0.settledAt == nil }.allSatisfy { $0.sortKey != nil })
         XCTAssertNil(contents.records.first { $0.id == "z" }?.sortKey, "a Settled Topic needs no key")
         XCTAssertNotNil(contents.boardSessions.first?.sortKey)
-        XCTAssertEqual(contents.records.first { $0.id == "a" }?.order, 1, "`order` stays as an older build reads it")
-        XCTAssertEqual(contents.benchLineOrder, 3.5)
-        let keys = [contents.records, []].flatMap { $0 }.compactMap(\.sortKey)
-        XCTAssertEqual(Set(keys).count, keys.count, "no two cards share a key")
+        assertKeysAndOrderAgree(contents)
     }
 
     func testTheKeysSortAsTheNumbersDidNotMerelyAsTheCardsWithoutKeys() throws {
         try legacyBoard(try oldDatabase())
-        var contents = try TopicStore(paths: paths).read()
-        let withKeys = shown(contents)
-        contents.records = contents.records.map { var r = $0; r.sortKey = nil; return r }
-        contents.boardSessions = contents.boardSessions.map { var s = $0; s.sortKey = nil; return s }
-        contents.benchLine = SortKey(legacyOrder: 3.5)
-        XCTAssertEqual(shown(contents), withKeys)
+        let contents = try TopicStore(paths: paths).read()
+        XCTAssertEqual(shown(byOrder(contents)), shown(contents))
     }
 
     func testTheImportIsIdempotent() throws {
@@ -83,13 +98,49 @@ final class SortKeyImportTests: XCTestCase {
     func testAFreshDatabaseGetsAKeyForItsLineAndANewTopicLandsAboveIt() throws {
         let store = TopicStore(paths: paths)
         _ = try StateDatabase.open(paths)
-        XCTAssertEqual(try store.read().benchLineOrder, -1)
+        XCTAssertEqual(try store.read().benchLine?.order, -1)
         try store.write { try $0.create(TopicRecord(id: "a", title: "a")) }
         try store.write { try $0.create(TopicRecord(id: "b", title: "b")) }
         XCTAssertEqual(shown(try store.read()), "a b |")
     }
 
-    func testACardAnOlderBuildAddedLandsLastAboveTheLineAndTheKeysOfTheOthersStay() throws {
+    /// Review M1: an older build moves a card, adds a card below the line and moves the line. It writes `order` only; the
+    /// line it writes has no key. The next open makes the keys follow, and the Board is the one the older build left.
+    func testAnOlderBuildThatMovesCardsAndTheLineIsFollowedByTheKeysAtTheNextOpen() throws {
+        try legacyBoard(try oldDatabase())
+        let first = try TopicStore(paths: paths).read()
+        let number = { (id: String) in first.records.first { $0.id == id }!.order! }
+        let c = try StateDatabase.open(paths)
+        try c.execute(#"UPDATE topics SET "order" = ? WHERE id = 'a'"#, (number("d") + first.benchLine!.order) / 2)
+        try topic(c, "old", order: number("f") + 10)
+        try c.execute(#"UPDATE topics SET "order" = ? WHERE id = 'e'"#, number("f") + 1)
+        try c.execute(#"DELETE FROM bench_line"#)
+        try c.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, number("d") + 0.9)
+        let olderView = shown(byOrder(try raw()))
+
+        let store = TopicStore(paths: paths)
+        let after = try store.read()
+        XCTAssertEqual(shown(after), olderView, "the Board is the one the older build left")
+        assertKeysAndOrderAgree(after)
+        for id in ["p1", "p2", "b", "c", "d"] {
+            XCTAssertEqual(after.records.first { $0.id == id }?.sortKey, first.records.first { $0.id == id }?.sortKey, "\(id) was not moved")
+        }
+        XCTAssertEqual(after.boardSessions.first?.sortKey, first.boardSessions.first?.sortKey)
+
+        try store.write { try $0.unbench(.topic("old")) }
+        let unbenched = try store.read()
+        XCTAssertTrue(shown(unbenched).contains("old |"), shown(unbenched))
+        assertKeysAndOrderAgree(unbenched)
+
+        try store.write { try $0.setNote(of: "b", "a note") }
+        var noted = try store.read()
+        noted.records[noted.records.firstIndex { $0.id == "b" }!].note = nil
+        var expected = unbenched
+        expected.records[expected.records.firstIndex { $0.id == "b" }!].note = nil
+        XCTAssertEqual(noted, expected, "a save that moves nothing writes no key and no order")
+    }
+
+    func testACardAnOlderBuildAddedLandsAtItsOrderPlaceAndTheKeysOfTheOthersStay() throws {
         try legacyBoard(try oldDatabase())
         let before = try TopicStore(paths: paths).read()
         let c = try StateDatabase.open(paths)
@@ -98,9 +149,22 @@ final class SortKeyImportTests: XCTestCase {
         try c.execute(#"INSERT INTO board_sessions (id, "order") VALUES ('olds', -5)"#)
         _ = try StateDatabase.open(paths)
         let after = try TopicStore(paths: paths).read()
-        XCTAssertEqual(shown(after), "📌p1 📌p2 b a c ~s1 d ~olds old | e f")
+        XCTAssertEqual(shown(after), "📌p1 📌p2 ~olds b a c ~s1 d | e f old")
+        assertKeysAndOrderAgree(after)
         for record in before.records { XCTAssertEqual(after.records.first { $0.id == record.id }?.sortKey, record.sortKey) }
         XCTAssertEqual(after.benchLine, before.benchLine)
+    }
+
+    func testAKeyThatDoesNotParseCountsAsNoKey() throws {
+        try legacyBoard(try oldDatabase())
+        let store = TopicStore(paths: paths)
+        let first = try store.read()
+        let c = try StateDatabase.open(paths)
+        try c.execute("UPDATE topics SET sort_key = 'a 0' WHERE id = 'c'")
+        let after = try TopicStore(paths: paths).read()
+        XCTAssertNotNil(after.records.first { $0.id == "c" }?.sortKey)
+        XCTAssertEqual(shown(after), shown(first))
+        assertKeysAndOrderAgree(after)
     }
 
     func testAWriteKeepsOrderInStepWithTheKeysAndChangesOnlyTheCardsThatMove() throws {
@@ -110,12 +174,7 @@ final class SortKeyImportTests: XCTestCase {
         try store.write { try $0.move(.topic("d"), to: .before(.topic("b"))) }
         let after = try store.read()
         XCTAssertEqual(shown(after), "📌p1 📌p2 d b a c ~s1 | e f")
-        // An older build sorts by `order`: the same Board.
-        var older = after
-        older.records = older.records.map { var r = $0; r.sortKey = nil; return r }
-        older.boardSessions = older.boardSessions.map { var s = $0; s.sortKey = nil; return s }
-        older.benchLine = SortKey(legacyOrder: after.benchLineOrder!)
-        XCTAssertEqual(shown(older), shown(after))
+        XCTAssertEqual(shown(byOrder(after)), shown(after), "an older build sorts by `order`: the same Board")
     }
 
     func testAMoveOfOneCardChangesTheOrderOfThatCardOnly() throws {
@@ -139,20 +198,113 @@ final class SortKeyImportTests: XCTestCase {
         XCTAssertEqual(shown(try store.read()), "a z cur |")
     }
 
-    func testEachOperationGivesTheSameShownOrderWhateverTheKeysAreAndOnlyTheMovedCardsGetNewKeys() throws {
-        let sidebar = "📌p a b c | d e f"
-        let notation = SidebarNotation(sidebar)
-        // Keys of the numbers, then 100 random moves: the keys stay strictly increasing along the Board.
-        var board = notation.transaction
-        var generator = SystemRandomNumberGenerator()
-        for _ in 0..<100 {
-            let cards = board.cut.above + board.cut.below
-            let id = cards.randomElement(using: &generator)!.id, anchor = cards.randomElement(using: &generator)!.id
-            if id == anchor { continue }
-            try board.move(id, to: Bool.random() ? .before(anchor) : .after(anchor))
-            let all = board.cut.above.map(\.rank) + [board.cut.line] + board.cut.below.map(\.rank)
-            XCTAssertEqual(all, all.sorted())
-            XCTAssertEqual(Set(all).count, all.count)
+    /// 400 seeded operations on a Board: after each, the order that `order` gives is the order of the keys, and no card
+    /// that the operation did not move got a new key. The choices come from a seed; the random digits of the new keys come
+    /// from the system, and the properties do not depend on them.
+    func testEveryOperationLeavesTheOrderThatAnOlderReaderSeesEqualToTheKeysAndMovesOnlyItsCards() throws {
+        for seed in UInt64(1)...4 {
+            var random = SeededRandom(state: seed)
+            let store = TopicStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": root.appendingPathComponent("seed\(seed)").path], home: "/nonexistent"))
+            try store.write { transaction in
+                for id in ["a", "b", "c", "d", "e", "f"] { try transaction.create(TopicRecord(id: id, title: id)) }
+                try transaction.pin(.topic("a"), true)
+                transaction.addToBoard(BoardSession(id: "s1", order: 0))
+                transaction.addToBoard(BoardSession(id: "s2", order: 0))
+                try transaction.moveBenchLine(after: .topic("d"))
+            }
+            var created = 0
+            for step in 0..<100 {
+                let before = try store.read()
+                let cut = BenchLineCut(BoardCard.all(records: before.records, boardSessions: before.boardSessions), line: before.benchLine?.place)
+                let cards = cut.pinned + cut.above + cut.below
+                let unpinned = cut.above + cut.below
+                func any(_ list: [BoardCard]) -> BoardCardID { list[Int(random.next() % UInt64(list.count))].id }
+                var allowed: Set<BoardCardID>? = []
+                var name = ""
+                do {
+                    try store.write { transaction in
+                        switch random.next() % 12 {
+                        case 0:
+                            let id = any(cards), anchor = any(cards)
+                            name = "move \(id) next to \(anchor)"
+                            allowed = [id]
+                            try transaction.move(id, to: random.next() % 2 == 0 ? .before(anchor) : .after(anchor))
+                        case 1:
+                            let id = any(cards)
+                            name = "pin \(id)"
+                            allowed = [id]
+                            try transaction.pin(id, true)
+                        case 2:
+                            let id = any(cards)
+                            name = "unpin \(id)"
+                            allowed = [id]
+                            try transaction.pin(id, false)
+                        case 3:
+                            let id = any(cut.above.isEmpty ? cards : cut.above)
+                            name = "bench \(id)"
+                            allowed = [id]
+                            try transaction.bench(id)
+                        case 4:
+                            let id = any(cut.below.isEmpty ? cards : cut.below)
+                            name = "unbench \(id)"
+                            allowed = [id]
+                            try transaction.unbench(id)
+                        case 5: name = "raise the line"; transaction.raiseBenchLine()
+                        case 6: name = "lower the line"; transaction.lowerBenchLine()
+                        case 7:
+                            let after: BoardCardID? = unpinned.isEmpty || random.next() % 5 == 0 ? nil : any(unpinned)
+                            name = "move the line after \(String(describing: after))"
+                            try transaction.moveBenchLine(after: after)
+                        case 8:
+                            let above = any(cut.above.isEmpty ? cards : cut.above), below = any(cut.below.isEmpty ? cards : cut.below)
+                            name = "replace \(above) with \(below)"
+                            allowed = [above, below]
+                            try transaction.replaceFromBench(above, with: below)
+                        case 9:
+                            let chosen = unpinned.filter { _ in random.next() % 3 == 0 }.map(\.id)
+                            name = "choose unbenched \(chosen)"
+                            allowed = nil
+                            try transaction.chooseUnbenched(chosen)
+                        case 10:
+                            created += 1
+                            name = "create n\(created)"
+                            allowed = [.topic("n\(created)")]
+                            var record = TopicRecord(id: "n\(created)", title: "n")
+                            record.isPinned = random.next() % 6 == 0
+                            try transaction.create(record)
+                        default:
+                            created += 1
+                            name = "add s\(created + 100)"
+                            allowed = [.session("s\(created + 100)")]
+                            transaction.addToBoard(BoardSession(id: "s\(created + 100)", order: 0))
+                        }
+                    }
+                } catch is TopicOrder.Failure { continue }
+                let after = try store.read()
+                let context = "seed \(seed) step \(step): \(name)"
+                assertKeysAndOrderAgree(after, context)
+                if let allowed {
+                    let oldKeys = Dictionary(uniqueKeysWithValues: BoardCard.all(records: before.records, boardSessions: before.boardSessions)
+                        .filter(\.isOpen).map { ($0.id, $0.sortKey) })
+                    for card in BoardCard.all(records: after.records, boardSessions: after.boardSessions) where card.isOpen {
+                        if let old = oldKeys[card.id], old != card.sortKey {
+                            XCTAssertTrue(allowed.contains(card.id), "\(card.id) got a new key that \(context) did not ask for")
+                        }
+                    }
+                }
+            }
         }
+    }
+}
+
+/// A generator whose numbers come from a seed.
+private struct SeededRandom: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }

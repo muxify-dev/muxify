@@ -42,7 +42,7 @@ public enum StateDatabase {
     static let imports: [Import] = [
         TopicTable.importRecordsFile,
         TopicTable.importBenchLine,
-        { try TopicTable.importSortKeys($0, $1, report: $2) },
+        { connection, _, _ in try TopicTable.importSortKeys(connection) },
         WorktreeTable.importRecordFiles,
         BrowserHistoryTable.importFile,
     ]

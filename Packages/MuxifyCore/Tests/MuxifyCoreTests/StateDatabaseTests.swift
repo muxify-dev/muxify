@@ -194,7 +194,7 @@ final class StateDatabaseTests: XCTestCase {
         XCTAssertEqual(contents.records, [a, b])
         XCTAssertEqual(try paths.withStateDatabase { try $0.query("SELECT id FROM topics WHERE guest = 1") { $0.text(0) ?? "" } }, ["a"],
                        "the Guest mark of an old file stays in its column, for the import of the line and for an older build")
-        XCTAssertEqual(contents.benchLineOrder, -1, "an Open Place of an older Muxify is no card: the line is the one that the import wrote")
+        XCTAssertEqual(contents.benchLine?.order, -1, "an Open Place of an older Muxify is no card: the line is the one that the import wrote")
     }
 
     func testTheImportSkipsAnInvalidEntryAndARepeatedIDWithAProblemLineForEach() throws {
@@ -224,7 +224,7 @@ final class StateDatabaseTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: migratedFile.path))
             let contents = try TopicStore(paths: paths).read()
             XCTAssertEqual(contents.records, [])
-            XCTAssertEqual(contents.benchLineOrder, -1)
+            XCTAssertEqual(contents.benchLine?.order, -1)
         }
     }
 
@@ -248,7 +248,7 @@ final class StateDatabaseTests: XCTestCase {
     }
 
     private func cardIDs(_ contents: TopicContents) -> [String] {
-        let cut = BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine)
+        let cut = BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine?.place)
         func name(_ card: BoardCard) -> String {
             switch card {
             case .topic(let record): return record.id
@@ -278,7 +278,7 @@ final class StateDatabaseTests: XCTestCase {
         expected.insert(contentsOf: (0..<36).map { String(format: "bench%02d", $0) }, at: expected.endIndex)
         XCTAssertEqual(cardIDs(contents), expected, "the line is after the sixth card, and the 42 cards keep their order")
         XCTAssertEqual(contents.records.count + contents.boardSessions.count, 42 + 1, "the 42 cards and the Pinned one; no Open Place")
-        XCTAssertEqual(BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine)
+        XCTAssertEqual(BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine?.place)
             .above.count, 6)
         XCTAssertEqual(contents.records.map(\.order), ordersBefore, "no card gets another order")
 

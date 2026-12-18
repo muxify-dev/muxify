@@ -119,3 +119,12 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
         try values.encodeIfPresent(note, forKey: .note)
     }
 }
+
+extension TopicRecord {
+    /// The record as an older Muxify has it: with no key, so the sort reads its `order`.
+    var withoutSortKey: TopicRecord {
+        var record = self
+        record.sortKey = nil
+        return record
+    }
+}

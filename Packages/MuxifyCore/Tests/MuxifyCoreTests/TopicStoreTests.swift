@@ -53,7 +53,7 @@ final class TopicStoreTests: XCTestCase {
 
     /// Inserts the records as they are, as another writer left them.
     private func seed(_ records: TopicRecord...) throws {
-        for record in records { try paths.seedTopicRecords(record) }
+        try paths.seedTopicRecords(records)
         try paths.seedBenchLine(1_000)
     }
 
@@ -86,6 +86,9 @@ final class TopicStoreTests: XCTestCase {
         try a.write { transaction in
             try transaction.create(TopicRecord(id: "t", title: "T"))
             try transaction.update("t") { record in
+                // Settled, so the mirror of `order` (ADR 0138) leaves the number alone.
+                record.order = 0.30000000000000004
+                record.settledAt = "2026-01-01T00:00:00Z"
                 record.slug = "none"
             }
         }
@@ -100,6 +103,7 @@ final class TopicStoreTests: XCTestCase {
         let merged = try XCTUnwrap(records(TopicStore(paths: paths)).first)
         XCTAssertEqual(merged.slug, "mine", "the last write wins for a field both writers changed")
         XCTAssertEqual(merged.note, "Bisect", "a field only the other writer changed stays")
+        XCTAssertEqual(merged.order, 0.30000000000000004, "a number stays exact")
         try a.write { try $0.update("t") { $0.slug = nil } }
         XCTAssertNil(try records(b).first?.slug, "a field set to nothing is NULL for every reader")
     }
@@ -218,7 +222,7 @@ final class TopicStoreTests: XCTestCase {
         XCTAssertEqual(try shown(store), ["e", "a", "b", "c", "d"], "Unpin puts the Topic last above the line")
         XCTAssertEqual(try records(store).filter(\.isPinned).map(\.id), ["e"])
         let contents = try store.read()
-        let cut = TopicCards.order(records: contents.records, benchLine: contents.benchLine)
+        let cut = TopicCards.order(records: contents.records, benchLine: contents.benchLine?.place)
         XCTAssertEqual(cut.above.map(\.id), [.topic("a"), .topic("b"), .topic("c")])
         XCTAssertEqual(cut.below.map(\.id), [.topic("d")])
         XCTAssertThrowsError(try store.write { try $0.pin(.topic("missing"), true) })
@@ -340,7 +344,7 @@ final class TopicStoreTests: XCTestCase {
                                           after: TopicContents(records: []))
             XCTAssertTrue(mirrored.records.allSatisfy { $0.order?.isFinite == true }, "the number of each card stays finite")
             XCTAssertTrue(mirrored.boardSessions.allSatisfy { $0.order.isFinite })
-            XCTAssertTrue(mirrored.benchLineOrder?.isFinite == true)
+            XCTAssertNil(mirrored.benchLine, "there is no line to number")
             XCTAssertEqual(shown.records.map(\.id), TopicOrder.sorted(mirrored.records.map(BoardCard.topic)).records.map(\.id))
         }
     }

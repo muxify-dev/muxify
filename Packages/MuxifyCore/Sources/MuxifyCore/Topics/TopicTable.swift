@@ -132,8 +132,8 @@ enum TopicTable {
         guard let line = try connection.query(#"SELECT "order", sort_key FROM bench_line LIMIT 1"#) { ($0.double(0), $0.text(1)) }.first else {
             throw Failure.noBenchLine
         }
-        return TopicContents(records: records, benchLine: line.1.flatMap(SortKey.init) ?? SortKey(legacyOrder: line.0),
-                             benchLineOrder: line.0, boardSessions: boardSessions)
+        return TopicContents(records: records, benchLine: BenchLinePlace(order: line.0, sortKey: line.1.flatMap(SortKey.init)),
+                             boardSessions: boardSessions)
     }
 
     enum Failure: Error, CustomStringConvertible {
@@ -162,9 +162,9 @@ enum TopicTable {
         while try statement.step() {}
     }
 
-    /// Writes what changed from `start` to `end`: new records and Board Sessions are inserted, removed ones
-    /// deleted, and a changed record or Board Session updates only the columns whose values differ. Nothing changed
-    /// writes nothing.
+    /// Writes what changed from `start` to `end`, with `order` mirrored from the keys (`OrderMirror`): new records and Board
+    /// Sessions are inserted, removed ones deleted, and a changed record or Board Session updates only the columns whose
+    /// values differ. Nothing changed writes nothing.
     static func save(from start: TopicContents, to unmirrored: TopicContents, _ connection: SQLiteConnection) throws {
         let end = OrderMirror.keeping(unmirrored, after: start)
         let before = Dictionary(start.records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -185,10 +185,11 @@ enum TopicTable {
             try statement.bind(changed.map { now[$0] } + [record.id])
             while try statement.step() {}
         }
-        if end.benchLine != start.benchLine || end.benchLineOrder != start.benchLineOrder {
+        if end.benchLine != start.benchLine {
             try connection.execute("DELETE FROM bench_line")
-            try connection.execute(#"INSERT INTO bench_line ("order", sort_key) VALUES (?, ?)"#,
-                                   end.benchLineOrder ?? 0, end.benchLine.rawValue)
+            if let line = end.benchLine {
+                try connection.execute(#"INSERT INTO bench_line ("order", sort_key) VALUES (?, ?)"#, line.order, line.sortKey?.rawValue)
+            }
         }
         let boardSessions = Dictionary(start.boardSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let boardSessionIDs = Set(end.boardSessions.map(\.id))

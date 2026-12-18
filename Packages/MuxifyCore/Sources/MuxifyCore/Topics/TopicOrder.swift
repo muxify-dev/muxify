@@ -47,6 +47,13 @@ public struct BoardSession: Codable, Equatable, Sendable {
         return linked.filter { $0.sessionID == first.sessionID }
     }
 
+    /// The session as an older Muxify has it: with no key, so the sort reads its `order`.
+    var withoutSortKey: BoardSession {
+        var session = self
+        session.sortKey = nil
+        return session
+    }
+
     private enum CodingKeys: String, CodingKey { case id, order, isPinned = "pinned", guest, session }
 
     /// As every key of the `environment` subscription, each one but the id decodes when it is missing.
@@ -115,7 +122,7 @@ public enum BoardCard: Equatable, Sendable {
 
     /// The place as the sort reads it: the sort key, or for a card that has only the number of an older Muxify, the key of
     /// that number. A card with no finite number counts as 0.
-    var rank: SortKey { sortKey ?? SortKey(legacyOrder: order ?? 0) }
+    var place: SortKey { sortKey ?? SortKey(legacyOrder: number) }
 
     var isOpen: Bool {
         if case .topic(let record) = self { return record.settledAt == nil }
@@ -137,12 +144,8 @@ public enum BoardCard: Equatable, Sendable {
     /// The card as an older Muxify has it: with no key, so the sort reads its number.
     var withoutKey: BoardCard {
         switch self {
-        case .topic(var record):
-            record.sortKey = nil
-            return .topic(record)
-        case .session(var session):
-            session.sortKey = nil
-            return .session(session)
+        case .topic(let record): return .topic(record.withoutSortKey)
+        case .session(let session): return .session(session.withoutSortKey)
         }
     }
 
@@ -177,10 +180,11 @@ public struct BenchLineCut<Card> {
     public let pinned: [Card]
     public let above: [Card]
     public let below: [Card]
-    /// The place of the Bench line, in the same scale as the cards' places.
-    public let line: SortKey
+    /// The place of the Bench line, in the same scale as the cards' places. Nil when there is no line yet: every card is
+    /// above it.
+    public let line: SortKey?
 
-    public init(pinned: [Card] = [], above: [Card], below: [Card], line: SortKey) {
+    public init(pinned: [Card] = [], above: [Card], below: [Card], line: SortKey?) {
         self.pinned = pinned
         self.above = above
         self.below = below
@@ -196,11 +200,11 @@ public struct BenchLineCut<Card> {
 extension BenchLineCut where Card == BoardCard {
     /// The open cards of `cards` in order, cut by their place at the Bench line `line`: a card whose place is not past
     /// the line's is above it, so a card and the line with one place put the card above.
-    public init(_ cards: [BoardCard], line: SortKey) {
+    public init(_ cards: [BoardCard], line: SortKey?) {
         let open = TopicOrder.sorted(cards)
         let others = open.filter { !$0.isPinned }
-        self.init(pinned: open.filter(\.isPinned), above: others.filter { $0.rank <= line },
-                  below: others.filter { $0.rank > line }, line: line)
+        func isAbove(_ card: BoardCard) -> Bool { line.map { card.place <= $0 } ?? true }
+        self.init(pinned: open.filter(\.isPinned), above: others.filter(isAbove), below: others.filter { !isAbove($0) }, line: line)
     }
 
     var cards: [BoardCard] { pinned + above + below }
@@ -294,7 +298,7 @@ public enum TopicOrder {
     public static func sorted(_ entries: [BoardCard]) -> [BoardCard] {
         entries.filter(\.isOpen).sorted {
             if $0.isPinned != $1.isPinned { return $0.isPinned }
-            if $0.rank != $1.rank { return $0.rank < $1.rank }
+            if $0.place != $1.place { return $0.place < $1.place }
             if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
             return $0.tieBreak < $1.tieBreak
         }
@@ -432,7 +436,8 @@ public enum TopicOrder {
 
     enum Slot: Equatable {
         case card(BoardCard)
-        case line(SortKey)
+        /// The Bench line, with no key when it has no place yet.
+        case line(SortKey?)
 
         var id: SlotID {
             switch self {
@@ -441,9 +446,9 @@ public enum TopicOrder {
             }
         }
 
-        var rank: SortKey {
+        var key: SortKey? {
             switch self {
-            case .card(let card): return card.rank
+            case .card(let card): return card.place
             case .line(let key): return key
             }
         }
@@ -456,34 +461,47 @@ public enum TopicOrder {
         }
     }
 
-    /// `slots` with a new key for each entry that does not keep its place, and the entries that changed. The entries of
-    /// `moved` do not keep it. Of the others, the longest run whose keys are strictly increasing stays; an entry of
-    /// another run, such as one with the key of its neighbor, counts as moved. Each moved entry gets a key strictly
-    /// between the nearest entries on each side of it that stay, with 2 random digits, and no entry that stays changes.
-    /// No entry's key moves unless it has to: the order is never numbered again from the start, because another Host
-    /// that writes to the same scale would not see it (ADR 0138).
+    /// `slots` with a new key for each entry that does not keep its place, and the entries that changed: the gaps
+    /// between the entries that stay get `SortKey.newKeys`, and no entry that stays changes (ADR 0138). A Bench line with
+    /// no key that does not move has no place to keep, so it is left out.
     static func numbering(_ slots: [Slot], moved: Set<SlotID>, digits: SortKey.DigitSource = .system) -> BoardChange {
-        let candidates = slots.indices.filter { !moved.contains(slots[$0].id) }
-        let staying = Set(longestIncreasingRun(candidates.map { slots[$0].rank }).map { candidates[$0] })
+        let slots = slots.filter { $0.key != nil || moved.contains($0.id) }
+        let keys = fillingGaps(slots.map { ($0.key, moved.contains($0.id)) }) { own, lower, upper in
+            SortKey.newKeys(own.count, between: lower, and: upper, digits)
+        }!
         var change = BoardChange()
+        for (index, key) in keys.sorted(by: { $0.key < $1.key }) {
+            switch slots[index].with(key: key) {
+            case .card(let card): change.entries.append(card)
+            case .line(let key): change.benchLine = key
+            }
+        }
+        return change
+    }
+
+    /// The one walk of the gaps (ADR 0138), on any scale of keys. `entries` are in shown order. An entry stays when it is
+    /// not `moved`, has a key, and its key is in the longest strictly increasing run of such entries; the others are
+    /// movers. `fill` gives the keys of the movers of one gap, from their own keys and the keys of the staying entries on
+    /// each side (nil at an end), and returns nil when it cannot. The result holds each entry whose key changed, by
+    /// position; nil when `fill` gave up.
+    public static func fillingGaps<Key: Comparable>(_ entries: [(key: Key?, moved: Bool)],
+                                             fill: (_ own: [Key?], _ lower: Key?, _ upper: Key?) -> [Key]?) -> [Int: Key]? {
+        let candidates = entries.indices.filter { !entries[$0].moved && entries[$0].key != nil }
+        let staying = Set(longestIncreasingRun(candidates.map { entries[$0].key! }).map { candidates[$0] })
+        var changed: [Int: Key] = [:]
         var start = 0
-        while start < slots.count {
+        while start < entries.count {
             guard !staying.contains(start) else {
                 start += 1
                 continue
             }
-            let end = (start..<slots.count).first { staying.contains($0) } ?? slots.count
-            let keys = SortKey.newKeys(end - start, between: start > 0 ? slots[start - 1].rank : nil,
-                                       and: end < slots.count ? slots[end].rank : nil, digits)
-            for (offset, key) in keys.enumerated() {
-                switch slots[start + offset].with(key: key) {
-                case .card(let card): change.entries.append(card)
-                case .line(let key): change.benchLine = key
-                }
-            }
+            let end = (start..<entries.count).first { staying.contains($0) } ?? entries.count
+            guard let keys = fill(entries[start..<end].map(\.key), start > 0 ? entries[start - 1].key : nil,
+                                  end < entries.count ? entries[end].key : nil) else { return nil }
+            for (offset, key) in keys.enumerated() where entries[start + offset].key != key { changed[start + offset] = key }
             start = end
         }
-        return change
+        return changed
     }
 
     /// The positions of the longest strictly increasing run of `keys`, in order. The run need not be next to each other.

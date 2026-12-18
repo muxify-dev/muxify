@@ -465,7 +465,7 @@ final class ProtocolWireTests: XCTestCase {
                        .fixture(id: "@2", sessionID: "$2", sessionName: "muxify", sessionPath: "/code/muxify")]
         let marks = AgentMarks([], notifications: Config.Notifications())
         let input = GoToInput(
-            board: Board(records: [ship], benchLine: TopicContents.lineAfterEveryCard, boardSessions: [logs], windows: windows, marks: marks, topics: topics),
+            board: Board(records: [ship], benchLine: nil, boardSessions: [logs], windows: windows, marks: marks, topics: topics),
             records: [ship], windows: windows, sessionPaths: ["music", "muxify"].map { SessionPath(path: "/code/" + $0, name: $0) },
             sessionMarks: marks.sessions,
             visits: [.topic(.topic("t1")): Date(timeIntervalSince1970: 1_763_090_000), .session(name: "muxify"): Date(timeIntervalSince1970: 1_763_096_400)],
@@ -493,7 +493,7 @@ final class ProtocolWireTests: XCTestCase {
                        .fixture(id: "@2", sessionID: "$2", sessionName: "muxify", sessionPath: "/home/me/code/muxify")]
         let marks = AgentMarks([], notifications: Config.Notifications())
         let input = GoToInput(
-            board: Board(records: [ship], benchLine: TopicContents.lineAfterEveryCard, boardSessions: [], windows: windows, marks: marks,
+            board: Board(records: [ship], benchLine: nil, boardSessions: [], windows: windows, marks: marks,
                          topics: Config.Topics()),
             records: [ship], windows: windows, sessionPaths: [SessionPath(path: "/home/me/code/music", name: "music")],
             sessionMarks: marks.sessions, visits: [:], current: .session(name: "api/ship"), home: "/home/me",
@@ -519,7 +519,7 @@ final class ProtocolWireTests: XCTestCase {
         above.order = 0
         below.order = 2
         let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "work", sessionActivity: 1763100000)
-        let shown = EnvironmentShown(contents: TopicContents(records: [above, below], benchLine: 1),
+        let shown = EnvironmentShown(contents: TopicContents(records: [above, below], benchLine: BenchLinePlace(order: 1)),
                                      tmux: TmuxSnapshot(windows: [window], clients: [], panes: [], serverRunning: true), config: Config())
         func request(_ id: Int, _ command: EnvironmentCommand, target: EnvironmentTarget? = nil) throws -> Data {
             try ProtocolLine.request(id: id, HostRequest.environment(EnvironmentRequest(command, target: target)))
