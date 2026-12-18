@@ -164,7 +164,7 @@ final class SortKeyTests: XCTestCase {
     }
 
     /// New Topic goes last above the Bench line, and nothing else moves. The key of the new card grows by about a digit
-    /// for each 30 Topics, not for each 2: the gap by the line is not halved each time.
+    /// for each factor of 62 in the count, not for each 2: the gap by the line is not halved each time.
     func testNewTopicsKeepTheirKeysShort() throws {
         var transaction = try board()
         var lengths: [Int: Int] = [:]
@@ -181,10 +181,9 @@ final class SortKeyTests: XCTestCase {
         XCTAssertEqual(keys.count, 1000)
         XCTAssertEqual(Set(keys).count, 1000)
         print("sort key length after 1, 10, 300, 1000 New Topics: \(lengths[1]!), \(lengths[10]!), \(lengths[300]!), \(lengths[1000]!)")
-        // About one digit for each 30 Topics (the step digit runs through the room that the random digit before it left).
-        // The middle gave 59 digits after 300.
-        XCTAssertLessThanOrEqual(lengths[300]!, 22)
-        XCTAssertLessThanOrEqual(lengths[1000]!, 50)
+        // The middle gave 59 digits after 300, and a step at the shortest length gave 11 to 15.
+        XCTAssertLessThanOrEqual(lengths[300]!, 9)
+        XCTAssertLessThanOrEqual(lengths[1000]!, 9)
     }
 
     /// Bench goes first below the line: 300 Benches of the cards that sit above it.
@@ -200,7 +199,7 @@ final class SortKeyTests: XCTestCase {
             longest = max(longest, key.rawValue.count)
         }
         print("longest sort key after 300 Benches: \(longest)")
-        XCTAssertLessThanOrEqual(longest, 22)
+        XCTAssertLessThanOrEqual(longest, 9)
     }
 
     /// Pin puts a card last among the Pinned cards: the open end above.
@@ -209,7 +208,7 @@ final class SortKeyTests: XCTestCase {
         for index in 0..<300 { try transaction.pin(.topic("seed\(index)"), true) }
         let keys = transaction.cut.pinned.compactMap(\.sortKey)
         XCTAssertEqual(keys, keys.sorted())
-        XCTAssertLessThanOrEqual(keys.map(\.rawValue.count).max()!, 22)
+        XCTAssertLessThanOrEqual(keys.map(\.rawValue.count).max()!, 9)
     }
 
     func testAPackedKeyIsNextToItsNeighborAndStaysStrictlyBetweenTheBounds() {
@@ -229,6 +228,74 @@ final class SortKeyTests: XCTestCase {
         }
         let next = SortKey.newKeys(1, between: SortKey("a1"), and: SortKey("a2"), .seeded(1), packing: .againstLower)[0]
         XCTAssertTrue(next.rawValue.hasPrefix("a1"), "\(next) is above a1 and below a2, in the room of a1")
-        XCTAssertEqual(next.rawValue.count, 5, "a1, a step digit, 2 random digits")
+        XCTAssertEqual(next.rawValue.count, 6, "a1, 2 digits of a wider counter, 2 random digits")
+    }
+
+    // MARK: - Growth by the count of cards, as the keys alone
+
+    private let farLine = SortKey("V")!
+
+    /// Keys of one card each, by the rule of New Topic, Bench and Unbench: the last key above the line, the first key
+    /// below it. Returns the longest key made.
+    private func longestKeys(_ operations: Int, seed: UInt64, _ choose: (inout UInt64) -> Int) -> Int {
+        let source = SortKey.DigitSource.seeded(seed)
+        var above: [SortKey] = [], below: [SortKey] = []
+        var longest = 0, state = seed
+        for _ in 0..<operations {
+            switch choose(&state) {
+            case 0: // New Topic
+                let key = SortKey.newKeys(1, between: above.last, and: farLine, source, packing: .againstLower)[0]
+                above.append(key); longest = max(longest, key.rawValue.count)
+            case 1 where !above.isEmpty: // Bench
+                above.removeLast()
+                let key = SortKey.newKeys(1, between: farLine, and: below.first, source, packing: .againstUpper)[0]
+                below.insert(key, at: 0); longest = max(longest, key.rawValue.count)
+            case 2 where !below.isEmpty: // Unbench
+                below.removeFirst()
+                let key = SortKey.newKeys(1, between: above.last, and: farLine, source, packing: .againstLower)[0]
+                above.append(key); longest = max(longest, key.rawValue.count)
+            default: break
+            }
+            if let last = above.last { XCTAssertLessThan(last, farLine) }
+            if let first = below.first { XCTAssertGreaterThan(first, farLine) }
+        }
+        XCTAssertEqual(above, above.sorted())
+        XCTAssertEqual(below, below.sorted())
+        return longest
+    }
+
+    func testTenThousandNewTopicsKeepTheirKeysShort() {
+        let longest = longestKeys(10_000, seed: 1) { _ in 0 }
+        print("longest sort key after 10,000 New Topics: \(longest)")
+        XCTAssertLessThanOrEqual(longest, 12)
+    }
+
+    func testTenThousandBenchesKeepTheirKeysShort() {
+        // The cards above the line are made first, so each Bench has a card to take.
+        let source = SortKey.DigitSource.seeded(2)
+        var above: [SortKey] = []
+        for _ in 0..<10_000 { above.append(SortKey.newKeys(1, between: above.last, and: farLine, source, packing: .againstLower)[0]) }
+        var below: [SortKey] = []
+        var longest = 0
+        for _ in 0..<10_000 {
+            let key = SortKey.newKeys(1, between: farLine, and: below.first, source, packing: .againstUpper)[0]
+            XCTAssertLessThan(farLine, key)
+            if let first = below.first { XCTAssertLessThan(key, first) }
+            below.insert(key, at: 0)
+            longest = max(longest, key.rawValue.count)
+        }
+        print("longest sort key after 10,000 Benches: \(longest)")
+        XCTAssertLessThanOrEqual(longest, 12)
+    }
+
+    func testTenThousandMixedNewTopicsBenchesAndUnbenchesKeepTheirKeysShort() {
+        for seed in UInt64(1)...3 {
+            let longest = longestKeys(10_000, seed: seed) { state in
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                return Int((state >> 33) % 3)
+            }
+            print("longest sort key after 10,000 mixed operations, seed \(seed): \(longest)")
+            XCTAssertLessThanOrEqual(longest, 12)
+        }
     }
 }

@@ -102,9 +102,9 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
     public enum Packing: Sendable {
         /// The middle of the gap: a move between two cards that the user picked.
         case middle
-        /// The smallest key above the lower key that keeps room above it.
+        /// The next count above the lower key, which keeps room above it.
         case againstLower
-        /// The largest key below the upper key that keeps room below it.
+        /// The next count below the upper key, which keeps room below it.
         case againstUpper
     }
 
@@ -123,34 +123,57 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
     /// The digits that random digits go after, when `packing` finds a place that fits; nil for the middle.
     private static func packed(_ packing: Packing, _ lower: SortKey?, _ upper: SortKey?) -> [Int]? {
         switch (packing, lower, upper) {
-        case (.againstUpper, let lower, let upper?): return stepDown(from: upper.values, above: lower?.values)
-        case (.againstLower, let lower?, _), (.againstUpper, let lower?, nil): return stepUp(from: lower.values, below: upper?.values)
+        case (.againstUpper, let lower, let upper?): return countingDown(from: upper.values, above: lower?.values)
+        case (.againstLower, let lower?, _), (.againstUpper, let lower?, nil): return countingUp(from: lower.values, below: upper?.values)
         default: return nil
         }
     }
 
-    /// The shortest key above `lower`, made by adding 1 to one digit of it (a missing digit counts as 0), that is below
-    /// `upper` and not a prefix of it, so digits after it still sort below `upper`.
-    private static func stepUp(from lower: [Int], below upper: [Int]?) -> [Int]? {
-        for length in 1...(max(lower.count, upper?.count ?? 0) + 3) {
-            var key = Array(lower.prefix(length)) + [Int](repeating: 0, count: max(0, length - lower.count))
-            guard key[length - 1] < base - 1 else { continue }
-            key[length - 1] += 1
-            guard let upper else { return key }
-            if key.lexicographicallyPrecedes(upper), !upper.starts(with: key) { return key }
+    /// A key's counter is the key without its 2 random digits. The next key adds 1 to the counter, as a number of the
+    /// same width with a carry, so a width serves every key of its width before the key grows. When the width is used
+    /// up, the key takes a counter of more than twice the width, under the neighbor's own digits (ADR 0138).
+    private static func countingUp(from lower: [Int], below upper: [Int]?) -> [Int]? {
+        if let next = incremented(Array(lower.dropLast(min(2, lower.count - 1)))), fits(next, below: upper) { return next }
+        let wide = lower + [Int](repeating: 0, count: max(lower.count + 2, 2 * lower.count) - lower.count - 1) + [1]
+        return fits(wide, below: upper) ? wide : nil
+    }
+
+    /// The mirror of `countingUp`: the counter loses 1, and a used-up width goes to a counter of `z` digits under the
+    /// digits of the key before the neighbor's last one.
+    private static func countingDown(from upper: [Int], above lower: [Int]?) -> [Int]? {
+        if let next = decremented(Array(upper.dropLast(min(2, upper.count - 1)))), fits(next, above: lower) { return next }
+        // A key never ends in 0, so the last digit can lose 1.
+        var wide = Array(upper.prefix(upper.count - 1)) + [upper[upper.count - 1] - 1]
+        wide += [Int](repeating: base - 1, count: max(upper.count + 3, 2 * upper.count) - upper.count)
+        return fits(wide, above: lower) ? wide : nil
+    }
+
+    /// Below `upper` and not a prefix of it, so digits after it still sort below `upper`.
+    private static func fits(_ key: [Int], below upper: [Int]?) -> Bool {
+        guard let upper else { return true }
+        return key.lexicographicallyPrecedes(upper) && !upper.starts(with: key)
+    }
+
+    private static func fits(_ key: [Int], above lower: [Int]?) -> Bool {
+        lower.map { $0.lexicographicallyPrecedes(key) } ?? true
+    }
+
+    /// The number with 1 added, of the same width; nil when every digit is the highest.
+    private static func incremented(_ digits: [Int]) -> [Int]? {
+        var digits = digits
+        for index in digits.indices.reversed() {
+            if digits[index] < base - 1 { digits[index] += 1; return digits }
+            digits[index] = 0
         }
         return nil
     }
 
-    /// The shortest prefix of `upper` with its last digit lowered by 1 that is not below `lower`, so digits after it sort
-    /// below `upper` and above `lower`.
-    private static func stepDown(from upper: [Int], above lower: [Int]?) -> [Int]? {
-        for length in 1...upper.count {
-            var key = Array(upper.prefix(length))
-            guard key[length - 1] > 0 else { continue }
-            key[length - 1] -= 1
-            if let lower, key.lexicographicallyPrecedes(lower) { continue }
-            return key
+    /// The number with 1 taken, of the same width; nil when every digit is 0.
+    private static func decremented(_ digits: [Int]) -> [Int]? {
+        var digits = digits
+        for index in digits.indices.reversed() {
+            if digits[index] > 0 { digits[index] -= 1; return digits }
+            digits[index] = base - 1
         }
         return nil
     }
