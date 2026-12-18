@@ -61,7 +61,7 @@ final class AppHarness {
     // MARK: Fixtures
 
     /// A Bench line below every card that a test makes, as the e2e records put it.
-    static let lineAfterEveryCard = 1e9
+    static let lineAfterEveryCard = BenchLinePlace(order: 1e9, sortKey: SortKey("zzzzzzzzzzzzzzzzzzzz"))
 
     /// A Topic record as `muxify topic new` writes it: its id is its title and its slug.
     static func topic(_ id: String, order: Double? = nil, pinned: Bool = false, note: String? = nil,
@@ -91,10 +91,10 @@ final class AppHarness {
         link.reloadTopics()
     }
 
-    /// A new Topic goes directly above the Bench line; a record with an order keeps it, as a script writes it.
+    /// A new Topic goes directly above the Bench line; a record with an order keeps it, with the key of that number.
     private static func put(_ record: TopicRecord, in transaction: inout TopicTransaction) throws {
         try transaction.create(record)
-        if let order = record.order { try transaction.update(record.id) { $0.order = order } }
+        if let order = record.order { try transaction.update(record.id) { $0.order = order; $0.sortKey = SortKey(legacyOrder: order) } }
     }
 
     /// A Topic with a live Session of the same name that the App Window shows.

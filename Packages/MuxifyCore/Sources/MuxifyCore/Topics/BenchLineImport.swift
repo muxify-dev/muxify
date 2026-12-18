@@ -18,17 +18,15 @@ extension TopicTable {
         }
         let zone = TopicOrder.sorted(BoardCard.all(records: records, boardSessions: boardSessions)).filter { !$0.isPinned }
         let above = cardsAboveInTheOldSections(zone, guests: guests, openPlaceOrders: openPlaces, places: places)
-        let slots = zone[..<above].map(TopicOrder.Slot.card) + [.line(.nan)] + zone[above...].map(TopicOrder.Slot.card)
-        let change = TopicOrder.numbering(slots, moved: [.line])
-        for entry in change.entries {
-            switch entry {
-            case .topic(let record):
-                try connection.execute(#"UPDATE topics SET "order" = ? WHERE id = ?"#, record.order, record.id)
-            case .session(let boardSession):
-                try connection.execute(#"UPDATE board_sessions SET "order" = ? WHERE id = ?"#, boardSession.order, boardSession.id)
+        let placed = OrderMirror.placingLine(in: zone, after: above)
+        for card in zone {
+            guard let number = placed.cards[card.id] else { continue }
+            switch card {
+            case .topic(let record): try connection.execute(#"UPDATE topics SET "order" = ? WHERE id = ?"#, number, record.id)
+            case .session(let boardSession): try connection.execute(#"UPDATE board_sessions SET "order" = ? WHERE id = ?"#, number, boardSession.id)
             }
         }
-        try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, change.benchLine!)
+        try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, placed.line)
     }
 
     /// How many of `zone`, the open cards that are not Pinned in order, the old Board showed: the count up to the last
@@ -40,7 +38,7 @@ extension TopicTable {
         var above = 0
         var pendingPlaces = openPlaceOrders.filter(\.isFinite).sorted()[...]
         for (index, card) in zone.enumerated() {
-            while let place = pendingPlaces.first, place < card.rank {
+            while let place = pendingPlaces.first, place < card.number {
                 pendingPlaces = pendingPlaces.dropFirst()
                 if free > 0 { free -= 1 }
             }

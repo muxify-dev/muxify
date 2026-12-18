@@ -85,15 +85,17 @@ public struct EnvironmentServer: Equatable {
 public struct EnvironmentState: Equatable {
     public private(set) var sessions: [String: EnvironmentSession] = [:]
     public private(set) var topics: [String: TopicRecord] = [:]
+    /// The Bench line's `order` as the wire gives it: its place as a number, for a reader that has no sort keys (ADR 0138).
     public private(set) var benchLine: Double?
     public private(set) var boardSessions: [BoardSession] = []
     public private(set) var server: EnvironmentServer?
 
     public init() {}
 
-    /// The Topic records in id order, as the state database lists them, the Board Sessions.
+    /// The Topic records in id order, as the state database lists them, the Board Sessions. The wire has no sort keys yet,
+    /// so each place is the key of its `order`, as an older Host's records are read (ADR 0138).
     public var topicContents: TopicContents {
-        TopicContents(records: topics.values.sorted { $0.id < $1.id }, benchLine: benchLine ?? TopicContents.lineAfterEveryCard,
+        TopicContents(records: topics.values.sorted { $0.id < $1.id }, benchLine: benchLine.map { BenchLinePlace(order: $0) },
                       boardSessions: boardSessions)
     }
 
@@ -129,10 +131,10 @@ public struct EnvironmentState: Equatable {
         for change in changes {
             switch change {
             case .session(let id, let session): sessions[id] = session
-            case .topic(let id, let record): topics[id] = record
+            case .topic(let id, let record): topics[id] = record?.withoutSortKey
             case .openPlaces: break
             case .benchLine(let order): benchLine = order
-            case .boardSessions(let boardSessions): self.boardSessions = boardSessions
+            case .boardSessions(let boardSessions): self.boardSessions = boardSessions.map(\.withoutSortKey)
             case .server(let server): self.server = server
             }
         }
@@ -179,14 +181,14 @@ public struct EnvironmentState: Equatable {
     public func changes(to contents: TopicContents, all: Bool = false) -> [EnvironmentChange] {
         var changes: [EnvironmentChange] = []
         let ids = Set(contents.records.map(\.id))
-        for record in contents.records where all || topics[record.id] != record {
+        for record in contents.records where all || topics[record.id] != record.withoutSortKey {
             changes.append(.topic(record.id, record))
         }
         for id in topics.keys.sorted() where !ids.contains(id) {
             changes.append(.topic(id, nil))
         }
-        if all || benchLine != contents.benchLine { changes.append(.benchLine(contents.benchLine)) }
-        if all || boardSessions != contents.boardSessions { changes.append(.boardSessions(contents.boardSessions)) }
+        if all || benchLine != contents.benchLine?.order { changes.append(.benchLine(contents.benchLine?.order)) }
+        if all || boardSessions != contents.boardSessions.map(\.withoutSortKey) { changes.append(.boardSessions(contents.boardSessions)) }
         return changes
     }
 

@@ -572,7 +572,7 @@ struct BoardModel {
     let mode: SidebarMode
     var showsToggle: Bool { topicsEnabled && sessionsEnabled }
 
-    init(records: [TopicRecord], benchLine: Double = TopicContents.lineAfterEveryCard, boardSessions: [BoardSession] = [], windows: [TmuxWindow], config: Config,
+    init(records: [TopicRecord], benchLine: SortKey? = nil, boardSessions: [BoardSession] = [], windows: [TmuxWindow], config: Config,
          selection: TopicSelection,
          location: Location? = nil,
          mode: SidebarMode = .board, groups groupsState: TopicGroupsState = TopicGroupsState(), benchShown: Bool = false,

@@ -26,8 +26,8 @@ final class TopicOrderTests: XCTestCase {
     }
 
     /// The Board with its Bench line at `line`; with none, every card is above the line.
-    private func cut(_ entries: [BoardCard], line: Double = TopicContents.lineAfterEveryCard) -> BenchLineCut<BoardCard> {
-        BenchLineCut(entries, line: line)
+    private func cut(_ entries: [BoardCard], line: Double? = nil) -> BenchLineCut<BoardCard> {
+        BenchLineCut(entries, line: line.map(SortKey.init(legacyOrder:)))
     }
 
     /// The cards in order; with a `line`, the Bench line is `|` among them.
@@ -38,7 +38,7 @@ final class TopicOrderTests: XCTestCase {
     }
 
     /// The entries that a move writes.
-    private func moving(_ id: BoardCardID, _ placement: TopicPlacement, in entries: [BoardCard], line: Double = TopicContents.lineAfterEveryCard) throws -> [BoardCard] {
+    private func moving(_ id: BoardCardID, _ placement: TopicPlacement, in entries: [BoardCard], line: Double? = nil) throws -> [BoardCard] {
         try TopicOrder.moving(id, to: placement, in: cut(entries, line: line)).entries
     }
 
@@ -363,9 +363,9 @@ final class TopicOrderTests: XCTestCase {
             XCTAssertEqual(ids(edits), [source])
             XCTAssertEqual(shown(applying(edits, to: entries)), expected)
             var original = entries.records.first { $0.id == source }!
-            original.order = edits[0].order
-            XCTAssertEqual(edits.records[0], original)
-            XCTAssertTrue(edits[0].order!.isFinite)
+            original.sortKey = edits[0].sortKey
+            XCTAssertEqual(edits.records[0], original, "a move changes only the key of the moved card")
+            XCTAssertNotNil(edits[0].sortKey)
         }
         XCTAssertTrue(try moving(.topic("a"), .before(.topic("a")), in: entries).isEmpty)
         XCTAssertTrue(try moving(.topic("a"), .before(.topic("b")), in: entries).isEmpty)
@@ -378,10 +378,9 @@ final class TopicOrderTests: XCTestCase {
             let entries = zip(["a", "b", "c", "d"], ranks).map { BoardCard.topic(record($0, order: $1)) }
             let reordered = applying(try moving(.topic("d"), .before(.topic("c")), in: entries), to: entries)
             XCTAssertEqual(shown(reordered), ["a", "b", "d", "c"])
-            XCTAssertTrue(reordered.allSatisfy { $0.order?.isFinite == true })
             for old in entries.records {
                 var expected = old
-                expected.order = reordered.records.first { $0.id == old.id }!.order
+                expected.sortKey = reordered.records.first { $0.id == old.id }!.sortKey
                 XCTAssertEqual(reordered.records.first { $0.id == old.id }, expected)
             }
         }
@@ -408,10 +407,10 @@ final class TopicOrderTests: XCTestCase {
         let extreme = [record("a", order: -.greatestFiniteMagnitude), record("b", order: .greatestFiniteMagnitude)].map(BoardCard.topic)
         let inserted = applying(TopicOrder.inserting(.topic(record("new", order: nil)), in: cut(extreme, line: 0)).entries, to: extreme)
         XCTAssertEqual(shown(inserted, line: 0), ["a", "|", "new", "b"], "first below the line")
-        XCTAssertTrue(inserted.allSatisfy { $0.order?.isFinite == true })
+        XCTAssertEqual(Set(inserted.map(\.place)).count, inserted.count, "every card has a place of its own at both ends of the numbers")
         let bottom = applying(try moving(.topic("a"), .after(.topic("b")), in: extreme, line: 0), to: extreme)
-        XCTAssertEqual(shown(bottom, line: 0), ["|", "b", "a"], "the renumber gives the line the order 0 too")
-        XCTAssertTrue(bottom.allSatisfy { $0.order?.isFinite == true })
+        XCTAssertEqual(shown(bottom, line: 0), ["|", "b", "a"])
+        XCTAssertEqual(Set(bottom.map(\.place)).count, bottom.count)
     }
 
     func testANewBoardSessionGoesDirectlyAboveTheLineAndMovesAsAnUnpinnedTopic() throws {

@@ -324,18 +324,19 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         }
         let recorder = start()
         try await settle(recorder, controlClients: 1)
-        let before = try XCTUnwrap(external.read().benchLine)
+        let before = try XCTUnwrap(external.read().benchLine?.order)
 
         // As `muxify board bench-line up` moves it: another process.
         try external.write { $0.raiseBenchLine() }
         await eventually("no event of a move of the Bench line") { recorder.keys.contains("bench_line") }
         guard case .benchLine(let order)? = recorder.items.joined().last(where: { $0.key == "bench_line" }) else { return XCTFail("no bench_line event") }
-        XCTAssertEqual(order, try external.read().benchLine)
+        XCTAssertEqual(order, try external.read().benchLine?.order)
         XCTAssertNotEqual(order, before)
 
         var state = EnvironmentState()
         state.apply(recorder.items.flatMap { $0 })
-        XCTAssertEqual(state.topicContents.benchLine, order, "a subscriber's contents hold the stored line")
+        XCTAssertEqual(state.topicContents.benchLine?.order, order, "a subscriber's contents hold the stored line")
+        XCTAssertEqual(state.topicContents.benchLine?.place, order.map(SortKey.init(legacyOrder:)))
     }
 
     func testTheListenerSitsInTheSessionTmuxPicksThenFollowsTheMarkedClientWhereverItSwitches() async throws {
@@ -1068,7 +1069,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         try await eventually("the Board Session was not imported") { try store.read().boardSessions.count == 1 }
         let boardSession = try XCTUnwrap(store.read().boardSessions.first)
         let contents = try store.read()
-        XCTAssertEqual(TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
+        XCTAssertEqual(TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine?.place)
             .above.map(\.id), [.topic("upper"), .topic("lower"), .session(boardSession.id)],
                        "its old order of 1, between the two Topics, has no place here: it is last above the Bench line")
         XCTAssertEqual(boardSession.name, "notes")

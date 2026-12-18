@@ -35,12 +35,14 @@ public enum StateDatabase {
         TopicTable.boardSessionPinsMigration,
         TopicTable.benchLineMigration,
         CommandRunTable.migration,
+        TopicTable.sortKeyMigration,
     ]
 
     /// The one-time imports, run after `migrations` on every open.
     static let imports: [Import] = [
         TopicTable.importRecordsFile,
         TopicTable.importBenchLine,
+        { connection, _, _ in try TopicTable.importSortKeys(connection) },
         WorktreeTable.importRecordFiles,
         BrowserHistoryTable.importFile,
     ]
@@ -63,8 +65,10 @@ public enum StateDatabase {
 
     /// Opens `paths.stateDatabase`, creating the state folder and the file when they are missing, and brings the
     /// schema up to date.
-    public static func open(_ paths: MuxifyPaths) throws -> SQLiteConnection {
-        try open(paths, migrations: migrations, imports: imports)
+    ///
+    /// `onOpen` runs last, in the transaction of the migrations and imports, so what it reads is the state that they left.
+    public static func open(_ paths: MuxifyPaths, onOpen: @escaping (SQLiteConnection) throws -> Void = { _ in }) throws -> SQLiteConnection {
+        try open(paths, migrations: migrations, imports: imports + [{ connection, _, _ in try onOpen(connection) }])
     }
 
     /// `report` takes the problem lines of the imports; by default they go to `reportProblem`, each once.
@@ -106,8 +110,12 @@ final class StateConnection: @unchecked Sendable {
     let paths: MuxifyPaths
     private let lock = NSRecursiveLock()
     private var connection: SQLiteConnection?
+    private let onOpen: (SQLiteConnection) throws -> Void
 
-    init(paths: MuxifyPaths) { self.paths = paths }
+    init(paths: MuxifyPaths, onOpen: @escaping (SQLiteConnection) throws -> Void = { _ in }) {
+        self.paths = paths
+        self.onOpen = onOpen
+    }
 
     /// Nil without a connection when `creating` is false and there is no state folder yet, so a read creates nothing.
     func use<T>(creating: Bool, _ body: (SQLiteConnection) throws -> T) throws -> T? {
@@ -115,7 +123,7 @@ final class StateConnection: @unchecked Sendable {
         defer { lock.unlock() }
         if connection == nil {
             guard creating || FileManager.default.fileExists(atPath: paths.state.path) else { return nil }
-            connection = try StateDatabase.open(paths)
+            connection = try StateDatabase.open(paths, onOpen: onOpen)
         }
         return try body(connection!)
     }

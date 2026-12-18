@@ -523,7 +523,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
     /// The Topics above and below the Bench line in the state database.
     private func benchSides() throws -> (above: [String], below: [String]) {
         let contents = try TopicStore(paths: paths).read()
-        let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine)
+        let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine?.place)
         func ids(_ cards: [BoardCard]) -> [String] { cards.compactMap { if case .topic(let id) = $0.id { id } else { nil } } }
         return (ids(cut.above), ids(cut.below))
     }
@@ -669,8 +669,13 @@ final class HostServerTests: DescriptorCheckedTestCase {
         await eventually("the older Mac got no lock_order for the Board Session") { older.lastOrder(of: work) == order }
         await eventually("the newer Mac got no first item") { newer.events(of: work) > 0 }
 
-        try TopicStore(paths: paths).write { $0.boardSessions[0].order = order + 5 }
-        await eventually("a move of the Board Session sent the older Mac no new lock_order") { older.lastOrder(of: work) == order + 5 }
+        // Another card above the line, then the Board Session after it: the Host keeps `order` as the card's place, which is
+        // what an older Mac reads as `lock_order`.
+        try TopicStore(paths: paths).write { try $0.create(TopicRecord(id: "other", title: "Other")) }
+        try TopicStore(paths: paths).write { try $0.move(.session("g1"), to: .after(.topic("other"))) }
+        let movedOrder = try XCTUnwrap(TopicStore(paths: paths).read().boardSessions.first).order
+        XCTAssertNotEqual(movedOrder, order, "the move changed the order that the older Mac reads")
+        await eventually("a move of the Board Session sent the older Mac no new lock_order") { older.lastOrder(of: work) == movedOrder }
         let moved = older.events(of: work)
         try TopicStore(paths: paths).write { $0.takeOffBoard("g1") }
         await eventually("a Board Session that left the Board left the older Mac its lock_order") {

@@ -1,19 +1,16 @@
 import Foundation
 
-/// The Topic records, the Bench line's order and the Board Sessions at one moment.
+/// The Topic records, the Bench line's place and the Board Sessions at one moment.
 public struct TopicContents: Equatable, Sendable {
     /// The Topic records, in id order.
     public var records: [TopicRecord]
-    /// The stored order of the Bench line (ADR 0106).
-    public var benchLine: Double
+    /// The Bench line (ADR 0106, 0138). Nil for a reader that has none stored yet, as before a Mac's first `bench_line`
+    /// event: every card is above the line then.
+    public var benchLine: BenchLinePlace?
     /// The Board Sessions, live or Dormant, in id order.
     public var boardSessions: [BoardSession] = []
 
-    /// The Bench line's order for a reader that has none stored yet, as before a Mac's first `bench_line` event: after
-    /// every card, so every card is above the line.
-    public static let lineAfterEveryCard = Double.greatestFiniteMagnitude
-
-    public init(records: [TopicRecord], benchLine: Double = lineAfterEveryCard, boardSessions: [BoardSession] = []) {
+    public init(records: [TopicRecord], benchLine: BenchLinePlace? = nil, boardSessions: [BoardSession] = []) {
         self.records = records
         self.benchLine = benchLine
         self.boardSessions = boardSessions
@@ -29,11 +26,14 @@ public struct TopicStore: Sendable {
     /// the transaction of the records, so the row is there exactly when the records changed. Nil in the app.
     public let request: PendingRequest?
     private let database: StateConnection
+    private let watch: BoardWatch
 
     public init(paths: MuxifyPaths, request: PendingRequest? = nil) {
         self.paths = paths
         self.request = request
-        database = StateConnection(paths: paths)
+        let watch = BoardWatch()
+        self.watch = watch
+        database = StateConnection(paths: paths) { watch.saw(try watch.look($0)) }
     }
 
     public enum Failure: Error, CustomStringConvertible {
@@ -48,10 +48,22 @@ public struct TopicStore: Sendable {
         }
     }
 
-    /// The records, the Bench line and the Board Sessions as the database has them now. Without a state folder there is nothing
-    /// to read, and the read creates nothing.
+    /// The records, the Bench line and the Board Sessions as the database has them now, with their keys in step with an
+    /// older build's write (`BoardWatch`). Without a state folder there is nothing to read, and the read creates nothing.
     public func read() throws -> TopicContents {
-        try database.use(creating: false) { try TopicTable.contents($0) } ?? TopicContents(records: [])
+        try database.use(creating: false) { connection in
+            if try watch.hasChanged(connection) {
+                do {
+                    watch.saw(try connection.transaction {
+                        try TopicTable.importSortKeys(connection)
+                        return try watch.look(connection)
+                    })
+                } catch let error as SQLiteError where error.isBusy {
+                    // A writer holds the file: show the Board as it is, and the next read or write catches up.
+                }
+            }
+            return try TopicTable.contents(connection)
+        } ?? TopicContents(records: [])
     }
 
     /// Moves whenever another connection, in this process or another, commits a change to the database, and stays
@@ -70,7 +82,8 @@ public struct TopicStore: Sendable {
     @discardableResult
     public func write<T>(_ body: (inout TopicTransaction) throws -> T) throws -> T {
         try database.use(creating: true) { connection in
-            try connection.transaction {
+            let (result, look) = try connection.transaction {
+                if try watch.hasChanged(connection) { try TopicTable.importSortKeys(connection) }
                 let start = try TopicTable.contents(connection)
                 var transaction = TopicTransaction(records: start.records)
                 transaction.boardSessions = start.boardSessions
@@ -79,8 +92,10 @@ public struct TopicStore: Sendable {
                 try TopicTable.save(from: start, to: TopicContents(records: transaction.records, benchLine: transaction.benchLine,
                                                                    boardSessions: transaction.boardSessions), connection)
                 if let request { try RequestTable.start(request, now: Date(), connection) }
-                return result
+                return (result, try watch.look(connection))
             }
+            watch.saw(look)
+            return result
         }!
     }
 
@@ -96,8 +111,8 @@ public struct TopicTransaction {
     public private(set) var records: [TopicRecord]
     /// The Board Sessions, live or Dormant, which share the records' order.
     public internal(set) var boardSessions: [BoardSession] = []
-    /// The stored order of the Bench line, which shares the records' order.
-    public internal(set) var benchLine = TopicContents.lineAfterEveryCard
+    /// The Bench line, which shares the records' order.
+    public internal(set) var benchLine: BenchLinePlace?
 
     init(records: [TopicRecord]) {
         self.records = records
@@ -119,7 +134,7 @@ public struct TopicTransaction {
     }
 
     /// The Board as the order operations take it.
-    var cut: BenchLineCut<BoardCard> { BenchLineCut(entries, line: benchLine) }
+    var cut: BenchLineCut<BoardCard> { BenchLineCut(entries, line: benchLine?.place) }
 
     /// Adds a new Topic directly above the Bench line. In the place of the Board Session `replacedSession`, whose card
     /// leaves the Board, it takes that card's place: among the Pinned cards, above the line, or below it. A Pinned
@@ -132,6 +147,7 @@ public struct TopicTransaction {
         if let replaced = boardSessions.first(where: { $0.id == replacedSession }) {
             var placed = record
             placed.order = replaced.order
+            placed.sortKey = replaced.sortKey
             placed.isPinned = replaced.isPinned
             return put(BoardChange([.topic(placed)], endedSessions: [replaced.id]))
         }
@@ -282,7 +298,7 @@ public struct TopicTransaction {
             if let index = boardSessions.firstIndex(where: { $0.id == boardSession.id }) { boardSessions[index] = boardSession }
             else { boardSessions.append(boardSession) }
         }
-        if let order = change.benchLine { benchLine = order }
+        if let key = change.benchLine { benchLine = BenchLinePlace(order: benchLine?.order ?? 0, sortKey: key) }
         boardSessions.removeAll { change.endedSessions.contains($0.id) }
     }
 }

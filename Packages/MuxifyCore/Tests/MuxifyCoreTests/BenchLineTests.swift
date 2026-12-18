@@ -127,9 +127,10 @@ final class BenchLineTests: XCTestCase {
         XCTAssertEqual(sidebar(board), "a b c |", "with no card below it, Lower changes nothing")
     }
 
-    /// The order of each card, by name: what a move of the line must not change when space exists.
-    private func cardOrders(_ transaction: TopicTransaction) -> [String: Double] {
-        Dictionary(uniqueKeysWithValues: transaction.records.map { ($0.id, $0.order ?? .nan) })
+    /// The place of each card, by name: what a move of the line must not change. Its `order` mirror is tested with the
+    /// import (`SortKeyImportTests`) and in `TopicStoreTests`.
+    private func cardOrders(_ transaction: TopicTransaction) -> [String: SortKey] {
+        Dictionary(uniqueKeysWithValues: transaction.entries.map { (name($0), $0.place) })
     }
 
     func testRaiseAndLowerChangeOnlyTheLineWhenAnOrderFitsBetweenItsNeighbours() throws {
@@ -150,17 +151,18 @@ final class BenchLineTests: XCTestCase {
         XCTAssertEqual(cardOrders(board), before)
     }
 
-    func testTheLineRenumbersTheCardsOnlyWhenNoOrderFitsBetweenItsNeighbours() {
+    func testTheLineNeverChangesACardEvenWhenNoNumberFitsBetweenItsNeighbours() {
         var a = TopicRecord(id: "a", title: "a"), b = TopicRecord(id: "b", title: "b"), c = TopicRecord(id: "c", title: "c")
         a.order = 1
         b.order = 1.nextUp
         c.order = 6
         var board = TopicTransaction(records: [a, b, c])
-        board.benchLine = 5
+        board.benchLine = BenchLinePlace(order: 5)
+        let before = cardOrders(board)
         XCTAssertEqual(sidebar(board), "a b | c")
         board.raiseBenchLine()
-        XCTAssertEqual(sidebar(board), "a | b c", "no order fits between two neighbouring orders, so the cards are renumbered")
-        XCTAssertEqual(Set(cardOrders(board).values).count, 3)
+        XCTAssertEqual(sidebar(board), "a | b c", "a key fits between the keys of two neighbouring numbers")
+        XCTAssertEqual(cardOrders(board), before)
     }
 
     func testMoveTheLineAfterACard() throws {
@@ -230,7 +232,7 @@ final class BenchLineTests: XCTestCase {
         var board = transaction("a b | c d")
         try board.bench(.topic("a"))
         XCTAssertEqual(sidebar(board), "b | a c d")
-        XCTAssertEqual(board.benchLine, 2, "Bench writes only the card: the line keeps its order")
+        XCTAssertEqual(board.benchLine?.place, SortKey(legacyOrder: 2), "Bench writes only the card: the line keeps its place")
     }
 
     /// Move Up and Move Down count the line as a neighbor: a step past it moves the card across.
@@ -258,12 +260,12 @@ final class BenchLineTests: XCTestCase {
     }
 
     /// What the transaction writes for `body`: each card's order and the line's, by name, for the entries that changed.
-    private func writes(_ transaction: TopicTransaction, _ body: (inout TopicTransaction) throws -> Void) rethrows -> [String: Double] {
+    private func writes(_ transaction: TopicTransaction, _ body: (inout TopicTransaction) throws -> Void) rethrows -> [String: SortKey] {
         var after = transaction
         try body(&after)
-        func orders(_ transaction: TopicTransaction) -> [String: Double] {
-            var orders = Dictionary(uniqueKeysWithValues: transaction.entries.map { (name($0), $0.order ?? .nan) })
-            orders["|"] = transaction.benchLine
+        func orders(_ transaction: TopicTransaction) -> [String: SortKey] {
+            var orders = cardOrders(transaction)
+            orders["|"] = transaction.benchLine?.place
             return orders
         }
         let before = orders(transaction)
@@ -292,17 +294,17 @@ final class BenchLineTests: XCTestCase {
                        "the order that the Board Session carries is ignored: it gets the order of its place")
     }
 
-    func testTheCardsAreRenumberedOnlyWhenNoOrderFitsAboveTheLine() throws {
+    func testNoCardIsRenumberedWhenAKeyFitsAboveTheLine() throws {
         var a = TopicRecord(id: "a", title: "a"), b = TopicRecord(id: "b", title: "b"), c = TopicRecord(id: "c", title: "c")
         a.order = 1
         b.order = 1.nextUp
         c.order = 6
         var board = TopicTransaction(records: [a, b, c])
-        board.benchLine = 5
+        board.benchLine = BenchLinePlace(order: 5)
         try board.create(TopicRecord(id: "new", title: "new"))
         XCTAssertEqual(sidebar(board), "a b new | c", "no order fits between 1.nextUp and the line at 5? one does, so the line and c stay")
         XCTAssertEqual(board.records.first { $0.id == "c" }?.order, 6)
-        XCTAssertEqual(board.benchLine, 5)
+        XCTAssertEqual(board.benchLine?.place, SortKey(legacyOrder: 5))
     }
 
     func testALegacyBoardSessionImportLandsLastAboveTheLineWhateverItsOldOrder() {

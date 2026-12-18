@@ -187,7 +187,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
     public init(contents: TopicContents, tmux: TmuxSnapshot, topics: Config.Topics, notifications: Config.Notifications,
                 tabs: ((TmuxWindow) -> [TabSummary])? = nil, listsAgents: Bool = false) {
         let marks = AgentMarks(tmux.agents, notifications: notifications)
-        let list = Board(records: contents.records, benchLine: contents.benchLine, boardSessions: contents.boardSessions, windows: tmux.windows,
+        let list = Board(records: contents.records, benchLine: contents.benchLine?.place, boardSessions: contents.boardSessions, windows: tmux.windows,
                               marks: marks, topics: topics)
         let firsts = TopicSessionOrder.firstWindows(tmux.windows, record: nil, order: topics.sessionOrder)
         func topic(of window: TmuxWindow) -> String? {

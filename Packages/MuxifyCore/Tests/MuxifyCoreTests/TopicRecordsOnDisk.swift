@@ -18,7 +18,10 @@ extension MuxifyPaths {
     }
 
     /// Inserts a row for each record, as another writer does.
-    func seedTopicRecords(_ records: TopicRecord...) throws {
+    func seedTopicRecords(_ records: TopicRecord...) throws { try seedTopicRecords(records) }
+
+    /// Inserts the rows in one open of the database, so no import runs between them.
+    func seedTopicRecords(_ records: [TopicRecord]) throws {
         try withStateDatabase { connection in
             for record in records {
                 func json<T: Encodable>(_ value: T) throws -> String { String(decoding: try JSONEncoder().encode(value), as: UTF8.self) }

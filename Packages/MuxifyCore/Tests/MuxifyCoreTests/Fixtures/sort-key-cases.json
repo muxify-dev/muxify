@@ -1,0 +1,42 @@
+{
+  "about": "The cases of the Board's string sort key (Muxify desktop ADR 0138). Each between case: the key strictly between lower and upper (null is an open end), by the midpoint digit method, in the digits 0-9A-Za-z in byte order. Each seed case: the first key of a card from the seconds since 1970 of its creation, newest first. Each legacy case: the key of an order that an older Muxify wrote as a number. The phone runs the same cases.",
+  "between": [
+    {"lower": null, "upper": null, "expected": "V"},
+    {"lower": null, "upper": "V", "expected": "F"},
+    {"lower": "V", "upper": null, "expected": "k"},
+    {"lower": "a1", "upper": "a2", "expected": "a1V"},
+    {"lower": "a1", "upper": "a1V", "expected": "a1F"},
+    {"lower": "a1V", "upper": "a2", "expected": "a1k"},
+    {"lower": "1", "upper": "2", "expected": "1V"},
+    {"lower": "1", "upper": "11", "expected": "10V"},
+    {"lower": "1", "upper": "1V", "expected": "1F"},
+    {"lower": "z", "upper": null, "expected": "zV"},
+    {"lower": "zz", "upper": null, "expected": "zzV"},
+    {"lower": null, "upper": "1", "expected": "0V"},
+    {"lower": null, "upper": "01", "expected": "00V"},
+    {"lower": "0V", "upper": "1", "expected": "0k"},
+    {"lower": "V", "upper": "W", "expected": "VV"},
+    {"lower": "V", "upper": "V1", "expected": "V0V"},
+    {"lower": "Vz", "upper": "W", "expected": "VzV"},
+    {"lower": "A", "upper": "B", "expected": "AV"},
+    {"lower": "zzz", "upper": "zzzz1", "expected": "zzzU"},
+    {"lower": "1", "upper": "10001", "expected": "10000V"}
+  ],
+  "seeds": [
+    {"seconds": 0, "expected": "7vCK9oV"},
+    {"seconds": 1, "expected": "7vCK9nV"},
+    {"seconds": 1700000000, "expected": "649IUyV"},
+    {"seconds": 1700000001, "expected": "649IUxV"},
+    {"seconds": 1800000000, "expected": "5xNhvkV"},
+    {"seconds": 7258118400, "expected": "000000V"},
+    {"seconds": 9999999999, "expected": "000000V"},
+    {"seconds": -5, "expected": "7vCK9oV"}
+  ],
+  "legacy": [
+    {"order": 0, "expected": "AzL8n0Y58m8V"},
+    {"order": 1, "expected": "GTg5L7D8yq8V"},
+    {"order": 2, "expected": "GU0iBVp7iACV"},
+    {"order": -1, "expected": "5V0CEtt1Ii7V"},
+    {"order": 0.5, "expected": "GTLSUibAFW4V"}
+  ]
+}
