@@ -11,6 +11,9 @@ public struct SortKey: Hashable, Comparable, Sendable, Codable, CustomStringConv
     static let base = digits.count
     private static let middle = digits[base / 2]
 
+    /// The longest key that a peer may put a card at (ADR 0139): the Host's own keys stay far shorter (ADR 0138).
+    public static let longestPut = 64
+
     /// A key from its text; nil when the text is empty, ends in `0`, or has a character that is not a digit.
     public init?(_ rawValue: String) {
         guard let last = rawValue.utf8.last, last != Self.digits[0], rawValue.utf8.allSatisfy(Self.digits.contains) else { return nil }

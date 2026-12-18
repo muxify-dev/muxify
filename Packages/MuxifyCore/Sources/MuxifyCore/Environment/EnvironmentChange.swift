@@ -211,12 +211,32 @@ public struct EnvironmentState: Equatable {
         if all || benchLine != contents.benchLine?.order || lineKey != contents.benchLine?.sortKey {
             changes.append(.benchLine(contents.benchLine?.order, key: contents.benchLine?.sortKey))
         }
-        let sessionKeys = contents.boardSessions.reduce(into: [BoardCardID: SortKey]()) { $0[.session($1.id)] = $1.sortKey }
-        if all || boardSessions != contents.boardSessions.map(\.withoutSortKey)
-            || cardKeys.filter({ if case .session = $0.key { true } else { false } }) != sessionKeys {
+        if all || boardSessions != contents.boardSessions.map(\.withoutSortKey) || sessionKeys != Self.sessionKeys(of: contents.boardSessions) {
             changes.append(.boardSessions(contents.boardSessions))
         }
         return changes
+    }
+
+    private var sessionKeys: [BoardCardID: SortKey] { cardKeys.filter { if case .session = $0.key { true } else { false } } }
+
+    private static func sessionKeys(of boardSessions: [BoardSession]) -> [BoardCardID: SortKey] {
+        boardSessions.reduce(into: [:]) { $0[.session($1.id)] = $1.sortKey }
+    }
+
+    /// `changes` without those that only change a sort key, to be called before `apply`. The wire carries no key, so a
+    /// subscriber has what such an event says (ADR 0139); the keyed `snapshot` reads the key from the state, not from the event.
+    public func withoutKeyOnlyChanges(_ changes: [EnvironmentChange]) -> [EnvironmentChange] {
+        changes.filter { change in
+            switch change {
+            case .topic(let id, let record?):
+                !(topics[id] == record.withoutSortKey && cardKeys[.topic(id)] != record.sortKey)
+            case .benchLine(let order, let key):
+                !(benchLine == order && lineKey != key)
+            case .boardSessions(let next):
+                !(boardSessions == next.map(\.withoutSortKey) && sessionKeys != Self.sessionKeys(of: next))
+            default: true
+            }
+        }
     }
 
     /// `changes` as a client that declared `board` but not `bench-line` reads them: without the `bench_line` event, which

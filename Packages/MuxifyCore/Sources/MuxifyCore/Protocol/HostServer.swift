@@ -566,6 +566,7 @@ final class HostEnvironment: @unchecked Sendable {
     /// change goes as an event of its own key, which replaces an unsent one.
     private func receive(_ changes: [EnvironmentChange]) {
         let lockOrders = state.lockOrders
+        let onWire = state.withoutKeyOnlyChanges(changes)
         state.apply(changes)
         let first = !hasState
         hasState = true
@@ -573,7 +574,7 @@ final class HostEnvironment: @unchecked Sendable {
             let socket = socket
             DispatchQueue.global(qos: .utility).async { socket.noteOption(server.browserSocket, serverRunning: server.isRunning) }
         }
-        let sent = first ? state.all : changes
+        let sent = first ? state.all : onWire
         for id in subscribers.keys.sorted() {
             send((forms[id] ?? .withoutBoard).events(sent, state: state, lockOrdersBefore: lockOrders), to: id, first: first)
         }

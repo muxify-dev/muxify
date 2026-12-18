@@ -571,6 +571,10 @@ public struct EnvironmentRequest: Codable, Hashable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decode(Int.self, forKey: .version)
         command = try values.decode(EnvironmentCommand.self, forKey: .command)
+        if case .putCard(let key) = command, key.rawValue.count > SortKey.longestPut {
+            throw DecodingError.dataCorruptedError(forKey: .command, in: values,
+                                                   debugDescription: "a put_card key is at most \(SortKey.longestPut) characters")
+        }
         target = try values.decodeIfPresent(EnvironmentTarget.self, forKey: .target)
         caller = try values.decodeIfPresent(TopicCaller.self, forKey: .caller)
         expectedSessionIDs = try values.decodeIfPresent([String].self, forKey: .expectedSessionIDs)

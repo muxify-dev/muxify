@@ -657,6 +657,36 @@ final class HostServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(try benchSides().above, ["a", "c", "b"], "c is above the line now: its key is before the line's")
     }
 
+    func testAChangeOfAKeyOnlySendsNoEventToAPeerWithoutSortKeysAndTheNewSnapshotToOneWithIt() async throws {
+        try makeBoardOfThree()
+        let records = try TopicStore(paths: paths).read().records
+        let (a, b) = (records.first { $0.id == "a" }!.sortKey, records.first { $0.id == "b" }!.sortKey)
+        let keyed = try await connect(capabilities: ["snapshot", "board", "bench-line", "sort-keys"])
+        let benchLine = try await connect(capabilities: ["board", "bench-line"])
+        let inPlay = try await connect(capabilities: ["board"])
+        let keyedShown = subscribeSnapshot(keyed, as: JSONValue.self)
+        let peers = [subscribe(benchLine), subscribe(inPlay)]
+        await eventually("no first items") { !keyedShown.items.isEmpty && peers.allSatisfy { !$0.items.isEmpty } }
+        for peer in peers { try await settle(peer) }
+
+        // A key that moves no card, and the same put again, which writes nothing.
+        let nudged = SortKey.between(a, b)
+        for _ in 0..<2 {
+            _ = try await keyed.call(HostRequest.environment(EnvironmentRequest(.putCard(key: nudged), target: .topic(.id("a")))),
+                                     as: EnvironmentResponse.self)
+        }
+        await eventually("the keyed snapshot did not follow the key") { keys(in: keyedShown.items.last).above.first == nudged.rawValue }
+        for peer in peers { try await settle(peer) }
+        for peer in peers {
+            XCTAssertTrue(peer.keys.isDisjoint(with: ["topic a", "bench_line", "board_sessions"]), "a key-only change reached a peer: \(peer.keys)")
+        }
+
+        // A key that moves a card is an event that these peers get.
+        _ = try await keyed.call(HostRequest.environment(EnvironmentRequest(.putCard(key: SortKey("zz")!), target: .topic(.id("a")))),
+                                 as: EnvironmentResponse.self)
+        await eventually("a move did not reach a peer") { peers.allSatisfy { $0.keys.contains("topic a") } }
+    }
+
     func testAPutCardNeedsSortKeysAndANewKeyOrABadOneIsRefusedAtTheBoundary() async throws {
         try makeBoardOfThree()
         let request = EnvironmentRequest(.putCard(key: SortKey("zz")!), target: .topic(.id("a")))
@@ -678,7 +708,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
             .object(["environment": .object(["version": .integer(2), "command": .object(["put_card": .object(["key": .string(key)])]),
                                              "target": .object(["topic": .object(["id": .string("a")])])])])
         }
-        for bad in ["", "ab0", "a-b", "é"] {
+        for bad in ["", "ab0", "a-b", "é", String(repeating: "1", count: 65)] {
             do {
                 _ = try await client.call(raw(bad), as: EnvironmentResponse.self)
                 XCTFail("the key \(bad) is not a sort key")
@@ -687,6 +717,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
             }
         }
         XCTAssertEqual(try TopicStore(paths: paths).read(), before, "a bad key changed the Board")
+        _ = try await client.call(raw(String(repeating: "1", count: 64)), as: EnvironmentResponse.self)
         _ = try await client.call(raw("zz"), as: EnvironmentResponse.self)
         XCTAssertEqual(try benchSides().below, ["c", "a"], "a key past the line is the Bench")
     }
