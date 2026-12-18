@@ -3,7 +3,7 @@ import Foundation
 /// The `order` number that an older build and an older peer sort by, kept in step with the sort keys (ADR 0138). Each
 /// write of the order passes through here, so that `order` stays the card's place as a number: the Pinned cards in one
 /// scale, and the other cards and the Bench line in another.
-public enum OrderMirror {
+package enum OrderMirror {
     /// `contents` with the `order` of each open card and of the Bench line in the shown order of the keys. A card whose
     /// key this write changed is a mover, and the walk of the gaps (`TopicOrder.fillingGaps`) gives it a number between
     /// its staying neighbors, keeping its own when that fits.
@@ -29,6 +29,18 @@ public enum OrderMirror {
         return result
     }
 
+    /// The numbers for `zone`, the open cards that are not Pinned in order, and for the Bench line placed after the first
+    /// `above` of them, on the scale of the cards' own numbers: the walk gives the line, a stored number that is not
+    /// finite or out of order gets one too, and a gap that no number fits renumbers the zone 0, 1, 2… Each card whose
+    /// number changes is in `cards`.
+    package static func placingLine(in zone: [BoardCard], after above: Int) -> (cards: [BoardCardID: Double], line: Double) {
+        let entries = zone[..<above].map { (key: Optional($0.number), moved: false) } + [(key: nil, moved: true)]
+            + zone[above...].map { (key: Optional($0.number), moved: false) }
+        let numbers = TopicOrder.fillingGaps(entries, fill: fill) ?? Dictionary(uniqueKeysWithValues: entries.indices.map { ($0, Double($0)) })
+        let cards = zone.enumerated().compactMap { index, card in numbers[index < above ? index : index + 1].map { (card.id, $0) } }
+        return (Dictionary(uniqueKeysWithValues: cards), numbers[above]!)
+    }
+
     struct Entry {
         var id: TopicOrder.SlotID
         var number: Double?
@@ -47,7 +59,7 @@ public enum OrderMirror {
 
     /// The numbers of the entries of one gap: their own when those already fit, else evenly spread between the bounds;
     /// nil when no finite numbers fit.
-    public static func fill(_ own: [Double?], _ lower: Double?, _ upper: Double?) -> [Double]? {
+    static func fill(_ own: [Double?], _ lower: Double?, _ upper: Double?) -> [Double]? {
         if own.allSatisfy({ $0 != nil }), fits(own.map { $0! }, lower, upper) { return own.map { $0! } }
         let numbers: [Double]
         let count = own.count

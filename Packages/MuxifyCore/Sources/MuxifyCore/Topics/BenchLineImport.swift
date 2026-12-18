@@ -19,20 +19,16 @@ extension TopicTable {
         }
         let zone = TopicOrder.sorted(BoardCard.all(records: records, boardSessions: boardSessions)).filter { !$0.isPinned }
         let above = cardsAboveInTheOldSections(zone, guests: guests, openPlaceOrders: openPlaces, places: places)
-        // The line has no number yet; the shared walk (`TopicOrder.fillingGaps`) gives it one between its neighbors, and a
-        // number to each card whose own is not in order.
-        let entries = zone[..<above].map { (key: Optional($0.number), moved: false) } + [(key: nil, moved: true)]
-            + zone[above...].map { (key: Optional($0.number), moved: false) }
-        let numbers = TopicOrder.fillingGaps(entries, fill: OrderMirror.fill)
-            ?? Dictionary(uniqueKeysWithValues: entries.indices.map { ($0, Double($0)) })
-        for (index, card) in zone.enumerated() {
-            guard let number = numbers[index < above ? index : index + 1] else { continue }
+        // The line has no number yet; `OrderMirror.placingLine` gives it one between its neighbors.
+        let placed = OrderMirror.placingLine(in: zone, after: above)
+        for card in zone {
+            guard let number = placed.cards[card.id] else { continue }
             switch card {
             case .topic(let record): try connection.execute(#"UPDATE topics SET "order" = ? WHERE id = ?"#, number, record.id)
             case .session(let boardSession): try connection.execute(#"UPDATE board_sessions SET "order" = ? WHERE id = ?"#, number, boardSession.id)
             }
         }
-        try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, numbers[above]!)
+        try connection.execute(#"INSERT INTO bench_line ("order") VALUES (?)"#, placed.line)
     }
 
     /// How many of `zone`, the open cards that are not Pinned in order, the old Board showed: the count up to the last

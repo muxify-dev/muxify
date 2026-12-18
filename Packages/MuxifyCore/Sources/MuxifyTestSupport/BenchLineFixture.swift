@@ -14,18 +14,14 @@ public struct BenchLineFixture {
         self.boardSessions = boardSessions
         let zone = TopicOrder.sorted(BoardCard.all(records: records, boardSessions: boardSessions)).filter { !$0.isPinned }
         let index = min(max(above, 0), zone.count)
-        func order(_ card: BoardCard) -> Double? { card.order.flatMap { $0.isFinite ? $0 : nil } ?? 0 }
-        // The shared walk, with the line as the one entry that has no number.
-        let entries = zone[..<index].map { (key: order($0), moved: false) } + [(key: nil, moved: true)]
-            + zone[index...].map { (key: order($0), moved: false) }
-        let numbers = TopicOrder.fillingGaps(entries, fill: OrderMirror.fill) ?? Dictionary(uniqueKeysWithValues: entries.indices.map { ($0, Double($0)) })
-        for (position, card) in zone.enumerated() {
-            guard let number = numbers[position < index ? position : position + 1] else { continue }
+        let placed = OrderMirror.placingLine(in: zone, after: index)
+        for card in zone {
+            guard let number = placed.cards[card.id] else { continue }
             switch card {
             case .topic(let record): self.records[self.records.firstIndex { $0.id == record.id }!].order = number
             case .session(let session): self.boardSessions[self.boardSessions.firstIndex { $0.id == session.id }!].order = number
             }
         }
-        benchLine = BenchLinePlace(order: numbers[index]!)
+        benchLine = BenchLinePlace(order: placed.line)
     }
 }

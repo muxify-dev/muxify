@@ -13,5 +13,5 @@ public struct BenchLinePlace: Equatable, Sendable {
     }
 
     /// The place as the sort reads it: the sort key, or the key of the number.
-    public var place: SortKey { sortKey ?? SortKey(legacyOrder: order) }
+    public var place: SortKey { SortKey.place(key: sortKey, order: order) }
 }
