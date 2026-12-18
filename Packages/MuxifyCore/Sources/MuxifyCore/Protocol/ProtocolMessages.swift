@@ -105,6 +105,10 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// The `tasks` item of a Pane's `subscribe { conversation }` (ADR 0137): the background shells and Monitors that run now,
     /// of the Pane's Agent and of its sub-agents. A client that did not declare it gets no list, and counts no task.
     case tasks
+    /// The sort keys of the Board (ADR 0139): `sort_key` on each card of the `snapshot` item and in the `unpinned` form
+    /// of the Bench line, and the `put_card` request, which puts a card at a key. A client that did not declare it gets
+    /// neither key, and its `put_card` is answered `unsupported`. It implies `bench-line`: a client declares both.
+    case sortKeys = "sort-keys"
 }
 
 /// The `kind` of a frame.
@@ -305,10 +309,11 @@ public enum HostRequest: Codable, Equatable, Sendable {
     case say(ConversationSay)
 
     /// Every capability that the client must have declared for the server to serve this request: `capability`, and
-    /// `topic-windows` for a `new_window` with a `directory`.
+    /// `topic-windows` for a `new_window` with a `directory`, and `sort-keys` and `bench-line` for a `put_card`.
     public var capabilities: [HostCapability] {
         var needed = capability.map { [$0] } ?? []
         if case .environment(let request) = self, case .newWindow(_, .some) = request.command { needed.append(.topicWindows) }
+        if case .environment(let request) = self, case .putCard = request.command { needed += [.sortKeys, .benchLine] }
         return needed
     }
 

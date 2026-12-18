@@ -30,11 +30,11 @@ public struct EnvironmentShown: Codable, Equatable, Sendable {
     }
 
     /// The `snapshot` item of the Environment that `contents` and `tmux` show, under `config`. `tabs` gives each
-    /// Window its Browser Tabs, and `listsAgents` its Agents.
+    /// Window its Browser Tabs, and `listsAgents` its Agents. `withSortKeys` gives each card its key (ADR 0139).
     public init(contents: TopicContents, tmux: TmuxSnapshot, config: Config, tabs: ((TmuxWindow) -> [TabSummary])? = nil,
-                listsAgents: Bool = false) {
+                listsAgents: Bool = false, withSortKeys: Bool = false) {
         self.init(snapshot: EnvironmentSnapshot(contents: contents, tmux: tmux, topics: config.topics, notifications: config.notifications,
-                                                tabs: tabs, listsAgents: listsAgents),
+                                                tabs: tabs, listsAgents: listsAgents, withSortKeys: withSortKeys),
                   sidebar: Sidebar(config.sidebar))
     }
 

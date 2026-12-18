@@ -12,7 +12,8 @@ public enum EnvironmentChange: Equatable {
     case openPlaces
     /// The stored order of the Bench line (ADR 0106), or nil while none is stored. Only to a client that declared
     /// `bench-line`: an older one does not know the key (`EnvironmentState.boardClientChanges`).
-    case benchLine(Double?)
+    /// `key` is the line's sort key (ADR 0139): the publisher's events carry it in this process, and the wire has none.
+    case benchLine(Double?, key: SortKey? = nil)
     /// The Board Sessions, live or Dormant.
     case boardSessions([BoardSession])
     /// The server as a whole: its Clients, the last Window, whether it runs, its socket and home.
@@ -89,8 +90,21 @@ public struct EnvironmentState: Equatable {
     public private(set) var benchLine: Double?
     public private(set) var boardSessions: [BoardSession] = []
     public private(set) var server: EnvironmentServer?
+    /// The sort keys that the events of this process carried (ADR 0139). The wire has none, so a state that a peer's
+    /// events made has none, and `topics` and `boardSessions` hold no key either, so that a Mac reads the order only.
+    private var cardKeys: [BoardCardID: SortKey] = [:]
+    private var lineKey: SortKey?
 
     public init() {}
+
+    /// `topicContents` with the sort keys that the events carried, for the `snapshot` of a client that declared `sort-keys`.
+    public var keyedContents: TopicContents {
+        var contents = topicContents
+        for index in contents.records.indices { contents.records[index].sortKey = cardKeys[.topic(contents.records[index].id)] }
+        for index in contents.boardSessions.indices { contents.boardSessions[index].sortKey = cardKeys[.session(contents.boardSessions[index].id)] }
+        contents.benchLine?.sortKey = lineKey
+        return contents
+    }
 
     /// The Topic records in id order, as the state database lists them, the Board Sessions. The wire has no sort keys yet,
     /// so each place is the key of its `order`, as an older Host's records are read (ADR 0138).
@@ -131,10 +145,17 @@ public struct EnvironmentState: Equatable {
         for change in changes {
             switch change {
             case .session(let id, let session): sessions[id] = session
-            case .topic(let id, let record): topics[id] = record?.withoutSortKey
+            case .topic(let id, let record):
+                topics[id] = record?.withoutSortKey
+                cardKeys[.topic(id)] = record?.sortKey
             case .openPlaces: break
-            case .benchLine(let order): benchLine = order
-            case .boardSessions(let boardSessions): self.boardSessions = boardSessions.map(\.withoutSortKey)
+            case .benchLine(let order, let key):
+                benchLine = order
+                lineKey = key
+            case .boardSessions(let boardSessions):
+                self.boardSessions = boardSessions.map(\.withoutSortKey)
+                cardKeys = cardKeys.filter { if case .topic = $0.key { true } else { false } }
+                for session in boardSessions { cardKeys[.session(session.id)] = session.sortKey }
             case .server(let server): self.server = server
             }
         }
@@ -181,14 +202,20 @@ public struct EnvironmentState: Equatable {
     public func changes(to contents: TopicContents, all: Bool = false) -> [EnvironmentChange] {
         var changes: [EnvironmentChange] = []
         let ids = Set(contents.records.map(\.id))
-        for record in contents.records where all || topics[record.id] != record.withoutSortKey {
+        for record in contents.records where all || topics[record.id] != record.withoutSortKey || cardKeys[.topic(record.id)] != record.sortKey {
             changes.append(.topic(record.id, record))
         }
         for id in topics.keys.sorted() where !ids.contains(id) {
             changes.append(.topic(id, nil))
         }
-        if all || benchLine != contents.benchLine?.order { changes.append(.benchLine(contents.benchLine?.order)) }
-        if all || boardSessions != contents.boardSessions.map(\.withoutSortKey) { changes.append(.boardSessions(contents.boardSessions)) }
+        if all || benchLine != contents.benchLine?.order || lineKey != contents.benchLine?.sortKey {
+            changes.append(.benchLine(contents.benchLine?.order, key: contents.benchLine?.sortKey))
+        }
+        let sessionKeys = contents.boardSessions.reduce(into: [BoardCardID: SortKey]()) { $0[.session($1.id)] = $1.sortKey }
+        if all || boardSessions != contents.boardSessions.map(\.withoutSortKey)
+            || cardKeys.filter({ if case .session = $0.key { true } else { false } }) != sessionKeys {
+            changes.append(.boardSessions(contents.boardSessions))
+        }
         return changes
     }
 

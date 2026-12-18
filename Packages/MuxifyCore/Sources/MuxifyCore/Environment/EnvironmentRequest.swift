@@ -409,6 +409,11 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// Moves the card of the target's Topic, or of the target's Board Session, one card up or down in the list of the cards
     /// with its Pin (the Bench line is a neighbour), or next to another card.
     case moveCard(CardMove)
+    /// Puts the card of the target's Topic or Board Session at this sort key (ADR 0139), on the scale of every Host. A key
+    /// below or at the Bench line's is above the line, a key past it is on the Bench, as a move across the line puts the
+    /// card there. A Pinned card stays Pinned and moves among the Pinned cards. A key that another card has gives a key
+    /// right after that card. Needs a client that declared `sort-keys`.
+    case putCard(key: SortKey)
     /// Moves the Bench line (ADR 0106). A Board Session that goes below it leaves the Board. It takes no target. Needs a
     /// client that declared `bench-line`.
     case moveBenchLine(BenchLineMove)
@@ -469,6 +474,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
         case killSession = "kill_session"
         case pin, unpin
         case moveCard = "move_card"
+        case putCard = "put_card"
         case chooseInPlay = "choose_in_play"
         case chooseUnbenched = "choose_unbenched"
         case moveBenchLine = "move_bench_line"

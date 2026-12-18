@@ -780,13 +780,20 @@ final class HostEnvironment: @unchecked Sendable {
     /// Each client gets the form of its `BoardForm`, so a change that its form does not show sends it nothing.
     private func sendSnapshot(first: Int? = nil) {
         guard hasState, let config = snapshotConfig, let tmux = state.snapshot else { return }
-        let whole = EnvironmentShown(contents: state.topicContents, tmux: tmux, config: config, tabs: tabs.reader(history: config.browser.history),
-                                     listsAgents: true)
+        let tabs = tabs.reader(history: config.browser.history)
+        let plain = EnvironmentShown(contents: state.topicContents, tmux: tmux, config: config, tabs: tabs, listsAgents: true)
+        // The keys cost a second view, so it is made only while a client that declared `sort-keys` subscribes.
+        let keyed = snapshotSubscribers.keys.contains { forms[$0] == .sortKeys }
+            ? EnvironmentShown(contents: state.keyedContents, tmux: tmux, config: config, tabs: tabs, listsAgents: true, withSortKeys: true) : nil
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         var shown: [BoardForm: WireView] = [:]
         var changed: [BoardForm: Bool] = [:]
         for form in BoardForm.allCases {
+            guard let whole = form == .sortKeys ? keyed : plain else {
+                lastShown[form] = nil
+                continue
+            }
             let view = form.shown(whole)
             guard let data = try? encoder.encode(view) else { return }
             shown[form] = view

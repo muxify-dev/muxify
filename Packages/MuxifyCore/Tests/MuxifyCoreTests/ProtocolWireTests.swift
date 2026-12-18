@@ -509,6 +509,40 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    /// The sort keys (`sort-keys`, ADR 0139), pinned in `19-sort-keys`. A client that declared the capability gets a `sort_key`
+    /// on each card of the `snapshot` and one on `unpinned` for the Bench line, and asks "put this card at this key" with
+    /// `put_card`. A client without it gets the snapshot as before, with no key anywhere, and `put_card` is refused for it.
+    private func sortKeysFrames() throws -> [Data] {
+        var pinned = TopicRecord(id: "t0", title: "Pinned"), above = TopicRecord(id: "t1", title: "Ship"), below = TopicRecord(id: "t2", title: "Fix")
+        pinned.isPinned = true
+        pinned.order = 0; pinned.sortKey = SortKey("1")
+        above.order = 1; above.sortKey = SortKey("3k")
+        below.order = 3; below.sortKey = SortKey("5m")
+        let window = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "work", sessionActivity: 1763100000)
+        func shown(keys: Bool) -> EnvironmentShown {
+            EnvironmentShown(contents: TopicContents(records: [pinned, above, below], benchLine: BenchLinePlace(order: 2, sortKey: SortKey("4"))),
+                             tmux: TmuxSnapshot(windows: [window], clients: [], panes: [], serverRunning: true), config: Config(), withSortKeys: keys)
+        }
+        let refusal = ProtocolError(.unsupported, "this client did not declare the capability sort-keys")
+        func put(_ id: Int, _ key: String, _ topic: String) throws -> Data {
+            try ProtocolLine.request(id: id, HostRequest.environment(EnvironmentRequest(.putCard(key: SortKey(key)!), target: .topic(.id(topic)))))
+        }
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase", "subagents", "tasks", "sort-keys"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["snapshot", "board", "bench-line", "sort-keys"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.snapshot)),
+            try ProtocolLine.item(id: 1, shown(keys: true)),
+            try put(2, "2V", "t2"),
+            try ProtocolLine.ok(id: 2, EnvironmentResponse.changed(TopicChange(topicID: "t2"))),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["snapshot", "board", "bench-line"])),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.snapshot)),
+            try ProtocolLine.item(id: 1, shown(keys: false)),
+            try put(2, "2V", "t2"),
+            ProtocolLine.error(id: 2, refusal),
+        ]
+    }
+
     /// The movable Bench line (`bench-line`), pinned in `7-bench-line`. The Mac declares the capability and gets the stored
     /// order of the line as an event, with the snapshot's `bench_line` form in `unpinned`. It unbenches a card, moves the
     /// line up, down and after a card, and chooses the cards above it. A refusal names the line.
@@ -961,7 +995,7 @@ final class ProtocolWireTests: XCTestCase {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
                                                    "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                   "subagents", "tasks"])
+                                                   "subagents", "tasks", "sort-keys"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -1124,7 +1158,9 @@ final class ProtocolWireTests: XCTestCase {
         XCTAssertEqual(TopicFailure.Kind.cardNotAboveLine.rawValue, "card_not_above_line")
         XCTAssertEqual(TopicFailure.Kind.cardNotBelowLine.rawValue, "card_not_below_line")
         XCTAssertTrue(TopicFailure(kind: .cardNotBelowLine, phase: .nothingChanged, message: "m").isRefusal, "the ledger keeps a refusal")
-        XCTAssertEqual(BoardForm(declared: { _ in true }), .benchLine)
+        XCTAssertEqual(BoardForm(declared: { _ in true }), .sortKeys)
+        XCTAssertEqual(BoardForm(declared: { $0 == .benchLine || $0 == .board }), .benchLine)
+        XCTAssertEqual(BoardForm(declared: { $0 == .sortKeys }), .withoutBoard, "a put needs the line")
         XCTAssertEqual(BoardForm(declared: { $0 == .board }), .inPlay)
         XCTAssertEqual(BoardForm(declared: { _ in false }), .withoutBoard)
     }
@@ -1269,10 +1305,10 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(18), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(19), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
                                                                       "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
-                                                                      "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path"])
+                                                                      "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path", "19-sort-keys"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1289,7 +1325,13 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try goToPathFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try sortKeysFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                let keyed = String(decoding: lines[3], as: UTF8.self), plain = String(decoding: lines[8], as: UTF8.self)
+                XCTAssertTrue(keyed.contains("\"sort_key\":\"3k\"") && keyed.contains("\"sort_key\":\"4\""), keyed)
+                XCTAssertFalse(plain.contains("sort_key"), "a client without sort-keys gets no key")
+            }
+            if folder.lastPathComponent == "18-go-to-path" {
+                XCTAssertEqual(lines, try goToPathFrames().map { $0.dropLast() }, "the Go to rows' messages still encode as pinned")
                 let rows = try XCTUnwrap(try ProtocolFrame.decode(lines[3])).outcome(GoToAnswer.self).get().rows
                 XCTAssertEqual(rows.map(\.kind), ["topic", "session-path", "session"])
                 XCTAssertEqual(rows.map(\.path), [nil, "/home/me/code/music", "/home/me/code/muxify"],

@@ -51,7 +51,7 @@ extension EnvironmentChange: Codable {
             try values.encode(id, forKey: .topic)
             try values.encode(record, forKey: .value)
         case .openPlaces: try values.encode([JSONValue](), forKey: .openPlaces)
-        case .benchLine(let order): try values.encode(order, forKey: .benchLine)
+        case .benchLine(let order, _): try values.encode(order, forKey: .benchLine)
         case .boardSessions(let boardSessions): try values.encode(boardSessions, forKey: .boardSessions)
         case .server(let server): try values.encode(server, forKey: .server)
         }
