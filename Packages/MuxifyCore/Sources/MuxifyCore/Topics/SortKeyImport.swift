@@ -18,15 +18,24 @@ extension TopicTable {
             guard case .topic(let record) = card, let seconds = record.createdAt.flatMap(seconds) else { return nil }
             return SortKey(seconds: seconds)
         }
-        var keys: [TopicOrder.SlotID: SortKey] = [:]
-        for ids in [shown.pinned.map { TopicOrder.SlotID.card($0.id) },
-                    shown.above.map { .card($0.id) } + [.line] + shown.below.map { .card($0.id) }] {
-            let entries = ids.map { (key: key(of: $0), moved: false) }
-            let changed = TopicOrder.fillingGaps(entries) { own, lower, upper in
-                SortKey.newKeys(own.count, between: lower, and: upper, digits)
-            }!
-            for (index, id) in ids.enumerated() { keys[id] = changed[index] ?? entries[index].key }
+        // One key serves one card, in the Pinned cards and in the rest: a key that the first walk gave is no input of the
+        // second, and a key that the second gives again is drawn again.
+        func walk(_ ids: [TopicOrder.SlotID], taken: Set<SortKey>) -> [TopicOrder.SlotID: SortKey] {
+            let entries = ids.map { (key: key(of: $0).flatMap { taken.contains($0) ? nil : $0 }, moved: false) }
+            var keys: [SortKey] = []
+            var attempts = 0
+            repeat {
+                let changed = TopicOrder.fillingGaps(entries) { own, lower, upper in
+                    SortKey.newKeys(own.count, between: lower, and: upper, digits)
+                }!
+                keys = entries.indices.map { changed[$0] ?? entries[$0].key! }
+                attempts += 1
+            } while attempts < 16 && keys.contains(where: taken.contains)
+            return Dictionary(uniqueKeysWithValues: zip(ids, keys))
         }
+        let pinned = walk(shown.pinned.map { TopicOrder.SlotID.card($0.id) }, taken: [])
+        let keys = pinned.merging(walk(shown.above.map { .card($0.id) } + [.line] + shown.below.map { .card($0.id) },
+                                       taken: Set(pinned.values))) { first, _ in first }
         var end = start
         for index in end.records.indices { end.records[index].sortKey = keys[.card(.topic(end.records[index].id))] ?? end.records[index].sortKey }
         for index in end.boardSessions.indices {

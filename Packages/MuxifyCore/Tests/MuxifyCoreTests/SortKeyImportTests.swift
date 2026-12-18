@@ -80,6 +80,22 @@ final class SortKeyImportTests: XCTestCase {
         assertKeysAndOrderAgree(contents)
     }
 
+    /// A Pinned card and a card that is not Pinned, made in the same second, have the same seed: the first import gives
+    /// each card its own key.
+    func testAPinnedAndAnUnpinnedCardOfOneSecondGetDifferentKeysAtTheFirstOpen() throws {
+        let c = try oldDatabase()
+        let created = "2026-04-01T10:00:00Z"
+        try topic(c, "u1", order: 1, created: created)
+        try topic(c, "u2", order: 2, created: created)
+        try topic(c, "p1", order: 3, created: created, pinned: true)
+        try topic(c, "p2", order: 4, created: created, pinned: true)
+        try c.execute(#"INSERT INTO bench_line ("order") VALUES (5)"#)
+        let contents = try TopicStore(paths: paths).read()
+        XCTAssertEqual(shown(contents), "📌p1 📌p2 u1 u2 |")
+        assertKeysAndOrderAgree(contents)
+        XCTAssertEqual(Set(contents.records.compactMap(\.sortKey)).count, 4)
+    }
+
     func testTheKeysSortAsTheNumbersDidNotMerelyAsTheCardsWithoutKeys() throws {
         try legacyBoard(try oldDatabase())
         let contents = try TopicStore(paths: paths).read()
