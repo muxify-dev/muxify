@@ -1569,10 +1569,11 @@ final class WorkspaceStore {
     @ObservationIgnored private var activationObserver: Any?
     @ObservationIgnored private var deactivationObserver: Any?
     @ObservationIgnored private var started = false
-    /// The one way to the Active Environment's machine: made when the Environment is chosen, and retired when it
-    /// changes. Its facts are always there; its commands go only while `isLinked`.
+    /// The one way to the Active Environment's machine: `links` makes it when the Environment is chosen, and retires it
+    /// when it changes. Its facts are always there; its commands go only while `isLinked`.
     private(set) var link: EnvironmentLink
-    @ObservationIgnored private let makeLink: (RemoteEnvironment?) -> EnvironmentLink
+    /// Where this App Window's links come from and go back to, which the app owns.
+    @ObservationIgnored private let links: AppWindowLinks
     /// Whether the link connected, so commands may go through it.
     @ObservationIgnored private var isLinked = false
     @ObservationIgnored private var linkSubscription: EnvironmentSubscription?
@@ -1612,7 +1613,6 @@ final class WorkspaceStore {
     /// did not change: after connecting, and when a Command Palette opened.
     @ObservationIgnored private var findsSessionPathsOnConfig = false
     @ObservationIgnored private var isShuttingDown = false
-    @ObservationIgnored private let connectionCleanup = ConnectionCleanup()
     @ObservationIgnored var onSelectEnvironment: ((String?) -> Void)?
     @ObservationIgnored var onNewAppWindow: (() -> Void)?
     @ObservationIgnored var onOpenSettings: (() -> Void)?
@@ -1638,21 +1638,19 @@ final class WorkspaceStore {
     /// cards and what the Sidebar shows. The app passes `.standard`; a test, a suite of its own.
     @ObservationIgnored private let defaults: UserDefaults
 
-    /// `link` makes the link to an Active Environment; nil makes the app's, on `scheduler`. A store test passes a fake.
+    /// `links` makes the link to each Active Environment and retires it. A store test passes links that answer a fake.
     init(configStore: ConfigStore, environment: RemoteEnvironment? = nil, browserHistory: BrowserHistory = .shared,
          defaults: UserDefaults = .standard, visitStore: VisitStore, gitReads: GitReadCaches = GitReadCaches(),
-         scheduler: any Scheduler = SystemScheduler.shared, terminals: Terminals = .ghostty,
-         link makeLink: ((RemoteEnvironment?) -> EnvironmentLink)? = nil) {
+         scheduler: any Scheduler = SystemScheduler.shared, terminals: Terminals = .ghostty, links: AppWindowLinks) {
         self.scheduler = scheduler
         self.terminals = terminals
-        let makeLink = makeLink ?? { EnvironmentLinks.make($0, scheduler: scheduler) }
         palette = CommandPalette(scheduler: scheduler)
         pills = Pills(scheduler: scheduler)
         hintHold = HintHold(scheduler: scheduler)
         self.configStore = configStore
         self.gitReads = gitReads
-        self.makeLink = makeLink
-        link = makeLink(environment)
+        self.links = links
+        link = links.link(for: environment)
         self.browserHistory = browserHistory
         self.defaults = defaults
         self.visitStore = visitStore
@@ -1769,7 +1767,7 @@ final class WorkspaceStore {
         // A link never changes target: the new Environment gets a new one. A link made by a transition that is still
         // waiting for the old one's cleanup never connected, so it is dropped.
         let oldLink = link
-        link = makeLink(next)
+        link = links.link(for: next)
         startPolling()
         attachmentStatusID = UUID()
         attachmentStatus = nil
@@ -1789,9 +1787,7 @@ final class WorkspaceStore {
         terminal = nil
         terminalHost.show(nil)
         clearServerState()
-        connectionCleanup.run(retire: { oldLink.retire(flushing: flush) },
-                              closeSurface: { oldTerminal?.close() },
-                              cleanup: { oldLink.cleanup() }) { [weak self] in
+        links.retire(oldLink, flushing: flush, closingSurface: { oldTerminal?.close() }) { [weak self] in
             guard let self else { return }
             self.isTransitioning = false
             guard self.started, !self.isShuttingDown else { return }
@@ -1890,7 +1886,7 @@ final class WorkspaceStore {
     private func fallBack(_ reason: HostServerUnavailable) {
         topicsUnavailableReason = reason
         Diagnostics.report("Host Server: \(environmentName): Sessions only: \(reason.reason)")
-        guard let next = link.sessionsOnlyLink() else { return }
+        guard let next = links.sessionsOnlyLink(replacing: link) else { return }
         generation = UUID()
         // The new generation drops the completions of the reads and commands still out, which would end these and the
         // Router's intents; the next read finds the Client where it is.
@@ -1955,7 +1951,7 @@ final class WorkspaceStore {
     /// state here, then wait asynchronously for every owned transport to close.
     func shutdown(completion: @escaping () -> Void) {
         receiveHintInput(.reset)
-        guard !isShuttingDown else { connectionCleanup.whenFinished(completion); return }
+        guard !isShuttingDown else { links.whenRetired(completion); return }
         isShuttingDown = true
         started = false
         pollsWhenNeeded = false
@@ -1986,10 +1982,8 @@ final class WorkspaceStore {
         isLinked = false
         terminal = nil
         terminalHost.show(nil)
-        connectionCleanup.run(retire: { oldLink.retire(flushing: flush) },
-                              closeSurface: { oldTerminal?.close() },
-                              cleanup: { oldLink.cleanup() })
-        connectionCleanup.whenFinished(completion)
+        links.retire(oldLink, flushing: flush, closingSurface: { oldTerminal?.close() })
+        links.whenRetired(completion)
     }
 
     /// Sends a command through the link. Its reply belongs to the link that sent it, never to whatever

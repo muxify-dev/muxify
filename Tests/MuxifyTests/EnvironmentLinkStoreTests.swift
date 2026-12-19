@@ -33,7 +33,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
     func testWithTwoAppWindowsOnlyTheKeyOneAsksItsPublisherToWriteColourReports() throws {
         let links = [FakeEnvironmentLink(), FakeEnvironmentLink()]
         let stores = links.map { link in
-            WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+            WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         }
         let light = TerminalTheme(background: NSColor(srgbRed: 0xfb / 255, green: 0xf1 / 255, blue: 0xc7 / 255, alpha: 1),
                                   foreground: NSColor(srgbRed: 0x3c / 255, green: 0x38 / 255, blue: 0x36 / 255, alpha: 1))
@@ -59,7 +59,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let clock = VirtualScheduler(now: Date(timeIntervalSinceReferenceDate: 1000))
         let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(),
-                                   scheduler: clock) { _ in link }
+                                   scheduler: clock, links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         store.setWritesColourReports(true)
 
@@ -91,7 +91,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let clock = VirtualScheduler(now: Date(timeIntervalSinceReferenceDate: 1000))
         let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(),
-                                   scheduler: clock) { _ in link }
+                                   scheduler: clock, links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         store.setWritesColourReports(true)
 
@@ -107,7 +107,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let clock = VirtualScheduler(now: Date(timeIntervalSinceReferenceDate: 1000))
         let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(),
-                                   scheduler: clock) { _ in link }
+                                   scheduler: clock, links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         store.setWritesColourReports(false)
 
@@ -125,7 +125,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
 
     func testAnActionWhoseFeatureTheLinkLacksIsHiddenFromTheCommandPalette() {
         let link = FakeEnvironmentLink(features: .all)
-        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         XCTAssertTrue(store.palette.commands.contains(.newTopic))
         XCTAssertTrue(store.palette.commands.contains(.installExtensions))
 
@@ -134,14 +134,14 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         XCTAssertTrue(store.palette.commands.contains(.installExtensions), "Install Extensions asks only whether it is this Mac")
 
         let remote = FakeEnvironmentLink(isOnThisMac: false, features: .all)
-        let remoteStore = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in remote }
+        let remoteStore = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in remote })
         XCTAssertTrue(remoteStore.palette.commands.contains(.newTopic), "an Environment that serves Topics offers them")
         XCTAssertFalse(remoteStore.palette.commands.contains(.installExtensions))
     }
 
     func testAHostWithoutBenchLineGetsNoRaiseLowerLineDragOrChooseUnbenched() {
         let link = FakeEnvironmentLink(isOnThisMac: false, features: [.topics, .git, .worktrees])
-        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         var first = TopicRecord(id: "a", title: "A"), second = TopicRecord(id: "b", title: "B")
         (first.order, second.order) = (0, 1)
@@ -161,11 +161,11 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         var links: [FakeEnvironmentLink] = []
         let box = RemoteEnvironment(name: "box", host: "box", username: "user")
         // The Config names no Remote Environment, so reconciling moves the App Window to Local.
-        let store = WorkspaceStore(configStore: configStore(), environment: box, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { environment in
+        let store = WorkspaceStore(configStore: configStore(), environment: box, defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { environment in
             let link = FakeEnvironmentLink(isOnThisMac: environment == nil, features: environment == nil ? .all : [.git])
             links.append(link)
             return link
-        }
+        })
         store.startLinkForTesting()
         XCTAssertEqual(links.count, 1)
         XCTAssertTrue(links[0].isConnected)
@@ -192,7 +192,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let first = [TopicRecord(id: "a", title: "A"), TopicRecord(id: "b", title: "B")]
         link.initial = [.topics(TopicContents(records: first, benchLine: BenchLinePlace(order: 1)))]
-        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         XCTAssertEqual(store.records, [], "nothing shows before the store subscribes")
 
         store.startLinkForTesting()
@@ -221,7 +221,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let sessionsOnly = FakeEnvironmentLink(isOnThisMac: false, features: [])
         host.fallback = sessionsOnly
         let store = WorkspaceStore(configStore: configStore(), environment: box, defaults: isolatedDefaults(), visitStore: isolatedVisits(),
-                                   scheduler: scheduler) { _ in host }
+                                   scheduler: scheduler, links: AppWindowLinks { _ in host })
         store.startLinkForTesting()
         host.send(.topics(TopicContents(records: [TopicRecord(id: "a", title: "A")])))
         return (store, host, sessionsOnly)
@@ -363,7 +363,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
 
     /// A store on a Remote Environment's link, connected by the link's first read.
     private func connectedRemoteStore(_ link: FakeEnvironmentLink, local: String = "") throws -> WorkspaceStore {
-        let store = WorkspaceStore(configStore: try configStore(text: local), environment: box, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: try configStore(text: local), environment: box, defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         link.send(.snapshot(snapshot([window("@1")])))
         return store
@@ -400,7 +400,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         XCTAssertEqual(link.configReloads, 2, "Reload Config reads the Config again")
 
         let local = FakeEnvironmentLink()
-        let localStore = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in local }
+        let localStore = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in local })
         localStore.startLinkForTesting()
         localStore.reloadConfig()
         XCTAssertEqual(local.configReloads, 0, "this Mac's Config is the ConfigStore's, which reloads itself")

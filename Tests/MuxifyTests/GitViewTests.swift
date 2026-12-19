@@ -2930,7 +2930,7 @@ final class GitViewKeysTests: XCTestCase {
     }
 
     func testAFailedHeadReadDoesNotMarkAFolderOutsideARepository() {
-        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(), visitStore: isolatedVisits())
+        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: .app())
         let folder = store.homeDirectory + "/notes"
         XCTAssertNil(store.isRepository(folder))
         store.recordHeadRead(.unknown, of: folder)
@@ -2953,7 +2953,7 @@ final class GitViewKeysTests: XCTestCase {
     }
 
     func testToggleGitViewWithNoWindowOpensNothingAndSaysNothing() {
-        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(), visitStore: isolatedVisits())
+        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: .app())
         store.toggleGitView()
         XCTAssertNil(store.currentGitView)
         XCTAssertNil(store.pills.shown)
@@ -2961,7 +2961,7 @@ final class GitViewKeysTests: XCTestCase {
     }
 
     func testEachWindowKeepsItsOwnGitView() {
-        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(), visitStore: isolatedVisits())
+        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: .app())
         let first = store.gitView(for: "@1")
         XCTAssertTrue(store.gitView(for: "@1") === first)
         XCTAssertFalse(store.gitView(for: "@2") === first)
@@ -3490,7 +3490,7 @@ final class GitViewPartsTests: XCTestCase {
             addTeardownBlock { [path] in try? FileManager.default.removeItem(atPath: path) }
         }
         let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(),
-                                   visitStore: isolatedVisits()) { _ in link }
+                                   visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         let tty = "/dev/ttys042"
         link.send(.snapshot(TmuxSnapshot(windows: [.fixture(path: "/repo")], clients: [TmuxClient(tty: tty, sessionID: "$1", windowID: "@1")],
@@ -4156,7 +4156,7 @@ final class GitViewSharedReadsTests: XCTestCase {
             return try await withCheckedThrowingContinuation { self.held.append((link, read, $0)) }
         }
         let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(),
-                                   visitStore: isolatedVisits(), gitReads: caches) { _ in link }
+                                   visitStore: isolatedVisits(), gitReads: caches, links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         sendClient(on: window, link)
         return (store, link)
@@ -4382,7 +4382,7 @@ final class GitViewNavigationTests: XCTestCase {
             }
         }
         let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify/config.yaml"), defaults: isolatedDefaults(),
-                                   visitStore: isolatedVisits()) { _ in link }
+                                   visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         let tty = "/dev/ttys042"
         link.send(.snapshot(TmuxSnapshot(windows: [.fixture(path: "/repo")], clients: [TmuxClient(tty: tty, sessionID: "$1", windowID: "@1")],

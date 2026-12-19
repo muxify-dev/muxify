@@ -89,7 +89,7 @@ final class ReopenAtLaunchTests: XCTestCase {
             // Reopen at launch answers once per Environment name in a process, so each store has a name of its own.
             let environment = RemoteEnvironment(name: "reopen-\(UUID().uuidString)", host: "box", username: "user")
             let store = WorkspaceStore(configStore: ConfigStore(path: path), environment: environment, defaults: isolatedDefaults(),
-                                       visitStore: isolatedVisits()) { _ in link }
+                                       visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
             store.startLinkForTesting()
             if reopens {
                 await eventually("the launch did not Reopen the Dormant Topic") { !link.requests.isEmpty && !store.changingTopic }
@@ -120,7 +120,7 @@ final class ReopenAtLaunchTests: XCTestCase {
         }
         let environment = RemoteEnvironment(name: "reopen-\(UUID().uuidString)", host: "box", username: "user")
         let store = WorkspaceStore(configStore: ConfigStore(path: path), environment: environment, defaults: isolatedDefaults(),
-                                   visitStore: isolatedVisits()) { _ in link }
+                                   visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         var alerts: [String] = []
         store.showAlert = { _, text in alerts.append(text) }
         store.startLinkForTesting()

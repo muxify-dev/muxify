@@ -48,7 +48,7 @@ final class AppHarness {
         history = BrowserHistory(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"), writeDelay: 0)
         store = WorkspaceStore(configStore: ConfigStore(path: configPath), browserHistory: history, defaults: test.isolatedDefaults(),
                                visitStore: test.isolatedVisits(), scheduler: clock,
-                               terminals: Terminals(theme: { nil }, failure: { nil }, make: { FakeTerminal(launch: $0, tmux: tmux) })) { [link] _ in link }
+                               terminals: Terminals(theme: { nil }, failure: { nil }, make: { FakeTerminal(launch: $0, tmux: tmux) }), links: AppWindowLinks { [link] _ in link })
         store.start()
         // ConfigStore turns the app's one Browser History on and off; this one follows the Config the same way.
         history.setEnabled(store.config.browser.history)
