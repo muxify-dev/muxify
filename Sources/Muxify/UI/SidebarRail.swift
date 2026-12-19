@@ -141,7 +141,7 @@ struct SidebarRail: View {
         switch item {
         case .card(let row): boardCell(row, hint: hint, board: board)
         case .environmentCard(let card):
-            // A card of another shown Environment (ADR 0141): a click opens that Environment's App Window.
+            // A card of another shown Environment (ADR 0141): a click goes there in this App Window (ADR 0142).
             RailCell(hint: hint, title: card.title, mark: card.mark, selected: false, go: { store.go(to: card) }) { _ in
                 Button("Go to Topic") { store.go(to: card) }
             }

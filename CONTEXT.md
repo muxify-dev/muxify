@@ -16,7 +16,7 @@ An Environment on another machine, presented in the local Muxify app. Its Topics
 _Avoid_: remote Session, SSH session (when you mean the Environment)
 
 **Shown Environment**:
-An Environment whose Topic cards the App Window's Board shows. The App Window's own Environment is always shown. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in grey at the start of its details line, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141.
+An Environment whose Topic cards the App Window's Board shows. The App Window's own Environment is always shown. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in grey at the start of its details line, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141. Hiding a Shown Environment closes the Terminal the App Window kept for it.
 _Avoid_: merged board, multi-host view, attached Environment (when you mean shown)
 
 **Order hold**:
@@ -48,7 +48,7 @@ The Host CLI serving one Remote App Window, or one phone, over that client's SSH
 _Avoid_: daemon, agent, remote server, helper
 
 **Active Environment**:
-The Environment shown in an App Window. Each App Window has one Active Environment.
+The Environment of the App Window's Location, which its Terminal shows. Each App Window has one Active Environment. When the Location goes to a card of another Shown Environment, that Environment becomes the Active Environment, and the App Window keeps the old one's Terminal for the next visit.
 _Avoid_: current host, active workspace
 
 ### tmux
@@ -409,7 +409,7 @@ A native macOS Muxify window, with its own Active Environment, Location, termina
 _Avoid_: instance, Window (without "App", when you mean the native window)
 
 **Location**:
-What an App Window shows in the Terminal's place: a Window or an Empty Topic page. Each App Window has one Location, and the Active Topic comes from it.
+What an App Window shows in the Terminal's place: a Window or an Empty Topic page. Each App Window has one Location, and the Active Topic comes from it. The Location is always on the Active Environment. A press on a card of another Shown Environment moves the Location there, in the same App Window. See ADR-0142.
 _Avoid_: place, focus, selection, current Window (when an Empty Topic page shows)
 
 **Empty Topic page**:
@@ -450,7 +450,7 @@ tmux showing one Pane of a Window alone, until the user zooms it again. It never
 _Avoid_: Maximize (when you mean a Pane), full screen
 
 **Hint**:
-The key that Muxify shows on a Topic or Session card, a Window row, a Tab or the Terminal while the user holds a modifier alone, such as ⌃2, or at all times on the cards, Window rows and Tabs where the Config turns that on. When it shows at all times, it is the key alone, such as 2. Pressing that key goes to what the Hint is on. A card of another shown Environment has one too, and its key opens that Environment's App Window. The Bench line has no Hint, and ⌃N counts only the cards that show.
+The key that Muxify shows on a Topic or Session card, a Window row, a Tab or the Terminal while the user holds a modifier alone, such as ⌃2, or at all times on the cards, Window rows and Tabs where the Config turns that on. When it shows at all times, it is the key alone, such as 2. Pressing that key goes to what the Hint is on. A card of another shown Environment has one too, and its key goes to that card in the same App Window. The Bench line has no Hint, and ⌃N counts only the cards that show.
 _Avoid_: badge, number, label, Notification (when you mean the key mark)
 
 **Summary**:
@@ -552,7 +552,7 @@ _Avoid_: diff base, compare target, marked commit
 ### Configuration
 
 **Config**:
-The Muxify config file on a machine, with the Config Overrides it names merged on top: settings, in YAML sections, that control how Muxify itself behaves. An App Window uses the Config of its Active Environment's machine, or the local one when that machine has none. It never holds what is open or shown now.
+The Muxify config file on a machine, with the Config Overrides it names merged on top: settings, in YAML sections, that control how Muxify itself behaves. An App Window uses the Config of its Active Environment's machine, or the local one when that machine has none. While more than one Environment is shown, it uses the local one, with the folders of the Active Environment's machine (Session Paths, Pick lists, the Muxify Worktrees' folder) from that machine's Config. It never holds what is open or shown now.
 _Avoid_: settings, preferences, Muxify settings
 
 **Config Override**:

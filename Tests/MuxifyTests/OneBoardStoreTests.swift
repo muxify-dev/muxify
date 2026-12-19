@@ -327,18 +327,19 @@ final class OneBoardStoreTests: XCTestCase {
 
     // MARK: Hints, card keys, the rail and the drag across Hosts
 
-    func testTheCardKeysAndTheRailReachTheCardsOfEveryShownEnvironmentAndOpenTheirAppWindow() async throws {
+    func testTheCardKeysAndTheRailReachTheCardsOfEveryShownEnvironmentAndGoThereInTheSameAppWindow() async throws {
         let (app, _) = try await heldBoard()
         let b = try XCTUnwrap(card("b", of: app))
         let targets = app.store.quickSwitchTargets
         XCTAssertEqual(targets.cards.prefix(3), [.topic("a"), .environmentCard(b.id), .topic("c")], "⌃2 is the Host's b")
-        XCTAssertEqual(targets.topics, [.topic("a"), .topic("c")], "Next Topic changes the Location, which stays on the own cards")
+        XCTAssertEqual(targets.topics, Array(targets.cards.prefix(3)), "Next Topic steps through the cards of every shown Environment")
         XCTAssertEqual(app.store.board.itemsAboveBenchLine.map(\.quickSwitchTarget), Array(targets.cards.prefix(3)),
                        "the rail has a cell for each, in the one Board's order")
         var opened: [String?] = []
         app.store.onSelectEnvironment = { opened.append($0) }
         app.store.quickSwitch(.card(2))
-        XCTAssertEqual(opened, ["Hetzner"], "the card key of the Host's card opens the Host's App Window")
+        XCTAssertEqual(app.store.activeEnvironment, hetzner, "the card key of the Host's card makes the Location's Environment the Host")
+        XCTAssertEqual(opened, [], "no other App Window opens (ADR 0142)")
     }
 
     func testADropPutsAnOwnCardOrAHostsCardBetweenItsNewNeighboursOfAnyEnvironment() async throws {

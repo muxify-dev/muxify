@@ -306,6 +306,19 @@ public struct Config: Equatable {
 
     /// An Action list's rules: its `pick_lists` entry, else every kind and the standard tiebreak.
     public func rules(for list: ActionList) -> PickRules { pickLists[list] ?? .standard }
+
+    /// This Config, with what names folders on `host`'s machine taken from `host`: the Session Paths, their aliases,
+    /// the Pick lists that rank them, and the Muxify Worktrees' folder. An App Window that shows several Environments
+    /// runs with the local Config, and uses the Host's for the Host's folders (ADR 0142).
+    public func withFolders(of host: Config) -> Config {
+        var config = self
+        config.sessionRoots = host.sessionRoots
+        config.sessionAliases = host.sessionAliases
+        config.sessionPaths = host.sessionPaths
+        config.pickLists = host.pickLists
+        config.worktreesRoot = host.worktreesRoot
+        return config
+    }
     /// The Ghostty config file the terminal loads on top of Ghostty's
     /// default files, as an absolute path.
     public var ghosttyConfigFile: String?

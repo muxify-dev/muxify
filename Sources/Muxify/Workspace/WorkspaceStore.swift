@@ -513,10 +513,57 @@ final class WorkspaceStore {
         }
     }
 
-    /// A press, a card key or a rail cell on a card of another shown Environment: until the Location can be on another
-    /// Environment, it opens or focuses that Environment's App Window (ADR 0141).
+    /// A press, a card key, a Topic step or a rail cell on a card of another shown Environment: the Location goes to that
+    /// card in this App Window, and the Terminal shows that Environment's Session (ADR 0142).
     func go(to card: BoardModel.EnvironmentCard) {
-        selectEnvironment(named: card.environment.isLocal ? nil : card.environment.name)
+        guard let shown = shownEnvironments.first(where: { $0.name == card.environment.name }),
+              let group = TopicGroupID(card.card) else { return }
+        visit(shown, arrivingAt: group)
+    }
+
+    /// Makes `shown` the Environment of the Location (ADR 0142). The App Window's own Environment becomes a Shown
+    /// Environment that keeps its link and its Terminal, and `shown`'s link becomes the App Window's own. Its Terminal
+    /// shows again when its Client still runs; else the link attaches a new one, as on the first visit. Then the
+    /// Location goes to `arrival`, or stays where the Client is.
+    private func visit(_ shown: ShownEnvironment, arrivingAt arrival: TopicGroupID?) {
+        guard started, !isShuttingDown, !isTransitioning,
+              let index = shownEnvironments.firstIndex(where: { $0 === shown }) else { return }
+        let parked = leaveEnvironment()
+        shown.stop()
+        shownEnvironments[index] = parked
+        startShowing(parked, connecting: false)
+        chosenOrder = nil
+        let resumed = shown.liveTerminal
+        if resumed == nil { shown.terminal?.close() }
+        enter(shown.environment, through: shown.link)
+        terminal = resumed
+        terminalHost.show(resumed)
+        clearServerState()
+        // The held order is of the Environments that are shown beside the Location's now.
+        if heldOrders != nil { heldOrders = Dictionary(shownEnvironments.map { ($0.name, $0.contents) }, uniquingKeysWith: { first, _ in first }) }
+        self.arrival = arrival
+        startConnection(connected: true)
+        if let reason = shown.unavailable { fallBack(reason) }
+        if resumed != nil { moveFocusIntoWindow() }
+    }
+
+    /// Where the Location goes once the visited Environment's Terminal shows its Client: the card that the user went to.
+    @ObservationIgnored private var arrival: TopicGroupID?
+
+    /// The App Window's own Environment as a Shown Environment, which keeps its link and its Terminal for the next
+    /// visit (ADR 0142). The Browser state that waits goes to its server first, and the App Window stops consuming its
+    /// `@muxify_open`.
+    private func leaveEnvironment() -> ShownEnvironment {
+        let link = self.link
+        let flush = pendingBrowserCommands
+        if !flush.isEmpty { Task { for command in flush { _ = try? await link.view(command) } } }
+        publishedBrowserSocket = false
+        link.setOpenConsumer(false)
+        linkSubscription?.cancel()
+        linkSubscription = nil
+        isLinked = false
+        return ShownEnvironment(environment: activeEnvironment, link: link, scheduler: scheduler, terminal: terminal,
+                                unavailable: topicsUnavailableReason)
     }
 
     /// A drop of a card while more than one Environment is shown (ADR 0141): the card gets a key between its new
@@ -1392,18 +1439,25 @@ final class WorkspaceStore {
     /// until the Environment menu can show one: only tests call `show` before then.
     private(set) var shownEnvironments: [ShownEnvironment] = []
 
-    /// Lists the cards of `environment`, nil for Local, through `link`, which no terminal attaches through.
+    /// Lists the cards of `environment`, nil for Local, through `link`. A terminal attaches through it when the App
+    /// Window first visits the Environment (ADR 0142).
     func show(_ environment: RemoteEnvironment?, link: EnvironmentLink) {
         guard !isShuttingDown, environment != activeEnvironment,
               !shownEnvironments.contains(where: { $0.environment == environment }) else { return }
         let shown = ShownEnvironment(environment: environment, link: link, scheduler: scheduler)
-        shown.onContentsChange = { [weak self] in self?.placeChosenOrder() }
         shownEnvironments.append(shown)
-        shown.start()
+        startShowing(shown, connecting: true)
     }
 
-    /// Takes the cards of `environment` off the Board and retires its link.
+    private func startShowing(_ shown: ShownEnvironment, connecting: Bool) {
+        shown.onContentsChange = { [weak self] in self?.placeChosenOrder() }
+        shown.start(connecting: connecting)
+    }
+
+    /// Takes the cards of `environment` off the Board, retires its link and closes its Terminal. When it is the
+    /// Location's Environment, the Location goes first to the first other shown Environment, where its Client is.
     func hide(_ environment: RemoteEnvironment?) {
+        if environment == activeEnvironment, let other = shownEnvironments.first { visit(other, arrivingAt: nil) }
         guard let index = shownEnvironments.firstIndex(where: { $0.environment == environment }) else { return }
         let shown = shownEnvironments.remove(at: index)
         chosenOrder = nil
@@ -1448,7 +1502,7 @@ final class WorkspaceStore {
 
     private func retire(_ shown: ShownEnvironment) {
         shown.stop()
-        links.retire(shown.link, flushing: [], closingSurface: {})
+        links.retire(shown.link, flushing: [], closingSurface: { shown.terminal?.close() })
     }
 
     var sidebarFormatContexts: SidebarFormatContexts { sidebarFormatsCache.value }
@@ -1691,9 +1745,13 @@ final class WorkspaceStore {
     /// error; nil when that machine has none (ADR 0010). Filled only from the link's `config` events.
     private(set) var remoteConfig: LoadedConfig?
     var remoteProblemsDismissed = false
-    /// The Config this App Window runs with: its Remote Environment's own
-    /// when that machine has one, else the local Config.
-    var config: Config { remoteConfig?.config ?? configStore.config }
+    /// The Config this App Window runs with: its Remote Environment's own when that machine has one, else the local
+    /// Config. While more than one Environment is shown, the App Window runs with the local Config, and takes from the
+    /// Location's Host only what names folders there (ADR 0142).
+    var config: Config {
+        guard let host = remoteConfig?.config else { return configStore.config }
+        return shownEnvironments.isEmpty ? host : configStore.config.withFolders(of: host)
+    }
     /// From the last look at `sessions.paths` on the Environment's machine.
     let palette: CommandPalette
     let pills: Pills
@@ -2053,36 +2111,15 @@ final class WorkspaceStore {
                             newSession: RemoteSSH.NewSession? = nil, readsOnArrival: Bool = false) {
         guard !isShuttingDown else { return }
         receiveHintInput(.reset)
-        // The new link may reach another server: what this App Window's Git Views read through the old one goes.
-        gitReads.cache(for: activeEnvironment?.name).drop(readBy: ObjectIdentifier(self))
-        if next != activeEnvironment {
-            remoteConfig = nil
-            remoteConfigPath = nil
-            sessionPaths = []
-            visits = VisitLog(times: storedVisits(of: next))
-        }
-        findsSessionPathsOnConfig = false
-        activeEnvironment = next
+        // A link never changes target: the new Environment gets a new one. A link made by a transition that is still
+        // waiting for the old one's cleanup never connected, so it is dropped.
+        let oldLink = link
+        enter(next, through: links.link(for: next))
         attachmentTarget = target
         attachmentReadsOnArrival = readsOnArrival
         self.picksLatestSession = picksLatestSession
         startingSession = newSession
-        generation = UUID()
-        // The next attachment tries the Host Server again.
-        topicsUnavailableReason = nil
-        serverStops = []
-        // A link never changes target: the new Environment gets a new one. A link made by a transition that is still
-        // waiting for the old one's cleanup never connected, so it is dropped.
-        let oldLink = link
-        link = links.link(for: next)
-        startPolling()
-        attachmentStatusID = UUID()
-        attachmentStatus = nil
-        reconnectWork?.cancel()
-        reconnectWork = nil
-        isConnected = false
         environmentStatus = next == nil ? "Switching to Local" : "Connecting to \(next!.name)…"
-        terminalMessage = nil
         guard !isTransitioning else { return }
         isTransitioning = true
         let oldTerminal = terminal
@@ -2102,13 +2139,49 @@ final class WorkspaceStore {
         }
     }
 
-    private func startConnection() {
+    /// Makes `next` the Active Environment, reached through `link`: a new link, or the link of a visited Environment.
+    /// What the App Window knew of the last Environment's machine goes.
+    private func enter(_ next: RemoteEnvironment?, through link: EnvironmentLink) {
+        // The new link may reach another server: what this App Window's Git Views read through the old one goes.
+        gitReads.cache(for: activeEnvironment?.name).drop(readBy: ObjectIdentifier(self))
+        if next != activeEnvironment {
+            remoteConfig = nil
+            remoteConfigPath = nil
+            sessionPaths = []
+            visits = VisitLog(times: storedVisits(of: next))
+        }
+        findsSessionPathsOnConfig = false
+        activeEnvironment = next
+        attachmentTarget = nil
+        attachmentReadsOnArrival = false
+        picksLatestSession = true
+        startingSession = nil
+        arrival = nil
+        generation = UUID()
+        // The next attachment tries the Host Server again.
+        topicsUnavailableReason = nil
+        serverStops = []
+        self.link = link
+        startPolling()
+        attachmentStatusID = UUID()
+        attachmentStatus = nil
+        reconnectWork?.cancel()
+        reconnectWork = nil
+        isConnected = false
+        terminalMessage = nil
+    }
+
+    /// Starts using the link. The link of a visited Environment is connected already, and a Terminal that still runs
+    /// its Client needs no attach (ADR 0142).
+    private func startConnection(connected: Bool = false) {
         guard !isTransitioning else { return }
-        do { try link.connect() }
-        catch {
-            terminalMessage = String(describing: error)
-            environmentStatus = "Could not start \(environmentName)"
-            return
+        if !connected {
+            do { try link.connect() }
+            catch {
+                terminalMessage = String(describing: error)
+                environmentStatus = "Could not start \(environmentName)"
+                return
+            }
         }
         subscribeToLink()
         if link.isOnThisMac {
@@ -2122,6 +2195,8 @@ final class WorkspaceStore {
         isLinked = true
         if !link.isOnThisMac {
             environmentStatus = "Connecting to \(environmentName)…"
+            // A good read connects the attachment that the visit kept.
+            if terminalRuns { refresh(); return }
             route(.attach(attachmentTarget.flatMap { WindowID(rawValue: $0.windowID) }, readsOnArrival: attachmentReadsOnArrival),
                   target: attachmentTarget, reconnectIfNeeded: false)
         } else {
@@ -2520,6 +2595,10 @@ final class WorkspaceStore {
             clientSessionEnded = clientExitStatus == 0
         }
         if isTransitioning { return }
+        if let arrival, pendingAttachment == nil, terminalRuns {
+            self.arrival = nil
+            goToTopic(arrival)
+        }
         updateTopicSelection()
         syncChatView()
         if let unresolvedSelectedWindowID, selectedWindow?.id == unresolvedSelectedWindowID {

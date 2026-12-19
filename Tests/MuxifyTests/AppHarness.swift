@@ -15,6 +15,8 @@ final class AppHarness {
     let tmux = FakeTmux()
     let topics: TopicStore
     let link: FakeEnvironmentLink
+    /// The tmux servers and links of the other Environments that a test shows.
+    let servers = FakeServers()
     let clock = VirtualScheduler()
     /// The Browser History of this App Window, in the test's folder; on while the Config's `browser.history` is.
     let history: BrowserHistory
@@ -45,10 +47,12 @@ final class AppHarness {
         _ = NSApplication.shared
         link.runsRequests = true
         let tmux = tmux
+        let servers = servers
         history = BrowserHistory(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"), writeDelay: 0)
         store = WorkspaceStore(configStore: ConfigStore(path: configPath), browserHistory: history, defaults: test.isolatedDefaults(),
                                visitStore: test.isolatedVisits(), scheduler: clock,
-                               terminals: Terminals(theme: { nil }, failure: { nil }, make: { FakeTerminal(launch: $0, tmux: tmux) }), links: AppWindowLinks { [link] _ in link })
+                               terminals: Terminals(theme: { nil }, failure: { nil }, make: { servers.terminal($0, otherwise: tmux) }),
+                               links: AppWindowLinks { [link] environment in environment.flatMap { servers.links[$0.name] } ?? link })
         store.start()
         // ConfigStore turns the app's one Browser History on and off; this one follows the Config the same way.
         history.setEnabled(store.config.browser.history)
@@ -89,6 +93,32 @@ final class AppHarness {
     func addTopic(_ record: TopicRecord) throws {
         try topics.write { try Self.put(record, in: &$0) }
         link.reloadTopics()
+    }
+
+    /// Another Environment for the one Board (ADR 0141): Topic records and a tmux server of its own, and a link to them
+    /// that the App Window's Terminal attaches through when it goes there (ADR 0142). With `onThisMac`, the link is made
+    /// as the local link is; else as the link of a Host whose Host Server serves and tells of each change.
+    func environment(_ environment: RemoteEnvironment, topics records: [TopicRecord], onThisMac: Bool = true) throws -> OtherEnvironment {
+        let state = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-app-\(UUID().uuidString)")
+        let topics = TopicStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"))
+        try topics.write { transaction in
+            for record in records { try Self.put(record, in: &transaction) }
+            transaction.benchLine = Self.lineAfterEveryCard
+        }
+        let tmux = FakeTmux()
+        let link: FakeEnvironmentLink
+        if onThisMac {
+            link = .local(tmux: tmux, topics: topics)
+        } else {
+            link = .host(tmux: tmux, topics: topics)
+            link.serve()
+            link.startListening()
+        }
+        link.runsRequests = true
+        link.server = environment.name
+        servers.tmux[environment.name] = tmux
+        servers.links[environment.name] = link
+        return OtherEnvironment(link: link, tmux: tmux, topics: topics)
     }
 
     /// A new Topic goes directly above the Bench line; a record with an order keeps it, with the key of that number.
@@ -389,6 +419,32 @@ struct MenuDriver {
     }
 }
 
+/// The tmux servers and the links of the Environments that a test shows beside the App Window's first, by name.
+@MainActor
+final class FakeServers {
+    var tmux: [String: FakeTmux] = [:]
+    var links: [String: FakeEnvironmentLink] = [:]
+
+    /// The Terminal of an attach to the server that the command names with `-L`, else to `first`, the App Window's
+    /// first server. An attach to a Host marks its Client as the App Window's own, as a Host's bootstrap does.
+    func terminal(_ launch: TerminalLaunch, otherwise first: FakeTmux) -> FakeTerminal? {
+        let words = launch.command.split(separator: " ").map(String.init)
+        guard let at = words.firstIndex(of: "-L"), at + 1 < words.count, let tmux = tmux[words[at + 1]] else {
+            return FakeTerminal(launch: launch, tmux: first)
+        }
+        let terminal = FakeTerminal(launch: launch, tmux: tmux)
+        if links[words[at + 1]]?.isOnThisMac == false { tmux.markedClientTTY = terminal?.ttyName }
+        return terminal
+    }
+}
+
+/// Another Environment that a test shows: its link, its tmux server and its Topic records.
+struct OtherEnvironment {
+    let link: FakeEnvironmentLink
+    let tmux: FakeTmux
+    let topics: TopicStore
+}
+
 /// The Terminal of a store test, in place of Ghostty: a view that attaches a Client of `FakeTmux` to the Window that the
 /// attach names, as `tmux attach-session -t <session>:<window>` does in Ghostty's PTY.
 @MainActor
@@ -398,8 +454,15 @@ final class FakeTerminal: NSView, Terminal {
 
     init?(launch: TerminalLaunch, tmux: FakeTmux) {
         let words = launch.command.split(separator: " ").map(String.init)
-        guard let at = words.firstIndex(of: "-t"), at + 1 < words.count else { return nil }
-        let target = words[at + 1].split(separator: ":", maxSplits: 1).map(String.init)
+        let target: [String]
+        if let at = words.firstIndex(of: "-t"), at + 1 < words.count {
+            target = words[at + 1].split(separator: ":", maxSplits: 1).map(String.init)
+        } else if words.contains("-L"), let latest = tmux.windows.last?.sessionID {
+            // A Host's attach with no target goes to the latest Session, as its bootstrap does.
+            target = [latest]
+        } else {
+            return nil
+        }
         do {
             if target.count == 2 { try tmux.selectWindow(target[1]) }
             ttyName = try tmux.attachTerminal(to: target[0]).tty

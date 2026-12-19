@@ -147,12 +147,14 @@ final class FakeEnvironmentLink: EnvironmentLink {
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String { throw TmuxError.notReady }
 
     /// With a tmux model, the command that `FakeTerminal` runs: tmux and the arguments of the attach, as the local link
-    /// makes it. Without one, no Terminal can start.
+    /// makes it, with `-L server` when the link names its server. Without one, no Terminal can start.
     func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
                          newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String {
         guard tmux != nil else { throw TmuxError.notReady }
-        return (["tmux"] + arguments).joined(separator: " ")
+        return (["tmux"] + (server.map { ["-L", $0] } ?? []) + arguments).joined(separator: " ")
     }
+    /// The name of the tmux server of a link to another Environment than the App Window's first (`AppHarness.environment`).
+    var server: String?
 
     /// The App Window's Client marker, which the Listener follows to tell of the focus.
     func updateLocalClient(_ client: TmuxClient?) {

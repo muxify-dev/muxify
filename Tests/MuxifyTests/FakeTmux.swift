@@ -33,6 +33,8 @@ final class FakeTmux {
     private(set) var copyModePanes: Set<String> = []
     /// The Client that the App Window's marker names, as `updateLocalClient` set it.
     var ownClientTTY: String?
+    /// The Client that a Host's attach marked as the App Window's own; each read lists it, as a Host's read does.
+    var markedClientTTY: String?
     /// What the Listener hears; the link sends it on as an event.
     var onNews: ((EnvironmentPublisher.News) -> Void)?
 
@@ -87,6 +89,7 @@ final class FakeTmux {
             snapshot.windows[index].savedSessionID = "tmux:\(serverID ?? "unknown"):\(window.sessionID):\(window.sessionCreated)"
         }
         snapshot.browserSocket = browserSocket
+        snapshot.ownClientTTY = markedClientTTY
         return snapshot
     }
 

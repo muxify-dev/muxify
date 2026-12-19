@@ -2,6 +2,8 @@
 
 Decided on 2026-12-19, at Gleb's request.
 
+> **Changed by [ADR-0142](0142-the-terminal-follows-the-locations-environment.md):** a press, a Hint, a card key, Next Topic or a peek key on another Environment's card goes to that card in the same App Window, and the Terminal shows that Environment's Session.
+
 > Follows [ADR-0140](0140-the-mac-declares-sort-keys-and-sorts-a-hosts-cards-by-the-keys-in-its-events.md) and adds to [ADR-0089](0089-the-mac-app-reaches-every-environment-through-one-environmentlink.md). Step 3 of one Board of the Topics of several Hosts on the Mac. The phone's one list (its ADR 0082) has the same rules.
 
 The Mac shows one Board for one Environment. The user wants the Topics of Local and of each Host in one list, as the phone has. Every Host keeps its cards in the one scale of the Sort key (ADR-0138), and the Mac now gets the keys (ADR-0140), so the cards of two Hosts can go in one order.
