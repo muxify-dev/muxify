@@ -376,8 +376,13 @@ final class WorkspaceStore {
     }
 
     /// Whether Raise or Lower the Bench line has a card to pass. Raise stops at the Pinned cards, and Lower at the end of
-    /// the list.
+    /// the list. While more than one Environment is shown, the card is of any of them, and only Raise and Lower go.
     func canMoveBenchLine(_ direction: BenchLineMove) -> Bool {
+        if !shownEnvironments.isEmpty {
+            guard board.topicsEnabled, !changingTopic, let card = benchLineCard(direction) else { return false }
+            let features = features(of: card)
+            return features.contains(.topics) && features.contains(.benchLine)
+        }
         guard link.features.contains(.topics), link.features.contains(.benchLine), board.topicsEnabled, !changingTopic else { return false }
         let cut = board.cut
         switch direction {
@@ -391,13 +396,40 @@ final class WorkspaceStore {
     /// the service decides.
     func moveBenchLine(_ direction: BenchLineMove) {
         guard canMoveBenchLine(direction) else { return }
-        perform(EnvironmentRequest(.moveBenchLine(direction)))
+        if case .environmentCard(let card)? = benchLineCard(direction),
+           let shown = shownEnvironments.first(where: { $0.name == card.environment.name }) {
+            run(EnvironmentRequest(.moveBenchLine(direction)), on: shown)
+        } else {
+            perform(EnvironmentRequest(.moveBenchLine(direction)))
+        }
     }
+
+    /// While more than one Environment is shown, the card that Raise or Lower the Bench line passes (ADR 0141): the last
+    /// card above the line on the one Board, or the first card below it. Its own Environment's line passes it, so it goes
+    /// to the Bench or comes off it there, and no other Environment's line moves.
+    private func benchLineCard(_ direction: BenchLineMove) -> BoardModel.ListItem? {
+        guard let cards = board.oneBoardCards else { return nil }
+        switch direction {
+        case .up: return cards.above.last
+        case .down: return cards.below.first
+        case .after, .top: return nil
+        }
+    }
+
+    /// The features of the Environment of a card of the one Board.
+    private func features(of card: BoardModel.ListItem) -> EnvironmentFeatures {
+        guard case .environmentCard(let card) = card else { return link.features }
+        return shownEnvironments.first { $0.name == card.environment.name }?.link.features ?? []
+    }
+
+    /// Whether the user can drag the Bench line: the Host knows it, and only one Environment is shown. With several, each
+    /// has its own line, and the one Board shows none of them where a drop could put it.
+    var canDragBenchLine: Bool { link.features.contains(.benchLine) && !changingTopic && shownEnvironments.isEmpty }
 
     /// The Sidebar drag of the Bench line: it goes between `card` and the card after it, or, with no `card`, above the
     /// first card that is not Pinned. No card changes its order.
     func moveBenchLine(after card: BoardCardID?) {
-        guard link.features.contains(.benchLine), !changingTopic else { return }
+        guard canDragBenchLine else { return }
         if let card {
             guard let ref = Self.ref(of: card) else { return }
             perform(EnvironmentRequest(.moveBenchLine(.after(ref))))
@@ -407,9 +439,10 @@ final class WorkspaceStore {
     }
 
     /// Whether Move Bench Line Above or Below does something for `card`: the Host knows the Bench line, and the line is
-    /// not directly on that side of the card already. Never for a Pinned card.
+    /// not directly on that side of the card already. Never for a Pinned card, and never while more than one Environment
+    /// is shown: each has its own line (ADR 0141).
     func canMoveBenchLine(_ side: BenchLineSide, of card: ActionCard) -> Bool {
-        guard link.features.contains(.topics), link.features.contains(.benchLine), board.topicsEnabled, !changingTopic,
+        guard shownEnvironments.isEmpty, link.features.contains(.topics), link.features.contains(.benchLine), board.topicsEnabled, !changingTopic,
               let id = group(of: card).listID else { return false }
         return board.benchLineSlot(side, of: id) != nil
     }

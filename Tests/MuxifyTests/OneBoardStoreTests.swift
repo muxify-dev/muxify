@@ -173,6 +173,61 @@ final class OneBoardStoreTests: XCTestCase {
         app.store.isDraggingCard = false
     }
 
+    // MARK: The Bench line across Hosts
+
+    /// Own a and c above the line; the Host's b above its own line, and its d below it.
+    private func benchBoard() async throws -> (AppHarness, FakeEnvironmentLink) {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1), AppHarness.topic("c", order: 3)])
+        try await app.recordsRead()
+        let link = try host([])
+        link.initial = [.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 2).rawValue),
+                                                        record("d", key: SortKey(legacyOrder: 4).rawValue)],
+                                              benchLine: BenchLinePlace(order: 3.5, sortKey: SortKey(legacyOrder: 3.5))))]
+        link.runsRequests = true
+        app.store.show(hetzner, link: link)
+        await app.until("the Board did not list the Host's cards") { app.board.contains("b on Hetzner") }
+        app.store.toggleBench()
+        XCTAssertEqual(app.board, ["a", "b on Hetzner", "c", "bench line", "d on Hetzner"])
+        return (app, link)
+    }
+
+    func testRaiseBenchesTheLastCardAboveOnItsOwnHostAndLowerUnbenchesTheFirstCardBelowOnItsOwnHost() async throws {
+        let (app, link) = try await benchBoard()
+        XCTAssertTrue(app.store.canMoveBenchLine(.down))
+        app.store.moveBenchLine(.down)
+        await app.until("Lower did not go to the Host of d") { !link.requests.isEmpty }
+        XCTAssertEqual(link.requests.map(\.command), [.moveBenchLine(.down)], "the Host's own line passes its d")
+        link.send(.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 2).rawValue), record("d", key: SortKey(legacyOrder: 4).rawValue)],
+                                        benchLine: BenchLinePlace(order: 5, sortKey: SortKey(legacyOrder: 5)))))
+        XCTAssertEqual(app.board, ["a", "b on Hetzner", "c", "d on Hetzner", "bench line"])
+
+        app.store.moveBenchLine(.up)
+        await app.until("Raise did not go to the Host of d, the last card above") { link.requests.count == 2 }
+        XCTAssertEqual(link.requests.map(\.command), [.moveBenchLine(.down), .moveBenchLine(.up)])
+        link.send(.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 2).rawValue), record("d", key: SortKey(legacyOrder: 4).rawValue)],
+                                        benchLine: BenchLinePlace(order: 3.5, sortKey: SortKey(legacyOrder: 3.5)))))
+
+        app.store.moveBenchLine(.up)
+        await app.until("Raise did not bench the own c, the last card above: \(app.board)") {
+            app.board == ["a", "b on Hetzner", "bench line", "c", "d on Hetzner"]
+        }
+        XCTAssertEqual(link.requests.count, 2, "Raise of an own card goes to the own Environment only")
+    }
+
+    func testTheDragOfTheBenchLineAndMoveBenchLineAboveAndBelowGoWhileSeveralEnvironmentsAreShown() async throws {
+        let (app, link) = try await benchBoard()
+        XCTAssertFalse(app.store.canDragBenchLine, "each Environment has its own line: a drop has no one place")
+        XCTAssertFalse(app.store.canMoveBenchLine(.above, of: .topic("c")))
+        XCTAssertFalse(app.store.canMoveBenchLine(.below, of: .topic("a")))
+        app.store.moveBenchLine(after: .topic("a"))
+        XCTAssertEqual(app.board, ["a", "b on Hetzner", "c", "bench line", "d on Hetzner"], "a drop of the line does nothing")
+        XCTAssertTrue(link.requests.isEmpty)
+
+        app.store.hide(hetzner)
+        XCTAssertTrue(app.store.canDragBenchLine, "with one Environment shown the line drags as before")
+        XCTAssertTrue(app.store.canMoveBenchLine(.above, of: .topic("c")))
+    }
+
     // MARK: Host state
 
     private struct ReadFailed: Error {}
