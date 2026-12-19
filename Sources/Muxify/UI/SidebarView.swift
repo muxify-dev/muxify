@@ -309,6 +309,8 @@ private struct BoardSection: View {
                       cards: (model.cut.above + model.cut.below).compactMap(\.id.listID))
         case .noTopicSession(let opened):
             noTopicCard(opened).listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
+        case .environmentCard(let card):
+            EnvironmentCardView(store: store, card: card).listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
         }
     }
 
@@ -812,7 +814,7 @@ struct TopicCard: View, Equatable {
                    hintTarget: list == nil ? nil : namedTopicID.map { .topic($0) },
                    notes: (topic.isPinned ? ["Pinned"] : []) + (topic.usesRowMarks && topic.isUnread && topic.mark != .unread ? ["unread"] : []) + (topic.idleLabel.map { [$0] } ?? []),
                    summary: list == nil ? "" : formatted.summary, cornerWidth: list == nil ? CardCorner.groupWidth(fontSize) : CardCorner.width(fontSize),
-                   note: topic.note, cornerLabel: settledAge) {
+                   note: topic.note, cornerLabel: settledAge, environment: store.board.cardEnvironment) {
             if list != nil || topic.isExpanded {
                 if let label = topic.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
             }
@@ -1131,7 +1133,7 @@ private struct BoardSessionCard: View, Equatable {
         CardHeader(title: formatted.title, isOpen: row.isExpanded, mark: row.mark, isPinned: row.isPinned,
                    isBoardSession: true, hintTarget: .boardSession(boardSession),
                    notes: (row.isPinned ? ["Pinned"] : []) + (row.idleLabel.map { [$0] } ?? []),
-                   summary: formatted.summary) {
+                   summary: formatted.summary, environment: store.board.cardEnvironment) {
             if let label = row.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
             if !row.isExpanded, row.sessions.flatMap(\.windows).contains(where: \.hasBell) {
                 BellMark()

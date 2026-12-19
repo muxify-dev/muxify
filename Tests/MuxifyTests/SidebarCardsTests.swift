@@ -63,6 +63,7 @@ final class SidebarCardsTests: XCTestCase {
                 }
             case .benchLine: section = "below"
             case .noTopicSession: XCTFail("no No Topic Session is open")
+            case .environmentCard: XCTFail("no other Environment is shown")
             }
         }
         return sections

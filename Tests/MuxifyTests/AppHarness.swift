@@ -174,7 +174,8 @@ final class AppHarness {
     }
 
     /// The Sidebar's Board as it lists it: each card by its Topic's id or as `board session <name>`, the Bench line, the
-    /// opened No Topic Session as `no topic session <session id>`. A Benched card shows only while it is the Location's.
+    /// opened No Topic Session as `no topic session <session id>`, a card of another shown Environment as `<title> on
+    /// <Environment>`. A Benched card shows only while it is the Location's.
     var board: [String] {
         store.board.list.map { item in
             switch item {
@@ -183,6 +184,7 @@ final class AppHarness {
                 return "board session " + row.title
             case .benchLine: return "bench line"
             case .noTopicSession(let session): return "no topic session " + session.id.session
+            case .environmentCard(let card): return card.title + " on " + card.environment.name
             }
         }
     }

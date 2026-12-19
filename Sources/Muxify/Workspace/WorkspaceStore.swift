@@ -1219,7 +1219,48 @@ final class WorkspaceStore {
         return BoardModel(records: records, benchLine: benchLine?.place, boardSessions: boardSessions, windows: windows, config: config,
                            selection: topicSelection, location: location, mode: chosenSidebarMode, groups: topicGroups, benchShown: benchShown,
                            benchPeek: benchPeek, agents: agents,
-                           panes: panesVisible ? panes : nil)
+                           panes: panesVisible ? panes : nil, shown: shownBoards)
+    }
+
+    /// The Environments the one Board lists, ranked by the Environment menu: Local, then each Remote Environment.
+    private var shownBoards: ShownBoards? {
+        guard !shownEnvironments.isEmpty else { return nil }
+        let names = remoteEnvironments.map(\.name)
+        func rank(_ environment: RemoteEnvironment?) -> Int {
+            guard let environment else { return 0 }
+            return names.firstIndex(of: environment.name).map { $0 + 1 } ?? names.count + 1
+        }
+        return ShownBoards(
+            own: CardEnvironment(name: activeEnvironment?.name ?? CardEnvironment.localName, isLocal: activeEnvironment == nil),
+            ownRank: rank(activeEnvironment),
+            others: shownEnvironments.map { shown in
+                OtherBoard(environment: CardEnvironment(name: shown.name, isLocal: shown.environment == nil), rank: rank(shown.environment),
+                           contents: shown.contents, windows: shown.windows, agents: shown.agents)
+            })
+    }
+
+    /// The shown Environments other than the App Window's own, whose cards the one Board lists too (ADR 0141). Empty
+    /// until the Environment menu can show one: only tests call `show` before then.
+    private(set) var shownEnvironments: [ShownEnvironment] = []
+
+    /// Lists the cards of `environment`, nil for Local, through `link`, which no terminal attaches through.
+    func show(_ environment: RemoteEnvironment?, link: EnvironmentLink) {
+        guard !isShuttingDown, environment != activeEnvironment,
+              !shownEnvironments.contains(where: { $0.environment == environment }) else { return }
+        let shown = ShownEnvironment(environment: environment, link: link)
+        shownEnvironments.append(shown)
+        shown.start()
+    }
+
+    /// Takes the cards of `environment` off the Board and retires its link.
+    func hide(_ environment: RemoteEnvironment?) {
+        guard let index = shownEnvironments.firstIndex(where: { $0.environment == environment }) else { return }
+        retire(shownEnvironments.remove(at: index))
+    }
+
+    private func retire(_ shown: ShownEnvironment) {
+        shown.stop()
+        links.retire(shown.link, flushing: [], closingSurface: {})
     }
 
     var sidebarFormatContexts: SidebarFormatContexts { sidebarFormatsCache.value }
@@ -1983,6 +2024,8 @@ final class WorkspaceStore {
         terminal = nil
         terminalHost.show(nil)
         links.retire(oldLink, flushing: flush, closingSurface: { oldTerminal?.close() })
+        shownEnvironments.forEach(retire)
+        shownEnvironments.removeAll()
         links.whenRetired(completion)
     }
 
