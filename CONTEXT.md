@@ -19,6 +19,10 @@ _Avoid_: remote Session, SSH session (when you mean the Environment)
 An Environment whose Topic cards the App Window's Board shows. The App Window's own Environment is always shown. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in grey at the start of its details line, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141.
 _Avoid_: merged board, multi-host view, attached Environment (when you mean shown)
 
+**Host state**:
+Whether a Shown Environment's link answers: connecting, live, unreachable (its last read failed), or Sessions-only (no Host Server can run there, so it has no cards). While more than one Environment is shown, the cards of an Environment that is not live are dimmed, ⚠ starts the details line of an unreachable one, and its card menu has Try Again. The header's Environment badge is then a status button: it counts the Environments that are not live and its menu lists each one with its state. A connect counts only after 0.5 s, so a quick one shows nothing. See ADR-0141.
+_Avoid_: connection status, online/offline
+
 **Host**:
 The machine of a Remote Environment. The Mac is never a Host of its own Local Environment.
 _Avoid_: remote, server, box, host (for the Mac)

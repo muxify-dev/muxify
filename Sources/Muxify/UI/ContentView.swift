@@ -245,7 +245,8 @@ private struct HeaderBar: View {
             }
             EnvironmentSelector(environments: store.remoteEnvironments, activeEnvironment: store.activeEnvironment,
                                 isConnected: store.isConnected, hasConnectionError: store.terminalMessage != nil,
-                                status: store.environmentStatus, onSelect: store.selectEnvironment)
+                                status: store.environmentStatus, shown: store.shownStates, canTryAgain: store.canTryAgain,
+                                onTryAgain: store.tryAgain, onSelect: store.selectEnvironment)
                 .accessibilityIdentifier("header-environment-selector")
                 .layoutPriority(2)
             let layout = store.panelLayout

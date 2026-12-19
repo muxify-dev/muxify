@@ -1280,12 +1280,44 @@ final class WorkspaceStore {
             return names.firstIndex(of: environment.name).map { $0 + 1 } ?? names.count + 1
         }
         return ShownBoards(
-            own: CardEnvironment(name: activeEnvironment?.name ?? CardEnvironment.localName, isLocal: activeEnvironment == nil),
+            own: ownCardEnvironment,
             ownRank: rank(activeEnvironment),
             others: shownEnvironments.map { shown in
-                OtherBoard(environment: CardEnvironment(name: shown.name, isLocal: shown.environment == nil), rank: rank(shown.environment),
+                OtherBoard(environment: CardEnvironment(shown), rank: rank(shown.environment),
                            contents: shown.contents, windows: shown.windows, agents: shown.agents)
             })
+    }
+
+    private var ownCardEnvironment: CardEnvironment {
+        CardEnvironment(name: environmentName, isLocal: activeEnvironment == nil, state: ownHostState)
+    }
+
+    /// The App Window's own Host state, as its attachment says: Local is always live.
+    private var ownHostState: HostState {
+        if let topicsUnavailableReason { return .sessionsOnly(topicsUnavailableReason) }
+        guard isRemote, !isConnected else { return .live }
+        // The badge has always shown its spinner at once while the App Window connects.
+        return terminalMessage == nil ? .connecting(isSlow: true) : .unreachable
+    }
+
+    /// Every shown Environment with its Host state, the App Window's own too, in the order of the Environment menu, as
+    /// the header's status button lists them (ADR 0141). Nil while only one is shown: the header shows the Environment
+    /// badge of today.
+    var shownStates: [CardEnvironment]? {
+        guard !shownEnvironments.isEmpty else { return nil }
+        let names = [CardEnvironment.localName] + remoteEnvironments.map(\.name)
+        let all = [ownCardEnvironment] + shownEnvironments.map(CardEnvironment.init)
+        return all.sorted { (names.firstIndex(of: $0.name) ?? names.count) < (names.firstIndex(of: $1.name) ?? names.count) }
+    }
+
+    /// Whether Try Again can reach `environment` again: another shown Environment that is not live.
+    func canTryAgain(_ environment: CardEnvironment) -> Bool {
+        shownEnvironments.contains { $0.name == environment.name && !$0.state.isLive }
+    }
+
+    /// Reads another shown Environment again through its link, and starts its Host Server again when none ran.
+    func tryAgain(_ environment: CardEnvironment) {
+        shownEnvironments.first { $0.name == environment.name }?.tryAgain()
     }
 
     /// The shown Environments other than the App Window's own, whose cards the one Board lists too (ADR 0141). Empty
@@ -1296,7 +1328,7 @@ final class WorkspaceStore {
     func show(_ environment: RemoteEnvironment?, link: EnvironmentLink) {
         guard !isShuttingDown, environment != activeEnvironment,
               !shownEnvironments.contains(where: { $0.environment == environment }) else { return }
-        let shown = ShownEnvironment(environment: environment, link: link)
+        let shown = ShownEnvironment(environment: environment, link: link, scheduler: scheduler)
         shownEnvironments.append(shown)
         shown.start()
     }

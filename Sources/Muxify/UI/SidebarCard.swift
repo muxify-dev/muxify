@@ -261,7 +261,7 @@ struct CardHeader<Details: View>: View {
     /// bottom-right action then goes on a line under the title.
     var cornerLabel: CardCornerLabel? = nil
     /// The card's Environment while more than one is shown (ADR 0141): a Host's name starts the details line in grey,
-    /// and VoiceOver reads it after the title, Local too.
+    /// after ⚠ while its Host state warns, and VoiceOver reads it and its state after the title, Local too.
     var environment: CardEnvironment? = nil
     @ViewBuilder var details: () -> Details
     @Environment(\.sidebarTypography) private var typography
@@ -308,6 +308,9 @@ struct CardHeader<Details: View>: View {
             .padding(.trailing, !isOpen && summary.isEmpty && cornerLabel == nil ? cornerWidth : 0)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { titleLine = $0 }
             HStack(spacing: 5) {
+                if environment?.state.isWarning == true {
+                    Image(systemName: "exclamationmark.triangle.fill").font(fontSize.font(9)).foregroundStyle(.yellow)
+                }
                 if let name = environment?.shownName {
                     Text(name).font(fontSize.font(10)).foregroundStyle(.secondary).lineLimit(1)
                 }

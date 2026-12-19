@@ -737,10 +737,11 @@ struct TopicCard: View, Equatable {
         return nil
     }
 
-    /// A closed card in a group is dimmed, as the group is what the user put aside.
+    /// A closed card in a group is dimmed, as the group is what the user put aside. So is a card of an Environment that
+    /// is not live (ADR 0141).
     private var restingOpacity: Double {
         if list == nil, !topic.isExpanded { return 0.5 }
-        return topic.state == .dormant || topic.state == .empty ? 0.55 : 1
+        return topic.state == .dormant || topic.state == .empty || store.board.cardEnvironment?.state.isLive == false ? 0.55 : 1
     }
 
     var body: some View {
@@ -1111,7 +1112,7 @@ private struct BoardSessionCard: View, Equatable {
 
     var body: some View {
         SidebarCard(isOpen: row.isExpanded, holdsSelection: holdsSelection, mark: row.mark, viewport: TopicCard.viewport,
-                    restingOpacity: isDormant ? 0.55 : 1, identifier: row.id.accessibilityID) {
+                    restingOpacity: isDormant || store.board.cardEnvironment?.state.isLive == false ? 0.55 : 1, identifier: row.id.accessibilityID) {
             header
         } content: {
             CardList(blocks: row.sessions.compactMap { session in
