@@ -518,14 +518,21 @@ final class WorkspaceStore {
     func go(to card: BoardModel.EnvironmentCard) {
         guard let shown = shownEnvironments.first(where: { $0.name == card.environment.name }),
               let group = TopicGroupID(card.card) else { return }
-        visit(shown, arrivingAt: group)
+        visit(shown, arrivingAt: .card(group))
+    }
+
+    /// A press or a card key on a Session of another shown Environment in Sessions mode: the Location goes to that
+    /// Session in this App Window, as for a card (ADR 0142, 0143).
+    func go(to session: EnvironmentSession) {
+        guard let shown = shownEnvironments.first(where: { $0.name == session.environment.name }) else { return }
+        visit(shown, arrivingAt: .session(session.session))
     }
 
     /// Makes `shown` the Environment of the Location (ADR 0142). The App Window's own Environment becomes a Shown
     /// Environment that keeps its link and its Terminal, and `shown`'s link becomes the App Window's own. Its Terminal
     /// shows again when its Client still runs; else the link attaches a new one, as on the first visit. Then the
     /// Location goes to `arrival`, or stays where the Client is.
-    private func visit(_ shown: ShownEnvironment, arrivingAt arrival: TopicGroupID?) {
+    private func visit(_ shown: ShownEnvironment, arrivingAt arrival: Arrival?) {
         guard started, !isShuttingDown, !isTransitioning,
               let index = shownEnvironments.firstIndex(where: { $0 === shown }) else { return }
         let parked = leaveEnvironment()
@@ -547,8 +554,15 @@ final class WorkspaceStore {
         if resumed != nil { moveFocusIntoWindow() }
     }
 
-    /// Where the Location goes once the visited Environment's Terminal shows its Client: the card that the user went to.
-    @ObservationIgnored private var arrival: TopicGroupID?
+    /// Where the Location goes once the visited Environment's Terminal shows its Client: the card or the Session that
+    /// the user went to.
+    @ObservationIgnored private var arrival: Arrival?
+
+    private enum Arrival {
+        case card(TopicGroupID)
+        /// A Session, by its tmux id.
+        case session(String)
+    }
 
     /// The App Window's own Environment as a Shown Environment, which keeps its link and its Terminal for the next
     /// visit (ADR 0142). The Browser state that waits goes to its server first, and the App Window stops consuming its
@@ -1397,19 +1411,21 @@ final class WorkspaceStore {
     /// The Environments the one Board lists, ranked by the Environment menu: Local, then each Remote Environment.
     private var shownBoards: ShownBoards? {
         guard !shownEnvironments.isEmpty else { return nil }
-        let names = remoteEnvironments.map(\.name)
-        func rank(_ environment: RemoteEnvironment?) -> Int {
-            guard let environment else { return 0 }
-            return names.firstIndex(of: environment.name).map { $0 + 1 } ?? names.count + 1
-        }
         return ShownBoards(
             own: ownCardEnvironment,
-            ownRank: rank(activeEnvironment),
+            ownRank: environmentRank(activeEnvironment),
             others: shownEnvironments.map { shown in
-                OtherBoard(environment: CardEnvironment(shown), rank: rank(shown.environment),
+                OtherBoard(environment: CardEnvironment(shown), rank: environmentRank(shown.environment),
                            contents: heldOrders?[shown.name].map(shown.contents.holdingOrder(of:)) ?? shown.contents,
                            windows: shown.windows, agents: shown.agents)
             })
+    }
+
+    /// An Environment's place in the Environment menu: Local, then each Remote Environment.
+    private func environmentRank(_ environment: RemoteEnvironment?) -> Int {
+        guard let environment else { return 0 }
+        let names = remoteEnvironments.map(\.name)
+        return names.firstIndex(of: environment.name).map { $0 + 1 } ?? names.count + 1
     }
 
     private var ownCardEnvironment: CardEnvironment {
@@ -1790,6 +1806,7 @@ final class WorkspaceStore {
         didSet {
             defaults.set(sidebarMode.rawValue, forKey: "sidebarWorkView")
             if sidebarMode != oldValue {
+                if sidebarMode == .sessions { settleSessionsList() }
                 DiagnosticsInput.countUserAction(\.sidebarSwitches)
                 receivePeekInput(.reset)
                 if !sidebarRail { sidebarPeek = .closed }
@@ -1876,16 +1893,43 @@ final class WorkspaceStore {
         return windows.first { $0.id == selectedWindowID }
     }
 
-    var sessions: [SessionGroup] {
-        var groups: [SessionGroup] = []
-        for window in windows {
-            if let last = groups.indices.last, groups[last].id == window.sessionID {
-                groups[last].windows.append(window)
-            } else {
-                groups.append(SessionGroup(id: window.sessionID, name: window.sessionName, windows: [window]))
-            }
+    var sessions: [SessionGroup] { SessionGroup.groups(of: windows) }
+
+    /// The cards of the Sidebar's Sessions mode: the Sessions of the Location's Environment, or while more than one
+    /// Environment is shown, the Sessions of every one of them as one list by activity, in an order that stays while
+    /// the list is on screen (ADR 0143).
+    var sessionsList: [SessionsListItem] { sessionsListCache.value }
+    @ObservationIgnored private lazy var sessionsListCache = ObservedCache { [unowned self] in buildSessionsList() }
+    /// The order that the one list of Sessions keeps until it settles again.
+    @ObservationIgnored private var frozenSessions: OneSessionList.Frozen?
+    /// Changes each time the one list of Sessions settles.
+    private var sessionsListSettles = 0
+
+    private func buildSessionsList() -> [SessionsListItem] {
+        _ = sessionsListSettles
+        guard !shownEnvironments.isEmpty else {
+            frozenSessions = nil
+            return sessions.map(SessionsListItem.session)
         }
-        return groups
+        let own = SessionsList.Part(environment: ownCardEnvironment, rank: environmentRank(activeEnvironment), sessions: sessions,
+                                    isOwn: true, awaitsSessions: windows.isEmpty && !hasNoSessions)
+        let others = shownEnvironments.map { shown in
+            SessionsList.Part(environment: CardEnvironment(shown), rank: environmentRank(shown.environment),
+                              sessions: SessionGroup.groups(of: shown.windows), isOwn: false, awaitsSessions: shown.awaitsSessions)
+        }
+        return SessionsList.build([own] + others, frozen: &frozenSessions)
+    }
+
+    /// The one list of Sessions comes on screen: it sorts by activity again (ADR 0143).
+    private func settleSessionsList() {
+        guard !shownEnvironments.isEmpty else { return }
+        frozenSessions = nil
+        sessionsListSettles &+= 1
+    }
+
+    /// A press or a card key on a card of the Sessions list that is not the Location's Environment's.
+    func goToEnvironmentSession(_ id: String) {
+        if case .environmentSession(let session)? = sessionsList.first(where: { $0.id == id }) { go(to: session) }
     }
 
     @ObservationIgnored let terminalHost = TerminalHostView()
@@ -2068,6 +2112,7 @@ final class WorkspaceStore {
         ) { [weak self] _ in MainActor.assumeIsolated {
             guard let self else { return }
             self.readActiveTopicOnEntry()
+            self.settleSessionsList()
             self.refresh()
         } }
         deactivationObserver = NotificationCenter.default.addObserver(
@@ -2606,7 +2651,10 @@ final class WorkspaceStore {
         if isTransitioning { return }
         if let arrival, pendingAttachment == nil, terminalRuns {
             self.arrival = nil
-            goToTopic(arrival)
+            switch arrival {
+            case .card(let id): goToTopic(id)
+            case .session(let id): goToSession(id)
+            }
         }
         updateTopicSelection()
         syncChatView()

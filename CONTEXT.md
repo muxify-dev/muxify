@@ -23,6 +23,10 @@ _Avoid_: merged board, multi-host view, attached Environment (when you mean show
 While more than one Environment is shown, the one Board keeps the order of the other Shown Environments while the user holds the modifiers of the card keys, while the Sidebar peek is open, and while a drag runs. A Host's order change then waits until they end: a card that comes, leaves or moves on a Host would shift the Hints and the cards under the user's eyes. A card's name, note and marks apply at once, and so does a change that the user makes on this Mac. See ADR-0141.
 _Avoid_: freeze, pause updates
 
+**One list of Sessions**:
+While more than one Environment is shown, the Sidebar's Sessions mode lists the Sessions of every Shown Environment in one list, by activity: the Session with the latest input first, and on a tie, Local, then the Environment menu's order, then the name. The order is set when the list comes on screen (a switch to Sessions mode, or a return to Muxify) and stays while it is on screen: a new Session goes at the end, a Session that ends leaves, and the Sessions of an Environment that comes late go in by activity. Each Session names its Environment as a card does. A Session of another Environment is a closed card: a press, its Hint or its card key goes to that Session in the same App Window, as for a card (ADR-0142). See ADR-0143. With one Environment shown, Sessions mode lists its Sessions in tmux's order, as before.
+_Avoid_: merged sessions, frozen order (say the order stays)
+
 **Host state**:
 Whether a Shown Environment's link answers: connecting, live, unreachable (its last read failed), or Sessions-only (no Host Server can run there, so it has no cards). While more than one Environment is shown, the cards of an Environment that is not live are dimmed, ⚠ starts the details line of an unreachable one, and its card menu has Try Again. The header's Environment badge is then a status button: it counts the Environments that are not live and its menu lists each one with its state. A connect counts only after 0.5 s, so a quick one shows nothing. See ADR-0141.
 _Avoid_: connection status, online/offline

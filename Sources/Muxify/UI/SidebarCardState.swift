@@ -53,6 +53,8 @@ struct SessionCardState: Equatable {
     let canMoveBenchLineBelow: Bool
     let changingTopic: Bool
     let showsAllRows: Bool
+    /// Its Environment while more than one is shown (ADR 0143).
+    let environment: CardEnvironment?
 
     var holdsSelection: Bool { selectedWindowID != nil }
 }
@@ -92,7 +94,7 @@ extension WorkspaceStore {
             boardPresence: boardPresence(of: .session(session.id)),
             canMoveBenchLineAbove: canMoveBenchLine(.above, of: .session(session.id)),
             canMoveBenchLineBelow: canMoveBenchLine(.below, of: .session(session.id)),
-            changingTopic: changingTopic, showsAllRows: showsAllRows)
+            changingTopic: changingTopic, showsAllRows: showsAllRows, environment: model.cardEnvironment)
     }
 }
 

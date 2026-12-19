@@ -70,6 +70,8 @@ enum QuickSwitchTarget: Hashable {
     case topic(String), boardSession(String), session(String), window(String), tab(UUID), terminal
     /// A card of another shown Environment on the one Board, by its item id (ADR 0141).
     case environmentCard(String)
+    /// A Session of another shown Environment in Sessions mode, by its item id (ADR 0143).
+    case environmentSession(String)
 
     var accessibilityID: String {
         switch self {
@@ -80,6 +82,7 @@ enum QuickSwitchTarget: Hashable {
         case .tab(let id): "hint-tab-" + id.uuidString
         case .terminal: "hint-terminal"
         case .environmentCard(let id): "hint-environment-card-" + id
+        case .environmentSession(let id): "hint-" + id
         }
     }
 }
@@ -139,14 +142,15 @@ struct QuickSwitchTargets {
 }
 
 extension QuickSwitchTargets {
-    init(model: BoardModel, sessions: [SessionGroup], windows: [TmuxWindow], tabIDs: [UUID]) {
+    /// `sessions` are the cards of Sessions mode, in its order.
+    init(model: BoardModel, sessions: [SessionsListItem], windows: [TmuxWindow], tabIDs: [UUID]) {
         // No Topic Sessions get no number: the Board shows at most one of them, and only while it is open.
         // Numbered jumps can reach a visible Benched card. Topic steps always stop at the Bench line; the peek keys
         // go on to the Benched cards while the Bench shows.
         // The card keys, the Topic steps and the peek keys reach the cards of every shown Environment (ADR 0141, 0142).
         let cards: [QuickSwitchTarget] = model.list.compactMap(\.quickSwitchTarget)
         let topics = model.itemsAboveBenchLine.compactMap(\.quickSwitchTarget)
-        let allSessions = sessions.map { QuickSwitchTarget.session($0.id) }
+        let allSessions = sessions.map(\.quickSwitchTarget)
         let sessionWindows = windows.map { QuickSwitchTarget.window($0.id) }
         let shown = model.mode == .board ? Self.sessions(of: model) : nil
         let topicWindows = model.activeTopicWindows.map { $0.map { QuickSwitchTarget.window($0.id) } }
@@ -193,7 +197,7 @@ extension WorkspaceStore {
     }
 
     var quickSwitchTargets: QuickSwitchTargets {
-        QuickSwitchTargets(model: board, sessions: sessions, windows: quickSwitchWindows,
+        QuickSwitchTargets(model: board, sessions: sessionsList, windows: quickSwitchWindows,
                            tabIDs: currentBrowser?.tabs.map(\.id) ?? [])
     }
 
@@ -250,6 +254,7 @@ extension WorkspaceStore {
         case .terminal: focus(.terminal)
         case .environmentCard(let id):
             if let card = board.environmentCard(id) { go(to: card) }
+        case .environmentSession(let id): goToEnvironmentSession(id)
         }
     }
 }
