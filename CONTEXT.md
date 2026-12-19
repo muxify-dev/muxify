@@ -15,6 +15,10 @@ _Avoid_: workspace, project
 An Environment on another machine, presented in the local Muxify app. Its Topics are that machine's own, kept by its Host CLI; the Mac app shows them and keeps no copy. When the Host CLI cannot run there, its App Window shows only Sessions.
 _Avoid_: remote Session, SSH session (when you mean the Environment)
 
+**Shown Environment**:
+An Environment whose Topic cards the App Window's Board shows. The App Window's own Environment is always shown. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in grey at the start of its details line, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141.
+_Avoid_: merged board, multi-host view, attached Environment (when you mean shown)
+
 **Host**:
 The machine of a Remote Environment. The Mac is never a Host of its own Local Environment.
 _Avoid_: remote, server, box, host (for the Mac)

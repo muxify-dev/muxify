@@ -260,6 +260,9 @@ struct CardHeader<Details: View>: View {
     /// A word in the top-right corner, on the title's first line, such as how long ago a Topic was Settled. The
     /// bottom-right action then goes on a line under the title.
     var cornerLabel: CardCornerLabel? = nil
+    /// The card's Environment while more than one is shown (ADR 0141): a Host's name starts the details line in grey,
+    /// and VoiceOver reads it after the title, Local too.
+    var environment: CardEnvironment? = nil
     @ViewBuilder var details: () -> Details
     @Environment(\.sidebarTypography) private var typography
     @Environment(\.interfaceFontSize) private var fontSize
@@ -305,6 +308,9 @@ struct CardHeader<Details: View>: View {
             .padding(.trailing, !isOpen && summary.isEmpty && cornerLabel == nil ? cornerWidth : 0)
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { titleLine = $0 }
             HStack(spacing: 5) {
+                if let name = environment?.shownName {
+                    Text(name).font(fontSize.font(10)).foregroundStyle(.secondary).lineLimit(1)
+                }
                 details()
             }
             if let note {
@@ -329,7 +335,7 @@ struct CardHeader<Details: View>: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(title)
+        .accessibilityLabel(title + (environment?.spoken ?? ""))
         .accessibilityHint(isOpen ? "" : summary)
         .accessibilityActivationPoint(CGPoint(x: titleLine.midX, y: titleLine.midY))
         .accessibilityValue(accessibilityValue)

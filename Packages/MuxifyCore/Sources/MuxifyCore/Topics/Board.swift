@@ -40,6 +40,14 @@ public struct Board {
             }
         }
 
+        /// The key the Host sent for the card; nil from a Host that sends none.
+        public var sortKey: SortKey? {
+            switch subject {
+            case .topic(let record): return record.sortKey
+            case .session(let session): return session.sortKey
+            }
+        }
+
         /// The card's place on the shared scale (ADR 0138).
         public var place: SortKey {
             switch subject {

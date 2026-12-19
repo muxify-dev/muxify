@@ -185,6 +185,36 @@ enum SessionCardSelection {
     }
 }
 
+/// The Environment a card is of, as the one Board names it (ADR 0141).
+struct CardEnvironment: Equatable {
+    static let localName = "Local"
+
+    let name: String
+    let isLocal: Bool
+
+    /// The grey name at the start of the card's details line: a Host's name. A Local card shows none.
+    var shownName: String? { isLocal ? nil : name }
+    /// What VoiceOver reads after a card's title while more than one Environment is shown, Local too.
+    var spoken: String { ", on " + name }
+}
+
+/// A shown Environment other than the App Window's own, as the one Board reads it (ADR 0141).
+struct OtherBoard {
+    let environment: CardEnvironment
+    /// Its place in the Environment menu, which breaks a tie of keys.
+    let rank: Int
+    let contents: TopicContents
+    let windows: [TmuxWindow]
+    let agents: [Agent]
+}
+
+/// The Environments of the one Board: the App Window's own, and the other shown ones.
+struct ShownBoards {
+    let own: CardEnvironment
+    let ownRank: Int
+    let others: [OtherBoard]
+}
+
 struct BoardModel {
     /// A Window a Settled Topic's record remembers. Reopen rebuilds it; the row only shows it.
     struct RememberedWindow: Identifiable, Equatable {
@@ -351,9 +381,28 @@ struct BoardModel {
         case card(TopicGroupID)
     }
 
+    /// A card of another shown Environment, as the one Board lists it. The App Window's own cards are `Row`s.
+    struct EnvironmentCard: Identifiable, Equatable {
+        let environment: CardEnvironment
+        let card: BoardCardID
+        let title: String
+        let mark: CardMark?
+        let isPinned: Bool
+        let state: TopicState
+        let note: String?
+        /// How many Windows its live Sessions have.
+        let windowCount: Int
+        let place: SortKey
+
+        /// A card id is unique only on its Host, so the row's id names the Environment too.
+        var id: String { (TopicGroupID(card)?.accessibilityID ?? "") + "-on-" + environment.name }
+    }
+
     /// One item of the Board, in the order the Sidebar shows them.
     enum ListItem: Identifiable {
         case card(Row)
+        /// A card of another shown Environment (ADR 0141).
+        case environmentCard(EnvironmentCard)
         /// The Bench line: the cards above it show, the cards below it wait on the Bench.
         case benchLine(isBenchShown: Bool)
         case noTopicSession(Session)
@@ -364,7 +413,15 @@ struct BoardModel {
             switch self {
             case .benchLine: return Self.benchLineID
             case .card(let row): return row.id.accessibilityID
+            case .environmentCard(let card): return card.id
             case .noTopicSession: return TopicGroupID.noTopic.accessibilityID
+            }
+        }
+
+        var isCard: Bool {
+            switch self {
+            case .card, .environmentCard: return true
+            case .benchLine, .noTopicSession: return false
             }
         }
 
@@ -372,7 +429,7 @@ struct BoardModel {
             switch self {
             case .card(let row): return row.id.listID.map { .item(.card($0)) } ?? .fixed(id)
             case .benchLine: return .item(.benchLine)
-            case .noTopicSession: return .fixed(id)
+            case .environmentCard, .noTopicSession: return .fixed(id)
             }
         }
 
@@ -381,7 +438,7 @@ struct BoardModel {
             switch self {
             case .card(let row): return row.id
             case .noTopicSession: return .noTopic
-            case .benchLine: return nil
+            case .benchLine, .environmentCard: return nil
             }
         }
     }
@@ -432,7 +489,7 @@ struct BoardModel {
     /// `bench` is nil without a Bench line, and then every item is in `top`.
     var listParts: (top: ArraySlice<ListItem>, bench: ArraySlice<ListItem>?) {
         guard let line = list.firstIndex(where: { $0.id == ListItem.benchLineID }) else { return (list[...], nil) }
-        let start = list[(line + 1)...].firstIndex { if case .card = $0 { return true } else { return false } } ?? list.endIndex
+        let start = list[(line + 1)...].firstIndex(where: \.isCard) ?? list.endIndex
         return (list[..<start], list[start...])
     }
 
@@ -491,8 +548,11 @@ struct BoardModel {
     /// lands next to a card on either side of the line.
     func dragSlots(around id: ListItem.ID) -> [StackSlot<BoardDragID>] {
         func isPinned(_ item: ListItem) -> Bool {
-            if case .card(let row) = item { return row.isPinned }
-            return false
+            switch item {
+            case .card(let row): return row.isPinned
+            case .environmentCard(let card): return card.isPinned
+            case .benchLine, .noTopicSession: return false
+            }
         }
         guard let dragged = list.first(where: { $0.id == id }) else { return [] }
         return list.filter { isPinned($0) == isPinned(dragged) }.map(\.dragSlot)
@@ -569,6 +629,8 @@ struct BoardModel {
     let emptyTopic: Row?
     let topicsEnabled: Bool
     let sessionsEnabled: Bool
+    /// The App Window's own Environment while more than one is shown, which every own card names; nil with one shown.
+    let cardEnvironment: CardEnvironment?
     let mode: SidebarMode
     var showsToggle: Bool { topicsEnabled && sessionsEnabled }
 
@@ -577,7 +639,7 @@ struct BoardModel {
          location: Location? = nil,
          mode: SidebarMode = .board, groups groupsState: TopicGroupsState = TopicGroupsState(), benchShown: Bool = false,
          benchPeek: BenchPeek? = nil,
-         agents: [Agent] = [], panes: [TmuxPane]? = nil) {
+         agents: [Agent] = [], panes: [TmuxPane]? = nil, shown: ShownBoards? = nil) {
         topicsEnabled = config.sidebar.board
         sessionsEnabled = config.sidebar.sessions
         self.mode = config.sidebar.shownMode(chosen: mode)
@@ -668,8 +730,28 @@ struct BoardModel {
                                    uniquingKeysWith: { first, _ in first })
         self.rows = rows
         rowsAboveBenchLine = rows.filter(\.isPinned) + cut.above
-        list = Self.list(self.mode == .board ? rowsAboveBenchLine : rows, cut: self.mode == .board ? cut : nil, benchShown: benchShown,
-                         peek: benchPeek, location: active, noTopic: openedNoTopicSession)
+        let others = shown.map { $0.others } ?? []
+        cardEnvironment = others.isEmpty ? nil : shown?.own
+        if let shown, !others.isEmpty, self.mode == .board {
+            let places = Dictionary(board.cards.map { ($0.id, $0.place) }, uniquingKeysWith: { first, _ in first })
+            let own = OneBoard<ListItem>.Part(cut: BenchLineCut(pinned: rows.filter(\.isPinned).map(ListItem.card), above: cut.above.map(ListItem.card),
+                                                                below: cut.below.map(ListItem.card), line: nil), isKeyed: board.isKeyed)
+            let parts = [(shown.ownRank, own)] + others.map { other in
+                let part = Self.part(of: other, config: config)
+                return (other.rank, OneBoard<ListItem>.Part(cut: part.cut.compactMap(ListItem.environmentCard), isKeyed: part.isKeyed))
+            }
+            let merged = OneBoard(parts.sorted { $0.0 < $1.0 }.map(\.1), place: { item in
+                switch item {
+                case .card(let row): return places[row.id] ?? SortKey(legacyOrder: 0)
+                case .environmentCard(let card): return card.place
+                case .benchLine, .noTopicSession: return SortKey(legacyOrder: 0)
+                }
+            }, id: \.id).cut.compactMap(\.card)
+            list = Self.list(merged, benchShown: benchShown, peek: benchPeek, location: active, noTopic: openedNoTopicSession)
+        } else {
+            list = Self.list(self.mode == .board ? rowsAboveBenchLine : rows, cut: self.mode == .board ? cut : nil, benchShown: benchShown,
+                             peek: benchPeek, location: active, noTopic: openedNoTopicSession)
+        }
         let settled = records.filter { $0.settledAt != nil }
             .sorted { ($0.settledAt ?? "", $0.id) > ($1.settledAt ?? "", $1.id) }
         settledTopicIDs = settled.map(\.id)
@@ -720,6 +802,35 @@ struct BoardModel {
         visibleAgents = scoped.filter { agentMarks[$0.paneID]?.isNotification == true }
             + scoped.filter { agentMarks[$0.paneID] == .working }
             + scoped.filter { agentMarks[$0.paneID] == nil }
+    }
+
+    /// The one Board's list (ADR 0141): the Pinned cards and the cards above the Bench line of every shown Environment,
+    /// then the Bench line, the opened No Topic Session and the Benched cards that show. While the Bench is hidden, only
+    /// the Location's card and the card that `peek` holds show from it, as with one Environment.
+    private static func list(_ merged: BenchLineCut<ListItem>, benchShown: Bool, peek: BenchPeek?, location: TopicGroupID?,
+                             noTopic: Session?) -> [ListItem] {
+        let opened = noTopic.map { [ListItem.noTopicSession($0)] } ?? []
+        let shown = benchShown || peek == .all
+        let benchCards = shown ? merged.below : merged.below.filter { item in
+            guard case .card(let row) = item else { return false }
+            return row.id == location || peek == .card(row.id)
+        }
+        return merged.pinned + merged.above + [.benchLine(isBenchShown: shown)] + opened + benchCards
+    }
+
+    /// The cards of another shown Environment, cut at its own Bench line, with whether they carry their Host's keys.
+    private static func part(of other: OtherBoard, config: Config) -> (cut: BenchLineCut<EnvironmentCard>, isKeyed: Bool) {
+        let board = Board(records: other.contents.records, benchLine: other.contents.benchLine?.place,
+                          boardSessions: other.contents.boardSessions, windows: other.windows,
+                          marks: AgentMarks(other.agents, notifications: config.notifications), topics: config.topics)
+        let windows = Dictionary(grouping: other.windows, by: \.sessionID).mapValues(\.count)
+        let cut = board.cut.compactMap { card -> EnvironmentCard? in
+            guard let id = card.id.listID else { return nil }
+            return EnvironmentCard(environment: other.environment, card: id, title: card.label, mark: card.mark, isPinned: card.isPinned,
+                                   state: card.state, note: card.record?.note,
+                                   windowCount: card.sessions.reduce(0) { $0 + (windows[$1] ?? 0) }, place: card.place)
+        }
+        return (cut, board.isKeyed)
     }
 
     /// The Pinned cards, then the cards above the Bench line, then the Bench line and the Benched cards (`BenchLineCut`). A
