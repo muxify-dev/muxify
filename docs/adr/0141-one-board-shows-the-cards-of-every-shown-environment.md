@@ -14,6 +14,7 @@ The Mac shows one Board for one Environment. The user wants the Topics of Local 
 - **Each card names its Environment while more than one is shown.** A Host's card shows the Host's name in grey at the start of its details line. A Local card shows no name. VoiceOver reads ", on <Environment>" after the title of every card, Local too.
 - **With one Environment shown, the Board is built by the code path of today.** Nothing that a user can see changes until an Environment can be shown.
 - **Until the Environment menu can show an Environment, only tests call `show(_:link:)`.** A Host link that is not the App Window's own cannot work yet, because the attach of the App Window makes the SSH master. A defaults key would show a dead Environment, so there is no key and no debug path. The step that adds the menu item calls `show`.
+- **Move Up and Move Down step over the cards of every Environment.** A card of an Environment that sends keys gets `put_card` at a new key between the two keyed cards it goes between, in its group, and the request goes to the card's own Environment. The key never goes past the card's own Bench line: where no key fits on its side, the step crosses the line as Bench or Unbench, as from the last card above the line today. A key longer than `SortKey.longestPut` disables the step. A card of a Host without keys moves among its own Host's cards with `move_card`, as the phone does.
 - **A press on another Environment's card goes to that Environment's App Window**, until the Location can be on another Environment.
 
 ## Alternatives
