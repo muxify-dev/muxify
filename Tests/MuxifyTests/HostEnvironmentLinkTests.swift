@@ -56,6 +56,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
     private func link(build: String = "muxify 0000000 0", inner: EnvironmentLink? = nil, macPaths: MuxifyPaths? = nil,
                       capabilities: [String] = HostProtocol.capabilities,
                       serve: ((ProtocolIncomingRequest, ProtocolServer) -> Void)? = nil,
+                      openMaster: @escaping @Sendable (@escaping @Sendable () -> Void) throws -> Void = { _ in },
                       context: @escaping (Int) -> HostServerContext) -> HostEnvironmentLink {
         HostEnvironmentLink(
             environmentName: "box", inner: inner ?? FakeEnvironmentLink(isOnThisMac: false, features: []), build: build,
@@ -73,6 +74,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
                 return HostServerChannel(input: down.fileHandleForReading, output: writer, stop: { try? writer.close() })
             },
             install: { $0(HostCLIReady(line: "current")) }, masterAlive: { true }, hostCLIVersion: { _ in nil },
+            openMaster: openMaster,
             macWorktrees: MuxifyWorktreeStore(paths: macPaths ?? MuxifyPaths(environment: [
                 "XDG_STATE_HOME": directory.appendingPathComponent("mac-state").path,
             ], home: "/nonexistent")))
@@ -130,6 +132,51 @@ final class HostEnvironmentLinkTests: XCTestCase {
                        + "reads the Git View in parts, opens a Window in a folder of a Topic and makes folders")
         XCTAssertTrue(link.publishesChanges, "the server's events replace the poll")
         XCTAssertEqual(Array(heard.prefix(2)), ["features", "topics"])
+    }
+
+    /// ADR 0142: a Host that the Board lists before any App Window attaches there opens a master of its own, then its
+    /// server, and lists the Host's Sessions with no Client of the Mac's. Once an App Window attaches through the link,
+    /// a read waits for that Client again.
+    func testAHostThatOnlyListsOpensItsOwnMasterAndListsWithNoClient() async throws {
+        let paths = paths!, tmux = tmux!
+        let ends = MasterEnds()
+        let link = link(openMaster: { ends.opened($0) }) { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) }
+        try link.connect()
+        var unreachable = 0
+        let subscription = link.subscribe { if case .unreachable = $0 { unreachable += 1 } }
+        defer { subscription.cancel() }
+
+        link.openForListing()
+        await eventually("the link did not start its server once its master answered") { link.features.contains(.topics) }
+        XCTAssertEqual(ends.count, 1)
+        await eventually("the server did not list the Host's Sessions") { (try? link.snapshotNow())?.windows.isEmpty == false }
+        let listed = try await link.snapshot(updating: nil)
+        XCTAssertEqual(Set(listed.windows.map(\.sessionName)), ["work"], "a link that only lists needs no Client of its own")
+
+        link.openForListing()
+        await eventually("Try Again did not open the master again") { ends.count == 2 }
+        XCTAssertEqual(servers.count, 1, "a server that runs keeps running")
+
+        _ = try? link.terminalCommand([], target: nil, picksLatestSession: true, newSession: nil, hidesStatusLine: false)
+        XCTAssertThrowsError(try link.snapshotNow(), "an attach waits for its own Client") { XCTAssertEqual($0 as? TmuxError, .notReady) }
+
+        ends.end()
+        await eventually("a master that ended did not make the Host unreachable") { unreachable == 1 }
+    }
+
+    func testAMasterThatCannotOpenMakesTheHostUnreachableAndStartsNoServer() async throws {
+        let paths = paths!, tmux = tmux!
+        let link = link(openMaster: { _ in throw TmuxError.failed(status: 255, stderr: "Permission denied (publickey).") }) { _ in
+            HostServerContext(paths: paths, tmux: tmux, config: { Config() })
+        }
+        try link.connect()
+        var reasons: [String] = []
+        let subscription = link.subscribe { if case .unreachable(let error) = $0 { reasons.append("\(error)") } }
+        defer { subscription.cancel() }
+        link.openForListing()
+        await eventually("a master that did not open did not make the Host unreachable") { !reasons.isEmpty }
+        XCTAssertTrue(reasons[0].contains("Permission denied"), reasons[0])
+        XCTAssertTrue(servers.isEmpty, "no server starts without a master")
     }
 
     /// The Topic ids of the Board as a Mac shows it, by the places that `contents` holds: the Pinned cards, those above the
@@ -938,4 +985,13 @@ private final class Locked<Value>: @unchecked Sendable {
         get { lock.lock(); defer { lock.unlock() }; return stored }
         set { lock.lock(); stored = newValue; lock.unlock() }
     }
+}
+
+/// The masters that a link opened, and a way to end the last one, as SSH does when the network goes.
+private final class MasterEnds: @unchecked Sendable {
+    private let lock = NSLock()
+    private var ends: [@Sendable () -> Void] = []
+    var count: Int { lock.lock(); defer { lock.unlock() }; return ends.count }
+    func opened(_ onEnd: @escaping @Sendable () -> Void) { lock.lock(); ends.append(onEnd); lock.unlock() }
+    func end() { lock.lock(); let last = ends.last; lock.unlock(); last?() }
 }

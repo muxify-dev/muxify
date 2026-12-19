@@ -181,6 +181,9 @@ final class FakeEnvironmentLink: EnvironmentLink {
     /// ended, 1 after kill-server.
     var localClientExitStatus: Int?
     func installHostCLI(environmentName: String) {}
+    /// How many times a shown Environment opened the link to list it.
+    private(set) var listingOpens = 0
+    func openForListing() { listingOpens += 1 }
     /// Every colours report the store sent, in order: nil when it writes none.
     private(set) var reportedColours: [TerminalColours?] = []
     func reportColours(_ colours: TerminalColours?) { reportedColours.append(colours) }

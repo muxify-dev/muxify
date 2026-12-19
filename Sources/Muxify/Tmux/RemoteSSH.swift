@@ -194,13 +194,25 @@ final class RemoteSSH {
     /// Reads the normal SSH config, including Host aliases and IdentityAgent
     /// (e.g. 1Password). Only our session/socket lifecycle and safety settings
     /// override it; background channels still cannot independently authenticate.
+    /// The attach goes over the master that `masterInvocation` opened, when one runs; else it is the master, and its
+    /// Terminal asks for what the sign-in needs.
     func attachmentInvocation(target: String? = nil, picksLatestSession: Bool = true, newSession: NewSession? = nil,
                               hidesStatusLine: Bool = false) -> CommandInvocation {
         CommandInvocation(executable: sshExecutable, arguments: options + [
-            "-tt", "-M", "-o", "ControlPersist=no",
+            "-tt", "-o", "ControlMaster=auto", "-o", "ControlPersist=no",
             "--", environment.host,
             "exec /bin/sh -c " + Tmux.shellQuote(bootstrap(target: target, picksLatestSession: picksLatestSession, newSession: newSession,
                                                            hidesStatusLine: hidesStatusLine)),
+        ])
+    }
+
+    /// A master with no Terminal, for a Host that the Board lists before the App Window attaches there (ADR 0142). It
+    /// asks nothing: a sign-in that needs a passphrase or a new host key fails, and the attach asks for it later. Its own
+    /// session reads the app's input, so the master ends when the app ends, also after a crash.
+    func masterInvocation() -> CommandInvocation {
+        CommandInvocation(executable: sshExecutable, arguments: options + [
+            "-T", "-M", "-o", "ControlPersist=no", "-o", "BatchMode=yes",
+            "--", environment.host, "exec /bin/sh -c " + Tmux.shellQuote("exec cat >/dev/null"),
         ])
     }
 

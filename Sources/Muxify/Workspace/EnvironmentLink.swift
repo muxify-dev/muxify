@@ -222,6 +222,9 @@ protocol EnvironmentLink: AnyObject {
     var localClientExitStatus: Int? { get }
     /// Puts the Host CLI on the Environment's machine once it connects. Nothing waits for it.
     func installHostCLI(environmentName: String)
+    /// Opens what lists the Environment for the Board while no Terminal attached there (ADR 0142), and again after it
+    /// ended. Nothing waits for it. Only a Host link has something to open.
+    func openForListing()
     /// Sends the Config again as a `config` event: on connecting, on Reload Config and when a Command Palette opens.
     /// A link that hears its Config change sends what it has; a Sessions-only link reads it again first, and sends
     /// nothing when the read fails. This Mac's link sends nothing: the `ConfigStore` reloads itself.
@@ -527,6 +530,7 @@ class TmuxConnectionLink {
     }
 
     func installHostCLI(environmentName: String) {}
+    func openForListing() {}
     func reloadConfig() {}
 
     func reloadTopics() {}

@@ -27,3 +27,13 @@ The one Board lists the cards of every shown Environment, but a press on another
 - Each visited Environment costs one kept Terminal and its Client until it is hidden.
 - The App Window's Environment badge and the Environment menu name the Active Environment, so they change on a visit. Step 7 makes the menu show and hide Environments.
 - A Host's read-only link cannot attach alone until step 7: its SSH master comes from the attach. Only tests visit a Host until then.
+
+## Changed on 2026-12-19: a shown Host opens an SSH master of its own
+
+A Host that the Board lists before the App Window visits it has no attach, so it had no SSH master for its Host Server's channel. Now a Shown Environment opens its link to list it (`EnvironmentLink.openForListing`). On a Host, the link starts an SSH master with no Terminal (`RemoteSSH.masterInvocation`): `-M -T` with `BatchMode=yes`, whose remote command reads the app's input, so the master ends when the app ends. When the master answers, the Host CLI install chain starts the Host Server on a channel of it, as after an attach.
+
+- **The attach uses the master that runs.** The attach has `ControlMaster=auto`: on a visit it is a session of the link's master, and it asks nothing. With no master, it is the master, as before, and its Terminal asks for the passphrase and the host key.
+- **A master with no Terminal asks nothing.** A sign-in that needs a passphrase or a new host key fails, and the Host is unreachable on the Board. A visit then attaches in the Terminal, which asks.
+- **A failed or ended master makes the Host unreachable.** Try Again opens it again.
+- **A link that only lists needs no Client.** Until an App Window asks it for the attach command, the Host link's reads come from its Host Server with no Client marker. After that, a read waits for the App Window's Client, as before.
+- **Open:** a Sessions-only Host that no App Window attached to still lists no Sessions: each tmux command over SSH checks the Client marker of an attach.
