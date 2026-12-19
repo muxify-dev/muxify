@@ -140,4 +140,32 @@ final class TerminalFollowsStoreTests: XCTestCase {
         app.store.hide(hetzner)
         XCTAssertEqual(app.store.config.sessionRoots.map(\.path), ["/local"], "with one Environment shown, as before")
     }
+
+    func testARequestToLocalCarriesLocalsFoldersWhileTheLocationIsOnAHost() async throws {
+        let root = try TestDirectory()
+        let before = ProcessInfo.processInfo.environment["XDG_STATE_HOME"]
+        setenv("XDG_STATE_HOME", root.url.appendingPathComponent("state").path, 1)
+        addTeardownBlock { if let before { setenv("XDG_STATE_HOME", before, 1) } else { unsetenv("XDG_STATE_HOME") } }
+        for folder in ["local/alpha", "host/beta"] {
+            try FileManager.default.createDirectory(at: root.url.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        let (app, other) = try await twoEnvironments()
+        app.link.sessionPathAnswer = { SessionPathDiscovery.output(for: $0) }
+        other.link.sessionPathAnswer = { SessionPathDiscovery.output(for: $0) }
+        try app.writeConfig("sessions:\n  paths:\n    - path: \(root.url.path)/local/*\nworktrees:\n  root_path: /local/worktrees\n")
+        app.store.refreshSessionPaths()
+        await app.until("Local's look did not find alpha") { app.store.sessionPaths.map(\.name) == ["alpha"] }
+        try go(to: "b", of: app)
+        await app.until("the Terminal did not attach to Hetzner's b") { self.terminalSession(on: other.tmux, of: app) == "b" }
+        other.link.send(.config(.host(HostConfig(path: "/home/u/.config/muxify/config.yaml", home: "/home/u",
+                                                 text: "sessions:\n  paths:\n    - path: \(root.url.path)/host/*\nworktrees:\n  root_path: /srv/worktrees\n"))))
+        app.store.refreshSessionPaths()
+        await app.until("Hetzner's look did not find beta") { app.store.sessionPaths.map(\.name) == ["beta"] }
+
+        app.store.moveCard(try XCTUnwrap(card("a", of: app)), .down)
+        await app.until("Move Down of Local's card did not go to Local") { !app.link.services.isEmpty }
+        let service = try XCTUnwrap(app.link.services.last)
+        XCTAssertEqual(service.sessionPaths.map(\.name), ["alpha"], "Local's request carries Local's SessionPaths, not Hetzner's")
+        XCTAssertEqual(service.worktreesRoot, "/local/worktrees", "Local's request carries Local's Muxify Worktrees' folder")
+    }
 }
