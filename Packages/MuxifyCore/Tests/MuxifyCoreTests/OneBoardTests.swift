@@ -92,4 +92,35 @@ final class OneBoardTests: XCTestCase {
         XCTAssertNil(move(.up, "z", of: 1, in: [local, old], line: nil), "an old Host moves its card with move_card")
         XCTAssertEqual(move(.down, "c", of: 0, in: [local, old], line: nil), .bench, "the old Host's block is no neighbour")
     }
+
+    // MARK: The order hold
+
+    private func record(_ id: String, _ key: String, title: String? = nil) -> TopicRecord {
+        var record = TopicRecord(id: id, title: title ?? id, slug: id)
+        record.sortKey = SortKey(key)
+        return record
+    }
+
+    func testAHeldOrderKeepsTheCardsAndTheirPlacesAndTakesEverythingElseFromTheLiveContents() {
+        let held = TopicContents(records: [record("a", "2"), record("b", "4"), record("gone", "6")],
+                                 benchLine: BenchLinePlace(order: 5, sortKey: SortKey("5")),
+                                 boardSessions: [BoardSession(id: "s", order: 3, sortKey: SortKey("3"))])
+        var settled = record("gone", "6")
+        settled.settledAt = "2026-12-19"
+        var pinned = record("a", "1", title: "A renamed")
+        pinned.isPinned = true
+        let live = TopicContents(records: [pinned, record("b", "0"), record("new", "1"), settled],
+                                 benchLine: BenchLinePlace(order: 1, sortKey: SortKey("1")),
+                                 boardSessions: [BoardSession(id: "s", order: 9, sortKey: SortKey("9"), session: .object(["name": .string("renamed")]))])
+        let shown = live.holdingOrder(of: held)
+        XCTAssertEqual(shown.records.map(\.id), ["a", "b", "gone"], "a card that came waits, and a card that left stays")
+        XCTAssertEqual(shown.records.map { $0.sortKey?.rawValue }, ["2", "4", "6"], "every card keeps its held key")
+        XCTAssertEqual(shown.records[0].title, "A renamed", "a name applies at once")
+        XCTAssertFalse(shown.records[0].isPinned, "a Pin is an order change, held too")
+        XCTAssertNil(shown.records[2].settledAt, "a Settle is held too")
+        XCTAssertEqual(shown.benchLine?.sortKey, SortKey("5"), "the Bench line keeps its held key")
+        XCTAssertEqual(shown.boardSessions.map { $0.sortKey?.rawValue }, ["3"])
+        XCTAssertEqual(shown.boardSessions[0].name, "renamed")
+        XCTAssertEqual(live.holdingOrder(of: live), live, "nothing changes while nothing came")
+    }
 }

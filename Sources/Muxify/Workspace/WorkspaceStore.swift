@@ -482,6 +482,8 @@ final class WorkspaceStore {
     /// Runs a request on another shown Environment. Its `environment` events then show the change; a failure shows as
     /// a failure of the App Window's own request does.
     private func run(_ request: EnvironmentRequest, on shown: ShownEnvironment) {
+        // A change made on this Mac applies at once: the Environment's order no longer holds until the next hold.
+        heldOrders?[shown.name] = nil
         let link = shown.link
         let service = link.environmentService(sessionPaths: sessionPaths, topics: topicConfig, notifications: config.notifications,
                                               worktreesRoot: config.worktreesRoot)
@@ -1284,7 +1286,8 @@ final class WorkspaceStore {
             ownRank: rank(activeEnvironment),
             others: shownEnvironments.map { shown in
                 OtherBoard(environment: CardEnvironment(shown), rank: rank(shown.environment),
-                           contents: shown.contents, windows: shown.windows, agents: shown.agents)
+                           contents: heldOrders?[shown.name].map(shown.contents.holdingOrder(of:)) ?? shown.contents,
+                           windows: shown.windows, agents: shown.agents)
             })
     }
 
@@ -1336,7 +1339,41 @@ final class WorkspaceStore {
     /// Takes the cards of `environment` off the Board and retires its link.
     func hide(_ environment: RemoteEnvironment?) {
         guard let index = shownEnvironments.firstIndex(where: { $0.environment == environment }) else { return }
-        retire(shownEnvironments.remove(at: index))
+        let shown = shownEnvironments.remove(at: index)
+        heldOrders?[shown.name] = nil
+        retire(shown)
+        holdOrder()
+    }
+
+    /// The contents of each other shown Environment, by its name, as they were when the order hold began (ADR 0141).
+    /// While it holds, the one Board shows their cards in that order, so a card that a Host moves does not shift the
+    /// Hints, the peek or a drag under the user. Names and marks apply at once. Nil while nothing holds.
+    private var heldOrders: [String: TopicContents]?
+
+    /// A drag of a card or of the Bench line runs in the Sidebar, from the press to the end of the glide.
+    var isDraggingCard = false {
+        didSet { if isDraggingCard != oldValue { holdOrder() } }
+    }
+
+    /// The order of the other shown Environments holds while a card key's modifiers are down, the Sidebar peek is open,
+    /// or a drag runs; at their end, what came meanwhile applies. With one Environment shown nothing holds.
+    private var holdsOrder: Bool {
+        guard !shownEnvironments.isEmpty else { return false }
+        if isDraggingCard || sidebarPeek != .closed { return true }
+        let modifiers = hintHold.modifiers
+        return !modifiers.isEmpty && config.keybinds.triggers.contains { action, triggers in
+            guard case .card? = action.quickSwitchSelection else { return false }
+            return triggers.contains { $0.modifiers == modifiers }
+        }
+    }
+
+    /// Starts or ends the order hold as `holdsOrder` says.
+    func holdOrder() {
+        if !holdsOrder {
+            if heldOrders != nil { heldOrders = nil }
+        } else if heldOrders == nil {
+            heldOrders = Dictionary(shownEnvironments.map { ($0.name, $0.contents) }, uniquingKeysWith: { first, _ in first })
+        }
     }
 
     private func retire(_ shown: ShownEnvironment) {
@@ -1563,6 +1600,7 @@ final class WorkspaceStore {
     }
     var sidebarPeek: SidebarPeek = .closed {
         didSet {
+            holdOrder()
             guard sidebarPeek == .closed && oldValue != .closed else { return }
             closePeekPanel?()
             // Each write tells the Board to build again, also when the value stays the same.

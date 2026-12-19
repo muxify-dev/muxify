@@ -205,6 +205,7 @@ extension WorkspaceStore {
         hintHold.configure(delay: config.hints.holdDelay)
         hintHold.receive(event)
         receivePeekInput(PeekGesture.Event(event))
+        holdOrder()
     }
 
     func quickSwitch(_ selection: QuickSwitchSelection) {

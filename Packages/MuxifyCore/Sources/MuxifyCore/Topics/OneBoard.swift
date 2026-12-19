@@ -97,3 +97,26 @@ extension Board {
     /// Every card has its Host's key: a Host that declared `sort-keys` sends one for each (ADR 0140).
     public var isKeyed: Bool { cards.allSatisfy { $0.sortKey != nil } }
 }
+
+extension TopicContents {
+    /// These contents with the cards and the order of `held`, which the one Board shows while it holds the order of an
+    /// Environment (ADR 0141): during Hint keys, the Sidebar peek or a drag. A card that `held` has keeps its place, its
+    /// Pin and its Settle from `held`, and takes the rest, such as its title, from these contents. A card that came
+    /// since waits for the end of the hold, and a card that left stays until then, so no card moves on the screen.
+    public func holdingOrder(of held: TopicContents) -> TopicContents {
+        let records = Dictionary(self.records.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let sessions = Dictionary(boardSessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return TopicContents(
+            records: held.records.map { place in
+                guard var record = records[place.id] else { return place }
+                (record.order, record.sortKey, record.isPinned, record.settledAt) = (place.order, place.sortKey, place.isPinned, place.settledAt)
+                return record
+            },
+            benchLine: held.benchLine,
+            boardSessions: held.boardSessions.map { place in
+                guard var session = sessions[place.id] else { return place }
+                (session.order, session.sortKey, session.isPinned) = (place.order, place.sortKey, place.isPinned)
+                return session
+            })
+    }
+}

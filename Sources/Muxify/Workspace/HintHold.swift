@@ -18,7 +18,8 @@ struct HintHoldState {
     }
 
     private(set) var phase: Phase = .idle
-    private var modifiers: KeyTrigger.Modifiers = []
+    /// The modifiers that are down now.
+    private(set) var modifiers: KeyTrigger.Modifiers = []
     private var delay: TimeInterval? = 0.35
     private var pressedKeys: Set<UInt16> = []
 
@@ -86,6 +87,7 @@ struct HintHoldState {
     }
 
     var visibleModifiers: KeyTrigger.Modifiers? { state.visibleModifiers }
+    var modifiers: KeyTrigger.Modifiers { state.modifiers }
 
     func configure(delay: TimeInterval?) {
         let before = state.phase
