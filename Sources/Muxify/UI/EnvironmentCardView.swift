@@ -2,9 +2,8 @@ import MuxifyCore
 import SwiftUI
 
 /// A card of another shown Environment on the one Board (ADR 0141): its title, its Host's name and its mark, closed.
-/// It is dimmed while its Environment is not live, with Try Again in its menu. Until the Location can be on another
-/// Environment, a press or its card key opens or focuses that Environment's App Window. A drag puts it among the cards
-/// of every Environment when its Host sends keys.
+/// It is dimmed while its Environment is not live, with Try Again in its menu. A press or its card key goes to the card
+/// in this App Window (ADR 0142). A drag puts it among the cards of every Environment when its Host sends keys.
 struct EnvironmentCardView: View {
     let store: WorkspaceStore
     let card: BoardModel.EnvironmentCard

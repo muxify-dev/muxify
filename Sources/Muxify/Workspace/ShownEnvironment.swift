@@ -44,14 +44,17 @@ enum HostState: Equatable {
     }
 }
 
-/// A shown Environment other than the App Window's own, whose cards the one Board lists (ADR 0141). It holds that
-/// Environment's link, which no terminal attaches through, keeps what the link's `environment` events last said, and
-/// its Host state.
+/// A shown Environment other than the one of the App Window's Location, whose cards the one Board lists (ADR 0141). It
+/// holds that Environment's link, keeps what the link's `environment` events last said, and its Host state. After the
+/// App Window visited it, it also keeps the Terminal that attached through the link, for the next visit (ADR 0142).
 @MainActor @Observable
 final class ShownEnvironment {
     /// Nil for Local.
     let environment: RemoteEnvironment?
     @ObservationIgnored let link: EnvironmentLink
+    /// The App Window's attachment to this Environment, live or with its Client ended: nil until the App Window visits
+    /// it. The link carries its Client marker.
+    @ObservationIgnored let terminal: (any Terminal)?
     private(set) var contents = TopicContents(records: []) {
         didSet { onContentsChange?() }
     }
@@ -66,21 +69,32 @@ final class ShownEnvironment {
     @ObservationIgnored private var readsAgain = false
     @ObservationIgnored private var slow: Scheduled?
     /// Why no Host Server runs, until Try Again starts it again.
-    @ObservationIgnored private var unavailable: HostServerUnavailable?
+    @ObservationIgnored private(set) var unavailable: HostServerUnavailable?
     /// When the Host Server stopped in the last 60 s: the 3rd stop leaves the Environment Sessions-only (ADR 0088).
     @ObservationIgnored private var serverStops: [Date] = []
 
-    init(environment: RemoteEnvironment?, link: EnvironmentLink, scheduler: any Scheduler) {
+    /// `terminal` and `unavailable` come from the App Window's own Environment as the Location leaves it: its
+    /// attachment, and why its Host Server could not run.
+    init(environment: RemoteEnvironment?, link: EnvironmentLink, scheduler: any Scheduler, terminal: (any Terminal)? = nil,
+         unavailable: HostServerUnavailable? = nil) {
         self.environment = environment
         self.link = link
         self.scheduler = scheduler
+        self.terminal = terminal
+        self.unavailable = unavailable
     }
 
     var name: String { environment?.name ?? CardEnvironment.localName }
 
-    func start() {
+    /// The attachment, while its Client still runs.
+    var liveTerminal: (any Terminal)? { terminal.flatMap { $0.processExited ? nil : $0 } }
+
+    /// Starts reading the link. A link that the App Window used already is connected, and does not connect again.
+    func start(connecting connects: Bool = true) {
         connecting()
-        do { try link.connect() } catch { unreached(error) }
+        if connects {
+            do { try link.connect() } catch { unreached(error) }
+        }
         subscription = link.subscribe { [weak self] event in self?.receive(event) }
         read()
     }

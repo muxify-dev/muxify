@@ -143,11 +143,9 @@ extension QuickSwitchTargets {
         // No Topic Sessions get no number: the Board shows at most one of them, and only while it is open.
         // Numbered jumps can reach a visible Benched card. Topic steps always stop at the Bench line; the peek keys
         // go on to the Benched cards while the Bench shows.
-        // The card keys reach the cards of every shown Environment; the Topic steps and the peek keys change the
-        // Location, which stays on the App Window's own Environment (ADR 0141).
+        // The card keys, the Topic steps and the peek keys reach the cards of every shown Environment (ADR 0141, 0142).
         let cards: [QuickSwitchTarget] = model.list.compactMap(\.quickSwitchTarget)
-        let ownCards: [QuickSwitchTarget] = model.list.compactMap { $0.cardID?.quickSwitchTarget }
-        let topics = model.rowsAboveBenchLine.compactMap { $0.id.quickSwitchTarget }
+        let topics = model.itemsAboveBenchLine.compactMap(\.quickSwitchTarget)
         let allSessions = sessions.map { QuickSwitchTarget.session($0.id) }
         let sessionWindows = windows.map { QuickSwitchTarget.window($0.id) }
         let shown = model.mode == .board ? Self.sessions(of: model) : nil
@@ -155,7 +153,7 @@ extension QuickSwitchTargets {
         self.init(cards: model.mode == .board ? cards : allSessions, windows: sessionWindows,
                   topicWindows: topicWindows ?? shown.map { $0.flatMap(\.windows).map { .window($0.id) } } ?? sessionWindows,
                   tabs: tabIDs.map { .tab($0) }, sessions: shown.map { $0.map { .session($0.id.session) } } ?? allSessions,
-                  topics: topics, peekCards: model.mode == .board && model.isBenchShown == true ? ownCards : topics)
+                  topics: topics, peekCards: model.mode == .board && model.isBenchShown == true ? cards : topics)
     }
 
     /// The Sessions the Active Topic's card shows. No Topic has no card, so it gives its Sessions that have no

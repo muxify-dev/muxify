@@ -2,6 +2,36 @@ import XCTest
 @testable import MuxifyCore
 
 final class ConfigValueTests: XCTestCase {
+    /// ADR 0142: an App Window that shows several Environments keeps its own keys and `ui`, and takes the Host's folders.
+    func testWithFoldersOfAHostTakesOnlyWhatNamesFoldersOnTheHost() throws {
+        func load(_ text: String, isRemote: Bool = false) throws -> Config {
+            try Config.load(path: "/config.yaml", isRemote: isRemote, fontFamilies: { nil }, read: { _ in text }).get()
+        }
+        let local = try load("ui:\n  status_line:\n    enabled: false\nsessions:\n  paths:\n    - path: /local\n")
+        let host = try load("""
+            ui:
+              status_line:
+                enabled: true
+            sessions:
+              paths:
+                - path: /srv
+              aliases:
+                - /srv/app: app
+            pick_lists:
+              move:
+                show: [session]
+            worktrees:
+              root_path: /srv/worktrees
+            """, isRemote: true)
+        let config = local.withFolders(of: host)
+        XCTAssertFalse(config.statusLine.enabled, "the local `ui` stays")
+        XCTAssertEqual(config.keybinds, local.keybinds)
+        XCTAssertEqual(config.sessionRoots, host.sessionRoots)
+        XCTAssertEqual(config.sessionAliases, ["/srv/app": "app"])
+        XCTAssertEqual(config.pickLists, host.pickLists)
+        XCTAssertEqual(config.worktreesRoot, "/srv/worktrees")
+    }
+
     private func setting(_ id: String) throws -> ConfigSetting {
         try XCTUnwrap(Config.settings.first { $0.id == id })
     }
