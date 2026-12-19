@@ -4,31 +4,31 @@ import MuxifyTestSupport
 
 final class PaletteCheckTests: XCTestCase {
     func testReturnGoesOnWithTheCheckedCardsOnAnyRowElseWithTheRowsCard() {
-        let draft = CheckDraft(action: .chooseUnbenched, checked: [.topic("a"), .session("$1")])
-        XCTAssertEqual(draft.goingOn(from: .topic("z")), [.topic("a"), .session("$1")], "not with the highlighted card")
-        XCTAssertEqual(CheckDraft(action: .chooseUnbenched).goingOn(from: .topic("z")), [.topic("z")])
+        let draft = CheckDraft(action: .chooseUnbenched, checked: ["topic-a", "board-session-$1"])
+        XCTAssertEqual(draft.goingOn(from: "topic-z"), ["topic-a", "board-session-$1"], "not with the highlighted card")
+        XCTAssertEqual(CheckDraft(action: .chooseUnbenched).goingOn(from: "topic-z"), ["topic-z"])
     }
 
     func testChooseUnbenchedAsksForEveryCheckedCardUntilOneIsLeftAndKeepsTheListOrderOnReturn() {
-        let cards: [TopicGroupID] = [.topic("a"), .session("$1"), .topic("b"), .topic("c")]
+        let cards: [String] = ["topic-a", "board-session-$1", "topic-b", "topic-c"]
         var draft = OrderDraft(cards: cards)
         XCTAssertNil(draft.chosen)
         XCTAssertEqual(draft.position, 1)
         XCTAssertEqual(draft.remaining, cards, "the rows of Position 1 keep the list order")
-        draft = draft.placing(.topic("b"))
+        draft = draft.placing("topic-b")
         XCTAssertEqual(draft.position, 2)
-        XCTAssertEqual(draft.remaining, [.topic("a"), .session("$1"), .topic("c")], "the rows of a position keep the list order")
-        draft = draft.placing(.topic("c"))
+        XCTAssertEqual(draft.remaining, ["topic-a", "board-session-$1", "topic-c"], "the rows of a position keep the list order")
+        draft = draft.placing("topic-c")
         XCTAssertNil(draft.chosen)
-        XCTAssertEqual(draft.placing(.session("$1")).chosen, [.topic("b"), .topic("c"), .session("$1"), .topic("a")],
+        XCTAssertEqual(draft.placing("board-session-$1").chosen, ["topic-b", "topic-c", "board-session-$1", "topic-a"],
                        "the last remaining card needs no choice")
-        XCTAssertEqual(OrderDraft(cards: [.topic("a"), .topic("b")]).placing(.topic("b")).chosen, [.topic("b"), .topic("a")])
-        XCTAssertEqual(OrderDraft(cards: [.topic("a")]).chosen, [.topic("a")])
+        XCTAssertEqual(OrderDraft(cards: ["topic-a", "topic-b"]).placing("topic-b").chosen, ["topic-b", "topic-a"])
+        XCTAssertEqual(OrderDraft(cards: ["topic-a"]).chosen, ["topic-a"])
     }
 
     func testCommandReturnGivesTheCardsWithNoPositionTheirListOrder() {
-        let draft = OrderDraft(cards: [.topic("a"), .topic("b"), .topic("c"), .topic("d")]).placing(.topic("c"))
-        XCTAssertEqual(draft.listOrdered, [.topic("c"), .topic("a"), .topic("b"), .topic("d")])
+        let draft = OrderDraft(cards: ["topic-a", "topic-b", "topic-c", "topic-d"]).placing("topic-c")
+        XCTAssertEqual(draft.listOrdered, ["topic-c", "topic-a", "topic-b", "topic-d"])
     }
 
     func testTheCheckNoteSaysWhereTheCheckedCardsGo() {

@@ -90,6 +90,74 @@ public struct OneBoard<Card> {
     }
 }
 
+extension OneBoard {
+    /// A card that Choose Unbenched across Hosts puts at a key (ADR 0141).
+    public struct Put: Equatable, Sendable {
+        public let id: String
+        public let key: SortKey
+    }
+
+    /// Where `chosen`, which Choose Unbenched sent to each Environment in this order, goes on the one Board.
+    public enum Placement: Equatable, Sendable {
+        /// Some Environment does not show exactly its chosen cards above its own line yet.
+        case waiting
+        /// Each Environment shows its chosen cards above its line, in the chosen order. `puts` are the cards that need
+        /// a new key so that the one Board has the chosen order: none when it has it already.
+        case ready(puts: [Put])
+    }
+
+    /// The step after Choose Unbenched sent one request to each Environment: every Host put its own chosen cards above
+    /// its line in the chosen order, with keys of its own, so the cards of two Hosts can still mix on the one Board.
+    /// Once each Environment shows exactly its chosen cards above its line, the cards that keep the longest run in the
+    /// chosen order keep their keys, and the others get new ones between their neighbours in the run, all below the
+    /// lowest line of an Environment with chosen cards, so that each card stays above its own line. The cards of an
+    /// Environment with no keys are one block at the end of the group, in the order that Host put them in.
+    /// A chosen card that left the Board or got Pinned no longer counts.
+    public func placing(_ chosen: [String], id: (Card) -> String, lineKeys: [SortKey?], digits: SortKey.DigitSource = .system) -> Placement {
+        let all = cut.pinned + cut.above + cut.below
+        let onList = Set((cut.above + cut.below).map { id($0.card) })
+        let chosen = chosen.filter(onList.contains)
+        let parts = Dictionary(all.map { (id($0.card), $0.part) }, uniquingKeysWith: { first, _ in first })
+        for part in Set(all.map(\.part)) {
+            let shown = cut.above.filter { $0.part == part }.map { id($0.card) }
+            if shown != chosen.filter({ parts[$0] == part }) { return .waiting }
+        }
+        let entries = chosen.compactMap { card in cut.above.first { id($0.card) == card } }.filter { $0.key != nil }
+        let keys = entries.map { $0.key! }
+        let upper = entries.compactMap { lineKeys[$0.part] }.min()
+        let fits = keys.map { key in upper.map { key < $0 } ?? true }
+        // The longest run of the chosen order that the keys already have, among the keys below `upper`.
+        var length = [Int](repeating: 1, count: keys.count), before = [Int?](repeating: nil, count: keys.count)
+        for index in keys.indices where fits[index] {
+            for earlier in 0..<index where fits[earlier] && keys[earlier] < keys[index] && length[earlier] + 1 > length[index] {
+                (length[index], before[index]) = (length[earlier] + 1, earlier)
+            }
+        }
+        var kept = Set<Int>()
+        var next = keys.indices.filter { fits[$0] }.max { length[$0] < length[$1] }
+        while let index = next { kept.insert(index); next = before[index] }
+
+        var puts: [Put] = []
+        var lower: SortKey?
+        var run: [Int] = []
+        func place(below limit: SortKey?) {
+            let new = SortKey.newKeys(run.count, between: lower, and: limit, digits)
+            for (index, key) in zip(run, new) where key.rawValue.count <= SortKey.longestPut { puts.append(Put(id: id(entries[index].card), key: key)) }
+            run = []
+        }
+        for index in keys.indices {
+            if kept.contains(index) {
+                place(below: keys[index])
+                lower = keys[index]
+            } else {
+                run.append(index)
+            }
+        }
+        place(below: upper)
+        return .ready(puts: puts)
+    }
+}
+
 /// The three groups of the one Board, which a card stays in when it moves one step.
 private enum OneBoardGroup { case pinned, above, below }
 

@@ -175,6 +175,7 @@ final class WorkspaceStore {
         didSet {
             if oldValue && !changingTopic {
                 DispatchQueue.main.async { [weak self] in
+                    if let self, self.chosenOrder?.requested.remove(self.environmentName) != nil { self.placeChosenOrder() }
                     self?.drainTopicRequests()
                     self?.refreshIfDeferred()
                 }
@@ -514,17 +515,17 @@ final class WorkspaceStore {
 
     /// Runs a request on another shown Environment. Its `environment` events then show the change; a failure shows as
     /// a failure of the App Window's own request does.
-    private func run(_ request: EnvironmentRequest, on shown: ShownEnvironment) {
+    private func run(_ request: EnvironmentRequest, on shown: ShownEnvironment, answered: (@MainActor () -> Void)? = nil) {
         // A change made on this Mac applies at once: the Environment's order no longer holds until the next hold.
         heldOrders?[shown.name] = nil
         let link = shown.link
         let service = link.environmentService(sessionPaths: sessionPaths, topics: topicConfig, notifications: config.notifications,
                                               worktreesRoot: config.worktreesRoot)
-        guard service != nil || link.runsRequests else { return }
+        guard service != nil || link.runsRequests else { chosenOrder = nil; return }
         Task { [weak self] in
             let response = await link.run(request, client: nil, local: service)
             guard let self, self.shownEnvironments.contains(where: { $0 === shown }) else { return }
-            if case .failed(let failure)? = response { self.showFailedTopicRequest(failure) }
+            if case .failed(let failure)? = response { self.showFailedTopicRequest(failure) } else { answered?() }
         }
     }
 
@@ -1214,6 +1215,7 @@ final class WorkspaceStore {
     }
 
     private func showFailedTopicRequest(_ failure: TopicFailure) {
+        chosenOrder = nil
         // A change whose channel ended says itself what may have happened.
         if failure.kind == .disconnected { return showAlert("Could not change the Topic", failure.message) }
         showTopicAlert(failure.phase.summary, detail: failure.message)
@@ -1365,6 +1367,7 @@ final class WorkspaceStore {
         guard !isShuttingDown, environment != activeEnvironment,
               !shownEnvironments.contains(where: { $0.environment == environment }) else { return }
         let shown = ShownEnvironment(environment: environment, link: link, scheduler: scheduler)
+        shown.onContentsChange = { [weak self] in self?.placeChosenOrder() }
         shownEnvironments.append(shown)
         shown.start()
     }
@@ -1373,6 +1376,7 @@ final class WorkspaceStore {
     func hide(_ environment: RemoteEnvironment?) {
         guard let index = shownEnvironments.firstIndex(where: { $0.environment == environment }) else { return }
         let shown = shownEnvironments.remove(at: index)
+        chosenOrder = nil
         heldOrders?[shown.name] = nil
         retire(shown)
         holdOrder()
@@ -1403,7 +1407,10 @@ final class WorkspaceStore {
     /// Starts or ends the order hold as `holdsOrder` says.
     func holdOrder() {
         if !holdsOrder {
-            if heldOrders != nil { heldOrders = nil }
+            if heldOrders != nil {
+                heldOrders = nil
+                placeChosenOrder()
+            }
         } else if heldOrders == nil {
             heldOrders = Dictionary(shownEnvironments.map { ($0.name, $0.contents) }, uniquingKeysWith: { first, _ in first })
         }
@@ -1470,16 +1477,93 @@ final class WorkspaceStore {
         link.features.contains(.topics) && link.features.contains(.benchLine) && !changingTopic && board.topicsEnabled && board.rows.contains { !$0.isPinned }
     }
 
-    /// The check step of Choose Unbenched, with the cards above the Bench line checked.
+    /// The check step of Choose Unbenched, with the cards above the Bench line checked: of each shown Environment, above
+    /// its own line.
     func presentChooseUnbenched(keepingHistory: Bool = false) {
         guard canChooseUnbenched else { return }
-        let draft = CheckDraft(action: .chooseUnbenched, checked: Set(board.cut.above.map(\.id)))
+        let draft = CheckDraft(action: .chooseUnbenched, checked: board.unbenchedChoice.above)
         palette.begin(.check(draft), keepingHistory: keepingHistory)
     }
 
-    /// Choose Unbenched goes through the Topic service, as `muxify topic choose-unbenched` does.
-    func chooseUnbenched(_ cards: [TopicGroupID]) {
-        perform(EnvironmentRequest(.chooseUnbenched(cards.compactMap { $0.listID.flatMap(Self.ref(of:)) })))
+    /// A card that Choose Unbenched put above its Environment's line, which waits to take its place on the one Board.
+    struct ChosenCard: Equatable {
+        /// The id of its item on the one Board.
+        let id: String
+        let environment: String
+        let card: BoardCardID
+    }
+
+    /// What Choose Unbenched across Hosts has sent and waits for (ADR 0141). Each Host puts its chosen cards above its
+    /// line with keys of its own, so the cards of two Hosts are in the chosen order only when each of them has a new key
+    /// on the one scale: the Mac gives them as soon as every Environment shows its chosen cards (`placeChosenOrder`).
+    /// A later Choose Unbenched, hiding an Environment or a failed request ends the wait.
+    struct ChosenOrder: Equatable {
+        /// In the chosen order.
+        let cards: [ChosenCard]
+        /// The Environments, by name, that have not answered their request yet.
+        var requested: Set<String>
+    }
+
+    @ObservationIgnored private var chosenOrder: ChosenOrder?
+
+    /// Choose Unbenched goes through the Topic service, as `muxify topic choose-unbenched` does. While more than one
+    /// Environment is shown, each gets one request with its own chosen cards in the chosen order; an Environment with
+    /// none of them sends its cards above the line below it (Raise the line to the top), when it has any. The cards of
+    /// two Hosts take their places on the one Board when each Host shows the result (`placeChosenOrder`).
+    func chooseUnbenched(_ ids: [String]) {
+        chosenOrder = nil
+        let items = board.unbenchedChoice.listed
+        let chosen = ids.compactMap { id in items.first { $0.id == id } }
+        guard let cards = board.oneBoardCards else {
+            perform(EnvironmentRequest(.chooseUnbenched(chosen.compactMap { $0.boardCard.flatMap { Self.ref(of: $0.card) } })))
+            return
+        }
+        let ownName = environmentName
+        let aboveLine = Set(cards.above.compactMap { $0.boardCard.map { $0.environment ?? ownName } })
+        let taken = chosen.compactMap { item in item.boardCard.map { ChosenCard(id: item.id, environment: $0.environment ?? ownName, card: $0.card) } }
+        func request(of environment: String, features: EnvironmentFeatures) -> EnvironmentRequest? {
+            guard features.contains(.topics), features.contains(.benchLine) else { return nil }
+            let refs = taken.filter { $0.environment == environment }.compactMap { Self.ref(of: $0.card) }
+            if !refs.isEmpty { return EnvironmentRequest(.chooseUnbenched(refs)) }
+            return aboveLine.contains(environment) ? EnvironmentRequest(.moveBenchLine(.top)) : nil
+        }
+        let own = request(of: ownName, features: link.features)
+        let others = shownEnvironments.compactMap { shown in request(of: shown.name, features: shown.link.features).map { (shown, $0) } }
+        let requested = Set(others.map(\.0.name) + (own == nil ? [] : [ownName]))
+        // A Host that cannot take its request keeps its cards above its line, so the one Board would never show the
+        // chosen cards alone: then there is no wait, and no later change of that Host sends a put_card.
+        let waits = Set(taken.map(\.environment)).union(aboveLine).isSubset(of: requested)
+        chosenOrder = waits ? ChosenOrder(cards: taken, requested: requested) : nil
+        if let own {
+            guard perform(own) else { chosenOrder = nil; return }
+        } else {
+            palette.close()
+        }
+        for (shown, request) in others {
+            run(request, on: shown) { [weak self] in
+                self?.chosenOrder?.requested.remove(shown.name)
+                self?.placeChosenOrder()
+            }
+        }
+    }
+
+    /// Gives the cards of Choose Unbenched their places on the one Board, once every Environment has answered and shows
+    /// exactly its chosen cards above its own line: `put_card` goes to each card's own Environment, for the cards
+    /// whose keys do not have the chosen order yet. Then the wait ends. Called when the contents of an Environment or an
+    /// answer come.
+    private func placeChosenOrder() {
+        guard let order = chosenOrder, order.requested.isEmpty, heldOrders == nil, let placement = board.placing(chosen: order.cards.map(\.id)) else { return }
+        guard case .ready(let puts) = placement else { return }
+        chosenOrder = nil
+        for put in puts {
+            guard let card = order.cards.first(where: { $0.id == put.id }), let target = Self.target(of: card.card) else { continue }
+            let request = EnvironmentRequest(.putCard(key: put.key), target: target)
+            if let shown = shownEnvironments.first(where: { $0.name == card.environment }) {
+                run(request, on: shown)
+            } else {
+                enqueueTopicRequest(request)
+            }
+        }
     }
 
     /// The card of the Location while it is above the Bench line and the Bench has a card for Replace from Bench to put in its place.
@@ -2218,6 +2302,7 @@ final class WorkspaceStore {
             if boardSessions != contents.boardSessions { boardSessions = contents.boardSessions }
             // A page whose Topic is gone leaves now, not at the next change in tmux.
             route(.topicsChanged)
+            placeChosenOrder()
         case .snapshot(let snapshot):
             lastStartedRead += 1
             accept(snapshot, readNumber: lastStartedRead, attachIfNeeded: false, branches: topicBranches)
