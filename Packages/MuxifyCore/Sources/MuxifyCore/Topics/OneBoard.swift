@@ -156,6 +156,53 @@ extension OneBoard {
         place(below: upper)
         return .ready(puts: puts)
     }
+
+    /// Where a drag drops a card on the one Board.
+    public enum Drop {
+        /// Next to the card that the closure finds.
+        case before((Entry) -> Bool), after((Entry) -> Bool)
+        /// Next to the Bench line where no card is next to it on that side: last above it, or first below it.
+        case lastAbove, firstBelow
+    }
+
+    /// What a drop of the card that `isMoved` finds does: `put_card` at a key between its new neighbours of any
+    /// Environment, never past `lineKey`, the card's own Environment's Bench line, so it lands on the side of that line
+    /// where the user dropped it. Where no key fits on that side, a card that crosses the line goes next to its own line,
+    /// as Bench and Unbench put it. A Pinned card moves only among the Pinned cards. Nil for no such card, or a card of
+    /// an Environment with no keys.
+    public func move(of isMoved: (Entry) -> Bool, to drop: Drop, lineKey: SortKey?,
+                     digits: SortKey.DigitSource = .system) -> Move? {
+        let groups: [(OneBoardGroup, [Entry])] = [(.pinned, cut.pinned), (.above, cut.above), (.below, cut.below)]
+        guard let from = groups.first(where: { $0.1.contains(where: isMoved) })?.0,
+              groups.lazy.flatMap(\.1).first(where: isMoved)?.key != nil else { return nil }
+        let group: OneBoardGroup, entries: [Entry], index: Int
+        switch drop {
+        case .before(let anchor), .after(let anchor):
+            guard let found = groups.first(where: { $0.1.contains(where: anchor) }) else { return nil }
+            group = found.0
+            entries = found.1.filter { !isMoved($0) }
+            guard let at = entries.firstIndex(where: anchor) else { return .atEnd }
+            if case .after = drop { index = at + 1 } else { index = at }
+        case .lastAbove:
+            (group, entries) = (.above, cut.above.filter { !isMoved($0) })
+            index = entries.count
+        case .firstBelow:
+            (group, entries, index) = (.below, cut.below.filter { !isMoved($0) }, 0)
+        }
+        guard (from == .pinned) == (group == .pinned) else { return .atEnd }
+        var lower = entries[..<index].compactMap(\.key).last, upper = entries[index...].compactMap(\.key).first
+        if group == .above, let lineKey, upper.map({ $0 > lineKey }) ?? true { upper = lineKey }
+        if group == .below, let lineKey, lower.map({ $0 < lineKey }) ?? true { lower = lineKey }
+        if let lower, let upper, lower >= upper {
+            switch (from, group) {
+            case (.above, .below): return .bench
+            case (.below, .above): return .unbench
+            default: return .atEnd
+            }
+        }
+        let key = SortKey.newKeys(1, between: lower, and: upper, digits)[0]
+        return key.rawValue.count <= SortKey.longestPut ? .put(key) : .atEnd
+    }
 }
 
 /// The three groups of the one Board, which a card stays in when it moves one step.

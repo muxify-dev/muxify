@@ -68,6 +68,8 @@ enum StepDirection {
 enum QuickSwitchTarget: Hashable {
     /// `boardSession` is a Board Session's card on the Board, by its id. The Bench line is never a target.
     case topic(String), boardSession(String), session(String), window(String), tab(UUID), terminal
+    /// A card of another shown Environment on the one Board, by its item id (ADR 0141).
+    case environmentCard(String)
 
     var accessibilityID: String {
         switch self {
@@ -77,6 +79,7 @@ enum QuickSwitchTarget: Hashable {
         case .window(let id): "hint-window-" + id
         case .tab(let id): "hint-tab-" + id.uuidString
         case .terminal: "hint-terminal"
+        case .environmentCard(let id): "hint-environment-card-" + id
         }
     }
 }
@@ -140,7 +143,10 @@ extension QuickSwitchTargets {
         // No Topic Sessions get no number: the Board shows at most one of them, and only while it is open.
         // Numbered jumps can reach a visible Benched card. Topic steps always stop at the Bench line; the peek keys
         // go on to the Benched cards while the Bench shows.
-        let cards: [QuickSwitchTarget] = model.list.compactMap { $0.cardID?.quickSwitchTarget }
+        // The card keys reach the cards of every shown Environment; the Topic steps and the peek keys change the
+        // Location, which stays on the App Window's own Environment (ADR 0141).
+        let cards: [QuickSwitchTarget] = model.list.compactMap(\.quickSwitchTarget)
+        let ownCards: [QuickSwitchTarget] = model.list.compactMap { $0.cardID?.quickSwitchTarget }
         let topics = model.rowsAboveBenchLine.compactMap { $0.id.quickSwitchTarget }
         let allSessions = sessions.map { QuickSwitchTarget.session($0.id) }
         let sessionWindows = windows.map { QuickSwitchTarget.window($0.id) }
@@ -149,7 +155,7 @@ extension QuickSwitchTargets {
         self.init(cards: model.mode == .board ? cards : allSessions, windows: sessionWindows,
                   topicWindows: topicWindows ?? shown.map { $0.flatMap(\.windows).map { .window($0.id) } } ?? sessionWindows,
                   tabs: tabIDs.map { .tab($0) }, sessions: shown.map { $0.map { .session($0.id.session) } } ?? allSessions,
-                  topics: topics, peekCards: model.mode == .board && model.isBenchShown == true ? cards : topics)
+                  topics: topics, peekCards: model.mode == .board && model.isBenchShown == true ? ownCards : topics)
     }
 
     /// The Sessions the Active Topic's card shows. No Topic has no card, so it gives its Sessions that have no
@@ -244,6 +250,8 @@ extension WorkspaceStore {
                 browser.jumpTo(tab)
             }
         case .terminal: focus(.terminal)
+        case .environmentCard(let id):
+            if let card = board.environmentCard(id) { go(to: card) }
         }
     }
 }

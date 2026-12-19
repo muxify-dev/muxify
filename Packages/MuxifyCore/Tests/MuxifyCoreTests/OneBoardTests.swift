@@ -93,6 +93,45 @@ final class OneBoardTests: XCTestCase {
         XCTAssertEqual(move(.down, "c", of: 0, in: [local, old], line: nil), .bench, "the old Host's block is no neighbour")
     }
 
+    // MARK: A drop across Environments
+
+    private func drop(_ id: String, of part: Int, _ drop: OneBoard<Card>.Drop, in parts: [OneBoard<Card>.Part], line: String?) -> OneBoard<Card>.Move? {
+        OneBoard(parts, place: \.key, id: \.id).move(of: { $0.part == part && $0.card.id == id }, to: drop,
+                                                      lineKey: line.flatMap(SortKey.init), digits: fixed)
+    }
+
+    private func at(_ id: String, of part: Int) -> (OneBoard<Card>.Entry) -> Bool { { $0.part == part && $0.card.id == id } }
+
+    func testADropPutsTheCardBetweenItsNewNeighboursOfAnyEnvironment() throws {
+        let local = part(above: [card("a", "2"), card("c", "6")])
+        let host = part(above: [card("b", "4"), card("d", "8")])
+        let key = try XCTUnwrap(put(drop("d", of: 1, .before(at("c", of: 0)), in: [local, host], line: "Z")))
+        XCTAssertTrue(SortKey("4")! < key && key < SortKey("6")!, "\(key) is between the Host's b and the own c")
+        let first = try XCTUnwrap(put(drop("c", of: 0, .before(at("a", of: 0)), in: [local, host], line: "Z")))
+        XCTAssertTrue(first < SortKey("2")!, "\(first) is above every card")
+    }
+
+    func testADropNeverPutsTheCardPastItsOwnBenchLine() throws {
+        // The Host's line is at 5: the own c at 6 is above the own line, but past the Host's.
+        let local = part(above: [card("a", "2"), card("c", "6")])
+        let host = part(above: [card("b", "4")], below: [card("y", "5V")])
+        let above = try XCTUnwrap(put(drop("y", of: 1, .before(at("c", of: 0)), in: [local, host], line: "5")))
+        XCTAssertTrue(SortKey("4")! < above && above < SortKey("5")!, "the Host's y stays above the Host's line: \(above)")
+        let below = try XCTUnwrap(put(drop("b", of: 1, .firstBelow, in: [local, host], line: "5")))
+        XCTAssertTrue(SortKey("5")! < below && below < SortKey("5V")!, "the Host's b goes first below its own line: \(below)")
+        XCTAssertEqual(drop("y", of: 1, .after(at("c", of: 0)), in: [local, host], line: "5"), .unbench,
+                       "after c is past the Host's line: y goes last above that line, as Unbench does")
+        XCTAssertEqual(drop("y", of: 1, .lastAbove, in: [part(above: [card("a", "2")]), part(above: [card("b", "5")], below: [card("y", "6")])],
+                            line: "5"), .unbench, "no key fits above the Host's line: y goes last above it, as Unbench does")
+    }
+
+    func testAPinnedCardDropsOnlyAmongThePinnedCardsAndACardWithoutKeysHasNoDrop() {
+        let local = part(pinned: [card("p", "1")], above: [card("a", "2")])
+        let old = part(above: [card("z", "1")], keyed: false)
+        XCTAssertEqual(drop("p", of: 0, .after(at("a", of: 0)), in: [local, old], line: "Z"), .atEnd)
+        XCTAssertNil(drop("z", of: 1, .before(at("a", of: 0)), in: [local, old], line: nil))
+    }
+
     // MARK: The order hold
 
     private func record(_ id: String, _ key: String, title: String? = nil) -> TopicRecord {

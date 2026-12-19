@@ -513,6 +513,36 @@ final class WorkspaceStore {
         }
     }
 
+    /// A press, a card key or a rail cell on a card of another shown Environment: until the Location can be on another
+    /// Environment, it opens or focuses that Environment's App Window (ADR 0141).
+    func go(to card: BoardModel.EnvironmentCard) {
+        selectEnvironment(named: card.environment.isLocal ? nil : card.environment.name)
+    }
+
+    /// A drop of a card while more than one Environment is shown (ADR 0141): the card gets a key between its new
+    /// neighbours of any Environment, by `put_card` to its own Environment, or goes next to its own Bench line.
+    func drop(_ dragged: BoardDragID, at placement: DropPlacement<BoardDragID>) {
+        guard !changingTopic, let move = board.drop(dragged, at: placement) else { return }
+        let command: EnvironmentCommand
+        switch move {
+        case .put(let key): command = .putCard(key: key)
+        case .bench: command = .benchTopic
+        case .unbench: command = .unbenchTopic
+        case .atEnd: return
+        }
+        switch dragged {
+        case .card(let id):
+            guard let target = Self.target(of: id) else { return }
+            if move == .bench { peekIfLeavingHiddenBench(TopicGroupID(id)) }
+            perform(EnvironmentRequest(command, target: target))
+        case .environmentCard(let id):
+            guard let card = board.environmentCard(id), let shown = shownEnvironments.first(where: { $0.name == card.environment.name }),
+                  let target = Self.target(of: card.card) else { return }
+            run(EnvironmentRequest(command, target: target), on: shown)
+        case .benchLine: return
+        }
+    }
+
     /// Runs a request on another shown Environment. Its `environment` events then show the change; a failure shows as
     /// a failure of the App Window's own request does.
     private func run(_ request: EnvironmentRequest, on shown: ShownEnvironment, answered: (@MainActor () -> Void)? = nil) {

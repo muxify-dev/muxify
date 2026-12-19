@@ -3,10 +3,14 @@ import SwiftUI
 
 /// A card of another shown Environment on the one Board (ADR 0141): its title, its Host's name and its mark, closed.
 /// It is dimmed while its Environment is not live, with Try Again in its menu. Until the Location can be on another
-/// Environment, a press opens or focuses that Environment's App Window.
+/// Environment, a press or its card key opens or focuses that Environment's App Window. A drag puts it among the cards
+/// of every Environment when its Host sends keys.
 struct EnvironmentCardView: View {
     let store: WorkspaceStore
     let card: BoardModel.EnvironmentCard
+    let drag: ListDrag<BoardDragID>
+    /// The cards that the drag can reach, as the stack shows them now.
+    let order: [StackSlot<BoardDragID>]
     @Environment(\.interfaceFontSize) private var fontSize
 
     private var idleLabel: String? {
@@ -22,14 +26,24 @@ struct EnvironmentCardView: View {
     }
 
     var body: some View {
+        if card.isKeyed {
+            view.listDragItem(.environmentCard(card.id), drag: drag, shown: order, cornerRadius: 9)
+        } else {
+            view.listDragFixed(card.id, drag: drag, shown: order)
+        }
+    }
+
+    private var view: some View {
         SidebarCard(isOpen: false, holdsSelection: false, mark: card.mark, viewport: TopicCard.viewport,
                     restingOpacity: idleLabel == nil && card.environment.state.isLive ? 1 : 0.55, identifier: card.id) {
             CardHeader(title: card.title, isOpen: false, mark: card.mark, isPinned: card.isPinned,
-                       notes: (card.isPinned ? ["Pinned"] : []) + (idleLabel.map { [$0] } ?? []), summary: summary, note: card.note,
+                       hintTarget: .environmentCard(card.id), notes: (card.isPinned ? ["Pinned"] : []) + (idleLabel.map { [$0] } ?? []), summary: summary, note: card.note,
                        environment: card.environment) {
                 if let idleLabel { Text(idleLabel).font(fontSize.font(10)).foregroundStyle(.secondary) }
             }
-            .onTapGesture(perform: press)
+            .listDrag(.environmentCard(card.id), drag: drag, isEnabled: card.isKeyed && !store.changingTopic, onTap: press) { drop in
+                store.drop(.environmentCard(card.id), at: drop)
+            }
             .accessibilityAction(.default, press)
             .accessibilityIdentifier(card.id)
         } content: {
@@ -46,6 +60,6 @@ struct EnvironmentCardView: View {
     }
 
     private func press() {
-        store.selectEnvironment(named: card.environment.isLocal ? nil : card.environment.name)
+        store.go(to: card)
     }
 }
