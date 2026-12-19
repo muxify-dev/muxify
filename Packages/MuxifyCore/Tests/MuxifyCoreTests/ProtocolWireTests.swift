@@ -986,7 +986,11 @@ final class ProtocolWireTests: XCTestCase {
         keyed.sortKey = SortKey("3k")
         let session = BoardSession(id: "s1", order: 2, session: .object(["name": .string("work")]))
         let keyedSession = BoardSession(id: "s1", order: 2, sortKey: SortKey("4a"), session: session.session)
-        func text(_ item: some Encodable) throws -> String { String(decoding: try JSONEncoder().encode(item), as: UTF8.self) }
+        func text(_ item: some Encodable) throws -> String {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return String(decoding: try encoder.encode(item), as: UTF8.self)
+        }
 
         let withKeys: [EnvironmentChange] = [.topic("t1", keyed), .topic("t2", nil), .benchLine(2.5, key: SortKey("4")), .benchLine(nil),
                                              .boardSessions([keyedSession])]
@@ -996,7 +1000,7 @@ final class ProtocolWireTests: XCTestCase {
         XCTAssertFalse(try text(EnvironmentItem(changes: withKeys)).contains("sort_key"))
 
         let onWire = try text(KeyedEnvironmentItem(changes: withKeys))
-        XCTAssertTrue(onWire.contains(#""bench_line":2.5,"sort_key":"4""#) || onWire.contains(#""sort_key":"4","bench_line":2.5"#), onWire)
+        XCTAssertTrue(onWire.contains(#""bench_line":2.5,"sort_key":"4""#), onWire)
         XCTAssertEqual(onWire.components(separatedBy: "sort_key").count - 1, 3, "a record, the line and a Board Session; no key for a null line or a gone record")
         let decoded = try JSONDecoder().decode(EnvironmentItem.self, from: Data(onWire.utf8)).changes
         XCTAssertEqual(decoded, withKeys, "the Mac reads the keys back")
