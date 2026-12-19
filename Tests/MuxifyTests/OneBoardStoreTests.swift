@@ -115,4 +115,115 @@ final class OneBoardStoreTests: XCTestCase {
         await app.until("Move Down was not sent to the Host") { !link.requests.isEmpty }
         XCTAssertEqual(link.requests.map(\.command), [.moveCard(.down)], "the Host moves the card with move_card")
     }
+
+    // MARK: Host state
+
+    private struct ReadFailed: Error {}
+
+    private func states(of app: AppHarness) -> [String: HostState] {
+        Dictionary((app.store.shownStates ?? []).map { ($0.name, $0.state) }, uniquingKeysWith: { first, _ in first })
+    }
+
+    func testOneShownEnvironmentHasNoStatusButton() async throws {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
+        try await app.recordsRead()
+        XCTAssertNil(app.store.shownStates, "with one Environment shown the header shows the Environment badge of today")
+    }
+
+    func testAShownHostIsConnectingUntilItsFirstReadAndShowsASpinnerOnlyAfterHalfASecond() async throws {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
+        try await app.recordsRead()
+        let link = try host([])
+        link.initial = []
+        var release: CheckedContinuation<Void, Never>?
+        link.afterRead = { await withCheckedContinuation { release = $0 } }
+        app.store.show(hetzner, link: link)
+        XCTAssertEqual(states(of: app), ["Local": .live, "Hetzner": .connecting(isSlow: false)])
+        XCTAssertEqual(app.store.shownStates?.map(\.name), ["Local", "Hetzner"], "in the order of the Environment menu")
+        XCTAssertEqual(EnvironmentStatusLabel.notLive(app.store.shownStates ?? []), 0, "a quick connect shows nothing")
+
+        app.clock.advance(by: .milliseconds(499))
+        XCTAssertEqual(states(of: app)["Hetzner"], .connecting(isSlow: false))
+        app.clock.advance(by: .milliseconds(1))
+        XCTAssertEqual(states(of: app)["Hetzner"], .connecting(isSlow: true))
+        XCTAssertEqual(EnvironmentStatusLabel.notLive(app.store.shownStates ?? []), 1, "the button counts a slow connect")
+
+        await app.until("the first read did not start") { release != nil }
+        release?.resume()
+        await app.until("the read did not make the Host live") { self.states(of: app)["Hetzner"] == .live }
+        XCTAssertEqual(EnvironmentStatusLabel.notLive(app.store.shownStates ?? []), 0)
+        link.send(.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 2).rawValue)])))
+        XCTAssertEqual(card("b", of: app)?.environment.state, .live, "a live Host's cards are not dimmed")
+    }
+
+    func testAnUnreachableHostsCardsWarnAndTryAgainReadsIt() async throws {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
+        try await app.recordsRead()
+        let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
+        app.store.show(hetzner, link: link)
+        await app.until("the Host did not go live") { self.states(of: app)["Hetzner"] == .live }
+        let live = try XCTUnwrap(card("b", of: app))
+        XCTAssertFalse(app.store.canTryAgain(live.environment), "a live Host has no Try Again")
+
+        link.send(.unreachable(ReadFailed()))
+        let b = try XCTUnwrap(card("b", of: app), "an unreachable Host keeps its last cards")
+        XCTAssertEqual(b.environment.state, .unreachable)
+        XCTAssertTrue(b.environment.state.isWarning, "its cards show ⚠")
+        XCTAssertEqual(b.environment.spoken, ", on Hetzner, unreachable")
+        XCTAssertTrue(app.store.canTryAgain(b.environment), "its card menu offers Try Again")
+        XCTAssertEqual(EnvironmentStatusLabel.spoken(app.store.shownStates ?? []), "2 Environments, 1 not live")
+        XCTAssertEqual(HostState.unreachable.words(of: "Hetzner"), "Could not reach Hetzner")
+
+        app.store.tryAgain(b.environment)
+        XCTAssertEqual(card("b", of: app)?.environment.state, .connecting(isSlow: false), "Try Again connects, the cards stay dimmed")
+        await app.until("Try Again did not read the Host again") { self.states(of: app)["Hetzner"] == .live }
+        XCTAssertEqual(link.restarts, 0, "a Host whose server runs is only read again")
+    }
+
+    func testAReadThatFindsTheLinkNotReadyLeavesTheHostConnecting() async throws {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
+        try await app.recordsRead()
+        let link = FakeEnvironmentLink(isOnThisMac: false)
+        app.store.show(hetzner, link: link)
+        link.send(.unreachable(TmuxError.notReady))
+        XCTAssertEqual(states(of: app)["Hetzner"], .connecting(isSlow: false))
+    }
+
+    func testASessionsOnlyHostHasNoCardsAndTryAgainStartsItsServerAgain() async throws {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
+        try await app.recordsRead()
+        let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
+        app.store.show(hetzner, link: link)
+        await app.until("the Board did not list the Host's card") { app.board.contains("b on Hetzner") }
+
+        link.serverCannotRun(.tooOld("0.1"))
+        XCTAssertEqual(app.board, ["a", "bench line"], "a Sessions-only Host has no cards")
+        XCTAssertEqual(states(of: app)["Hetzner"], .sessionsOnly(.tooOld("0.1")))
+        XCTAssertEqual(HostState.sessionsOnly(.tooOld("0.1")).words(of: "Hetzner"),
+                       "Topics are unavailable: the Host's muxify is too old (0.1)", "the menu shows the reason's words")
+        let shown = try XCTUnwrap(app.store.shownStates?.last)
+        XCTAssertTrue(app.store.canTryAgain(shown))
+
+        app.store.tryAgain(shown)
+        XCTAssertEqual(link.restarts, 1, "Try Again starts the Host Server again")
+        link.send(.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 2).rawValue)])))
+        await app.until("the Host's cards did not come back") { app.board.contains("b on Hetzner") }
+        XCTAssertEqual(states(of: app)["Hetzner"], .live)
+    }
+
+    func testAHostServerThatStopsThreeTimesInAMinuteLeavesTheHostSessionsOnly() async throws {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
+        try await app.recordsRead()
+        let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
+        app.store.show(hetzner, link: link)
+        await app.until("the Host did not go live") { self.states(of: app)["Hetzner"] == .live }
+        link.send(.serverStopped(lastLine: "panic"))
+        link.send(.serverStopped(lastLine: "panic"))
+        XCTAssertEqual(link.restarts, 2, "each of the first two stops starts the server again")
+        XCTAssertEqual(states(of: app)["Hetzner"], .live)
+        link.send(.serverStopped(lastLine: "panic"))
+        XCTAssertEqual(link.restarts, 2)
+        XCTAssertEqual(states(of: app)["Hetzner"], .sessionsOnly(.stoppedRepeatedly("panic")))
+        XCTAssertFalse(app.board.contains("b on Hetzner"))
+    }
 }

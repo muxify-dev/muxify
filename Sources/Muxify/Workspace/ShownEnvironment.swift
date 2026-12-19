@@ -2,8 +2,51 @@ import Foundation
 import MuxifyCore
 import Observation
 
+/// A shown Environment's Host state (ADR 0141): what its link last said. Its cards and the header's status button show
+/// it while more than one Environment is shown.
+enum HostState: Equatable {
+    /// The first read, or a read after Try Again. `isSlow` after 0.5 s of it: only then the header shows a spinner, so a
+    /// quick connect shows nothing.
+    case connecting(isSlow: Bool)
+    case live
+    /// Its last read failed.
+    case unreachable
+    /// No Host Server can run there: it has no cards.
+    case sessionsOnly(HostServerUnavailable)
+
+    var isLive: Bool { self == .live }
+    /// Whether the state shows ⚠: a Host that answers no read, or runs no Host Server.
+    var isWarning: Bool {
+        switch self {
+        case .unreachable, .sessionsOnly: true
+        case .connecting, .live: false
+        }
+    }
+
+    /// The state's words in the header button's menu.
+    func words(of name: String) -> String {
+        switch self {
+        case .connecting: "Connecting…"
+        case .live: "Live"
+        case .unreachable: "Could not reach \(name)"
+        case .sessionsOnly(let reason): "Topics are unavailable: \(reason.reason)"
+        }
+    }
+
+    /// What VoiceOver reads after a card's Environment while it is not live.
+    var spoken: String {
+        switch self {
+        case .connecting: ", connecting"
+        case .live: ""
+        case .unreachable: ", unreachable"
+        case .sessionsOnly: ", Topics unavailable"
+        }
+    }
+}
+
 /// A shown Environment other than the App Window's own, whose cards the one Board lists (ADR 0141). It holds that
-/// Environment's link, which no terminal attaches through, and keeps what the link's `environment` events last said.
+/// Environment's link, which no terminal attaches through, keeps what the link's `environment` events last said, and
+/// its Host state.
 @MainActor @Observable
 final class ShownEnvironment {
     /// Nil for Local.
@@ -12,19 +55,28 @@ final class ShownEnvironment {
     private(set) var contents = TopicContents(records: [])
     private(set) var windows: [TmuxWindow] = []
     private(set) var agents: [Agent] = []
+    private(set) var state = HostState.connecting(isSlow: false)
+    @ObservationIgnored private let scheduler: any Scheduler
     @ObservationIgnored private var subscription: EnvironmentSubscription?
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var readsAgain = false
+    @ObservationIgnored private var slow: Scheduled?
+    /// Why no Host Server runs, until Try Again starts it again.
+    @ObservationIgnored private var unavailable: HostServerUnavailable?
+    /// When the Host Server stopped in the last 60 s: the 3rd stop leaves the Environment Sessions-only (ADR 0088).
+    @ObservationIgnored private var serverStops: [Date] = []
 
-    init(environment: RemoteEnvironment?, link: EnvironmentLink) {
+    init(environment: RemoteEnvironment?, link: EnvironmentLink, scheduler: any Scheduler) {
         self.environment = environment
         self.link = link
+        self.scheduler = scheduler
     }
 
     var name: String { environment?.name ?? CardEnvironment.localName }
 
     func start() {
-        try? link.connect()
+        connecting()
+        do { try link.connect() } catch { unreached(error) }
         subscription = link.subscribe { [weak self] event in self?.receive(event) }
         read()
     }
@@ -32,19 +84,72 @@ final class ShownEnvironment {
     func stop() {
         subscription?.cancel()
         subscription = nil
+        slow?.cancel()
+    }
+
+    /// Reads the Environment again, and starts its Host Server again when none ran.
+    func tryAgain() {
+        guard !state.isLive, subscription != nil else { return }
+        if unavailable != nil {
+            unavailable = nil
+            serverStops = []
+            link.restartServer()
+        }
+        connecting()
+        read()
+    }
+
+    private func connecting() {
+        state = .connecting(isSlow: false)
+        slow?.cancel()
+        slow = scheduler.after(.milliseconds(500)) { [weak self] in
+            guard let self, case .connecting = self.state else { return }
+            self.state = .connecting(isSlow: true)
+        }
+    }
+
+    /// A read or the Host Server answered.
+    private func reached() {
+        slow?.cancel()
+        let reached = unavailable.map(HostState.sessionsOnly) ?? .live
+        if state != reached { state = reached }
     }
 
     private func receive(_ event: EnvironmentEvent) {
         switch event {
         case .topics(let contents):
-            if self.contents != contents { self.contents = contents }
+            if unavailable == nil, self.contents != contents { self.contents = contents }
+            reached()
         case .snapshot(let snapshot):
             apply(snapshot)
         case .changed, .featuresChanged:
             read()
-        case .unreachable, .serverStopped, .serverUnavailable, .config, .focusChanged, .windowTaken:
+        case .unreachable(let error):
+            unreached(error)
+        case .serverStopped(let lastLine):
+            let time = scheduler.now
+            serverStops = serverStops.filter { time.timeIntervalSince($0) < 60 } + [time]
+            if serverStops.count >= 3 { fallBack(.stoppedRepeatedly(lastLine)) } else { link.restartServer() }
+        case .serverUnavailable(let reason):
+            fallBack(reason)
+        case .config, .focusChanged, .windowTaken:
             break
         }
+    }
+
+    /// A read failed. One that found the link not ready yet leaves the state as it is, as the App Window's own does.
+    private func unreached(_ error: Error) {
+        guard error as? TmuxError != .notReady else { return }
+        slow?.cancel()
+        if state != .unreachable { state = .unreachable }
+    }
+
+    /// Sessions only: the Environment's cards go until Try Again.
+    private func fallBack(_ reason: HostServerUnavailable) {
+        Diagnostics.report("Host Server: \(name): Sessions only: \(reason.reason)")
+        unavailable = reason
+        contents = TopicContents(records: [])
+        reached()
     }
 
     /// Reads the Environment's Sessions again, one read at a time.
@@ -53,10 +158,14 @@ final class ShownEnvironment {
         isReading = true
         let link = self.link
         Task { [weak self] in
-            let snapshot = try? await link.snapshot(updating: nil)
+            let result: Result<TmuxSnapshot, Error>
+            do { result = .success(try await link.snapshot(updating: nil)) } catch { result = .failure(error) }
             guard let self, self.subscription != nil else { return }
             self.isReading = false
-            if let snapshot { self.apply(snapshot) }
+            switch result {
+            case .success(let snapshot): self.apply(snapshot)
+            case .failure(let error): self.unreached(error)
+            }
             if self.readsAgain {
                 self.readsAgain = false
                 self.read()
@@ -65,6 +174,7 @@ final class ShownEnvironment {
     }
 
     private func apply(_ snapshot: TmuxSnapshot) {
+        reached()
         if windows != snapshot.windows { windows = snapshot.windows }
         let agents = Agent.list(panes: snapshot.panes, windows: snapshot.windows, ordered: false)
         if self.agents != agents { self.agents = agents }

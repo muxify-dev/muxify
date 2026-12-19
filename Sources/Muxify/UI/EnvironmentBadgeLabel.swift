@@ -59,3 +59,51 @@ struct EnvironmentBadgeLabel: View {
         .contentShape(Capsule())
     }
 }
+
+/// The status button's label while more than one Environment is shown (ADR 0141): how many are shown, then how many
+/// are not live, after ⚠ when one warns, or after a spinner when one has connected for 0.5 s.
+struct EnvironmentStatusLabel: View {
+    let shown: [CardEnvironment]
+    @Environment(\.interfaceFontSize) private var fontSize
+
+    /// The Environments the label counts: a connect shorter than 0.5 s counts as live, so it shows nothing.
+    static func notLive(_ shown: [CardEnvironment]) -> Int {
+        shown.filter { !$0.state.isLive && $0.state != .connecting(isSlow: false) }.count
+    }
+
+    static func spoken(_ shown: [CardEnvironment]) -> String {
+        let count = notLive(shown)
+        return "\(shown.count) Environments" + (count == 0 ? "" : ", \(count) not live")
+    }
+
+    var body: some View {
+        let count = Self.notLive(shown)
+        HStack(spacing: 5) {
+            Image(systemName: "square.stack")
+                .accessibilityHidden(true)
+            Text("\(shown.count) Environments")
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if count > 0 {
+                if shown.contains(where: \.state.isWarning) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(fontSize.font(10))
+                        .foregroundStyle(.yellow)
+                        .accessibilityHidden(true)
+                } else {
+                    ProgressView().controlSize(.mini).accessibilityHidden(true)
+                }
+                Text("\(count)").monospacedDigit()
+            }
+            Image(systemName: "chevron.down")
+                .font(fontSize.font(8, weight: .semibold))
+                .accessibilityHidden(true)
+        }
+        .font(fontSize.font(12))
+        .foregroundStyle(Color.primary)
+        .padding(.horizontal, 8)
+        .frame(height: fontSize(22))
+        .background(Capsule().fill(Color.primary.opacity(0.05)))
+        .contentShape(Capsule())
+    }
+}
