@@ -475,7 +475,7 @@ extension XCTestCase {
         _ = NSApplication.shared
         link.runsRequests = true
         let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: visits ?? isolatedVisits(),
-                                   scheduler: scheduler) { _ in link }
+                                   scheduler: scheduler, links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         return store
     }

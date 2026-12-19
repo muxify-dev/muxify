@@ -187,7 +187,7 @@ final class SidebarFormatContextTests: XCTestCase {
         link.initial = [.topics(TopicContents(records: [TopicRecord(id: "layout", title: "layout"), TopicRecord(id: "other", title: "other")])),
                         .snapshot(TmuxSnapshot(windows: windows, clients: [], panes: panes, serverRunning: true, serverID: "test"))]
         let configStore = ConfigStore(path: path)
-        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         return (store, { text in
             try text.write(toFile: path, atomically: true, encoding: .utf8)

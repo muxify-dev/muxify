@@ -121,7 +121,7 @@ final class AppWindows {
         if let store = stores[request.id] { return store }
         let environment = configStore.config.remoteEnvironments.first { $0.name == request.environmentName }
         let store = WorkspaceStore(configStore: configStore, environment: environment, defaults: defaults, visitStore: visitStore,
-                                   gitReads: gitReads)
+                                   gitReads: gitReads, links: .app())
         stores[request.id] = store
         catalog.register(request)
         catalog.updateEnvironment(request.id, name: environment?.name)

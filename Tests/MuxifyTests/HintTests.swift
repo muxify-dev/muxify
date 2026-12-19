@@ -387,7 +387,7 @@ final class HintTests: XCTestCase {
         _ = NSApplication.shared
         let store = WorkspaceStore(configStore: ConfigStore(path: state.url.appendingPathComponent("config.yaml").path),
                                    browserHistory: BrowserHistory(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.url.path], home: "/nonexistent")),
-                                   defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+                                   defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         let browser = store.browser(for: "@1")
         defer { browser.tearDown() }
@@ -414,7 +414,7 @@ final class HintTests: XCTestCase {
         _ = NSApplication.shared
         link.runsRequests = true
         let configStore = ConfigStore(path: path)
-        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         store.sidebarMode = .board
         store.sidebarVisible = true

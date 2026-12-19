@@ -166,7 +166,7 @@ final class TopicsTests: XCTestCase {
         link.initial = [.topics(TopicContents(records: [TopicRecord(id: "order", title: "Order")])),
                         .snapshot(TmuxSnapshot(windows: windows, clients: [], panes: [], serverRunning: true, serverID: "test"))]
         let configStore = ConfigStore(path: path)
-        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: configStore, defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.startLinkForTesting()
         func order() -> [String] { store.board.rows.first { $0.id == .topic("order") }?.sessions.map(\.id.session) ?? [] }
         XCTAssertEqual(order(), ["$1", "$2"], "the Sessions are not oldest first by default")
@@ -198,7 +198,7 @@ final class TopicsTests: XCTestCase {
         let link = FakeEnvironmentLink(tmux: FakeTmux(snapshot))
         link.initial = [.topics(TopicContents(records: [TopicRecord(id: "here", title: "Here"), TopicRecord(id: "there", title: "There")])),
                         .snapshot(snapshot)]
-        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: isolatedVisits()) { _ in link }
+        let store = WorkspaceStore(configStore: ConfigStore(path: path), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         store.handle(try XCTUnwrap(URL(string: "muxify://select?topic=there")))
         store.startLinkForTesting()
         await eventually("the URL did not show the Topic there") { store.location == .emptyTopic(.topic("there")) }

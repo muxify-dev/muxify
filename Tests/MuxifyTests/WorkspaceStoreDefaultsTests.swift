@@ -13,14 +13,14 @@ final class WorkspaceStoreDefaultsTests: XCTestCase {
         let visits = isolatedVisits()
         let config = ConfigStore(path: "/nonexistent/muxify-store-defaults.yaml")
 
-        let store = WorkspaceStore(configStore: config, defaults: defaults, visitStore: visits)
+        let store = WorkspaceStore(configStore: config, defaults: defaults, visitStore: visits, links: .app())
         let mode: SidebarMode = modeBefore == SidebarMode.sessions.rawValue ? .board : .sessions
         store.sidebarMode = mode
         store.openSessionCards = ["muxify-test-card"]
 
         XCTAssertEqual(defaults.string(forKey: "sidebarWorkView"), mode.rawValue)
         XCTAssertEqual(defaults.stringArray(forKey: "expandedSessions"), ["muxify-test-card"])
-        let reopened = WorkspaceStore(configStore: config, defaults: defaults, visitStore: visits)
+        let reopened = WorkspaceStore(configStore: config, defaults: defaults, visitStore: visits, links: .app())
         XCTAssertEqual(reopened.sidebarMode, mode, "a store built on the same suite reads the mode back")
         XCTAssertEqual(reopened.openSessionCards, ["muxify-test-card"])
 
@@ -35,7 +35,7 @@ final class WorkspaceStoreDefaultsTests: XCTestCase {
         try visits.add([app: Date(timeIntervalSince1970: 10)])
         try visits.add([.directory("/work/box"): Date(timeIntervalSince1970: 20)], environment: "box")
         defaults.set(["session:old": 5.0], forKey: LegacyVisits.defaultsKey)
-        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify-store-visits.yaml"), defaults: defaults, visitStore: visits)
+        let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/muxify-store-visits.yaml"), defaults: defaults, visitStore: visits, links: .app())
         XCTAssertEqual(store.visits.times, [app: Date(timeIntervalSince1970: 10), old: Date(timeIntervalSince1970: 5)],
                        "this Mac's visits and the ones UserDefaults had, without a Remote Environment's")
         XCTAssertNil(defaults.object(forKey: LegacyVisits.defaultsKey))

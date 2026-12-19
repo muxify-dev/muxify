@@ -174,7 +174,7 @@ final class SidebarRenderingTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: directory) }
         let path = directory.appendingPathComponent("config.yaml").path
         let config = ConfigStore(path: path)
-        let store = WorkspaceStore(configStore: config, defaults: isolatedDefaults(), visitStore: isolatedVisits())
+        let store = WorkspaceStore(configStore: config, defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: .app())
         store.sessionsVisible = true
         store.agentsVisible = false
         let host = NSHostingView(rootView: ConfiguredSidebar(store: store, config: config)
