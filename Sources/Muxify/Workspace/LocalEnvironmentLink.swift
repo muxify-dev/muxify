@@ -49,7 +49,7 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
 
     /// The Config is the app-wide `ConfigStore`'s, which the store reads as it changes.
     override func initialEvents() -> [EnvironmentEvent] {
-        [.topics(state.topicContents), .config(.local)]
+        [.topics(state.keyedContents), .config(.local)]
     }
 
     var isListening: Bool { publisher.isRunning }
@@ -78,9 +78,9 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     /// Topic events replace the records the store shows; a Session or server event makes it read the server again,
     /// unless a notification already made it read.
     private func receive(_ changes: [EnvironmentChange], readAlready: Bool) {
-        let contents = state.topicContents
+        let contents = state.keyedContents
         state.apply(changes)
-        if state.topicContents != contents { events.send(.topics(state.topicContents)) }
+        if state.keyedContents != contents { events.send(.topics(state.keyedContents)) }
         if !readAlready, changes.contains(where: { if case .session = $0 { true } else if case .server = $0 { true } else { false } }) {
             events.send(.changed)
         }

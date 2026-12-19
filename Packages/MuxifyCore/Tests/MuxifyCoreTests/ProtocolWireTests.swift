@@ -543,6 +543,30 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    /// The sort keys in the `environment` events (`sort-keys`, ADR 0140), pinned in `20-environment-sort-keys`. The Mac declares
+    /// the capability and gets `sort_key` on each Topic record and Board Session and on the `bench_line` event, and a change
+    /// of a key alone as an event too. A client without it gets the same events with no key anywhere.
+    private func environmentSortKeysFrames() throws -> [Data] {
+        var first = TopicRecord(id: "t1", title: "Ship"), second = TopicRecord(id: "t2", title: "Fix")
+        first.order = 0; first.sortKey = SortKey("3k")
+        second.order = 3; second.sortKey = SortKey("5m")
+        let session = BoardSession(id: "s1", order: 1, sortKey: SortKey("3z"), session: .object(["name": .string("work")]))
+        let changes: [EnvironmentChange] = [.topic("t1", first), .topic("t2", second), .benchLine(2, key: SortKey("4")), .boardSessions([session])]
+        let nudged = EnvironmentChange.topic("t1", { var record = first; record.sortKey = SortKey("3m"); return record }())
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase", "subagents", "tasks", "sort-keys"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: HostProtocol.macCapabilities, nonce: "0a1b2c3d")),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.environment)),
+            try ProtocolLine.item(id: 1, KeyedEnvironmentItem(changes: changes)),
+            try ProtocolLine.item(id: 1, KeyedEnvironmentItem(changes: [nudged])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["status-line", "board", "bench-line"], nonce: "0a1b2c3d")),
+            try ProtocolLine.request(id: 1, HostRequest.subscribe(.environment)),
+            try ProtocolLine.item(id: 1, EnvironmentItem(changes: changes)),
+            try ProtocolLine.item(id: 1, EnvironmentItem(changes: [nudged])),
+        ]
+    }
+
     /// The movable Bench line (`bench-line`), pinned in `7-bench-line`. The Mac declares the capability and gets the stored
     /// order of the line as an event, with the snapshot's `bench_line` form in `unpinned`. It unbenches a card, moves the
     /// line up, down and after a card, and chooses the cards above it. A refusal names the line.
@@ -953,6 +977,46 @@ final class ProtocolWireTests: XCTestCase {
         XCTAssertEqual(EnvironmentChange.benchLine(1).key, "bench_line")
     }
 
+    /// ADR 0140: a key goes out only through `KeyedEnvironmentItem`. The plain form of an event that holds a key is the bytes
+    /// of the event with none, and the keyed form decodes into the same events, with their keys.
+    func testAnEnvironmentEventCarriesItsSortKeyOnlyInTheKeyedForm() throws {
+        var record = TopicRecord(id: "t1", title: "Ship")
+        record.order = 1
+        var keyed = record
+        keyed.sortKey = SortKey("3k")
+        let session = BoardSession(id: "s1", order: 2, session: .object(["name": .string("work")]))
+        let keyedSession = BoardSession(id: "s1", order: 2, sortKey: SortKey("4a"), session: session.session)
+        func text(_ item: some Encodable) throws -> String {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return String(decoding: try encoder.encode(item), as: UTF8.self)
+        }
+
+        let withKeys: [EnvironmentChange] = [.topic("t1", keyed), .topic("t2", nil), .benchLine(2.5, key: SortKey("4")), .benchLine(nil),
+                                             .boardSessions([keyedSession])]
+        let without: [EnvironmentChange] = [.topic("t1", record), .topic("t2", nil), .benchLine(2.5), .benchLine(nil), .boardSessions([session])]
+        XCTAssertEqual(try text(EnvironmentItem(changes: withKeys)), try text(EnvironmentItem(changes: without)),
+                       "a client that did not declare sort-keys gets the bytes it always got")
+        XCTAssertFalse(try text(EnvironmentItem(changes: withKeys)).contains("sort_key"))
+
+        let onWire = try text(KeyedEnvironmentItem(changes: withKeys))
+        XCTAssertTrue(onWire.contains(#""bench_line":2.5,"sort_key":"4""#), onWire)
+        XCTAssertEqual(onWire.components(separatedBy: "sort_key").count - 1, 3, "a record, the line and a Board Session; no key for a null line or a gone record")
+        let decoded = try JSONDecoder().decode(EnvironmentItem.self, from: Data(onWire.utf8)).changes
+        XCTAssertEqual(decoded, withKeys, "the Mac reads the keys back")
+        XCTAssertEqual(try JSONDecoder().decode(EnvironmentItem.self, from: Data(try text(EnvironmentItem(changes: without)).utf8)).changes, without)
+    }
+
+    func testAKeyThatIsNotAKeyReadsAsNoKeyAndTheCardKeepsItsOrder() throws {
+        let item = Data(#"{"changes":[{"topic":"t1","value":{"id":"t1","order":1,"sort_key":"not a key!"}},{"bench_line":2,"sort_key":7},{"board_sessions":[{"id":"s","order":3,"sort_key":""}]}]}"#.utf8)
+        let changes = try JSONDecoder().decode(EnvironmentItem.self, from: item).changes
+        guard case .topic(_, let record?) = changes[0], case .benchLine(_, let line) = changes[1], case .boardSessions(let sessions) = changes[2] else {
+            return XCTFail("the item did not decode: \(changes)")
+        }
+        XCTAssertEqual([record.sortKey, line, sessions[0].sortKey], [nil, nil, nil], "a key that does not parse reads as none, so the sort reads the order")
+        XCTAssertEqual([record.order, sessions[0].order], [1, 3])
+    }
+
     func testAnOlderMacGetsTheLockOrderOnEachWindowOfALiveBoardSessionAndTheMacReadsTheSameSession() throws {
         let windows = [TmuxWindow.fixture(id: "@2", sessionID: "$1"), .fixture(id: "@3", sessionID: "$1", index: 1)]
         let plain = try JSONEncoder().encode(EnvironmentChange.session("$1", EnvironmentSession(windows: windows, panes: [])))
@@ -1135,7 +1199,7 @@ final class ProtocolWireTests: XCTestCase {
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
         XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                      "subagents", "tasks"],
+                                                      "subagents", "tasks", "sort-keys"],
                        "the Mac declares it, so the server serves it")
     }
 
@@ -1305,10 +1369,10 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(19), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(20), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
                                                                       "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
-                                                                      "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path", "19-sort-keys"])
+                                                                      "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path", "19-sort-keys", "20-environment-sort-keys"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1325,7 +1389,19 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try sortKeysFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try environmentSortKeysFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                let keyed = String(decoding: lines[3], as: UTF8.self), plain = String(decoding: lines[7], as: UTF8.self)
+                XCTAssertTrue(keyed.contains("\"sort_key\":\"3k\"") && keyed.contains("\"sort_key\":\"3z\"") && keyed.contains("\"sort_key\":\"4\""), keyed)
+                XCTAssertFalse(plain.contains("sort_key"), "a client without sort-keys gets no key")
+                let mac = try XCTUnwrap(try ProtocolFrame.decode(lines[3])).payload(EnvironmentItem.self).changes
+                XCTAssertEqual(mac.count, 4)
+                guard case .topic(_, let record?) = mac[0], case .benchLine(2, let line) = mac[2], case .boardSessions(let sessions) = mac[3] else {
+                    return XCTFail("the keyed item did not decode: \(mac)")
+                }
+                XCTAssertEqual([record.sortKey, line, sessions.first?.sortKey], [SortKey("3k"), SortKey("4"), SortKey("3z")])
+            }
+            if folder.lastPathComponent == "19-sort-keys" {
+                XCTAssertEqual(lines, try sortKeysFrames().map { $0.dropLast() }, "the sort keys' messages still encode as pinned")
                 let keyed = String(decoding: lines[3], as: UTF8.self), plain = String(decoding: lines[8], as: UTF8.self)
                 XCTAssertTrue(keyed.contains("\"sort_key\":\"3k\"") && keyed.contains("\"sort_key\":\"4\""), keyed)
                 XCTAssertFalse(plain.contains("sort_key"), "a client without sort-keys gets no key")

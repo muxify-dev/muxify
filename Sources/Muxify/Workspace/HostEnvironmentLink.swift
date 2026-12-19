@@ -163,7 +163,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     }
 
     func subscribe(_ onEvent: @escaping (EnvironmentEvent) -> Void) -> EnvironmentSubscription {
-        let topics: [EnvironmentEvent] = serving ? [.topics(state.topicContents)] : []
+        let topics: [EnvironmentEvent] = serving ? [.topics(state.keyedContents)] : []
         return events.subscribe(initial: topics + (servedConfig.map { [.config(.host($0))] } ?? []), onEvent)
     }
 
@@ -348,7 +348,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// The server's events: the first holds every key, and the server serves from then on.
     private func receive(_ changes: [EnvironmentChange], from client: ProtocolClient) {
         guard client === self.client else { return }
-        let topics = state.topicContents
+        let topics = state.keyedContents
         let hadOwnClient = state.server?.ownClient != nil
         state.apply(changes)
         guard serving else {
@@ -356,13 +356,13 @@ final class HostEnvironmentLink: EnvironmentLink {
             // The Sessions-only link stops listening: the server's publisher hears tmux through its own Listener.
             inner.stopListening()
             events.send(.featuresChanged)
-            events.send(.topics(state.topicContents))
+            events.send(.topics(state.keyedContents))
             events.send(.changed)
             noteOwnClient()
             tellOpenConsumer()
             return
         }
-        if state.topicContents != topics { events.send(.topics(state.topicContents)) }
+        if state.keyedContents != topics { events.send(.topics(state.keyedContents)) }
         if changes.contains(where: {
             switch $0 {
             case .topic, .openPlaces, .benchLine, .boardSessions: false

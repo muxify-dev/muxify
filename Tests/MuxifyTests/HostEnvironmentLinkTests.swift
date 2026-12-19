@@ -132,6 +132,74 @@ final class HostEnvironmentLinkTests: XCTestCase {
         XCTAssertEqual(Array(heard.prefix(2)), ["features", "topics"])
     }
 
+    /// The Topic ids of the Board as a Mac shows it, by the places that `contents` holds: the Pinned cards, those above the
+    /// Bench line, then those below it.
+    private func boardOrder(_ contents: TopicContents) -> [String] {
+        let cut = BenchLineCut(BoardCard.all(records: contents.records, boardSessions: contents.boardSessions), line: contents.benchLine?.place)
+        return (cut.pinned + cut.above + cut.below).compactMap { if case .topic(let id) = $0.id { id } else { nil } }
+    }
+
+    /// ADR 0140: a Host that sends sort keys to the Mac puts its cards where its keys say, even where `order` would not.
+    func testTheBoardSortsAHostsCardsByTheKeysItSendsAndByOrderWhenItSendsNone() async throws {
+        let paths = paths!, tmux = tmux!
+        for sendsKeys in [true, false] {
+            var first = TopicRecord(id: "a", title: "A"), second = TopicRecord(id: "b", title: "B"), third = TopicRecord(id: "c", title: "C")
+            first.order = 1; first.sortKey = SortKey("5")
+            second.order = 2; second.sortKey = SortKey("3")
+            third.order = 3; third.sortKey = SortKey("4")
+            let changes: [EnvironmentChange] = [.topic("a", first), .topic("b", second), .topic("c", third), .benchLine(2.5, key: SortKey("45")),
+                                                .boardSessions([])]
+            let link = link(serve: { request, _ in
+                guard let body = try? request.body(HostRequest.self), case .subscribe(.environment) = body else { return }
+                _ = sendsKeys ? request.sendEvent(KeyedEnvironmentItem(changes: changes), key: "all")
+                    : request.sendEvent(EnvironmentItem(changes: changes), key: "all")
+            }, context: { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) })
+            try link.connect()
+            var shown: [TopicContents] = []
+            let subscription = link.subscribe { if case .topics(let contents) = $0 { shown.append(contents) } }
+            link.startServer()
+            await eventually("the Host's first state did not reach the link") { shown.contains { !$0.records.isEmpty } }
+            let contents = try XCTUnwrap(shown.last)
+            XCTAssertEqual(boardOrder(contents), sendsKeys ? ["b", "c", "a"] : ["a", "b", "c"],
+                           sendsKeys ? "the Board does not follow the Host's keys" : "with no keys, the Board follows `order`")
+            XCTAssertEqual(contents.records.map(\.sortKey), sendsKeys ? [first.sortKey, second.sortKey, third.sortKey] : [nil, nil, nil])
+            XCTAssertEqual(contents.benchLine?.sortKey, sendsKeys ? SortKey("45") : nil)
+            subscription.cancel()
+            link.retire(flushing: [])
+        }
+    }
+
+    /// The Mac declares `sort-keys`, so a real Host Server sends it each card's key, and a key that changes with `order`
+    /// the same reaches it as well (ADR 0140).
+    func testTheLinkShowsTheKeysOfARealHostAndAKeyThatChangesAloneReachesIt() async throws {
+        try TopicStore(paths: paths).write {
+            for id in ["a", "b", "c"] { try $0.create(TopicRecord(id: id, title: id.uppercased())) }
+            try $0.moveBenchLine(after: .topic("b"))
+        }
+        let stored = try TopicStore(paths: paths).read()
+        let keys = Dictionary(uniqueKeysWithValues: stored.records.map { ($0.id, $0.sortKey!) })
+        let link = try await servingLink()
+        var shown: [TopicContents] = []
+        let subscription = link.subscribe { if case .topics(let contents) = $0 { shown.append(contents) } }
+        defer { subscription.cancel() }
+        XCTAssertEqual(try XCTUnwrap(shown.last).records.map { [$0.id: $0.sortKey] }, stored.records.map { [$0.id: $0.sortKey] },
+                       "the link starts with the keys that the Host has")
+        XCTAssertEqual(shown.last?.benchLine?.sortKey, stored.benchLine?.sortKey)
+        XCTAssertNotEqual(keys["a"], SortKey(legacyOrder: stored.records.first { $0.id == "a" }?.order ?? 0),
+                          "the key is the Host's own, not the key of its order")
+
+        let nudged = SortKey.between(keys["a"], keys["b"])
+        let order = stored.records.first { $0.id == "a" }?.order
+        guard case .changed = try await run(link, EnvironmentRequest(.putCard(key: nudged), target: .topic(.id("a")))) else {
+            return XCTFail("the Host did not put the card at the key")
+        }
+        await eventually("a key that changed no place did not reach the link") {
+            shown.last?.records.first { $0.id == "a" }?.sortKey == nudged
+        }
+        XCTAssertEqual(shown.last?.records.first { $0.id == "a" }?.order, order, "the put changed the key and not `order`")
+        XCTAssertEqual(boardOrder(try XCTUnwrap(shown.last)), ["a", "b", "c"])
+    }
+
     /// The store reports its colours as it subscribes, when its App Window becomes key and when Ghostty's colours
     /// change, and asks for a Window after its decision: the link sends each to the Host Server in `colours`, the first
     /// once the server answered `hello`. The server's `focus` events reach the store as for this Mac (ADR 0098).

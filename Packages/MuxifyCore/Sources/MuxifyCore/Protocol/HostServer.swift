@@ -499,7 +499,8 @@ final class HostEnvironment: @unchecked Sendable {
                 forms[id] = form
                 // Before the publisher's first item, the subscriber gets that item whole.
                 if hasState {
-                    send(form.events(state.all, state: state, lockOrdersBefore: state.lockOrders), to: id, first: true)
+                    send(form.events(form.carriesKeys ? state.keyedAll : state.all, state: state, lockOrdersBefore: state.lockOrders),
+                         to: id, first: true, keyed: form.carriesKeys)
                 }
             }
             request.onCancel { self.delivery.async { self.subscribers[id] = nil; self.forms[id] = nil } }
@@ -563,7 +564,8 @@ final class HostEnvironment: @unchecked Sendable {
     }
 
     /// On `delivery`: the first item of the publisher holds every key, and goes whole to each subscriber; each later
-    /// change goes as an event of its own key, which replaces an unsent one.
+    /// change goes as an event of its own key, which replaces an unsent one. A client that declared `sort-keys` gets the
+    /// events with their sort keys, and a change of a key alone too (ADR 0140): the others get neither.
     private func receive(_ changes: [EnvironmentChange]) {
         let lockOrders = state.lockOrders
         let onWire = state.withoutKeyOnlyChanges(changes)
@@ -575,8 +577,10 @@ final class HostEnvironment: @unchecked Sendable {
             DispatchQueue.global(qos: .utility).async { socket.noteOption(server.browserSocket, serverRunning: server.isRunning) }
         }
         let sent = first ? state.all : onWire
+        let keyed = first ? state.keyedAll : changes
         for id in subscribers.keys.sorted() {
-            send((forms[id] ?? .withoutBoard).events(sent, state: state, lockOrdersBefore: lockOrders), to: id, first: first)
+            let form = forms[id] ?? .withoutBoard
+            send(form.events(form.carriesKeys ? keyed : sent, state: state, lockOrdersBefore: lockOrders), to: id, first: first, keyed: form.carriesKeys)
         }
         details.changed()
         if !snapshotSubscribers.isEmpty { sendSnapshot() }
@@ -584,11 +588,12 @@ final class HostEnvironment: @unchecked Sendable {
     }
 
     /// `changes`, already in the form of the subscriber's client (`BoardForm.events`).
-    private func send(_ changes: [EnvironmentChange], to id: Int, first: Bool) {
+    private func send(_ changes: [EnvironmentChange], to id: Int, first: Bool, keyed: Bool) {
         guard let request = subscribers[id] else { return }
+        func item(_ changes: [EnvironmentChange]) -> WireView { keyed ? WireView(KeyedEnvironmentItem(changes: changes)) : WireView(EnvironmentItem(changes: changes)) }
         let sent = first
-            ? request.sendEvent(EnvironmentItem(changes: changes), key: "all")
-            : changes.allSatisfy { request.sendEvent(EnvironmentItem(changes: [$0]), key: $0.key) }
+            ? request.sendEvent(item(changes), key: "all")
+            : changes.allSatisfy { request.sendEvent(item([$0]), key: $0.key) }
         if !sent { subscribers[id] = nil }
     }
 

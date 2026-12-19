@@ -58,7 +58,8 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
     /// order changes (`TopicTable.save`). The Board sorts by `sortKey`.
     public var order: Double?
     /// The card's place in the Board's order (ADR 0138). Nil for a record that came from a peer or a build that has only
-    /// `order`: the sort reads `SortKey(legacyOrder:)` then. It is not part of the wire form of a record yet.
+    /// `order`: the sort reads `SortKey(legacyOrder:)` then. The `environment` events carry it only to a peer that declared
+    /// `sort-keys` (ADR 0140); `encode(to:)` never writes it.
     public var sortKey: SortKey?
     public var sessions: [JSONValue] = []
     /// The user ordered the Sessions by hand, so `sessions` gives their order (`session_order: manual`).
@@ -77,6 +78,7 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, title, slug, order, sessions
+        case sortKey = "sort_key"
         case createdAt = "created_at", settledAt = "settled_at"
         case sessionOrder = "session_order", pinned, unread, note
     }
@@ -92,6 +94,7 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
         createdAt = try values.decodeIfPresent(String.self, forKey: .createdAt)
         settledAt = try values.decodeIfPresent(String.self, forKey: .settledAt)
         order = try values.decodeIfPresent(Double.self, forKey: .order)
+        sortKey = (try? values.decodeIfPresent(SortKey.self, forKey: .sortKey)) ?? nil
         sessions = try values.decodeIfPresent([JSONValue].self, forKey: .sessions) ?? []
         hasManualSessionOrder = (try? values.decodeIfPresent(String.self, forKey: .sessionOrder)) == "manual"
         isPinned = (try? values.decodeIfPresent(Bool.self, forKey: .pinned)) == true
@@ -104,9 +107,13 @@ public struct TopicRecord: Codable, Equatable, Identifiable, Sendable {
         !id.isEmpty && id != "." && id != ".." && !id.contains("/") && !id.contains("\0")
     }
 
-    public func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws { try encode(to: encoder, withSortKey: false) }
+
+    /// With `withSortKey`, the record also carries its key, as a peer that declared `sort-keys` reads it (ADR 0140).
+    func encode(to encoder: Encoder, withSortKey: Bool) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(id, forKey: .id)
+        if withSortKey { try values.encodeIfPresent(sortKey, forKey: .sortKey) }
         try values.encodeIfPresent(title, forKey: .title)
         try values.encodeIfPresent(slug, forKey: .slug)
         try values.encodeIfPresent(createdAt, forKey: .createdAt)
