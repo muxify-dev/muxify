@@ -22,6 +22,18 @@ public struct OneBoard<Card> {
     public struct Entry {
         public let part: Int
         public let card: Card
+        /// The card's place on the shared scale; nil when its Environment sends no keys.
+        public let key: SortKey?
+    }
+
+    /// What one Move Up or Move Down of a card of a keyed Environment does on the one Board.
+    public enum Move: Equatable, Sendable {
+        /// `put_card` at this key, between the two cards of any Environment that the card goes between.
+        case put(SortKey)
+        /// Past the card's own Bench line: last above it, or first on the Bench, as today.
+        case bench, unbench
+        /// The card is first or last of its group, or no key fits.
+        case atEnd
     }
 
     /// The cards in list order. `line` is nil: each Environment keeps its own.
@@ -29,7 +41,9 @@ public struct OneBoard<Card> {
 
     public init(_ parts: [Part], place: (Card) -> SortKey, id: (Card) -> String) {
         func group(_ cards: (BenchLineCut<Card>) -> [Card]) -> [Entry] {
-            let entries = parts.enumerated().map { index, part in (part, cards(part.cut).map { Entry(part: index, card: $0) }) }
+            let entries = parts.enumerated().map { index, part in
+                (part, cards(part.cut).map { Entry(part: index, card: $0, key: part.isKeyed ? place($0) : nil) })
+            }
             let keyed = entries.filter { $0.0.isKeyed }.flatMap(\.1).sorted { lhs, rhs in
                 let left = place(lhs.card), right = place(rhs.card)
                 if left != right { return left < right }
@@ -41,7 +55,43 @@ public struct OneBoard<Card> {
         cut = BenchLineCut(pinned: group(\.pinned), above: group(\.above), below: group(\.below), line: nil)
     }
 
+    /// One step of the card that `isMoved` finds, among the keyed cards of every Environment in its group. The new key
+    /// is between the two cards it goes between, and never past `lineKey`, the card's own Environment's Bench line, so
+    /// the card stays on its side of that line (phone ADR 0082). Where no key fits on that side, the step crosses the
+    /// line, as it does from the last card above it or the first card below it. Nil for no such card, or a card of an
+    /// Environment with no keys, which moves among its own cards with `move_card`.
+    public func move(_ step: TopicCards.Step, of isMoved: (Entry) -> Bool, lineKey: SortKey?,
+                     digits: SortKey.DigitSource = .system) -> Move? {
+        let groups: [(OneBoardGroup, [Entry])] = [(.pinned, cut.pinned), (.above, cut.above), (.below, cut.below)]
+        guard let (group, entries) = groups.first(where: { $0.1.contains(where: isMoved) }),
+              let moved = entries.first(where: isMoved), moved.key != nil else { return nil }
+        let index = entries.firstIndex(where: isMoved)!
+        let before = entries[..<index].compactMap(\.key), after = entries[(index + 1)...].compactMap(\.key)
+        var lower: SortKey?, upper: SortKey?
+        switch step {
+        case .up:
+            guard let neighbour = before.last else { return group == .below ? .unbench : .atEnd }
+            (lower, upper) = (before.dropLast().last, neighbour)
+            if group == .below, let lineKey, lower.map({ $0 < lineKey }) ?? true { lower = lineKey }
+        case .down:
+            guard let neighbour = after.first else { return group == .above ? .bench : .atEnd }
+            (lower, upper) = (neighbour, after.dropFirst().first)
+            if group == .above, let lineKey, upper.map({ $0 > lineKey }) ?? true { upper = lineKey }
+        }
+        if let lower, let upper, lower >= upper {
+            switch (group, step) {
+            case (.below, .up): return .unbench
+            case (.above, .down): return .bench
+            default: return .atEnd
+            }
+        }
+        let key = SortKey.newKeys(1, between: lower, and: upper, digits)[0]
+        return key.rawValue.count <= SortKey.longestPut ? .put(key) : .atEnd
+    }
 }
+
+/// The three groups of the one Board, which a card stays in when it moves one step.
+private enum OneBoardGroup { case pinned, above, below }
 
 extension Board {
     /// Every card has its Host's key: a Host that declared `sort-keys` sends one for each (ADR 0140).

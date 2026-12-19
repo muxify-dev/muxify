@@ -435,13 +435,62 @@ final class WorkspaceStore {
     /// The service acts as if the Bench shows, so Unbench from a hidden Bench goes as its own request.
     func moveCard(_ id: BoardCardID, _ step: TopicCards.Step) {
         guard let target = Self.target(of: id) else { return }
-        let outcome = board.steps(of: id).outcome(step)
+        let steps = board.steps(of: id)
+        let outcome: TopicCards.Outcome
+        switch steps.oneBoard?.move(step) {
+        case .put(let key)?:
+            perform(EnvironmentRequest(.putCard(key: key), target: target))
+            return
+        case .atEnd?: return
+        case .bench?: outcome = .bench
+        case .unbench?: outcome = .unbench
+        case nil: outcome = steps.outcome(step)
+        }
         if outcome == .unbench, case .topic(let topic) = id {
             perform(EnvironmentRequest(.unbenchTopic, target: .topic(.id(topic))))
             return
         }
         if outcome == .bench, board.activeTopic?.listID != id { peekIfLeavingHiddenBench(TopicGroupID(id)) }
         perform(EnvironmentRequest(.moveCard(step == .up ? .up : .down), target: target))
+    }
+
+    /// One step of a card of another shown Environment, sent to that Environment's link (ADR 0141): `put_card` at a key
+    /// between the cards it goes between on the one Board, or, for a Host without keys, `move_card` among its own cards.
+    func moveCard(_ card: BoardModel.EnvironmentCard, _ step: TopicCards.Step) {
+        guard let shown = shownEnvironments.first(where: { $0.name == card.environment.name }),
+              let target = Self.target(of: card.card) else { return }
+        let steps = board.steps(of: card)
+        let outcome: TopicCards.Outcome
+        switch steps.oneBoard?.move(step) {
+        case .put(let key)?:
+            run(EnvironmentRequest(.putCard(key: key), target: target), on: shown)
+            return
+        case .atEnd?: return
+        case .bench?: outcome = .bench
+        case .unbench?: outcome = .unbench
+        case nil:
+            guard steps.canMove(step) else { return }
+            outcome = steps.outcome(step)
+        }
+        if outcome == .unbench, case .topic(let topic) = card.card {
+            run(EnvironmentRequest(.unbenchTopic, target: .topic(.id(topic))), on: shown)
+        } else {
+            run(EnvironmentRequest(.moveCard(step == .up ? .up : .down), target: target), on: shown)
+        }
+    }
+
+    /// Runs a request on another shown Environment. Its `environment` events then show the change; a failure shows as
+    /// a failure of the App Window's own request does.
+    private func run(_ request: EnvironmentRequest, on shown: ShownEnvironment) {
+        let link = shown.link
+        let service = link.environmentService(sessionPaths: sessionPaths, topics: topicConfig, notifications: config.notifications,
+                                              worktreesRoot: config.worktreesRoot)
+        guard service != nil || link.runsRequests else { return }
+        Task { [weak self] in
+            let response = await link.run(request, client: nil, local: service)
+            guard let self, self.shownEnvironments.contains(where: { $0 === shown }) else { return }
+            if case .failed(let failure)? = response { self.showFailedTopicRequest(failure) }
+        }
     }
 
     /// A Board Session's card goes by its id, live or Dormant. Only a server that sends Board Sessions gives the Sidebar

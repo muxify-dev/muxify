@@ -37,4 +37,59 @@ final class OneBoardTests: XCTestCase {
         let old = part(pinned: [card("r", "1")], above: [card("z", "1"), card("m", "0V")], below: [card("w", "1")], keyed: false)
         XCTAssertEqual(names([old, keyed]), [["1:p", "0:r"], ["1:a", "1:b", "0:z", "0:m"], ["1:x", "0:w"]])
     }
+
+    // MARK: Move Up and Move Down across Environments
+
+    private let fixed = SortKey.DigitSource { 1 }
+
+    private func move(_ step: TopicCards.Step, _ id: String, of part: Int, in parts: [OneBoard<Card>.Part], line: String?) -> OneBoard<Card>.Move? {
+        OneBoard(parts, place: \.key, id: \.id).move(step, of: { $0.part == part && $0.card.id == id }, lineKey: line.flatMap(SortKey.init),
+                                                      digits: fixed)
+    }
+
+    private func put(_ move: OneBoard<Card>.Move?) -> SortKey? {
+        if case .put(let key) = move { return key }
+        return nil
+    }
+
+    func testAStepPutsTheCardBetweenTheTwoCardsOfAnyEnvironmentItGoesBetween() throws {
+        let local = part(above: [card("a", "2"), card("c", "6")])
+        let host = part(above: [card("b", "4"), card("d", "8")])
+        let up = try XCTUnwrap(put(move(.up, "c", of: 0, in: [local, host], line: "Z")), "Move Up of c goes above the Host's b")
+        XCTAssertTrue(SortKey("2")! < up && up < SortKey("4")!, "\(up) is between a and b")
+        let down = try XCTUnwrap(put(move(.down, "a", of: 0, in: [local, host], line: "Z")))
+        XCTAssertTrue(SortKey("4")! < down && down < SortKey("6")!, "Move Down of a goes below the Host's b, \(down)")
+    }
+
+    func testAStepNeverPutsTheCardPastItsOwnBenchLine() {
+        // Local's line is at 5, the Host's at 9: the Host's 7 is above its line, but past Local's.
+        let local = part(above: [card("a", "2")], below: [card("x", "6")])
+        let host = part(above: [card("b", "7")])
+        XCTAssertEqual(move(.down, "a", of: 0, in: [local, host], line: "5"), .bench,
+                       "no key above Local's line fits below the Host's b, so the step Benches the card")
+        let up = move(.up, "x", of: 0, in: [local, part(above: [card("b", "3")], below: [card("y", "5V")])], line: "5")
+        let key = put(up)
+        XCTAssertNotNil(key, "the Host's y is past Local's line too, so x goes above it, \(String(describing: up))")
+        XCTAssertTrue(key.map { SortKey("5")! < $0 && $0 < SortKey("5V")! } ?? false, "and stays on the Bench")
+        XCTAssertEqual(move(.up, "x", of: 0, in: [local, part(above: [], below: [card("y", "4")])], line: "5"), .unbench,
+                       "the Host's y is above Local's line, so going above it Unbenches x")
+    }
+
+    func testTheEndsOfEachGroupAreAsOnOneEnvironment() {
+        let local = part(pinned: [card("p", "1")], above: [card("a", "2")], below: [card("x", "6")])
+        let parts = [local, part(above: [card("b", "3")])]
+        XCTAssertEqual(move(.up, "p", of: 0, in: parts, line: "5"), .atEnd)
+        XCTAssertEqual(move(.down, "p", of: 0, in: parts, line: "5"), .atEnd, "a Pinned card stays among the Pinned cards")
+        XCTAssertEqual(move(.up, "a", of: 0, in: parts, line: "5"), .atEnd)
+        XCTAssertEqual(move(.down, "b", of: 1, in: parts, line: nil), .bench, "the last card above the lines goes to the Bench")
+        XCTAssertEqual(move(.up, "x", of: 0, in: parts, line: "5"), .unbench)
+        XCTAssertEqual(move(.down, "x", of: 0, in: parts, line: "5"), .atEnd)
+    }
+
+    func testACardOfAnEnvironmentWithoutKeysIsNoNeighbourAndHasNoStep() {
+        let local = part(above: [card("a", "2"), card("c", "6")])
+        let old = part(above: [card("z", "4")], keyed: false)
+        XCTAssertNil(move(.up, "z", of: 1, in: [local, old], line: nil), "an old Host moves its card with move_card")
+        XCTAssertEqual(move(.down, "c", of: 0, in: [local, old], line: nil), .bench, "the old Host's block is no neighbour")
+    }
 }

@@ -87,6 +87,9 @@ struct TopicGroupsState: Equatable {
 struct CardSteps: Equatable {
     let up: TopicCards.Outcome
     let down: TopicCards.Outcome
+    /// While more than one Environment is shown, the steps of a card of a keyed Environment on the one Board, which win
+    /// over `up` and `down` (ADR 0141).
+    var oneBoard: OneBoardSteps? = nil
 
     func outcome(_ step: TopicCards.Step) -> TopicCards.Outcome {
         switch step {
@@ -96,9 +99,23 @@ struct CardSteps: Equatable {
     }
 
     func canMove(_ step: TopicCards.Step) -> Bool {
+        if let oneBoard { return oneBoard.move(step) != .atEnd }
         switch outcome(step) {
         case .reorder, .bench, .unbench, .unbenchSession: return true
         case .atEnd, .hidden: return false
+        }
+    }
+}
+
+/// Move Up and Move Down of a card on the one Board of several Environments.
+struct OneBoardSteps: Equatable {
+    let up: OneBoard<BoardModel.ListItem>.Move
+    let down: OneBoard<BoardModel.ListItem>.Move
+
+    func move(_ step: TopicCards.Step) -> OneBoard<BoardModel.ListItem>.Move {
+        switch step {
+        case .up: up
+        case .down: down
         }
     }
 }
@@ -563,7 +580,30 @@ struct BoardModel {
         guard isBoardView else { return CardSteps(up: .hidden, down: .hidden) }
         let benchShown = isBenchShown == true
         return CardSteps(up: TopicCards.step(id, .up, in: cards, benchShown: benchShown),
-                         down: TopicCards.step(id, .down, in: cards, benchShown: benchShown))
+                         down: TopicCards.step(id, .down, in: cards, benchShown: benchShown),
+                         oneBoard: TopicGroupID(id).flatMap { oneBoardSteps(of: $0.accessibilityID) })
+    }
+
+    /// The steps of a card of another shown Environment: among the cards of every Environment when its Host sends keys,
+    /// else among its Host's own cards, as that Host moves them.
+    func steps(of card: EnvironmentCard) -> CardSteps {
+        if let oneBoard = oneBoardSteps(of: card.id) { return CardSteps(up: .hidden, down: .hidden, oneBoard: oneBoard) }
+        guard isBoardView, let order = otherOrders[card.environment.name] else { return CardSteps(up: .hidden, down: .hidden) }
+        let benchShown = isBenchShown == true
+        return CardSteps(up: TopicCards.step(card.card, .up, in: order, benchShown: benchShown),
+                         down: TopicCards.step(card.card, .down, in: order, benchShown: benchShown))
+    }
+
+    private func oneBoardSteps(of itemID: String) -> OneBoardSteps? {
+        guard let oneBoard else { return nil }
+        let cut = oneBoard.board.cut
+        guard let part = (cut.pinned + cut.above + cut.below).first(where: { $0.card.id == itemID })?.part else { return nil }
+        let lineKey = oneBoard.lineKeys[part]
+        func move(_ step: TopicCards.Step) -> OneBoard<ListItem>.Move? {
+            oneBoard.board.move(step, of: { $0.card.id == itemID }, lineKey: lineKey)
+        }
+        guard let up = move(.up), let down = move(.down) else { return nil }
+        return OneBoardSteps(up: up, down: down)
     }
 
     /// The opened No Topic Session has no card until it is a Board Session, but Move Up adds it to the Board (`TopicCards.stepSessionWithoutCard`).
@@ -631,6 +671,10 @@ struct BoardModel {
     let sessionsEnabled: Bool
     /// The App Window's own Environment while more than one is shown, which every own card names; nil with one shown.
     let cardEnvironment: CardEnvironment?
+    /// The one Board while more than one Environment is shown, with each part's Bench line key; nil with one shown.
+    private let oneBoard: (board: OneBoard<ListItem>, lineKeys: [SortKey?])?
+    /// The cards of each other shown Environment in its own order, by its name, which a Host without keys moves among.
+    private let otherOrders: [String: BenchLineCut<BoardCard>]
     let mode: SidebarMode
     var showsToggle: Bool { topicsEnabled && sessionsEnabled }
 
@@ -736,19 +780,25 @@ struct BoardModel {
             let places = Dictionary(board.cards.map { ($0.id, $0.place) }, uniquingKeysWith: { first, _ in first })
             let own = OneBoard<ListItem>.Part(cut: BenchLineCut(pinned: rows.filter(\.isPinned).map(ListItem.card), above: cut.above.map(ListItem.card),
                                                                 below: cut.below.map(ListItem.card), line: nil), isKeyed: board.isKeyed)
-            let parts = [(shown.ownRank, own)] + others.map { other in
-                let part = Self.part(of: other, config: config)
-                return (other.rank, OneBoard<ListItem>.Part(cut: part.cut.compactMap(ListItem.environmentCard), isKeyed: part.isKeyed))
-            }
-            let merged = OneBoard(parts.sorted { $0.0 < $1.0 }.map(\.1), place: { item in
+            let otherParts = others.map { ($0, Self.part(of: $0, config: config)) }
+            otherOrders = Dictionary(otherParts.map { ($0.0.environment.name, $0.1.board.order) }, uniquingKeysWith: { first, _ in first })
+            let parts = ([(shown.ownRank, own, benchLine)] + otherParts.map { other, part in
+                (other.rank, OneBoard<ListItem>.Part(cut: part.cut.compactMap(ListItem.environmentCard), isKeyed: part.board.isKeyed),
+                 other.contents.benchLine?.place)
+            }).sorted { $0.0 < $1.0 }
+            let oneBoard = OneBoard(parts.map(\.1), place: { item in
                 switch item {
                 case .card(let row): return places[row.id] ?? SortKey(legacyOrder: 0)
                 case .environmentCard(let card): return card.place
                 case .benchLine, .noTopicSession: return SortKey(legacyOrder: 0)
                 }
-            }, id: \.id).cut.compactMap(\.card)
+            }, id: \.id)
+            self.oneBoard = (oneBoard, parts.map(\.2))
+            let merged = oneBoard.cut.compactMap(\.card)
             list = Self.list(merged, benchShown: benchShown, peek: benchPeek, location: active, noTopic: openedNoTopicSession)
         } else {
+            oneBoard = nil
+            otherOrders = [:]
             list = Self.list(self.mode == .board ? rowsAboveBenchLine : rows, cut: self.mode == .board ? cut : nil, benchShown: benchShown,
                              peek: benchPeek, location: active, noTopic: openedNoTopicSession)
         }
@@ -818,8 +868,8 @@ struct BoardModel {
         return merged.pinned + merged.above + [.benchLine(isBenchShown: shown)] + opened + benchCards
     }
 
-    /// The cards of another shown Environment, cut at its own Bench line, with whether they carry their Host's keys.
-    private static func part(of other: OtherBoard, config: Config) -> (cut: BenchLineCut<EnvironmentCard>, isKeyed: Bool) {
+    /// The cards of another shown Environment, cut at its own Bench line, with the Board they come from.
+    private static func part(of other: OtherBoard, config: Config) -> (cut: BenchLineCut<EnvironmentCard>, board: Board) {
         let board = Board(records: other.contents.records, benchLine: other.contents.benchLine?.place,
                           boardSessions: other.contents.boardSessions, windows: other.windows,
                           marks: AgentMarks(other.agents, notifications: config.notifications), topics: config.topics)
@@ -830,7 +880,7 @@ struct BoardModel {
                                    state: card.state, note: card.record?.note,
                                    windowCount: card.sessions.reduce(0) { $0 + (windows[$1] ?? 0) }, place: card.place)
         }
-        return (cut, board.isKeyed)
+        return (cut, board)
     }
 
     /// The Pinned cards, then the cards above the Bench line, then the Bench line and the Benched cards (`BenchLineCut`). A

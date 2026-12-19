@@ -35,6 +35,9 @@ struct EnvironmentCardView: View {
             EmptyView()
         } menu: {
             Button("Go to Topic", action: press)
+            let steps = store.board.steps(of: card)
+            Button("Move Up") { store.moveCard(card, .up) }.disabled(!steps.canMove(.up))
+            Button("Move Down") { store.moveCard(card, .down) }.disabled(!steps.canMove(.down))
         }
     }
 
