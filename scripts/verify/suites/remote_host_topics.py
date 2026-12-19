@@ -112,19 +112,24 @@ exec /bin/sh -c "$command"
         cls.host_muxify('topic', 'add-session', str(cls.projects/folder), '--topic', topic)
         return topic
 
-    def use(self, mode):
-        """Runs the app on a Host whose muxify is `mode`'s, starting it again when the Host changed."""
-        if self.mode == mode and self.s.pid is not None:
+    def use(self, mode, beside_local=False):
+        """Runs the app on a Host whose muxify is `mode`'s, starting it again when the Host or the launch changed.
+        `beside_local` shows the Host beside Local with its show switches (ADR 0144), and the Location stays on Local;
+        else the app opens on the Host, as a launch with no switches kept does."""
+        if self.mode == (mode, beside_local) and self.s.pid is not None:
             return
         if self.host_bin.is_symlink():
             self.host_bin.unlink()
         self.host_bin.symlink_to(self.bins[mode])
-        args = ('-selectedEnvironment', 'Fixture', '-sidebarVisible', 'YES', '-sessionsVisible', 'YES')
+        # An empty remembered Environment opens the first App Window on Local: a launch before kept Fixture.
+        shown = (('-shownLocalEnvironment', 'YES', '-shownRemoteEnvironments', '(Fixture)', '-selectedEnvironment', '')
+                 if beside_local else ('-selectedEnvironment', 'Fixture'))
+        args = shown + ('-sidebarVisible', 'YES', '-sessionsVisible', 'YES')
         if self.s.pid is None:
             self.s.launch(args=args)
         else:
             self.s.restart_app(args=args)
-        type(self).mode = mode
+        type(self).mode = (mode, beside_local)
 
     @classmethod
     def agent_muxify(cls, pane, *args):
@@ -149,6 +154,9 @@ exec /bin/sh -c "$command"
 
     @e2e('seam:host')
     def test_each_service_of_the_host_server_reaches_the_remote_app_window(self):
+        self.use('serving', beside_local=True)
+        with self.subTest('a_host_shown_beside_local_lists_its_cards_with_no_attach'):
+            self.a_host_shown_beside_local_lists_its_cards_with_no_attach()
         self.use('serving')
         for row in [self.the_window_shows_the_topics_that_muxify_topic_wrote_on_the_host,
                     self.browser_commands_in_a_host_pane_are_served_by_the_windows_browser_without_taking_focus,
@@ -168,6 +176,18 @@ exec /bin/sh -c "$command"
                                    command).split()
         self.addCleanup(self.s.tmux_ok, 'kill-window', '-t', window)
         return window, pane
+
+    def a_host_shown_beside_local_lists_its_cards_with_no_attach(self):
+        """The Host's link opens an SSH master of its own and starts the Host Server on it (ADR 0142), so the one Board
+        lists the Host's card while the Location and the Terminal stay on Local."""
+        card = 'topic-%s-on-Fixture' % self.before_launch
+        seen = []
+        def listed(rs):
+            seen[:] = [r.get('accessibilityIdentifier', '') for r in rs if r.get('accessibilityIdentifier', '').startswith(('topic-', 'header-environment'))]
+            return self.s.has(card, rs)
+        self.s.wait_rows(listed, lambda: 'the one Board does not list the card of a Host shown beside Local: %s' % seen, seconds=30)
+        # The header's status button, for a look at its count; the driver cannot draw its open menu.
+        self.s.act('snapshot', 'header-environment-selector', str(self.s.root/'logs'/'environment-status-button.png'))
 
     def the_window_shows_the_topics_that_muxify_topic_wrote_on_the_host(self):
         self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topic')

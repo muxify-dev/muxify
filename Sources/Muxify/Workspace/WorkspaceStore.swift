@@ -1450,6 +1450,18 @@ final class WorkspaceStore {
         return all.sorted { (names.firstIndex(of: $0.name) ?? names.count) < (names.firstIndex(of: $1.name) ?? names.count) }
     }
 
+    /// The Environment menu's rows (ADR 0144): Local, then each Remote Environment of the Config, each with its show
+    /// switch, and its Host state while it is shown.
+    var environmentMenu: [EnvironmentMenuRow] {
+        let states = Dictionary(([ownCardEnvironment] + shownEnvironments.map(CardEnvironment.init)).map { ($0.isLocal ? nil : $0.name, $0.state) },
+                                uniquingKeysWith: { first, _ in first })
+        let names: [String?] = [nil] + remoteEnvironments.map(\.name)
+        return names.map { name in
+            EnvironmentMenuRow(name: name, state: isShown(name) ? states[name] ?? .connecting(isSlow: false) : nil,
+                               canToggle: canToggleShown(name))
+        }
+    }
+
     /// Whether Try Again can reach `environment` again: another shown Environment that is not live.
     func canTryAgain(_ environment: CardEnvironment) -> Bool {
         shownEnvironments.contains { $0.name == environment.name && !$0.state.isLive }
@@ -1460,28 +1472,75 @@ final class WorkspaceStore {
         shownEnvironments.first { $0.name == environment.name }?.tryAgain()
     }
 
-    /// The shown Environments other than the App Window's own, whose cards the one Board lists too (ADR 0141). Empty
-    /// until the Environment menu can show one: only tests call `show` before then.
+    /// The shown Environments other than the App Window's own, whose cards the one Board lists too (ADR 0141).
     private(set) var shownEnvironments: [ShownEnvironment] = []
 
-    /// Lists the cards of `environment`, nil for Local, through `link`. A terminal attaches through it when the App
-    /// Window first visits the Environment (ADR 0142).
-    func show(_ environment: RemoteEnvironment?, link: EnvironmentLink) {
-        guard !isShuttingDown, environment != activeEnvironment,
-              !shownEnvironments.contains(where: { $0.environment == environment }) else { return }
-        let shown = ShownEnvironment(environment: environment, link: link, scheduler: scheduler)
-        shownEnvironments.append(shown)
-        startShowing(shown, connecting: true)
+    /// The Environments that this Mac shows, nil for Local, in the Environment menu's order, as the app last gave them
+    /// (ADR 0144). Nil until it gives them: the store then shows only its own.
+    private(set) var environmentsToShow: [RemoteEnvironment?]?
+    /// Turns the show switch of an Environment, nil for Local, for every App Window: the app keeps the switches.
+    @ObservationIgnored var onToggleShown: ((String?) -> Void)?
+
+    /// Shows `environments` and hides every other. A Location on an Environment that `environments` leaves out goes to
+    /// the first other shown one.
+    func showEnvironments(_ environments: [RemoteEnvironment?]) {
+        guard !environments.isEmpty else { return }
+        if environmentsToShow != environments { environmentsToShow = environments }
+        showWanted()
+    }
+
+    /// The Environment menu's show switch of the Environment `name`, nil for Local.
+    func toggleShown(_ name: String?) {
+        guard !isShuttingDown, canToggleShown(name) else { return }
+        onToggleShown?(name)
+    }
+
+    func isShown(_ name: String?) -> Bool {
+        (environmentsToShow ?? [activeEnvironment]).contains { $0?.name == name }
+    }
+
+    /// The last shown Environment cannot be hidden.
+    func canToggleShown(_ name: String?) -> Bool {
+        !isShown(name) || (environmentsToShow ?? [activeEnvironment]).count > 1
+    }
+
+    /// Shows and hides Environments until the store shows `environmentsToShow`. One whose Config changed is hidden and
+    /// shown again with its new Config: a link never changes target. The store starts and ends a transition first.
+    private func showWanted() {
+        guard let wanted = environmentsToShow, started, !isShuttingDown, !isTransitioning else { return }
+        for shown in shownEnvironments where !wanted.contains(shown.environment) { hide(shown.environment) }
+        for environment in wanted where environment?.name != activeEnvironment?.name
+            && !shownEnvironments.contains(where: { $0.environment == environment }) {
+            let shown = ShownEnvironment(environment: environment, link: links.link(for: environment), scheduler: scheduler)
+            shownEnvironments.append(shown)
+            startShowing(shown, connecting: true)
+        }
+        if !wanted.contains(where: { $0?.name == activeEnvironment?.name }) { hide(activeEnvironment) }
     }
 
     private func startShowing(_ shown: ShownEnvironment, connecting: Bool) {
         shown.onContentsChange = { [weak self] in self?.placeChosenOrder() }
         shown.start(connecting: connecting)
+        if connecting, shown.environment == nil { findLocalSessionPaths(through: shown.link) }
+    }
+
+    /// A request to a shown Local carries Local's SessionPaths from the local Config (ADR 0142), which only an App Window
+    /// on Local found until now. So a Local that is shown beside a Host's Location looks for them through its own link.
+    private func findLocalSessionPaths(through link: EnvironmentLink) {
+        let config = configStore.config
+        let roots = config.sessionRoots, aliases = config.sessionAliases
+        guard !roots.isEmpty else { return }
+        let arguments = SessionPathDiscovery.arguments(for: roots)
+        let configStore = self.configStore
+        Task {
+            guard let output = try? await link.sessionPathOutput(roots: roots, arguments: arguments) else { return }
+            configStore.updateSessionPaths(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases), foundFor: config)
+        }
     }
 
     /// Takes the cards of `environment` off the Board, retires its link and closes its Terminal. When it is the
     /// Location's Environment, the Location goes first to the first other shown Environment, where its Client is.
-    func hide(_ environment: RemoteEnvironment?) {
+    private func hide(_ environment: RemoteEnvironment?) {
         if environment == activeEnvironment, let other = shownEnvironments.first { visit(other, arrivingAt: nil) }
         guard let index = shownEnvironments.firstIndex(where: { $0.environment == environment }) else { return }
         let shown = shownEnvironments.remove(at: index)
@@ -2031,7 +2090,6 @@ final class WorkspaceStore {
     /// did not change: after connecting, and when a Command Palette opened.
     @ObservationIgnored private var findsSessionPathsOnConfig = false
     @ObservationIgnored private var isShuttingDown = false
-    @ObservationIgnored var onSelectEnvironment: ((String?) -> Void)?
     @ObservationIgnored var onNewAppWindow: (() -> Void)?
     @ObservationIgnored var onOpenSettings: (() -> Void)?
     @ObservationIgnored var onOpenPermissions: (() -> Void)?
@@ -2121,6 +2179,7 @@ final class WorkspaceStore {
         startConnection()
         pollsWhenNeeded = true
         startPolling()
+        showWanted()
     }
 
     /// Reads the server every second, unless the link publishes its changes itself.
@@ -2137,6 +2196,7 @@ final class WorkspaceStore {
         started = true
         connectPaneFinder()
         startConnection()
+        showWanted()
     }
 
     /// Find in Pane runs its searches on this store's Environment, in the selected Window, with `ui.find_colors`.
@@ -2148,19 +2208,13 @@ final class WorkspaceStore {
 
     // MARK: - Environments
 
-    func selectEnvironment(named name: String?) {
-        guard !isShuttingDown else { return }
-        onSelectEnvironment?(name)
-    }
-
     func reconcileEnvironments() {
         guard let activeEnvironment else { return }
         let next = remoteEnvironments.first { $0.name == activeEnvironment.name }
         if next != activeEnvironment { transition(to: next) }
     }
 
-    /// Reconnect after transport/config changes. Environment clicks instead
-    /// open or focus another App Window through the app coordinator.
+    /// Reconnect after transport/config changes. A visit of another shown Environment swaps links instead (ADR 0142).
     private func transition(to next: RemoteEnvironment?, target: Target? = nil, picksLatestSession: Bool = true,
                             newSession: RemoteSSH.NewSession? = nil, readsOnArrival: Bool = false) {
         guard !isShuttingDown else { return }
@@ -2190,6 +2244,7 @@ final class WorkspaceStore {
             self.isTransitioning = false
             guard self.started, !self.isShuttingDown else { return }
             self.startConnection()
+            self.showWanted()
         }
     }
 
