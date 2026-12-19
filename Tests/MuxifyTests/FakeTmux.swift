@@ -188,6 +188,13 @@ final class FakeTmux {
         tell(.heard)
     }
 
+    /// Input in the Session: tmux sets its `session_activity` to `time`.
+    func touchSession(_ target: String, at time: Int) throws {
+        let session = try sessionOf(target)
+        for at in windows.indices where windows[at].sessionID == session { windows[at] = windows[at].copy(sessionActivity: time) }
+        tell(.heard)
+    }
+
     /// `rename-session -t <target> <name>`.
     func renameSession(_ target: String, to name: String) throws {
         let session = try sessionOf(target)
@@ -639,11 +646,11 @@ final class FakeTmux {
 extension TmuxWindow {
     /// The Window with the fields that tmux changes, changed.
     func copy(index: Int? = nil, name: String? = nil, sessionName: String? = nil, isActive: Bool? = nil, paneCount: Int? = nil,
-              activePaneID: String? = nil, isZoomed: Bool? = nil, hasBell: Bool? = nil) -> TmuxWindow {
+              activePaneID: String? = nil, isZoomed: Bool? = nil, hasBell: Bool? = nil, sessionActivity: Int? = nil) -> TmuxWindow {
         .fixture(id: id, sessionID: sessionID, sessionName: sessionName ?? self.sessionName, index: index ?? self.index,
                  name: name ?? self.name,
                  paneTitle: paneTitle, path: path, command: command, isActive: isActive ?? self.isActive,
-                 paneCount: paneCount ?? self.paneCount, hasBell: hasBell ?? self.hasBell, sessionActivity: sessionActivity, agent: agent,
+                 paneCount: paneCount ?? self.paneCount, hasBell: hasBell ?? self.hasBell, sessionActivity: sessionActivity ?? self.sessionActivity, agent: agent,
                  storedBrowser: storedBrowser, openRequests: openRequests, homeDirectory: homeDirectory, hostName: hostName,
                  isRemote: isRemote, sourceID: sourceID, topicID: topicID, savedSessionID: savedSessionID,
                  legacyLockOrder: legacyLockOrder, sessionPath: sessionPath, activePaneID: activePaneID ?? self.activePaneID,

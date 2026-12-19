@@ -1242,21 +1242,32 @@ private struct SessionsSection: View {
                     // Not lazy, for the same reason as the Board.
                     VStack(alignment: .leading, spacing: 6) {
                         // Read here, not in each card: see SidebarCardState.swift.
-                        let cards = store.sessions.map { store.sessionCardState($0, showsAllRows: showingAllRows.contains($0.id)) }
-                        ForEach(cards, id: \.session.id) { card in
-                            SessionCard(store: store, state: card, identifier: "session-\(card.session.id)",
-                                        viewport: Self.viewport,
-                                        onShowAllRows: { showingAllRows.insert(card.session.id) }) { item, state in
-                                row(item, state)
+                        let cards = store.sessionsList.map { item -> SessionsCard in
+                            switch item {
+                            case .session(let session):
+                                .session(store.sessionCardState(session, showsAllRows: showingAllRows.contains(session.id)))
+                            case .environmentSession(let session): .environmentSession(session)
                             }
-                            .equatable()
-                            .environment(\.hoverMark, CardHover(mark: marked, card: .session(card.session.id)))
-                            .onGeometryChange(for: CGRect?.self) { geometry in
-                                guard viewportHeight > 0, peekTarget == .session(card.session.id) else { return nil }
-                                return geometry.frame(in: .named("sessions-content")).offsetBy(dx: 0, dy: 4)
-                            } action: { frame in
-                                guard let frame, let peekTarget else { return }
-                                if peekPosition.arrive(at: peekTarget, opensAtTop: false) { driver.reveal(frame) }
+                        }
+                        ForEach(cards) { card in
+                            switch card {
+                            case .session(let card):
+                                SessionCard(store: store, state: card, identifier: "session-\(card.session.id)",
+                                            viewport: Self.viewport,
+                                            onShowAllRows: { showingAllRows.insert(card.session.id) }) { item, state in
+                                    row(item, state)
+                                }
+                                .equatable()
+                                .environment(\.hoverMark, CardHover(mark: marked, card: .session(card.session.id)))
+                                .onGeometryChange(for: CGRect?.self) { geometry in
+                                    guard viewportHeight > 0, peekTarget == .session(card.session.id) else { return nil }
+                                    return geometry.frame(in: .named("sessions-content")).offsetBy(dx: 0, dy: 4)
+                                } action: { frame in
+                                    guard let frame, let peekTarget else { return }
+                                    if peekPosition.arrive(at: peekTarget, opensAtTop: false) { driver.reveal(frame) }
+                                }
+                            case .environmentSession(let session):
+                                EnvironmentSessionView(store: store, session: session, viewport: Self.viewport)
                             }
                         }
                     }
@@ -1282,7 +1293,7 @@ private struct SessionsSection: View {
             }
         }
         .overlay {
-            if store.windows.isEmpty {
+            if store.sessionsList.isEmpty {
                 Text(store.serverRunning ? "No windows" : "No tmux server")
                     .font(typography.font(for: .title))
                     .foregroundStyle(.secondary)
@@ -1292,6 +1303,20 @@ private struct SessionsSection: View {
 
     /// The hovered card of a hover peek has the mark, until the user scrolls.
     private var marked: QuickSwitchTarget? { store.sidebarPeek == .hover && !scrolled ? peekTarget : nil }
+
+    /// A card of the list, with what it shows.
+    private enum SessionsCard: Identifiable {
+        case session(SessionCardState)
+        case environmentSession(EnvironmentSession)
+
+        /// A Session of the Location's Environment goes by its tmux id, which the scroll to the selected Session names.
+        var id: String {
+            switch self {
+            case .session(let state): state.session.id
+            case .environmentSession(let session): session.id
+            }
+        }
+    }
 
     @ViewBuilder
     private func row(_ item: BoardModel.SessionChildren.Item, _ state: SidebarRowState) -> some View {
@@ -1403,7 +1428,7 @@ private struct SessionCard<Row: View>: View, Equatable {
                     viewport: viewport, identifier: identifier) {
             CardHeader(title: state.formatted.title, isOpen: isOpen, mark: state.mark,
                        hintTarget: .session(session.id),
-                       summary: state.formatted.summary) {
+                       summary: state.formatted.summary, environment: state.environment) {
                 if !isOpen, session.windows.contains(where: \.hasBell) {
                     BellMark()
                 }
@@ -1589,7 +1614,7 @@ private enum SelectedRow {
 }
 
 /// A terminal bell in a Window. It is not an Agent mark, so it is gray, and no Config changes it.
-private struct BellMark: View {
+struct BellMark: View {
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {

@@ -224,18 +224,18 @@ final class HintTests: XCTestCase {
         let windows = [window("1"), window("2")]
         let sessions = windows.map { SessionGroup(id: $0.sessionID, name: $0.sessionName, windows: [$0]) }
         let topics = BoardModel(records: records, windows: windows, config: Config(), selection: TopicSelection())
-        XCTAssertEqual(QuickSwitchTargets(model: topics, sessions: sessions, windows: windows, tabIDs: []).cards,
+        XCTAssertEqual(QuickSwitchTargets(model: topics, sessions: sessions.map(SessionsListItem.session), windows: windows, tabIDs: []).cards,
                        [.topic("pinned"), .topic("dormant")])
         var selection = TopicSelection()
         selection.windowID = "@1"
         let opened = BoardModel(records: records, windows: windows, config: Config(), selection: selection,
                         location: selection.windowLocation)
         XCTAssertEqual(opened.openedNoTopicSession?.id.session, "$1")
-        XCTAssertEqual(QuickSwitchTargets(model: opened, sessions: sessions, windows: windows, tabIDs: []).cards,
+        XCTAssertEqual(QuickSwitchTargets(model: opened, sessions: sessions.map(SessionsListItem.session), windows: windows, tabIDs: []).cards,
                        [.topic("pinned"), .topic("dormant")])
         let sessionMode = BoardModel(records: records, windows: windows, config: Config(),
                                       selection: TopicSelection(), mode: .sessions)
-        XCTAssertEqual(QuickSwitchTargets(model: sessionMode, sessions: sessions.reversed(), windows: [], tabIDs: []).cards,
+        XCTAssertEqual(QuickSwitchTargets(model: sessionMode, sessions: sessions.reversed().map(SessionsListItem.session), windows: [], tabIDs: []).cards,
                        [.session("$2"), .session("$1")])
     }
 
@@ -254,7 +254,7 @@ final class HintTests: XCTestCase {
         let topics = BoardModel(records: [last, first, pinned], boardSessions: [BoardSession(id: "$1", order: 1)], windows: windows, config: Config(),
                                  selection: selection,
                         location: selection.windowLocation)
-        XCTAssertEqual(QuickSwitchTargets(model: topics, sessions: sessions, windows: windows, tabIDs: []).cards,
+        XCTAssertEqual(QuickSwitchTargets(model: topics, sessions: sessions.map(SessionsListItem.session), windows: windows, tabIDs: []).cards,
                        [.topic("pinned"), .topic("first"), .boardSession("$1"), .topic("last")],
                        "a Board Session is a card at its place in the list")
         XCTAssertEqual(topics.activeTopic, .session("$1"))
@@ -301,7 +301,7 @@ final class HintTests: XCTestCase {
             let model = BoardModel(records: [dormant, work, pinned], boardSessions: [BoardSession(id: "$4", order: 3)], windows: windows, config: Config(),
                                     selection: selection,
                                                     location: selection.windowLocation, mode: mode)
-            return QuickSwitchTargets(model: model, sessions: sessions, windows: [], tabIDs: [])
+            return QuickSwitchTargets(model: model, sessions: sessions.map(SessionsListItem.session), windows: [], tabIDs: [])
         }
         let rows: [QuickSwitchTarget] = [.topic("pinned"), .topic("work"), .topic("dormant"), .boardSession("$4")]
 
@@ -338,7 +338,7 @@ final class HintTests: XCTestCase {
             let model = BoardModel(records: [work], windows: windows, config: Config(), selection: selection,
                             location: selection.windowLocation, mode: mode)
             let session = windows.first { $0.id == windowID }?.sessionID
-            return QuickSwitchTargets(model: model, sessions: sessions, windows: windows.filter { $0.sessionID == session },
+            return QuickSwitchTargets(model: model, sessions: sessions.map(SessionsListItem.session), windows: windows.filter { $0.sessionID == session },
                                       tabIDs: [])
         }
         let inWork = targets(selecting: "@2")

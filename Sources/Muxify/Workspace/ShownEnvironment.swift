@@ -86,6 +86,12 @@ final class ShownEnvironment {
 
     var name: String { environment?.name ?? CardEnvironment.localName }
 
+    /// It has not listed its Sessions since it was shown or visited.
+    var awaitsSessions: Bool {
+        guard case .connecting = state else { return false }
+        return windows.isEmpty
+    }
+
     /// The attachment, while its Client still runs.
     var liveTerminal: (any Terminal)? { terminal.flatMap { $0.processExited ? nil : $0 } }
 
