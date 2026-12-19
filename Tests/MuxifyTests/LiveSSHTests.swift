@@ -58,7 +58,7 @@ final class LiveSSHTests: XCTestCase {
             args[last]=\(Tmux.shellQuote(isolatedCommand))"${args[last]#exec }"
         fi
         for arg in "$@"; do
-            if [[ "$arg" == "-M" ]]; then
+            if [[ "$arg" == "-M" || "$arg" == "ControlMaster=auto" ]]; then
                 args=("-o" \(Tmux.shellQuote(proxyOption)) "${args[@]}")
                 break
             fi

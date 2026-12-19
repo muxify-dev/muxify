@@ -36,6 +36,8 @@ final class TmuxConnection: @unchecked Sendable {
     private let localExitFile: URL?
     /// The server on this Mac that the connection runs on: the app's, or a test's throwaway server.
     private let localServer: TmuxServer
+    /// The master that `openMaster` started, and the input its session reads, while it runs.
+    private var master: (process: Process, input: Pipe)?
 
     init(environment: RemoteEnvironment?, sshExecutable: String = "/usr/bin/ssh") throws {
         remote = try environment.map { try RemoteSSH(environment: $0, sshExecutable: sshExecutable) }
@@ -170,6 +172,62 @@ final class TmuxConnection: @unchecked Sendable {
         }
     }
 
+    /// Opens an SSH master with no Terminal (`RemoteSSH.masterInvocation`), unless a master answers already, and returns
+    /// once one answers. It throws with SSH's last lines when the master ends first, or after `timeout`; `onEnd` runs
+    /// when a master that answered ends before the connection retires. It blocks, so call it off the main thread.
+    /// Nothing on this Mac.
+    func openMaster(timeout: TimeInterval = 30, onEnd: @escaping @Sendable () -> Void) throws {
+        guard let remote else { return }
+        let checker = CommandRunner()
+        func answers() -> Bool { (try? checker.run(remote.control("check"), timeout: 1)) != nil }
+        if answers() { return }
+        let invocation = remote.masterInvocation()
+        let errorFile = remote.directory.appendingPathComponent("master-stderr")
+        FileManager.default.createFile(atPath: errorFile.path, contents: nil)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: invocation.executable)
+        process.arguments = invocation.arguments
+        let input = Pipe()
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle(forWritingAtPath: errorFile.path)
+        lock.lock()
+        guard !retired else { lock.unlock(); throw TmuxError.cancelled }
+        let earlier = master
+        master = (process, input)
+        lock.unlock()
+        stop(earlier?.process)
+        try process.run()
+        // clock: a blocking wait for a real SSH process off the main thread, where the main actor's Scheduler cannot run.
+        let deadline = Date().addingTimeInterval(timeout)
+        while process.isRunning, Date() < deadline, !answers() { // clock: the same wait's deadline.
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        // Another master, such as an attach's, may answer on the socket: the connection then uses that one.
+        if answers() {
+            process.terminationHandler = { [weak self] _ in
+                guard let self else { return }
+                self.lock.lock()
+                let current = !self.retired && self.master?.process === process
+                self.lock.unlock()
+                if current { onEnd() }
+            }
+            if !process.isRunning { process.terminationHandler = nil }
+            return
+        }
+        let status = process.isRunning ? 255 : process.terminationStatus
+        stop(process)
+        let lines = ((try? String(contentsOf: errorFile, encoding: .utf8)) ?? "")
+            .split(separator: "\n").suffix(3).joined(separator: "\n")
+        throw TmuxError.failed(status: status, stderr: lines.isEmpty ? "the SSH connection did not open" : lines)
+    }
+
+    private func stop(_ process: Process?) {
+        guard let process else { return }
+        process.terminationHandler = nil
+        if process.isRunning { process.terminate() }
+    }
+
     func snapshot() throws -> TmuxSnapshot {
         guard let remote else { return stamped(try localServer.snapshot(using: run)) }
         guard (try? runner.run(remote.control("check"), timeout: 1)) != nil else { throw TmuxError.notReady }
@@ -247,6 +305,11 @@ final class TmuxConnection: @unchecked Sendable {
             }
         }
         if let remote { _ = try? finalRunner.run(remote.control("exit"), timeout: 1) }
+        lock.lock()
+        let master = self.master
+        self.master = nil
+        lock.unlock()
+        stop(master?.process)
     }
 
     func cleanup() {

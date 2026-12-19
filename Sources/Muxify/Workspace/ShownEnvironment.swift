@@ -99,7 +99,10 @@ final class ShownEnvironment {
     func start(connecting connects: Bool = true) {
         connecting()
         if connects {
-            do { try link.connect() } catch { unreached(error) }
+            do {
+                try link.connect()
+                link.openForListing()
+            } catch { unreached(error) }
         }
         subscription = link.subscribe { [weak self] event in self?.receive(event) }
         read()
@@ -119,6 +122,7 @@ final class ShownEnvironment {
             serverStops = []
             link.restartServer()
         }
+        if terminal == nil { link.openForListing() }
         connecting()
         read()
     }

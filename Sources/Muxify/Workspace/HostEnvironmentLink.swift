@@ -41,6 +41,8 @@ final class HostEnvironmentLink: EnvironmentLink {
     private let openChannel: (String?) throws -> HostServerChannel
     private let install: (@escaping @Sendable (HostCLIReady) -> Void) -> Void
     private let masterAlive: @Sendable () -> Bool
+    /// Opens the link's own SSH master, off the main thread; its argument runs when that master ends.
+    private let openMaster: @Sendable (@escaping @Sendable () -> Void) throws -> Void
     private let hostCLIVersion: @Sendable (String?) -> String?
     /// The Mac's Muxify Worktree records, whose rows that wait for this Environment move to the Host on connect.
     private let macWorktrees: MuxifyWorktreeStore
@@ -89,6 +91,7 @@ final class HostEnvironmentLink: EnvironmentLink {
          openChannel: @escaping (String?) throws -> HostServerChannel,
          install: @escaping (@escaping @Sendable (HostCLIReady) -> Void) -> Void,
          masterAlive: @escaping @Sendable () -> Bool, hostCLIVersion: @escaping @Sendable (String?) -> String?,
+         openMaster: @escaping @Sendable (@escaping @Sendable () -> Void) throws -> Void = { _ in },
          macWorktrees: MuxifyWorktreeStore = MuxifyWorktreeStore(paths: MuxifyPaths()),
          scheduler: any Scheduler = SystemScheduler.shared) {
         self.scheduler = scheduler
@@ -102,6 +105,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         self.openChannel = openChannel
         self.install = install
         self.masterAlive = masterAlive
+        self.openMaster = openMaster
         self.hostCLIVersion = hostCLIVersion
         self.macWorktrees = macWorktrees
     }
@@ -131,6 +135,10 @@ final class HostEnvironmentLink: EnvironmentLink {
             hostCLIVersion: { path in
                 (try? inner.connection?.runScript(RemoteSSH.hostCLIVersionScript(at: path), arguments: [], timeout: 10))?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
+            },
+            openMaster: { onEnd in
+                guard let connection = inner.connection else { throw TmuxError.notReady }
+                try connection.openMaster(onEnd: onEnd)
             }, scheduler: scheduler)
     }
 
@@ -189,6 +197,37 @@ final class HostEnvironmentLink: EnvironmentLink {
                 }
             }
         }
+    }
+
+    /// A Host that the Board lists before an App Window attaches there (ADR 0142) needs a master of its own: the
+    /// attach's master asks for the sign-in in its Terminal. Once the master answers, the Host CLI install chain starts
+    /// the server, unless one runs. A master that fails or ends sends `unreachable`, and Try Again calls this again.
+    func openForListing() {
+        guard !transport.isRetired else { return }
+        let openMaster = openMaster
+        let ended: @Sendable () -> Void = { [weak self] in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.masterEnded(TmuxError.failed(status: 255, stderr: "the SSH connection ended")) }
+            }
+        }
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = Result { try openMaster(ended) }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.transport.isRetired else { return }
+                    switch result {
+                    case .success: if self.client == nil { self.installHostCLI(environmentName: self.environmentName) }
+                    case .failure(let error): self.masterEnded(error)
+                    }
+                }
+            }
+        }
+    }
+
+    private func masterEnded(_ error: Error) {
+        guard !transport.isRetired else { return }
+        Diagnostics.report("Host Server: \(environmentName): the SSH master for the Board did not run: \(error)")
+        events.send(.unreachable(error))
     }
 
     /// Opens a new channel and starts `muxify server` on it.
@@ -562,8 +601,14 @@ final class HostEnvironmentLink: EnvironmentLink {
         return try servedSnapshot()
     }
 
+    /// Whether an App Window asked for the command that attaches through the link. Until then the link only lists the
+    /// Host for the Board (ADR 0142), and a read needs no Client of its own.
+    private var attaches = false
+
     private func servedSnapshot() throws -> TmuxSnapshot {
-        guard var snapshot = state.snapshot, let server = state.server, server.ownClient != nil else { throw TmuxError.notReady }
+        guard var snapshot = state.snapshot, let server = state.server, server.ownClient != nil || !attaches else {
+            throw TmuxError.notReady
+        }
         snapshot.stampHost(home: server.home, hostName: server.hostName)
         for index in snapshot.windows.indices {
             snapshot.windows[index].sourceID = "\(id.uuidString):\(server.serverID ?? "")"
@@ -618,7 +663,8 @@ final class HostEnvironmentLink: EnvironmentLink {
 
     func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
                          newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String {
-        try inner.terminalCommand(arguments, target: target, picksLatestSession: picksLatestSession, newSession: newSession,
+        attaches = true
+        return try inner.terminalCommand(arguments, target: target, picksLatestSession: picksLatestSession, newSession: newSession,
                                   hidesStatusLine: hidesStatusLine)
     }
 

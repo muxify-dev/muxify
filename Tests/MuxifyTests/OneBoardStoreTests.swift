@@ -402,6 +402,7 @@ final class OneBoardStoreTests: XCTestCase {
         let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
         app.store.show(hetzner, link: link)
         await app.until("the Host did not go live") { self.states(of: app)["Hetzner"] == .live }
+        XCTAssertEqual(link.listingOpens, 1, "a shown Host opens its link to list it, with no Terminal there (ADR 0142)")
         let live = try XCTUnwrap(card("b", of: app))
         XCTAssertFalse(app.store.canTryAgain(live.environment), "a live Host has no Try Again")
 
@@ -418,6 +419,7 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertEqual(card("b", of: app)?.environment.state, .connecting(isSlow: false), "Try Again connects, the cards stay dimmed")
         await app.until("Try Again did not read the Host again") { self.states(of: app)["Hetzner"] == .live }
         XCTAssertEqual(link.restarts, 0, "a Host whose server runs is only read again")
+        XCTAssertEqual(link.listingOpens, 2, "Try Again opens a master that ended again")
     }
 
     func testAReadThatFindsTheLinkNotReadyLeavesTheHostConnecting() async throws {
