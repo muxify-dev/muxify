@@ -680,6 +680,9 @@ struct BoardModel {
     let sessionsEnabled: Bool
     /// The App Window's own Environment while more than one is shown, which every own card names; nil with one shown.
     let cardEnvironment: CardEnvironment?
+    /// The cards of the one Board, cut at each Environment's own Bench line, while more than one Environment is shown;
+    /// nil with one shown. The list hides the Bench as with one; this has every card.
+    var oneBoardCards: BenchLineCut<ListItem>? { oneBoard?.board.cut.compactMap(\.card) }
     /// The one Board while more than one Environment is shown, with each part's Bench line key; nil with one shown.
     private let oneBoard: (board: OneBoard<ListItem>, lineKeys: [SortKey?])?
     /// The cards of each other shown Environment in its own order, by its name, which a Host without keys moves among.
