@@ -228,6 +228,103 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertTrue(app.store.canMoveBenchLine(.above, of: .topic("c")))
     }
 
+    // MARK: Choose Unbenched across Hosts
+
+    private let farKey = "zzzy", farLine = "zzzz", farBench = "zzzzy"
+
+    /// Own a, e, c, d, and a Host with q and b above its line. The Host's keys are far above the own ones.
+    private func chooseBoard() async throws -> (AppHarness, FakeEnvironmentLink) {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1), AppHarness.topic("e", order: 2),
+                                                AppHarness.topic("c", order: 3), AppHarness.topic("d", order: 4)])
+        try await app.recordsRead()
+        let link = try host([])
+        link.initial = [.topics(TopicContents(records: [record("q", key: "zzzx"), record("b", key: farKey)],
+                                              benchLine: BenchLinePlace(order: 9, sortKey: SortKey(farLine))))]
+        link.runsRequests = true
+        app.store.show(hetzner, link: link)
+        await app.until("the Board did not list the Host's cards") { app.board.contains("b on Hetzner") }
+        XCTAssertEqual(app.board, ["a", "e", "c", "d", "q on Hetzner", "b on Hetzner", "bench line"])
+        return (app, link)
+    }
+
+    func testChooseUnbenchedListsTheCardsOfEveryShownEnvironmentInBoardOrderWithEachOwnLinesCardsChecked() async throws {
+        let (app, link) = try await chooseBoard()
+        // The Host's x is below its line.
+        link.send(.topics(TopicContents(records: [record("q", key: "zzzx"), record("b", key: farKey), record("x", key: farBench)],
+                                        benchLine: BenchLinePlace(order: 9, sortKey: SortKey(farLine)))))
+        app.palette.run("Choose Unbenched…")
+        XCTAssertEqual(app.palette.rowIDs, ["topic-a", "topic-e", "topic-c", "topic-d", "topic-q-on-Hetzner", "topic-b-on-Hetzner", "topic-x-on-Hetzner"])
+        XCTAssertEqual(app.palette.rowIDs.map { app.palette.isChecked($0) }, [true, true, true, true, true, true, false],
+                       "the cards above each Environment's own line start checked")
+        XCTAssertEqual(app.palette.text(of: "topic-b-on-Hetzner")?.contains("Hetzner"), true, "a card of a Host names its Host")
+        XCTAssertEqual(app.palette.text(of: "topic-a")?.contains("Hetzner"), false)
+    }
+
+    func testChooseUnbenchedSendsEachEnvironmentItsOwnCardsInTheChosenOrderAndPutsTheHostsCardBetweenTwoOwn() async throws {
+        let (app, link) = try await chooseBoard()
+        app.palette.run("Choose Unbenched…")
+        app.palette.press("topic-e")
+        app.palette.press("topic-q-on-Hetzner")
+        app.palette.accept()
+        app.palette.press("position-topic-a")
+        app.palette.press("position-topic-b-on-Hetzner")
+        app.palette.press("position-topic-c")
+        await app.until("Choose Unbenched did not reach the Host: \(link.requests)") { !link.requests.isEmpty }
+        XCTAssertEqual(link.requests.map(\.command), [.chooseUnbenched([.topic(.id("b"))])], "the Host gets its own cards only")
+        await app.until("the own Environment did not change: \(app.board)") { app.board.prefix(3) == ["a", "c", "d"] }
+
+        // The Host puts b above its line and q below it, with the keys it had.
+        link.send(.topics(TopicContents(records: [record("b", key: farKey), record("q", key: farBench)],
+                                        benchLine: BenchLinePlace(order: 9, sortKey: SortKey(farLine)))))
+        await app.until("no put_card went to the Host: \(link.requests)") { link.requests.count == 2 }
+        guard case .putCard(let key) = link.requests[1].command else { return XCTFail("\(link.requests[1]) is no put_card") }
+        XCTAssertEqual(link.requests[1].target, .topic(.id("b")))
+        let a = try XCTUnwrap(try app.record("a")?.sortKey), c = try XCTUnwrap(try app.record("c")?.sortKey)
+        XCTAssertTrue(a < key && key < c, "b's key \(key) is between the own a \(a) and c \(c)")
+        XCTAssertFalse(app.link.requests.contains { if case .putCard = $0.command { true } else { false } }, "no own card needs a key")
+
+        link.send(.topics(TopicContents(records: [record("b", key: key.rawValue), record("q", key: farBench)],
+                                        benchLine: BenchLinePlace(order: 9, sortKey: SortKey(farLine)))))
+        XCTAssertEqual(app.board, ["a", "b on Hetzner", "c", "d", "bench line"], "the one Board shows the chosen order")
+        XCTAssertEqual(link.requests.count, 2, "the order is right: no more requests")
+    }
+
+    func testAnEnvironmentWithNoChosenCardAndCardsAboveItsLineSendsThemBelowItWhileAnotherIsChosen() async throws {
+        let (app, link) = try await chooseBoard()
+        app.palette.run("Choose Unbenched…")
+        for id in ["topic-a", "topic-e", "topic-d", "topic-q-on-Hetzner", "topic-b-on-Hetzner"] { app.palette.press(id) }
+        app.palette.accept()
+        await app.until("the Host got no request: \(link.requests)") { !link.requests.isEmpty }
+        XCTAssertEqual(link.requests.map(\.command), [.moveBenchLine(.top)], "its cards above the line go below it, in their order")
+        link.send(.topics(TopicContents(records: [record("q", key: "zzzx"), record("b", key: farKey)],
+                                        benchLine: BenchLinePlace(order: 0, sortKey: SortKey("1")))))
+        await app.until("the Board did not show only c above the lines: \(app.board)") { app.board == ["c", "bench line"] }
+        XCTAssertEqual(link.requests.count, 1, "one card on one Environment needs no put_card")
+    }
+
+    func testAHostWithoutBenchLineGetsNoRequestAndALaterChangeOnItSendsNoPutCard() async throws {
+        let (app, link) = try await chooseBoard()
+        link.features.remove(.benchLine)
+        app.palette.run("Choose Unbenched…")
+        for id in ["topic-e", "topic-d", "topic-q-on-Hetzner"] { app.palette.press(id) }
+        app.palette.accept()
+        for id in ["position-topic-a", "position-topic-b-on-Hetzner"] { app.palette.press(id) }
+        await app.sent(1)
+        XCTAssertEqual(app.link.requests.map(\.command), [.chooseUnbenched([.topic(.id("a")), .topic(.id("c"))])])
+
+        // The Host's own user benches q, so the Host shows only b above its line.
+        link.send(.topics(TopicContents(records: [record("b", key: farKey), record("q", key: farBench)],
+                                        benchLine: BenchLinePlace(order: 9, sortKey: SortKey(farLine)))))
+        // The Sidebar hides the Bench, so q comes from the one Board's cut.
+        let q = try XCTUnwrap(app.store.board.oneBoardCards?.below.lazy.compactMap { item -> BoardModel.EnvironmentCard? in
+            if case .environmentCard(let card) = item, card.card == .topic("q") { return card }
+            return nil
+        }.first)
+        app.store.moveCard(q, .up)
+        await app.until("Move Up of q did not reach the Host: \(link.requests)") { link.requests.contains { $0.target == .topic(.id("q")) } }
+        XCTAssertEqual(link.requests.map(\.target), [.topic(.id("q"))], "only the user's own move goes to the Host")
+    }
+
     // MARK: Host state
 
     private struct ReadFailed: Error {}

@@ -191,8 +191,11 @@ enum PaletteChoice: Equatable {
     case sessionPath(SessionChoice)
     /// New Window in…: a folder of the Topic that no Session Path covers, by its path.
     case folder(String)
-    /// A row of a check step: Space or a click checks it, and ↩ goes on (`CheckDraft.goingOn`).
-    case check(TopicGroupID)
+    /// A row of a check step by the id of its item on the Board: Space or a click checks it, and ↩ goes on
+    /// (`CheckDraft.goingOn`).
+    case check(String)
+    /// A row of Choose Unbenched's order step, by the id of its item on the Board.
+    case position(String)
     case session(String)
     case worktree(String)
     case worktreeStart(WorktreeStart)
@@ -698,7 +701,7 @@ extension CommandPalette {
             guard let window = store.windows.first(where: { $0.sessionID == id }) else { return }
             store.changeTopic(.session(window), destination: topic)
         case (.check, .check(let id)): returnOnCheck(id)
-        case (.order(let draft), .card(let id)): order(draft.placing(id))
+        case (.order(let draft), .position(let id)): order(draft.placing(id))
         case (.replaceFromBench(let card), .card(let benched)): store.replaceFromBench(card, with: benched)
         case (.clearHistory, .clearHistory(let range)):
             close()

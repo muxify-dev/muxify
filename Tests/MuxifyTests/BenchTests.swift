@@ -825,7 +825,7 @@ final class BenchTests: XCTestCase {
         let withSession = model(inPlay: 2, windows: [.fixture(id: "@2", sessionID: "$2", savedSessionID: "$2")],
                                 boardSessions: [BoardSession(id: "$2", order: 0.5)])
         XCTAssertEqual(CheckAction.chooseUnbenched.listed(withSession).map(\.id),
-                       [.topic("a"), .session("$2"), .topic("b"), .topic("c"), .topic("d")], "Choose Unbenched lists a Board Session")
+                       ["topic-a", "board-session-$2", "topic-b", "topic-c", "topic-d"], "Choose Unbenched lists a Board Session")
     }
 
     func testAHiddenBenchShowsOnlyTheLocationsCardUnderTheLine() {

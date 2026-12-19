@@ -459,6 +459,16 @@ struct BoardModel {
             }
         }
 
+        /// The card in its own Environment's terms, and the name of that Environment: nil for the App Window's own. Nil
+        /// for the Bench line and a No Topic Session.
+        var boardCard: (card: BoardCardID, environment: String?)? {
+            switch self {
+            case .card(let row): return row.id.listID.map { ($0, nil) }
+            case .environmentCard(let card): return (card.card, card.environment.name)
+            case .benchLine, .noTopicSession: return nil
+            }
+        }
+
         /// The card's Topic, Board Session or No Topic; nil for the Bench line.
         var cardID: TopicGroupID? {
             switch self {
@@ -683,6 +693,20 @@ struct BoardModel {
     /// The cards of the one Board, cut at each Environment's own Bench line, while more than one Environment is shown;
     /// nil with one shown. The list hides the Bench as with one; this has every card.
     var oneBoardCards: BenchLineCut<ListItem>? { oneBoard?.board.cut.compactMap(\.card) }
+    /// The cards that Choose Unbenched lists, in list order, and the ids of those above a Bench line: every open card
+    /// that is not Pinned. While more than one Environment is shown they are the cards of every Environment (ADR 0141),
+    /// above each one's own line.
+    var unbenchedChoice: (listed: [ListItem], above: Set<String>) {
+        if let cards = oneBoardCards { return (cards.above + cards.below, Set(cards.above.map(\.id))) }
+        return (rows.filter { !$0.isPinned }.map(ListItem.card), Set(cut.above.map { $0.id.accessibilityID }))
+    }
+
+    /// Where the cards `chosen` go on the one Board, once each Environment shows its chosen cards above its own line.
+    /// Nil with one Environment shown.
+    func placing(chosen: [String]) -> OneBoard<ListItem>.Placement? {
+        oneBoard.map { $0.board.placing(chosen, id: \.id, lineKeys: $0.lineKeys) }
+    }
+
     /// The one Board while more than one Environment is shown, with each part's Bench line key; nil with one shown.
     private let oneBoard: (board: OneBoard<ListItem>, lineKeys: [SortKey?])?
     /// The cards of each other shown Environment in its own order, by its name, which a Host without keys moves among.

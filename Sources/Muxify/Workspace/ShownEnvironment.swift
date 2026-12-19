@@ -52,7 +52,11 @@ final class ShownEnvironment {
     /// Nil for Local.
     let environment: RemoteEnvironment?
     @ObservationIgnored let link: EnvironmentLink
-    private(set) var contents = TopicContents(records: [])
+    private(set) var contents = TopicContents(records: []) {
+        didSet { onContentsChange?() }
+    }
+    /// Called after the contents change, for the store's wait on a Choose Unbenched (ADR 0141).
+    @ObservationIgnored var onContentsChange: (() -> Void)?
     private(set) var windows: [TmuxWindow] = []
     private(set) var agents: [Agent] = []
     private(set) var state = HostState.connecting(isSlow: false)

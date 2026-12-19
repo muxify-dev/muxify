@@ -14,10 +14,11 @@ enum CheckAction: Equatable {
         }
     }
 
-    /// The cards that the step lists, in list order.
-    func listed(_ topics: BoardModel) -> [BoardModel.Row] {
+    /// The cards that the step lists, in list order. While more than one Environment is shown, they are the cards of
+    /// each (ADR 0141), so a card goes by the id of its item on the one Board, which no other Environment's card has.
+    func listed(_ topics: BoardModel) -> [BoardModel.ListItem] {
         switch self {
-        case .chooseUnbenched: topics.rows.filter { !$0.isPinned }
+        case .chooseUnbenched: topics.unbenchedChoice.listed
         }
     }
 
@@ -31,7 +32,7 @@ enum CheckAction: Equatable {
     }
 
     /// Runs the Action on the cards that go on, in list order.
-    @MainActor func goOn(with ids: [TopicGroupID], in palette: CommandPalette) {
+    @MainActor func goOn(with ids: [String], in palette: CommandPalette) {
         switch self {
         case .chooseUnbenched:
             palette.order(OrderDraft(cards: ids))
@@ -42,35 +43,35 @@ enum CheckAction: Equatable {
 /// A check step (ADR 0035): the cards that the user checked. The step lists the order, so the set keeps none.
 struct CheckDraft: Equatable {
     let action: CheckAction
-    var checked: Set<TopicGroupID> = []
+    var checked: Set<String> = []
 
     /// Checks every card of `ids`, or unchecks them when all are already checked: ⌘A.
-    mutating func flip(_ ids: Set<TopicGroupID>) {
+    mutating func flip(_ ids: Set<String>) {
         if ids.isSubset(of: checked) { checked.subtract(ids) } else { checked.formUnion(ids) }
     }
 
     /// What ↩ on the row of `id` goes on with: the checked cards on any row, else this row's card.
-    func goingOn(from id: TopicGroupID) -> Set<TopicGroupID> { checked.isEmpty ? [id] : checked }
+    func goingOn(from id: String) -> Set<String> { checked.isEmpty ? [id] : checked }
 }
 
 extension CommandPalette {
     /// `ids` in list order, without the cards that the step no longer lists.
-    func listOrder(_ ids: Set<TopicGroupID>, _ action: CheckAction) -> [TopicGroupID] {
+    func listOrder(_ ids: Set<String>, _ action: CheckAction) -> [String] {
         guard let board = store?.board else { return [] }
         return action.listed(board).map(\.id).filter(ids.contains)
     }
 
-    func checkedIDs(_ draft: CheckDraft) -> [TopicGroupID] { listOrder(draft.checked, draft.action) }
+    func checkedIDs(_ draft: CheckDraft) -> [String] { listOrder(draft.checked, draft.action) }
 
     /// One row for each card that the step lists. A row stays in its place when it is checked.
     func checkRows(_ draft: CheckDraft) -> PickList<PaletteItem> {
         guard let board = store?.board else { return .empty }
-        let candidates = draft.action.listed(board).map { cardCandidate($0, choice: .check($0.id)) }
+        let candidates = draft.action.listed(board).map { itemCandidate($0, choice: .check($0.id)) }
         return FuzzyRanker.list([PickSectionInput(id: "topics", title: "Board", rule: .ranked(showsWhenEmpty: true),
                                                   candidates: candidates)], query: FuzzyQuery(query), rules: PickRules())
     }
 
-    private func checkRow(of row: PickRow<PaletteItem>?) -> TopicGroupID? {
+    private func checkRow(of row: PickRow<PaletteItem>?) -> String? {
         guard case .choice(.check(let id))? = row?.pick.payload?.ref else { return nil }
         return id
     }
@@ -92,7 +93,7 @@ extension CommandPalette {
         if hidden > 0 { parts.append("\(hidden) checked \(hidden == 1 ? "is" : "are") not shown") }
         if let id = checkRow(of: selected(in: list)) {
             let ordered = listOrder(draft.goingOn(from: id), draft.action)
-            parts.append("↩ goes on with " + (ordered.count == 1 ? cardTitle(ordered[0]) : "\(ordered.count) cards"))
+            parts.append("↩ goes on with " + (ordered.count == 1 ? itemTitle(ordered[0]) : "\(ordered.count) cards"))
         }
         return parts.joined(separator: " · ")
     }
@@ -104,7 +105,7 @@ extension CommandPalette {
     }
 
     /// Space, ⇥ or a click on a row checks or unchecks its card.
-    func check(_ id: TopicGroupID, highlighting rowID: String?) {
+    func check(_ id: String, highlighting rowID: String?) {
         guard case .check(var draft) = flow else { return }
         draft.checked = Set(checkedIDs(draft))
         draft.flip([id])
@@ -126,7 +127,7 @@ extension CommandPalette {
     }
 
     /// ↩ on a row of a check step.
-    func returnOnCheck(_ id: TopicGroupID) {
+    func returnOnCheck(_ id: String) {
         guard case .check(let draft) = flow else { return }
         draft.action.goOn(with: listOrder(draft.goingOn(from: id), draft.action), in: self)
     }
