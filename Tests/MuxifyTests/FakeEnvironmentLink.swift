@@ -217,13 +217,18 @@ final class FakeEnvironmentLink: EnvironmentLink {
     var runsRequests = false
     /// Every Environment request the store sent, in order.
     private(set) var requests: [EnvironmentRequest] = []
+    /// The service that each request with one ran in, in order: what the request carried of its Environment's folders.
+    private(set) var services: [EnvironmentService] = []
     /// What each request answers when the link has no service.
     var requestAnswer: (EnvironmentRequest) -> EnvironmentResponse = { _ in .changed(TopicChange(topicID: nil)) }
 
     /// Runs the request in the store's service when the link has one, on the main thread; else answers `requestAnswer`.
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
         requests.append(request)
-        if let local { return local.handle(request, client: client) }
+        if let local {
+            services.append(local)
+            return local.handle(request, client: client)
+        }
         return requestAnswer(request)
     }
 

@@ -596,14 +596,23 @@ final class WorkspaceStore {
         // A change made on this Mac applies at once: the Environment's order no longer holds until the next hold.
         heldOrders?[shown.name] = nil
         let link = shown.link
-        let service = link.environmentService(sessionPaths: sessionPaths, topics: topicConfig, notifications: config.notifications,
-                                              worktreesRoot: config.worktreesRoot)
+        let service = service(of: shown)
         guard service != nil || link.runsRequests else { chosenOrder = nil; return }
         Task { [weak self] in
             let response = await link.run(request, client: nil, local: service)
             guard let self, self.shownEnvironments.contains(where: { $0 === shown }) else { return }
             if case .failed(let failure)? = response { self.showFailedTopicRequest(failure) } else { answered?() }
         }
+    }
+
+    /// The service for a request on another shown Environment, with that Environment's own folders (ADR 0142). Local's
+    /// come from the local Config, where every Local App Window keeps the SessionPaths that it found. A Host's link runs
+    /// each request in its Host Server, which reads the Host's own Config, so the Mac sends a Host no folders.
+    private func service(of shown: ShownEnvironment) -> EnvironmentService? {
+        let local = configStore.config
+        let isLocal = shown.environment == nil
+        return shown.link.environmentService(sessionPaths: isLocal ? local.sessionPaths : [], topics: local.topics,
+                                             notifications: local.notifications, worktreesRoot: isLocal ? local.worktreesRoot : nil)
     }
 
     /// A Board Session's card goes by its id, live or Dormant. Only a server that sends Board Sessions gives the Sidebar
