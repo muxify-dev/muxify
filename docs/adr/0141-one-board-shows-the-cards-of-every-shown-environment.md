@@ -20,7 +20,11 @@ The Mac shows one Board for one Environment. The user wants the Topics of Local 
 - **A card shows its Environment's state.** `CardEnvironment` carries the state, so every card of the one Board reads it in one place. A card of an Environment that is not live is dimmed; ⚠ goes before the Host's name while the state warns (unreachable, Sessions-only); VoiceOver reads the state after the Environment. A card of another Environment that is not live has Try Again in its menu: it reads that Environment again, and starts its Host Server again after a Sessions-only fall back. The App Window's own cards have no Try Again: its attachment reconnects as before.
 - **While more than one Environment is shown, the header's Environment badge is a status button.** Its label shows how many Environments are shown, and the count of those that are not live, after ⚠ when one warns or after a spinner while one connects. A connect counts only after 0.5 s, so a quick one shows nothing. Its menu lists each shown Environment in the order of the Environment menu, with the state's words and Try Again, above the Environments to open. With one Environment shown, the badge is as before.
 
+- **The one Board holds the order of the other shown Environments while the user reads it** (step 4). While the modifiers of a card key are down (⌃ with the default keys), while the Sidebar peek is open, and from the press of a drag to the end of its glide, the store keeps each other shown Environment's contents as they were when the hold began, and the Board shows `TopicContents.holdingOrder(of:)`: the held cards, with their held keys, Pins, Settles and Bench line, and everything else, such as a title, from the live contents. A card that came on the Host waits, and a card that left stays, until the hold ends. Why: while ⌃ is held the user reads a Hint such as ⌃3; a remote card that comes in above shifts every Hint below it, and the key would go to another card. A request that this Mac sends to an Environment ends the hold of that Environment's order, so a change made on this Mac applies at once. The App Window's own Environment is not held: its rows drive every Action and the Location, and most of its changes are this Mac's.
+
 ## Alternatives
+
+- **Hold the whole Board in its order on the screen.** Rejected: the own rows drive every Action, so an Action on a held row could act on a card that is no longer there. Only the other Environments' cards are read-only on the Board.
 
 - **One row type qualified by the Environment everywhere** (`TopicGroupID` with an Environment). Rejected for now: every Action, the Location and the selection would change at once. The step that lets the Location be on another Environment makes that change.
 - **Each Host's cards as a section of their own.** Rejected: the user wants one order, as on the phone.
@@ -29,4 +33,5 @@ The Mac shows one Board for one Environment. The user wants the Topics of Local 
 
 - Hints, ⌃N, the Sidebar rail and drag still reach only the App Window's own cards. A card of another Environment is a fixed slot for a drag.
 - Each shown Environment costs one more link and its subscription.
+- When the order hold ends, what came meanwhile applies at once, and the cards above the Location's card can move it on the screen.
 - The status button lists only the shown Environments. The show switch of each Environment, with a hidden one listed unchecked, comes with the step that adds the switch.

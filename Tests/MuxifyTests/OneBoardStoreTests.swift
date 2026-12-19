@@ -116,6 +116,63 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertEqual(link.requests.map(\.command), [.moveCard(.down)], "the Host moves the card with move_card")
     }
 
+    // MARK: The order hold
+
+    /// The store with its own a and c, and a Host whose b sorts between them.
+    private func heldBoard() async throws -> (AppHarness, FakeEnvironmentLink) {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1), AppHarness.topic("c", order: 3)])
+        try await app.recordsRead()
+        let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
+        link.runsRequests = true
+        app.store.show(hetzner, link: link)
+        await app.until("the Board did not list the Host's card") { app.board.contains("b on Hetzner") }
+        return (app, link)
+    }
+
+    /// The Host moves b to the end and renames it.
+    private func moveBToTheEnd(_ link: FakeEnvironmentLink) {
+        var moved = record("b", key: SortKey(legacyOrder: 4).rawValue)
+        moved.title = "B"
+        link.send(.topics(TopicContents(records: [moved, record("new", key: SortKey(legacyOrder: 0).rawValue)])))
+    }
+
+    func testWhileThePeekIsOpenAHostsOrderChangeWaitsAndItsNameAppliesAtOnce() async throws {
+        let (app, link) = try await heldBoard()
+        app.store.sidebarPeek = .pinned
+        moveBToTheEnd(link)
+        XCTAssertEqual(app.board.prefix(3), ["a", "B on Hetzner", "c"], "the order holds while the peek is open, and the name applies")
+        app.store.sidebarPeek = .closed
+        XCTAssertEqual(app.board.prefix(4), ["new on Hetzner", "a", "c", "B on Hetzner"], "the order applies when the peek closes")
+    }
+
+    func testWhileACardKeysModifierIsDownAHostsOrderChangeWaits() async throws {
+        let (app, link) = try await heldBoard()
+        app.store.receiveHintInput(.modifiers([.command]))
+        app.store.receiveHintInput(.modifiers([.control]))
+        moveBToTheEnd(link)
+        XCTAssertEqual(app.board.prefix(3), ["a", "B on Hetzner", "c"], "⌃ is the modifier of the card keys: the Hints stay on their cards")
+        app.store.receiveHintInput(.modifiers([]))
+        XCTAssertEqual(app.board.prefix(4), ["new on Hetzner", "a", "c", "B on Hetzner"])
+
+        app.store.receiveHintInput(.modifiers([.command]))
+        link.send(.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 2).rawValue)])))
+        XCTAssertEqual(app.board.prefix(3), ["a", "b on Hetzner", "c"], "⌘ alone shows no card Hints, so nothing holds")
+    }
+
+    func testWhileADragRunsAHostsOrderChangeWaitsButAChangeMadeOnThisMacAppliesAtOnce() async throws {
+        let (app, link) = try await heldBoard()
+        app.store.isDraggingCard = true
+        moveBToTheEnd(link)
+        XCTAssertEqual(app.board.prefix(3), ["a", "B on Hetzner", "c"], "the order holds while a drag runs")
+
+        let b = try XCTUnwrap(card("b", of: app))
+        app.store.moveCard(b, .up)
+        await app.until("Move Up was not sent to the Host") { !link.requests.isEmpty }
+        link.send(.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 0.5).rawValue)])))
+        XCTAssertEqual(app.board.prefix(3), ["b on Hetzner", "a", "c"], "the change this Mac made applied at once")
+        app.store.isDraggingCard = false
+    }
+
     // MARK: Host state
 
     private struct ReadFailed: Error {}

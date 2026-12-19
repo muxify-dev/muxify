@@ -236,6 +236,8 @@ private struct BoardSection: View {
             // What a drag showed of the hidden Bench folds into the line as soon as the cards no longer need it: at
             // the drop, while a card glides back, or once a card dropped on the Bench is in its new place.
             .onChange(of: drag.phase) { _, phase in
+                // The one Board holds the order of the other shown Environments while the drag runs (ADR 0141).
+                store.isDraggingCard = phase != .idle
                 switch phase {
                 case .lifted: return
                 case .settling(.benchLine): return
