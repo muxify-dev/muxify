@@ -12,7 +12,8 @@ public enum EnvironmentChange: Equatable {
     case openPlaces
     /// The stored order of the Bench line (ADR 0106), or nil while none is stored. Only to a client that declared
     /// `bench-line`: an older one does not know the key (`EnvironmentState.boardClientChanges`).
-    /// `key` is the line's sort key (ADR 0139): the publisher's events carry it in this process, and the wire has none.
+    /// `key` is the line's sort key (ADR 0139): the publisher's events carry it in this process, and the wire carries it
+    /// only to a peer that declared `sort-keys` (ADR 0140).
     case benchLine(Double?, key: SortKey? = nil)
     /// The Board Sessions, live or Dormant.
     case boardSessions([BoardSession])
@@ -90,14 +91,16 @@ public struct EnvironmentState: Equatable {
     public private(set) var benchLine: Double?
     public private(set) var boardSessions: [BoardSession] = []
     public private(set) var server: EnvironmentServer?
-    /// The sort keys that the events of this process carried (ADR 0139). The wire has none, so a state that a peer's
-    /// events made has none, and `topics` and `boardSessions` hold no key either, so that a Mac reads the order only.
+    /// The sort keys that the events carried (ADR 0139, 0140): the publisher's in this process, and a peer's from a Host that
+    /// sends them to a client that declared `sort-keys`. A Host without that has none. `topics` and `boardSessions` hold
+    /// no key, so that a key alone never makes a record differ.
     private var cardKeys: [BoardCardID: SortKey] = [:]
     private var lineKey: SortKey?
 
     public init() {}
 
-    /// `topicContents` with the sort keys that the events carried, for the `snapshot` of a client that declared `sort-keys`.
+    /// `topicContents` with the sort keys that the events carried: for the `snapshot` of a client that declared `sort-keys`,
+    /// and for the Mac, whose Board sorts by them. A card with no key sorts by its `order` (ADR 0138).
     public var keyedContents: TopicContents {
         var contents = topicContents
         for index in contents.records.indices { contents.records[index].sortKey = cardKeys[.topic(contents.records[index].id)] }
@@ -106,8 +109,8 @@ public struct EnvironmentState: Equatable {
         return contents
     }
 
-    /// The Topic records in id order, as the state database lists them, the Board Sessions. The wire has no sort keys yet,
-    /// so each place is the key of its `order`, as an older Host's records are read (ADR 0138).
+    /// The Topic records in id order, as the state database lists them, the Board Sessions. With no sort keys, each place
+    /// is the key of its `order`, as an older Host's records are read (ADR 0138).
     public var topicContents: TopicContents {
         TopicContents(records: topics.values.sorted { $0.id < $1.id }, benchLine: benchLine.map { BenchLinePlace(order: $0) },
                       boardSessions: boardSessions)
@@ -131,6 +134,22 @@ public struct EnvironmentState: Equatable {
         snapshot.browserSocket = server.browserSocket
         snapshot.commandLines = ordered.reduce(PaneCommandLines()) { $0.merging($1.commandLines) }
         return snapshot
+    }
+
+    /// `all` with the sort keys that the events carried, as the first item of a client that declared `sort-keys` (ADR 0140).
+    var keyedAll: [EnvironmentChange] {
+        all.map { change in
+            switch change {
+            case .topic(let id, var record?):
+                record.sortKey = cardKeys[.topic(id)]
+                return .topic(id, record)
+            case .benchLine(let order, _): return .benchLine(order, key: lineKey)
+            case .boardSessions(var sessions):
+                for index in sessions.indices { sessions[index].sortKey = cardKeys[.session(sessions[index].id)] }
+                return .boardSessions(sessions)
+            default: return change
+            }
+        }
     }
 
     /// The events of every key, as the first item of a subscription carries them.

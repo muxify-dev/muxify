@@ -1,0 +1,9 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts","turn-spans","topic-windows","new-session-path","agent-phase","subagents","tasks","sort-keys"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["status-line","board","bench-line","conversation","approvals","git-parts","turn-spans","topic-windows","new-session-path","agent-phase","subagents","tasks","sort-keys"],"nonce":"0a1b2c3d","protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"subscribe":{"environment":{}}}}
+{"id":1,"item":{"changes":[{"topic":"t1","value":{"id":"t1","order":0,"sessions":[],"sort_key":"3k","title":"Ship"}},{"topic":"t2","value":{"id":"t2","order":3,"sessions":[],"sort_key":"5m","title":"Fix"}},{"bench_line":2,"sort_key":"4"},{"board_sessions":[{"guest":false,"id":"s1","order":1,"session":{"name":"work"},"sort_key":"3z"}]}]},"kind":"item"}
+{"id":1,"item":{"changes":[{"topic":"t1","value":{"id":"t1","order":0,"sessions":[],"sort_key":"3m","title":"Ship"}}]},"kind":"item"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["status-line","board","bench-line"],"nonce":"0a1b2c3d","protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"subscribe":{"environment":{}}}}
+{"id":1,"item":{"changes":[{"topic":"t1","value":{"id":"t1","order":0,"sessions":[],"title":"Ship"}},{"topic":"t2","value":{"id":"t2","order":3,"sessions":[],"title":"Fix"}},{"bench_line":2},{"board_sessions":[{"guest":false,"id":"s1","order":1,"session":{"name":"work"}}]}]},"kind":"item"}
+{"id":1,"item":{"changes":[{"topic":"t1","value":{"id":"t1","order":0,"sessions":[],"title":"Ship"}}]},"kind":"item"}

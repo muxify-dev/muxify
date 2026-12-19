@@ -28,7 +28,7 @@ public enum HostProtocol {
                                                    HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
                                                    HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
                                                    HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue,
-                                                   HostCapability.subagents.rawValue, HostCapability.tasks.rawValue]
+                                                   HostCapability.subagents.rawValue, HostCapability.tasks.rawValue, HostCapability.sortKeys.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -106,8 +106,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// of the Pane's Agent and of its sub-agents. A client that did not declare it gets no list, and counts no task.
     case tasks
     /// The sort keys of the Board (ADR 0139): `sort_key` on each card of the `snapshot` item and in the `unpinned` form
-    /// of the Bench line, and the `put_card` request, which puts a card at a key. A client that did not declare it gets
-    /// neither key, and its `put_card` is answered `unsupported`. It implies `bench-line`: a client declares both.
+    /// of the Bench line, and the `put_card` request, which puts a card at a key. The `environment` events carry the keys
+    /// too (ADR 0140): `sort_key` on each Topic record and Board Session, and on the `bench_line` event. A client that did
+    /// not declare it gets no key, and its `put_card` is answered `unsupported`. It implies `bench-line`: a client declares both.
     case sortKeys = "sort-keys"
 }
 

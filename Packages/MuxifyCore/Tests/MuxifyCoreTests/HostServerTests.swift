@@ -687,6 +687,60 @@ final class HostServerTests: DescriptorCheckedTestCase {
         await eventually("a move did not reach a peer") { peers.allSatisfy { $0.keys.contains("topic a") } }
     }
 
+    /// The raw text of each `environment` item that a client got, for the bytes that a client without a capability must not see.
+    private final class RawEvents: @unchecked Sendable {
+        private let lock = NSLock()
+        private var log: [String] = []
+        func add(_ text: String) { lock.lock(); log.append(text); lock.unlock() }
+        var texts: [String] { lock.lock(); defer { lock.unlock() }; return log }
+    }
+
+    private func subscribeRaw(_ client: ProtocolClient) -> RawEvents {
+        let raw = RawEvents()
+        let events = client.subscribe(HostRequest.subscribe(.environment), as: JSONValue.self)
+        consumers.append(Task {
+            do {
+                for try await item in events { raw.add(String(decoding: try JSONEncoder().encode(item), as: UTF8.self)) }
+            } catch {}
+        })
+        return raw
+    }
+
+    func testAnEnvironmentSubscriberThatDeclaredSortKeysGetsTheKeysAndAChangeOfAKeyAlone() async throws {
+        try makeBoardOfThree()
+        try TopicStore(paths: paths).write { $0.addToBoard(BoardSession(id: "g", order: 9, session: .object(["name": .string("g")]))) }
+        let stored = try TopicStore(paths: paths).read()
+        let keys = Dictionary(uniqueKeysWithValues: stored.records.map { ($0.id, $0.sortKey!) })
+        let sessionKey = try XCTUnwrap(stored.boardSessions.first { $0.id == "g" }?.sortKey)
+        let mac = try await connect(capabilities: HostProtocol.macCapabilities)
+        let older = try await connect(capabilities: ["board", "bench-line"])
+        let macEvents = subscribe(mac), olderEvents = subscribe(older), olderRaw = subscribeRaw(older)
+        await eventually("no first items") { !macEvents.items.isEmpty && !olderEvents.items.isEmpty && !olderRaw.texts.isEmpty }
+
+        let first = macEvents.keyedContents
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: first.records.map { ($0.id, $0.sortKey!) }), keys, "each Topic record has the Host's key")
+        XCTAssertEqual(first.benchLine?.sortKey, stored.benchLine?.sortKey, "the Bench line has its key")
+        XCTAssertEqual(first.boardSessions.first?.sortKey, sessionKey, "a Board Session has its key")
+        XCTAssertEqual(olderEvents.keyedContents.records.compactMap(\.sortKey), [], "a client without sort-keys has no key")
+        for peer in [macEvents, olderEvents] { try await settle(peer) }
+        XCTAssertFalse(olderRaw.texts.contains { $0.contains("sort_key") }, "a client without sort-keys got a key: \(olderRaw.texts)")
+
+        // A key that moves no card: the Mac gets the record with the new key, the other client gets nothing.
+        let nudged = SortKey.between(keys["a"], keys["b"])
+        _ = try await mac.call(HostRequest.environment(EnvironmentRequest(.putCard(key: nudged), target: .topic(.id("a")))), as: EnvironmentResponse.self)
+        await eventually("a key that changed no place did not reach the Mac") {
+            macEvents.keyedContents.records.first { $0.id == "a" }?.sortKey == nudged
+        }
+        try await settle(olderEvents)
+        XCTAssertTrue(olderEvents.keys.isDisjoint(with: ["topic a", "bench_line", "board_sessions"]), "a key-only change reached a client without sort-keys")
+        XCTAssertFalse(olderRaw.texts.contains { $0.contains("sort_key") })
+
+        // The Bench line and a Board Session move by key alone as well.
+        let placed = SortKey.between(nudged, keys["b"])
+        try TopicStore(paths: paths).write { try $0.place(.session("g"), at: placed) }
+        await eventually("a key of a Board Session did not reach the Mac") { macEvents.keyedContents.boardSessions.first?.sortKey == placed }
+    }
+
     func testAPutCardNeedsSortKeysAndANewKeyOrABadOneIsRefusedAtTheBoundary() async throws {
         try makeBoardOfThree()
         let request = EnvironmentRequest(.putCard(key: SortKey("zz")!), target: .topic(.id("a")))
@@ -1762,6 +1816,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
         var items: [[EnvironmentChange]] { lock.lock(); defer { lock.unlock() }; return log }
         var keys: Set<String> { Set(items.joined().map(\.key)) }
         var server: EnvironmentServer? { lock.lock(); defer { lock.unlock() }; return state.server }
+        /// What a Mac that read these events shows: the records with the keys that the events carried.
+        var keyedContents: TopicContents { lock.lock(); defer { lock.unlock() }; return state.keyedContents }
         func clear() { lock.lock(); log = []; lock.unlock() }
     }
 

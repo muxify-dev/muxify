@@ -20,6 +20,9 @@ enum BoardForm: Hashable, CaseIterable {
     /// Whether the client knows the Bench line, so the Board goes out as it is.
     private var isNewest: Bool { self == .benchLine || self == .sortKeys }
 
+    /// Whether the client reads the sort keys in the `environment` events as well (ADR 0140).
+    var carriesKeys: Bool { self == .sortKeys }
+
     /// The snapshot as a client of this form reads it: the newest form, or the old one (`LegacySnapshot`).
     func snapshot(_ snapshot: EnvironmentSnapshot) -> WireView {
         switch self {
@@ -79,6 +82,8 @@ struct WireView: Encodable {
     private let write: (Encoder) throws -> Void
 
     init<Form: Encodable>(_ form: Form) { write = form.encode }
+
+    init(_ write: @escaping (Encoder) throws -> Void) { self.write = write }
 
     func encode(to encoder: Encoder) throws { try write(encoder) }
 }

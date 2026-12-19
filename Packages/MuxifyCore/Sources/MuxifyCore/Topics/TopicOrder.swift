@@ -54,20 +54,25 @@ public struct BoardSession: Codable, Equatable, Sendable {
         return session
     }
 
-    private enum CodingKeys: String, CodingKey { case id, order, isPinned = "pinned", guest, session }
+    private enum CodingKeys: String, CodingKey { case id, order, isPinned = "pinned", guest, session, sortKey = "sort_key" }
 
     /// As every key of the `environment` subscription, each one but the id decodes when it is missing.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         self.init(id: try values.decode(String.self, forKey: .id), order: try values.decodeIfPresent(Double.self, forKey: .order) ?? 0,
+                  sortKey: (try? values.decodeIfPresent(SortKey.self, forKey: .sortKey)) ?? nil,
                   isPinned: try values.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false,
                   session: try values.decodeIfPresent(JSONValue.self, forKey: .session) ?? .object([:]))
     }
 
-    public func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws { try encode(to: encoder, withSortKey: false) }
+
+    /// With `withSortKey`, the row also carries its key, as a peer that declared `sort-keys` reads it (ADR 0140).
+    func encode(to encoder: Encoder, withSortKey: Bool) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(id, forKey: .id)
         try values.encode(order, forKey: .order)
+        if withSortKey { try values.encodeIfPresent(sortKey, forKey: .sortKey) }
         // An optional key: absent is false, so the row of a card that is not Pinned reads as before.
         if isPinned { try values.encode(isPinned, forKey: .isPinned) }
         // The Guest mark is gone from the domain, but protocol 2 never lets a key leave (ADR 0086, rule 1), so the old

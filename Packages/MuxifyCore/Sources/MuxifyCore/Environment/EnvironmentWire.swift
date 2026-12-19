@@ -13,6 +13,20 @@ public struct EnvironmentItem: Codable, Equatable {
     public init(changes: [EnvironmentChange]) { self.changes = changes }
 }
 
+/// An `environment` item as a peer that declared `sort-keys` reads it (ADR 0140): the same JSON, and `sort_key` on each
+/// Topic record and Board Session that has a key, and on the `bench_line` event. It only encodes: the peer decodes it as
+/// an `EnvironmentItem`.
+struct KeyedEnvironmentItem: Encodable {
+    let changes: [EnvironmentChange]
+
+    private enum CodingKeys: String, CodingKey { case changes }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(changes.map { change in WireView { try change.encode(to: $0, withSortKey: true) } }, forKey: .changes)
+    }
+}
+
 extension EnvironmentChange: Codable {
     private enum CodingKeys: String, CodingKey {
         case session, topic, value
@@ -20,6 +34,7 @@ extension EnvironmentChange: Codable {
         case benchLine = "bench_line"
         case boardSessions = "board_sessions"
         case server
+        case sortKey = "sort_key"
     }
 
     public init(from decoder: Decoder) throws {
@@ -31,7 +46,7 @@ extension EnvironmentChange: Codable {
         } else if try values.decodeIfPresent([JSONValue].self, forKey: .openPlaces) != nil {
             self = .openPlaces
         } else if values.contains(.benchLine) {
-            self = .benchLine(try values.decode(Double?.self, forKey: .benchLine))
+            self = .benchLine(try values.decode(Double?.self, forKey: .benchLine), key: (try? values.decodeIfPresent(SortKey.self, forKey: .sortKey)) ?? nil)
         } else if let boardSessions = try values.decodeIfPresent([BoardSession].self, forKey: .boardSessions) {
             self = .boardSessions(boardSessions)
         } else if let server = try values.decodeIfPresent(EnvironmentServer.self, forKey: .server) {
@@ -41,7 +56,10 @@ extension EnvironmentChange: Codable {
         }
     }
 
-    public func encode(to encoder: Encoder) throws {
+    public func encode(to encoder: Encoder) throws { try encode(to: encoder, withSortKey: false) }
+
+    /// With `withSortKey`, the keys that this event holds go out too (`KeyedEnvironmentItem`).
+    func encode(to encoder: Encoder, withSortKey: Bool) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         switch self {
         case .session(let id, let session):
@@ -49,10 +67,13 @@ extension EnvironmentChange: Codable {
             try values.encode(session, forKey: .value)
         case .topic(let id, let record):
             try values.encode(id, forKey: .topic)
-            try values.encode(record, forKey: .value)
+            try values.encode(record.map { record in WireView { try record.encode(to: $0, withSortKey: withSortKey) } }, forKey: .value)
         case .openPlaces: try values.encode([JSONValue](), forKey: .openPlaces)
-        case .benchLine(let order, _): try values.encode(order, forKey: .benchLine)
-        case .boardSessions(let boardSessions): try values.encode(boardSessions, forKey: .boardSessions)
+        case .benchLine(let order, let key):
+            try values.encode(order, forKey: .benchLine)
+            if withSortKey { try values.encodeIfPresent(key, forKey: .sortKey) }
+        case .boardSessions(let boardSessions):
+            try values.encode(boardSessions.map { session in WireView { try session.encode(to: $0, withSortKey: withSortKey) } }, forKey: .boardSessions)
         case .server(let server): try values.encode(server, forKey: .server)
         }
     }
