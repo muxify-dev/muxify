@@ -62,10 +62,10 @@ struct SidebarRail: View {
                     VStack(spacing: 4) {
                         if store.sessionsVisible {
                             if board.mode == .board {
-                                let rows = board.rowsAboveBenchLine
-                                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                                    if let target = row.id.quickSwitchTarget {
-                                        boardCell(row, hint: index + 1, board: board)
+                                let items = board.itemsAboveBenchLine
+                                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                                    if let target = item.quickSwitchTarget {
+                                        boardCell(item, hint: index + 1, board: board)
                                             .modifier(CellPosition(target: target, hovered: $hovered, clearOnExit: true))
                                     }
                                 }
@@ -133,6 +133,19 @@ struct SidebarRail: View {
                      go: { store.goToSession(session.id) }) { _ in
                 SessionCardMenu(store: store, state: state).body
             }
+        }
+    }
+
+    @ViewBuilder
+    private func boardCell(_ item: BoardModel.ListItem, hint: Int?, board: BoardModel) -> some View {
+        switch item {
+        case .card(let row): boardCell(row, hint: hint, board: board)
+        case .environmentCard(let card):
+            // A card of another shown Environment (ADR 0141): a click opens that Environment's App Window.
+            RailCell(hint: hint, title: card.title, mark: card.mark, selected: false, go: { store.go(to: card) }) { _ in
+                Button("Go to Topic") { store.go(to: card) }
+            }
+        case .benchLine, .noTopicSession: EmptyView()
         }
     }
 

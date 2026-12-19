@@ -421,7 +421,7 @@ A move to a Location that the Terminal does not show yet, such as a click on a W
 _Avoid_: pending selection, navigation, transition
 
 **Sidebar rail**:
-The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint. Under the line, a Benched Location and the opened No Topic Session have a cell with the first letter of the title. In Sessions, each Session card has a cell. A click on a cell goes to its card. Pin and Settle are in the cell's right-click menu and on the card in the peek.
+The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint, the cards of every shown Environment in the one Board's order. Under the line, a Benched Location and the opened No Topic Session have a cell with the first letter of the title. In Sessions, each Session card has a cell. A click on a cell goes to its card. Pin and Settle are in the cell's right-click menu and on the card in the peek.
 
 **Sidebar peek**:
 The full Sidebar beside the rail, over the Terminal. Hover over a Board cell to see its card: the peek scrolls only when the card is out of view, and then only as far as needed. The peek starts at its top. Double tap a card modifier on the rail (tap, then press it again and keep it down) to see the cards above the Bench line from the top. A jump or a step in it (a card key, or the peek keys N and P) changes the Location mark, and scrolls the list only when the Location is out of view. A key that steps to the next or previous Topic opens the same peek and keeps it open while the user holds its modifiers. On the Board a card key (⌃3) does too, so the peek shows where the jump went. The key switches at once, and this peek shows only after `sidebar.peek_hold_delay`, so a quick step shows no peek. Until it shows, it is a waiting peek: open for its keys, but not on the screen. A second step, card or peek key in the same hold shows it at once. In Sessions mode this peek shows the Board, and the card keys go to its cards. The held peek has its own peek keys, pressed over the held modifiers: N and P step, and B shows or hides the Bench. While the Bench shows, N and P step through the Benched cards too. A pinned peek stays open until the user closes it. Only Peek Sidebar and the Topic name in the header pin a peek: Show Bench keeps a hover peek a hover peek. The Board scrolls as one list in the peek. Each peek starts with the Bench hidden.
@@ -450,7 +450,7 @@ tmux showing one Pane of a Window alone, until the user zooms it again. It never
 _Avoid_: Maximize (when you mean a Pane), full screen
 
 **Hint**:
-The key that Muxify shows on a Topic or Session card, a Window row, a Tab or the Terminal while the user holds a modifier alone, such as ⌃2, or at all times on the cards, Window rows and Tabs where the Config turns that on. When it shows at all times, it is the key alone, such as 2. Pressing that key goes to what the Hint is on. The Bench line has no Hint, and ⌃N counts only the cards that show.
+The key that Muxify shows on a Topic or Session card, a Window row, a Tab or the Terminal while the user holds a modifier alone, such as ⌃2, or at all times on the cards, Window rows and Tabs where the Config turns that on. When it shows at all times, it is the key alone, such as 2. Pressing that key goes to what the Hint is on. A card of another shown Environment has one too, and its key opens that Environment's App Window. The Bench line has no Hint, and ⌃N counts only the cards that show.
 _Avoid_: badge, number, label, Notification (when you mean the key mark)
 
 **Summary**:

@@ -76,7 +76,7 @@ struct BenchLine: View {
         switch placement {
         case .after(.card(let card)): return card
         case .before(.card(let card)): return cards.firstIndex(of: card).flatMap { $0 > 0 ? cards[$0 - 1] : nil }
-        case .before(.benchLine), .after(.benchLine): return nil
+        case .before(.benchLine), .after(.benchLine), .before(.environmentCard), .after(.environmentCard): return nil
         }
     }
 }

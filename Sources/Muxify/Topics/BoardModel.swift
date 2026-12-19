@@ -37,6 +37,8 @@ enum BenchLineSlot: Equatable {
 /// app only, so a card operation never meets the line: ⌃N, Hints and every list of cards hold `BoardCardID`.
 enum BoardDragID: Hashable {
     case card(BoardCardID)
+    /// A card of another shown Environment, by its item id on the one Board (ADR 0141).
+    case environmentCard(String)
     case benchLine
 }
 
@@ -419,6 +421,8 @@ struct BoardModel {
         /// How many Windows its live Sessions have.
         let windowCount: Int
         let place: SortKey
+        /// Its Environment sends keys, so a drag can put it among the cards of every Environment.
+        let isKeyed: Bool
 
         /// A card id is unique only on its Host, so the row's id names the Environment too.
         var id: String { (TopicGroupID(card)?.accessibilityID ?? "") + "-on-" + environment.name }
@@ -455,7 +459,8 @@ struct BoardModel {
             switch self {
             case .card(let row): return row.id.listID.map { .item(.card($0)) } ?? .fixed(id)
             case .benchLine: return .item(.benchLine)
-            case .environmentCard, .noTopicSession: return .fixed(id)
+            case .environmentCard(let card): return card.isKeyed ? .item(.environmentCard(card.id)) : .fixed(id)
+            case .noTopicSession: return .fixed(id)
             }
         }
 
@@ -467,6 +472,12 @@ struct BoardModel {
             case .environmentCard(let card): return (card.card, card.environment.name)
             case .benchLine, .noTopicSession: return nil
             }
+        }
+
+        /// The Hint and the card key of the item: a card of any shown Environment. The Bench line has none.
+        var quickSwitchTarget: QuickSwitchTarget? {
+            if case .environmentCard(let card) = self { return .environmentCard(card.id) }
+            return cardID?.quickSwitchTarget
         }
 
         /// The card's Topic, Board Session or No Topic; nil for the Bench line.
@@ -690,6 +701,46 @@ struct BoardModel {
     let sessionsEnabled: Bool
     /// The App Window's own Environment while more than one is shown, which every own card names; nil with one shown.
     let cardEnvironment: CardEnvironment?
+    /// The Pinned cards and the cards above the Bench line, in list order: the cards that the rail gives a cell with a
+    /// card key. While more than one Environment is shown, those of every Environment.
+    var itemsAboveBenchLine: [ListItem] {
+        guard let cards = oneBoardCards else { return rowsAboveBenchLine.map(ListItem.card) }
+        return cards.pinned + cards.above
+    }
+
+    /// The card of another shown Environment that the one Board lists with this item id.
+    func environmentCard(_ id: String) -> EnvironmentCard? {
+        list.lazy.compactMap { item -> EnvironmentCard? in
+            if case .environmentCard(let card) = item, card.id == id { return card }
+            return nil
+        }.first
+    }
+
+    /// What a drop does on the one Board (ADR 0141): `put_card` at a key between the new neighbours of any Environment,
+    /// or Bench or Unbench where no key fits on the dropped side of the card's own line. Nil with one Environment
+    /// shown, or for a card of an Environment that sends no keys.
+    func drop(_ dragged: BoardDragID, at placement: DropPlacement<BoardDragID>) -> OneBoard<ListItem>.Move? {
+        guard let oneBoard else { return nil }
+        func itemID(_ id: BoardDragID) -> ListItem.ID? {
+            switch id {
+            case .card(let card): return TopicGroupID(card)?.accessibilityID
+            case .environmentCard(let id): return id
+            case .benchLine: return nil
+            }
+        }
+        let cut = oneBoard.board.cut
+        guard let moved = itemID(dragged),
+              let part = (cut.pinned + cut.above + cut.below).first(where: { $0.card.id == moved })?.part else { return nil }
+        let spot: OneBoard<ListItem>.Drop
+        switch placement {
+        case .before(.benchLine): spot = .lastAbove
+        case .after(.benchLine): spot = .firstBelow
+        case .before(let anchor): spot = .before { $0.card.id == itemID(anchor) }
+        case .after(let anchor): spot = .after { $0.card.id == itemID(anchor) }
+        }
+        return oneBoard.board.move(of: { $0.card.id == moved }, to: spot, lineKey: oneBoard.lineKeys[part])
+    }
+
     /// The cards of the one Board, cut at each Environment's own Bench line, while more than one Environment is shown;
     /// nil with one shown. The list hides the Bench as with one; this has every card.
     var oneBoardCards: BenchLineCut<ListItem>? { oneBoard?.board.cut.compactMap(\.card) }
@@ -914,7 +965,8 @@ struct BoardModel {
             guard let id = card.id.listID else { return nil }
             return EnvironmentCard(environment: other.environment, card: id, title: card.label, mark: card.mark, isPinned: card.isPinned,
                                    state: card.state, note: card.record?.note,
-                                   windowCount: card.sessions.reduce(0) { $0 + (windows[$1] ?? 0) }, place: card.place)
+                                   windowCount: card.sessions.reduce(0) { $0 + (windows[$1] ?? 0) }, place: card.place,
+                                   isKeyed: board.isKeyed)
         }
         return (cut, board)
     }

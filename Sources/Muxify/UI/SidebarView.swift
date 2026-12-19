@@ -200,9 +200,9 @@ private struct BoardSection: View {
                 // One ForEach for both parts, so a card that crosses the line keeps its view.
                 ForEach(model.list) { item in
                     listItem(item)
-                        .environment(\.hoverMark, CardHover(mark: marked, card: item.cardID?.quickSwitchTarget))
+                        .environment(\.hoverMark, CardHover(mark: marked, card: item.quickSwitchTarget))
                         .onGeometryChange(for: CGRect?.self) { proxy in
-                            guard viewportHeight > 0, let peekTarget, item.cardID?.quickSwitchTarget == peekTarget else { return nil }
+                            guard viewportHeight > 0, let peekTarget, item.quickSwitchTarget == peekTarget else { return nil }
                             return proxy.frame(in: .named(Self.contentSpace)).offsetBy(dx: 0, dy: Self.contentInset)
                         } action: { frame in
                             guard let frame, let peekTarget else { return }
@@ -228,9 +228,9 @@ private struct BoardSection: View {
                     if case .lifted = drag.phase, store.benchPeek == .all { store.benchPeek = nil }
                     return
                 }
-                guard !store.benchShown, store.benchPeek != .all, let dragged = drag.dragged,
-                      model.cut.above.contains(where: { $0.id.listID.map(BoardDragID.card) == dragged })
-                else { return }
+                let above = model.oneBoardCards.map { $0.above.compactMap(\.dragSlot.item) }
+                    ?? model.cut.above.compactMap { $0.id.listID.map(BoardDragID.card) }
+                guard !store.benchShown, store.benchPeek != .all, let dragged = drag.dragged, above.contains(dragged) else { return }
                 store.benchPeek = .all
             }
             // What a drag showed of the hidden Bench folds into the line as soon as the cards no longer need it: at
@@ -312,7 +312,7 @@ private struct BoardSection: View {
         case .noTopicSession(let opened):
             noTopicCard(opened).listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
         case .environmentCard(let card):
-            EnvironmentCardView(store: store, card: card).listDragFixed(item.id, drag: drag, shown: model.dragSlots(around: item.id))
+            EnvironmentCardView(store: store, card: card, drag: drag, order: model.dragSlots(around: item.id))
         }
     }
 

@@ -325,6 +325,36 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertEqual(link.requests.map(\.target), [.topic(.id("q"))], "only the user's own move goes to the Host")
     }
 
+    // MARK: Hints, card keys, the rail and the drag across Hosts
+
+    func testTheCardKeysAndTheRailReachTheCardsOfEveryShownEnvironmentAndOpenTheirAppWindow() async throws {
+        let (app, _) = try await heldBoard()
+        let b = try XCTUnwrap(card("b", of: app))
+        let targets = app.store.quickSwitchTargets
+        XCTAssertEqual(targets.cards.prefix(3), [.topic("a"), .environmentCard(b.id), .topic("c")], "⌃2 is the Host's b")
+        XCTAssertEqual(targets.topics, [.topic("a"), .topic("c")], "Next Topic changes the Location, which stays on the own cards")
+        XCTAssertEqual(app.store.board.itemsAboveBenchLine.map(\.quickSwitchTarget), Array(targets.cards.prefix(3)),
+                       "the rail has a cell for each, in the one Board's order")
+        var opened: [String?] = []
+        app.store.onSelectEnvironment = { opened.append($0) }
+        app.store.quickSwitch(.card(2))
+        XCTAssertEqual(opened, ["Hetzner"], "the card key of the Host's card opens the Host's App Window")
+    }
+
+    func testADropPutsAnOwnCardOrAHostsCardBetweenItsNewNeighboursOfAnyEnvironment() async throws {
+        let (app, link) = try await heldBoard()
+        let b = try XCTUnwrap(card("b", of: app))
+        app.store.drop(.card(.topic("c")), at: .before(.environmentCard(b.id)))
+        await app.until("the drop did not put c above the Host's b: \(app.board)") { app.board.prefix(3) == ["a", "c", "b on Hetzner"] }
+        XCTAssertTrue(link.requests.isEmpty, "the own card's drop goes to its own Environment only")
+
+        app.store.drop(.environmentCard(b.id), at: .before(.card(.topic("a"))))
+        await app.until("the drop of the Host's card was not sent to the Host") { !link.requests.isEmpty }
+        guard case .putCard(let key) = link.requests[0].command else { return XCTFail("\(link.requests[0]) is no put_card") }
+        XCTAssertEqual(link.requests[0].target, .topic(.id("b")))
+        XCTAssertTrue(key < (try XCTUnwrap(try app.record("a")?.sortKey)), "the Host's b goes above a, \(key)")
+    }
+
     // MARK: Host state
 
     private struct ReadFailed: Error {}
