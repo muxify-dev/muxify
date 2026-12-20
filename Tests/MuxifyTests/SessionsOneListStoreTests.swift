@@ -2,8 +2,7 @@ import AppKit
 import XCTest
 @testable import MuxifyCore
 
-/// Sessions mode lists the Sessions of every shown Environment as one list (ADR 0143). Until the Environment menu can
-/// show one, only these tests call `show`.
+/// Sessions mode lists the Sessions of every shown Environment as one list (ADR 0143).
 @MainActor
 final class SessionsOneListStoreTests: XCTestCase {
     private let hetzner = RemoteEnvironment(name: "Hetzner", host: "hetzner", username: "user")
@@ -23,7 +22,7 @@ final class SessionsOneListStoreTests: XCTestCase {
         other.tmux.newSession("d")
         try other.tmux.touchSession("b", at: 20)
         try other.tmux.touchSession("d", at: 5)
-        app.store.show(hetzner, link: other.link)
+        app.show(hetzner, link: other.link)
         await app.until("the list did not show Hetzner's Sessions: \(list(of: app))") { list(of: app).count == 4 }
         return (app, other)
     }

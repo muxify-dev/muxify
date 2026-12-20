@@ -52,7 +52,7 @@ final class AppHarness {
         store = WorkspaceStore(configStore: ConfigStore(path: configPath), browserHistory: history, defaults: test.isolatedDefaults(),
                                visitStore: test.isolatedVisits(), scheduler: clock,
                                terminals: Terminals(theme: { nil }, failure: { nil }, make: { servers.terminal($0, otherwise: tmux) }),
-                               links: AppWindowLinks { [link] environment in environment.flatMap { servers.links[$0.name] } ?? link })
+                               links: AppWindowLinks { [link] environment in environment.flatMap { servers.links[$0.name] } ?? servers.local ?? link })
         store.start()
         // ConfigStore turns the app's one Browser History on and off; this one follows the Config the same way.
         history.setEnabled(store.config.browser.history)
@@ -120,6 +120,20 @@ final class AppHarness {
         servers.links[environment.name] = link
         return OtherEnvironment(link: link, tmux: tmux, topics: topics)
     }
+
+    /// Shows `environment`, nil for Local, beside the shown ones through `link`, as its show switch in the Environment
+    /// menu does (ADR 0144).
+    func show(_ environment: RemoteEnvironment?, link: FakeEnvironmentLink) {
+        if let environment { servers.links[environment.name] = link } else { servers.local = link }
+        store.showEnvironments(shownEnvironments + [environment])
+    }
+
+    /// Hides `environment`, nil for Local, as its show switch does. The last shown one stays shown.
+    func hide(_ environment: RemoteEnvironment?) {
+        store.showEnvironments(shownEnvironments.filter { $0 != environment })
+    }
+
+    private var shownEnvironments: [RemoteEnvironment?] { store.environmentsToShow ?? [store.activeEnvironment] }
 
     /// A new Topic goes directly above the Bench line; a record with an order keeps it, with the key of that number.
     private static func put(_ record: TopicRecord, in transaction: inout TopicTransaction) throws {
@@ -424,6 +438,8 @@ struct MenuDriver {
 final class FakeServers {
     var tmux: [String: FakeTmux] = [:]
     var links: [String: FakeEnvironmentLink] = [:]
+    /// The link of a Local that a test shows again, in place of the App Window's first.
+    var local: FakeEnvironmentLink?
 
     /// The Terminal of an attach to the server that the command names with `-L`, else to `first`, the App Window's
     /// first server. An attach to a Host marks its Client as the App Window's own, as a Host's bootstrap does.

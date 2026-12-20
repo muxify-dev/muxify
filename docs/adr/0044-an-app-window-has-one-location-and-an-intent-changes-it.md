@@ -4,6 +4,8 @@ status: accepted
 
 # An App Window has one Location, and an Intent changes it
 
+> **Changed by [ADR-0144](0144-the-environment-menu-shows-and-hides-each-environment-on-this-mac.md):** the Location is always on a shown Environment. Hiding its Environment in the Environment menu moves it to the first other shown one.
+
 > **Changed by [ADR-0142](0142-the-terminal-follows-the-locations-environment.md):** the Location can be on any shown Environment. It is always on the Active Environment, and a visit to another shown Environment's card makes that Environment the Active one, with its own Terminal.
 
 Muxify found the Active Topic from seven separate states: the selected Window, two flags for an Empty Topic page, three kinds of wait for a click or a request to arrive, and a flag for a Window that disappeared. Each writer kept the others correct by hand, and `TopicsModel` combined them with a precedence rule. When a script made a Session in the Topic whose Empty Topic page showed, that rule fell back to the Window under the page, and the app sent the user back to another Topic (632d61c).

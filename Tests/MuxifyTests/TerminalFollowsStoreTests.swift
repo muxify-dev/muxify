@@ -2,8 +2,7 @@ import AppKit
 import XCTest
 @testable import MuxifyCore
 
-/// The Terminal follows the Location's Environment (ADR 0142). Until the Environment menu can show one, only these
-/// tests call `show`.
+/// The Terminal follows the Location's Environment (ADR 0142).
 @MainActor
 final class TerminalFollowsStoreTests: XCTestCase {
     private let hetzner = RemoteEnvironment(name: "Hetzner", host: "hetzner", username: "user")
@@ -16,7 +15,7 @@ final class TerminalFollowsStoreTests: XCTestCase {
         let other = try app.environment(hetzner, topics: [AppHarness.topic("b", order: 2)], onThisMac: false)
         let session = other.tmux.newSession("b")
         try other.tmux.setOption(session, "@muxify_topic", "b")
-        app.store.show(hetzner, link: other.link)
+        app.show(hetzner, link: other.link)
         await app.until("the Board did not list Hetzner's card: \(app.board)") { app.board.contains("b on Hetzner") }
         return (app, other)
     }
@@ -84,7 +83,7 @@ final class TerminalFollowsStoreTests: XCTestCase {
         await app.until("the Terminal did not attach to Hetzner's b") { self.terminalSession(on: other.tmux, of: app) == "b" }
         let host = try XCTUnwrap(app.store.terminal as? FakeTerminal)
 
-        app.store.hide(hetzner)
+        app.hide(hetzner)
         XCTAssertTrue(app.store.terminal === local, "hiding the Location's Environment goes to the other shown one")
         XCTAssertNil(app.store.activeEnvironment)
         XCTAssertEqual(app.board, ["a", "c", "bench line"])
@@ -96,9 +95,9 @@ final class TerminalFollowsStoreTests: XCTestCase {
 
     func testHidingTheOnlyShownEnvironmentDoesNothing() async throws {
         let (app, other) = try await twoEnvironments()
-        app.store.hide(hetzner)
+        app.hide(hetzner)
         await app.until("the hidden Environment's link was not retired") { other.link.isRetired }
-        app.store.hide(nil)
+        app.hide(nil)
         XCTAssertNil(app.store.activeEnvironment)
         XCTAssertNotNil(app.store.terminal)
         XCTAssertFalse(app.link.isRetired, "the App Window keeps the Location's Environment")
@@ -137,7 +136,7 @@ final class TerminalFollowsStoreTests: XCTestCase {
         XCTAssertFalse(app.store.config.statusLine.enabled, "the window keeps the local `ui`")
         XCTAssertEqual(app.store.config.sessionRoots.map(\.path), ["/srv"], "the Host's folders come from the Host's Config")
 
-        app.store.hide(hetzner)
+        app.hide(hetzner)
         XCTAssertEqual(app.store.config.sessionRoots.map(\.path), ["/local"], "with one Environment shown, as before")
     }
 

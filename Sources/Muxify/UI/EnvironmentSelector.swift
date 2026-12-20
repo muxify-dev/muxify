@@ -5,9 +5,10 @@ import MuxifyCore
 /// extracts only its label's image/text and discards the capsule and colors.
 ///
 /// While more than one Environment is shown, the badge is the status button of ADR 0141: its label counts the shown
-/// Environments that are not live, and its menu lists each with its Host state and Try Again.
+/// Environments that are not live. Its menu lists every Environment with its show switch (ADR 0144), the Host state of
+/// each shown one, and Try Again.
 struct EnvironmentSelector: View {
-    let environments: [RemoteEnvironment]
+    let rows: [EnvironmentMenuRow]
     let activeEnvironment: RemoteEnvironment?
     let isConnected: Bool
     let hasConnectionError: Bool
@@ -16,28 +17,19 @@ struct EnvironmentSelector: View {
     var shown: [CardEnvironment]? = nil
     var canTryAgain: (CardEnvironment) -> Bool = { _ in false }
     var onTryAgain: (CardEnvironment) -> Void = { _ in }
-    let onSelect: (String?) -> Void
+    let onToggle: (String?) -> Void
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
         Menu {
-            if let shown {
-                ForEach(shown, id: \.name) { environment in
-                    Label("\(environment.name): \(environment.state.words(of: environment.name))",
-                          systemImage: environment.state.isWarning ? "exclamationmark.triangle" : environment.state.isLive ? "checkmark" : "clock")
-                    if canTryAgain(environment) {
-                        Button("Try Again") { onTryAgain(environment) }
-                            .accessibilityLabel("Try Again, \(environment.name)")
-                    }
+            ForEach(rows) { row in
+                Toggle(isOn: Binding(get: { row.isShown }, set: { _ in onToggle(row.name) })) {
+                    if let icon = row.icon { Label(row.title, systemImage: icon) } else { Text(row.title) }
                 }
-                Divider()
-            }
-            Button { onSelect(nil) } label: {
-                Label("Local", systemImage: activeEnvironment == nil ? "checkmark" : "desktopcomputer")
-            }
-            ForEach(environments) { environment in
-                Button { onSelect(environment.name) } label: {
-                    Label(environment.name, systemImage: activeEnvironment == environment ? "checkmark" : "cloud")
+                .disabled(!row.canToggle)
+                if let environment = row.cardEnvironment, canTryAgain(environment) {
+                    Button("Try Again") { onTryAgain(environment) }
+                        .accessibilityLabel("Try Again, \(environment.name)")
                 }
             }
         } label: {
@@ -56,5 +48,33 @@ struct EnvironmentSelector: View {
         .accessibilityLabel("Environment")
         .accessibilityValue(shown.map(EnvironmentStatusLabel.spoken) ?? (activeEnvironment == nil ? "Local" : status))
         .help(shown.map(EnvironmentStatusLabel.spoken) ?? status)
+    }
+}
+
+/// A row of the Environment menu: an Environment of the Config, with its show switch (ADR 0144).
+struct EnvironmentMenuRow: Identifiable, Equatable {
+    /// Nil for Local.
+    let name: String?
+    /// Its Host state while it is shown; nil while it is hidden.
+    let state: HostState?
+    /// False for the last shown Environment, which stays shown.
+    let canToggle: Bool
+
+    var id: String { name.map { "remote:" + $0 } ?? "local" }
+    var isShown: Bool { state != nil }
+    var shownName: String { name ?? CardEnvironment.localName }
+    var title: String { shownName + ": " + (state?.words(of: shownName) ?? "Hidden") }
+
+    /// ⚠ for a state that warns, a clock while it connects.
+    var icon: String? {
+        guard let state else { return nil }
+        if state.isWarning { return "exclamationmark.triangle" }
+        if case .connecting = state { return "clock" }
+        return nil
+    }
+
+    /// The Environment as its cards name it, while it is shown.
+    var cardEnvironment: CardEnvironment? {
+        state.map { CardEnvironment(name: shownName, isLocal: name == nil, state: $0) }
     }
 }

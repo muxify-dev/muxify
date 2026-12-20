@@ -1,5 +1,7 @@
 # An App Window uses the Config of its Environment's machine
 
+> **Changed by [ADR-0144](0144-the-environment-menu-shows-and-hides-each-environment-on-this-mac.md):** the Environment menu shows Environments in the App Window, so an App Window has the Config of its own machine only while it shows one Environment.
+
 > **Changed by [ADR-0142](0142-the-terminal-follows-the-locations-environment.md):** while more than one Environment is shown, the App Window runs with the local Config, and takes from the Active Environment's Host only what names folders there: `sessions`, `pick_lists` and the Muxify Worktrees' folder. With one Environment shown, this ADR applies as written.
 
 > **Changed by [ADR-0087](0087-muxify-reaches-a-host-only-through-typed-commands-and-subscriptions.md) and [ADR-0089](0089-the-mac-app-reaches-every-environment-through-one-environmentlink.md):** the Host Server watches a Host's Config folder and pushes each edit on its `config` subscription, so the file is watched while the server serves. Only a Sessions-only window still reads it on connect, on Reload Config and when a Command Palette opens. A Host with no Config still gives the local one.

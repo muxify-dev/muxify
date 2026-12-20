@@ -13,18 +13,20 @@ final class EnvironmentSelectorTests: XCTestCase {
         let remote = RemoteEnvironment(name: "Macbook Home", host: "home", username: "user")
         let renders: [(String, ColorScheme, Bool)] = [("connecting, light", .light, false), ("disconnected, dark", .dark, true)]
         for (name, scheme, hasError) in renders {
-            let image = try render(EnvironmentSelector(environments: [remote], activeEnvironment: remote,
+            let image = try render(EnvironmentSelector(rows: [EnvironmentMenuRow(name: remote.name, state: .connecting(isSlow: false), canToggle: false)],
+                                                       activeEnvironment: remote,
                                                        isConnected: false, hasConnectionError: hasError,
-                                                       status: "Remote", onSelect: { _ in }), scheme: scheme)
+                                                       status: "Remote", onToggle: { _ in }), scheme: scheme)
             XCTAssertGreaterThan(bluePixels(in: image), 300, "Native Menu lost the blue badge: \(name)")
         }
     }
 
     @MainActor func testNativeLocalMenuStaysNeutral() throws {
         for scheme in [ColorScheme.light, .dark] {
-            let image = try render(EnvironmentSelector(environments: [], activeEnvironment: nil,
+            let image = try render(EnvironmentSelector(rows: [EnvironmentMenuRow(name: nil, state: .live, canToggle: false)],
+                                                       activeEnvironment: nil,
                                                        isConnected: true, hasConnectionError: false,
-                                                       status: "Local", onSelect: { _ in }), scheme: scheme)
+                                                       status: "Local", onToggle: { _ in }), scheme: scheme)
             XCTAssertEqual(bluePixels(in: image), 0)
         }
     }

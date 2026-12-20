@@ -12,11 +12,11 @@ The context whose Sessions, Windows, Panes and Agents Muxify presents. Local is 
 _Avoid_: workspace, project
 
 **Remote Environment**:
-An Environment on another machine, presented in the local Muxify app. Its Topics are that machine's own, kept by its Host CLI; the Mac app shows them and keeps no copy. When the Host CLI cannot run there, its App Window shows only Sessions.
+An Environment on another machine, presented in the local Muxify app. Its Topics are that machine's own, kept by its Host CLI; the Mac app shows them and keeps no copy. When the Host CLI cannot run there, it shows only Sessions.
 _Avoid_: remote Session, SSH session (when you mean the Environment)
 
 **Shown Environment**:
-An Environment whose Topic cards the App Window's Board shows. The App Window's own Environment is always shown. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in grey at the start of its details line, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141. Hiding a Shown Environment closes the Terminal the App Window kept for it.
+An Environment whose Topic cards the App Window's Board shows. Its show switch in the Environment menu shows or hides it in every App Window; this Mac keeps the switches, and the Config does not. Local can be hidden too, but the last Shown Environment stays shown. With no switch kept, only the Environment that the app opened at launch is shown. The Active Environment is always shown. See ADR-0144. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in grey at the start of its details line, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141. Hiding a Shown Environment closes the Terminal the App Window kept for it.
 _Avoid_: merged board, multi-host view, attached Environment (when you mean shown)
 
 **Order hold**:
@@ -28,7 +28,7 @@ While more than one Environment is shown, the Sidebar's Sessions mode lists the 
 _Avoid_: merged sessions, frozen order (say the order stays)
 
 **Host state**:
-Whether a Shown Environment's link answers: connecting, live, unreachable (its last read failed), or Sessions-only (no Host Server can run there, so it has no cards). While more than one Environment is shown, the cards of an Environment that is not live are dimmed, ⚠ starts the details line of an unreachable one, and its card menu has Try Again. The header's Environment badge is then a status button: it counts the Environments that are not live and its menu lists each one with its state. A connect counts only after 0.5 s, so a quick one shows nothing. See ADR-0141.
+Whether a Shown Environment's link answers: connecting, live, unreachable (its last read failed), or Sessions-only (no Host Server can run there, so it has no cards). While more than one Environment is shown, the cards of an Environment that is not live are dimmed, ⚠ starts the details line of an unreachable one, and its card menu has Try Again. The header's Environment badge is then a status button: it counts the Environments that are not live, and its menu, the Environment menu, lists each Environment with its show switch and its state. A connect counts only after 0.5 s, so a quick one shows nothing. See ADR-0141.
 _Avoid_: connection status, online/offline
 
 **Host**:
@@ -52,7 +52,7 @@ The Host CLI serving one Remote App Window, or one phone, over that client's SSH
 _Avoid_: daemon, agent, remote server, helper
 
 **Active Environment**:
-The Environment of the App Window's Location, which its Terminal shows. Each App Window has one Active Environment. When the Location goes to a card of another Shown Environment, that Environment becomes the Active Environment, and the App Window keeps the old one's Terminal for the next visit.
+The Environment of the App Window's Location, which its Terminal shows. Each App Window has one Active Environment, and it is always a Shown Environment. When the Location goes to a card of another Shown Environment, that Environment becomes the Active Environment, and the App Window keeps the old one's Terminal for the next visit.
 _Avoid_: current host, active workspace
 
 ### tmux
@@ -409,7 +409,7 @@ _Avoid_: job, process, running command
 ### Layout
 
 **App Window**:
-A native macOS Muxify window, with its own Active Environment, Location, terminal and Browser.
+A native macOS Muxify window, with its own Active Environment, Location, terminal and Browser. Every App Window shows the same Shown Environments. A new App Window opens on Local while Local is shown, else on the first Shown Environment.
 _Avoid_: instance, Window (without "App", when you mean the native window)
 
 **Location**:

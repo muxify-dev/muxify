@@ -77,7 +77,7 @@ final class AppWindowsTests: XCTestCase {
             windows.register(duplicate, for: request.id)
             windows.openWindow = { _ in XCTFail("The original native window must remain registered") }
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: duplicate)
-            windows.selectEnvironment(named: nil)
+            windows.handle(try XCTUnwrap(URL(string: "muxify://select?session=main")))
             XCTAssertEqual(owner.focusRequests, 1)
             XCTAssertEqual(duplicate.focusRequests, 0)
             XCTAssertTrue(windows.focusedStore === store)
@@ -152,19 +152,68 @@ final class AppWindowsTests: XCTestCase {
         }
     }
 
-    @MainActor func testRemoteSelectionOpensOnceAndLeavesTheOriginalWorkspaceLocal() throws {
-        try withWindows { windows, _ in
-            let original = windows.store(for: AppWindowRequest())
+    /// ADR 0144: the Environment menu's show switch shows an Environment in every App Window, opens no window, and this
+    /// Mac keeps it for the next launch. The last shown Environment stays shown.
+    @MainActor func testTheShowSwitchShowsAnEnvironmentInEveryAppWindowAndThisMacKeepsIt() throws {
+        try withWindows(showing: nil) { windows, _ in
+            let home = RemoteEnvironment(name: "Home", host: "home.example", username: "test")
+            let first = windows.store(for: AppWindowRequest()), second = windows.store(for: AppWindowRequest())
+            windows.openWindow = { _ in XCTFail("a show switch opens no App Window") }
+            XCTAssertEqual(first.environmentsToShow, [nil], "with no switch kept, only Local is shown")
+            XCTAssertEqual(first.environmentMenu.map(\.title), ["Local: Live", "Home: Hidden"])
+            XCTAssertEqual(first.environmentMenu.map(\.canToggle), [false, true], "the last shown Environment stays shown")
+
+            first.toggleShown("Home")
+            for store in [first, second] {
+                XCTAssertEqual(store.environmentsToShow, [nil, home], "every App Window shows Home")
+                XCTAssertEqual(store.environmentMenu.map(\.isShown), [true, true])
+                XCTAssertEqual(store.environmentMenu.map(\.canToggle), [true, true])
+            }
+            XCTAssertNil(first.activeEnvironment, "the Location stays where it is")
+
+            second.toggleShown(nil)
+            XCTAssertEqual(first.environmentsToShow, [home], "Local can be hidden too")
+            first.toggleShown("Home")
+            XCTAssertEqual(first.environmentsToShow, [home], "the last shown Environment stays shown")
+
+            let relaunched = AppWindows(configStore: windows.configStore, defaults: defaults, visitStore: isolatedVisits())
+            let store = relaunched.store(for: AppWindowRequest())
+            XCTAssertEqual(store.environmentsToShow, [home], "this Mac keeps the switches")
+            XCTAssertEqual(store.activeEnvironment, home, "a new App Window opens on a shown Environment")
+            let finished = expectation(description: "relaunched cleanup")
+            relaunched.shutdown { finished.fulfill() }
+            wait(for: [finished], timeout: 3)
+        }
+    }
+
+    /// Before any switch was turned, only the Environment that the app opened at launch is shown: nothing changes.
+    @MainActor func testWithNoSwitchKeptOnlyTheEnvironmentOpenedLastIsShown() throws {
+        try withWindows(showing: nil) { windows, _ in
+            defaults.set("Home", forKey: "selectedEnvironment")
+            let remembered = AppWindows(configStore: windows.configStore, defaults: defaults, visitStore: isolatedVisits())
+            var opened: [AppWindowRequest] = []
+            remembered.openWindow = { opened.append($0) }
+            remembered.openFirstWindow()
+            let store = remembered.store(for: try XCTUnwrap(opened.first))
+            XCTAssertEqual(store.environmentName, "Home")
+            XCTAssertEqual(store.environmentsToShow, [RemoteEnvironment(name: "Home", host: "home.example", username: "test")])
+            XCTAssertEqual(store.environmentMenu.map(\.title), ["Local: Hidden", "Home: Connecting…"])
+            let finished = expectation(description: "remembered cleanup")
+            remembered.shutdown { finished.fulfill() }
+            wait(for: [finished], timeout: 3)
+        }
+    }
+
+    @MainActor func testAMacOSUrlShowsAHiddenLocalAndOpensAnAppWindowOnIt() throws {
+        try withWindows(showing: ShownEnvironmentNames(showsLocal: false, remotes: ["Home"])) { windows, _ in
+            let remote = windows.store(for: AppWindowRequest())
+            XCTAssertEqual(remote.environmentName, "Home")
             var opened: [AppWindowRequest] = []
             windows.openWindow = { opened.append($0) }
-            original.selectEnvironment(named: "Home")
-            original.selectEnvironment(named: "Home")
-            XCTAssertEqual(opened.count, 2)
-            XCTAssertEqual(opened[0].id, opened[1].id)
-            let remote = windows.store(for: opened[0])
-            XCTAssertTrue(remote === windows.store(for: opened[1]))
-            XCTAssertNil(original.activeEnvironment)
-            XCTAssertEqual(remote.environmentName, "Home")
+            windows.handle(try XCTUnwrap(URL(string: "muxify://select?session=main")))
+            let local = windows.store(for: try XCTUnwrap(opened.first))
+            XCTAssertNil(local.activeEnvironment, "the URL acts on Local")
+            XCTAssertEqual(remote.environmentsToShow, [nil, RemoteEnvironment(name: "Home", host: "home.example", username: "test")], "Local is shown again in every App Window")
         }
     }
 
@@ -178,11 +227,9 @@ final class AppWindowsTests: XCTestCase {
             let remoteWindow = FocusWindow()
             windows.register(localWindow, for: localRequest.id)
             windows.register(remoteWindow, for: remoteRequest.id)
-            windows.openWindow = { _ in XCTFail("An existing Environment should not create another window") }
             localWindow.makeKeyAndOrderFront(nil)
             XCTAssertTrue(windows.focusedStore === local)
-            windows.selectEnvironment(named: "Home")
-            XCTAssertEqual(remoteWindow.focusRequests, 1)
+            remoteWindow.makeKeyAndOrderFront(nil)
             XCTAssertTrue(windows.focusedStore === remote)
             XCTAssertEqual(defaults.string(forKey: "selectedEnvironment"), "Home")
             let wasVisible = remote.sidebarVisible
@@ -281,7 +328,7 @@ final class AppWindowsTests: XCTestCase {
         }
     }
 
-    @MainActor func testClosingOneWindowDoesNotRetireAnotherAndCanReopenRemote() throws {
+    @MainActor func testClosingOneWindowDoesNotRetireAnotherAndItsSwitchesStop() throws {
         try withWindows { windows, _ in
             let localRequest = AppWindowRequest()
             let remoteRequest = AppWindowRequest(environmentName: "Home")
@@ -290,32 +337,33 @@ final class AppWindowsTests: XCTestCase {
             let remoteWindow = FocusWindow()
             windows.register(remoteWindow, for: remoteRequest.id)
             NotificationCenter.default.post(name: NSWindow.willCloseNotification, object: remoteWindow)
-            var opened: [AppWindowRequest] = []
-            windows.openWindow = { opened.append($0) }
-            remote.selectEnvironment(named: "Home")
-            XCTAssertTrue(opened.isEmpty, "Closed workspaces must stop accepting actions")
-            local.selectEnvironment(named: "Home")
-            XCTAssertEqual(opened.count, 1)
-            XCTAssertNotEqual(opened[0].id, remoteRequest.id)
+            remote.toggleShown("Home")
+            XCTAssertEqual(local.environmentsToShow?.count, 2, "Closed workspaces must stop accepting actions")
+            local.toggleShown("Home")
+            XCTAssertEqual(local.environmentsToShow, [nil])
             XCTAssertTrue(local === windows.store(for: localRequest))
         }
     }
 
-    @MainActor func testConfigRemovalFallsBackOnlyTheAffectedWindowToLocal() throws {
-        try withWindows { windows, path in
+    /// A Remote Environment that the Config removes is not shown, and the Location there goes to Local. The switch is
+    /// kept by name: the Environment is shown again when the Config has it again.
+    @MainActor func testConfigRemovalHidesTheEnvironmentAndItsReturnShowsItAgain() throws {
+        try withWindows(showing: ShownEnvironmentNames(showsLocal: false, remotes: ["Home"])) { windows, path in
             let request = AppWindowRequest(environmentName: "Home")
             let remote = windows.store(for: request)
             try "remote_environments: []".write(toFile: path, atomically: true, encoding: .utf8)
             windows.configStore.reload()
+            windows.showEnvironments()
             remote.reconcileEnvironments()
             windows.updateEnvironment(for: request.id)
             XCTAssertNil(remote.activeEnvironment)
-            var opened: [AppWindowRequest] = []
-            windows.openWindow = { opened.append($0) }
-            windows.selectEnvironment(named: "Home")
-            XCTAssertTrue(opened.isEmpty)
-            windows.selectEnvironment(named: nil)
-            XCTAssertEqual(opened.first?.id, request.id)
+            XCTAssertEqual(remote.environmentsToShow, [nil], "with no shown Environment left, Local is shown")
+            XCTAssertEqual(remote.environmentMenu.map(\.title), ["Local: Live"])
+
+            try Self.config.write(toFile: path, atomically: true, encoding: .utf8)
+            windows.configStore.reload()
+            windows.showEnvironments()
+            XCTAssertEqual(remote.environmentsToShow, [RemoteEnvironment(name: "Home", host: "home.example", username: "test")])
         }
     }
 
@@ -416,8 +464,9 @@ final class AppWindowsTests: XCTestCase {
             }
             returned = true
             windows.newWindow()
-            windows.selectEnvironment(named: "Home")
+            windows.toggleShown("Home")
             wait(for: [finished], timeout: 3)
+            XCTAssertEqual(ShownEnvironmentNames(defaults: defaults, remembered: nil).remotes, ["Home"], "a switch during quit changes nothing")
         }
     }
 
@@ -629,7 +678,10 @@ final class AppWindowsTests: XCTestCase {
                                       characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode))
     }
 
-    @MainActor private func withWindows(_ body: (AppWindows, String) throws -> Void) throws {
+    /// App Windows on a Config with the Remote Environment Home. With `showing`, this Mac shows those Environments, nil
+    /// for Local; else it keeps no show switch yet.
+    @MainActor private func withWindows(showing shown: ShownEnvironmentNames? = ShownEnvironmentNames(showsLocal: true, remotes: ["Home"]),
+                                        _ body: (AppWindows, String) throws -> Void) throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-window-tests-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -637,6 +689,7 @@ final class AppWindowsTests: XCTestCase {
         let path = directory.appendingPathComponent("config.yaml").path
         try Self.config.write(toFile: path, atomically: true, encoding: .utf8)
         defaults = isolatedDefaults()
+        shown?.save(to: defaults)
         let windows = AppWindows(configStore: ConfigStore(path: path), defaults: defaults, visitStore: isolatedVisits())
         defer {
             let finished = expectation(description: "fixture window cleanup")

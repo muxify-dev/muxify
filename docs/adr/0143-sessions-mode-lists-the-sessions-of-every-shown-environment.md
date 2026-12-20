@@ -2,7 +2,7 @@
 
 Decided on 2026-12-19, at Gleb's request.
 
-> Follows [ADR-0141](0141-one-board-shows-the-cards-of-every-shown-environment.md) and [ADR-0142](0142-the-terminal-follows-the-locations-environment.md). Step 6 of one Board of the Topics of several Hosts on the Mac. Until the Environment menu can show an Environment (step 7), only tests call `show`, and with one Environment shown nothing changes.
+> Follows [ADR-0141](0141-one-board-shows-the-cards-of-every-shown-environment.md) and [ADR-0142](0142-the-terminal-follows-the-locations-environment.md). Step 6 of one Board of the Topics of several Hosts on the Mac. With one Environment shown nothing changes. [ADR-0144](0144-the-environment-menu-shows-and-hides-each-environment-on-this-mac.md) lets the Environment menu show one.
 
 The one Board lists the cards of every shown Environment, but Sessions mode still listed only the Sessions of the Location's Environment. The phone already lists the Sessions of every Host in one list (muxify-mobile ADR-0085). The Mac does the same.
 

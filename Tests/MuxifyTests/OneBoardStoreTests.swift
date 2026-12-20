@@ -2,8 +2,8 @@ import AppKit
 import XCTest
 @testable import MuxifyCore
 
-/// The one Board of several shown Environments (ADR 0141). Until the Environment menu can show one, only these tests
-/// call `show`; each gives the store the link of a second Environment.
+/// The one Board of several shown Environments (ADR 0141). Each test shows a second Environment through its link, as
+/// its show switch does (ADR 0144).
 @MainActor
 final class OneBoardStoreTests: XCTestCase {
     private let hetzner = RemoteEnvironment(name: "Hetzner", host: "hetzner", username: "user")
@@ -35,7 +35,7 @@ final class OneBoardStoreTests: XCTestCase {
 
         let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue), record("p", key: SortKey(legacyOrder: 9).rawValue, pinned: true)],
                             live: "b")
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Board did not list the Host's cards") { app.board.contains("b on Hetzner") }
         XCTAssertEqual(app.board, ["p on Hetzner", "a", "b on Hetzner", "c", "bench line"],
                        "Pinned first, then every card by its key")
@@ -53,7 +53,7 @@ final class OneBoardStoreTests: XCTestCase {
             return false
         } }
 
-        app.store.hide(hetzner)
+        app.hide(hetzner)
         XCTAssertEqual(app.board, ["a", "c", "bench line"], "a hidden Environment leaves no card")
         XCTAssertNil(app.store.board.cardEnvironment)
         await app.until("the hidden Environment's link was not retired") { link.isRetired }
@@ -63,7 +63,7 @@ final class OneBoardStoreTests: XCTestCase {
         let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1), AppHarness.topic("c", order: 3)])
         try await app.recordsRead()
         let link = try host([record("y", key: nil), record("x", key: nil)])
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Board did not list the Host's cards") { app.board.contains("x on Hetzner") }
         XCTAssertEqual(app.board.prefix(4), ["a", "c", "x on Hetzner", "y on Hetzner"],
                        "a Host that sends no keys comes after the keyed cards, in its own order")
@@ -84,7 +84,7 @@ final class OneBoardStoreTests: XCTestCase {
         try await app.recordsRead()
         let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
         link.runsRequests = true
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Board did not list the Host's card") { app.board.contains("b on Hetzner") }
 
         app.store.moveCard(.topic("c"), .up)
@@ -107,7 +107,7 @@ final class OneBoardStoreTests: XCTestCase {
         try await app.recordsRead()
         let link = try host([record("x", key: nil), record("y", key: nil)])
         link.runsRequests = true
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Board did not list the Host's cards") { app.board.contains("y on Hetzner") }
         let x = try XCTUnwrap(card("x", of: app))
         XCTAssertFalse(app.store.board.steps(of: x).canMove(.up), "x is first of its own Host's cards")
@@ -124,7 +124,7 @@ final class OneBoardStoreTests: XCTestCase {
         try await app.recordsRead()
         let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
         link.runsRequests = true
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Board did not list the Host's card") { app.board.contains("b on Hetzner") }
         return (app, link)
     }
@@ -184,7 +184,7 @@ final class OneBoardStoreTests: XCTestCase {
                                                         record("d", key: SortKey(legacyOrder: 4).rawValue)],
                                               benchLine: BenchLinePlace(order: 3.5, sortKey: SortKey(legacyOrder: 3.5))))]
         link.runsRequests = true
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Board did not list the Host's cards") { app.board.contains("b on Hetzner") }
         app.store.toggleBench()
         XCTAssertEqual(app.board, ["a", "b on Hetzner", "c", "bench line", "d on Hetzner"])
@@ -223,7 +223,7 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertEqual(app.board, ["a", "b on Hetzner", "c", "bench line", "d on Hetzner"], "a drop of the line does nothing")
         XCTAssertTrue(link.requests.isEmpty)
 
-        app.store.hide(hetzner)
+        app.hide(hetzner)
         XCTAssertTrue(app.store.canDragBenchLine, "with one Environment shown the line drags as before")
         XCTAssertTrue(app.store.canMoveBenchLine(.above, of: .topic("c")))
     }
@@ -241,7 +241,7 @@ final class OneBoardStoreTests: XCTestCase {
         link.initial = [.topics(TopicContents(records: [record("q", key: "zzzx"), record("b", key: farKey)],
                                               benchLine: BenchLinePlace(order: 9, sortKey: SortKey(farLine))))]
         link.runsRequests = true
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Board did not list the Host's cards") { app.board.contains("b on Hetzner") }
         XCTAssertEqual(app.board, ["a", "e", "c", "d", "q on Hetzner", "b on Hetzner", "bench line"])
         return (app, link)
@@ -335,11 +335,8 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertEqual(targets.topics, Array(targets.cards.prefix(3)), "Next Topic steps through the cards of every shown Environment")
         XCTAssertEqual(app.store.board.itemsAboveBenchLine.map(\.quickSwitchTarget), Array(targets.cards.prefix(3)),
                        "the rail has a cell for each, in the one Board's order")
-        var opened: [String?] = []
-        app.store.onSelectEnvironment = { opened.append($0) }
         app.store.quickSwitch(.card(2))
         XCTAssertEqual(app.store.activeEnvironment, hetzner, "the card key of the Host's card makes the Location's Environment the Host")
-        XCTAssertEqual(opened, [], "no other App Window opens (ADR 0142)")
     }
 
     func testADropPutsAnOwnCardOrAHostsCardBetweenItsNewNeighboursOfAnyEnvironment() async throws {
@@ -377,7 +374,7 @@ final class OneBoardStoreTests: XCTestCase {
         link.initial = []
         var release: CheckedContinuation<Void, Never>?
         link.afterRead = { await withCheckedContinuation { release = $0 } }
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         XCTAssertEqual(states(of: app), ["Local": .live, "Hetzner": .connecting(isSlow: false)])
         XCTAssertEqual(app.store.shownStates?.map(\.name), ["Local", "Hetzner"], "in the order of the Environment menu")
         XCTAssertEqual(EnvironmentStatusLabel.notLive(app.store.shownStates ?? []), 0, "a quick connect shows nothing")
@@ -400,7 +397,7 @@ final class OneBoardStoreTests: XCTestCase {
         let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
         try await app.recordsRead()
         let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Host did not go live") { self.states(of: app)["Hetzner"] == .live }
         XCTAssertEqual(link.listingOpens, 1, "a shown Host opens its link to list it, with no Terminal there (ADR 0142)")
         let live = try XCTUnwrap(card("b", of: app))
@@ -426,7 +423,7 @@ final class OneBoardStoreTests: XCTestCase {
         let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
         try await app.recordsRead()
         let link = FakeEnvironmentLink(isOnThisMac: false)
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         link.send(.unreachable(TmuxError.notReady))
         XCTAssertEqual(states(of: app)["Hetzner"], .connecting(isSlow: false))
     }
@@ -435,7 +432,7 @@ final class OneBoardStoreTests: XCTestCase {
         let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
         try await app.recordsRead()
         let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Board did not list the Host's card") { app.board.contains("b on Hetzner") }
 
         link.serverCannotRun(.tooOld("0.1"))
@@ -457,7 +454,7 @@ final class OneBoardStoreTests: XCTestCase {
         let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
         try await app.recordsRead()
         let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
-        app.store.show(hetzner, link: link)
+        app.show(hetzner, link: link)
         await app.until("the Host did not go live") { self.states(of: app)["Hetzner"] == .live }
         link.send(.serverStopped(lastLine: "panic"))
         link.send(.serverStopped(lastLine: "panic"))
