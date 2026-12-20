@@ -66,6 +66,26 @@ final class TopicWindowsTests: XCTestCase {
         XCTAssertNil(store.headerTopicStrip)
     }
 
+    func testTheRailHeaderTitlePinsThePeekAndShowsItInSessionsToo() async throws {
+        let store = try await twoFolders().app.store
+        store.toggleSidebarRail()
+        store.toggleSidebarMode()
+        store.toggleSidebarRail()
+        XCTAssertTrue(store.sidebarRailShown)
+        XCTAssertNil(store.headerTopicStrip, "Sessions mode shows the Session name, not the Topic strip")
+        XCTAssertFalse(store.headerTitleIsPinned)
+        store.sidebarPeek = .hover
+        XCTAssertFalse(store.headerTitleIsPinned, "a hover peek closes by itself, so it shows no mark")
+        store.sidebarPeek = .closed
+        store.peekSidebar()
+        XCTAssertEqual(store.sidebarPeek, .pinned)
+        XCTAssertTrue(store.headerTitleIsPinned)
+        XCTAssertEqual(store.shownSidebarMode, .sessions, "the pinned peek shows the Sidebar mode that shows")
+        store.peekSidebar()
+        XCTAssertEqual(store.sidebarPeek, .closed)
+        XCTAssertFalse(store.headerTitleIsPinned)
+    }
+
     func testTheRailHeaderShowsSplitsAndZoomInTheWindowListAndMenu() {
         let split = HeaderWindow(window: .fixture(paneCount: 3), folder: "gs")
         let zoom = HeaderWindow(window: .fixture(paneCount: 2, isZoomed: true), folder: "gs")

@@ -167,7 +167,8 @@ class SidebarRail(unittest.TestCase):
         s.act('action', 'quick-switch-input', 'Release modifiers')
         s.wait_rows(lambda rs: not s.has('sidebar-peek', rs), 'releasing the step modifiers left the peek open')
         s.act('press', 'header-topic-name')
-        s.wait_rows(lambda rs: s.has('topic-rail', rs), 'the Topic title did not open the peek')
+        s.wait_rows(lambda rs: s.has('topic-rail', rs) and s.row('header-topic-name', rs).get('accessibilityValue') == 'pinned',
+                    'the Topic title did not pin the peek, or did not show the pin')
         s.act('press', 'settle-topic-rail')
         s.wait_rows(lambda rs: s.has('palette-cancel', rs) and not s.has('sidebar-peek', rs),
                     'Settle on the card in the peek did not show, or the peek covered the palette')
@@ -196,6 +197,13 @@ class SidebarRail(unittest.TestCase):
         s.press_menu_item('Use Sidebar Rail')
         s.wait_rows(lambda rs: s.has('rail-cell-2', rs) and not s.has('rail-cell-3', rs),
                     'the rail did not switch to the Sessions')
+        s.act('press', 'header-session-name')
+        s.wait_rows(lambda rs: s.has('sidebar-peek', rs) and s.has('sessions-list', rs)
+                    and s.row('header-session-name', rs).get('accessibilityValue') == 'pinned',
+                    'the Session name did not pin the peek with the Sessions, or did not show the pin')
+        s.act('press', 'header-session-name')
+        s.wait_rows(lambda rs: not s.has('sidebar-peek', rs) and s.row('header-session-name', rs).get('accessibilityValue') != 'pinned',
+                    'a second click on the Session name did not close the pinned peek')
         s.act('action', 'quick-switch-input', 'Double tap Control')
         s.wait_rows(lambda rs: shows_all_cards(rs) and s.has('rail-cell-3', rs),
                     'the double tap in Sessions mode did not open the peek with the Board')
