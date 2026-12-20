@@ -33,6 +33,10 @@ struct HeaderWindow: Identifiable {
 }
 
 extension WorkspaceStore {
+    /// The header's title, the Topic title or the Session name on the rail, shows that Peek Sidebar pinned the peek.
+    /// A hover or held peek closes by itself, so it shows no mark.
+    var headerTitleIsPinned: Bool { sidebarPeek == .pinned }
+
     var headerTopicStrip: HeaderTopicStrip? {
         guard sidebarRailShown, board.mode == .board, let card = board.activeCard,
               let target = card.id.quickSwitchTarget else { return nil }
