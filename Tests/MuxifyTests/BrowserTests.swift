@@ -156,6 +156,29 @@ final class BrowserTests: XCTestCase {
         try await waitForPage(webView, title: "Back")
     }
 
+    /// WebKit paints a white canvas before a page's first layout. A new Tab's page draws no background until its
+    /// first load ends, so the Browser's dark background shows and not a white flash. A load that ends with no
+    /// page keeps the Browser's background.
+    @MainActor
+    func testATabsPageDrawsItsBackgroundOnlyAfterItsFirstLoadEnds() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let page = directory.appendingPathComponent("page.html")
+        let tab = BrowserTab(url: page)
+        defer { tab.close() }
+        let webView = tab.webView
+        XCTAssertFalse(tab.drawsPageBackground, "a new page draws a background before it loads")
+        await eventually("the missing page's load did not end", timeout: 15) { !webView.isLoading && tab.progress != 0 }
+        XCTAssertFalse(tab.drawsPageBackground, "a load with no page drew a background")
+        try "<html><title>Loaded</title><body>Loaded</body></html>".write(to: page, atomically: true, encoding: .utf8)
+
+        tab.reloadOrStop()
+
+        try await waitForPage(webView, title: "Loaded")
+        XCTAssertTrue(tab.drawsPageBackground, "the loaded page does not draw its own background")
+    }
+
     @MainActor
     private func waitForPage(_ webView: WKWebView, title: String, file: StaticString = #filePath, line: UInt = #line) async throws {
         await eventually("Expected page \(title), got \(webView.title ?? "nil") at \(webView.url?.absoluteString ?? "nil")",

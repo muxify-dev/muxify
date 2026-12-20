@@ -139,6 +139,7 @@ final class BrowserTab: NSObject, Identifiable {
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsMagnification = true
         webView.isInspectable = true
+        Self.setDrawsBackground(false, in: webView)
         #if DEBUG
         if TestDriver.isRunning { Self.keepVisibleBehindOtherWindows(webView) }
         #endif
@@ -175,6 +176,24 @@ final class BrowserTab: NSObject, Identifiable {
         unsafeBitCast(webView.method(for: selector), to: Setter.self)(webView, selector, false)
     }
     #endif
+
+    /// Whether the page draws its own background. WebKit paints a white canvas from a page's commit to its first
+    /// layout, also in dark appearance. Until the first load of the web view ends, it draws nothing, so the
+    /// Browser's background shows through and a new page does not flash white.
+    var drawsPageBackground: Bool {
+        (loadedWebView?.value(forKey: "drawsBackground") as? Bool) ?? false
+    }
+
+    /// `drawsBackground` is a private key of WKWebView on the Mac. Without it, the web view keeps drawing, as before.
+    private static func setDrawsBackground(_ draws: Bool, in webView: WKWebView) {
+        guard webView.responds(to: NSSelectorFromString("_setDrawsBackground:")) else { return }
+        webView.setValue(draws, forKey: "drawsBackground")
+    }
+
+    /// The first load that ends with a page in the web view: from now on the page draws its own background.
+    private func pageLoaded(in webView: WKWebView) {
+        if !drawsPageBackground { Self.setDrawsBackground(true, in: webView) }
+    }
 
     /// The back and forward list and scroll position, for Reopen Closed Tab.
     /// Nil for a Tab whose page was never shown, which has only its URL.
@@ -390,13 +409,16 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         navigationActivity = scheduler.now
+        pageLoaded(in: webView)
         guard let visit = historyLoads.finish(navigation.map(ObjectIdentifier.init), byAgent: agentCommands > 0), let url = webView.url else { return }
         visitedURL = url.absoluteString
         onVisit?(url, webView.title ?? "", visit)
     }
 
+    /// The page committed, so it is there even when its load stops early.
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         navigationActivity = scheduler.now
+        pageLoaded(in: webView)
         historyLoads.fail(navigation.map(ObjectIdentifier.init))
         Diagnostics.report("browser failed \(webView.url?.absoluteString ?? "-"): \(error.localizedDescription)")
     }
