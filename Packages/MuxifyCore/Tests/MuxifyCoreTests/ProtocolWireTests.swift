@@ -543,6 +543,25 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    /// The Request id of a `say` (`say-request`), pinned in `21-say-request`. A phone that declared it sends `request` and a
+    /// second send gets the first answer. A phone that did not sends no `request` and its `say` is as before.
+    private func sayRequestFrames() throws -> [Data] {
+        let id = try XCTUnwrap(RequestID("3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c"))
+        let keyed = HostRequest.say(ConversationSay(conversation: "m-1", text: "go on", request: id))
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation", "say-request"], nonce: "0a1b2c3d")),
+            try ProtocolLine.request(id: 1, keyed),
+            try ProtocolLine.ok(id: 1, ConversationSaid(index: 4)),
+            try ProtocolLine.request(id: 2, keyed),
+            try ProtocolLine.ok(id: 2, ConversationSaid(index: 4)),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["conversation"], nonce: "0a1b2c3d")),
+            try ProtocolLine.request(id: 1, HostRequest.say(ConversationSay(conversation: "m-1", text: "go on"))),
+            try ProtocolLine.ok(id: 1, ConversationSaid(index: 4)),
+        ]
+    }
+
     /// The sort keys in the `environment` events (`sort-keys`, ADR 0140), pinned in `20-environment-sort-keys`. The Mac declares
     /// the capability and gets `sort_key` on each Topic record and Board Session and on the `bench_line` event, and a change
     /// of a key alone as an event too. A client without it gets the same events with no key anywhere.
@@ -1059,7 +1078,7 @@ final class ProtocolWireTests: XCTestCase {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
                                                    "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                   "subagents", "tasks", "sort-keys"])
+                                                   "subagents", "tasks", "sort-keys", "say-request"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -1369,10 +1388,10 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(20), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(21), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
                                                                       "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
-                                                                      "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path", "19-sort-keys", "20-environment-sort-keys"])
+                                                                      "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path", "19-sort-keys", "20-environment-sort-keys", "21-say-request"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1389,7 +1408,17 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try environmentSortKeysFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try sayRequestFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                let say = String(decoding: lines[2], as: UTF8.self)
+                XCTAssertTrue(say.contains(#""request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c""#), say)
+                XCTAssertFalse(String(decoding: lines[7], as: UTF8.self).contains(#""say":{"conversation":"m-1","request""#), "an old phone's say has no id")
+                XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(lines[3])).outcome(ConversationSaid.self),
+                               try XCTUnwrap(try ProtocolFrame.decode(lines[5])).outcome(ConversationSaid.self), "the second send's answer is the first")
+                XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(lines[2])).payload(HostRequest.self).capabilities, [.conversation, .sayRequest])
+                XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(lines[7])).payload(HostRequest.self).capabilities, [.conversation])
+            }
+            if folder.lastPathComponent == "20-environment-sort-keys" {
+                XCTAssertEqual(lines, try environmentSortKeysFrames().map { $0.dropLast() }, "the sort keys' events still encode as pinned")
                 let keyed = String(decoding: lines[3], as: UTF8.self), plain = String(decoding: lines[7], as: UTF8.self)
                 XCTAssertTrue(keyed.contains("\"sort_key\":\"3k\"") && keyed.contains("\"sort_key\":\"3z\"") && keyed.contains("\"sort_key\":\"4\""), keyed)
                 XCTAssertFalse(plain.contains("sort_key"), "a client without sort-keys gets no key")

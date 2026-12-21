@@ -188,6 +188,13 @@ extension PendingRequest {
     }
 }
 
+extension PendingRequest {
+    /// The Request of a `say`: this text for this conversation. Another conversation or text under the same id is a clash.
+    public init(say request: RequestID, conversation: String, text: String) {
+        self.init(id: request, verb: "say", words: [conversation, text], callerPane: nil, workingDirectory: "")
+    }
+}
+
 /// What the hook does with an answer that a Chat Adapter read: prints the Agent's decision JSON, or returns none, which
 /// gives the Approval back to the terminal.
 public enum ApprovalDecision: Equatable, Sendable {

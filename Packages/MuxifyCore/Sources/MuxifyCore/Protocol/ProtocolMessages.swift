@@ -110,6 +110,11 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// too (ADR 0140): `sort_key` on each Topic record and Board Session, and on the `bench_line` event. A client that did
     /// not declare it gets no key, and its `put_card` is answered `unsupported`. It implies `bench-line`: a client declares both.
     case sortKeys = "sort-keys"
+    /// The `request` key of `say`: a Request id that the Host Server answers again with the first answer and sends the
+    /// text once for. A server that did not declare it would send the text each time, so the phone sends the key only to a
+    /// server that declared it, and the server answers `unsupported` to a client that sends it without declaring it. A `say`
+    /// with no `request` needs nothing new. It implies `conversation`.
+    case sayRequest = "say-request"
 }
 
 /// The `kind` of a frame.
@@ -315,6 +320,7 @@ public enum HostRequest: Codable, Equatable, Sendable {
         var needed = capability.map { [$0] } ?? []
         if case .environment(let request) = self, case .newWindow(_, .some) = request.command { needed.append(.topicWindows) }
         if case .environment(let request) = self, case .putCard = request.command { needed += [.sortKeys, .benchLine] }
+        if case .say(let say) = self, say.request != nil { needed.append(.sayRequest) }
         return needed
     }
 
@@ -653,14 +659,17 @@ public struct ConversationEntries: Codable, Equatable, Sendable {
 }
 
 /// `say`: `text` is the user's turn for the Agent of the conversation with this id, which a `head` named and whose
-/// `verbs` hold `say`.
+/// `verbs` hold `say`. `request` is optional and needs `say-request`: a second `say` with the same id, conversation and
+/// text gets the first answer and sends nothing; the same id with another conversation or text is `invalid`.
 public struct ConversationSay: Codable, Equatable, Sendable {
     public var conversation: String
     public var text: String
+    public var request: RequestID?
 
-    public init(conversation: String, text: String) {
+    public init(conversation: String, text: String, request: RequestID? = nil) {
         self.conversation = conversation
         self.text = text
+        self.request = request
     }
 }
 

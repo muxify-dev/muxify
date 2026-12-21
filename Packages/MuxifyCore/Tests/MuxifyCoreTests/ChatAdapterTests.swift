@@ -178,8 +178,8 @@ final class ChatAdapterTests: XCTestCase {
 
     // MARK: The feed
 
-    private func feed(_ options: [String] = []) throws -> ConversationFeed {
-        let feed = ConversationFeed(roots: TranscriptRoots(environment: [:], home: state), adapterTiming: timing)
+    private func feed(_ options: [String] = [], ledger: MuxifyPaths? = nil) throws -> ConversationFeed {
+        let feed = ConversationFeed(roots: TranscriptRoots(environment: [:], home: state), ledger: ledger, adapterTiming: timing)
         let adapter = String(decoding: try JSONEncoder().encode(try command(options)), as: UTF8.self)
         feed.update(TmuxSnapshot(windows: [], clients: [], panes: [
             TmuxPane(id: "%1", windowID: "@1", command: "fakeagent", agent: "fakeagent", agentStatus: "working", unread: false,
@@ -264,6 +264,43 @@ final class ChatAdapterTests: XCTestCase {
         }
         let index = try await feed.say(conversation: "c-1", text: "go on")
         XCTAssertEqual(index, 3)
+    }
+
+    /// ADR 0021's Request id on a `say`: one send gives the Agent the text, and a second send of the Request gets the first
+    /// answer with the Entry count unchanged. A `say` with no id sends every time, as before.
+    func testASayWithARequestIDSentTwiceGivesTheAgentTheTextOnceAndTheFirstAnswerBothTimes() async throws {
+        let paths = MuxifyPaths(environment: ["XDG_STATE_HOME": state.appendingPathComponent("ledger").path], home: "/nonexistent")
+        let feed = try feed(ledger: paths)
+        let id = try XCTUnwrap(RequestID(UUID().uuidString))
+        let first = try await feed.say(conversation: "c-1", text: "go on", request: id)
+        let again = try await feed.say(conversation: "c-1", text: "go on", request: id)
+        XCTAssertEqual([first, again], [3, 3])
+        let count = try await feed.entries(of: "c-1", from: 0, to: 9).count
+        XCTAssertEqual(count, 4, "three Entries and one said")
+
+        let plain = try await feed.say(conversation: "c-1", text: "go on")
+        let plainAgain = try await feed.say(conversation: "c-1", text: "go on")
+        XCTAssertEqual([plain, plainAgain], [4, 5], "no id: every send reaches the Agent")
+
+        do {
+            _ = try await feed.say(conversation: "c-1", text: "other text", request: id)
+            XCTFail("the id belongs to another message")
+        } catch {
+            guard case .invalidAnswer? = error as? ConversationFeedError else { return XCTFail("\(error)") }
+        }
+    }
+
+    func testAFailedSayWithARequestIDIsNotKeptSoTheSecondSendTriesAgain() async throws {
+        let paths = MuxifyPaths(environment: ["XDG_STATE_HOME": state.appendingPathComponent("ledger").path], home: "/nonexistent")
+        let feed = try feed(ledger: paths)
+        let id = try XCTUnwrap(RequestID(UUID().uuidString))
+        do {
+            _ = try await feed.say(conversation: "nobody", text: "hi", request: id)
+            XCTFail("no conversation")
+        } catch {
+            XCTAssertEqual(error as? ConversationFeedError, .unknownConversation("nobody"))
+        }
+        XCTAssertEqual(try RequestLedger(paths: paths).lookup(PendingRequest(say: id, conversation: "nobody", text: "hi")), .new)
     }
 
     func testSayToAnUnknownConversationFails() async throws {

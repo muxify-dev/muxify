@@ -1,0 +1,9 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts","turn-spans","topic-windows","new-session-path","agent-phase","subagents","tasks","sort-keys","say-request"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["conversation","say-request"],"nonce":"0a1b2c3d","protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"say":{"conversation":"m-1","request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","text":"go on"}}}
+{"end":{"ok":{"index":4}},"id":1,"kind":"end"}
+{"id":2,"kind":"request","request":{"say":{"conversation":"m-1","request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","text":"go on"}}}
+{"end":{"ok":{"index":4}},"id":2,"kind":"end"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["conversation"],"nonce":"0a1b2c3d","protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"say":{"conversation":"m-1","text":"go on"}}}
+{"end":{"ok":{"index":4}},"id":1,"kind":"end"}
