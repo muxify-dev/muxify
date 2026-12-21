@@ -434,8 +434,25 @@ public final class ConversationFeed: @unchecked Sendable {
     }
 
     /// Gives `text` to the conversation's Agent as the user's turn, through its Chat Adapter. The index of the Entry that
-    /// the Agent made of it, when the Adapter says.
-    public func say(conversation: String, text: String) async throws -> Int? {
+    /// the Agent made of it, when the Adapter says. With a Request id, the first success goes into the Request ledger, so a
+    /// second send gets that answer and the Agent hears the text once. A failure is not kept: the text may not have
+    /// arrived, and the second send tries again.
+    public func say(conversation: String, text: String, request: RequestID? = nil) async throws -> Int? {
+        guard let request, let ledger else { return try await say(conversation: conversation, text: text) }
+        let pending = PendingRequest(say: request, conversation: conversation, text: text)
+        let encoder = JSONEncoder()
+        do {
+            let reply = try await RequestLedger(paths: ledger).apply(pending, policy: .rerun, phrase: "the message") {
+                let index = try await self.say(conversation: conversation, text: text)
+                return (RequestReply(stdout: String(decoding: try encoder.encode(ConversationSaid(index: index)), as: UTF8.self)), true)
+            }
+            return try JSONDecoder().decode(ConversationSaid.self, from: Data(reply.stdout.utf8)).index
+        } catch let refusal as RequestRefusal {
+            throw ConversationFeedError.invalidAnswer(refusal.failure.message)
+        }
+    }
+
+    private func say(conversation: String, text: String) async throws -> Int? {
         guard let route = adapterRoute(of: conversation) else { throw ConversationFeedError.unknownConversation(conversation) }
         guard route.thread == nil else { throw ConversationFeedError.adapter(.unsupported("a sub-agent takes no message")) }
         return try await Self.adapting { try await route.process.send(.say(text)) }.index

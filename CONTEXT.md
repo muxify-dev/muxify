@@ -40,7 +40,7 @@ The `muxify` on a Remote Environment's machine, which Muxify installs and keeps 
 _Avoid_: remote helper, agent binary, remote CLI
 
 **Request**:
-One Host CLI write that its caller names with a **Request id**, a UUID, as `muxify --request <uuid> <verb> …` or as the `request` of a Host Server request. The Host applies it one time: a second send with the same id, verb and arguments gives the first answer and changes nothing. A verb that changes nothing refuses the option.
+One Host CLI write that its caller names with a **Request id**, a UUID, as `muxify --request <uuid> <verb> …` or as the `request` of a Host Server request. The Host applies it one time: a second send with the same id, verb and arguments gives the first answer and changes nothing. A verb that changes nothing refuses the option. A `say` to an Agent takes a Request id too, when the client declares `say-request`: a second send gives the first answer and the Agent hears the text once (ADR 0145).
 _Avoid_: idempotency key, transaction, operation id
 
 **Request ledger**:

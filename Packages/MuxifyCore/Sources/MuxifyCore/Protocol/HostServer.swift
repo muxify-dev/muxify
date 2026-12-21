@@ -653,7 +653,7 @@ final class HostEnvironment: @unchecked Sendable {
         let conversations = conversations
         Task {
             do {
-                request.finish(ConversationSaid(index: try await conversations.say(conversation: say.conversation, text: say.text)))
+                request.finish(ConversationSaid(index: try await conversations.say(conversation: say.conversation, text: say.text, request: say.request)))
             } catch let error as ConversationFeedError {
                 request.fail(Self.protocolError(error, default: .failed))
             } catch {

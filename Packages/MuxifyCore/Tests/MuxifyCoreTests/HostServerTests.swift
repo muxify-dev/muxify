@@ -181,7 +181,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
                                                   "status-line", "board", "go-to", "bench-line", "conversation", "approvals",
-                                                  "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase", "subagents", "tasks", "sort-keys"])
+                                                  "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -246,6 +246,28 @@ final class HostServerTests: DescriptorCheckedTestCase {
         guard case .changed(let change) = first, let window = change.window else { return XCTFail("unexpected \(first)") }
         XCTAssertEqual(second, first)
         XCTAssertEqual(try windows(of: "work"), before + [window.rawValue])
+    }
+
+    func testASayWithARequestIDNeedsTheSayRequestCapabilityAndASayWithoutOneDoesNot() async throws {
+        let id = RequestID(UUID().uuidString)
+        let keyed = HostRequest.say(ConversationSay(conversation: "c-1", text: "go on", request: id))
+        let plain = HostRequest.say(ConversationSay(conversation: "c-1", text: "go on"))
+        let old = try await connect(capabilities: ["conversation"])
+        for (request, name) in [(keyed, "keyed"), (plain, "plain")] {
+            do {
+                _ = try await old.call(request, as: ConversationSaid.self)
+                XCTFail("no conversation \(name)")
+            } catch let error as ProtocolError {
+                XCTAssertEqual(error.code == .unsupported, name == "keyed", "\(name): \(error)")
+            }
+        }
+        let new = try await connect(capabilities: ["conversation", "say-request"])
+        do {
+            _ = try await new.call(keyed, as: ConversationSaid.self)
+            XCTFail("no conversation")
+        } catch let error as ProtocolError {
+            XCTAssertNotEqual(error.code, .unsupported, "a client that declared it is served: \(error)")
+        }
     }
 
     func testAClashAReadAndARequestInDoubtEachFailWithAKindOfTheirOwn() async throws {
