@@ -1,0 +1,274 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Debrief: a Sidebar card draws only when its own values change</title>
+<script>
+  const q = matchMedia('(prefers-color-scheme: dark)');
+  const set = () => document.documentElement.dataset.theme = q.matches ? 'dark' : 'light';
+  set(); q.addEventListener('change', set);
+</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/daisyui.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/themes.css">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.2.4/dist/index.global.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :where(.grid, .flex) > * { min-width: 0; }
+  :where(p, h1, h2, h3, li, td, th, .badge) { overflow-wrap: anywhere; }
+  body { background: var(--color-base-100); color: var(--color-base-content); }
+  pre { white-space: pre; overflow-x: auto; font-size: 13px; line-height: 1.45; }
+  .bar { height: 14px; border-radius: 3px; display: inline-block; vertical-align: middle; }
+  .bar.base { background: var(--color-error); }
+  .bar.fix { background: var(--color-success); background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(255,255,255,.35) 4px 7px); }
+  .alert-soft, .badge-soft { color: var(--color-base-content); }
+  #check [data-feedback] { display: none; }
+  #check .shown[data-feedback] { display: block; }
+  .tbl { min-width: 600px; }
+  #terms td:first-child { min-width: 140px; }
+  .cardbox { border: 1px solid color-mix(in oklab, var(--color-base-content) 25%, transparent); border-radius: 6px; padding: 2px 6px; font-size: 13px; }
+  .cardbox.ran { border: 2px solid var(--color-error); }
+  .cardbox.ran::before { content: "▶ "; }
+  .cardbox.kept { opacity: .75; border-style: dashed; }
+  .cardbox.kept::before { content: "= "; }
+</style>
+</head>
+<body>
+<main class="max-w-4xl mx-auto p-4 sm:p-8 space-y-10">
+
+<header class="space-y-3">
+  <p class="text-sm opacity-80">Debrief · branch <code>sidebar-cards-draw-only-their-changes</code> · 1 commit <code>eb811627</code> on <code>origin/master</code> <code>af989e55</code> · PR #341</p>
+  <h1 class="text-2xl sm:text-3xl font-bold">Debrief: a Sidebar card or Rail cell now draws again only when its own values change</h1>
+  <div role="note" class="alert alert-soft alert-success">
+    <div>
+      <p><strong>Did the work do what was asked?</strong> Yes. A Topic card and a Board Session card now get their card Environment in their state, so their <code>Equatable</code> check stops the body when their own values did not change. A Rail cell is now <code>Equatable</code> too. With 8 Topics (the e2e row) and 10 Topics (the Swift test), one Pane title change now runs 1 <code>TopicCard</code> body, not one for each card.</p>
+      <p class="mt-2"><strong>What differs:</strong> nothing from what was asked. The agent made 3 small decisions with no human approval (see <a class="link" href="#asked">the table</a>). The search for other wide reads found one more card, <code>EnvironmentCardView</code>, which this work does not change.</p>
+    </div>
+  </div>
+  <p>This is fix B of the research <em>“Does the Sidebar redraw on every tmux Session change?”</em> (section 3), started from Vadim's report that the Sidebar draws again on any tmux Session change. There is no brief and no planning page. The sources are the kickoff text, the research, and the common rules of the four fixes.</p>
+</header>
+
+<section class="space-y-3" id="terms">
+  <h2 class="text-xl font-bold">Four terms carry the page</h2>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Term</th><th>What it is</th><th>Unit</th></tr></thead>
+    <tbody>
+      <tr><td>Board build</td><td><code>WorkspaceStore.board</code> is built again when a value it read changes, for example a Pane title in <code>windows</code>. Each build gives the parent views new card values.</td><td>builds</td></tr>
+      <tr><td>Body run</td><td>SwiftUI runs a view's <code>body</code>. <code>BodyCount.tick("&lt;name&gt;")</code> counts each run while Diagnostics is on. The counted names here: <code>Board</code> (the full Sidebar's Board list), <code>TopicCard</code>, <code>SidebarCard</code> (the frame inside each card), <code>RailCell</code> (new).</td><td>runs</td></tr>
+      <tr><td>Equatable gate</td><td>A view that is <code>Equatable</code> and marked <code>.equatable()</code>: SwiftUI compares the old and new value and skips the body when they are equal. A read of <code>store.board</code> inside the body makes the view depend on the whole Board, so the gate does not help.</td><td>-</td></tr>
+      <tr><td>Card Environment</td><td><code>BoardModel.cardEnvironment</code>: the Environment that each card names while more than one Shown Environment is in the Board (ADR 0141), else <code>nil</code>.</td><td>-</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="space-y-3" id="change">
+  <h2 class="text-xl font-bold">A card reads its card Environment from its state, not from the Board, so one change draws one card</h2>
+  <p>The same scenario on each side: 5 Topic cards, and a Pane title changes in Topic 3. Thick border with ▶: the body runs. Dashed with =: the Equatable gate skips it.</p>
+  <div class="grid sm:grid-cols-2 gap-4">
+    <div class="card card-border"><div class="card-body p-4 space-y-2">
+      <h3 class="font-bold">Before (base)</h3>
+      <p class="text-sm">Pane title → Board build → each <code>TopicCard.body</code> reads <code>store.board.cardEnvironment</code>, so each card depends on the Board.</p>
+      <div class="flex flex-wrap gap-1">
+        <span class="cardbox ran">Topic 1</span><span class="cardbox ran">Topic 2</span><span class="cardbox ran">Topic 3</span><span class="cardbox ran">Topic 4</span><span class="cardbox ran">Topic 5</span>
+      </div>
+      <p class="text-sm">5 of 5 bodies run. Rail: <code>RailCell</code> is not Equatable, so each cell runs on each build (inferred: it had no counter).</p>
+    </div></div>
+    <div class="card card-border"><div class="card-body p-4 space-y-2">
+      <h3 class="font-bold">After (this branch)</h3>
+      <p class="text-sm">Pane title → Board build → <code>TopicCardState.environment</code> holds the card Environment, the gate compares the states.</p>
+      <div class="flex flex-wrap gap-1">
+        <span class="cardbox kept">Topic 1</span><span class="cardbox kept">Topic 2</span><span class="cardbox ran">Topic 3</span><span class="cardbox kept">Topic 4</span><span class="cardbox kept">Topic 5</span>
+      </div>
+      <p class="text-sm">1 of 5 bodies runs. Rail: the same is expected through the new <code>RailCell</code> gate (inferred: no check counts the Rail for one change; the probe gives 3.0 RailCell bodies/s on titles over 20 Topics).</p>
+    </div></div>
+  </div>
+<pre class="bg-base-200 rounded-box p-3"><code>  struct TopicCardState: Equatable {               // SidebarCardState.swift:119
++     let environment: CardEnvironment?            // filled from board.cardEnvironment (:145)
+  }
+  TopicCard.body / BoardSessionCard.body           // SidebarView.swift:746, :820, :1117, :1139
+-     store.board.cardEnvironment                  // the whole Board: every card runs
++     state.environment                            // its own state: the gate works
+
+  private struct RailCell&lt;Shown: Equatable, Menu: View&gt;: View, Equatable   // SidebarRail.swift:195
++     let shown: Shown                             // what go and menu read
++     static func == { hint, title, mark, selected, shown }               // :205
++     BodyCount.tick("RailCell")                   // :211
++ private struct RailCardShown: Equatable { state: TopicCardState; steps: CardSteps }   // :188</code></pre>
+  <p><strong>Why a Rail cell compares <code>shown</code>, and not only its title, mark and selection.</strong> The cell keeps two closures, <code>go</code> and <code>menu</code>. SwiftUI cannot compare closures, so the <code>==</code> leaves them out. If the cell compared only what it draws, a skipped body would keep an old menu: for example a Move Up item that is disabled when the card can move again. So <code>shown</code> holds all that the closures read: for a Board card the <code>TopicCardState</code> and its <code>CardSteps</code>, for a Session cell (Sessions mode, or a Session opened under the Bench line) its <code>SessionCardState</code>, for a card of another Environment the <code>EnvironmentCard</code> (<code>SidebarRail.swift:84</code>, <code>:133</code>, <code>:147</code>, <code>:160</code>). Each of the four cell sites now has <code>.equatable()</code> (<code>:88</code>, <code>:137</code>, <code>:150</code>, <code>:168</code>).</p>
+</section>
+
+<section class="space-y-3" id="asked">
+  <h2 class="text-xl font-bold">Each asked item is done</h2>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>ID</th><th>Asked (source)</th><th>Status</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td>A1</td><td>“TopicCard is Equatable, but its body reads store.board.cardEnvironment … Move what the card needs into its state (TopicCardState)” (kickoff)</td><td>✓ done</td><td><code>SidebarCardState.swift:119</code>, <code>:145</code>; <code>SidebarView.swift:746</code>, <code>:820</code></td></tr>
+      <tr><td>A2</td><td>“the Board Session card does the same” (kickoff)</td><td>✓ done</td><td><code>SidebarView.swift:1117</code>, <code>:1139</code>. It reads <code>state.environment</code> of its <code>TopicCardState</code>.</td></tr>
+      <tr><td>A3</td><td>“Look for other store.board or wide store reads inside card and row bodies” (kickoff)</td><td>✓ done: one found, written down, not changed (common rules: “Do only your fix”)</td><td><code>EnvironmentCardView.swift:55</code> reads <code>store.board.steps</code> in its menu. See <a class="link" href="#left">what is not done</a>. The No Topic Session card already had the Environment in its state (<code>SidebarCardState.swift:97</code>).</td></tr>
+      <tr><td>A4</td><td>“check the Rail's RailCell for the same pattern (add a BodyCount tick if needed)” (kickoff)</td><td>✓ done. <span class="badge badge-soft badge-warning">agent decision</span> the <code>shown</code> value</td><td><code>SidebarRail.swift:188-211</code></td></tr>
+      <tr><td>A5</td><td>“extend perf:redraw … a pane title change in one Topic's Pane, with 8+ Topics, runs at most 2 TopicCard bodies (and few SidebarCard bodies)” (kickoff)</td><td>✓ done. <span class="badge badge-soft badge-warning">agent decision</span> SidebarCard limit 3</td><td><code>perf_redraw.py:245-266</code> (8 Topics), <code>catalogue.json:204</code> (the proves text). No new check: the row is in the one <code>perf:redraw</code> check, as its limit of 1 requires.</td></tr>
+      <tr><td>A6</td><td>“Plus a Swift test where one fits” (kickoff)</td><td>✓ done. <span class="badge badge-soft badge-warning">agent decision</span> SidebarCard limit 2</td><td><code>SidebarRenderingTests.swift:172</code>, 10 Topics: TopicCard ≤ 1, SidebarCard ≤ 2</td></tr>
+      <tr><td>A7</td><td>“Measure before and after with the probe … at least 2 runs each … say how loaded it was” (common rules)</td><td>✓ done</td><td><a class="link" href="#numbers">The numbers</a></td></tr>
+      <tr><td>A8</td><td>“make build, make test must pass, and make verify … plus make verify-gate … Also run the perf suite” (common rules)</td><td>✓ done, with one known flake</td><td><a class="link" href="#evidence">The evidence</a></td></tr>
+      <tr><td>A9</td><td>“The PR is behavioural” (kickoff); one fix, one PR (common rules)</td><td>✓ done</td><td>PR #341, one commit</td></tr>
+    </tbody>
+  </table></div>
+  <details class="collapse collapse-arrow bg-base-200"><summary class="collapse-title font-semibold">Why the two SidebarCard limits differ (2 in the Swift test, 3 in the e2e row)</summary>
+    <div class="collapse-content text-sm space-y-2">
+      <p>A first version of the Swift test had a SidebarCard limit of 1. It failed with <code>{"TopicCard": 1, "SidebarCard": 2, "Board": 2, …}</code>: the one change built the Board twice, and the changed card ran its SidebarCard once for each build. So the limit is 2.</p>
+      <p>In the e2e row, each change reads tmux twice and each read can build the Board, and the No Topic card that the sandbox opens can draw too. So the row allows 2 TopicCard and 3 SidebarCard bodies. Its run on the fix gave 1 and 2.</p>
+    </div>
+  </details>
+</section>
+
+<section class="space-y-3" id="numbers">
+  <h2 class="text-xl font-bold">TopicCard bodies per second fall about 10 times on a title change, SidebarCard bodies about 6 times; CPU falls less, because the Board is still built</h2>
+  <p>The probe of the research: Debug build, sandbox tmux, 20 Topics with 2 Windows each, 3 fake Agents, 15 s per row, Diagnostics on. 2 runs per side, back to back (base, base, fix, fix), not interleaved. Median CPU % of one core, runs in brackets.</p>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Layout, scenario</th><th>CPU, base</th><th>CPU, fix</th><th>TopicCard/s base → fix</th><th>SidebarCard/s base → fix</th><th>RailCell/s fix</th></tr></thead>
+    <tbody>
+      <tr><td>Full Sidebar, title</td><td><span class="bar base" style="width:86px"></span> 17.1 (16.1, 18.0)</td><td><span class="bar fix" style="width:74px"></span> 14.7 (14.9, 14.4)</td><td><strong>40.8 → 3.8</strong></td><td><strong>43.8 → 6.8</strong></td><td>-</td></tr>
+      <tr><td>Full Sidebar, status</td><td><span class="bar base" style="width:53px"></span> 10.5 (10.9, 10.1)</td><td><span class="bar fix" style="width:46px"></span> 9.1 (9.1, 9.1)</td><td>19.8 → 1.4</td><td>21.2 → 2.8</td><td>-</td></tr>
+      <tr><td>Full Sidebar, idle</td><td><span class="bar base" style="width:18px"></span> 3.6 (3.9, 3.3)</td><td><span class="bar fix" style="width:16px"></span> 3.2 (3.1, 3.2)</td><td>0 → 0</td><td>0 → 0</td><td>-</td></tr>
+      <tr><td>Rail, title</td><td><span class="bar base" style="width:59px"></span> 11.7 (11.9, 11.5)</td><td><span class="bar fix" style="width:44px"></span> 8.8 (7.7, 9.9)</td><td>-</td><td>-</td><td>3.0</td></tr>
+      <tr><td>Rail, status</td><td><span class="bar base" style="width:38px"></span> 7.6 (7.8, 7.4)</td><td><span class="bar fix" style="width:32px"></span> 6.4 (6.3, 6.5)</td><td>-</td><td>-</td><td>1.4</td></tr>
+      <tr><td>Rail, idle</td><td><span class="bar base" style="width:12px"></span> 2.4 (2.4, 2.3)</td><td><span class="bar fix" style="width:14px"></span> 2.8 (2.1, 3.5)</td><td>-</td><td>-</td><td>0</td></tr>
+    </tbody>
+  </table></div>
+  <p>The bars are to scale: 5 px for each 1 % of a core. Red with no stripes is base, green with stripes is the fix.</p>
+  <div role="note" class="alert alert-soft alert-warning"><div class="text-sm space-y-1">
+    <p><strong>Trust the body counts more than the CPU.</strong> The Board list body ran 2.0 times per second for titles and 0.8 to 0.9 for Status on both sides (full Sidebar), so the same work started on both sides. The Mac load average was 70 to 230 during the runs, with other agents' builds and e2e runs, and the runs were not interleaved. The CPU runs do not overlap in the title rows, but two runs per side cannot rule out a change of load between the base runs and the fix runs.</p>
+    <p>Base had no <code>RailCell</code> counter, so the base Rail count is not known (inferred: every cell on each Board build).</p>
+    <p>Most of the CPU that is left is inferred, not profiled: the Board build itself, the parent bodies that compute a <code>topicCardState</code> for every card on each build, and the two tmux reads for each change (fixes A and C of the research).</p>
+  </div></div>
+</section>
+
+<section class="space-y-3" id="evidence">
+  <h2 class="text-xl font-bold">The Swift test and the e2e row fail on base and pass on the fix</h2>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Check</th><th>Base</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr><td><code>SidebarRenderingTests.testAPaneTitleChangeInOneTopicRunsOnlyThatTopicsCard</code>, 10 Topics, one title change</td><td>✗ FAIL: TopicCard 27, SidebarCard 57</td><td>✓ PASS: TopicCard 1, SidebarCard 2</td></tr>
+      <tr><td><code>perf_redraw</code> row <code>a_pane_title_change_draws_only_its_topics_card</code>, 8 Topics, real sandbox tmux</td><td>✗ FAIL: TopicCard 16, SidebarCard 17</td><td>✓ PASS: TopicCard 1, SidebarCard 2</td></tr>
+    </tbody>
+  </table></div>
+  <ul class="list-disc pl-6 space-y-1">
+    <li><code>make build</code>: passed.</li>
+    <li><code>make test</code>: passed, except <code>SidebarPagerTests.testASwipeAndAModeCommitRunNoCardBodiesWhileNewContentStillReachesItsPage</code>. That is a known open flake (issue #291, “Flaky: SidebarPagerTests…”). It passed alone 3 of 3 times, and with <code>SidebarRenderingTests</code> serially, and it does not use the changed views.</li>
+    <li><code>make verify</code>: 37 suites, all passed. <code>make verify-gate</code>: passed (full run <code>20261223-163825-bcb81d</code>).</li>
+    <li><code>make verify SUITE=perf_redraw</code>: passed. The load was 233.6, so the suite did not judge its times, only its counts.</li>
+    <li>CI on PR #341: pending when this page was written.</li>
+  </ul>
+</section>
+
+<section class="space-y-3" id="unasked">
+  <h2 class="text-xl font-bold">Two small changes no item asked for</h2>
+  <ul class="list-disc pl-6 space-y-1">
+    <li>In <code>boardCell</code>, <code>board.steps(of:)</code> is read once into <code>steps</code> and given to the menu and to <code>RailCardShown</code> (<code>SidebarRail.swift:158</code>). The Rail gate needs the steps as a value, so this is part of A4, not a tidying.</li>
+    <li>The docstring of <code>perf_redraw.py</code> and the <code>proves</code> text of <code>perf:redraw</code> now name the Pane title (<code>catalogue.json:204</code>).</li>
+  </ul>
+</section>
+
+<section class="space-y-3" id="rejected">
+  <h2 class="text-xl font-bold">Comparing only what a Rail cell draws was rejected, because its menu could then go stale</h2>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Option for the Rail cell</th><th>Bodies on one change</th><th>Menu and click correct?</th></tr></thead>
+    <tbody>
+      <tr class="bg-success/10"><td><strong>Chosen:</strong> compare hint, title, mark, selection and <code>shown</code></td><td>✓ only the changed cell</td><td>✓ a change to what the menu reads draws the cell again</td></tr>
+      <tr><td>Compare hint, title, mark and selection only</td><td>✓ even fewer</td><td>✗ a skipped cell keeps old closures: Move Up/Down or Bench items could show an old state</td></tr>
+      <tr><td>Keep <code>RailCell</code> not Equatable</td><td>✗ every cell on each Board build</td><td>✓</td></tr>
+    </tbody>
+  </table></div>
+  <p>The research's other fixes (A: keep volatile fields out of the Board's inputs; C: one tmux read for each change; D: no Sessions page build off screen) are not alternatives to B. They are other PRs.</p>
+</section>
+
+<section class="space-y-3" id="glossary">
+  <h2 class="text-xl font-bold">No glossary term and no ADR changes</h2>
+  <p>The work uses the terms of <code>CONTEXT.md</code> (Board, Board Session, Shown Environment, Sidebar rail, Diagnostics) as they are. It follows ADR 0141 (each card names its Environment) and does not change it.</p>
+</section>
+
+<section class="space-y-3" id="rollback">
+  <h2 class="text-xl font-bold">A revert undoes all of it</h2>
+  <p><code>git revert</code> of the squash commit brings back the base behaviour. Nothing is stored or migrated, so nothing stays behind. After a revert, the new Swift test and the e2e row fail, as they did on base, so remove them with the revert.</p>
+</section>
+
+<section class="space-y-3" id="merge">
+  <h2 class="text-xl font-bold">Look first: CI is still pending; every other axis is green</h2>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Axis or signal</th><th>Value</th><th>Source</th></tr></thead>
+    <tbody>
+      <tr><td>Size</td><td>6 files, +111 −15</td><td>measured</td></tr>
+      <tr><td>Sensitive paths</td><td>none</td><td>measured</td></tr>
+      <tr><td>CI checks</td><td>pending at the time of the page (<code>test</code>, <code>test-scripts</code>, <code>test-linux</code>)</td><td>measured</td></tr>
+      <tr><td>Coverage report</td><td>none</td><td>measured</td></tr>
+      <tr><td>🎯 Kind</td><td>behavioural, no tidying that the behaviour does not need</td><td>judged</td></tr>
+      <tr><td>🚪 Door</td><td>two-way</td><td>judged</td></tr>
+      <tr><td>💥 Blast radius</td><td>Sidebar drawing: the full Sidebar's cards and the Rail's cells</td><td>judged</td></tr>
+      <tr><td>🔒 Security</td><td>none</td><td>judged</td></tr>
+      <tr><td>🔬 Verification</td><td>gap: CI pending. Local evidence covers each changed behaviour: the Swift test, the e2e row, <code>make verify</code></td><td>judged</td></tr>
+      <tr><td>⚠️ High-risk item</td><td>none. A card that skips a body it needs would show an old value; the 37 e2e suites drive the cards and the Rail and passed</td><td>judged</td></tr>
+      <tr><td>Error detection</td><td>no error path changes, and the diff swallows no error. A stale card would be visible to the user; the new counts would catch a return of the wide redraw</td><td>judged</td></tr>
+      <tr><td>↩️ Reversible</td><td>yes, a revert undoes all of it</td><td>judged</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>Verdict: 👀 look first: CI is pending.</strong> When the three CI checks are green, no reason is left, and the change is ✅ rather safe. The three agent decisions are inside the asked items and change no asked behaviour.</p>
+</section>
+
+<section id="check" class="space-y-4">
+  <h2 class="text-xl font-bold">Check yourself</h2>
+  <p>Make sure you understand it well enough before you decide.</p>
+  <div class="card card-border"><div class="card-body">
+    <p><strong>Q1.</strong> Local and one Host are both shown. A Pane title changes in a Local Topic. Which cards run their body?</p>
+    <div class="flex flex-col gap-1" data-q="Q1">
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="0">Only the changed Topic's card</button>
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="1">The changed Topic's card, and each card of the Host too</button>
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="0">Every card, as on base</button>
+    </div>
+    <p data-feedback="right" class="text-sm">Right. <code>EnvironmentCardView</code> reads <code>store.board.steps</code> and is not Equatable, so each Board build likely still runs the cards of the other Environment (inferred from the code, not measured). See “What is not done”.</p>
+    <p data-feedback="wrong" class="text-sm">Not quite. Local cards are gated now, but the cards of another Environment are not. See <a class="link" href="#left">what is not done</a>. <button class="btn btn-xs" onclick="window.lavish?.queue?.({queueKey:'check-Q1', text:'The section on what is not done did not teach this'})">Section did not teach this</button></p>
+  </div></div>
+  <div class="card card-border"><div class="card-body">
+    <p><strong>Q2.</strong> In the Swift test, one title change runs 1 TopicCard body but 2 SidebarCard bodies. Why 2?</p>
+    <div class="flex flex-col gap-1" data-q="Q2">
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="0">A second card draws because it is next to the changed card</button>
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="1">The change builds the Board twice, and the changed card runs its SidebarCard once for each build</button>
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="0">The Rail draws the same card a second time</button>
+    </div>
+    <p data-feedback="right" class="text-sm">Right. The test counted Board 2. See “Each asked item is done”.</p>
+    <p data-feedback="wrong" class="text-sm">Not quite. See <a class="link" href="#asked">why the two limits differ</a>. <button class="btn btn-xs" onclick="window.lavish?.queue?.({queueKey:'check-Q2', text:'The asked items section did not teach this'})">Section did not teach this</button></p>
+  </div></div>
+  <div class="card card-border"><div class="card-body">
+    <p><strong>Q3.</strong> Why does a Rail cell compare its <code>shown</code> value, and not only its title, mark and selection?</p>
+    <div class="flex flex-col gap-1" data-q="Q3">
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="0">So that SwiftUI can compare its closures</button>
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="1">Its menu and click read more than it draws; without <code>shown</code>, a skipped cell could keep an old menu</button>
+      <button class="btn btn-sm btn-ghost justify-start h-auto text-left" data-right="0">To count its body with BodyCount</button>
+    </div>
+    <p data-feedback="right" class="text-sm">Right. See “A card reads its card Environment from its state”.</p>
+    <p data-feedback="wrong" class="text-sm">Not quite. The closures are left out of <code>==</code>; <code>shown</code> holds what they read. See <a class="link" href="#change">the change</a>. <button class="btn btn-xs" onclick="window.lavish?.queue?.({queueKey:'check-Q3', text:'The change section did not teach this'})">Section did not teach this</button></p>
+  </div></div>
+</section>
+<script>
+  document.querySelectorAll('#check [data-q]').forEach(group => {
+    group.querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
+      const card = group.parentElement;
+      card.querySelectorAll('[data-feedback]').forEach(f => f.classList.remove('shown'));
+      card.querySelector('[data-feedback="' + (button.dataset.right === '1' ? 'right' : 'wrong') + '"]').classList.add('shown');
+    }));
+  });
+</script>
+
+<section class="space-y-3" id="left">
+  <h2 class="text-xl font-bold">What is not done, and the follow-ups</h2>
+  <ul class="list-disc pl-6 space-y-1">
+    <li><code>EnvironmentCardView</code> (<code>EnvironmentCardView.swift:55</code>) reads <code>store.board.steps</code> inside its menu and is not Equatable. With two Shown Environments, each Board build then likely still runs every card of the other Environment (inferred from the code, not measured; the runs would show as SidebarCard bodies). The same change as A1 (the steps in its value, and an Equatable gate) would fix it.</li>
+    <li>The parent bodies (<code>BoardSection.listCard</code> under <code>boardList</code>, <code>SidebarView.swift:343</code>, and <code>SidebarRail.boardCell</code>, <code>SidebarRail.swift:157</code>, called from the Rail's body) still compute a <code>topicCardState</code> for every card on each Board build. That is most of the CPU that is left (inferred). Fixes A and C of the research remove the triggers and the second tmux read.</li>
+    <li>CI on PR #341 must go green before the merge.</li>
+    <li>A small error in the diff: the new docstring of <code>TopicCardState.environment</code> (<code>SidebarCardState.swift:118</code>) says “ADR 0143”, copied from <code>SessionCardState</code>. For a Topic card the ADR is 0141. A one-word fix before the merge.</li>
+  </ul>
+</section>
+
+</main>
+</body>
+</html>
