@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Debrief: typing in a tmux Session builds no Board</title>
+<script>
+  const q = matchMedia('(prefers-color-scheme: dark)');
+  const set = () => document.documentElement.dataset.theme = q.matches ? 'dark' : 'light';
+  set(); q.addEventListener('change', set);
+</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/daisyui.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/themes.css">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.2.4/dist/index.global.js"></script>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  :where(p, h1, h2, h3, li, td, th, .badge) { overflow-wrap: anywhere; }
+  body { background: var(--color-base-100); color: var(--color-base-content); }
+  pre { white-space: pre; overflow-x: auto; font-size: 13px; line-height: 1.45; }
+  .bar { height: 14px; border-radius: 3px; display: inline-block; vertical-align: middle; }
+  .bar.base { background: var(--color-error); }
+  .bar.fix { background: var(--color-success); }
+  .bar.fix { background-image: repeating-linear-gradient(45deg, transparent 0 4px, rgba(255,255,255,.35) 4px 7px); }
+  .alert-soft, .badge-soft { color: var(--color-base-content); }
+  #check [data-feedback] { display: none; }
+  #check .shown[data-feedback] { display: block; }
+  .tbl { min-width: 560px; }
+  #terms td:first-child { min-width: 150px; }
+</style>
+</head>
+<body>
+<main class="max-w-4xl mx-auto p-4 sm:p-8 space-y-10">
+
+<header class="space-y-3">
+  <p class="text-sm opacity-80">Debrief · branch <code>typing-does-not-rebuild-board</code> · from <code>origin/master</code> <code>af989e55</code></p>
+  <h1 class="text-2xl sm:text-3xl font-bold">Debrief: typing in a tmux Session no longer builds the Board again</h1>
+  <div role="note" class="alert alert-soft alert-success">
+    <div>
+      <p><strong>Did the work do what was asked?</strong> Yes. Typing in a Session now changes only a per-Session activity value in the store. The Board is not built again, and no card runs its body. Every order by activity still reads the new activity.</p>
+      <p class="mt-2"><strong>What differs:</strong> the same split is also in <code>ShownEnvironment</code>, so typing on a shown Host does not build the Board either. A row in the <code>perf_redraw</code> e2e check guards the real tmux path.</p>
+    </div>
+  </div>
+  <p>This is fix A of the research <em>“Does the Sidebar redraw on every tmux Session change?”</em> (Vadim's report). The kickoff asked for it.</p>
+</header>
+
+<section class="space-y-3" id="terms">
+  <h2 class="text-xl font-bold">Three terms carry the page</h2>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Term</th><th>What it is</th><th>Unit</th></tr></thead>
+    <tbody>
+      <tr><td><code>session_activity</code></td><td>tmux's time of the last key input in a Session. tmux moves it once a second while a Client types, and on each <code>switch-client</code>.</td><td>seconds since 1970</td></tr>
+      <tr><td>Board build</td><td><code>WorkspaceStore.board</code>, an <code>ObservedCache</code> over <code>buildBoard()</code>. It builds again when a value it read changes, such as <code>windows</code>. The probe cannot count builds: BodyCount <code>Board</code> counts runs of the full Sidebar's Board list view. The Swift test proves “no build”.</td><td>builds</td></tr>
+      <tr><td><code>SessionActivity</code></td><td>New: <code>[Session id: activity]</code>, kept by the store apart from <code>windows</code>.</td><td>map</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="space-y-3" id="change">
+  <h2 class="text-xl font-bold">The store keeps the activity apart, so a typed key changes no value that the Board reads</h2>
+  <p>Before, each read put the Windows with their activity in <code>windows</code>. Each second of typing made a new <code>windows</code>, and the Board and every card ran again. Now each read splits the activity off (<code>WorkspaceStore.swift:2673-2675</code>, <code>ShownEnvironment.swift:211-213</code>):</p>
+<pre class="bg-base-200 rounded-box p-3"><code>  apply(snapshot)
+-   if windows != snapshot.windows { windows = snapshot.windows }      // activity inside: changes each second
++   read = snapshot.windows.splitActivity                              // Windows with activity 0, and the map
++   if windows != read.windows { windows = read.windows }              // the Board's input: still while typing
++   if sessionActivity != read.activity { sessionActivity = read.activity }
+
++ windowsWithActivity = windows.withActivity(sessionActivity)          // only for what orders by activity</code></pre>
+  <p>Each reader that orders by activity now reads <code>windowsWithActivity</code>:</p>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Reader</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td>Sessions mode, one list of several Environments (ADR 0143)</td><td><code>WorkspaceStore.swift:1979</code>, <code>:1983</code></td></tr>
+      <tr><td>Palette: Go to…, Add a Session, Windows, Agents</td><td><code>CommandPalette.swift:110</code> (into <code>PaletteCatalog</code> and <code>GoToInput</code>)</td></tr>
+      <tr><td>Go to a Worktree (ADR 0041)</td><td><code>WorkspaceStore.swift:300</code></td></tr>
+      <tr><td>The first Window at attach and in routing</td><td><code>WorkspaceStore.swift:2863</code>, <code>:3085</code></td></tr>
+      <tr><td>Phone and Host API (<code>go_to</code>, wire)</td><td>No change: the publisher reads tmux itself, so its Windows keep their activity</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section class="space-y-3" id="numbers">
+  <h2 class="text-xl font-bold">While a Client types, the full Sidebar runs no card body and uses 16.3 % → 6.3 % of a core</h2>
+  <p>The probe of the research, with a new <code>typing</code> scenario. A sandbox Client is attached to one Topic's Session and types a key each 0.3 s. 20 Topics, 15 s per row, Debug build, Diagnostics on. 3 runs per side, interleaved base, fix, base, fix. The figures are medians (range in brackets). Each run saw 0.7 to 1.0 <code>%subscription-changed</code> per second, so the typing reached tmux on both sides.</p>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Layout, scenario</th><th>CPU, base</th><th>CPU, fix</th><th>TopicCard bodies/s, base → fix</th><th>Board list bodies/s, base → fix</th></tr></thead>
+    <tbody>
+      <tr><td>Full Sidebar, typing</td><td><span class="bar base" style="width:81px"></span> 16.3 % (15.4–18.7)</td><td><span class="bar fix" style="width:32px"></span> 6.3 % (5.1–6.4)</td><td>41.6 → 0</td><td>2.0 → 0</td></tr>
+      <tr><td>Rail, typing</td><td><span class="bar base" style="width:60px"></span> 11.9 % (11.2–12.9)</td><td><span class="bar fix" style="width:27px"></span> 5.3 % (3.9–6.2)</td><td>none counted → 0</td><td>no Board list in the Rail</td></tr>
+      <tr><td>Full Sidebar, idle</td><td><span class="bar base" style="width:21px"></span> 4.1 %</td><td><span class="bar fix" style="width:20px"></span> 3.9 %</td><td>0 → 0</td><td>0 → 0</td></tr>
+      <tr><td>Rail, idle</td><td><span class="bar base" style="width:15px"></span> 2.9 %</td><td><span class="bar fix" style="width:14px"></span> 2.8 %</td><td>0 → 0</td><td>0 → 0</td></tr>
+    </tbody>
+  </table></div>
+  <p>The bars are to scale: 5 px for each 1 % of a core. Red with no stripes is base, green with stripes is the fix.</p>
+  <div role="note" class="alert alert-soft alert-warning"><span>The Mac was very loaded: the 1-minute load average was 80 to 300 during the runs, with other agents' builds and e2e runs. The interleaved order gives both sides the same noise, and the ranges do not overlap. The fix still uses about 2.4 points more than idle while a Client types: inferred, not profiled: most likely the two whole tmux reads per notification, one by the publisher and one by the store (fix C), which this work does not change.</span></div>
+</section>
+
+<section class="space-y-3" id="evidence">
+  <h2 class="text-xl font-bold">A Swift test and an e2e row fail on base and pass on the fix</h2>
+  <ul class="list-disc pl-6 space-y-1">
+    <li><code>SessionsOneListStoreTests.testTypingInASessionBuildsNoBoardAndTheListSettlesByTheNewActivity</code>: activity moves in a Local Session and in a shown Host's Session. The Board observation does not fire, <code>windows</code> does not change, and the list then settles with the new activity order. With the split removed from <code>apply</code>, the test fails.</li>
+    <li><code>perf_redraw</code> row <code>typing_in_a_session_draws_no_card</code>: a PTY Client types into a real sandbox tmux Session. The row checks that <code>session_activity</code> moved at least 2 s, and that no <code>Board</code> or <code>TopicCard</code> body ran. Base app: fails with <code>{'TopicCard': 30, 'Board': 10, …}</code>. Fix: passes.</li>
+    <li><code>make build</code>, <code>make test</code>: pass. <code>make verify</code> and <code>make verify-gate</code>: see the PR.</li>
+    <li>Two wait conditions in <code>testTheOrderStaysWhileOnScreen…</code> read the activity from <code>windows</code>. They now read <code>windowsWithActivity</code>. The assertions stay the same.</li>
+  </ul>
+</section>
+
+<section class="space-y-3" id="rejected">
+  <h2 class="text-xl font-bold">Stopping the watch of session_activity was rejected, because then the orders read stale activity</h2>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Option</th><th>Typing cost</th><th>Orders correct?</th><th>Code</th></tr></thead>
+    <tbody>
+      <tr class="bg-success/10"><td><strong>Chosen:</strong> activity as its own store value</td><td>✓ no Board build. Two tmux reads/s remain</td><td>✓ every reader sees each new value</td><td>small: 1 helper, 2 stores, 6 readers</td></tr>
+      <tr><td>Drop <code>session_activity</code> from the subscription, read it on demand</td><td>✓ no reads at all</td><td>✗ stale until the next other change, unless each reader (palette, Go to…, Sessions settle, Worktree, attach, Host <code>go_to</code>, phone) gets an async read of its own</td><td>large, async in each reader</td></tr>
+    </tbody>
+  </table></div>
+  <p>The tradeoff: the chosen shape still pays for the two whole tmux reads each second while a Client types. Fix C removes half of that. The rejected shape would remove them, but each order would then need a read of its own.</p>
+</section>
+
+<section class="space-y-3" id="unasked">
+  <h2 class="text-xl font-bold">Three changes no item asked for</h2>
+  <ul class="list-disc pl-6 space-y-1">
+    <li><code>ShownEnvironment</code> gets the same split, because the one Board also reads each shown Environment's <code>windows</code> (<code>WorkspaceStore.swift:1420</code>).</li>
+    <li><code>TmuxWindow.sessionActivity</code> becomes <code>var</code> (<code>Tmux.swift:20</code>), so the helper can set it.</li>
+    <li>The <code>perf:redraw</code> catalogue entry now says “and typing draws no card”.</li>
+  </ul>
+</section>
+
+<section class="space-y-3" id="merge">
+  <h2 class="text-xl font-bold">The change is rather safe to merge</h2>
+  <div class="overflow-x-auto"><table class="table table-sm tbl">
+    <thead><tr><th>Axis or signal</th><th>Value</th><th>Source</th></tr></thead>
+    <tbody>
+      <tr><td>🎯 Kind</td><td>behavioural, no tidying mixed in</td><td>judged</td></tr>
+      <tr><td>🚪 Door</td><td>two-way</td><td>judged</td></tr>
+      <tr><td>💥 Blast radius</td><td>store readers: 8 files, +130 −15</td><td>measured</td></tr>
+      <tr><td>🔒 Security</td><td>none, no sensitive paths</td><td>measured</td></tr>
+      <tr><td>🔬 Verification</td><td>verified: Swift test, e2e row, probe</td><td>judged</td></tr>
+      <tr><td>Error detection</td><td>no error path changes. A reader that missed the change would order by 0: the new Swift test and the Sessions tests catch the main reader</td><td>judged</td></tr>
+      <tr><td>↩️ Reversible</td><td>a revert undoes all of it. No data or format changes</td><td>judged</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>Rollback:</strong> <code>git revert</code> of the squash commit. Nothing is stored, so nothing stays behind.</p>
+</section>
+
+<section id="check" class="space-y-4">
+  <h2 class="text-xl font-bold">Check yourself</h2>
+  <p>Make sure you understand it well enough before you decide.</p>
+  <div class="card card-border"><div class="card-body">
+    <p><strong>Q1.</strong> A Client types in Session A for a minute. Then the user opens Go to…. What order does Go to… use for A?</p>
+    <div class="flex flex-col gap-1" data-q="Q1">
+      <button class="btn btn-sm btn-ghost justify-start" data-right="0">A's activity from the last read before the typing</button>
+      <button class="btn btn-sm btn-ghost justify-start" data-right="1">A's new activity, from <code>sessionActivity</code></button>
+      <button class="btn btn-sm btn-ghost justify-start" data-right="0">0 for every Session, because <code>windows</code> holds no activity</button>
+    </div>
+    <p data-feedback="right" class="text-sm">Right. The palette reads <code>windowsWithActivity</code>, which puts the latest activity back. See “The store keeps the activity apart”.</p>
+    <p data-feedback="wrong" class="text-sm">Not quite. The store still reads tmux each second and keeps the activity map current. See <a class="link" href="#change">the change</a>. <button class="btn btn-xs" onclick="window.lavish?.queue?.({queueKey:'check-Q1', text:'Section 2 did not teach this'})">Section did not teach this</button></p>
+  </div></div>
+  <div class="card card-border"><div class="card-body">
+    <p><strong>Q2.</strong> While a Client types, the fix still uses about 2.4 points of a core more than idle. Why?</p>
+    <div class="flex flex-col gap-1" data-q="Q2">
+      <button class="btn btn-sm btn-ghost justify-start" data-right="0">The cards still draw, but faster</button>
+      <button class="btn btn-sm btn-ghost justify-start" data-right="1">tmux still notifies, and the publisher and the store each read tmux again</button>
+      <button class="btn btn-sm btn-ghost justify-start" data-right="0">The Rail draws its cells on each key</button>
+    </div>
+    <p data-feedback="right" class="text-sm">Right. That is fix C's part. See “While a Client types…”.</p>
+    <p data-feedback="wrong" class="text-sm">Not quite. No body runs, and the notification and the two reads remain. See <a class="link" href="#numbers">the numbers</a>. <button class="btn btn-xs" onclick="window.lavish?.queue?.({queueKey:'check-Q2', text:'Section 3 did not teach this'})">Section did not teach this</button></p>
+  </div></div>
+  <div class="card card-border"><div class="card-body">
+    <p><strong>Q3.</strong> Someone types in a Session on a shown Host, not on Local. Is the Board built again?</p>
+    <div class="flex flex-col gap-1" data-q="Q3">
+      <button class="btn btn-sm btn-ghost justify-start" data-right="0">Yes, only Local's store has the split</button>
+      <button class="btn btn-sm btn-ghost justify-start" data-right="1">No, <code>ShownEnvironment</code> has the same split</button>
+      <button class="btn btn-sm btn-ghost justify-start" data-right="0">No, because a shown Host sends no changes</button>
+    </div>
+    <p data-feedback="right" class="text-sm">Right. See “Three changes no item asked for”.</p>
+    <p data-feedback="wrong" class="text-sm">Not quite. See <a class="link" href="#unasked">the unasked changes</a>. <button class="btn btn-xs" onclick="window.lavish?.queue?.({queueKey:'check-Q3', text:'Section 6 did not teach this'})">Section did not teach this</button></p>
+  </div></div>
+</section>
+<script>
+  document.querySelectorAll('#check [data-q]').forEach(group => {
+    group.querySelectorAll('button').forEach(button => button.addEventListener('click', () => {
+      const card = group.parentElement;
+      card.querySelectorAll('[data-feedback]').forEach(f => f.classList.remove('shown'));
+      card.querySelector('[data-feedback="' + (button.dataset.right === '1' ? 'right' : 'wrong') + '"]').classList.add('shown');
+    }));
+  });
+</script>
+
+<section class="space-y-3" id="left">
+  <h2 class="text-xl font-bold">What is not done, and the follow-ups</h2>
+  <ul class="list-disc pl-6 space-y-1">
+    <li>Two whole tmux reads per notification remain (fix C, another PR).</li>
+    <li>With several Environments shown, the Sessions list cache still reads the activity, so (inferred, not measured) <code>SessionsSection</code> runs again each second while a Client types. Its order does not move, because the list keeps its frozen order. With one Environment shown, it reads no activity.</li>
+    <li>Titles and Agent Status still build the whole Board and run every card (fix B, another PR).</li>
+  </ul>
+</section>
+
+</main>
+</body>
+</html>
