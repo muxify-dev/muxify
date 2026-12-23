@@ -79,7 +79,7 @@ final class SessionsOneListStoreTests: XCTestCase {
         other.tmux.newSession("e")
         try other.tmux.touchSession("e", at: 200)
         await app.until("Hetzner's new Session did not come: \(list(of: app))") { list(of: app).count == 5 }
-        await app.until("a's activity did not come") { app.store.sessions.first { $0.name == "a" }?.windows.first?.sessionActivity == 100 }
+        await app.until("a's activity did not come") { app.store.windowsWithActivity.contains { $0.sessionName == "a" && $0.sessionActivity == 100 } }
         XCTAssertEqual(list(of: app), ["c@Local", "b@Hetzner", "a@Local", "d@Hetzner", "e@Hetzner"],
                        "a keeps its place, and the new e goes at the end")
 
@@ -89,11 +89,34 @@ final class SessionsOneListStoreTests: XCTestCase {
 
         try other.tmux.touchSession("d", at: 300)
         await app.until("d's activity did not come") {
-            app.store.shownEnvironments.contains { $0.windows.contains { $0.sessionName == "d" && $0.sessionActivity == 300 } }
+            app.store.shownEnvironments.contains { $0.windowsWithActivity.contains { $0.sessionName == "d" && $0.sessionActivity == 300 } }
         }
         XCTAssertEqual(list(of: app).last, "d@Hetzner", "d keeps its place while the list is on screen")
         NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
         XCTAssertEqual(list(of: app).first, "d@Hetzner", "coming back to Muxify settles the list")
+    }
+
+    /// tmux moves `session_activity` each second while a Client types in a Session. That builds no Board, in this
+    /// Environment or in a shown one, and the list still settles by the new activity.
+    func testTypingInASessionBuildsNoBoardAndTheListSettlesByTheNewActivity() async throws {
+        let (app, other) = try await twoEnvironments()
+        let windows = (app.store.windows, app.store.shownEnvironments.map(\.windows))
+        var changed = false
+        withObservationTracking { _ = app.store.board } onChange: { changed = true }
+
+        try app.tmux.touchSession("a", at: 100)
+        try other.tmux.touchSession("d", at: 300)
+        await app.until("the activity did not come") {
+            app.store.windowsWithActivity.contains { $0.sessionName == "a" && $0.sessionActivity == 100 }
+                && app.store.shownEnvironments.contains { $0.windowsWithActivity.contains { $0.sessionName == "d" && $0.sessionActivity == 300 } }
+        }
+        XCTAssertFalse(changed, "typing in a Session built the Board again")
+        XCTAssertEqual(app.store.windows, windows.0, "typing changed the Windows")
+        XCTAssertEqual(app.store.shownEnvironments.map(\.windows), windows.1, "typing changed the shown Environment's Windows")
+
+        app.store.sidebarMode = .board
+        app.store.sidebarMode = .sessions
+        XCTAssertEqual(list(of: app), ["d@Hetzner", "a@Local", "c@Local", "b@Hetzner"], "the list settles by the new activity")
     }
 
     func testAPressOnAnotherEnvironmentsSessionGoesThereInTheSameWindowAndTheListKeepsItsOrder() async throws {

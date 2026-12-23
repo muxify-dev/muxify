@@ -60,7 +60,12 @@ final class ShownEnvironment {
     }
     /// Called after the contents change, for the store's wait on a Choose Unbenched (ADR 0141).
     @ObservationIgnored var onContentsChange: (() -> Void)?
+    /// The Windows of the last read, each with no Session activity: that is in `sessionActivity`.
     private(set) var windows: [TmuxWindow] = []
+    /// Apart from `windows`, so that typing in one of its Sessions builds no Board.
+    private(set) var sessionActivity = SessionActivity()
+    /// `windows` with the activity of their Sessions, for what puts them in order by activity.
+    var windowsWithActivity: [TmuxWindow] { windows.withActivity(sessionActivity) }
     private(set) var agents: [Agent] = []
     private(set) var state = HostState.connecting(isSlow: false)
     @ObservationIgnored private let scheduler: any Scheduler
@@ -203,7 +208,9 @@ final class ShownEnvironment {
 
     private func apply(_ snapshot: TmuxSnapshot) {
         reached()
-        if windows != snapshot.windows { windows = snapshot.windows }
+        let read = snapshot.windows.splitActivity
+        if windows != read.windows { windows = read.windows }
+        if sessionActivity != read.activity { sessionActivity = read.activity }
         let agents = Agent.list(panes: snapshot.panes, windows: snapshot.windows, ordered: false)
         if self.agents != agents { self.agents = agents }
     }

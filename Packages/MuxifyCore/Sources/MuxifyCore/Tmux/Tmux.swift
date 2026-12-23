@@ -17,7 +17,7 @@ public struct TmuxWindow: Identifiable, Hashable {
     public let isActive: Bool
     public let paneCount: Int
     public let hasBell: Bool
-    public let sessionActivity: Int
+    public var sessionActivity: Int
     /// The active Pane's Agent kind, empty when no Agent reports there.
     public var agent: String
     /// The Window's Browser as last written to its tmux options.
