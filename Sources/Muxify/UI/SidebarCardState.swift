@@ -115,7 +115,7 @@ struct TopicCardState: Equatable {
     let canMoveBenchLineAbove: Bool
     let canMoveBenchLineBelow: Bool
     let changingTopic: Bool
-    /// Its Environment while more than one is shown (ADR 0143).
+    /// Its Environment while more than one is shown (ADR 0141).
     let environment: CardEnvironment?
 }
 
