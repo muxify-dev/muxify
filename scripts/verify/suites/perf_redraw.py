@@ -1,5 +1,5 @@
-"""A move, a scroll or a Git View tab shown again draws only the rows it changes, moving Working marks cost the app no
-CPU, and typing in a Session draws no card.
+"""A move, a scroll, a Git View tab shown again or a Pane title draws only the rows and cards it changes, moving
+Working marks cost the app no CPU, and typing in a Session draws no card.
 
 `counts` reads how often each counted view's body ran since the last reset (`BodyCount` in App/BodyCount.swift). It
 counts only while Diagnostics is on, so the suite turns Diagnostics on once, before any check, and no row changes it.
@@ -27,6 +27,8 @@ BY = 600
 REST = 1.5
 REST_LIMIT = 20
 AGENTS = 4
+# Topic cards on the Board when one Pane's title changes.
+CARDS = 8
 # Seconds of CPU time to read the app's use over. The app reads tmux once a second, so take several reads.
 SPAN = 4
 
@@ -54,6 +56,7 @@ class PerfRedraw(TopicsSidebar):
                     self.a_git_view_tab_shown_again_draws_nothing_and_a_hidden_tabs_rows_are_not_read_out,
                     self.j_in_a_diff_draws_no_diff_row_again_and_a_scroll_draws_only_the_rows_it_shows,
                     self.a_scroll_of_the_bench_draws_no_benched_card_again,
+                    self.a_pane_title_change_draws_only_its_topics_card,
                     self.moving_working_marks_cost_the_app_no_cpu,
                     self.typing_in_a_session_draws_no_card]:
             with self.subTest(row.__name__):
@@ -239,6 +242,31 @@ class PerfRedraw(TopicsSidebar):
             cards, 2,
             'a scroll of %d points in %d steps ran TopicCard.body %d times (%.1f each step) over %d cards, in %.2f s; '
             'bodies each step: %s' % (BY, STEPS, cards, cards / STEPS, BENCHED + 1, scrolled['seconds'], per_step))
+
+    # The Board
+
+    def a_pane_title_change_draws_only_its_topics_card(self):
+        s = self.s
+        project = s.root/'projects/titles'
+        project.mkdir(exist_ok=True)
+        panes = []
+        for number in range(CARDS):
+            topic = 'redraw-title-%d' % number
+            self.write_topic(topic, topic.capitalize(), order=number)
+            sid = self.new_session('titles/' + topic, project, topic=topic)
+            panes.append(s.tmux('display-message', '-p', '-t', sid + ':', '#{pane_id}'))
+        s.wait_rows(lambda rs: all(s.has('topic-redraw-title-%d' % number, rs) for number in range(CARDS)),
+                    'the Board does not show every Topic card')
+        self.at_rest()
+        s.tmux('select-pane', '-t', panes[CARDS // 2], '-T', 'a title of its own')
+        # The app hears the title within tmux's one-second check of its subscription, and builds the Board again.
+        wait(lambda: s.driver('counts')['counts'].get('Board', 0) > 0, 'the title change did not build the Board again',
+             10)
+        counts = self.counts_until_rest()
+        print('perf_redraw: drawn for a pane title change over %d Topic cards: %s' % (CARDS, counts), file=sys.stderr)
+        # Each change reads tmux twice, and each read can build the Board; only the changed card draws again.
+        self.assertLessEqual(counts.get('TopicCard', 0), 2, 'one Pane title drew other Topic cards again: %s' % counts)
+        self.assertLessEqual(counts.get('SidebarCard', 0), 3, 'one Pane title drew other cards again: %s' % counts)
 
     # Working marks: Core Animation moves them (docs/development.md, "Agent marks"). A SwiftUI clock under a Working
     # mark laid out the whole App Window on each tick, and kept the main thread busy almost all the time.

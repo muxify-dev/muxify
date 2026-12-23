@@ -115,6 +115,8 @@ struct TopicCardState: Equatable {
     let canMoveBenchLineAbove: Bool
     let canMoveBenchLineBelow: Bool
     let changingTopic: Bool
+    /// Its Environment while more than one is shown (ADR 0143).
+    let environment: CardEnvironment?
 }
 
 extension WorkspaceStore {
@@ -140,7 +142,7 @@ extension WorkspaceStore {
                               rows: sidebarRowStates(items), boardPresence: boardPresence, canBench: canBench,
                               canMoveBenchLineAbove: card.map { canMoveBenchLine(.above, of: $0) } ?? false,
                               canMoveBenchLineBelow: card.map { canMoveBenchLine(.below, of: $0) } ?? false,
-                              changingTopic: changingTopic)
+                              changingTopic: changingTopic, environment: board.cardEnvironment)
     }
 
     /// The title and Summary of a card on the Board, from the Topic card Formats, or from the Session card Formats for a

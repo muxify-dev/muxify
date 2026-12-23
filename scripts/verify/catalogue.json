@@ -201,6 +201,6 @@
   },
   "perf:redraw": {
     "limit": 1,
-    "proves": "A move, a scroll or a tab shown again draws only the rows it changes, idle marks cost no CPU, and typing draws no card"
+    "proves": "A move, a scroll, a tab shown again or a Pane title draws only the rows and cards it changes, idle marks cost no CPU, and typing draws no card"
   }
 }

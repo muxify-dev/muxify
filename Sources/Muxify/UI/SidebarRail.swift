@@ -81,10 +81,11 @@ struct SidebarRail: View {
                                 ForEach(Array(store.sessions.enumerated()), id: \.element.id) { index, session in
                                     let state = store.sessionCardState(session, showsAllRows: false)
                                     RailCell(hint: index + 1, title: state.formatted.title,
-                                             mark: state.mark, selected: state.holdsSelection,
+                                             mark: state.mark, selected: state.holdsSelection, shown: state,
                                              go: { store.goToSession(session.id) }) { _ in
                                         SessionCardMenu(store: store, state: state).body
                                     }
+                                    .equatable()
                                     .modifier(CellPosition(target: .session(session.id), hovered: $hovered))
                                 }
                             }
@@ -129,10 +130,11 @@ struct SidebarRail: View {
             boardCell(row, hint: nil, board: board)
         } else if case .session(let id) = target, let session = store.sessions.first(where: { $0.id == id }) {
             let state = store.sessionCardState(session, showsAllRows: false)
-            RailCell(hint: nil, title: state.formatted.title, mark: state.mark, selected: state.holdsSelection,
+            RailCell(hint: nil, title: state.formatted.title, mark: state.mark, selected: state.holdsSelection, shown: state,
                      go: { store.goToSession(session.id) }) { _ in
                 SessionCardMenu(store: store, state: state).body
             }
+            .equatable()
         }
     }
 
@@ -142,9 +144,10 @@ struct SidebarRail: View {
         case .card(let row): boardCell(row, hint: hint, board: board)
         case .environmentCard(let card):
             // A card of another shown Environment (ADR 0141): a click goes there in this App Window (ADR 0142).
-            RailCell(hint: hint, title: card.title, mark: card.mark, selected: false, go: { store.go(to: card) }) { _ in
+            RailCell(hint: hint, title: card.title, mark: card.mark, selected: false, shown: card, go: { store.go(to: card) }) { _ in
                 Button("Go to Topic") { store.go(to: card) }
             }
+            .equatable()
         case .benchLine, .noTopicSession: EmptyView()
         }
     }
@@ -152,15 +155,17 @@ struct SidebarRail: View {
     @ViewBuilder
     private func boardCell(_ row: BoardModel.Row, hint: Int?, board: BoardModel) -> some View {
         let state = store.topicCardState(row, titles: board.titles, holdsSelection: row.id == board.activeTopic, showsAllRows: false)
+        let steps = board.steps(of: row.id)
         RailCell(hint: hint, title: state.formatted.title, mark: row.mark, selected: state.holdsSelection,
-                 go: { store.goToTopic(row.id) }) { accessibility in
+                 shown: RailCardShown(state: state, steps: steps), go: { store.goToTopic(row.id) }) { accessibility in
             if case .session(let id) = row.id {
-                BoardSessionMenu(store: store, state: state, boardSession: id, steps: board.steps(of: row.id)).body
+                BoardSessionMenu(store: store, state: state, boardSession: id, steps: steps).body
             } else {
-                let menu = TopicCardMenu(store: store, state: state, steps: board.steps(of: row.id))
+                let menu = TopicCardMenu(store: store, state: state, steps: steps)
                 if accessibility { menu.actions } else { menu.body }
             }
         }
+        .equatable()
     }
 }
 
@@ -179,16 +184,31 @@ private struct CellPosition: ViewModifier {
     }
 }
 
-private struct RailCell<Menu: View>: View {
+/// What the menu of a Board card's cell shows.
+private struct RailCardShown: Equatable {
+    let state: TopicCardState
+    let steps: CardSteps
+}
+
+/// A cell draws again only when what it or its menu shows changed, not on each build of the Board: `go` and `menu`
+/// read only what `shown` holds.
+private struct RailCell<Shown: Equatable, Menu: View>: View, Equatable {
     /// The card key's number; nil for an open card under the Bench line, which has none.
     let hint: Int?
     let title: String
     let mark: CardMark?
     let selected: Bool
+    let shown: Shown
     let go: () -> Void
     @ViewBuilder var menu: (Bool) -> Menu
 
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.hint == rhs.hint && lhs.title == rhs.title && lhs.mark == rhs.mark && lhs.selected == rhs.selected
+            && lhs.shown == rhs.shown
+    }
+
     var body: some View {
+        let _ = BodyCount.tick("RailCell")
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
         Button(action: go) {
             Text(hint.map(String.init) ?? String(title.prefix(1)).uppercased())

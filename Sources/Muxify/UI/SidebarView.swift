@@ -743,7 +743,7 @@ struct TopicCard: View, Equatable {
     /// is not live (ADR 0141).
     private var restingOpacity: Double {
         if list == nil, !topic.isExpanded { return 0.5 }
-        return topic.state == .dormant || topic.state == .empty || store.board.cardEnvironment?.state.isLive == false ? 0.55 : 1
+        return topic.state == .dormant || topic.state == .empty || state.environment?.state.isLive == false ? 0.55 : 1
     }
 
     var body: some View {
@@ -817,7 +817,7 @@ struct TopicCard: View, Equatable {
                    hintTarget: list == nil ? nil : namedTopicID.map { .topic($0) },
                    notes: (topic.isPinned ? ["Pinned"] : []) + (topic.usesRowMarks && topic.isUnread && topic.mark != .unread ? ["unread"] : []) + (topic.idleLabel.map { [$0] } ?? []),
                    summary: list == nil ? "" : formatted.summary, cornerWidth: list == nil ? CardCorner.groupWidth(fontSize) : CardCorner.width(fontSize),
-                   note: topic.note, cornerLabel: settledAge, environment: store.board.cardEnvironment) {
+                   note: topic.note, cornerLabel: settledAge, environment: state.environment) {
             if list != nil || topic.isExpanded {
                 if let label = topic.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
             }
@@ -1114,7 +1114,7 @@ private struct BoardSessionCard: View, Equatable {
 
     var body: some View {
         SidebarCard(isOpen: row.isExpanded, holdsSelection: holdsSelection, mark: row.mark, viewport: TopicCard.viewport,
-                    restingOpacity: isDormant || store.board.cardEnvironment?.state.isLive == false ? 0.55 : 1, identifier: row.id.accessibilityID) {
+                    restingOpacity: isDormant || state.environment?.state.isLive == false ? 0.55 : 1, identifier: row.id.accessibilityID) {
             header
         } content: {
             CardList(blocks: row.sessions.compactMap { session in
@@ -1136,7 +1136,7 @@ private struct BoardSessionCard: View, Equatable {
         CardHeader(title: formatted.title, isOpen: row.isExpanded, mark: row.mark, isPinned: row.isPinned,
                    isBoardSession: true, hintTarget: .boardSession(boardSession),
                    notes: (row.isPinned ? ["Pinned"] : []) + (row.idleLabel.map { [$0] } ?? []),
-                   summary: formatted.summary, environment: store.board.cardEnvironment) {
+                   summary: formatted.summary, environment: state.environment) {
             if let label = row.idleLabel { Text(label).font(fontSize.font(10)).foregroundStyle(.secondary) }
             if !row.isExpanded, row.sessions.flatMap(\.windows).contains(where: \.hasBell) {
                 BellMark()
