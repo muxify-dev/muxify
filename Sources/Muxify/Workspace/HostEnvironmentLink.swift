@@ -396,7 +396,7 @@ final class HostEnvironmentLink: EnvironmentLink {
             inner.stopListening()
             events.send(.featuresChanged)
             events.send(.topics(state.keyedContents))
-            events.send(.changed)
+            events.send(.changed(read: nil))
             noteOwnClient()
             tellOpenConsumer()
             return
@@ -408,7 +408,7 @@ final class HostEnvironmentLink: EnvironmentLink {
             case .session, .server: true
             }
         }) {
-            events.send(.changed)
+            events.send(.changed(read: nil))
         }
         if hadOwnClient, state.server?.ownClient == nil, sawOwnClient {
             // The attachment ended: its master waits for this channel, so the Terminal sees SSH exit only once it closes.
@@ -474,7 +474,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         if sendingEvents, wasServing {
             events.send(.featuresChanged)
             events.send(.topics(TopicContents(records: [])))
-            events.send(.changed)
+            events.send(.changed(read: nil))
         }
     }
 

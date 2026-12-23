@@ -210,6 +210,43 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         XCTAssertEqual(store.windows.map(\.id), ["@3"])
     }
 
+    /// The store takes the read that came with a `changed` as its own: the fake link cannot read, so only the carried
+    /// read can show the new Window.
+    func testAChangedWithItsReadShowsTheReadAndReadsTheServerNoMore() {
+        let link = FakeEnvironmentLink()
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
+        store.startLinkForTesting()
+        link.send(.snapshot(snapshot([window("@1")])))
+
+        link.send(.changed(read: EnvironmentPublisher.SessionsRead(snapshot: snapshot([window("@1"), window("@2", session: "$2")]),
+                                                                    started: .now)))
+        eventually("the store did not show the read of the changed: \(store.windows.map(\.id))") {
+            store.windows.map(\.id) == ["@1", "@2"]
+        }
+    }
+
+    /// A read of the link's that started before the store's last write may not show it: the store reads itself.
+    func testAChangedWhoseReadStartedBeforeTheStoresLastWriteMakesTheStoreReadItself() {
+        let tmux = FakeTmux()
+        _ = tmux.newSession("app")
+        let link = FakeEnvironmentLink.local(tmux: tmux)
+        link.runsRequests = true
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
+        store.startLinkForTesting()
+        eventually("the store does not show the Session") { store.windows.count == 1 }
+        let shown = store.windows
+        let early = EnvironmentPublisher.SessionsRead(snapshot: snapshot(shown + [window("@9", session: "$9")]), started: .now)
+        XCTAssertTrue(store.perform(EnvironmentRequest(.renameWindow(name: "renamed"), target: .window(WindowID(rawValue: shown[0].id)!))))
+        eventually("the request did not end") { !store.changingTopic }
+        final class Reads { var count = 0 }
+        let reads = Reads()
+        link.afterRead = { reads.count += 1 }
+
+        link.send(.changed(read: early))
+        eventually("the store took the read that started before its write") { reads.count > 0 }
+        XCTAssertFalse(store.windows.contains { $0.id == "@9" }, "the store shows the read that started before its write")
+    }
+
     // MARK: - The Host Server's fallback
 
     private let box = RemoteEnvironment(name: "box", host: "box", username: "user")

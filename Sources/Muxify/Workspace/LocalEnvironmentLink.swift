@@ -4,8 +4,9 @@ import MuxifyCore
 
 /// The link to this Mac: the local tmux server through `TmuxConnection`, the local `EnvironmentService`, and the Git
 /// View's reads, run in-process by MuxifyCore's `GitReader`. It serves every feature. The `EnvironmentPublisher` hears the server and the
-/// Topic records, in-process, as the Host Server does on a Host: the store reads the server again when a Session or
-/// the server changed, and takes the records from its Topic events. Nothing polls.
+/// Topic records, in-process, as the Host Server does on a Host: when a read of the publisher finds that a Session or
+/// the server changed, the store takes that read's snapshot as its own read, so one change costs one read of the
+/// server. The store takes the records from the Topic events. Nothing polls.
 @MainActor
 final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     let isOnThisMac = true
@@ -55,19 +56,20 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
     var isListening: Bool { publisher.isRunning }
 
     func startListening() {
-        // A tmux notification makes the store read at once, as the publisher does; what that read of the publisher
-        // finds, the store has already read for. A read that failed shows as the store's own would.
+        // A read that failed shows as the store's own would.
         publisher.start(news: { [weak self] news in
             MainActor.assumeIsolated {
                 switch news {
-                case .heard: self?.events.send(.changed)
+                // The publisher's read that follows tells what changed.
+                case .heard: break
+                case .answersAgain: self?.events.send(.changed(read: nil))
                 case .readFailed(let error): self?.events.send(.unreachable(error))
                 case .focusChanged(let window): self?.events.send(.focusChanged(window: window))
                 case .taken(let window): self?.events.send(.windowTaken(window: window))
                 }
             }
-        }, { [weak self] changes, afterNotification in
-            MainActor.assumeIsolated { self?.receive(changes, readAlready: afterNotification) }
+        }, { [weak self] changes, read in
+            MainActor.assumeIsolated { self?.receive(changes, read: read) }
         })
     }
 
@@ -75,14 +77,19 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         publisher.stop()
     }
 
-    /// Topic events replace the records the store shows; a Session or server event makes it read the server again,
-    /// unless a notification already made it read.
-    private func receive(_ changes: [EnvironmentChange], readAlready: Bool) {
+    /// Topic events replace the records the store shows; a Session or server event comes with the publisher's read,
+    /// stamped as a read of the store's own would be.
+    private func receive(_ changes: [EnvironmentChange], read: EnvironmentPublisher.SessionsRead?) {
         let contents = state.keyedContents
         state.apply(changes)
         if state.keyedContents != contents { events.send(.topics(state.keyedContents)) }
-        if !readAlready, changes.contains(where: { if case .session = $0 { true } else if case .server = $0 { true } else { false } }) {
-            events.send(.changed)
+        if changes.contains(where: { if case .session = $0 { true } else if case .server = $0 { true } else { false } }) {
+            guard let connection, var read else { return events.send(.changed(read: nil)) }
+            let snapshot = connection.stamped(read.snapshot)
+            read.snapshot = snapshot
+            lastCommandLines.withLock { $0 = snapshot.commandLines }
+            conversations.update(snapshot)
+            events.send(.changed(read: read))
         }
     }
 

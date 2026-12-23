@@ -556,7 +556,7 @@ final class HostEnvironment: @unchecked Sendable {
     private func heard(_ news: EnvironmentPublisher.News) {
         let event: FocusEvent
         switch news {
-        case .heard, .readFailed: return
+        case .heard, .answersAgain, .readFailed: return
         case .focusChanged(let window): event = .focusChanged(window: window)
         case .taken(let window): event = .taken(window: window)
         }

@@ -155,6 +155,9 @@ final class ShownEnvironment {
             reached()
         case .snapshot(let snapshot):
             apply(snapshot)
+        case .changed(let read?) where !isReading:
+            // The link's read that found the change: no read of its own.
+            apply(read.snapshot)
         case .changed, .featuresChanged:
             read()
         case .unreachable(let error):
