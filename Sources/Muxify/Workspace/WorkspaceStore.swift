@@ -297,7 +297,7 @@ final class WorkspaceStore {
     /// Goes to the Worktree because a Git View asked to (ADR 0041): the most recent Window with a Pane in it, with
     /// that Pane active, else Go to… on the Worktree's Session Path. Nothing starts until the user picks a row.
     func goToWorktree(_ worktree: Folder) {
-        let window = WorktreeWindow.mostRecent(in: worktree, windows: windows, panes: panes, resolver: folders) {
+        let window = WorktreeWindow.mostRecent(in: worktree, windows: windowsWithActivity, panes: panes, resolver: folders) {
             visits.last(.session(name: $0.sessionName))
         }
         guard let window else {
@@ -1768,7 +1768,12 @@ final class WorkspaceStore {
         if selection != topicSelection { topicSelection = selection }
     }
 
+    /// The Windows of the last read, each with no Session activity: that is in `sessionActivity`.
     private(set) var windows: [TmuxWindow] = []
+    /// Apart from `windows`, so that typing in a Session builds no Board.
+    private(set) var sessionActivity = SessionActivity()
+    /// `windows` with the activity of their Sessions, for what puts them in order by activity.
+    var windowsWithActivity: [TmuxWindow] { windows.withActivity(sessionActivity) }
     /// Agents reporting through their Pane's options (ADR 0004), in tmux order.
     private(set) var agents: [Agent] = []
     private(set) var panes: [TmuxPane] = []
@@ -1970,11 +1975,12 @@ final class WorkspaceStore {
             frozenSessions = nil
             return sessions.map(SessionsListItem.session)
         }
-        let own = SessionsList.Part(environment: ownCardEnvironment, rank: environmentRank(activeEnvironment), sessions: sessions,
+        let own = SessionsList.Part(environment: ownCardEnvironment, rank: environmentRank(activeEnvironment),
+                                    sessions: SessionGroup.groups(of: windowsWithActivity),
                                     isOwn: true, awaitsSessions: windows.isEmpty && !hasNoSessions)
         let others = shownEnvironments.map { shown in
             SessionsList.Part(environment: CardEnvironment(shown), rank: environmentRank(shown.environment),
-                              sessions: SessionGroup.groups(of: shown.windows), isOwn: false, awaitsSessions: shown.awaitsSessions)
+                              sessions: SessionGroup.groups(of: shown.windowsWithActivity), isOwn: false, awaitsSessions: shown.awaitsSessions)
         }
         return SessionsList.build([own] + others, frozen: &frozenSessions)
     }
@@ -2423,6 +2429,7 @@ final class WorkspaceStore {
         pendingAttachment = nil
         readSnapshotPending = false
         windows = []
+        sessionActivity = [:]
         agents = []
         palette.close()
         route(.serverChanged)
@@ -2663,7 +2670,9 @@ final class WorkspaceStore {
         }
         if !changingTopic { rememberTopics(in: snapshot) }
         let unresolvedSelectedWindowID = selectedWindow == nil ? selectedWindowID : nil
-        if windows != snapshot.windows { windows = snapshot.windows }
+        let read = snapshot.windows.splitActivity
+        if windows != read.windows { windows = read.windows }
+        if sessionActivity != read.activity { sessionActivity = read.activity }
         let now = scheduler.now
         pendingOpenings = pendingOpenings.filter { _, opening in
             now < opening.deadline && !snapshot.windows.contains { $0.sessionName == opening.name }
@@ -2851,7 +2860,7 @@ final class WorkspaceStore {
 
     func reattach() {
         if !link.isOnThisMac { reconnectAttempt = 0; transition(to: activeEnvironment); return }
-        guard let target = (selectedWindow ?? Self.initialWindow(in: windows)).map(Target.init) else {
+        guard let target = (selectedWindow ?? Self.initialWindow(in: windowsWithActivity)).map(Target.init) else {
             presentStartSession()
             return
         }
@@ -3073,7 +3082,7 @@ final class WorkspaceStore {
                             records: records, entryWindows: entries, boardSessions: Set(boardSessions.map(\.id)),
                             hasTerminal: terminalRuns,
                             allowAttach: allowAttach, rememberedWindow: snapshot?.lastWindowID.flatMap(WindowID.init(rawValue:)),
-                            initialWindow: Self.initialWindow(in: windows).flatMap { WindowID(rawValue: $0.id) }, now: scheduler.now)
+                            initialWindow: Self.initialWindow(in: windowsWithActivity).flatMap { WindowID(rawValue: $0.id) }, now: scheduler.now)
     }
 
     private func route(_ event: Router.Event, facts: Router.Facts? = nil, target: Target? = nil,

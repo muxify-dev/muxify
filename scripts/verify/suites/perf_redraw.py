@@ -1,5 +1,5 @@
-"""A move, a scroll or a Git View tab shown again draws only the rows it changes, and moving Working marks cost the
-app no CPU.
+"""A move, a scroll or a Git View tab shown again draws only the rows it changes, moving Working marks cost the app no
+CPU, and typing in a Session draws no card.
 
 `counts` reads how often each counted view's body ran since the last reset (`BodyCount` in App/BodyCount.swift). It
 counts only while Diagnostics is on, so the suite turns Diagnostics on once, before any check, and no row changes it.
@@ -10,8 +10,10 @@ Run from the repo root after `make build`:
     python3 -m unittest -v scripts.verify.suites.perf_redraw
 """
 
+import os
 import subprocess
 import sys
+import threading
 import time
 
 from scripts.verify.sandbox import frame, wait, e2e, scaled
@@ -52,7 +54,8 @@ class PerfRedraw(TopicsSidebar):
                     self.a_git_view_tab_shown_again_draws_nothing_and_a_hidden_tabs_rows_are_not_read_out,
                     self.j_in_a_diff_draws_no_diff_row_again_and_a_scroll_draws_only_the_rows_it_shows,
                     self.a_scroll_of_the_bench_draws_no_benched_card_again,
-                    self.moving_working_marks_cost_the_app_no_cpu]:
+                    self.moving_working_marks_cost_the_app_no_cpu,
+                    self.typing_in_a_session_draws_no_card]:
             with self.subTest(row.__name__):
                 try:
                     self.setUp()
@@ -299,3 +302,46 @@ class PerfRedraw(TopicsSidebar):
         # Under SwiftUI's clock the moving marks took tens of percent of a core more than still ones.
         self.assertLess(moving - still, 0.05, 'moving Working marks use %.0f%% of a core, still ones %.0f%%'
                         % (moving * 100, still * 100))
+
+    # Typing: tmux moves a Session's `session_activity` once a second while one of its Clients has key input. The Board
+    # does not read it, so typing to an Agent built the whole Board and ran every card's body each second.
+
+    def typing_in_a_session_draws_no_card(self):
+        s = self.s
+        for number in range(3):
+            topic = 'typing-%d' % number
+            self.write_topic(topic, topic.capitalize(), order=number)
+            sid = self.new_session('beta/' + topic, self.beta, topic=topic)
+        s.wait_rows(lambda rs: all(s.has('topic-typing-%d' % number, rs) for number in range(3)), 'the Topic cards do not show')
+        controller, terminal = os.openpty()
+        client = s.tmux_client(sid, terminal)
+        def stop():
+            client.terminate()
+            client.wait()
+            os.close(terminal)
+            os.close(controller)
+        # Before the Session ends, so its clean-up finds no Client of the check's on it.
+        self.addCleanup(stop)
+        # The Client's output is read, so that it never waits on a full PTY.
+        threading.Thread(target=self.drain, args=(controller,), daemon=True).start()
+        wait(lambda: sid in s.tmux('list-clients', '-F', '#{session_id}').split(), 'the Client did not attach')
+        self.at_rest()
+        activity = lambda: int(s.tmux('display-message', '-p', '-t', sid + ':', '#{session_activity}'))
+        s.driver('counts', reset=True)
+        before, began = activity(), time.monotonic()
+        while time.monotonic() - began < scaled(SPAN):
+            os.write(controller, b'a')
+            # absence: a key each 0.3 s, as a person types.
+            time.sleep(0.3)
+        counts = self.counts_until_rest()
+        moved = activity() - before
+        self.assertGreaterEqual(moved, 2, 'typing for %d s moved session_activity only %d s' % (SPAN, moved))
+        self.assertFalse({'Board', 'TopicCard'} & set(counts), 'typing in a Session drew the Board: bodies %s' % counts)
+
+    @staticmethod
+    def drain(controller):
+        try:
+            while os.read(controller, 4096):
+                pass
+        except OSError:
+            pass
