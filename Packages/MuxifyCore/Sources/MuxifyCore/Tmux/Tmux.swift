@@ -293,6 +293,8 @@ public enum TmuxError: Error, Equatable, CustomStringConvertible, LocalizedError
     case cancelled
     case timedOut
     case notReady
+    /// tmux cut a line of each answer short (`Tmux.readSnapshot`).
+    case cutShort
 
     /// Permission errors and timeouts are not evidence that Sessions are gone.
     public var indicatesNoSessions: Bool {
@@ -318,6 +320,7 @@ public enum TmuxError: Error, Equatable, CustomStringConvertible, LocalizedError
         case .cancelled: return "The Environment connection was closed"
         case .timedOut: return "The tmux command timed out"
         case .notReady: return "Waiting for the SSH connection and remote tmux client"
+        case .cutShort: return "tmux was too slow to give its whole answer"
         }
     }
 }
@@ -405,8 +408,15 @@ public enum Tmux {
     }
 
     /// Reads tmux inventory and the reports for its Codex conversations.
+    ///
+    /// tmux stops a format that takes it more than 100 ms (`FORMAT_TIME_LIMIT`) and drops the rest of its line, which a
+    /// server that a loaded Mac holds back can reach. A cut line would lose its Window, Client or Pane, and the store
+    /// would take a live Window as closed. So each line ends with `lineEnd`, and a read with a line that lacks it reads
+    /// again; when each read is cut, the read fails and the store keeps what it has.
     public static func readSnapshot(using execute: ([String]) throws -> String) throws -> TmuxSnapshot {
-        let output = try execute(snapshotArguments)
+        var output = try execute(snapshotArguments)
+        for _ in 1..<3 where !isWhole(output) { output = try execute(snapshotArguments) }
+        guard isWhole(output) else { throw TmuxError.cutShort }
         let snapshot = parseSnapshot(output)
         let prefixes = CodexReports.prefixes(in: snapshot)
         guard !prefixes.isEmpty else { return snapshot }
@@ -432,6 +442,19 @@ public enum Tmux {
         """
     }
 
+    /// The last field of each line of `snapshotArguments`.
+    static let lineEnd = separator + "end"
+
+    /// Whether tmux gave each line of a `snapshotArguments` answer to its end. A value with a newline, such as a folder's
+    /// name, splits its line in two: text that does not start a new line kind goes on with the line before it.
+    static func isWhole(_ output: String) -> Bool {
+        let lines = output.split(separator: "\n")
+        return lines.indices.allSatisfy { index in
+            lines[index].hasSuffix(lineEnd)
+                || (index + 1 < lines.count && !["W", "C", "P", "S"].contains { lines[index + 1].hasPrefix($0 + separator) })
+        }
+    }
+
     /// Also used by the foreground SSH owner to report the final inventory
     /// before its master closes. No independent SSH probe is needed on exit.
     public static var snapshotArguments: [String] {
@@ -444,9 +467,9 @@ public enum Tmux {
             "#{\(lastWindowOption)}", "#{\(agentOption)}", "#{@muxify_topic}", "#{session_path}", "#{pane_id}", "#{pane_start_command}",
             "#{\(maximizeOption)}", "#{session_created}", "#{window_layout}", "#{@muxify_lock}", "#{@muxify_session_id}",
             "#{window_zoomed_flag}", "#{window_last_flag}", "#{\(tabTitlesOption)}",
-        ].joined(separator: s)
+        ].joined(separator: s) + lineEnd
         let clientFormat = ["C", "#{client_tty}", "#{session_id}", "#{window_id}", "#{client_pid}", "#{client_control_mode}",
-                            "#{client_flags}"].joined(separator: s)
+                            "#{client_flags}"].joined(separator: s) + lineEnd
         let paneFormat = [
             "P", "#{pane_id}", "#{window_id}", "#{pane_current_command}",
             "#{\(agentOption)}", "#{\(agentStatusOption)}", "#{\(agentUnreadOption)}", "#{\(agentConversationOption)}",
@@ -454,13 +477,13 @@ public enum Tmux {
             "#{\(agentLauncherOption)}", "#{\(resumeCommandOption)}", "#{\(resumePIDOption)}", "#{\(agentAdapterOption)}",
             "#{\(agentStartingOption)}",
             "#{\(pendingStartOption)}",
-        ].joined(separator: s)
+        ].joined(separator: s) + lineEnd
 
         return [
             "list-windows", "-a", "-F", windowFormat,
             ";", "list-clients", "-F", clientFormat,
             ";", "list-panes", "-a", "-F", paneFormat,
-            ";", "display-message", "-p", "-F", "S\(s)#{pid}:#{start_time}\(s)#{socket_path}\(s)#{\(BrowserAgentChannel.option)}",
+            ";", "display-message", "-p", "-F", "S\(s)#{pid}:#{start_time}\(s)#{socket_path}\(s)#{\(BrowserAgentChannel.option)}" + lineEnd,
         ]
     }
 

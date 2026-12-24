@@ -76,6 +76,44 @@ final class TmuxServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(try other.run(["show-options", "-wqv", "-t", windowID, Tmux.tabTitlesOption]), "", "no Tab, no option")
     }
 
+    /// tmux stops a format that takes it more than 100 ms and drops the rest of the line, as a server that a loaded Mac
+    /// holds back can. The read must not take that line's Window as gone.
+    func testAReadThatTmuxCutsShortReadsAgainAndKeepsEveryWindow() throws {
+        try other.run(["new-session", "-d", "-s", "work", "-n", "first", "-c", directory.path])
+        try other.run(["new-window", "-d", "-t", "work", "-n", "second"])
+        var reads = 0
+        let snapshot = try Tmux.readSnapshot { arguments in
+            let output = try self.other.run(arguments)
+            reads += 1
+            return reads == 1 ? Self.cutShort(output, window: "second") : output
+        }
+        XCTAssertEqual(snapshot.windows.map(\.name), ["first", "second"])
+        XCTAssertEqual(reads, 2)
+    }
+
+    func testAReadThatTmuxCutsShortEachTimeFails() throws {
+        try other.run(["new-session", "-d", "-s", "work", "-n", "first", "-c", directory.path])
+        XCTAssertThrowsError(try Tmux.readSnapshot { Self.cutShort(try self.other.run($0), window: "first") }) {
+            XCTAssertEqual($0 as? TmuxError, .cutShort)
+        }
+    }
+
+    func testAFolderWithANewlineInItsNameIsNoCutRead() throws {
+        let folder = directory.appendingPathComponent("two\nlines")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try other.run(["new-session", "-d", "-s", "work", "-n", "first", "-c", folder.path])
+        XCTAssertNoThrow(try Tmux.readSnapshot(using: other.run))
+    }
+
+    /// `output` with the line of the Window named `window` stopped after its 13th field, as tmux 3.8 sent it under load.
+    private static func cutShort(_ output: String, window: String) -> String {
+        output.split(separator: "\n", omittingEmptySubsequences: false).map { line in
+            let fields = line.components(separatedBy: Tmux.separator)
+            guard fields.first == "W", fields.count > 13, fields[5] == window else { return String(line) }
+            return fields.prefix(13).joined(separator: Tmux.separator) + Tmux.separator
+        }.joined(separator: "\n")
+    }
+
     func testTheLocalServerIsTheDefaultSocketEvenWhenTMUXNamesAnotherServer() throws {
         try other.run(["new-session", "-d", "-s", "elsewhere"])
         let pid = try other.run(["display-message", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)
