@@ -20,8 +20,12 @@ XCODEBUILD_EXTRA_SETTINGS ?=
 # A test that runs longer than its execution time allowance, 120 s unless it sets its own, fails with xcodebuild's
 # timeout report, and the other tests go on (docs/testing.md). MUXIFY_RUNTIME_DIR keeps every test's Approval rendezvous
 # out of the user's /tmp/muxify-<uid>; a test that needs a socket there names a shorter folder of its own.
+# AG_ASYNC_LAYOUTS=0: SwiftUI's AttributeGraph learns how to compare the values of a view type on a background thread,
+# and until it knows, it takes each new value of that type as changed and runs its body without `==`. In a new test
+# process under load, a card type's layout can come after the test counted the bodies, and every card then runs. With
+# 0, the first comparison builds the layout, so a test that counts bodies sees what the app sees once it has started.
 XCODEBUILD_TEST = env TEST_RUNNER_MUXIFY_REQUIRE_TMUX="$$MUXIFY_REQUIRE_TMUX" TEST_RUNNER_MUXIFY_TEST_TIME_SCALE="$$MUXIFY_TEST_TIME_SCALE" \
-	TEST_RUNNER_MUXIFY_RUNTIME_DIR="$(CURDIR)/build/test-runtime" \
+	TEST_RUNNER_MUXIFY_RUNTIME_DIR="$(CURDIR)/build/test-runtime" TEST_RUNNER_AG_ASYNC_LAYOUTS=0 \
 	xcodebuild -project Muxify.xcodeproj -scheme Muxify -configuration Debug -destination "platform=macOS,arch=arm64" \
 	-derivedDataPath build -clonedSourcePackagesDirPath build/SourcePackages $(XCODEBUILD_SETTINGS) $(XCODEBUILD_EXTRA_SETTINGS) \
 	-test-timeouts-enabled YES -default-test-execution-time-allowance 120 test
