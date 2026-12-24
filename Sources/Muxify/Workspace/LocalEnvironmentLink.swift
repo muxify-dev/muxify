@@ -24,14 +24,15 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         approvals: ApprovalFolders(), ledger: MuxifyPaths(), log: { Diagnostics.report($0) })
 
     /// The first read of the records is now, so a subscriber starts with them and not with an empty list. `server` is
-    /// the app's tmux server; a test gives a throwaway one.
-    init(topics: TopicStore = TopicStore(paths: MuxifyPaths()), server: TmuxServer = .app) {
+    /// the app's tmux server; a test gives a throwaway one, and may give `wholeReadTicks` as `EnvironmentPublisher` takes it.
+    init(topics: TopicStore = TopicStore(paths: MuxifyPaths()), server: TmuxServer = .app,
+         wholeReadTicks: Int = EnvironmentPublisher.ticksPerWholeRead) {
         self.server = server
         // The App Window's Client marker: the publisher's Listener follows the Client that it names.
         let marker = ClientMarker.option(nonce: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
         let publisher = EnvironmentPublisher(server: server, topics: topics, delivery: .main,
                                              startControlClient: ControlClient.start, clientMarker: marker,
-                                             report: Diagnostics.report)
+                                             wholeReadTicks: wholeReadTicks, report: Diagnostics.report)
         self.publisher = publisher
         // A switch runs on the Listener after its Colour Report, so a program that tmux tells of the new colour scheme
         // at the switch gets these colours.

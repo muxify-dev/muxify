@@ -72,6 +72,8 @@ final class ShownEnvironment {
     @ObservationIgnored private var subscription: EnvironmentSubscription?
     @ObservationIgnored private var isReading = false
     @ObservationIgnored private var readsAgain = false
+    /// When the last read it showed started: a read of the link's that started before it shows less, and it drops that.
+    @ObservationIgnored private var lastReadStart: ContinuousClock.Instant?
     @ObservationIgnored private var slow: Scheduled?
     /// Why no Host Server runs, until Try Again starts it again.
     @ObservationIgnored private(set) var unavailable: HostServerUnavailable?
@@ -157,6 +159,8 @@ final class ShownEnvironment {
             apply(snapshot)
         case .changed(let read?) where !isReading:
             // The link's read that found the change: no read of its own.
+            guard read.startedAfter(lastReadStart) else { return }
+            lastReadStart = read.started
             apply(read.snapshot)
         case .changed, .featuresChanged:
             read()
@@ -195,11 +199,14 @@ final class ShownEnvironment {
         let link = self.link
         Task { [weak self] in
             let result: Result<TmuxSnapshot, Error>
+            let started = ContinuousClock.now
             do { result = .success(try await link.snapshot(updating: nil)) } catch { result = .failure(error) }
             guard let self, self.subscription != nil else { return }
             self.isReading = false
             switch result {
-            case .success(let snapshot): self.apply(snapshot)
+            case .success(let snapshot):
+                self.lastReadStart = started
+                self.apply(snapshot)
             case .failure(let error): self.unreached(error)
             }
             if self.readsAgain {

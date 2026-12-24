@@ -2053,6 +2053,9 @@ final class WorkspaceStore {
     @ObservationIgnored private var refreshAgain = false
     /// The link's read that came with the change that asked for `refreshAgain`, for the read again to take.
     @ObservationIgnored private var readAgain: EnvironmentPublisher.SessionsRead?
+    /// When the last read that the store took started. A read of the link's that started before it shows the server
+    /// as it was before that read, so the store drops it, and the read numbers stay in the order the reads started.
+    @ObservationIgnored private var lastTakenReadStart: ContinuousClock.Instant?
     /// Each Pane's `@muxify_agent_status` in the last snapshot, or as the last Read change wrote it, to catch changes.
     @ObservationIgnored private var agentStatuses: [String: String] = [:]
     @ObservationIgnored private var activationObserver: Any?
@@ -2569,6 +2572,8 @@ final class WorkspaceStore {
     /// after that read started, the read may not show the write, and the store reads again itself.
     func refresh(attachIfNeeded: Bool = false, taking read: EnvironmentPublisher.SessionsRead? = nil) {
         guard isLinked, !isTransitioning else { return }
+        // A read older than the last one taken asks for nothing: that read showed what it found.
+        if let read, !read.startedAfter(lastTakenReadStart) { return }
         guard !changingTopic, pendingReads == 0 else {
             refreshDeferred = true
             return
@@ -2596,6 +2601,7 @@ final class WorkspaceStore {
         let link = self.link
         Task { [weak self] in
             let result: Result<TmuxSnapshot, Error>
+            let started = read?.started ?? .now
             if let read {
                 result = .success(read.snapshot)
             } else {
@@ -2615,6 +2621,8 @@ final class WorkspaceStore {
                     self.refresh()
                     return
                 }
+                guard read?.startedAfter(self.lastTakenReadStart) ?? true else { break }
+                self.lastTakenReadStart = started
                 self.accept(snapshot, readNumber: readNumber, attachIfNeeded: attachIfNeeded, branches: branches)
             case .failure(let error):
                 self.readFailed(error)

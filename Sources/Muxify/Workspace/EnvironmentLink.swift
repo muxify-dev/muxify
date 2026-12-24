@@ -558,3 +558,9 @@ class TmuxConnectionLink {
         connection?.cleanup()
     }
 }
+
+extension EnvironmentPublisher.SessionsRead {
+    /// Whether this read started after `start`, when the last read that a store took started, or no read was taken.
+    /// A read that started before it shows the server as it was before that read.
+    func startedAfter(_ start: ContinuousClock.Instant?) -> Bool { start.map { started > $0 } ?? true }
+}

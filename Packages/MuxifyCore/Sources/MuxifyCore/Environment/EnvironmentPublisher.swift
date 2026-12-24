@@ -135,8 +135,9 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// The tick of the `data_version` check, and how many ticks make the whole read and, without a control Client,
     /// the look for a server to attach to.
     static let tick: TimeInterval = 0.25
-    static let ticksPerWholeRead = 20
+    public static let ticksPerWholeRead = 20
     static let ticksPerAttachCheck = 4
+    private let wholeReadTicks: Int
     static let notificationDelay: TimeInterval = 0.05
     /// How often tmux checks the format subscription, with a margin.
     static let subscriptionCheck: TimeInterval = 1.1
@@ -148,13 +149,16 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// `delivery`. `clientMarker` names the server option of the subscriber's Client marker, whose Client the
     /// `server` event then carries. With `rememberingOrder`, each read writes the Sessions it gives each Topic onto the
     /// Topic's record (ADR 0080), as an App Window does for the Local Environment. `processes` gives the output of
-    /// `PaneCommandLines.script` on the runner that `stop` cancels.
+    /// `PaneCommandLines.script` on the runner that `stop` cancels. A test that counts the reads a change makes gives
+    /// `wholeReadTicks` so many ticks that no whole read comes while it counts.
     public init(server: TmuxServer, topics: TopicStore, delivery: DispatchQueue,
                 startControlClient: @escaping TmuxControlClientStart = PipeControlClient.start,
                 clientMarker: String? = nil, rememberingOrder: SessionOrder? = nil,
                 processes: @escaping @Sendable (CommandRunner) -> String? = EnvironmentPublisher.processes,
+                wholeReadTicks: Int = EnvironmentPublisher.ticksPerWholeRead,
                 report: @escaping (String) -> Void = { _ in }) {
         self.server = server
+        self.wholeReadTicks = wholeReadTicks
         self.topics = topics
         self.delivery = delivery
         self.startControlClient = startControlClient
@@ -644,8 +648,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private func tickRead() {
         guard handler != nil else { return }
         ticks += 1
-        if ticks % Self.ticksPerWholeRead == 0 { return readWhole() }
-        if ticks % Self.ticksPerWholeRead == 1 { forgetEndedTerminals() }
+        if ticks % wholeReadTicks == 0 { return readWhole() }
+        if ticks % wholeReadTicks == 1 { forgetEndedTerminals() }
         if topics.changeToken() != token { readTopics(then: nil) }
         let reportsChanged = !codexPrefixes.isEmpty && codexReportFiles() != codexReports
         let mayAttach = client == nil && ticks % Self.ticksPerAttachCheck == 0

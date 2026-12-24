@@ -236,8 +236,8 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         eventually("the store does not show the Session") { store.windows.count == 1 }
         let shown = store.windows
         let early = EnvironmentPublisher.SessionsRead(snapshot: snapshot(shown + [window("@9", session: "$9")]), started: .now)
-        XCTAssertTrue(store.perform(EnvironmentRequest(.renameWindow(name: "renamed"), target: .window(WindowID(rawValue: shown[0].id)!))))
-        eventually("the request did not end") { !store.changingTopic }
+        // A write that no read of the store's follows: `early` is then the newest read, and only the write refuses it.
+        store.stopReadingTerminal()
         final class Reads { var count = 0 }
         let reads = Reads()
         link.afterRead = { reads.count += 1 }
@@ -245,6 +245,50 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         link.send(.changed(read: early))
         eventually("the store took the read that started before its write") { reads.count > 0 }
         XCTAssertFalse(store.windows.contains { $0.id == "@9" }, "the store shows the read that started before its write")
+    }
+
+    /// A read of the link's that started before the store's own read shows the server as it was before. When it comes
+    /// after that read, as one that came while it ran does, the store drops it and keeps what its own read showed.
+    func testAChangedWhoseReadStartedBeforeTheStoresOwnReadDoesNotUndoThatRead() {
+        let tmux = FakeTmux()
+        _ = tmux.newSession("app")
+        let link = FakeEnvironmentLink.local(tmux: tmux)
+        let store = WorkspaceStore(configStore: configStore(), defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
+        store.startLinkForTesting()
+        eventually("the store does not show the Session") { store.windows.count == 1 }
+        let early = EnvironmentPublisher.SessionsRead(snapshot: snapshot(store.windows), started: .now)
+        link.publishesChanges = false
+        _ = tmux.newSession("two")
+        store.refresh()
+        eventually("the store's own read did not show the new Session") { store.windows.count == 2 }
+        final class Shown { var atNextRead: Int? }
+        let shown = Shown()
+        link.afterRead = { shown.atNextRead = store.windows.count }
+
+        link.send(.changed(read: early))
+        // The next read waits for the one of `early`, if the store takes it.
+        store.refresh()
+        eventually("the store did not read again") { shown.atNextRead != nil || store.windows.count != 2 }
+        XCTAssertEqual(store.windows.count, 2, "the store took the read that started before its own read")
+        XCTAssertEqual(shown.atNextRead, 2, "the store took the read that started before its own read")
+    }
+
+    /// A shown Environment drops a read of the link's that started before its own last read, as the store does.
+    func testAShownEnvironmentDropsAChangedWhoseReadStartedBeforeItsOwnRead() {
+        let tmux = FakeTmux()
+        _ = tmux.newSession("app")
+        let link = FakeEnvironmentLink(isOnThisMac: false, tmux: tmux)
+        let shown = ShownEnvironment(environment: box, link: link, scheduler: VirtualScheduler())
+        shown.start()
+        defer { shown.stop() }
+        eventually("the shown Environment does not show the Session") { shown.windows.count == 1 }
+        let early = EnvironmentPublisher.SessionsRead(snapshot: snapshot(shown.windows), started: .now)
+        _ = tmux.newSession("two")
+        link.send(.changed(read: nil))
+        eventually("its own read did not show the new Session") { shown.windows.count == 2 }
+
+        link.send(.changed(read: early))
+        XCTAssertEqual(shown.windows.count, 2, "it took the read that started before its own read")
     }
 
     // MARK: - The Host Server's fallback

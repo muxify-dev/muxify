@@ -46,10 +46,12 @@ final class LocalEnvironmentLinkTests: XCTestCase {
         if let directory { try? FileManager.default.removeItem(at: directory) }
     }
 
-    private func link() -> LocalEnvironmentLink {
+    /// With `readsWhole` false, the publisher makes no whole read each 5 s, so only changes read the server.
+    private func link(readsWhole: Bool = true) -> LocalEnvironmentLink {
         let topics = TopicStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": directory.appendingPathComponent("state").path],
                                                    home: "/nonexistent"))
-        let link = LocalEnvironmentLink(topics: topics, server: server)
+        let link = LocalEnvironmentLink(topics: topics, server: server,
+                                        wholeReadTicks: readsWhole ? EnvironmentPublisher.ticksPerWholeRead : .max)
         addTeardownBlock { @MainActor in
             link.retire(flushing: [])
             link.cleanup()
@@ -82,7 +84,8 @@ final class LocalEnvironmentLinkTests: XCTestCase {
     /// The store shows a change of a Session from the one read that the link's publisher made for it, and reads the
     /// server no more itself. The count is of `list-windows`, which on this Mac only a read of the Sessions runs.
     func testAChangeOfASessionCostsOneReadOfTheServerAndItsCheck() async throws {
-        let link = link()
+        // No whole read: under load one could fall in the count.
+        let link = link(readsWhole: false)
         let store = WorkspaceStore(configStore: ConfigStore(path: directory.appendingPathComponent("config.yaml").path),
                                    defaults: isolatedDefaults(), visitStore: isolatedVisits(), links: AppWindowLinks { _ in link })
         // A fixed name: tmux's automatic name would change with what runs in the Pane.
@@ -95,16 +98,13 @@ final class LocalEnvironmentLinkTests: XCTestCase {
         link.updateLocalClient(try await attachTerminal(to: "work"))
         await eventually("the store does not show the Session: \(store.windows.map(\.name))") { store.windows.map(\.name) == ["shell"] }
         await settled("the reads did not stop after the start") { Array(repeating: 0, count: reads()) }
-        // The publisher reads every Session each 5 s: right after one, the next is past the end of this test.
-        let idle = reads()
-        await eventually("no whole read came", timeout: 7, scale: 1) { reads() > idle }
         let before = reads()
 
         // A Topic option makes one notification, of the format subscription, where a new name makes two.
         try server.run(["set-option", "-t", "work", "@muxify_topic", "ship"])
 
         await eventually("the store does not show the Topic: \(store.windows.map(\.topicID))") { store.windows.first?.topicID == "ship" }
-        let after = await settled("the reads did not stop after the change", quiet: 1.3, timeout: 4.5, scale: 1) {
+        let after = await settled("the reads did not stop after the change", quiet: 1.3) {
             Array(repeating: 0, count: reads())
         }.count
         // The second read is the publisher's check one subscription check later: tmux tells of no change back to the
