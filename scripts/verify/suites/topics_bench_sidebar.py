@@ -406,8 +406,11 @@ class TopicsBenchSidebar(TopicsSidebar):
         bottom, top = frame(s.row(a, rs))
         pointer_travel = (bottom + top) / 2 - (frame(s.row(LINE, rs))[1] - 8)
         saved = self.layout(prefix)
-        dragged = s.act('drag', a, LINE, inset=8, watch=[a, b], watch_seconds=1)
-        card_travel = bottom - min(y for _, y, _, _ in dragged['frames'][a])
+        # The drag rests at its end before it lets go: a loaded Mac may draw no frame between the last move and the let
+        # go, and the rows of the rest show where the card is while the pointer still holds it.
+        dragged = s.act('drag', a, LINE, inset=8, hold=0.5, watch=[a, b], watch_seconds=1)
+        self.assertTrue(dragged['held'], 'the drag gave no rows from before the drop')
+        card_travel = bottom - min([y for _, y, _, _ in dragged['frames'][a]] + [frame(s.row(a, dragged['held']))[0]])
         self.assertGreater(card_travel, pointer_travel - 2,
                            'the card stopped at the line: it went %.0f points down, the pointer %.0f' % (card_travel, pointer_travel))
         self.assertFalse(dragged['frames'].get(b), 'the Bench opened while the pointer was above the line')
