@@ -243,7 +243,8 @@ final class TmuxConnection: @unchecked Sendable {
         return stamped(snapshot)
     }
 
-    private func stamped(_ value: TmuxSnapshot) -> TmuxSnapshot {
+    /// `value` with each Window stamped as this connection's, as a read through it stamps them.
+    func stamped(_ value: TmuxSnapshot) -> TmuxSnapshot {
         var snapshot = value
         for index in snapshot.windows.indices {
             snapshot.windows[index].sourceID = "\(id.uuidString):\(snapshot.serverID ?? "")"

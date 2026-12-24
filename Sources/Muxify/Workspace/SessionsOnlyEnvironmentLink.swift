@@ -20,7 +20,7 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         self.environment = environment
         tmuxEvents = TmuxEvents(scheduler: scheduler)
         super.init { try TmuxConnection(environment: environment, sshExecutable: sshExecutable) }
-        tmuxEvents.onEvent = { [weak self] _ in self?.events.send(.changed) }
+        tmuxEvents.onEvent = { [weak self] _ in self?.events.send(.changed(read: nil)) }
     }
 
     var isListening: Bool { tmuxEvents.isRunning }

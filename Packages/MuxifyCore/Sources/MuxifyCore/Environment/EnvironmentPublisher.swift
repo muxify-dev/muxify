@@ -68,8 +68,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private var home: String { topics.paths.home }
 
     // Only `queue` touches these.
-    /// Gets each item, and whether a notification that `news` was told of made its read.
-    private var handler: (([EnvironmentChange], Bool) -> Void)?
+    /// Gets each item, and the read of the Sessions that made it.
+    private var handler: (([EnvironmentChange], SessionsRead?) -> Void)?
     private var sent = EnvironmentState()
     private var sentSessions = false
     private var sentTopics = false
@@ -135,8 +135,9 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// The tick of the `data_version` check, and how many ticks make the whole read and, without a control Client,
     /// the look for a server to attach to.
     static let tick: TimeInterval = 0.25
-    static let ticksPerWholeRead = 20
+    public static let ticksPerWholeRead = 20
     static let ticksPerAttachCheck = 4
+    private let wholeReadTicks: Int
     static let notificationDelay: TimeInterval = 0.05
     /// How often tmux checks the format subscription, with a margin.
     static let subscriptionCheck: TimeInterval = 1.1
@@ -148,13 +149,16 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// `delivery`. `clientMarker` names the server option of the subscriber's Client marker, whose Client the
     /// `server` event then carries. With `rememberingOrder`, each read writes the Sessions it gives each Topic onto the
     /// Topic's record (ADR 0080), as an App Window does for the Local Environment. `processes` gives the output of
-    /// `PaneCommandLines.script` on the runner that `stop` cancels.
+    /// `PaneCommandLines.script` on the runner that `stop` cancels. A test that counts the reads a change makes gives
+    /// `wholeReadTicks` so many ticks that no whole read comes while it counts.
     public init(server: TmuxServer, topics: TopicStore, delivery: DispatchQueue,
                 startControlClient: @escaping TmuxControlClientStart = PipeControlClient.start,
                 clientMarker: String? = nil, rememberingOrder: SessionOrder? = nil,
                 processes: @escaping @Sendable (CommandRunner) -> String? = EnvironmentPublisher.processes,
+                wholeReadTicks: Int = EnvironmentPublisher.ticksPerWholeRead,
                 report: @escaping (String) -> Void = { _ in }) {
         self.server = server
+        self.wholeReadTicks = wholeReadTicks
         self.topics = topics
         self.delivery = delivery
         self.startControlClient = startControlClient
@@ -190,10 +194,19 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         start(handler: { changes, _ in handler(changes) }, news: nil)
     }
 
-    /// What an in-process subscriber that reads the server itself hears before the publisher's own read.
+    /// A read of the Sessions, which an in-process subscriber takes in place of a read of its own: its snapshot, and when
+    /// it started, so the subscriber can refuse a read that started before its own last write to the server.
+    public struct SessionsRead {
+        public var snapshot: TmuxSnapshot
+        public let started: ContinuousClock.Instant
+    }
+
+    /// What an in-process subscriber hears apart from the items.
     public enum News {
-        /// The control Client told of a change, or the server answers again after a failed read: read it now.
+        /// The control Client told of a change: the read that the publisher makes for it follows.
         case heard
+        /// The server answers again after a failed read: read it now.
+        case answersAgain
         /// A read of the server failed, such as one that timed out on a stopped server.
         case readFailed(Error)
         /// The focus changed in `window`, the Window that the Terminal shows: its active Pane, or the Window that its
@@ -204,15 +217,16 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         case taken(window: String)
     }
 
-    /// `start` for an in-process subscriber that reads the server itself: `news` runs on the delivery queue as soon
-    /// as the control Client tells of a change, before the read that the publisher makes for it, and when a read
-    /// fails. The handler learns which items a notification's read found, which that subscriber has already read for.
+    /// `start` for an in-process subscriber: `news` runs on the delivery queue as soon as the control Client tells of a
+    /// change, before the read that the publisher makes for it, and when a read fails. With the items of a read of the
+    /// Sessions, the handler gets that read, so a subscriber that shows the Sessions takes it in place of a read of its
+    /// own: one change costs one read of the server.
     public func start(news: @escaping (News) -> Void,
-                      _ handler: @escaping (_ changes: [EnvironmentChange], _ afterNotification: Bool) -> Void) {
+                      _ handler: @escaping (_ changes: [EnvironmentChange], _ read: SessionsRead?) -> Void) {
         start(handler: handler, news: news)
     }
 
-    private func start(handler: @escaping ([EnvironmentChange], Bool) -> Void, news: ((News) -> Void)?) {
+    private func start(handler: @escaping ([EnvironmentChange], SessionsRead?) -> Void, news: ((News) -> Void)?) {
         lock.lock()
         guard !running else { lock.unlock(); return }
         running = true
@@ -462,29 +476,32 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     // MARK: - Reads, on `queue`
 
     private func readWhole(then done: (() -> Void)? = nil) {
-        deliver(snapshotChanges() + topicChanges(), then: done)
+        let (changes, read) = snapshotChanges()
+        deliver(changes + topicChanges(), read: read, then: done)
     }
 
-    private func readSessions(afterNotification: Bool = false) {
-        deliver(snapshotChanges(), afterNotification: afterNotification)
+    private func readSessions() {
+        let (changes, read) = snapshotChanges()
+        deliver(changes, read: read)
     }
 
     private func readTopics(then done: (() -> Void)?) {
         deliver(topicChanges(), then: done)
     }
 
-    private func snapshotChanges() -> [EnvironmentChange] {
+    private func snapshotChanges() -> ([EnvironmentChange], SessionsRead?) {
         if !leftoverGone { _ = try? run(["kill-session", "-t", "=" + Self.leftoverWatchSession]) }
+        let started = ContinuousClock.now
         var snapshot: TmuxSnapshot
         do { snapshot = try server.snapshot(using: run) } catch {
             report("environment: \(error)")
             readFailed = true
             tell(.readFailed(error))
-            return []
+            return ([], nil)
         }
         if readFailed {
             readFailed = false
-            tell(.heard)
+            tell(.answersAgain)
         }
         updateCommandLines(for: snapshot)
         snapshot.commandLines = commandLines
@@ -505,7 +522,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         listeners = Set(snapshot.clients.filter { $0.isControl && $0.ignoresSize }.map(\.name))
         keepListening(snapshot)
         let imported = importLegacyLocks(snapshot)
-        return changes + (remember(snapshot) || imported ? topicChanges() : [])
+        return (changes + (remember(snapshot) || imported ? topicChanges() : []), SessionsRead(snapshot: snapshot, started: started))
     }
 
     /// The Panes' command lines need `ps`, which runs on `commandLineQueue`. A read waits for it for `commandLineWait`
@@ -603,11 +620,11 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         return changes
     }
 
-    private func deliver(_ changes: [EnvironmentChange], afterNotification: Bool = false, then done: (() -> Void)? = nil) {
+    private func deliver(_ changes: [EnvironmentChange], read: SessionsRead? = nil, then done: (() -> Void)? = nil) {
         let handler = self.handler
         guard !changes.isEmpty || done != nil else { return }
         delivery.async {
-            if !changes.isEmpty { handler?(changes, afterNotification) }
+            if !changes.isEmpty { handler?(changes, read) }
             done?()
         }
     }
@@ -631,8 +648,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private func tickRead() {
         guard handler != nil else { return }
         ticks += 1
-        if ticks % Self.ticksPerWholeRead == 0 { return readWhole() }
-        if ticks % Self.ticksPerWholeRead == 1 { forgetEndedTerminals() }
+        if ticks % wholeReadTicks == 0 { return readWhole() }
+        if ticks % wholeReadTicks == 1 { forgetEndedTerminals() }
         if topics.changeToken() != token { readTopics(then: nil) }
         let reportsChanged = !codexPrefixes.isEmpty && codexReportFiles() != codexReports
         let mayAttach = client == nil && ticks % Self.ticksPerAttachCheck == 0
@@ -869,7 +886,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     }
 
     /// One read for any number of notifications that arrive before it starts. It waits a moment, so a burst of
-    /// notifications makes one read, and a subscriber that heard of the change reads tmux before it.
+    /// notifications makes one read.
     private func heardChange() {
         lock.lock()
         if let news { delivery.async { news(.heard) } }
@@ -880,7 +897,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
             lock.lock()
             readQueued = false
             lock.unlock()
-            if handler != nil { readSessions(afterNotification: true) }
+            if handler != nil { readSessions() }
         }
     }
 

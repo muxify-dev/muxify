@@ -66,11 +66,13 @@ final class FakeEnvironmentLink: EnvironmentLink {
     }
 
     /// What the Listener heard comes as the event that `LocalEnvironmentLink` sends for it, after the command that
-    /// made it has returned, as a notification of tmux comes after its command.
+    /// made it has returned, as a notification of tmux comes after its command. A change comes as `changed` with a read
+    /// made then, as the real link sends it with its publisher's read that found the change.
     private func heard(_ news: EnvironmentPublisher.News) {
         guard listening else { return }
-        let event: EnvironmentEvent = switch news {
-        case .heard: .changed
+        let event: EnvironmentEvent? = switch news {
+        case .heard: nil
+        case .answersAgain: .changed(read: nil)
         case .readFailed(let error): .unreachable(error)
         case .focusChanged(let window): .focusChanged(window: window)
         case .taken(let window): .windowTaken(window: window)
@@ -78,7 +80,7 @@ final class FakeEnvironmentLink: EnvironmentLink {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, self.listening else { return }
-                self.send(event)
+                self.send(event ?? .changed(read: (try? self.snapshotNow()).map { .init(snapshot: $0, started: .now) }))
             }
         }
     }
@@ -396,7 +398,7 @@ final class FakeEnvironmentLink: EnvironmentLink {
         contents = (try? topics?.read()) ?? TopicContents(records: [])
         send(.featuresChanged)
         send(.topics(contents))
-        send(.changed)
+        send(.changed(read: nil))
         if let config { send(.config(.host(config))) }
     }
 
@@ -410,7 +412,7 @@ final class FakeEnvironmentLink: EnvironmentLink {
             contents = TopicContents(records: [])
             send(.featuresChanged)
             send(.topics(contents))
-            send(.changed)
+            send(.changed(read: nil))
         }
         send(.serverStopped(lastLine: lastLine))
     }

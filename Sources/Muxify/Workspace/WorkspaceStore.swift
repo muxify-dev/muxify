@@ -79,7 +79,10 @@ final class WorkspaceStore {
     @ObservationIgnored private var attachmentStatusID = UUID()
     @ObservationIgnored private var readVisits = AgentReadVisits()
     @ObservationIgnored private var readWindowID: String?
-    @ObservationIgnored private var readGeneration = 0
+    @ObservationIgnored private var readGeneration = 0 { didSet { lastWrite = .now } }
+    /// When the store last wrote to the server or changed what a read must show: a read of the link's that started
+    /// before it may not show the write, so the store reads again itself.
+    @ObservationIgnored private var lastWrite = ContinuousClock.now
     private var pendingReads = 0
     private var readSnapshotPending = false
     private var pendingReadNavigations: Set<UUID> = []
@@ -173,6 +176,7 @@ final class WorkspaceStore {
 
     private(set) var changingTopic = false {
         didSet {
+            lastWrite = .now
             if oldValue && !changingTopic {
                 DispatchQueue.main.async { [weak self] in
                     if let self, self.chosenOrder?.requested.remove(self.environmentName) != nil { self.placeChosenOrder() }
@@ -2047,6 +2051,11 @@ final class WorkspaceStore {
     @ObservationIgnored private var isRefreshing = false
     /// Something changed while a snapshot was in flight; take another one.
     @ObservationIgnored private var refreshAgain = false
+    /// The link's read that came with the change that asked for `refreshAgain`, for the read again to take.
+    @ObservationIgnored private var readAgain: EnvironmentPublisher.SessionsRead?
+    /// When the last read that the store took started. A read of the link's that started before it shows the server
+    /// as it was before that read, so the store drops it, and the read numbers stay in the order the reads started.
+    @ObservationIgnored private var lastTakenReadStart: ContinuousClock.Instant?
     /// Each Pane's `@muxify_agent_status` in the last snapshot, or as the last Read change wrote it, to catch changes.
     @ObservationIgnored private var agentStatuses: [String: String] = [:]
     @ObservationIgnored private var activationObserver: Any?
@@ -2389,6 +2398,7 @@ final class WorkspaceStore {
         // Router's intents; the next read finds the Client where it is.
         isRefreshing = false
         refreshAgain = false
+        readAgain = nil
         pendingReads = 0
         readSnapshotPending = false
         pendingReadNavigations.removeAll()
@@ -2440,6 +2450,7 @@ final class WorkspaceStore {
         serverID = nil
         isRefreshing = false
         refreshAgain = false
+        readAgain = nil
         refreshDeferred = false
         serverRunning = false
         homeDirectory = NSHomeDirectory()
@@ -2506,7 +2517,8 @@ final class WorkspaceStore {
     private func sendView(_ command: ViewCommand, completion: ((Result<String, Error>) -> Void)? = nil) -> Bool {
         guard isLinked, !isTransitioning, link.isOnThisMac || isConnected else { return false }
         if Self.changesFocus(command) { lastFocusCommand = scheduler.now }
-        send({ try await $0.view(command) }) { result in
+        send({ try await $0.view(command) }) { [weak self] result in
+            self?.lastWrite = .now
             if case .failure(let error) = result { Diagnostics.report("tmux command failed: \(error)") }
             completion?(result)
         }
@@ -2527,10 +2539,10 @@ final class WorkspaceStore {
         case .snapshot(let snapshot):
             lastStartedRead += 1
             accept(snapshot, readNumber: lastStartedRead, attachIfNeeded: false, branches: topicBranches)
-        case .changed:
+        case .changed(let read):
             // Resolve switches against a fresh inventory. A close also moves the Client
             // to a Window tmux chose; the Router follows it once the read lists it.
-            refresh()
+            refresh(taking: read)
         case .unreachable(let error):
             readFailed(error)
         case .featuresChanged:
@@ -2556,8 +2568,12 @@ final class WorkspaceStore {
 
     // MARK: - Polling
 
-    func refresh(attachIfNeeded: Bool = false) {
+    /// `read`, the link's read that found a change, stands in for the read when one can start now. When the store wrote
+    /// after that read started, the read may not show the write, and the store reads again itself.
+    func refresh(attachIfNeeded: Bool = false, taking read: EnvironmentPublisher.SessionsRead? = nil) {
         guard isLinked, !isTransitioning else { return }
+        // A read older than the last one taken asks for nothing: that read showed what it found.
+        if let read, !read.startedAfter(lastTakenReadStart) { return }
         guard !changingTopic, pendingReads == 0 else {
             refreshDeferred = true
             return
@@ -2567,6 +2583,8 @@ final class WorkspaceStore {
         // a final snapshot; a new attachment owns all subsequent operations.
         guard link.isOnThisMac || terminal != nil else { return }
         guard !isRefreshing else {
+            // The read again takes the link's read only while no request since the last read wants one of its own.
+            if !refreshAgain || readAgain != nil { readAgain = read }
             refreshAgain = true
             return
         }
@@ -2583,7 +2601,12 @@ final class WorkspaceStore {
         let link = self.link
         Task { [weak self] in
             let result: Result<TmuxSnapshot, Error>
-            do { result = .success(try await link.snapshot(updating: commandLines)) } catch { result = .failure(error) }
+            let started = read?.started ?? .now
+            if let read {
+                result = .success(read.snapshot)
+            } else {
+                do { result = .success(try await link.snapshot(updating: commandLines)) } catch { result = .failure(error) }
+            }
             let snapshot = try? result.get()
             let paths = (snapshot?.windows.map(\.sessionPath) ?? []) + (snapshot?.panes.map(\.path) ?? [])
             let branches = !onThisMac ? TopicBranches() : await Task.detached(priority: .userInitiated) {
@@ -2593,17 +2616,22 @@ final class WorkspaceStore {
             self.isRefreshing = false
             switch result {
             case .success(let snapshot):
-                guard topicGeneration == self.topicEditGeneration, readGeneration == self.readGeneration, !self.changingTopic else {
+                guard topicGeneration == self.topicEditGeneration, readGeneration == self.readGeneration, !self.changingTopic,
+                      read.map({ $0.started > self.lastWrite }) ?? true else {
                     self.refresh()
                     return
                 }
+                guard read?.startedAfter(self.lastTakenReadStart) ?? true else { break }
+                self.lastTakenReadStart = started
                 self.accept(snapshot, readNumber: readNumber, attachIfNeeded: attachIfNeeded, branches: branches)
             case .failure(let error):
                 self.readFailed(error)
             }
             if self.refreshAgain {
                 self.refreshAgain = false
-                self.refresh()
+                let read = self.readAgain
+                self.readAgain = nil
+                self.refresh(taking: read)
             }
         }
     }
@@ -2694,11 +2722,14 @@ final class WorkspaceStore {
         }
         if case .request(.topic, _)? = router.intent { link.reloadTopics() }
         let facts = routingFacts(snapshot: snapshot, allowAttach: attachIfNeeded)
-        if let command = pendingAttachment, facts.ownClientWindow != nil, terminalRuns {
+        let attached = facts.ownClientWindow != nil && terminalRuns ? pendingAttachment : nil
+        if let attached {
             pendingAttachment = nil
-            route(.commandFinished(command, .success, lastStartedRead: lastStartedRead), facts: facts)
+            route(.commandFinished(attached, .success, lastStartedRead: lastStartedRead), facts: facts)
         }
         route(.read(readNumber), facts: facts)
+        // The Router ends the attach on a read that starts after this one, as it does after each command.
+        if attached != nil { refresh() }
         readWindowID = facts.ownClientWindow?.rawValue
         if let session = windows.first(where: { $0.id == readWindowID })?.sessionID {
             clientSessionID = session
@@ -4742,6 +4773,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
             // attachment and must not overwrite the final inventory.
             isRefreshing = false
             refreshAgain = false
+            readAgain = nil
             link.stopListening()
             isConnected = false
             let message = end.failureMessage

@@ -40,8 +40,9 @@ enum EnvironmentEvent {
     case topics(TopicContents)
     /// A whole read of the server: it replaces the store's `windows`, its Panes and its Agents.
     case snapshot(TmuxSnapshot)
-    /// The server changed in a way the store reads again.
-    case changed
+    /// The server changed in a way the store reads again. `read` is the link's read that found the change, which the
+    /// store takes in place of a read of its own, unless it started before the store's last write, which it may not show.
+    case changed(read: EnvironmentPublisher.SessionsRead?)
     /// A read of the server failed: the store shows it as it shows a read of its own that failed.
     case unreachable(Error)
     /// What the link serves changed: its Host Server answered, or stopped. The store offers what `features` now
@@ -556,4 +557,10 @@ class TmuxConnectionLink {
     nonisolated func cleanup() {
         connection?.cleanup()
     }
+}
+
+extension EnvironmentPublisher.SessionsRead {
+    /// Whether this read started after `start`, when the last read that a store took started, or no read was taken.
+    /// A read that started before it shows the server as it was before that read.
+    func startedAfter(_ start: ContinuousClock.Instant?) -> Bool { start.map { started > $0 } ?? true }
 }

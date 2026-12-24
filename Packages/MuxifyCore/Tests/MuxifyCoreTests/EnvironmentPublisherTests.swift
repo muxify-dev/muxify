@@ -711,7 +711,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
             switch news {
             case .focusChanged(let window): line = "focus " + window
             case .taken(let window): line = "taken " + window
-            case .heard, .readFailed: return
+            case .heard, .answersAgain, .readFailed: return
             }
             lock.lock(); log.append(line); lock.unlock()
         }
