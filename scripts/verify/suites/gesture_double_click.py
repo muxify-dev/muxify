@@ -276,9 +276,10 @@ class GestureDoubleClick(unittest.TestCase):
         before = [self.frame(window) for window in windows]
 
         def close_second():
-            # The new App Window is in front, and its close button is not under the first one's.
+            # Either App Window can be in front, so a click at the close button could land on the other one: the press
+            # goes to this App Window's own button.
             for window in self.app_windows()[1:]:
-                self.s.act('click', at=self.middle(self.s.row('traffic-light-close', window)))
+                self.s.act('press', 'traffic-light-close', window=int(window[0]['windowNumber']))
             wait(lambda: len(self.app_windows()) == 1, lambda: 'the second App Window did not close: %d show' % len(self.app_windows()))
         self.addCleanup(close_second)
         point = self.double_click_header(windows[-1])
