@@ -167,6 +167,52 @@ final class SidebarRenderingTests: XCTestCase {
         withExtendedLifetime(window) {}
     }
 
+    /// A change in one Topic's Pane builds the Board again, and runs the body of that Topic's card only, not of each
+    /// card on the Board.
+    @MainActor func testAPaneTitleChangeInOneTopicRunsOnlyThatTopicsCard() throws {
+        let counted = BodyCount.isOn
+        BodyCount.isOn = true
+        defer { BodyCount.isOn = counted }
+        let topics = (0..<10).map { String(format: "title-%02d", $0) }
+        func windows(changed: Int?) -> [TmuxWindow] {
+            topics.enumerated().map { index, id in
+                TmuxWindow.fixture(id: "@\(index + 1)", sessionID: "$\(index + 1)", sessionName: id,
+                                   paneTitle: index == changed ? "a title of its own" : "", topicID: id)
+            }
+        }
+        func snapshot(changed: Int?) -> EnvironmentEvent {
+            .snapshot(TmuxSnapshot(windows: windows(changed: changed), clients: [], panes: [], serverRunning: true, serverID: "test"))
+        }
+        let link = FakeEnvironmentLink()
+        link.initial = [.topics(TopicContents(records: topics.map { TopicRecord(id: $0, title: "Title " + $0.suffix(2)) })),
+                        snapshot(changed: nil)]
+        let store = store(on: link, config: "sidebar:\n  agents: false\n")
+        store.sessionsVisible = true
+        store.agentsVisible = false
+        let host = NSHostingView(rootView: SidebarView(store: store).frame(width: 220, height: 900))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 220, height: 900), styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.contentView = nil }
+        func settle() {
+            window.layoutIfNeeded()
+            host.layoutSubtreeIfNeeded()
+            waitForTheMainQueue()
+        }
+        settle()
+        XCTAssertGreaterThanOrEqual(BodyCount.counts["TopicCard", default: 0], topics.count, "the Sidebar did not draw every Topic card")
+        BodyCount.reset()
+
+        link.send(snapshot(changed: 4))
+        settle()
+        XCTAssertGreaterThan(BodyCount.counts["Board", default: 0], 0, "the title change did not build the Board again")
+        XCTAssertLessThanOrEqual(BodyCount.counts["TopicCard", default: 0], 1,
+                                 "one Pane title ran other Topic cards: \(BodyCount.counts)")
+        XCTAssertLessThanOrEqual(BodyCount.counts["SidebarCard", default: 0], 2,
+                                 "one Pane title ran other Sidebar cards: \(BodyCount.counts)")
+        withExtendedLifetime(window) {}
+    }
+
     @MainActor func testHostedProductionSidebarObservesConfigEditsAndRecovery() throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-sidebar-tests-" + UUID().uuidString)
