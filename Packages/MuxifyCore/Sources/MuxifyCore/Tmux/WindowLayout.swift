@@ -50,15 +50,17 @@ public struct PaneBorder: Hashable, Sendable {
 public struct WindowLayout: Hashable, Sendable {
     public let columns: Int
     public let rows: Int
-    /// In tmux's order: left to right, top to bottom.
+    /// The tiled Panes from left to right and top to bottom, then the floating ones from the bottom up. So the last Pane
+    /// at a place is the one that shows there.
     public let panes: [PlacedPane]
     public let borders: [PaneBorder]
 
     /// Nil for a text that is not a whole layout, so a caller never places a Pane by half of one.
     public init?(_ text: String) {
         guard let root = text.hasPrefix("{") ? Cell(json: text) : Cell(text: text) else { return nil }
-        var panes: [PlacedPane] = [], borders: [PaneBorder] = []
-        root.collect(&panes, &borders)
+        var tiled: [PlacedPane] = [], floating: [(pane: PlacedPane, depth: Int)] = [], borders: [PaneBorder] = []
+        root.collect(&tiled, &floating, &borders)
+        let panes = tiled + floating.sorted { $0.depth > $1.depth }.map(\.pane)
         guard !panes.isEmpty, Set(panes.map(\.id)).count == panes.count else { return nil }
         columns = root.cells.columns
         rows = root.cells.rows
@@ -70,7 +72,8 @@ public struct WindowLayout: Hashable, Sendable {
 /// One node of tmux's layout tree: a Pane, or a row or column of nodes.
 private struct Cell {
     enum Content {
-        case pane(PaneID, floats: Bool)
+        /// `depth` is only on a floating Pane: 0 for the one on top.
+        case pane(PaneID, depth: Int?)
         case split(PaneBorder.Side, [Cell])
     }
 
@@ -78,15 +81,17 @@ private struct Cell {
     let content: Content
 
     var floats: Bool {
-        if case .pane(_, floats: true) = content { true } else { false }
+        if case .pane(_, depth: .some) = content { true } else { false }
     }
 
-    func collect(_ panes: inout [PlacedPane], _ borders: inout [PaneBorder]) {
+    func collect(_ tiled: inout [PlacedPane], _ floating: inout [(pane: PlacedPane, depth: Int)], _ borders: inout [PaneBorder]) {
         switch content {
-        case .pane(let id, let floats):
-            panes.append(PlacedPane(id: id, cells: cells, floats: floats))
+        case .pane(let id, let depth?):
+            floating.append((PlacedPane(id: id, cells: cells, floats: true), depth))
+        case .pane(let id, nil):
+            tiled.append(PlacedPane(id: id, cells: cells))
         case .split(let side, let children):
-            children.forEach { $0.collect(&panes, &borders) }
+            children.forEach { $0.collect(&tiled, &floating, &borders) }
             // Each border follows a tiled child that is not the last. A floating Pane takes no room in the split.
             for child in children.filter({ !$0.floats }).dropLast() {
                 borders.append(PaneBorder(split: side, cells: side == .right
@@ -121,7 +126,7 @@ private extension Cell {
         switch node.t {
         case "p":
             guard let id = node.I.flatMap(PaneID.init(rawValue:)) else { return nil }
-            content = .pane(id, floats: node.z != nil)
+            content = .pane(id, depth: node.z)
         case "h", "v":
             let nodes = node.c ?? []
             let children = nodes.compactMap(Cell.init)
@@ -152,7 +157,7 @@ private extension Cell {
         cells = CellRect(left: left, top: top, columns: columns, rows: rows)
         if rest.take(",") {
             guard let number = rest.takeNumber(), let id = PaneID(rawValue: "%\(number)") else { return nil }
-            content = .pane(id, floats: false)
+            content = .pane(id, depth: nil)
             return
         }
         let side: PaneBorder.Side

@@ -19,7 +19,7 @@ Every command acts on your own Pane, and through it on your Window, Session and 
 
 The other Sessions, Windows and Agents belong to the user or to other Agents that work for the user. Read them freely. Ask the user before you stop or remove anything:
 
-- `session kill`, `window kill`, and `session remove-from-topic --kill` stop every process in them, Agents too. Your own Pane is one of them when you leave out the target.
+- `session kill`, `window kill`, `pane kill`, and `session remove-from-topic --kill` stop every process in them, Agents too. Your own Pane is one of them when you leave out the target.
 - `topic settle` and `topic forget`, most of all with `--kill-sessions` or `--remove-worktrees`.
 - `worktree remove`, most of all with `--kill` or `--force`.
 

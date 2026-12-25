@@ -371,7 +371,7 @@ extension TopicFailure {
     static let refusalKinds: Set<Kind> = [
         .topicUnavailable, .topicMembershipChanged, .topicAmbiguous, .sourceHasNoTopic, .noTarget, .unsupported,
         .sessionPathUnavailable, .duplicateSession, .branchUnavailable, .branchCheckedOut, .chooseSession,
-        .topicsUnavailable, .sessionNameInvalid, .panesChanged, .cardAtEnd, .sessionAtEnd, .cardHidden, .windowNotInSession,
+        .topicsUnavailable, .sessionNameInvalid, .panesChanged, .paneBusy, .cardAtEnd, .sessionAtEnd, .cardHidden, .windowNotInSession,
         .cardNotInPlay, .cardNotBenched, .cardNotAboveLine, .cardNotBelowLine, .cardPinned, .placeNotOpen, .worktreeExists, .worktreeUnavailable,
         .worktreeAmbiguous, .worktreeInUse, .worktreeHasChanges, .worktreeSetupInvalid, .worktreeNameInvalid,
     ]

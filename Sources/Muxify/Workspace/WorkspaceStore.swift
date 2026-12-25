@@ -1144,6 +1144,8 @@ final class WorkspaceStore {
         case goTo(TopicGroupID)
         /// Forget Settled Older Than… answers with the Topics it forgot, and the palette closes.
         case forgetSettled
+        /// Close Pane for an idle shell only: when the Host finds a program there, or other Panes, the palette asks.
+        case closeIdlePane(TmuxPane)
         /// Reopen at launch: the Location stays. Once the last one finishes, the App Window attaches as at any launch.
         case reopenedAtLaunch(BoardCardID)
 
@@ -1246,6 +1248,8 @@ final class WorkspaceStore {
             if case .newSession(let directory) = presentation { pendingOpenings[directory] = nil }
             if case .newTopic = presentation, failure.phase == .nothingChanged, ownsPalette {
                 newTopicFailure = "Could not save the Topic. \(failure.message)"
+            } else if case .closeIdlePane(let pane) = presentation, [.paneBusy, .panesChanged].contains(failure.kind), ownsPalette {
+                askToClose(pane, refusal: failure.kind == .paneBusy ? failure.message : nil)
             } else if failure.kind == .topicMembershipChanged || failure.kind == .panesChanged, ownsPalette {
                 if case .confirm(let draft) = palette.flow { draft.impactChanged = true }
                 palette.loadFlow()
@@ -1276,7 +1280,7 @@ final class WorkspaceStore {
                 }
             case .forgetSettled:
                 break
-            case .edit, .newTopic, .newSession:
+            case .edit, .closeIdlePane, .newTopic, .newSession:
                 if ownsPalette { palette.close() }
                 switch change.shown {
                 case .emptyTopic(.topic(let id))?:
@@ -2020,6 +2024,8 @@ final class WorkspaceStore {
     @ObservationIgnored private var chatViews: [String: ChatView] = [:]
     /// The view each Pane shows. Observed: the Terminal's place, the header and the View menu read it.
     private var paneViews = PaneViews()
+    /// Where the pointer is over the Terminal's place, from its top left; nil while it is elsewhere.
+    var pointerInTerminal: CGPoint?
     /// Whether the Chat View took the Terminal's place at the last `syncChatView`, which is how it sees a change.
     @ObservationIgnored private var chatViewWasShown = false
     /// The Git Views' Copied commits, by repository: shared by every Window in any Worktree of it.
@@ -2178,6 +2184,7 @@ final class WorkspaceStore {
         }
         installKeyMonitor()
         terminalHost.onFirstResponderChange = { [weak self] in self?.readFocusedPanel() }
+        terminalHost.onPointerMove = { [weak self] in self?.pointerInTerminal = $0 }
         connectPaneFinder()
         // Coming back to Muxify reads the Agents in the Window on screen.
         activationObserver = NotificationCenter.default.addObserver(
@@ -3685,6 +3692,87 @@ final class WorkspaceStore {
         chatViewWasShown = false
     }
 
+    // MARK: - Pane controls
+
+    /// Where the Panes of the shown Window are on the Terminal; nil while that cannot be trusted.
+    var paneFrames: PaneFrames? {
+        guard let window = selectedWindow, let layout = WindowLayout(window.layout), let statusRows = window.statusRows,
+              let grid = terminal?.grid else { return nil }
+        return PaneFrames(layout, zoomed: window.isZoomed ? PaneID(rawValue: window.activePaneID) : nil, statusRows: statusRows, grid: grid)
+    }
+
+    /// The Pane under the pointer, whose controls show, and where it is. Nil while the Terminal View is not on screen.
+    var hoveredPane: (pane: TmuxPane, frame: CGRect)? {
+        guard let pointerInTerminal, !showsPage, panelLayout.shows(.terminal), chatPane == nil, currentGitView?.isOpen != true,
+              let terminal, !terminal.processExited, let frames = paneFrames, let id = frames.pane(at: pointerInTerminal),
+              let frame = frames[pane: id], let pane = panes.first(where: { $0.id == id.rawValue && $0.windowID == selectedWindowID })
+        else { return nil }
+        return (pane, frame)
+    }
+
+    func paneControls(of pane: TmuxPane) -> [PaneControl] {
+        PaneControl.allCases.filter { control in
+            switch control {
+            case .chatView: PaneViews.offer(for: pane, features: link.features) != .none
+            case .close: link.features.contains(.closePane)
+            case .zoom, .splitRight, .splitDown: true
+            }
+        }
+    }
+
+    /// Acts on `pane`, whichever Pane of its Window is active.
+    func run(_ control: PaneControl, on pane: TmuxPane) {
+        switch control {
+        case .chatView:
+            // The Chat View follows the active Pane, so the Pane becomes active and then shows it.
+            paneViews.switchView(of: pane, to: .chat)
+            if pane.id == selectedWindow?.activePaneID {
+                syncChatView()
+                terminalVisibilityChanged()
+            } else {
+                runOnPane(.selectPane(target: pane.id))
+            }
+        case .zoom: runOnPane(.resizePane(target: pane.id, by: .zoom))
+        case .splitRight: runOnPane(.splitPane(target: pane.id, side: .right, full: nil))
+        case .splitDown: runOnPane(.splitPane(target: pane.id, side: .down, full: nil))
+        case .close: close(pane)
+        }
+        // A click on a control takes no Focus from the Terminal.
+        focusTerminal()
+    }
+
+    func closeCurrentPane() {
+        guard let window = selectedWindow, let pane = panes.first(where: { $0.id == window.activePaneID && $0.windowID == window.id })
+        else { return }
+        close(pane)
+    }
+
+    /// Closes `pane` at once where that stops only an idle shell and its Window stays. Otherwise the palette asks. tmux
+    /// names a script by its shell and tells of no job, so the Host looks at the Pane's processes before it closes one
+    /// without a question.
+    private func close(_ pane: TmuxPane) {
+        let members = panes.filter { $0.windowID == pane.windowID }
+        if members.count > 1, pane.agent.isEmpty, Tmux.shellNames.contains(pane.command) {
+            kill(pane, reviewed: Set(members.map(\.id)), ifIdle: true)
+        } else {
+            askToClose(pane)
+        }
+    }
+
+    private func askToClose(_ pane: TmuxPane, refusal: String? = nil) {
+        guard let window = windows.first(where: { $0.id == pane.windowID }) else { return }
+        let draft = PaletteConfirmation(.killPane(window, pane))
+        draft.refusal = refusal
+        palette.begin(.confirm(draft), keepingHistory: palette.isOpen)
+    }
+
+    /// Closes the Pane while its Window's Panes are the `reviewed` ones, as `kill` does for a Window.
+    func kill(_ pane: TmuxPane, reviewed: Set<String>, ifIdle: Bool) {
+        guard let id = PaneID(rawValue: pane.id) else { return }
+        perform(EnvironmentRequest(.killPane(ifIdle: ifIdle), target: .pane(id), expectedPaneIDs: Set(reviewed.compactMap(PaneID.init))),
+                presenting: ifIdle ? .closeIdlePane(pane) : .edit)
+    }
+
     // MARK: - Git View
 
     /// The Window's Git View, made on first use.
@@ -4278,6 +4366,7 @@ final class WorkspaceStore {
         case .focusBrowser: focus(.browser)
         case .toggleFocus: toggleFocus()
         case .toggleZoomPane: toggleZoomOfCurrentPane()
+        case .closePane: closeCurrentPane()
         case .splitPaneRight: splitCurrentPane(.right)
         case .splitPaneDown: splitCurrentPane(.down)
         case .splitPaneLeft: splitCurrentPane(.left)
@@ -4389,6 +4478,20 @@ final class WorkspaceStore {
     /// `side`, as `split-window -f` does; an older Host Server makes a normal split.
     func splitCurrentPane(_ side: PaneDirection, full: Bool = false) {
         runOnCurrentPane { pane, _ in .splitPane(target: pane, side: side, full: full ? true : nil) }
+    }
+
+    /// Runs a command that names its own Pane, and reads what it changed.
+    private func runOnPane(_ command: ViewCommand) {
+        readGeneration += 1
+        pendingReads += 1
+        readSnapshotPending = true
+        let finished = { [weak self] in
+            guard let self else { return }
+            pendingReads -= 1
+            readGeneration += 1
+            refresh()
+        }
+        if !sendView(command, completion: { _ in finished() }) { finished() }
     }
 
     /// Makes another Pane of the current Window active with tmux's select-pane, whatever the tmux config binds:
@@ -4841,6 +4944,9 @@ final class TerminalHostView: NSView {
     private weak var current: NSView?
     /// Called when the window's first responder changes, so the Focus marker follows Focus however it moved.
     var onFirstResponderChange: @MainActor () -> Void = {}
+    /// Where the pointer is, from the top left; nil while it is elsewhere. A tracking area hears it over the Terminal and
+    /// over what SwiftUI draws there, and takes no click, drag, scroll or cursor from either.
+    var onPointerMove: @MainActor (CGPoint?) -> Void = { _ in }
     private var responderObservation: NSKeyValueObservation?
 
     override func viewDidMoveToWindow() {
@@ -4848,6 +4954,23 @@ final class TerminalHostView: NSView {
         responderObservation = window?.observe(\.firstResponder, options: [.new]) { [weak self] _, _ in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.onFirstResponderChange() } }
         }
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        // `.inVisibleRect` follows the view's size, so one tracking area lasts as long as the view.
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .inVisibleRect, .activeAlways], owner: self))
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func mouseEntered(with event: NSEvent) { pointerMoved(event) }
+    override func mouseMoved(with event: NSEvent) { pointerMoved(event) }
+    override func mouseExited(with event: NSEvent) { onPointerMove(nil) }
+
+    private func pointerMoved(_ event: NSEvent) {
+        let point = convert(event.locationInWindow, from: nil)
+        onPointerMove(CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
     }
 
     func show(_ view: NSView?) {

@@ -192,11 +192,15 @@ final class GhosttyRuntime {
         ghostty_app_set_color_scheme(app, dark ? GHOSTTY_COLOR_SCHEME_DARK : GHOSTTY_COLOR_SCHEME_LIGHT)
     }
 
+    /// Grows with each config that libghostty gets, for what depends on a setting that its C API does not give.
+    private(set) var configGeneration = 0
+
     /// Re-reads the config files. libghostty answers with CONFIG_CHANGE,
     /// which carries the resolved theme colors.
     func reloadConfig(ghosttyConfigFile: String?, theme: String?) {
         guard let app, let fresh = Self.loadConfig(ghosttyConfigFile: ghosttyConfigFile, theme: theme) else { return }
         ghostty_app_update_config(app, fresh)
+        configGeneration += 1
         // Free the old config only after libghostty has switched to the new one.
         if let old = config { ghostty_config_free(old) }
         config = fresh
@@ -211,6 +215,7 @@ final class GhosttyRuntime {
         } else {
             ghostty_app_update_config(app, config)
         }
+        configGeneration += 1
     }
 
     /// Only from CONFIG_CHANGE: a freshly loaded config has the built-in

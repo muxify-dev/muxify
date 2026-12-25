@@ -455,6 +455,8 @@ private struct TerminalArea: View {
     let store: WorkspaceStore
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.interfaceFontSize) private var fontSize
+    /// Where the Find bar or the "Answer here" bar is, while one shows.
+    @State private var barFrame = CGRect.zero
 
     var body: some View {
         ZStack {
@@ -475,16 +477,23 @@ private struct TerminalArea: View {
             }
             if store.paneFinder.isShown, store.terminal != nil, !store.showsPage {
                 findBar
+                PaneControlsOverlay(store: store, bar: barFrame)
             } else if let held = store.heldApproval, store.terminal != nil {
                 ApprovalBar(approval: held, answering: store.answeringHere, failure: store.currentChatView?.answerFailures[held.id],
-                            answerHere: store.answerHere)
+                            answerHere: store.answerHere, onFrame: { barFrame = $0 }, space: Self.space)
+                PaneControlsOverlay(store: store, bar: barFrame)
+            } else {
+                PaneControlsOverlay(store: store, bar: nil)
             }
             if store.chatPane != nil, let chatView = store.currentChatView { ChatViewPanel(chatView: chatView) }
             if let gitView = store.currentGitView {
                 GitViewOverlay(gitView: gitView, config: store.config.gitView, placement: .terminal)
             }
         }
+        .coordinateSpace(name: Self.space)
     }
+
+    private static let space = "terminal-area"
 
     /// Find in Pane floats over the Terminal's top right corner, so the Panes keep their size (ADR 0051). Its width is a
     /// maximum, so over a narrower Terminal the bar takes the width there is.
@@ -498,6 +507,7 @@ private struct TerminalArea: View {
         .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("terminal-find-bar")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { barFrame = $0 }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }

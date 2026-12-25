@@ -33,6 +33,7 @@ enum PaletteCommand: String, CaseIterable {
     case focusTerminal = "Focus Terminal"
     case focusBrowser = "Focus Browser"
     case zoomPane = "Zoom Pane"
+    case closePane = "Close Pane"
     case splitPaneRight = "Split Pane Right"
     case splitPaneDown = "Split Pane Down"
     case splitPaneLeft = "Split Pane Left"
@@ -117,6 +118,7 @@ enum PaletteCommand: String, CaseIterable {
         case .focusTerminal: .focusTerminal
         case .focusBrowser: .focusBrowser
         case .zoomPane: .toggleZoomPane
+        case .closePane: .closePane
         case .splitPaneRight: .splitPaneRight
         case .splitPaneDown: .splitPaneDown
         case .splitPaneLeft: .splitPaneLeft
@@ -182,6 +184,7 @@ enum PaletteCommand: String, CaseIterable {
         case .newWorktree: .verb(.worktreeCreate)
         case .removeWorktree: .verb(.worktreeRemove)
         case .zoomPane: .verb(.windowZoom)
+        case .closePane: .verb(.paneKill)
         case .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight, .splitWindowDown:
             .noMirror("An Agent splits a Pane with tmux's own split-window.")
         case .equalizePanes:
@@ -236,7 +239,7 @@ enum PaletteCommand: String, CaseIterable {
         case .newTopic, .markAllRead, .movePane, .moveWindow, .moveSession, .movePaneWithTab, .addSession, .newWindowIn, .settleTopic,
              .removeSessionFromTopic, .forgetTopic, .forgetSettledOlderThan, .renameTopic, .setTopicNote, .clearTopicNote,
              .renameWindow, .moveTopicUp, .moveTopicDown, .maximizeTerminal, .maximizeBrowser, .focusTerminal,
-             .focusBrowser, .zoomPane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight,
+             .focusBrowser, .zoomPane, .closePane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight,
              .splitWindowDown, .equalizePanes, .chooseUnbenched, .raiseBenchLine, .lowerBenchLine, .moveBenchLineAbove,
              .moveBenchLineBelow, .replaceFromBench, .nextSession, .previousSession, .nextTopic, .previousTopic, .newAppWindow,
              .newWindow, .newSession, .newWorktree, .removeWorktree, .settings, .permissions, .openConfig, .reloadConfig,
@@ -315,6 +318,7 @@ extension CommandPalette {
             case .maximizeBrowser: return store.panelLayout.maximized != .browser && store.canMaximize(.browser)
             case .focusTerminal, .focusBrowser: return store.currentBrowser != nil
             case .zoomPane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight, .splitWindowDown, .equalizePanes, .renameWindow: return store.selectedWindow != nil
+            case .closePane: return store.link.features.contains(.closePane) && store.selectedWindow != nil
             case .useSidebarRail: return !store.sidebarRail
             case .useFullSidebar: return store.sidebarRail
             case .peekSidebar: return store.sidebarRailShown && store.sidebarPeek != .pinned
@@ -408,6 +412,7 @@ extension CommandPalette {
         case .nextSession, .previousSession, .nextTopic, .previousTopic:
             if let step = command.keybinding?.step { store.step(step.level, step.direction) }
         case .zoomPane: store.toggleZoomOfCurrentPane()
+        case .closePane: store.closeCurrentPane()
         case .splitPaneRight: store.splitCurrentPane(.right)
         case .splitPaneDown: store.splitCurrentPane(.down)
         case .splitPaneLeft: store.splitCurrentPane(.left)

@@ -731,6 +731,66 @@ final class TopicServiceTests: TopicServiceTestCase {
         XCTAssertEqual(record.sessions, [], "the user stopped its last Session, so the Topic is Empty")
     }
 
+    func testCloseOfAnIdlePaneOnlySparesAScriptAndABackgroundJob() throws {
+        let id = try topicWithSession("Close idle", at: sessionPath.folder.path, using: service())
+        let window = try XCTUnwrap(try server.snapshot().windows.first { $0.topicID == id })
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("busy-\(UUID().uuidString).sh")
+        try "sleep 600; true\n".write(to: script, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: script) }
+        let split = { (command: String) in
+            try XCTUnwrap(PaneID(rawValue: self.server.run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", window.id, command])
+                .trimmingCharacters(in: .whitespacesAndNewlines)))
+        }
+        let idle = try split("exec /bin/bash --norc"), busy = try split("exec /bin/bash \(script.path)")
+        let job = try split("exec /bin/bash --norc")
+        let panes = { Set(try self.server.snapshot().panes.filter { $0.windowID == window.id }.map(\.id)) }
+        let work = { (pane: PaneID) -> PaneCommandLines.Work? in
+            let tty = try? self.server.snapshot().panes.first { $0.id == pane.rawValue }?.tty
+            return tty.map { PaneCommandLines.work(on: $0, in: PaneProcesses.rows(on: [$0]) ?? "") }
+        }
+        try assertThrowawayServer()
+        eventually("no idle shells") { work(idle) == .idle && work(job) == .idle }
+        try server.run(["send-keys", "-t", job.rawValue, "sleep 599 &", "Enter"])
+        eventually("no script and no job: \(String(describing: work(busy))), \(String(describing: work(job)))") {
+            work(busy) == .program("/bin/bash \(script.path)") && work(job) == .program("sleep 599")
+        }
+        XCTAssertEqual(Set(try server.snapshot().panes.filter { [busy.rawValue, job.rawValue].contains($0.id) }.map(\.command)), ["bash"],
+                       "tmux tells of the script or the job, so the look at the processes is not needed")
+
+        for (pane, line) in [(busy, "/bin/bash \(script.path)"), (job, "sleep 599")] {
+            let refused = try failure(service().handle(EnvironmentRequest(.killPane(ifIdle: true), target: .pane(pane))))
+            XCTAssertEqual(refused.kind, .paneBusy)
+            XCTAssertEqual(refused.phase, .nothingChanged)
+            XCTAssertEqual(refused.message, "\(line) runs in the Pane.")
+        }
+
+        _ = try change(service().handle(EnvironmentRequest(.killPane(ifIdle: true), target: .pane(idle))))
+        XCTAssertFalse(try panes().contains(idle.rawValue))
+        XCTAssertTrue(try panes().isSuperset(of: [busy.rawValue, job.rawValue]))
+    }
+
+    func testClosePaneStopsThatPaneAloneAndRefusesAChangedOrGonePane() throws {
+        let id = try topicWithSession("Close one", at: sessionPath.folder.path, using: service())
+        let window = try XCTUnwrap(try server.snapshot().windows.first { $0.topicID == id })
+        let first = try XCTUnwrap(try server.snapshot().panes.first { $0.windowID == window.id }?.id)
+        let second = try server.run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", window.id, "exec sleep 600"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let panes = { try self.server.snapshot().panes.filter { $0.windowID == window.id }.map(\.id) }
+        let pane = try XCTUnwrap(PaneID(rawValue: second)), reviewed = Set([first, second].compactMap(PaneID.init(rawValue:)))
+        try assertThrowawayServer()
+
+        let changed = try failure(service().handle(EnvironmentRequest(.killPane(ifIdle: false), target: .pane(pane), expectedPaneIDs: [pane])))
+        XCTAssertEqual(changed.kind, .panesChanged)
+        XCTAssertEqual(try panes(), [first, second], "a changed review killed nothing")
+
+        _ = try change(service().handle(EnvironmentRequest(.killPane(ifIdle: false), target: .pane(pane), expectedPaneIDs: reviewed)))
+        XCTAssertEqual(try panes(), [first])
+
+        let gone = try failure(service().handle(EnvironmentRequest(.killPane(ifIdle: false), target: .pane(pane), expectedPaneIDs: reviewed)))
+        XCTAssertEqual(gone.phase, .nothingChanged)
+        XCTAssertEqual(gone.message, "The source Pane or Window is no longer available.")
+        XCTAssertEqual(try panes(), [first])
+    }
+
     /// Settle remembers each Window's current path. Until a new shell has started, tmux reports its own folder.
     private func waitForPath(_ path: String, of window: String, file: StaticString = #filePath, line: UInt = #line) throws {
         try eventually("\(window) is not in \(path)", file: file, line: line) {

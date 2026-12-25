@@ -37,6 +37,8 @@ final class PaletteConfirmation {
         /// The Settled Topics that were Settled more than `days` days before `asOf`, as the step listed them.
         case forgetSettled(days: Int, asOf: Date, topics: [TopicRecord])
         case killWindow(TmuxWindow)
+        /// This Pane of the Window.
+        case killPane(TmuxWindow, TmuxPane)
         /// The Session of this Window.
         case killSession(TmuxWindow)
         /// The Session of this Window leaves its Topic and stops.
@@ -54,6 +56,8 @@ final class PaletteConfirmation {
     var removedWorktrees: Set<String> = []
     var reviewedPaneIDs: Set<String>?
     var impactChanged = false
+    /// Why the Host did not close the Pane without this step.
+    var refusal: String?
     /// Remove Worktree's Force row: remove the Worktree with changes, or after a failed preDelete hook.
     var force = false
 
@@ -61,7 +65,7 @@ final class PaletteConfirmation {
 
     var requiresCommandReturn: Bool {
         switch target {
-        case .forget, .forgetSettled, .killWindow, .killSession, .removeAndKill: return true
+        case .forget, .forgetSettled, .killWindow, .killPane, .killSession, .removeAndKill: return true
         // ↩ removes a Worktree that no Session uses; one that a Session uses goes only with its Sessions, on ⌘↩.
         case .removeWorktree(let worktree): return !worktree.sessions.isEmpty
         case .settle:
@@ -180,7 +184,7 @@ enum PaletteFlow {
         case .text: "Untitled"
         case .confirm(let draft):
             switch draft.target {
-            case .settle, .forget, .forgetSettled, .killWindow, .killSession, .removeAndKill, .removeWorktree: "Review and confirm"
+            case .settle, .forget, .forgetSettled, .killWindow, .killPane, .killSession, .removeAndKill, .removeWorktree: "Review and confirm"
             }
         }
     }
@@ -251,6 +255,7 @@ extension CommandPalette {
             case .forget(let topic): return "\(topicTitle(topic)) › Forget"
             case .forgetSettled(let days, _, _): return "Forget Settled Older Than \(days) Days"
             case .killWindow(let window): return "\(window.displayTitle) › Kill Window"
+            case .killPane(let window, _): return "\(window.displayTitle) › Close Pane"
             case .killSession(let window): return "\(window.sessionName) › Kill Session"
             case .removeAndKill(let window): return "\(window.sessionName) › Remove from Topic and Kill"
             case .removeWorktree(let worktree): return "\(worktree.name) › Remove Worktree"
@@ -306,6 +311,9 @@ extension CommandPalette {
                 return "This removes \(topics.count == 1 ? "the Topic" : "these \(topics.count) Topics") for good. "
                     + "\(topics.count == 1 ? "It" : "They") can never be Reopened. Their Worktrees stay."
             case .killWindow: return "This stops every process in the Window."
+            case .killPane:
+                return (draft.refusal.map { $0 + " " } ?? "") + "This stops every process in the Pane."
+                    + (draft.reviewedPaneIDs?.count == 1 ? " It is the last Pane, so the Window closes too." : "")
             case .killSession: return "This stops every process in the Session."
             case .removeAndKill(let window):
                 let topic = topicTitle(id: window.topicID ?? "")
@@ -494,6 +502,12 @@ extension CommandPalette {
                 rows.append(PickCandidate(id: "agent-" + agent.id, kind: .agent, title: store?.config.displayName(of: agent.kind) ?? agent.kind.displayName, pick: .blocked(reason: "Will stop")))
             }
         }
+        if case .killPane(_, let pane) = draft.target {
+            rows.append(choiceRow("kill-pane", "Close Pane", detail: pane.command, choice: .accept))
+            for agent in store?.agents.filter({ $0.paneID == pane.id }) ?? [] {
+                rows.append(PickCandidate(id: "agent-" + agent.id, kind: .agent, title: store?.config.displayName(of: agent.kind) ?? agent.kind.displayName, pick: .blocked(reason: "Will stop")))
+            }
+        }
         if case .killSession(let window) = draft.target {
             let windows = store?.windows.filter { $0.sessionID == window.sessionID } ?? []
             rows.append(choiceRow("kill-session", "Kill \(window.sessionName)",
@@ -517,6 +531,9 @@ extension CommandPalette {
         switch draft.target {
         case .killWindow(let window):
             loadKill(window, session: false, draft: draft)
+            return
+        case .killPane(let window, let pane):
+            loadKill(window, session: false, pane: pane, draft: draft)
             return
         case .killSession(let window):
             loadKill(window, session: true, draft: draft)
@@ -587,7 +604,7 @@ extension CommandPalette {
 
     /// The review of the confirm step. After a `panes_changed` failure, `impactChanged` stays set, so the step says why
     /// it asks again.
-    private func loadKill(_ window: TmuxWindow, session: Bool, draft: PaletteConfirmation) {
+    private func loadKill(_ window: TmuxWindow, session: Bool, pane: TmuxPane? = nil, draft: PaletteConfirmation) {
         guard let store else { return }
         let token = invocation
         draft.choices = .loading
@@ -595,7 +612,13 @@ extension CommandPalette {
             guard let self, self.invocation == token else { return }
             switch result {
             case .success(let impact):
-                draft.target = session ? .killSession(impact.window) : .killWindow(impact.window)
+                if let pane, !impact.paneIDs.contains(pane.id) {
+                    draft.choices = .failed("The Pane is no longer available.")
+                    return
+                }
+                // The Pane as tmux has it now, so the step names the program that runs in it.
+                let current = pane.map { pane in store.panes.first { $0.id == pane.id } ?? pane }
+                draft.target = current.map { .killPane(impact.window, $0) } ?? (session ? .killSession(impact.window) : .killWindow(impact.window))
                 draft.reviewedPaneIDs = impact.paneIDs
                 draft.choices = .ready([], [])
             case .failure(let error): draft.choices = .failed(error.localizedDescription)
@@ -754,6 +777,7 @@ extension CommandPalette {
                 store.forgetTopic(topic.id, choices: sessions, worktrees: removed)
             case .forgetSettled(let days, let asOf, _): store.forgetSettled(olderThan: days, asOf: asOf)
             case .killWindow(let window): store.kill(window, session: false, reviewed: draft.reviewedPaneIDs ?? [])
+            case .killPane(_, let pane): store.kill(pane, reviewed: draft.reviewedPaneIDs ?? [], ifIdle: false)
             case .killSession(let window): store.kill(window, session: true, reviewed: draft.reviewedPaneIDs ?? [])
             case .removeAndKill(let window):
                 store.removeAndKill(window, worktrees: worktrees.filter { draft.removedWorktrees.contains($0.id) && draft.canRemove($0) }.map(\.id))

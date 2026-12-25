@@ -28,6 +28,11 @@ public struct PaneCommandLines: Equatable, Sendable {
     /// The terminals whose processes `reading(for:output:)` needs.
     public static func terminals(of snapshot: TmuxSnapshot) -> [String] { programPanes(snapshot).map(\.tty) }
 
+    /// The name that `ps` gives to the terminal at the path `tty`.
+    private static func name(of tty: String) -> String {
+        tty.hasPrefix("/dev/") ? String(tty.dropFirst(5)) : tty
+    }
+
     private var entries: [String: Entry] = [:]
 
     public init() {}
@@ -81,6 +86,40 @@ public struct PaneCommandLines: Equatable, Sendable {
     /// The command lines for `snapshot` from `output`, the output of `script` that ran after `snapshot` was read.
     public func reading(for snapshot: TmuxSnapshot, output: String?, now: Date = Date()) -> PaneCommandLines {
         read(Self.programPanes(snapshot), output, now: now)
+    }
+
+    /// What a close of a Pane would stop.
+    enum Work: Equatable {
+        /// Only shells that read what the user types.
+        case idle
+        /// The command line of a program, in the foreground, in the background or stopped with Ctrl-Z.
+        case program(String)
+        /// No process leads the terminal's foreground, as when `ps` failed.
+        case unknown
+    }
+
+    /// The work on the terminal `tty`, from its `PaneProcesses.rows`. The foreground's program comes before a job.
+    static func work(on tty: String, in output: String) -> Work {
+        let name = name(of: tty)
+        var leader: String?, others: [String] = []
+        for row in output.split(separator: "\n") {
+            let fields = row.split(separator: " ", maxSplits: 4, omittingEmptySubsequences: true)
+            guard fields.count == 5, fields[3] == name else { continue }
+            let line = fields[4].trimmingCharacters(in: .whitespaces)
+            if fields[0] == fields[2] { leader = line } else { others.append(line) }
+        }
+        guard let leader else { return .unknown }
+        return ([leader] + others).first { !isInteractiveShell($0) }.map(Work.program) ?? .idle
+    }
+
+    /// True for a shell that reads what the user types, such as `-zsh` or `/bin/bash --norc`. `bash deploy.sh` and
+    /// `sh -c 'make'` run a program, although tmux names them `bash` and `sh`.
+    private static func isInteractiveShell(_ line: String) -> Bool {
+        let words = line.split(separator: " ")
+        guard let first = words.first else { return false }
+        let name = first.split(separator: "/").last.map(String.init) ?? ""
+        return Tmux.shellNames.contains(name.hasPrefix("-") ? String(name.dropFirst()) : name)
+            && words.dropFirst().allSatisfy { $0.hasPrefix("-") }
     }
 
     private static func programPanes(_ snapshot: TmuxSnapshot) -> [TmuxPane] {

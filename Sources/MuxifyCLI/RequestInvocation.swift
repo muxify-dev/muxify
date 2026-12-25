@@ -56,6 +56,7 @@ struct RequestInvocation: Equatable {
         case renameWindow(name: String)
         case zoomPane
         case kill(session: Bool)
+        case killPane
         case pin(Bool)
         /// Unbench of a Topic: the Benched Topic goes last above the Bench line.
         case unbench
@@ -111,7 +112,7 @@ struct RequestInvocation: Equatable {
             case .newWindow: return [.topic, .session, .window, .pane]
             case .newSession: return []
             case .renameSession: return [.session, .window, .pane]
-            case .renameWindow, .placeWindow, .zoomPane: return [.window, .pane]
+            case .renameWindow, .placeWindow, .zoomPane, .killPane: return [.window, .pane]
             case .kill(let session): return session ? [.session, .window, .pane] : [.window, .pane]
             case .removeSessionFromTopic: return [.session, .pane]
             case .markRead(_, .topic), .markRead(_, .topicMark): return [.topic, .window, .pane]
@@ -149,7 +150,7 @@ struct RequestInvocation: Equatable {
             // A second run could apply these twice: a move from the place where the first run left the card, a
             // Session or a Window that tmux makes again, a Topic that is no longer where the first run found it.
             case .settle, .forget, .forgetSettled, .reopen, .startFresh, .moveWindow, .placeWindow, .moveToNewTopic, .moveToNewWindow,
-                 .removeSessionFromTopic, .removeWindowFromTopic, .newWindow, .newSession, .renameSession, .renameWindow, .zoomPane, .kill,
+                 .removeSessionFromTopic, .removeWindowFromTopic, .newWindow, .newSession, .renameSession, .renameWindow, .zoomPane, .kill, .killPane,
                  .unbench, .makeGuest, .benchTopic, .moveBenchLine, .moveCard, .placeCard, .replaceFromBench, .moveSession,
                  .moveWholeSession, .createWorktree, .removeWorktree:
                 return .inDoubt
@@ -204,6 +205,7 @@ struct RequestInvocation: Equatable {
             case .zoomPane: return "window zoom"
             case .placeWindow: return "window move"
             case .kill(let session): return session ? "session kill" : "window kill"
+            case .killPane: return "pane kill"
             case .pin(let pinned): return pinned ? "topic pin" : "topic unpin"
             case .unbench: return "topic unbench"
             case .makeGuest: return "topic make-guest"
@@ -671,6 +673,7 @@ extension RequestInvocation {
         case .zoomPane: return .zoomPane
         case .placeWindow(let placement): return .moveWindow(to: placement)
         case .kill(let session): return session ? .killSession : .killWindow
+        case .killPane: return .killPane(ifIdle: false)
         case .pin(let pinned): return pinned ? .pin : .unpin
         case .unbench, .makeGuest: return .unbenchTopic
         case .benchTopic: return .benchTopic

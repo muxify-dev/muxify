@@ -157,9 +157,7 @@ extension EnvironmentService {
             let topic = try openTopic(request.target, caller: request.caller, records: records, snapshot: snapshot, client: client)
             try checkMembership(request.expectedSessionIDs, choices: choices, topic: topic, snapshot: snapshot)
             var snapshot = snapshot
-            snapshot.commandLines = PaneCommandLines().updating(for: snapshot) {
-                PaneProcesses.rows(on: PaneCommandLines.terminals(of: snapshot))
-            }
+            snapshot.commandLines = PaneCommandLines().updating(for: snapshot) { processes(PaneCommandLines.terminals(of: snapshot)) }
             return Planned(edit: TopicSettlePlan(topic: topic, snapshot: snapshot, sessionPaths: sessionPaths, choices: choices,
                                                  mergedWorktrees: TopicWorktrees.merged(in: topic, paths: paths),
                                                  order: topics.sessionOrder).edit)
@@ -308,6 +306,33 @@ extension EnvironmentService {
             let pane = try source().0
             return Planned(edit: TopicEdit(record: nil, commands: [.tmux(["resize-pane", "-Z", "-t", pane.paneID])], selection: .unchanged),
                            window: WindowID(rawValue: pane.window.id))
+        case .killPane(let ifIdle):
+            switch request.target {
+            case .topic?, .session?, .sessionName?, .boardSession?: throw TopicRequestError.noTarget
+            case .window?, .pane?, nil: break
+            }
+            if case .pane(let id)? = request.target, !snapshot.panes.contains(where: { $0.id == id.rawValue }) {
+                throw TopicEditFailure.sourceUnavailable
+            }
+            let pane = try source().0
+            let window = pane.window
+            let topic = records.first { $0.id == window.topicID && $0.settledAt == nil }
+            let kill = TmuxObjectPlan.kill(pane: pane.paneID, of: window, snapshot: snapshot, expectedPaneIDs: request.expectedPaneIDs,
+                                           topic: topic, order: topics.sessionOrder)
+            let edit = try kill.get()
+            if ifIdle {
+                let tty = snapshot.panes.first { $0.id == pane.paneID }?.tty ?? ""
+                switch PaneCommandLines.work(on: tty, in: processes([tty]) ?? "") {
+                case .idle: break
+                case .program(let line): throw TopicRequestError.paneBusy(line)
+                case .unknown: throw TopicRequestError.paneBusy(nil)
+                }
+            }
+            // The last Pane of a Session's last Window ends the Session, as Kill Window does.
+            let ends = !snapshot.panes.contains { $0.windowID == window.id && $0.id != pane.paneID }
+                && !snapshot.windows.contains { $0.sessionID == window.sessionID && $0.id != window.id }
+            return Planned(edit: edit, endedSession: ends && topic == nil && !window.savedSessionID.isEmpty ? window.savedSessionID : nil,
+                           stopped: snapshot.panes.filter { $0.id == pane.paneID && !$0.agent.isEmpty }.compactMap { PaneID(rawValue: $0.id) })
         case .killWindow, .killSession:
             let session = request.command == .killSession
             let window: TmuxWindow

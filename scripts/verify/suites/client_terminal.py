@@ -2,6 +2,7 @@
 
 import os
 import pathlib
+import re
 import shlex
 import signal
 import time
@@ -65,9 +66,54 @@ class ClientTerminal(unittest.TestCase):
             ('Reattach attaches the Client after a Local Inventory read timed out', self.reattach_after_an_inventory_timeout),
             ('muxify in a Pane never runs the app on a server that an older build started',
              self.muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started),
+            ('the control on the Pane under the pointer acts on that Pane, not on the active one',
+             self.pane_control_acts_on_its_own_pane),
         ]:
             with self.subTest(name):
                 row()
+
+    def pane_control_acts_on_its_own_pane(self):
+        sandbox = self.sandbox
+        self.attach()
+        window = sandbox.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', 'client:', '/bin/sh')
+        self.addCleanup(sandbox.tmux_ok, 'kill-window', '-t', window)
+        right = sandbox.tmux('split-window', '-d', '-h', '-P', '-F', '#{pane_id}', '-t', window, '/bin/sh')
+        sandbox.show(window)
+        frame = next(row for row in sandbox.rows() if row.get('accessibilityRole') == 'AXWindow')['accessibilityFrame']
+        x, y, width, height = map(float, re.findall(r'-?[\d.]+', frame))
+        # AppKit's screen points: y goes up.
+        top_right, bottom_right = [x + width * .8, y + height * .8], [x + width * .8, y + height * .3]
+        panes = lambda: sandbox.tmux('list-panes', '-t', window, '-F', '#{pane_id}').split()
+
+        def controls(at=top_right, below=float('inf')):
+            """The controls show for the point `at`, under the height `below`: the app has read the new layout then."""
+            sandbox.act('hover', at=at)
+            row = next((row for row in sandbox.rows() if row.get('accessibilityIdentifier') == 'pane-controls'), None)
+            return row and float(re.findall(r'-?[\d.]+', row['accessibilityFrame'])[1]) < below
+        wait(controls, 'no controls on the Pane under the pointer')
+        sandbox.act('snapshot', '', str(sandbox.root/'pane-controls.png'))
+        sandbox.act('click', 'pane-zoom')
+        state = lambda: sandbox.tmux('display-message', '-p', '-t', window, '#{window_zoomed_flag} #{pane_id}')
+        wait(lambda: state() == '1 ' + right, lambda: 'the control did not Zoom its own Pane: %s, not 1 %s' % (state(), right))
+        self.assertIn('TerminalSurfaceView', str(sandbox.driver('responder')), 'the click took the Focus from the Terminal')
+        sandbox.tmux('resize-pane', '-Z', '-t', right)
+
+        lower = sandbox.tmux('split-window', '-d', '-v', '-P', '-F', '#{pane_id}', '-t', right, '/bin/sh')
+        wait(lambda: controls(bottom_right, below=y + height * .6), 'no controls on the new lower Pane')
+        sandbox.act('click', 'pane-close')
+        wait(lambda: lower not in panes(), lambda: 'the control did not close its own Pane: %s' % panes())
+        left = panes()[0]
+        self.assertEqual(panes(), [left, right], 'Close stopped another Pane')
+
+        for control in 'pane-split-down', 'pane-split-right':
+            before = panes()
+            # A split makes its new Pane active, and each click must be on a Pane that is not.
+            sandbox.tmux('select-pane', '-t', left)
+            wait(controls, 'no controls for ' + control)
+            sandbox.act('click', control)
+            wait(lambda: len(panes()) == len(before) + 1, lambda: '%s made no Pane: %s' % (control, panes()))
+            made = (set(panes()) - set(before)).pop()
+            self.assertEqual(panes()[1:3], [right, made], control + ' did not split the Pane under the pointer')
 
     def muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started(self):
         sandbox = self.sandbox

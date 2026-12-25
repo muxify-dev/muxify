@@ -1,5 +1,7 @@
 # Every Action runs in the palette's view, and Commands are a Source
 
+> **Update 2026-12-25:** The Pane under the pointer shows controls at its top right: Chat View, Zoom, split right, split down and Close. They are a fourth way to start an Action, and each one acts on its own Pane. Close Pane runs at once when it stops only an idle shell and the Window stays. tmux names a script by its shell and tells of no background or stopped job, so the Host looks at the Pane's processes before it closes one without a question. It asks in the palette's view when a program or an Agent runs in the Pane, or when the Pane is the last one of its Window, and the step then says that the Window closes too.
+
 > **Update 2026-11-18:** Fill an Open Place runs in the Open Place page, a Location that takes input, not in the palette ([ADR 0095](0095-picking-an-open-place-goes-to-the-open-place-page.md)).
 
 > **Update 2026-10-20:** Move Topic Up and Move Topic Down are now palette Commands that run at once, with the keybindings `move_topic_up` and `move_topic_down`. The Sidebar's Move Up / Move Down stay as well. Sort Sessions by Creation still stays outside the palette.

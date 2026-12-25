@@ -172,6 +172,25 @@ final class FakeTmux {
         tell(.heard)
     }
 
+    /// `kill-pane -t <target>`. A Window ends with its last Pane.
+    func killPane(_ target: String) throws {
+        let gone = panes[try pane(target)]
+        guard panes.contains(where: { $0.windowID == gone.windowID && $0.id != gone.id }) else { return try killWindow(gone.windowID) }
+        panes.removeAll { $0.id == gone.id }
+        let next = panes.first { $0.windowID == gone.windowID }!.id
+        changeWindow(gone.windowID) { $0.copy(paneCount: $0.paneCount - 1, activePaneID: gone.isActive ? next : $0.activePaneID) }
+        if gone.isActive { selectPane(try pane(next)) }
+        tell(.heard)
+    }
+
+    /// The Window reports `layout` and, when `zoomed`, a Zoomed Pane, under no status line.
+    func setLayout(_ target: String, _ layout: String, zoomed: Bool = false) throws {
+        let at = try windowOf(target)
+        windows[at] = windows[at].copy(isZoomed: zoomed, layout: layout)
+        windows[at].statusRows = StatusRows(above: 0, below: 0)
+        tell(.heard)
+    }
+
     /// `rename-window -t <target> <name>`.
     func renameWindow(_ target: String, to name: String) throws {
         let at = try windowOf(target)
@@ -411,6 +430,8 @@ final class FakeTmux {
             return try format(words[0], pane: pane(target)) + "\n"
         case "select-pane":
             selectPane(try pane(target))
+        case "kill-pane":
+            try killPane(target)
         case "kill-window":
             try killWindow(target)
         case "kill-session":
@@ -476,8 +497,10 @@ final class FakeTmux {
     private func newPane(in window: String, index: Int, path: String) -> String {
         let id = "%\(nextPane)"
         nextPane += 1
-        panes.append(TmuxPane(id: id, windowID: window, index: index, isActive: true, path: path, command: "zsh", agent: "",
-                              agentStatus: "", unread: false))
+        var pane = TmuxPane(id: id, windowID: window, index: index, isActive: true, path: path, command: "zsh", agent: "",
+                            agentStatus: "", unread: false)
+        pane.tty = "/dev/fake\(id.dropFirst())"
+        panes.append(pane)
         return id
     }
 
@@ -646,16 +669,19 @@ final class FakeTmux {
 extension TmuxWindow {
     /// The Window with the fields that tmux changes, changed.
     func copy(index: Int? = nil, name: String? = nil, sessionName: String? = nil, isActive: Bool? = nil, paneCount: Int? = nil,
-              activePaneID: String? = nil, isZoomed: Bool? = nil, hasBell: Bool? = nil, sessionActivity: Int? = nil) -> TmuxWindow {
-        .fixture(id: id, sessionID: sessionID, sessionName: sessionName ?? self.sessionName, index: index ?? self.index,
+              activePaneID: String? = nil, isZoomed: Bool? = nil, hasBell: Bool? = nil, sessionActivity: Int? = nil,
+              layout: String? = nil) -> TmuxWindow {
+        var window = TmuxWindow.fixture(id: id, sessionID: sessionID, sessionName: sessionName ?? self.sessionName, index: index ?? self.index,
                  name: name ?? self.name,
                  paneTitle: paneTitle, path: path, command: command, isActive: isActive ?? self.isActive,
                  paneCount: paneCount ?? self.paneCount, hasBell: hasBell ?? self.hasBell, sessionActivity: sessionActivity ?? self.sessionActivity, agent: agent,
                  storedBrowser: storedBrowser, openRequests: openRequests, homeDirectory: homeDirectory, hostName: hostName,
                  isRemote: isRemote, sourceID: sourceID, topicID: topicID, savedSessionID: savedSessionID,
                  legacyLockOrder: legacyLockOrder, sessionPath: sessionPath, activePaneID: activePaneID ?? self.activePaneID,
-                 startCommand: startCommand, sessionCreated: sessionCreated, layout: layout, isZoomed: isZoomed ?? self.isZoomed,
-                 isLastWindow: isLastWindow)
+                 startCommand: startCommand, sessionCreated: sessionCreated, layout: layout ?? self.layout,
+                 isZoomed: isZoomed ?? self.isZoomed, isLastWindow: isLastWindow)
+        window.statusRows = statusRows
+        return window
     }
 }
 
