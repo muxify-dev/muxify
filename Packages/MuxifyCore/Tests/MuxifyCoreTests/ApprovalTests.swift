@@ -986,7 +986,7 @@ final class ConversationFeedApprovalTests: XCTestCase {
         try append(#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_q","name":"request_user_input","input":{"questions":[]}}]}}"#)
         let feed = feed()
         let watching = subscribe(feed, watch: true)
-        await eventually("watched") { folders.holdsPresence(Self.conversation) }
+        await eventually("the head") { watching.lastHead != nil }
         let result = try await feed.answer(ApprovalAnswer(request: nil, approval: "question-toolu_q", option: "terminal"))
         XCTAssertEqual(result, ApprovalAnswerResult(refusal: .unknown))
         XCTAssertEqual(watching.lastHead?.approvals, [])
