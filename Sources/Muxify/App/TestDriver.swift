@@ -785,7 +785,7 @@ enum TestDriver {
             }
             return ["rows": [], "pressed": true, "responders": classes, "editors": editors]
         }
-        let elements = dump()
+        let elements = (command["window"] as? Int).map { number in dump(NSApp.windows.filter { $0.windowNumber == number }) } ?? dump()
         for element in elements {
             let object = element.object
             let identifier = element.row["accessibilityIdentifier"]
@@ -1160,7 +1160,8 @@ enum TestDriver {
     /// them. The main menu is not in it: its accessibility children make SwiftUI
     /// update every menu, which takes seconds under load. `press` finds a menu
     /// item by its title, `menus` reads the menu bar and `menu` chooses an item by its title path.
-    private static func dump() -> [(object: NSObject, row: [String: String])] {
+    /// The elements of `windows`, each visible one's, in order.
+    private static func dump(_ windows: [NSWindow] = NSApp.windows) -> [(object: NSObject, row: [String: String])] {
         var objects: [NSObject] = []
         var seen = Set<ObjectIdentifier>()
         func collect(_ element: Any?) {
@@ -1169,7 +1170,7 @@ enum TestDriver {
             objects.append(object)
             for child in (value(object, Selectors.children) as? [Any]) ?? [] { collect(child) }
         }
-        for window in NSApp.windows where window.isVisible { collect(window) }
+        for window in windows where window.isVisible { collect(window) }
         return objects.map { object in
             var row: [String: String] = [:]
             for key in Selectors.rowKeys {
@@ -1185,6 +1186,8 @@ enum TestDriver {
                let frame = (object.value(forKey: "accessibilityFrame") as? NSValue)?.rectValue {
                 row["accessibilityFrame"] = NSStringFromRect(frame)
             }
+            // An App Window's number, which `press` takes as `window` to press only what that App Window holds.
+            if let window = object as? NSWindow { row["windowNumber"] = String(window.windowNumber) }
             if object.responds(to: NSSelectorFromString("accessibilityActivationPoint")),
                let point = (object.value(forKey: "accessibilityActivationPoint") as? NSValue)?.pointValue {
                 row["accessibilityActivationPoint"] = NSStringFromPoint(point)
