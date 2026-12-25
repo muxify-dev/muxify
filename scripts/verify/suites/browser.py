@@ -57,6 +57,18 @@ PAGE = '''<!doctype html>
     const bottom = document.scrollingElement.scrollHeight - innerHeight;
     return scrollY < 1 ? 'top' : Math.abs(scrollY - bottom) < 2 ? 'bottom' : String(Math.round(scrollY));
   };
+  // The position once Vim Keys pressed `count` keys, and the page scrolled and then stood still for half a second. On
+  // a busy Mac the scroll starts late. After 15 s, the position as it is.
+  const settled = async (count) => {
+    const start = scrollY, pressed = native + count, end = Date.now() + 15000;
+    let last = scrollY, still = 0;
+    while (Date.now() < end && (native < pressed || scrollY === start || still < 5)) {
+      await new Promise((done) => setTimeout(done, 100));
+      still = scrollY === last ? still + 1 : 0;
+      last = scrollY;
+    }
+    return position();
+  };
   const send = (keys) => {
     for (const key of keys) {
       for (const type of ['keydown', 'keyup']) {
@@ -90,9 +102,9 @@ PAGE = '''<!doctype html>
     if (params.has('focus')) field.focus();
     if (params.has('every')) setInterval(() => send(params.get('every')), 200);
     for (const group of (params.get('keys') || '').split(',').filter(Boolean)) {
+      const stop = settled(group.length);
       send(group);
-      await new Promise((done) => setTimeout(done, 1500));
-      steps.push(position());
+      steps.push(await stop);
     }
     sent = 'yes';
   }, 300));
