@@ -38,8 +38,8 @@ final class PaneSearchTests: DescriptorCheckedTestCase {
         return pane
     }
 
-    private let styles = PaneSearch.Styles(match: PaneSearch.style(red: 0xFF, green: 0xD5, blue: 0x4F),
-                                           current: PaneSearch.style(red: 0x70, green: 0x5E, blue: 0x14))
+    private let styles = PaneSearch.Styles(match: PaneSearch.highlight(red: 0xFF, green: 0xD5, blue: 0x4F).tmuxStyle,
+                                           current: PaneSearch.highlight(red: 0x70, green: 0x5E, blue: 0x14).tmuxStyle)
 
     /// The count of the last query, which a step without one keeps.
     private var total: Int?
@@ -157,8 +157,8 @@ final class PaneSearchTests: DescriptorCheckedTestCase {
     }
 
     func testAStyleHasTheTextColorThatReadsBestOnItsBackground() {
-        XCTAssertEqual(PaneSearch.style(red: 0xFF, green: 0x96, blue: 0x00), "bg=#ff9600,fg=#000000")
-        XCTAssertEqual(PaneSearch.style(red: 0x1E, green: 0x3A, blue: 0x8A), "bg=#1e3a8a,fg=#ffffff")
+        XCTAssertEqual(PaneSearch.highlight(red: 0xFF, green: 0x96, blue: 0x00).tmuxStyle, "bg=#ff9600,fg=#000000")
+        XCTAssertEqual(PaneSearch.highlight(red: 0x1E, green: 0x3A, blue: 0x8A).tmuxStyle, "bg=#1e3a8a,fg=#ffffff")
     }
 
     func testAWideCharacterFillsTwoCellsBeforeTheCurrentMatch() {

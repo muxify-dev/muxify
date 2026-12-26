@@ -25,6 +25,8 @@ protocol PaneSource: AnyObject {
 
     /// The source's own Client, as `#{client_name}` gives it. Nil until it attached.
     var clientName: String? { get }
+    /// Whether the screen that a Pane shows now came with all the lines that tmux keeps of it.
+    func gaveAllLines(of pane: PaneID, _ answer: @escaping (Bool) -> Void)
     /// Whether a program in a Pane may write the clipboard.
     var programsMayCopy: Bool { get }
     /// Asks tmux for `columns` or `rows` of a Pane. A `.layout` follows.

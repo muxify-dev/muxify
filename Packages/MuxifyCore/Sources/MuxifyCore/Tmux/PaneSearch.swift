@@ -49,15 +49,21 @@ public enum PaneSearch {
         }
     }
 
-    /// A tmux style with the color as its background, and black or white text, whichever is easier to read on it.
-    public static func style(red: UInt8, green: UInt8, blue: UInt8) -> String {
+    /// The color as a background, and black or white text, whichever is easier to read on it.
+    public struct Highlight: Equatable, Sendable {
+        public let background: String
+        public let text: String
+        public var tmuxStyle: String { "bg=\(background),fg=\(text)" }
+    }
+
+    public static func highlight(red: UInt8, green: UInt8, blue: UInt8) -> Highlight {
         func linear(_ channel: UInt8) -> Double {
             let value = Double(channel) / 255
             return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
         }
         let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
         let text = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05) ? "#000000" : "#ffffff"
-        return "bg=" + String(format: "#%02x%02x%02x", red, green, blue) + ",fg=" + text
+        return Highlight(background: String(format: "#%02x%02x%02x", red, green, blue), text: text)
     }
 
     static let statusFormat = "#{pane_id} #{search_present} #{search_count} #{copy_cursor_x} #{copy_cursor_y} #{scroll_position}"

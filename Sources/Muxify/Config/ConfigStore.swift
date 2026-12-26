@@ -36,7 +36,8 @@ final class ConfigStore {
 
     /// Must run before any terminal is created.
     @MainActor func start() {
-        GhosttyRuntime.shared.start(ghosttyConfigFile: config.ghosttyConfigFile, theme: config.ghosttyTheme)
+        GhosttyRuntime.shared.start(ghosttyConfigFile: config.ghosttyConfigFile, theme: config.ghosttyTheme,
+                                    searchColors: config.findColors.ghosttySettings)
         watcher = scheduler.every(.seconds(2)) { [weak self] in self?.reloadIfFilesChanged() }
     }
 
@@ -53,7 +54,8 @@ final class ConfigStore {
         let stamp = stampFiles()
         load()
         problemsDismissed = false
-        GhosttyRuntime.shared.reloadConfig(ghosttyConfigFile: config.ghosttyConfigFile, theme: config.ghosttyTheme)
+        GhosttyRuntime.shared.reloadConfig(ghosttyConfigFile: config.ghosttyConfigFile, theme: config.ghosttyTheme,
+                                           searchColors: config.findColors.ghosttySettings)
         filesStamp = stamp
     }
 

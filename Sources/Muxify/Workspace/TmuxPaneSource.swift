@@ -6,6 +6,7 @@ import MuxifyCore
 @MainActor
 final class TmuxPaneSource: PaneSource {
     /// The lines above the screen that a `.screen` has.
+    /// Read again each time a Window is shown, so not more than what most Panes have. Copy mode has the rest.
     static let historyLines = 2000
     /// Output that waits this long for the app pauses its Pane. The Pane then starts again from a new screen.
     static let pauseAfterSeconds = 1
@@ -203,6 +204,12 @@ final class TmuxPaneSource: PaneSource {
     func resize(_ pane: PaneID, columns: Int?, rows: Int?) {
         let size = (columns.map { " -x \($0)" } ?? "") + (rows.map { " -y \($0)" } ?? "")
         request(["resize-pane -t \(pane.rawValue)\(size)"]) { _ in }
+    }
+
+    func gaveAllLines(of pane: PaneID, _ answer: @escaping (Bool) -> Void) {
+        // The alternate screen of a program, such as an editor, has no older lines, but tmux keeps those from before it.
+        let all = "#{||:#{==:#{history_size},0},#{&&:#{!=:#{alternate_on},1},#{e|<=:#{history_size},\(Self.historyLines)}}}"
+        request(["display-message -p -t \(pane.rawValue) '\(all)'"]) { answer($0.first.map { $0.ok && Self.text($0.lines) == "1" } ?? false) }
     }
 
     func openScreen(for command: String) -> ScreenClient? {

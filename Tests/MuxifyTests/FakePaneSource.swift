@@ -8,6 +8,7 @@ final class FakePaneSource: PaneSource {
     var onEvent: (PaneSourceEvent) -> Void = { _ in }
     var clientName: String? = "client-1"
     var programsMayCopy = false
+    var gaveAllLines = true
     /// What was asked of the source, in order, without the sizes.
     private(set) var asked: [String] = []
     private(set) var sizes: [(window: WindowID?, columns: Int, rows: Int)] = []
@@ -21,6 +22,7 @@ final class FakePaneSource: PaneSource {
     func resize(_ pane: PaneID, columns: Int?, rows: Int?) {
         asked.append("resize \(pane.rawValue) \(columns.map { "-x \($0)" } ?? "")\(rows.map { "-y \($0)" } ?? "")")
     }
+    func gaveAllLines(of pane: PaneID, _ answer: @escaping (Bool) -> Void) { answer(gaveAllLines) }
     func openScreen(for command: String) -> ScreenClient? { nil }
     func screenClosed() {}
     func checkScreen() {}

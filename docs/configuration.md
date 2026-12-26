@@ -649,7 +649,9 @@ highlight is black or white, whichever is easier to read on it.
 
 Muxify gives the searched Pane these colors as its tmux `copy-mode-match-style`
 and `copy-mode-current-match-style` while Find in Pane is open, and removes
-them when it closes. tmux's own copy mode search keeps your tmux styles. Leave
+them when it closes. tmux's own copy mode search keeps your tmux styles. With
+[native Panes](#native-panes) they also replace Ghostty's `search-background`,
+`search-selected-background` and their `foreground` settings. Leave
 out a key to keep its default. An invalid value keeps the default, and it and
 an unknown key appear in the Config problems banner. A change applies at the
 next step of the search.
@@ -709,6 +711,12 @@ as in a new App Window or after you quit Muxify.
 With it on:
 
 - tmux owns the layout. A drag of a divider resizes the Pane in tmux.
+- The wheel scrolls the lines of the Pane under the pointer, and a drag selects
+  in that Pane only. A Pane starts with the last 2,000 lines that tmux keeps.
+  Copy mode has the older ones.
+- Find in Pane marks the matches in the Pane itself, and ignores capitals. A Pane
+  with more than 2,000 lines, or with a full-screen program over older lines,
+  shows them in copy mode instead, so that no match is missed.
 - A tmux key binding that opens a prompt, a menu, a popup, a chooser or a list,
   such as `prefix ?`, shows it in a temporary tmux Client over the Panes, which
   takes the keys and ends by itself. Copy mode and tmux's other modes show in
@@ -717,7 +725,7 @@ With it on:
 - tmux shows no status line where the Terminal is, whatever
   `ui.status_line.enabled` says.
 - tmux's own mouse bindings do not run: a click selects a Pane, a mouse report
-  goes to its program, and the wheel scrolls the lines of the Pane.
+  or the wheel goes to a program that asks for the mouse.
 - A program in a Pane can write the Mac's clipboard (OSC 52) only when tmux's
   `set-clipboard` is `on`. tmux's default is `external`, which stops it.
 - The App Window stays open when the last Session ends and tmux stops with it,
