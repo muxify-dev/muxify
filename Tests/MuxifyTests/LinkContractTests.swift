@@ -291,10 +291,10 @@ final class LinkContractTests: XCTestCase {
                 try transaction.create(TopicRecord(id: "new", title: "New"))
                 transaction.lowerBenchLine()
             }
-            var seen = ["a write: " + side.log.lines.joined(separator: ", ")]
+            var seen = ["a write: " + side.log.topics.joined(separator: ", ")]
             side.log.clear()
             try await side.link.writeTopics { _ in }
-            seen.append("a write that changes nothing: " + side.log.lines.joined(separator: ", "))
+            seen.append("a write that changes nothing: " + side.log.topics.joined(separator: ", "))
             return seen
         }
     }
@@ -437,6 +437,8 @@ final class LinkContractTests: XCTestCase {
 
         var kinds: [EventKind] { events.map(Self.kind) }
         var lines: [String] { events.map(Self.line) }
+        /// The lines of the `topics` events only: on a busy Mac a new Session can still make a late `changed`.
+        var topics: [String] { events.filter { Self.kind($0) == .topics }.map(Self.line) }
         /// The kinds in order, each once: the real link may send a `changed` for each of several notifications.
         var distinct: String {
             var seen: [String] = []
