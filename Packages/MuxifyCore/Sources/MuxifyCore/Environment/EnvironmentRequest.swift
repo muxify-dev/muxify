@@ -3,25 +3,6 @@ import Foundation
 // The values an Environment request and its response are made of. They are a versioned contract: the CLI, the
 // muxify://topic URL and a later server all send the same values, so the JSON form is pinned by tests.
 
-/// A tmux id with its sigil, parsed once where a request comes in.
-public struct PaneID: RawRepresentable, Codable, Hashable, Sendable {
-    public let rawValue: String
-    /// `%` and a number, as tmux writes it.
-    public init?(rawValue: String) {
-        guard rawValue.first == "%", rawValue.count > 1, rawValue.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
-        self.rawValue = rawValue
-    }
-}
-
-public struct WindowID: RawRepresentable, Codable, Hashable, Sendable {
-    public let rawValue: String
-    /// `@` and a number, as tmux writes it.
-    public init?(rawValue: String) {
-        guard rawValue.first == "@", rawValue.count > 1, rawValue.dropFirst().allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
-        self.rawValue = rawValue
-    }
-}
-
 public struct SessionID: RawRepresentable, Codable, Hashable, Sendable {
     public let rawValue: String
     /// `$` and a number, as tmux writes it.

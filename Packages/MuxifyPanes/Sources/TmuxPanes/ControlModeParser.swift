@@ -1,4 +1,5 @@
 import Foundation
+import PaneCore
 
 /// What a control client hears from tmux.
 public enum ControlMessage: Equatable, Sendable {

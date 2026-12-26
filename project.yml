@@ -11,6 +11,8 @@ settings:
     ARCHS: arm64
     ONLY_ACTIVE_ARCH: YES
 packages:
+  MuxifyPanes:
+    path: Packages/MuxifyPanes
   MuxifyCore:
     path: Packages/MuxifyCore
   MuxifyCLI:
@@ -100,6 +102,8 @@ targets:
       # Test classes run at the same time in separate processes; docs/testing.md says what each test must own.
       testTargets:
         - name: MuxifyTests
+          parallelizable: true
+        - package: MuxifyPanes/TmuxPanesTests
           parallelizable: true
         - package: MuxifyCore/MuxifyCoreTests
           parallelizable: true

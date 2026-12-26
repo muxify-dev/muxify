@@ -1,4 +1,5 @@
 import Foundation
+import PaneCore
 
 /// What one Batch types into a Pane.
 public enum PaneInput: Equatable, Sendable {

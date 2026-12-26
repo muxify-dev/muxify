@@ -1,5 +1,6 @@
 import XCTest
-@testable import MuxifyCore
+import PaneCore
+@testable import TmuxPanes
 
 /// Muxify Mobile reads the same control protocol; its cases and its recorded data are here too, so both apps agree.
 final class ControlModeParserTests: XCTestCase {

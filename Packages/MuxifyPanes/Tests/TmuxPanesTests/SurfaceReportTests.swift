@@ -1,5 +1,6 @@
 import XCTest
-@testable import MuxifyCore
+import PaneCore
+@testable import TmuxPanes
 
 final class SurfaceReportTests: XCTestCase {
     private func inputs(_ text: String) -> [PaneInput] {

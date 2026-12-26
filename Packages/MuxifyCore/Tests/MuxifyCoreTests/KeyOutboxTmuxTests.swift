@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+@testable import TmuxPanes
 import MuxifyTestSupport
 
 /// The lines of the Outbox and the reading of `list-keys`, on a throwaway tmux server.
