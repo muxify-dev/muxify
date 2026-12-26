@@ -200,6 +200,16 @@ final class TerminalSurfaceView: NSView {
         _ = action.withCString { ghostty_surface_binding_action(surface, $0, UInt(action.utf8.count)) }
     }
 
+    // MARK: - Search
+
+    enum SearchReport: Equatable {
+        case total(Int?), selected(Int?)
+    }
+
+    /// Gets what Ghostty's search in this Surface found. A search runs on, and reports again as output comes.
+    var onSearch: ((SearchReport) -> Void)?
+    func searched(_ report: SearchReport) { onSearch?(report) }
+
     // MARK: - Geometry
 
     override var acceptsFirstResponder: Bool { true }

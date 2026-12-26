@@ -2272,6 +2272,9 @@ final class WorkspaceStore {
     /// Find in Pane runs its searches on this store's Environment, in the selected Window, with `ui.find_colors`.
     private func connectPaneFinder() {
         paneFinder.view = { [weak self] command, completion in self?.sendView(command, completion: completion) ?? false }
+        paneFinder.surfaceSearch = { [weak self] in
+            (self?.terminal as? NativePanes).map { panes in { panes.search($0) } }
+        }
         paneFinder.windowID = { [weak self] in self?.selectedWindowID }
         paneFinder.styles = { [weak self] in self?.findStyles ?? PaneSearch.Styles(match: "", current: "") }
     }
@@ -4615,20 +4618,10 @@ final class WorkspaceStore {
         paneFinder.show()
     }
 
-    /// `ui.find_colors` as tmux styles. A system color takes its light appearance's value, so the highlight is the
-    /// same in every theme.
+    /// `ui.find_colors` as tmux styles.
     private var findStyles: PaneSearch.Styles {
-        func style(_ color: MarkColor.Single) -> String {
-            var resolved = NSColor.black
-            NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
-                resolved = color.nsColor.usingColorSpace(.sRGB) ?? .black
-            }
-            func channel(_ value: CGFloat) -> UInt8 { UInt8((min(max(value, 0), 1) * 255).rounded()) }
-            return PaneSearch.style(red: channel(resolved.redComponent), green: channel(resolved.greenComponent),
-                                    blue: channel(resolved.blueComponent))
-        }
-        let colors = config.findColors
-        return PaneSearch.Styles(match: style(colors.match), current: style(colors.current))
+        let (match, current) = config.findColors.highlights
+        return PaneSearch.Styles(match: match.tmuxStyle, current: current.tmuxStyle)
     }
 
     /// Closes Find in Pane, which leaves copy mode, and gives Focus back to the Terminal.
@@ -4649,8 +4642,7 @@ final class WorkspaceStore {
         }
         if paneFinder.isShown, action == .close, terminalHasFocus {
             // tmux gives the key to the active Pane. Only the searched Pane's close ends the search (ADR 0051).
-            paneFinder.closeIfPaneIsActive()
-            return false
+            return paneFinder.closeIfPaneIsActive()
         }
         guard let browser = currentBrowser, let tab = browser.activeTab, tab.isFindShown, tab.findFieldHasFocus else { return false }
         switch action {

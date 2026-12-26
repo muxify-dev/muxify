@@ -139,6 +139,15 @@ final class NativePanes: NSView, Terminal {
     /// The Surface of the active Pane.
     var activeSurface: TerminalSurfaceView? { activePane.flatMap { holders[$0]?.surface } }
 
+    /// The search in the active Pane's Surface, or nil when tmux has lines of the Pane that the Surface does not have.
+    func search(_ answer: @escaping (SurfaceSearch?) -> Void) {
+        guard let pane = activePane, screen == nil else { return answer(nil) }
+        source.gaveAllLines(of: pane) { [weak self] all in
+            guard all, let self, let surface = holders[pane]?.surface else { return answer(nil) }
+            answer(SurfaceSearch(pane, on: surface, isActive: { [weak self] in self?.activePane == pane && self?.screen == nil }))
+        }
+    }
+
     func takeFocus() {
         window?.makeFirstResponder(screen?.view ?? activeSurface ?? self)
     }

@@ -11,7 +11,7 @@ protocol GhosttyRuntimeDelegate: AnyObject {
     func ghosttyNewSplit(_ direction: ghostty_action_split_direction_e)
     func ghosttyGotoSplit(_ direction: ghostty_action_goto_split_e)
     func ghosttyToggleSplitZoom()
-    /// Ghostty's search, `start_search` on ⌘F, as Find in Pane: Ghostty sees only the screen that tmux draws.
+    /// Ghostty's search, `start_search` on ⌘F, as Find in Pane, whose bar and keys are Muxify's own.
     func ghosttyStartSearch()
     func ghosttyEqualizeSplits()
     func ghosttyGotoTab(_ tab: Int32)
@@ -128,13 +128,13 @@ final class GhosttyRuntime {
     }
 
     /// Must run before any surface is created.
-    func start(ghosttyConfigFile: String?, theme: String?) {
+    func start(ghosttyConfigFile: String?, theme: String?, searchColors: String = "") {
         guard app == nil else { return }
         if ghostty_init(UInt(CommandLine.argc), CommandLine.unsafeArgv) != GHOSTTY_SUCCESS {
             Diagnostics.report("ghostty_init failed")
             return
         }
-        config = Self.loadConfig(ghosttyConfigFile: ghosttyConfigFile, theme: theme)
+        config = Self.loadConfig(ghosttyConfigFile: ghosttyConfigFile, theme: theme, searchColors: searchColors)
 
         var runtime = ghostty_runtime_config_s(
             userdata: Unmanaged.passUnretained(self).toOpaque(),
@@ -212,8 +212,9 @@ final class GhosttyRuntime {
 
     /// Re-reads the config files. libghostty answers with CONFIG_CHANGE,
     /// which carries the resolved theme colors.
-    func reloadConfig(ghosttyConfigFile: String?, theme: String?) {
-        guard let app, let fresh = Self.loadConfig(ghosttyConfigFile: ghosttyConfigFile, theme: theme) else { return }
+    func reloadConfig(ghosttyConfigFile: String?, theme: String?, searchColors: String) {
+        guard let app,
+              let fresh = Self.loadConfig(ghosttyConfigFile: ghosttyConfigFile, theme: theme, searchColors: searchColors) else { return }
         ghostty_app_update_config(app, fresh)
         configGeneration += 1
         // Free the old config only after libghostty has switched to the new one.
@@ -246,13 +247,14 @@ final class GhosttyRuntime {
     /// file the Config names on top, as `ghostty --config-file=` does. The
     /// Config's `ghostty.theme` goes over them all; without it, Muxify's
     /// default theme goes under them, so a theme from a Ghostty config wins.
-    private static func loadConfig(ghosttyConfigFile: String?, theme: String?) -> ghostty_config_t? {
+    /// `searchColors`, the settings of `ui.find_colors`, go over them too.
+    private static func loadConfig(ghosttyConfigFile: String?, theme: String?, searchColors: String) -> ghostty_config_t? {
         guard let config = ghostty_config_new() else { return nil }
-        if theme == nil { load(theme: Config.defaultGhosttyTheme, into: config) }
+        if theme == nil { load("theme = \(Config.defaultGhosttyTheme)", into: config) }
         ghostty_config_load_default_files(config)
         if let ghosttyConfigFile { ghostty_config_load_file(config, ghosttyConfigFile) }
         ghostty_config_load_recursive_files(config)
-        if let theme { load(theme: theme, into: config) }
+        load([theme.map { "theme = \($0)" }, searchColors].compactMap { $0 }.joined(separator: "\n"), into: config)
         ghostty_config_finalize(config)
         for i in 0..<ghostty_config_diagnostics_count(config) {
             let diagnostic = ghostty_config_get_diagnostic(config, i)
@@ -261,13 +263,13 @@ final class GhosttyRuntime {
         return config
     }
 
-    /// Loads a Ghostty config file that sets only `theme`, as libghostty reads settings only from files.
-    private static func load(theme: String, into config: ghostty_config_t) {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-\(getpid())-theme.ghostty")
+    /// Loads a Ghostty config file that has only `settings`, as libghostty reads settings only from files.
+    private static func load(_ settings: String, into config: ghostty_config_t) {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-\(getpid())-settings.ghostty")
         do {
-            try "theme = \(theme)\n".write(to: file, atomically: true, encoding: .utf8)
+            try "\(settings)\n".write(to: file, atomically: true, encoding: .utf8)
         } catch {
-            Diagnostics.report("ghostty theme: \(error.localizedDescription)")
+            Diagnostics.report("ghostty settings: \(error.localizedDescription)")
             return
         }
         ghostty_config_load_file(config, file.path)
@@ -317,6 +319,12 @@ final class GhosttyRuntime {
             later { actionDelegate?.ghosttyToggleSplitZoom() }
         case GHOSTTY_ACTION_START_SEARCH:
             later { actionDelegate?.ghosttyStartSearch() }
+        case GHOSTTY_ACTION_SEARCH_TOTAL:
+            let total = Int(action.action.search_total.total)
+            later { surfaceView?.searched(.total(total < 0 ? nil : total)) }
+        case GHOSTTY_ACTION_SEARCH_SELECTED:
+            let selected = Int(action.action.search_selected.selected)
+            later { surfaceView?.searched(.selected(selected < 0 ? nil : selected)) }
         case GHOSTTY_ACTION_EQUALIZE_SPLITS:
             later { actionDelegate?.ghosttyEqualizeSplits() }
         case GHOSTTY_ACTION_GOTO_TAB:
@@ -343,7 +351,7 @@ final class GhosttyRuntime {
             if let changed = action.action.config_change.config { updateTheme(from: changed) }
         case GHOSTTY_ACTION_SET_TITLE, GHOSTTY_ACTION_PWD, GHOSTTY_ACTION_CELL_SIZE,
              GHOSTTY_ACTION_COLOR_CHANGE, GHOSTTY_ACTION_MOUSE_OVER_LINK,
-             GHOSTTY_ACTION_RENDERER_HEALTH, GHOSTTY_ACTION_SCROLLBAR:
+             GHOSTTY_ACTION_RENDERER_HEALTH, GHOSTTY_ACTION_SCROLLBAR, GHOSTTY_ACTION_END_SEARCH:
             // Sidebar labels come from tmux; nothing to do for these in the POC.
             return true
         default:

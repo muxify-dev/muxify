@@ -200,6 +200,33 @@ final class TemporaryClientTests: NativePanesTestCase {
         await waitForTheEnd("the closed list left the Client")
     }
 
+    /// The Surface has the last lines only, so the match in an older one shows in copy mode.
+    func testFindInALongHistoryShowsTheMatchInCopyMode() async throws {
+        try server.run(["set-option", "-g", "history-limit", "9000"])
+        // The limit is of new Panes.
+        try server.run(["split-window", "-t", pane.rawValue, "echo needle; seq 1 \(TmuxPaneSource.historyLines + 500); exec cat"])
+        try server.run(["kill-pane", "-t", pane.rawValue])
+        pane = try XCTUnwrap(PaneID(rawValue: try server.run(["display-message", "-p", "#{pane_id}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
+        await eventually("no lines") { self.paneText.contains("\(TmuxPaneSource.historyLines + 500)") }
+        try await attach()
+        let finder = PaneFinder()
+        finder.windowID = { [window] in window?.rawValue }
+        finder.surfaceSearch = { [weak self] in { self?.panes.search($0) } }
+        finder.view = { [server] command, completion in
+            completion(Result { try server!.run(ViewCommandExecutor.arguments(for: command)) })
+            return true
+        }
+
+        finder.show()
+        finder.findQuery = "needle"
+
+        await eventually("no Client with the match") { self.panes.screen.map { self.screen($0.view).contains("needle") } == true }
+        // tmux 3.4 does not count the matches.
+        XCTAssertNotEqual(finder.findStatus, .notFound)
+        finder.close()
+        await waitForTheEnd("the end of the search left the Client")
+    }
+
     func testACommandThatFailsLeavesNoClient() async throws {
         try server.run(["bind-key", "-n", "F5", "command-prompt", "-p", "name", "set-option -g @done '%%'"])
         try await attach()

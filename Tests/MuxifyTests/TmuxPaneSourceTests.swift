@@ -65,6 +65,25 @@ final class TmuxPaneSourceTests: XCTestCase {
         XCTAssertEqual(numbers, Array((numbers.first ?? 1)...100_000))
     }
 
+    func testASurfaceHasAllTheLinesOfAShortHistoryAndNotThoseBehindAnAlternateScreen() async throws {
+        let window = try start("seq 1 100; exec cat"), short = try pane(window.rawValue)
+        try server.run(["set-option", "-g", "history-limit", "9000"])
+        let long = try split("seq 1 \(TmuxPaneSource.historyLines + 500); exec cat")
+        let editor = try split("seq 1 100; printf '\\033[?1049hfull'; exec cat")
+        let onlyEditor = try split("printf '\\033[?1049hfull'; exec cat")
+        try await printed("100", in: short)
+        try await printed("\(TmuxPaneSource.historyLines + 500)", in: long)
+        try await printed("full", in: editor)
+        try await printed("full", in: onlyEditor)
+        source.show(window, columns: 80, rows: 60)
+        try await eventually("no screen") { self.screens(of: onlyEditor) != [] }
+
+        var answers: [PaneID: Bool] = [:]
+        for pane in [short, long, editor, onlyEditor] { source.gaveAllLines(of: pane) { answers[pane] = $0 } }
+        try await eventually("no answer") { answers.count == 4 }
+        XCTAssertEqual(answers, [short: true, long: false, editor: false, onlyEditor: true])
+    }
+
     func testAnotherSizeGivesANewLayoutAndAnotherWindowItsOwnScreens() async throws {
         let window = try start("exec sleep 1000")
         let other = try XCTUnwrap(WindowID(rawValue: try server.run(
