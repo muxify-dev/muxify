@@ -865,6 +865,9 @@ final class ProtocolWireTests: XCTestCase {
         }
         XCTAssertEqual(try decoded(present)?.isLastWindow, true)
         XCTAssertEqual(try decoded(absent)?.isLastWindow, false)
+        XCTAssertEqual(try decoded(absent)?.hasAutomaticName, false)
+        window.hasAutomaticName = true
+        XCTAssertEqual(try decoded(try session(window))?.hasAutomaticName, true)
 
         XCTAssertEqual(text(try ProtocolLine.item(id: 2, EnvironmentItem(changes: [.session("$1", nil), .topic("t1", nil)]))),
                        #"{"id":2,"item":{"changes":[{"session":"$1","value":null},{"topic":"t1","value":null}]},"kind":"item"}"# + "\n")

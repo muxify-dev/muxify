@@ -915,7 +915,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         let window = fields(["window_id", "window_index", "window_name", "window_active", "window_panes",
                              "window_bell_flag", "window_layout", "window_zoomed_flag", "window_last_flag", Tmux.tabsOption,
                              Tmux.activeTabOption, Tmux.shownOption, Tmux.maximizeOption, Tmux.openOption,
-                             Tmux.lastWindowOption, Tmux.agentOption])
+                             Tmux.lastWindowOption, Tmux.agentOption, Tmux.automaticNameFlag])
         let pane = fields(["pane_id", "pane_index", "pane_active", "pane_title", Tmux.paneFolder,
                            "pane_current_command", "pane_tty", Tmux.agentOption, Tmux.agentStatusOption,
                            Tmux.agentUnreadOption, Tmux.agentConversationOption, Tmux.agentLauncherOption,

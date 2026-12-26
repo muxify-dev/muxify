@@ -66,6 +66,19 @@ final class BoardSessionTests: XCTestCase {
         XCTAssertEqual(shown.selection, .sessionID("$1"))
     }
 
+    func testReopenMarksOnlyTheNamesThatTmuxChose() throws {
+        var titled = window(1)
+        titled.hasAutomaticName = true
+        guard case .remembered(let session)? = boardSession.remembering(snapshot([titled, window(2)]), open: []) else { return XCTFail("nothing remembered") }
+        let edit = try BoardSessionReopenPlan(boardSession: BoardSession(id: "g1", order: 4, session: session), records: [], windows: []).edit
+        let marks = edit.commands.filter { if case .tmux(let arguments) = $0 { arguments.contains(Tmux.automaticNameOption) } else { false } }
+        XCTAssertEqual(marks, [.tmux(["set-option", "-w", "-t", "=notes:$", "@muxify_automatic_name", "w1"])])
+
+        guard case .remembered(let renamed)? = BoardSession(id: "g1", order: 4, session: session).remembering(snapshot([window(1), window(2)]), open: [])
+        else { return XCTFail("a rename is a change") }
+        XCTAssertNil(renamed["windows"]?.array?.first?["automatic_name"], "a name that somebody gave is remembered as theirs")
+    }
+
     func testStartFreshCreatesTheSessionWithOneShellWindowAndPointsItAtTheBoardSession() throws {
         let agent: JSONValue = .object(["name": .string("agent"), "directory": .string("/work/notes"), "agent": .string("claude"),
                                         "agent_conversation": .string("c1"), "browser_tabs": .array([.string("https://example.com")])])

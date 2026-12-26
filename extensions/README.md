@@ -30,7 +30,13 @@ Claude Code, OpenCode and Pi write these tmux pane options on the Agent's own Pa
 | `@muxify_agent_status`| `working`, `blocked`, `done` or `failed`; unset = no Status yet |
 | `@muxify_agent_launcher` | The command that started the Agent, from `MUXIFY_AGENT_LAUNCHER`; empty when the Agent ran as itself |
 
-- Every write targets the Agent's own Pane: `tmux set -p -t "$TMUX_PANE" …`.
+- The Claude Code Extension also makes the Agent's Window follow the title of the
+  conversation: it sets `automatic-rename-format` on the Window, and tmux renames
+  the Window when the title changes, as after `/rename`. A Window that somebody
+  named keeps its name. `tmux set -wu automatic-rename` in that Window makes it
+  follow the title again
+  ([ADR 0146](../docs/adr/0146-a-window-follows-the-title-of-its-claude-code-conversation.md)).
+- Every other write targets the Agent's own Pane: `tmux set -p -t "$TMUX_PANE" …`.
 - Before it writes, an Extension compares the server pid in `$TMUX`
   (`socket,pid,session`) with `#{pid}` of the server that answers, and writes
   nothing when they differ. A new tmux server can take the socket path while

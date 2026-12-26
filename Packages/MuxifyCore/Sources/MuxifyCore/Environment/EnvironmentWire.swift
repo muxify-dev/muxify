@@ -299,6 +299,7 @@ extension TmuxWindow: Codable {
         case isZoomed = "zoomed"
         case statusRows = "status_rows"
         case isLastWindow = "last_window"
+        case hasAutomaticName = "automatic_name"
     }
 
     public init(from decoder: Decoder) throws {
@@ -326,7 +327,8 @@ extension TmuxWindow: Codable {
                   sessionCreated: try values.decodeIfPresent(Int.self, forKey: .sessionCreated) ?? 0,
                   layout: try values.decodeIfPresent(String.self, forKey: .layout) ?? "",
                   isZoomed: try values.decodeIfPresent(Bool.self, forKey: .isZoomed) ?? false,
-                  isLastWindow: try values.decodeIfPresent(Bool.self, forKey: .isLastWindow) ?? false)
+                  isLastWindow: try values.decodeIfPresent(Bool.self, forKey: .isLastWindow) ?? false,
+                  hasAutomaticName: try values.decodeIfPresent(Bool.self, forKey: .hasAutomaticName) ?? false)
         statusRows = try values.decodeIfPresent(StatusRows.self, forKey: .statusRows)
     }
 
@@ -358,5 +360,7 @@ extension TmuxWindow: Codable {
         // A new optional key (ADR 0086 change rule 1): absent is false, so an older Host Server marks no Last Window.
         if isLastWindow { try values.encode(isLastWindow, forKey: .isLastWindow) }
         try values.encodeIfPresent(statusRows, forKey: .statusRows)
+        // Absent is false too, so Reopen keeps the name that an older Host Server gave.
+        if hasAutomaticName { try values.encode(hasAutomaticName, forKey: .hasAutomaticName) }
     }
 }
