@@ -107,6 +107,11 @@ final class TmuxConnection: @unchecked Sendable {
         return try runner.run(invocation, timeout: timeout, inputFile: inputFile)
     }
 
+    /// The processes on `terminals`, for `PaneCommandLines`. Nil when the read fails.
+    func processes(on terminals: [String]) -> String? {
+        isOnThisMac ? PaneProcesses.rows(on: terminals, runner: runner) : try? runScript(PaneCommandLines.script)
+    }
+
     /// Resolve the actual Pane of this Client before the upload, independently
     /// of the Sidebar's polling snapshot. A slow upload never blocks tmux reads.
     func pasteAttachments(_ attachments: TerminalAttachments, client: String, ownClient: ViewCommandExecutor.Client? = nil,
