@@ -93,40 +93,36 @@ final class ChatViewTests: XCTestCase {
 
     // MARK: What the view shows
 
-    func testTheChatViewFollowsThePaneItIsToldAndGivesItBack() {
+    func testTheChatViewFollowsItsPaneAndStopsWhenTold() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
+        chat.follow()
         XCTAssertEqual(link.watchedConversations.map(\.target), [.pane("%1")])
-        chat.follow("%1")
-        XCTAssertEqual(link.watchedConversations.count, 1, "following the same Pane again subscribed again")
+        chat.follow()
+        XCTAssertEqual(link.watchedConversations.count, 1, "following again subscribed again")
 
         link.sendConversation([head("a", count: 1), entry(0, .user, "hello")])
         XCTAssertEqual(chat.entries.map(\.entry.text), ["hello"])
 
-        chat.follow("%2")
-        XCTAssertEqual(link.cancelledConversations, 1, "the old Pane's subscription kept running")
-        XCTAssertEqual(link.watchedConversations.map(\.target), [.pane("%1"), .pane("%2")])
-        XCTAssertEqual(chat.entries, [], "the new Pane showed the old Pane's Entries")
-        XCTAssertNil(chat.head)
-
-        chat.follow(nil)
-        XCTAssertEqual(link.cancelledConversations, 2, "giving the place back to the Terminal left a subscription")
-        XCTAssertNil(chat.paneID)
+        chat.unfollow()
+        XCTAssertEqual(link.cancelledConversations, 1, "the subscription kept running")
+        XCTAssertFalse(chat.following)
+        XCTAssertEqual(chat.entries.map(\.entry.text), ["hello"], "it lost what it held when it stopped following")
     }
 
     func testALateItemOfAnOldSubscriptionIsDropped() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
-        chat.follow("%2")
+        chat.follow()
+        chat.unfollow()
+        chat.follow()
         link.sendConversation([head("new", count: 1), entry(0, .user, "new")])
         link.sendConversation([head("old", count: 1), entry(0, .user, "old")], subscription: 0)
         XCTAssertEqual(chat.entries.map(\.entry.text), ["new"])
     }
 
     func testANewConversationIdStartsTheListAgainAndAShorterTranscriptDropsTheEntriesPastIt() {
-        let chat = ChatView(windowID: "@1")
+        let chat = ChatView(paneID: "%1")
         chat.receive([head("a", count: 3), entry(0, .user, "one"), entry(1, .assistant, "two"), entry(2, .toolCall, "{}")])
         XCTAssertEqual(chat.entries.count, 3)
 
@@ -142,7 +138,7 @@ final class ChatViewTests: XCTestCase {
     }
 
     func testTheEmptyStatesAndTheStatusLine() {
-        let chat = ChatView(windowID: "@1")
+        let chat = ChatView(paneID: "%1")
         XCTAssertNil(chat.emptyState, "before the first head the view says nothing")
         chat.receive([head(nil, count: 0, agent: .claude, status: .working)])
         XCTAssertEqual(chat.emptyState, "No turn yet")
@@ -156,7 +152,7 @@ final class ChatViewTests: XCTestCase {
     }
 
     func testStatusTimeUsesTheHostClockAndChangesWhenHeldActivityChanges() {
-        let chat = ChatView(windowID: "@1")
+        let chat = ChatView(paneID: "%1")
         let now = Date(timeIntervalSince1970: 10_000)
         let hostNow = now.addingTimeInterval(-3600)
         let started = hostNow.addingTimeInterval(-420)
@@ -178,7 +174,7 @@ final class ChatViewTests: XCTestCase {
     }
 
     func testTheStatusLineCountsTheSubagentsThatTheHostsListSaysRunAndTheLatestListWins() {
-        let chat = ChatView(windowID: "@1")
+        let chat = ChatView(paneID: "%1")
         let first = ThreadRef(id: "a1", kind: .claude, title: "one"), second = ThreadRef(id: "b2", kind: .claude, title: "two")
         chat.receive([head("p", count: 5), entry(0, .user, "go"),
                       .entry(made(1, .toolCall, "{}", tool: "Agent", call: "c1", thread: first)),
@@ -207,7 +203,7 @@ final class ChatViewTests: XCTestCase {
     }
 
     func testTheStatusLineCountsShellsAndMonitorsApartFromSubagentsAndTheLatestTasksListWins() {
-        let chat = ChatView(windowID: "@1")
+        let chat = ChatView(paneID: "%1")
         chat.receive([head("p", count: 1), entry(0, .user, "go")])
         let shell = BackgroundTask(id: "s1", kind: .shell, title: "make test")
         let monitor = BackgroundTask(id: "m1", owner: "a1", kind: .monitor, title: "Watch the log")
@@ -234,7 +230,7 @@ final class ChatViewTests: XCTestCase {
     func testANewLinkAsksOnlyForTheEntriesAfterTheLastOneHeld() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 2), entry(0, .user, "one"), entry(1, .assistant, "two")])
         chat.linkChanged()
         XCTAssertEqual(link.cancelledConversations, 1)
@@ -300,7 +296,7 @@ final class ChatViewTests: XCTestCase {
     func testAScrollNearTheTopAsksForTheEntriesBeforeTheFirstOnceAndKeepsTheRowInViewInPlace() async throws {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 400)] + entries(200...399, turn: 2).map(ConversationItem.entry))
         let list = ChatListContainer(chatView: chat)
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
@@ -341,7 +337,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         let thread = ThreadRef(id: "a1", kind: .claude, title: "look around")
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("p", count: 2), entry(0, .user, "go"),
                                .entry(made(1, .toolCall, "{}", tool: "Agent", call: "c1", thread: thread))])
 
@@ -379,10 +375,10 @@ final class ChatViewTests: XCTestCase {
     func testAPaneComesBackWithItsEntriesAtOnceAndAsksOnlyForTheEntriesAfterThem() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 2), entry(0, .user, "one"), entry(1, .assistant, "two")])
-        chat.follow(nil)
-        chat.follow("%1")
+        chat.unfollow()
+        chat.follow()
         XCTAssertEqual(chat.entries.map(\.entry.text), ["one", "two"], "the Pane came back empty until the feed read its Transcript")
         XCTAssertEqual(chat.head?.id, "a")
         XCTAssertEqual(link.watchedConversations.last?.after, 1)
@@ -397,17 +393,17 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         let thread = ThreadRef(id: "a1", kind: .claude, title: "look around")
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("p", count: 0)])
         chat.open(thread)
-        chat.follow("%2")
-        chat.follow("%1")
+        chat.unfollow()
+        chat.follow()
         XCTAssertEqual(link.watchedConversations.suffix(2).map(\.target), [.pane("%1"), .thread(id: "a1", kind: .claude, parent: "p")])
         XCTAssertEqual(chat.thread, thread)
     }
 
-    func testEachPaneKeepsItsScrollAnchor() {
-        let chat = ChatView(windowID: "@1")
+    func testEachConversationKeepsItsScrollAnchor() {
+        let chat = ChatView(paneID: "%1")
         XCTAssertEqual(chat.anchor(for: "%1"), .end, "a Pane opens at the last row")
         chat.setAnchor(.offset(120), for: "%1")
         chat.setAnchor(.end, for: "%2")
@@ -430,7 +426,7 @@ final class ChatViewTests: XCTestCase {
     }
 
     func testAnApprovalShowsAsACardUntilItClosesAndSendStaysOffWhileItIsOpen() {
-        let chat = ChatView(windowID: "@1")
+        let chat = ChatView(paneID: "%1")
         chat.receive([head("a", count: 1, approvals: []), entry(0, .user, "hi")])
         chat.edit("go on")
         XCTAssertTrue(chat.canSend)
@@ -454,26 +450,27 @@ final class ChatViewTests: XCTestCase {
     func testOnlyAChatViewInTheTerminalsPlaceHoldsTheHooksAndTheOldHoldEndsAfterTheNewOneStarts() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
+        chat.follow()
         XCTAssertEqual(link.watchedConversations.map(\.watch), [false], "a Pane in its Terminal View held the hooks")
         link.sendConversation([head("a", count: 1, approvals: []), entry(0, .user, "hi")])
 
-        chat.follow("%1", watching: true)
+        chat.follow(watching: true)
         XCTAssertEqual(link.watchedConversations.map(\.watch), [false, true])
         XCTAssertEqual(link.watchedConversations.last?.after, 0, "holding the hooks asked for the Entries again")
         XCTAssertEqual(link.cancelledConversations, 1)
-        chat.follow("%1", watching: true)
+        chat.follow(watching: true)
         XCTAssertEqual(link.watchedConversations.count, 2, "the same hold subscribed again")
 
         chat.open(ThreadRef(id: "a1", kind: .claude, title: "helper"))
         XCTAssertEqual(link.watchedConversations.last?.watch, false, "a sub-agent's subscription held the hooks: its Approvals come on the Pane's")
 
         chat.back()
-        chat.follow("%1", watching: false)
+        chat.follow(watching: false)
         XCTAssertEqual(link.watchedConversations.last?.watch, false, "the Terminal View kept the hooks")
         XCTAssertEqual(link.watchedConversations.last?.target, .pane("%1"))
-        chat.follow(nil, watching: true)
-        XCTAssertFalse(chat.watching, "a view that follows no Pane holds hooks")
+        chat.follow(watching: true)
+        chat.unfollow()
+        XCTAssertFalse(chat.watching, "a view that follows nothing holds hooks")
     }
 
     func testAnAnswerGoesWithItsTextAndARefusalTakesTheCardAway() async {
@@ -481,7 +478,7 @@ final class ChatViewTests: XCTestCase {
         let chat = chatView(on: link)
         var terminal = 0
         chat.showTerminal = { terminal += 1 }
-        chat.follow("%1", watching: true)
+        chat.follow(watching: true)
         link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
 
         let card = chat.approvals[0]
@@ -520,7 +517,7 @@ final class ChatViewTests: XCTestCase {
         var blocked = approval("c1")
         blocked.terminal = .blocked
         let codexHead = ConversationItem.head(ConversationHead(agent: .codex, id: "a", count: 0, status: .blocked, approvals: ["c1"]))
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
         XCTAssertNil(chat.heldApproval, "an Approval that leaves the terminal live offered Answer here")
 
@@ -533,10 +530,10 @@ final class ChatViewTests: XCTestCase {
         chat.answerHere()
         XCTAssertEqual(link.approvalAnswers.count, 1, "a second press answered again while the first answer waited for its close")
 
-        chat.follow("%1", watching: true)
+        chat.follow(watching: true)
         link.sendConversation([.approval(blocked), codexHead])
         XCTAssertNil(chat.heldApproval, "the Chat View that holds the Approval offered Answer here: it shows the card")
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([.approvalClosed(ApprovalClosed(id: "c1", by: .terminal)), head("a", count: 0, approvals: [])])
         XCTAssertNil(chat.heldApproval, "the bar stayed after the Approval closed")
     }
@@ -545,7 +542,7 @@ final class ChatViewTests: XCTestCase {
     func testAWonAnswerKeepsTheCardOffUntilItsApprovalCloses() async {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1", watching: true)
+        chat.follow(watching: true)
         link.sendConversation([.approval(approval("p1")), head("a", count: 0, approvals: ["p1"])])
         let card = chat.approvals[0]
         chat.approvalTexts["p1"] = "x"
@@ -568,7 +565,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let (chat, window) = drawn(on: link, height: 300)
         defer { window.contentView = nil }
-        chat.follow("%1")
+        chat.follow()
         let plan = Approval(id: "plan", kind: .plan, title: "Claude Code has a plan",
                             body: (1...2000).map { "- Step \($0): change the parser and test it" }.joined(separator: "\n"), terminal: .live,
                             options: [Approval.Option(id: "change", label: "Change the plan…", takesText: true),
@@ -594,7 +591,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let (chat, window) = drawn(on: link)
         defer { window.contentView = nil }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 1), entry(0, .user, "first")])
         let list = try XCTUnwrap(chat.keyView)
         func label(of id: String) -> String? {
@@ -613,7 +610,7 @@ final class ChatViewTests: XCTestCase {
         let chat = chatView(on: link)
         var terminal = 0
         chat.showTerminal = { terminal += 1 }
-        chat.follow("%1", watching: true)
+        chat.follow(watching: true)
         let question = Approval(id: "q1", kind: .question, title: "Claude Code asks", body: "", terminal: .live,
                                 options: [Approval.Option(id: "terminal", label: "Answer in Terminal", toTerminal: true)],
                                 questions: [Approval.Question(id: "0", text: "Which colour?", options: [Approval.Option(id: "0", label: "Red")],
@@ -639,7 +636,7 @@ final class ChatViewTests: XCTestCase {
     private func chatView(on link: FakeEnvironmentLink) -> ChatView {
         // A Chat View runs on the store's link, which the store connected before.
         try? link.connect()
-        let chat = ChatView(windowID: "@1")
+        let chat = ChatView(paneID: "%1")
         chat.watcher = { target, after, have, watch, onItems in link.watchConversation(target, after: after, have: have, watch: watch, onItems) }
         chat.reader = { request in try await link.conversationEntries(request) }
         chat.answerer = { answer in try await link.answer(answer) }
@@ -690,7 +687,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let (chat, window) = drawn(on: link)
         defer { window.contentView = nil }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 0)])
         let list = try XCTUnwrap(chat.keyView), input = try XCTUnwrap(chat.inputView)
         window.makeFirstResponder(list)
@@ -724,7 +721,7 @@ final class ChatViewTests: XCTestCase {
             if case .paste = command { await withCheckedContinuation { release = $0 } }
             return try await link.view(command)
         } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 2), entry(0, .user, "first", turn: 1), entry(1, .assistant, "ok", turn: 1)])
         chat.edit("  second  ")
         chat.send()
@@ -754,7 +751,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         chat.makeRunner = { { try await link.view($0) } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 1), entry(0, .user, "first", turn: 1)])
         for text in texts {
             chat.edit(text)
@@ -788,7 +785,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         chat.makeRunner = { { try await link.view($0) } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head(nil, count: 0)])
         chat.edit("hello")
         chat.send()
@@ -804,7 +801,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         chat.makeRunner = { { _ in throw TmuxError.failed(status: 1, stderr: "can't find pane: %1") } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 0)])
         chat.edit("hello")
         chat.send()
@@ -814,13 +811,12 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.draft, "hello")
     }
 
-    func testAPendingMessageStaysWithItsPaneAndShowsOnlyInThePanesChat() async {
+    func testAPendingMessageStaysWhileTheViewDoesNotFollowAndShowsOnlyInThePanesChat() async {
         let (link, chat) = await pendingChat(["two"])
-        chat.follow("%2")
-        XCTAssertEqual(chat.pending, [], "another Pane showed the first Pane's message")
-        chat.follow("%1")
+        chat.unfollow()
+        chat.follow()
         link.sendConversation([head("a", count: 1), entry(0, .user, "first", turn: 1)])
-        XCTAssertEqual(chat.pending.map(\.text), ["two"], "the message went when the view left its Pane")
+        XCTAssertEqual(chat.pending.map(\.text), ["two"], "the message went when the view stopped following")
         chat.open(ThreadRef(id: "t1", kind: .claude, title: "look"))
         XCTAssertEqual(chat.pending, [], "a sub-agent's chat showed the Pane's message")
     }
@@ -829,7 +825,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let (chat, window) = drawn(on: link)
         defer { window.contentView = nil }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 0)])
         chat.edit("held")
         let list = try XCTUnwrap(chat.keyView)
@@ -844,7 +840,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         chat.makeRunner = { { try await link.view($0) } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 0)])
         chat.edit(" \n\t ")
         XCTAssertFalse(chat.canSend)
@@ -859,7 +855,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         chat.makeRunner = { { try await link.view($0) } }
-        chat.follow("%1")
+        chat.follow()
         chat.edit("yes")
         XCTAssertEqual(chat.sendBlock, .waiting, "the input sends before the feed says which Agent runs")
         for (item, block) in [(head("a", count: 0, status: .blocked), ChatSendBlock.approval),
@@ -889,7 +885,7 @@ final class ChatViewTests: XCTestCase {
     func testAStartingAgentShowsItsNameAndTakesNoMessageUntilItsExtensionReports() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
+        chat.follow()
         chat.edit("hello")
         link.sendConversation([startingHead()])
         XCTAssertEqual(chat.emptyState, "Starting Claude Code…")
@@ -906,7 +902,7 @@ final class ChatViewTests: XCTestCase {
     func testAResumedConversationShowsItsEntriesWhileTheAgentStarts() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([startingHead(id: "c-1", count: 2), entry(0, .user, "earlier"), entry(1)])
         XCTAssertEqual(chat.entries.map(\.entry.text), ["earlier", "text"])
         XCTAssertNil(chat.emptyState)
@@ -917,11 +913,11 @@ final class ChatViewTests: XCTestCase {
         let scheduler = VirtualScheduler()
         let link = FakeEnvironmentLink()
         try? link.connect()
-        let chat = ChatView(windowID: "@1", scheduler: scheduler)
+        let chat = ChatView(paneID: "%1", scheduler: scheduler)
         chat.watcher = { target, after, have, watch, onItems in link.watchConversation(target, after: after, have: have, watch: watch, onItems) }
         // The Host's clock is 5 s behind this one, and the Agent's program started 4 s ago by the Host's clock.
         let host = scheduler.now.addingTimeInterval(-5)
-        chat.follow("%1", startedAt: host.addingTimeInterval(-4))
+        chat.follow(startedAt: host.addingTimeInterval(-4))
         chat.receive([startingHead(now: host)], at: scheduler.now)
         XCTAssertNil(chat.slowStartHint, "4 s of 15 are over")
 
@@ -940,20 +936,20 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(scheduler.pending, 0, "no timer is left for an Agent that started")
     }
 
-    func testAnAgentThatStartedLongAgoIsSlowAtOnceAndAnotherPaneStartsTheCountAgain() {
+    func testAnAgentThatStartedLongAgoIsSlowAtOnceAndANewStartStartsTheCountAgain() {
         let scheduler = VirtualScheduler()
         let link = FakeEnvironmentLink()
         try? link.connect()
-        let chat = ChatView(windowID: "@1", scheduler: scheduler)
+        let chat = ChatView(paneID: "%1", scheduler: scheduler)
         chat.watcher = { target, after, have, watch, onItems in link.watchConversation(target, after: after, have: have, watch: watch, onItems) }
-        chat.follow("%1", startedAt: scheduler.now.addingTimeInterval(-40))
+        chat.follow(startedAt: scheduler.now.addingTimeInterval(-40))
         chat.receive([startingHead(now: scheduler.now)], at: scheduler.now)
         XCTAssertNotNil(chat.slowStartHint)
 
-        chat.follow("%2", startedAt: scheduler.now)
+        chat.follow(startedAt: scheduler.now)
         chat.receive([startingHead(now: scheduler.now)], at: scheduler.now)
-        XCTAssertNil(chat.slowStartHint, "a Pane that began to start now is not slow")
-        chat.follow(nil)
+        XCTAssertNil(chat.slowStartHint, "an Agent that began to start now is not slow")
+        chat.unfollow()
         XCTAssertEqual(scheduler.pending, 0)
     }
 
@@ -979,7 +975,7 @@ final class ChatViewTests: XCTestCase {
         let chat = chatView(on: link)
         chat.sayer = { say in try await link.say(say) }
         chat.makeRunner = { { try await link.view($0) } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([adapterHead("m-1", count: 7)])
         chat.edit("go on")
         chat.send()
@@ -999,7 +995,7 @@ final class ChatViewTests: XCTestCase {
         let chat = chatView(on: link)
         chat.sayer = { say in try await link.say(say) }
         chat.makeRunner = { { try await link.view($0) } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([adapterHead("m-1", count: 0, verbs: [])])
         chat.edit("hello")
         chat.send()
@@ -1019,7 +1015,7 @@ final class ChatViewTests: XCTestCase {
     func testAnAdapterFailureBlocksSendAndShowsInPlaceOfAnEmptyChat() {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([adapterHead("m-1", count: 0, failure: "The Adapter exited with status 1: boom", restarts: true)])
         XCTAssertEqual(chat.sendBlock, .adapterFailure("The Adapter exited with status 1: boom"))
         XCTAssertEqual(chat.sendBlock?.reason, "The Adapter exited with status 1: boom")
@@ -1035,7 +1031,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         chat.makeRunner = { { _ in throw TmuxError.failed(status: 1, stderr: "can't find pane: %1") } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 0)])
         chat.edit("hello")
         chat.send()
@@ -1058,7 +1054,7 @@ final class ChatViewTests: XCTestCase {
                 if case .paste = command { link.sendConversation([opens]) }
                 return output
             } }
-            chat.follow("%1")
+            chat.follow()
             link.sendConversation([head("a", count: 0)])
             chat.edit("yes")
             chat.send()
@@ -1074,15 +1070,15 @@ final class ChatViewTests: XCTestCase {
         let chat = chatView(on: link)
         chat.makeRunner = { { command in
             let output = try await link.view(command)
-            if case .paste = command { chat.follow("%2") }
+            if case .paste = command { chat.unfollow() }
             return output
         } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 0)])
         chat.edit("yes")
         chat.send()
         await eventually("the paste did not go") { !link.commands.isEmpty }
-        chat.follow("%1")
+        chat.follow()
         await eventually("the send did not end") { !chat.isSending }
         XCTAssertEqual(link.commands, [.paste(pane: "%1", text: "yes")], "an Enter went to a Pane whose dialogs the view did not see")
         XCTAssertEqual(chat.draft, "yes")
@@ -1093,7 +1089,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let chat = chatView(on: link)
         chat.makeRunner = { { _ in throw ChatSendStop.linkChanged } }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 0)])
         chat.edit("hello")
         chat.send()
@@ -1102,17 +1098,14 @@ final class ChatViewTests: XCTestCase {
         XCTAssertEqual(chat.sendFailure, "Not sent: the connection to the Environment changed")
     }
 
-    func testEachPaneKeepsTheTextInItsInput() {
-        let chat = ChatView(windowID: "@1")
-        chat.follow("%1")
+    func testAViewKeepsTheTextInItsInputWhileItDoesNotFollow() {
+        let chat = ChatView(paneID: "%1")
+        chat.follow()
         chat.edit("for one")
-        chat.follow("%2")
-        XCTAssertEqual(chat.draft, "", "another Pane showed the first Pane's text")
-        chat.edit("for two")
-        chat.follow("%1")
+        chat.unfollow()
         XCTAssertEqual(chat.draft, "for one")
-        chat.follow("%2")
-        XCTAssertEqual(chat.draft, "for two")
+        chat.follow()
+        XCTAssertEqual(chat.draft, "for one")
     }
 
     // MARK: Focus
@@ -1158,7 +1151,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let (chat, window) = drawn(on: link)
         defer { window.contentView = nil }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 40)] + entries(0...39).map(ConversationItem.entry))
         eventually("the Chat View drew no rows") { drawnRows(in: window).count >= 40 }
         BodyCount.reset()
@@ -1171,7 +1164,7 @@ final class ChatViewTests: XCTestCase {
         let link = FakeEnvironmentLink()
         let (chat, window) = drawn(on: link)
         defer { window.contentView = nil }
-        chat.follow("%1")
+        chat.follow()
         link.sendConversation([head("a", count: 40)] + entries(0...39).map(ConversationItem.entry))
         eventually("the Chat View drew no rows") { drawnRows(in: window).count >= 40 }
         let scroll = try XCTUnwrap(drawnList(in: window))

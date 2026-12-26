@@ -128,6 +128,22 @@ final class FakeTmux {
         return pane
     }
 
+    /// `break-pane -d -s <target>`: the Pane moves to a new Window of its Session, with its id.
+    func breakPane(_ target: String) throws {
+        let at = try pane(target)
+        let old = panes[at]
+        let from = windows[try windowOf(old.windowID)]
+        let window = "@\(nextWindow)"
+        nextWindow += 1
+        panes[at] = TmuxPane(id: old.id, windowID: window, index: 0, isActive: true, path: old.path, command: old.command,
+                             agent: old.agent, agentStatus: old.agentStatus, unread: old.unread)
+        let next = panes.first { $0.windowID == from.id }!.id
+        changeWindow(from.id) { $0.copy(paneCount: $0.paneCount - 1, activePaneID: old.isActive ? next : $0.activePaneID) }
+        windows.append(.fixture(id: window, sessionID: from.sessionID, sessionName: from.sessionName, index: from.index + 1, name: "zsh",
+                                path: old.path, paneCount: 1, sessionPath: from.sessionPath, activePaneID: old.id))
+        tell(.heard)
+    }
+
     /// `select-window -t <target>`: its Session shows the Window. The Terminal's Listener tells of it when the Terminal
     /// shows that Session.
     func selectWindow(_ target: String) throws {

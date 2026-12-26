@@ -16,6 +16,7 @@ Run from the repo root after `make build`:
 
 import json
 import pathlib
+import re
 import time
 import unittest
 import uuid
@@ -185,6 +186,34 @@ class ChatView(unittest.TestCase):
         time.sleep(scaled(1))
         self.assertEqual(self.sent.read_bytes(), b'', 'a key typed on the list reached the Pane')
         self.assertTrue(self.s.has('chat-view'), 'a typed key switched the Pane to the Terminal View')
+
+        self.a_shell_beside_the_chat_view_takes_its_own_keys()
+
+    def chat_view_frame(self, rs=None):
+        """(x, y, width, height) of the Chat View, in screen points."""
+        row = self.s.row('chat-view', rs if rs is not None else self.s.rows())
+        return tuple(map(float, re.findall(r'-?[\d.]+', row['accessibilityFrame']))) if row else (0, 0, 0, 0)
+
+    def a_shell_beside_the_chat_view_takes_its_own_keys(self):
+        """tmux's `mouse` is off here, so the click on the shell selects its Pane only because the app does it."""
+        _, _, whole, _ = self.chat_view_frame()
+        typed, ready = self.s.root/'shell.input', self.s.root/'shell.ready'
+        shell = self.s.tmux('split-window', '-d', '-h', '-P', '-F', '#{pane_id}', '-t', self.send_agent,
+                            pane_recorder.start(self.s.root, typed, ready))
+        self.addCleanup(self.s.tmux_ok, 'kill-pane', '-t', shell)
+        wait(ready.exists, 'the recorder of the shell Pane did not start')
+        self.s.wait_rows(lambda rs: 0 < self.chat_view_frame(rs)[2] < whole * 0.7,
+                         lambda: 'the Chat View did not keep to its own Pane: %r of %r' % (self.chat_view_frame(), whole))
+        x, y, width, height = self.chat_view_frame()
+        typed.write_bytes(b'')
+        self.s.act('click', at=[x + width * 1.5, y + height / 2])
+        wait(lambda: self.s.tmux('display-message', '-p', '-t', shell, '#{pane_active}') == '1', 'the click did not select the shell Pane')
+        wait(lambda: not {'ChatInputTextView', 'ChatListContainer'} & set(self.responders()),
+             lambda: 'the Chat View kept Focus: %s' % self.responders())
+        self.s.act('type', text='ls')
+        wait(lambda: typed.read_bytes() == b'ls', lambda: 'the shell Pane got %r' % typed.read_bytes())
+        self.assertEqual(self.sent.read_bytes(), b'', 'a key for the shell reached the Agent')
+        self.assertTrue(self.s.has('chat-view'), 'the Chat View went when its Pane stopped being active')
 
 
 if __name__ == '__main__':

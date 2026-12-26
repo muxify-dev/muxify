@@ -235,14 +235,14 @@ struct ChatConversation: Equatable {
     }
 }
 
-/// One App Window's Chat View: the Entries of the conversation of the Window's active Pane, in the Terminal's place
-/// (ADR 0111). Made on first use, as a `GitView` is, and kept while the Window lives. The store tells it which Pane to
-/// follow; it subscribes and reads through the Window's link, so a Local and a Remote App Window differ only in the link.
+/// The Chat View of one Pane: the Entries of its Agent's conversation, in the Pane's place (ADR 0111). Made on first use
+/// and kept while the Pane lives. The store tells it when to follow; it subscribes and reads through the App Window's
+/// link, so a Local and a Remote App Window differ only in the link.
 ///
 /// It holds a stack of conversations: the Pane's, then each sub-agent's that the user opened from a thread row. The top one
 /// shows. Each one in the stack keeps its subscription, so going back shows the parent as it is now, and a new conversation
-/// of the Pane closes the sub-agents of the old one. For the Panes it left, it keeps the stack as it was and the scroll
-/// anchors: following a Pane again shows what it held at once, and asks the feed only for the Entries after it.
+/// of the Pane closes the sub-agents of the old one. While it does not follow, it keeps the stack as it was: following
+/// again shows what it held at once, and asks the feed only for the Entries after it.
 ///
 /// At the bottom, an input sends the user's text to the Pane's Agent as a paste into its Pane, then Enter.
 @MainActor
@@ -255,7 +255,7 @@ final class ChatView {
     typealias Runner = @MainActor (ViewCommand) async throws -> String
     typealias Sayer = (ConversationSay) async throws -> Int?
 
-    let windowID: String
+    let paneID: String
     /// Subscribes to a conversation through the Window's current link.
     @ObservationIgnored var watcher: Watcher?
     /// Reads older Entries, and one whole Entry, through the Window's current link.
@@ -274,10 +274,10 @@ final class ChatView {
     /// The input at the bottom, which takes the keys that type text.
     @ObservationIgnored weak var inputView: NSView?
 
-    /// The Pane that the view follows, nil while the Terminal View shows.
-    private(set) var paneID: String?
-    /// The view shows the Pane in the Terminal's place, so its subscription holds the hooks of the Pane's Approvals. While
-    /// the Pane shows its Terminal View, the view still follows it, and an Approval goes to the terminal at once.
+    /// The view subscribes to the Pane's conversation: the Pane is in the shown Window and offers the Chat View.
+    private(set) var following = false
+    /// The view is on the screen, so its subscription holds the hooks of the Pane's Approvals. While the Pane shows its
+    /// Terminal View, the view still follows it, and an Approval goes to the terminal at once.
     private(set) var watching = false
     /// The Pane's conversation first, then each open sub-agent's. Never empty.
     private(set) var stack: [ChatConversation] = [ChatConversation(serial: 0, thread: nil)]
@@ -288,33 +288,27 @@ final class ChatView {
     @ObservationIgnored private var slowStartTimer: Scheduled?
 
     @ObservationIgnored private var anchors: [String: ChatScrollAnchor] = [:]
-    /// The Tool groups the user opened in each conversation, by the key of `anchorKey`, kept while the Window lives.
+    /// The Tool groups the user opened in each conversation, by the key of `anchorKey`.
     @ObservationIgnored private var groupsOpened: [String: Set<String>] = [:]
-    /// The stack of each Pane the view left, kept while the Window lives. Without it, each open of a Pane waited for the feed
-    /// to read the whole Transcript again before the first row.
-    @ObservationIgnored private var leftStacks: [String: [ChatConversation]] = [:]
     @ObservationIgnored private var subscriptions: [Int: EnvironmentSubscription] = [:]
     /// Each new subscription gets a new serial, so that a late item of an old one is dropped.
     @ObservationIgnored private var serial = 0
     @ObservationIgnored private var wantsFocus = false
 
-    /// The text in the input, for the Pane that the view follows.
+    /// The text in the input.
     private(set) var draft = ""
-    /// The text in the input of each Pane the view left, kept while the Window lives.
-    @ObservationIgnored private var drafts: [String: String] = [:]
-    /// The Panes whose text is on its way to them.
-    private var sending: Set<String> = []
-    /// Why the last send to a Pane failed, until the user changes the text or sends again.
-    private var failures: [String: String] = [:]
-    /// The messages sent to each Pane that its Agent's Transcript does not have yet, in the order they were sent. Kept while
-    /// the Window lives, also for the Panes the view left.
-    private var pendings: [String: [PendingMessage]] = [:]
+    /// The text is on its way to the Pane.
+    private(set) var isSending = false
+    /// Why the last send failed, until the user changes the text or sends again.
+    private(set) var sendFailure: String?
+    /// The messages sent to the Pane that its Agent's Transcript does not have yet, in the order they were sent.
+    private var pendings: [PendingMessage] = []
     @ObservationIgnored private var lastPendingID = 0
 
     @ObservationIgnored private let scheduler: any Scheduler
 
-    init(windowID: String, scheduler: any Scheduler = SystemScheduler.shared) {
-        self.windowID = windowID
+    init(paneID: String, scheduler: any Scheduler = SystemScheduler.shared) {
+        self.paneID = paneID
         self.scheduler = scheduler
     }
 
@@ -332,39 +326,43 @@ final class ChatView {
 
     /// Names the shown conversation for its scroll anchor: the Pane, then the path of threads to it.
     var anchorKey: String? {
-        paneID.map { ([$0] + stack.compactMap { $0.thread?.ref.id }).joined(separator: "/") }
+        ([paneID] + stack.compactMap { $0.thread?.ref.id }).joined(separator: "/")
     }
 
     // MARK: Following
 
-    /// Follows the conversation of `paneID`, or none with nil, and holds the hooks of its Approvals while `watching`. Following
-    /// the Pane it follows already changes only the hold. `startedAt` is when its Agent's start began, while it starts.
-    func follow(_ paneID: String?, watching: Bool = false, startedAt: Date? = nil) {
-        let watching = paneID != nil && watching
-        self.startedAt = paneID == nil ? nil : startedAt
+    /// Follows the Pane's conversation, and holds the hooks of its Approvals while `watching`. While it follows already,
+    /// only the hold changes. `startedAt` is when its Agent's start began, while it starts.
+    func follow(watching: Bool = false, startedAt: Date? = nil) {
+        self.startedAt = startedAt
         defer { watchStart() }
-        guard paneID != self.paneID else {
+        guard !following else {
             guard watching != self.watching else { return }
             self.watching = watching
             return subscribeAgain(at: 0)
         }
+        following = true
         self.watching = watching
-        if let old = self.paneID {
-            leftStacks[old] = stack
-            drafts[old] = draft.isEmpty ? nil : draft
-        }
-        cancelAll()
-        self.paneID = paneID
-        draft = paneID.flatMap { drafts.removeValue(forKey: $0) } ?? ""
-        let held = paneID.flatMap { leftStacks.removeValue(forKey: $0) } ?? [ChatConversation(serial: 0, thread: nil)]
-        stack = held.map { $0.continued(serial: nextSerial()) }
+        stack = stack.map { $0.continued(serial: nextSerial()) }
         stack.forEach(subscribe)
+    }
+
+    /// Ends the subscriptions and keeps what the view holds.
+    func unfollow() {
+        guard following else { return }
+        following = false
+        watching = false
+        cancelAll()
+        // What it holds is from before: Send waits for a new head, and a late item of an old subscription is dropped.
+        stack = stack.map { $0.continued(serial: nextSerial()) }
+        startedAt = nil
+        watchStart()
     }
 
     /// The Window's link, or what it serves, changed: subscribes each conversation again, asking only for the Entries after
     /// the last one that the view holds.
     func linkChanged() {
-        guard paneID != nil else { return }
+        guard following else { return }
         for at in stack.indices { subscribeAgain(at: at) }
     }
 
@@ -401,7 +399,7 @@ final class ChatView {
     }
 
     private func subscribe(_ conversation: ChatConversation) {
-        guard let paneID, let watcher else { return }
+        guard following, let watcher else { return }
         let serial = conversation.serial
         let watch = watching && conversation.thread == nil
         let held = conversation.heldEnd
@@ -413,11 +411,6 @@ final class ChatView {
     private func cancelAll() {
         subscriptions.values.forEach { $0.cancel() }
         subscriptions = [:]
-    }
-
-    /// Ends the subscriptions. The window is going, or the server it read from is gone.
-    func close() {
-        follow(nil)
     }
 
     /// Takes what the feed sent for the Pane's conversation.
@@ -434,10 +427,7 @@ final class ChatView {
         if at == 0 {
             watchStart()
             answering.formIntersection(conversation.approvals.map(\.id))
-            if let paneID, let held = pendings[paneID] {
-                let left = PendingMessage.remaining(held, in: conversation)
-                if left != held { pendings[paneID] = left.isEmpty ? nil : left }
-            }
+            takePending(in: conversation)
         }
         // The sub-agents open belong to the conversation that their row was in: a new one of the Pane closes them.
         if at == 0, stack.count > 1, stack[1].thread?.parent != conversation.head?.id { close(after: 0) }
@@ -630,8 +620,6 @@ final class ChatView {
     }
 
     var sendBlock: ChatSendBlock? { stack[0].headIsCurrent ? ChatSendBlock.of(stack[0].head) : .waiting }
-    var isSending: Bool { paneID.map(sending.contains) ?? false }
-    var sendFailure: String? { paneID.flatMap { failures[$0] } }
 
     /// Send is on while the rule lets it, no send is on its way, and the text is more than white space.
     var canSend: Bool {
@@ -642,13 +630,12 @@ final class ChatView {
     func edit(_ text: String) {
         guard text != draft else { return }
         draft = text
-        if let paneID { failures[paneID] = nil }
+        sendFailure = nil
     }
 
     /// The messages sent to the Pane that its Transcript does not have yet. They show under the Pane's chat, not a sub-agent's.
     var pending: [PendingMessage] {
-        guard stack.count == 1, let paneID else { return [] }
-        return pendings[paneID] ?? []
+        stack.count == 1 ? pendings : []
     }
 
     /// The rows of the pending messages, after the rows of the Entries.
@@ -670,15 +657,16 @@ final class ChatView {
     /// Transcript. The input clears when the text reached the Pane; a failure takes the pending message away, keeps the text
     /// in the input and says why.
     func send() {
-        guard canSend, let paneID, let runner = makeRunner?() else { return }
+        guard canSend, let runner = makeRunner?() else { return }
+        let paneID = paneID
         let say = stack[0].head.flatMap { head in head.verbs.contains(.say) ? head.id : nil }
         let typed = draft
         let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
-        sending.insert(paneID)
-        failures[paneID] = nil
+        isSending = true
+        sendFailure = nil
         lastPendingID += 1
         let pendingID = lastPendingID
-        pendings[paneID, default: []].append(PendingMessage(id: pendingID, text: text, conversation: stack[0].head?.id,
+        pendings.append(PendingMessage(id: pendingID, text: text, conversation: stack[0].head?.id,
                                                             after: stack[0].entries.last?.entry.turn ?? 0, phase: .sending))
         if let say, let sayer {
             // The Agent's Adapter takes the text itself: no paste, and the Entry that it makes comes by its index.
@@ -690,7 +678,7 @@ final class ChatView {
                 } catch {
                     failure = "Not sent: " + ((error as? LocalizedError)?.errorDescription ?? String(describing: error))
                 }
-                self?.sent(typed, to: paneID, pending: pendingID, failure: failure, index: index)
+                self?.sent(typed, pending: pendingID, failure: failure, index: index)
             }
             return
         }
@@ -703,47 +691,44 @@ final class ChatView {
                 pasted = true
                 // An Agent can take an Enter that comes with the paste as part of it.
                 try await scheduler.sleep(for: Self.enterDelay)
-                if let stop = self?.enterStop(for: paneID) { throw stop }
+                if let stop = self?.enterStop() { throw stop }
                 _ = try await runner(.sendKeys(target: paneID, keys: ["Enter"], literal: false, client: nil))
             } catch {
                 let why = (error as? ChatSendStop)?.reason ?? (error as? LocalizedError)?.errorDescription ?? String(describing: error)
                 failure = pasted ? "Enter not sent: \(why). The text is in the Agent's prompt." : "Not sent: \(why)"
             }
-            self?.sent(typed, to: paneID, pending: pendingID, failure: failure)
+            self?.sent(typed, pending: pendingID, failure: failure)
         }
     }
 
-    /// Why the Enter after a paste into `pane` must not go now. The rule is asked again: a dialog can open in the pause.
-    private func enterStop(for pane: String) -> ChatSendStop? {
-        guard pane == paneID else { return .paneLeft }
+    /// Why the Enter after a paste must not go now. The rule is asked again: a dialog can open in the pause.
+    private func enterStop() -> ChatSendStop? {
+        guard following else { return .paneLeft }
         return sendBlock.map(ChatSendStop.blocked)
     }
 
     /// The pause between the paste and its Enter, the phone's too.
     static let enterDelay = Duration.milliseconds(150)
 
-    private func sent(_ typed: String, to pane: String, pending: Int, failure: String?, index: Int? = nil) {
-        sending.remove(pane)
+    private func sent(_ typed: String, pending: Int, failure: String?, index: Int? = nil) {
+        isSending = false
         if let failure {
-            pendings[pane]?.removeAll { $0.id == pending }
-            if pendings[pane]?.isEmpty == true { pendings[pane] = nil }
-            return failures[pane] = failure
+            pendings.removeAll { $0.id == pending }
+            return sendFailure = failure
         }
-        if let at = pendings[pane]?.firstIndex(where: { $0.id == pending }) {
-            pendings[pane]?[at].phase = .sent
-            pendings[pane]?[at].index = index
+        if let at = pendings.firstIndex(where: { $0.id == pending }) {
+            pendings[at].phase = .sent
+            pendings[at].index = index
             // The Entry may have come before the reply: then the message is already in the chat.
-            if pane == paneID, let held = pendings[pane] {
-                let left = PendingMessage.remaining(held, in: stack[0])
-                if left != held { pendings[pane] = left.isEmpty ? nil : left }
-            }
+            if following { takePending(in: stack[0]) }
         }
         // Text typed while the send was on its way stays.
-        if pane == paneID {
-            if draft == typed { draft = "" }
-        } else if drafts[pane] == typed {
-            drafts[pane] = nil
-        }
+        if draft == typed { draft = "" }
+    }
+
+    private func takePending(in conversation: ChatConversation) {
+        let left = PendingMessage.remaining(pendings, in: conversation)
+        if left != pendings { pendings = left }
     }
 
     // MARK: Scroll
@@ -795,13 +780,19 @@ final class ChatView {
         DispatchQueue.main.async { [weak self] in self?.focusKeyView() }
     }
 
+    /// Another view takes the keys now, so a Focus that still waits for the list is off.
+    func dropFocus() {
+        wantsFocus = false
+    }
+
     func keyViewDidAppear() {
-        if wantsFocus { focusKeyView() }
+        focusKeyView()
     }
 
     private func focusKeyView() {
-        guard let keyView, let window = keyView.window else { return }
+        guard wantsFocus, let keyView, let window = keyView.window else { return }
         wantsFocus = false
-        if window.firstResponder !== keyView { window.makeFirstResponder(keyView) }
+        // A click into the input, or a row's text, has Focus already.
+        if !hasKeyFocus { window.makeFirstResponder(keyView) }
     }
 }

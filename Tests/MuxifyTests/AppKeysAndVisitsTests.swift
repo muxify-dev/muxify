@@ -137,13 +137,13 @@ final class AppKeysAndVisitsTests: XCTestCase {
         let (window, pane) = try agentSession(app, "chat", status: "working", unread: false)
         try app.tmux.setPaneOption(pane, "@muxify_agent_conversation", "6556aa6c-7edd-4a18-9ec2-72926dd97a52")
         try await app.show(window)
-        await app.until("the Agent's Pane did not open in the Chat View") { app.store.chatPane?.id == pane }
+        await app.until("the Agent's Pane did not open in the Chat View") { app.store.activeChatPane?.id == pane }
         XCTAssertEqual(app.menu.item("View", "Show Terminal View")?.isEnabled, true, "the View menu does not offer the Terminal View")
         app.keys.press("⌥⌘C")
-        XCTAssertNil(app.store.chatPane, "the key did not switch to the Terminal View")
+        XCTAssertNil(app.store.activeChatPane, "the key did not switch to the Terminal View")
         XCTAssertNotNil(app.menu.item("View", "Show Chat View"), "the View menu does not say it switches back")
         XCTAssertTrue(app.menu.choose("View", "Show Chat View"))
-        XCTAssertEqual(app.store.chatPane?.id, pane, "the View menu did not switch back to the Chat View")
+        XCTAssertEqual(app.store.activeChatPane?.id, pane, "the View menu did not switch back to the Chat View")
     }
 
     func testTheHeaderIconSwitchesToTheTerminalViewAndThePaneKeepsIt() async throws {
@@ -153,9 +153,9 @@ final class AppKeysAndVisitsTests: XCTestCase {
         let shell = try app.tmux.splitWindow(agent)
         _ = try app.tmux.run(["select-pane", "-t", agent])
         try await app.show(window)
-        await app.until("the Agent's Pane did not open in the Chat View") { app.store.chatPane?.id == agent }
+        await app.until("the Agent's Pane did not open in the Chat View") { app.store.activeChatPane?.id == agent }
         // The Terminal, the Chat View over it and the Header icon, in one hidden window, as the App Window has them.
-        let chat = try XCTUnwrap(app.store.currentChatView)
+        let chat = try XCTUnwrap(app.store.activeChatView)
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
         for (view, frame) in [(app.store.terminalHost, NSRect(x: 0, y: 0, width: 900, height: 600)),
                               (NSHostingView(rootView: ChatViewPanel(chatView: chat).environment(\.scheduler, app.clock)),
@@ -172,7 +172,7 @@ final class AppKeysAndVisitsTests: XCTestCase {
         await app.until("the Chat View did not take Focus") { chat.hasKeyFocus }
         let icon = { header.element("toggle-chat-view")?.value }
         XCTAssertTrue(header.press("toggle-chat-view"), "the Header icon took no press")
-        XCTAssertNil(app.store.chatPane, "the Header icon did not switch to the Terminal View")
+        XCTAssertNil(app.store.activeChatPane, "the Header icon did not switch to the Terminal View")
         await app.until("the Terminal does not have Focus") { app.store.terminalHasFocus }
         await header.settle()
         XCTAssertEqual(icon(), "off", "the Header icon does not show the Terminal View")
@@ -185,7 +185,7 @@ final class AppKeysAndVisitsTests: XCTestCase {
         await app.until("the Header icon is missing for the Agent Pane") { app.store.chatOfferedPane?.id == agent }
         await waitForTheMainQueueAsync()
         await header.settle()
-        XCTAssertNil(app.store.chatPane, "the Agent Pane went back to the Chat View after another Pane was active")
+        XCTAssertNil(app.store.activeChatPane, "the Agent Pane went back to the Chat View after another Pane was active")
         XCTAssertEqual(icon(), "off", "the Header icon does not show the Terminal View for the Agent Pane")
     }
 
