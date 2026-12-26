@@ -247,16 +247,18 @@ final class ControlClient: TmuxControlClient {
     }
 
     /// Starts the client. `onBytes` gets its output as it comes, on a background queue, and `onEnd` runs there after
-    /// the last of it. `onExit` runs as above.
-    init(binary: String, arguments: [String], environment: [String: String]?,
+    /// the last of it. `onExit` runs as above. `keepsErrors` puts what the client writes to stderr in its output, such as
+    /// why it could not attach.
+    init(binary: String, arguments: [String], environment: [String: String]?, keepsErrors: Bool = false,
          onBytes: @escaping (Data) -> Void, onEnd: @escaping () -> Void, onExit: @escaping () -> Void) throws {
         let argv = ([binary] + arguments).map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
         let envp = environment.map { $0.map { strdup("\($0.key)=\($0.value)") } + [nil] }
         defer { envp?.forEach { free($0) } }
         var master: Int32 = -1, output: Int32 = -1
-        let pid = envp.map { muxify_forkpty_exec(binary, argv, $0, &master, &output) }
-            ?? muxify_forkpty_exec(binary, argv, environ, &master, &output)
+        let errors: Int32 = keepsErrors ? 1 : 0
+        let pid = envp.map { muxify_forkpty_exec(binary, argv, $0, errors, &master, &output) }
+            ?? muxify_forkpty_exec(binary, argv, environ, errors, &master, &output)
         guard pid > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         self.pid = pid
         for descriptor in [master, output] { _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK) }

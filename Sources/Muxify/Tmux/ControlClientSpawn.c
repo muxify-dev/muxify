@@ -8,7 +8,8 @@
 #include <unistd.h>
 #include <util.h>
 
-pid_t muxify_forkpty_exec(const char *path, char *const argv[], char *const envp[], int *master, int *output) {
+pid_t muxify_forkpty_exec(const char *path, char *const argv[], char *const envp[], int keep_errors,
+                         int *master, int *output) {
     // Raw mode, so the pty passes each command through as it is and never echoes.
     struct termios raw;
     memset(&raw, 0, sizeof raw);
@@ -33,7 +34,7 @@ pid_t muxify_forkpty_exec(const char *path, char *const argv[], char *const envp
         for (int sig = 1; sig < NSIG; sig++) sigaction(sig, &byDefault, NULL);
         sigprocmask(SIG_SETMASK, &none, NULL);
         dup2(ends[1], STDOUT_FILENO);
-        int devNull = open("/dev/null", O_WRONLY);
+        int devNull = keep_errors ? dup(ends[1]) : open("/dev/null", O_WRONLY);
         if (devNull >= 0) {
             dup2(devNull, STDERR_FILENO);
             if (devNull > STDERR_FILENO) close(devNull);

@@ -118,6 +118,13 @@ final class KeyOutboxTests: XCTestCase {
         XCTAssertEqual(result.send.map(\.after), [0, result.send[0].number])
     }
 
+    func testAnArrowThatRepeatsABindingWaits() {
+        witnessThenBreak()
+        _ = outbox.put(up, for: pane, at: start, repeatsBinding: true)
+        XCTAssertEqual(inputs(afterBreak([pane: mark()]).held), [up])
+        XCTAssertEqual(outbox.held(on: pane)?.reason, .riskyKeys)
+    }
+
     func testEnterWaitsWithAllTypedAfterItAndWhatIsBeforeItGoes() {
         witnessThenBreak()
         put(.text("ls"))

@@ -15,6 +15,8 @@ public struct KeyBatch: Equatable, Sendable {
     public let pane: PaneID
     public let input: PaneInput
     public let typedAt: Date
+    /// tmux runs the key's binding again without its prefix. A new connection has forgotten that.
+    public let repeatsBinding: Bool
     /// The number of the unconfirmed Batch before this one, or 0. tmux types this one only behind that one, so a
     /// Batch that tmux skipped is never passed by the next.
     public fileprivate(set) var after = 0
@@ -125,14 +127,14 @@ public struct KeyOutbox: Sendable {
 
     /// Takes `input` and returns what to send now: nothing while the link is down or while the Pane's Batches wait
     /// for the human. A long text is more than one Batch. Mouse bytes that cannot go now are dropped.
-    public mutating func put(_ input: PaneInput, for pane: PaneID, at now: Date) -> [KeyBatch] {
+    public mutating func put(_ input: PaneInput, for pane: PaneID, at now: Date, repeatsBinding: Bool = false) -> [KeyBatch] {
         var lane = lanes[pane] ?? Lane()
         var sent: [KeyBatch] = []
         for piece in Self.pieces(input) {
             let waits = !lane.held.isEmpty
             if case .mouse = piece, waits || linkIsDown { continue }
             number += 1
-            var batch = KeyBatch(number: number, pane: pane, input: piece, typedAt: now)
+            var batch = KeyBatch(number: number, pane: pane, input: piece, typedAt: now, repeatsBinding: repeatsBinding)
             if waits {
                 lane.held.append(batch)
             } else {
@@ -292,12 +294,13 @@ public struct KeyOutbox: Sendable {
         "list-panes -a -F '#{pane_id}:#{\(option)}:\(Self.markFields)'"
     }
 
-    /// The line that types one Batch, for the control client that shows the Pane: `-K` types into that client's active
-    /// Pane. Its last reply is the Pane's mark. tmux types only when the mark is under the Batch's number and, for
-    /// keys and text, the Pane is the active one. A failed `send-keys` stops the line before the number.
+    /// The line that types one Batch, for the control client that shows the Pane. Its last reply is the Pane's mark.
+    /// tmux types only when the mark is under the Batch's number. A failed `send-keys` stops the line before the number.
     ///
-    /// `keyTables` is false before tmux 3.4, which has no `-K`: keys then go to the program only.
-    public func line(for batch: KeyBatch, keyTables: Bool) -> String {
+    /// With `runsBinding`, tmux looks the keys up in its key tables, and types only while the Pane is the active one:
+    /// `-K` types into the active Pane. Before tmux 3.8 such a key arrives after keys that were sent later by name, and
+    /// tmux 3.4 gives the program none, so a key with no binding goes by name.
+    public func line(for batch: KeyBatch, runsBinding: Bool) -> String {
         let pane = batch.pane.rawValue
         var condition = "#{&&:#{e|>=:\(current),\(batch.after)},#{e|<:\(current),\(batch.number)}}"
         var target = " -t \(pane)"
@@ -306,11 +309,11 @@ public struct KeyOutbox: Sendable {
         case .mouse(let bytes):
             send = "send-keys -t \(pane) -H " + bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
         case .keys(let keys):
-            send = "send-keys \(keyTables ? "-K" : "-t \(pane)") -- " + keys.map { Self.quote($0.name) }.joined(separator: " ")
+            send = "send-keys \(runsBinding ? "-K" : "-t \(pane)") -- " + keys.map { Self.quote($0.name) }.joined(separator: " ")
         case .text(let text):
-            send = "send-keys \(keyTables ? "-K" : "-t \(pane)") -l -- " + Self.quote(text)
+            send = "send-keys -t \(pane) -l -- " + Self.quote(text)
         }
-        if keyTables, !batch.isMouse {
+        if runsBinding {
             // With no `-t`, the formats are of the client's active Pane, where `-K` types.
             condition = "#{&&:#{==:#{pane_id},\(pane)},\(condition)}"
             target = ""
@@ -386,6 +389,7 @@ public struct KeyOutbox: Sendable {
     /// Why a Batch cannot go again by itself. Only text and plain arrows that tmux gives to the program can.
     private static func doubt(_ batch: KeyBatch, table: KeyTable?, at now: Date) -> HoldReason? {
         if now.timeIntervalSince(batch.typedAt) > freshness { return .tooOld }
+        if batch.repeatsBinding { return .riskyKeys }
         let keys: [TmuxKey?]
         switch batch.input {
         case .keys(let typed): keys = typed
