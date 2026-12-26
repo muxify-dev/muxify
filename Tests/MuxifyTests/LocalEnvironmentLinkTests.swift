@@ -81,6 +81,26 @@ final class LocalEnvironmentLinkTests: XCTestCase {
         XCTAssertFalse(log.names.contains(nil), "a changed came without its read: \(log.names)")
     }
 
+    /// `ps` can wait until every program that starts on this Mac runs, and the store shows no Session before its first
+    /// read ends.
+    func testTheFirstReadGetsTheCommandLinesWithoutPs() async throws {
+        let bin = directory.appendingPathComponent("bin", isDirectory: true), ran = directory.appendingPathComponent("ps-ran")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        try "#!/bin/sh\ntouch '\(ran.path)'\n".write(to: bin.appendingPathComponent("ps"), atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin.appendingPathComponent("ps").path)
+        let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
+        saved["PATH"] = path
+        setenv("PATH", bin.path + ":" + path, 1)
+        let link = link()
+        try link.connect()
+
+        let snapshot = try await link.snapshot(updating: PaneCommandLines())
+
+        let pane = try XCTUnwrap(snapshot.panes.first)
+        XCTAssertEqual(snapshot.commandLines[pane], "sleep 600")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran.path), "the read ran ps")
+    }
+
     /// The store shows a change of a Session from the one read that the link's publisher made for it, and reads the
     /// server no more itself. The count is of `list-windows`, which on this Mac only a read of the Sessions runs.
     func testAChangeOfASessionCostsOneReadOfTheServerAndItsCheck() async throws {

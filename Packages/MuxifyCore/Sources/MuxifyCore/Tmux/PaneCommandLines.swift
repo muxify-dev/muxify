@@ -26,7 +26,7 @@ public struct PaneCommandLines: Equatable, Sendable {
     static func script(of pid: Int32) -> String { "ps -ww -p \(pid)" + columns }
 
     /// The terminals whose processes `reading(for:output:)` needs.
-    static func terminals(of snapshot: TmuxSnapshot) -> [String] { programPanes(snapshot).map(\.tty) }
+    public static func terminals(of snapshot: TmuxSnapshot) -> [String] { programPanes(snapshot).map(\.tty) }
 
     private var entries: [String: Entry] = [:]
 
