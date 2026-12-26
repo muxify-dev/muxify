@@ -19,7 +19,14 @@ public struct PaneCommandLines: Equatable, Sendable {
 
     /// Runs on the Environment's machine. A terminal's foreground process group is the one whose id is the terminal's
     /// `tpgid`, and its leader is the one row with `pid == tpgid`.
-    public static let script = "ps -ww -A -o pid=,pgid=,tpgid=,tty=,args="
+    public static let script = "ps -ww -A" + columns
+    private static let columns = " -o pid=,pgid=,tpgid=,tty=,args="
+
+    /// `script` for one process.
+    static func script(of pid: Int32) -> String { "ps -ww -p \(pid)" + columns }
+
+    /// The terminals whose processes `reading(for:output:)` needs.
+    static func terminals(of snapshot: TmuxSnapshot) -> [String] { programPanes(snapshot).map(\.tty) }
 
     private var entries: [String: Entry] = [:]
 
