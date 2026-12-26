@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en" data-lavish-annotate="on">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Debrief: copy mode and Find over native Panes</title>
+<script>
+  const q = matchMedia('(prefers-color-scheme: dark)');
+  const set = () => document.documentElement.dataset.theme = q.matches ? 'dark' : 'light';
+  set(); q.addEventListener('change', set);
+</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/daisyui.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/daisyui@5.5.19/themes.css">
+<script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.2.4/dist/index.global.js"></script>
+<style>
+  form[data-decided] button, .decision button[disabled] { display: none; }
+  *, *::before, *::after { box-sizing: border-box; }
+  :where(.grid, .flex) > * { min-width: 0; }
+  :where(p, h1, h2, h3, h4, li, dd, td, th, .badge) { overflow-wrap: anywhere; }
+  :where(svg) { max-width: 100%; height: auto; }
+  body { background: var(--color-base-100); color: var(--color-base-content); }
+  main { max-width: 64rem; margin: 0 auto; padding: 1.25rem; }
+  section { margin-top: 2.75rem; }
+  h1 { font-size: 1.7rem; font-weight: 700; line-height: 1.25; }
+  h2 { font-size: 1.3rem; font-weight: 700; line-height: 1.3; margin-bottom: .6rem; }
+  h3 { font-size: 1.05rem; font-weight: 600; margin: 1rem 0 .4rem; }
+  p, li { line-height: 1.6; }
+  p + p { margin-top: .6rem; }
+  ul.dots { list-style: disc; padding-left: 1.3rem; }
+  ol.nums { list-style: decimal; padding-left: 1.3rem; }
+  code { font-size: .88em; background: var(--color-base-200); padding: .05rem .3rem; border-radius: .3rem; }
+  .cite { font-size: .8rem; opacity: .85; }
+  .callout { border: 1px solid var(--color-base-300); border-left: 4px solid var(--color-info); border-radius: .5rem; padding: .9rem 1rem; background: var(--color-base-200); color: var(--color-base-content); }
+  .callout.warn { border-left-color: var(--color-warning); }
+  .proposal-tag { display: inline-block; font-size: .72rem; font-weight: 700; letter-spacing: .04em; border: 1px solid var(--color-secondary); border-radius: .3rem; padding: 0 .35rem; margin-right: .35rem; vertical-align: middle; }
+  .frame { overflow-x: auto; }
+  .frame > svg { min-width: 760px; }
+  .frame > svg.w820 { min-width: 820px; }
+  .tbl table.wide { min-width: 980px; }
+  svg text { fill: currentColor; font-family: ui-sans-serif, system-ui, sans-serif; }
+  .decision { border: 2px solid var(--color-primary); border-radius: .6rem; padding: 1rem; margin-top: 1.25rem; background: var(--color-base-100); }
+  .decision h3 { margin-top: 0; }
+  .decision label.opt { display: flex; gap: .6rem; align-items: flex-start; padding: .5rem; border-radius: .4rem; border: 1px solid var(--color-base-300); margin-top: .45rem; }
+  .decision label.opt input { margin-top: .3rem; }
+  .decision .state { font-size: .8rem; }
+  .vs { display: grid; gap: 1.25rem; grid-template-columns: 1fr; }
+  @media (min-width: 900px) { .vs { grid-template-columns: 1fr 1fr; } }
+  .tbl { overflow-x: auto; }
+  .tbl table { min-width: 760px; }
+  table.inv td, table.inv th { vertical-align: top; font-size: .88rem; }
+  .ok::before { content: "✓ "; } .no::before { content: "✗ "; } .part::before { content: "◐ "; }
+  #check .fb { display: none; margin-top: .4rem; }
+  #check .q.answered .fb.shown { display: block; }
+  .mock { border:1px solid var(--color-base-300); border-radius:.6rem; overflow:hidden; background:#16181d; color:#d7dae0; font:12px/1.5 ui-monospace,Menlo,monospace; }
+  .mock .bar { display:flex; justify-content:space-between; gap:.5rem; padding:.3rem .6rem; background:#22252c; font-family:ui-sans-serif,system-ui; }
+  .mock .panes { display:grid; grid-template-columns:1fr 1fr; gap:1px; background:#4a4f5a; }
+  .mock .pane { background:#16181d; padding:.5rem .6rem; position:relative; min-height:9rem; }
+  .mock .pane.chat { background:#1f2229; font-family:ui-sans-serif,system-ui; }
+  .mock .ctl { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:.25rem; margin-bottom:.3rem; font-family:ui-sans-serif,system-ui; }
+  .mock .ctl span { border:1px solid #6b7280; border-radius:.3rem; padding:0 .35rem; background:#2b2f38; font-size:11px; }
+  .mock .bub { background:#323743; border-radius:.5rem; padding:.3rem .5rem; margin:.3rem 0; }
+  .bars { display:grid; gap:.35rem; } .bars div.row { display:grid; grid-template-columns:minmax(0,13rem) minmax(0,1fr); gap:.6rem; align-items:center; font-size:.88rem; }
+  .bars .b { display:flex; align-items:center; gap:.4rem; } .bars i { display:block; height:.9rem; background:var(--color-info); border-radius:.2rem; flex:none; }
+  @media (max-width:500px){ .bars div.row { grid-template-columns:1fr; gap:.1rem; } }
+
+  pre.code { overflow-x:auto; background:var(--color-base-200); border:1px solid var(--color-base-300); border-radius:.5rem; padding:.8rem 1rem; font-size:.82rem; line-height:1.55; }
+  pre.code code { background:none; padding:0; font-size:inherit; }
+  #work td:nth-child(2) { white-space: nowrap; }
+  .file { font-size:.82rem; margin:.9rem 0 .25rem; } .new::before { content:"+ new "; font-weight:700; } .chg::before { content:"~ changed "; font-weight:700; } .del::before { content:"− removed "; font-weight:700; }
+  .frame > svg.seq { min-width: 720px; }
+</style></head><body><main>
+<h1>Debrief: with native Panes on, copy mode has a screen and Find marks its matches in the Pane</h1>
+<p class="cite">PR 7 of 8 in the brief, made as two PRs. 7a, branch <code>muxify-desktop-native-copy-mode</code>, shows copy mode and tmux's lists. 7b, branch <code>muxify-desktop-native-find</code>, does Find. Both are on top of #370 and need <code>ui.native_panes: true</code>. 2026-12-26.</p>
+<section id="answer"><h2>1. The PRs do what the brief asks, and five choices differ</h2>
+<div class="callout"><p><strong>Did the work do what was asked?</strong> Yes. The wheel scrolls a Pane, a drag selects in one Pane, Find marks its matches there, and <code>prefix [</code> shows copy mode.</p>
+<p><strong>What differs?</strong> Copy mode works on more tmux versions than agreed, tmux's lists show too, and Find uses copy mode for some Panes. See <a class="link" href="#differs">section 3</a>.</p>
+<p><strong>Merge:</strong> 👀 look first, until you approve section 3. #369 and #370 must merge before these.</p></div>
+<p class="mt-2">Two words of this page: a Pane's <strong>Surface</strong> is the terminal that Muxify draws for it. A <strong>temporary Client</strong> is a normal tmux screen of the whole Window, which covers all its Panes while tmux has something to show that only tmux can draw.</p></section>
+<section id="asked"><h2>2. Each agreed item of this PR is in the code</h2><div class="tbl"><table class="table table-sm inv"><thead><tr><th>Item</th><th>Asked in the brief</th><th>Status</th><th>Where</th></tr></thead><tbody><tr><td>D6</td><td>“The wheel scrolls the Surface.”</td><td>✓ done; the Surface did it already, 7b adds the test</td><td><code>TerminalSurfaceView.scrollWheel</code></td></tr><tr><td>D6</td><td>“Selection and Find are per Pane.”</td><td>Selection ✓ done, 7b adds the test. Find ≠ see section 3</td><td><code>SurfaceSearch.swift</code>, <code>PaneFinder.swift</code></td></tr><tr><td>D6</td><td>“Copy mode opens from its key.”</td><td>✓ done</td><td><code>TmuxPaneSource.followMode</code></td></tr><tr><td>D6</td><td>“A program that takes the mouse still gets the wheel.”</td><td>✓ done; 7b adds the test</td><td><code>TerminalSurfaceView.scrollWheel</code></td></tr><tr><td>D4</td><td>Before tmux 3.6 you lose the copy mode screen</td><td>≠ see section 3</td><td><code>PaneSourceLimits</code></td></tr><tr><td>N9</td><td>“How many old lines does a Surface load when it attaches? Measure in PR 7. Start with 2,000 lines.”</td><td>✓ measured, stays 2,000. Of 44 Panes in daily use, half had no old lines, and one had more than 2,000 (2,152)</td><td><code>TmuxPaneSource.historyLines</code></td></tr></tbody></table></div></section>
+<section id="differs"><h2>3. Five choices differ from the brief, and each waits for you</h2><div class="tbl"><table class="table table-sm inv"><thead><tr><th></th><th>The brief</th><th>These PRs</th><th>Reason</th></tr></thead><tbody><tr><td>1 <span class="badge badge-warning badge-sm">waits for you</span></td><td>Copy mode has a screen only from tmux 3.6.</td><td>It has one on tmux 3.4 to 3.8a. The temporary Client that draws a prompt also draws copy mode, for as long as the active Pane is in it.</td><td>No version loses anything, and no second way to draw is needed.</td></tr><tr><td>2 <span class="badge badge-warning badge-sm">waits for you</span></td><td>—</td><td>Any mode of the active Pane opens that Client, also when a script started it. A Pane that is not active shows its mode when you select it.</td><td>Else the active Pane takes your keys for its mode and shows no change.</td></tr><tr><td>3 <span class="badge badge-warning badge-sm">waits for you</span></td><td>—</td><td>A key binding that lists something, such as <code>prefix ?</code>, also runs in a temporary Client.</td><td>tmux gives Muxify's own connection such a list as text, so nothing would show.</td></tr><tr><td>4 <span class="badge badge-warning badge-sm">waits for you</span></td><td>Find searches the Surface of its Pane, not tmux copy mode.</td><td>It does so when tmux keeps at most 2,000 old lines of the Pane. Find uses copy mode, as it does today, for a longer history, for a full-screen program over older lines, such as <code>vim</code>, and for a Pane that already shows copy mode.</td><td>The Surface does not have the other lines, and a match there would be missed.</td></tr><tr><td>5 <span class="badge badge-warning badge-sm">waits for you</span></td><td>—</td><td>With the setting on, Find ignores capitals: <code>Error</code> also finds <code>error</code>. With it off, a capital in the query counts, as today.</td><td>Ghostty always ignores them. Without this, the result would depend on the length of the history.</td></tr></tbody></table></div></section>
+<section id="find"><h2>4. Find asks tmux about the history once, and then stays with one way</h2><p>You press ⌘F in Pane <code>%1</code> and type <code>error</code>. tmux keeps 2,000 old lines unless its <code>history-limit</code> is higher, so the second row needs that.</p>
+<pre class="code mt-2"><code>old lines in tmux     who searches       what you see                         Esc in the Terminal
+300                   Ghostty            matches marked in the Pane itself    closes the bar; the program
+                                                                              does not get the key
+9,000, or vim over    tmux copy mode     the temporary Client, with tmux's    closes the bar and leaves
+older lines                              marks                                copy mode</code></pre>
+<p class="mt-2">Both ways use the colours of <code>ui.find_colors</code>, start at the newest match and go to older ones. Esc in the find field closes the bar in both. When the bar closes, the Pane shows its newest output again.</p></section>
+<section id="extra"><h2>5. One small choice is the agent's, and no agreed item names it</h2><div class="tbl"><table class="table table-sm inv"><thead><tr><th>Choice</th><th>Reason</th></tr></thead><tbody><tr><td>Muxify gives Ghostty the find colours after your own Ghostty config, so <code>ui.find_colors</code> wins there</td><td>Else the two ways of Find have different colours.</td></tr></tbody></table></div>
+<p class="mt-2">A gap stays: with tmux 3.5 or later, text that a <code>run-shell</code> binding prints does not show. <code>run-shell -t</code> or a popup shows it. <code>docs/configuration.md</code> says so.</p></section>
+<section id="evidence"><h2>6. The checks ran with the setting off and on</h2><div class="tbl"><table class="table table-sm inv"><thead><tr><th>What ran</th><th>Result</th></tr></thead><tbody><tr><td>7a: <code>make build</code>, <code>make test</code>, <code>make verify</code>, <code>make verify-gate</code></td><td>✓ pass, 37 suites (run <code>20261226-184603-eecdfb</code>)</td></tr><tr><td>7a: the 17 suites that use the Terminal, setting on</td><td>✓ pass (run <code>20261226-185717-d6fb48</code>)</td></tr><tr><td>7b: the same checks</td><td>✓ pass, 37 suites (run <code>20261226-191817-21208b</code>), and the 17 suites with the setting on (run <code>20261226-192838-6d0b17</code>). After these runs, one assertion of a test changed; the full checks run again before the merge</td></tr><tr><td>7b: which way Find takes, and a match in a long history, on the same five versions</td><td>✓ pass. tmux 3.4 shows the match but does not count the matches, as today</td></tr><tr><td>7a: temporary Client tests on real tmux 3.4, 3.5a, 3.6a, 3.7 and 3.8a</td><td>✓ pass. Before 3.8 the two menu tests fail, as expected: menus need 3.8</td></tr></tbody></table></div>
+<p class="mt-2"><strong>Not run:</strong> your eyes on the drawn Panes, a Remote Host over a real SSH link, a physical mouse, the perf suites, <code>make full-run</code>.</p></section>
+<section id="merge"><h2>7. Look first: the five choices of section 3 need your answer</h2><div class="tbl"><table class="table table-sm inv"><thead><tr><th>Axis</th><th>Value</th><th>Source</th></tr></thead><tbody><tr><td>🧱 Kind</td><td>behavioural, both PRs</td><td>judged</td></tr><tr><td>🚪 Door</td><td>two-way</td><td>judged</td></tr><tr><td>💥 Blast radius</td><td>Mac app with the setting on. With it off, Find works as before, and Ghostty also gets the find colours, which nothing shows then</td><td>judged</td></tr><tr><td>🔒 Security</td><td>none; the diff has no sensitive path</td><td>measured</td></tr><tr><td>🔬 Verification</td><td>verified, but for the cases under “Not run”</td><td>judged</td></tr><tr><td>⚠️ High-risk item</td><td>none</td><td>judged</td></tr><tr><td>↩️ Reversible</td><td>a revert removes all of it</td><td>judged</td></tr><tr><td>Error detection</td><td>a temporary Client that cannot start gives no message; copy mode then takes keys unseen until <code>q</code>. When tmux gives no answer to Find, the next key or Enter in the find field asks again</td><td>judged</td></tr></tbody></table></div>
+<p class="mt-2">ADR 0051 (Find in Pane) and <code>docs/configuration.md</code> have an update.</p></section>
+<section id="check"><h2>Check yourself</h2><p>Make sure that you understand it well enough before you decide. Nothing is sent when you answer.</p>
+<div class="q mt-4" data-q="Q1"><p><strong>Q1.</strong> A Pane has 9,000 old lines in tmux. You search for a word that is only in the first line. What happens?</p><div class="flex flex-col gap-1 mt-1"><button class="btn btn-sm btn-outline justify-start h-auto py-1 text-left" data-right="false" data-why="Find does not search the short copy in that case.">Find says that there is no match.</button><button class="btn btn-sm btn-outline justify-start h-auto py-1 text-left" data-right="true" data-why="A long history is searched in tmux.">Find shows it in copy mode.</button><button class="btn btn-sm btn-outline justify-start h-auto py-1 text-left" data-right="false" data-why="The Surface keeps its 2,000 old lines.">Find loads all 9,000 lines into the Surface.</button></div><p class="fb" data-fb-right>Right. <span data-why-out></span> See <a class="link" href="#find">section 4</a>.</p><p class="fb" data-fb-wrong>Not quite. <span data-why-out></span> See <a class="link" href="#find">section 4</a>. <button class="btn btn-xs" type="button" onclick="queueCheck('Q1','section 4')">Section 4 did not teach this</button></p></div>
+<div class="q mt-4" data-q="Q2"><p><strong>Q2.</strong> A script puts the active Pane into copy mode. What do you see?</p><div class="flex flex-col gap-1 mt-1"><button class="btn btn-sm btn-outline justify-start h-auto py-1 text-left" data-right="true" data-why="Any mode of the active Pane opens it.">Copy mode, in a temporary Client.</button><button class="btn btn-sm btn-outline justify-start h-auto py-1 text-left" data-right="false" data-why="Muxify follows the mode, not the key.">Nothing, because you pressed no key.</button></div><p class="fb" data-fb-right>Right. <span data-why-out></span> See <a class="link" href="#differs">section 3</a>.</p><p class="fb" data-fb-wrong>Not quite. <span data-why-out></span> See <a class="link" href="#differs">section 3</a>. <button class="btn btn-xs" type="button" onclick="queueCheck('Q2','section 3')">Section 3 did not teach this</button></p></div></section>
+<section id="left"><h2>8. What is left</h2><ul class="dots"><li>PR 8 makes native Panes the only way and removes the setting.</li><li><code>make full-run</code> comes at the end of the work, when you say so.</li></ul></section></main><script>
+function queueCheck(q,s){window.lavish?.queuePrompt?.(s+' did not teach '+q+' of the Check yourself section.',{tag:'check',queueKey:'check-'+q,data:{question:q}})}
+document.querySelectorAll('#check .q').forEach(q=>q.querySelectorAll('button[data-right]').forEach(b=>b.addEventListener('click',()=>{q.classList.add('answered');q.querySelectorAll('.fb').forEach(f=>f.classList.remove('shown'));const f=q.querySelector(b.dataset.right==='true'?'[data-fb-right]':'[data-fb-wrong]');f.classList.add('shown');f.querySelector('[data-why-out]').textContent=b.dataset.why})));
+</script></body></html>
