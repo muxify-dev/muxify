@@ -254,6 +254,28 @@ extension TmuxPaneSourceTests {
         await expectTyped("", in: "first")
     }
 
+    func testAScreenWhoseClientHadNoNameYetWhenTheLinkBrokeLeavesNoClient() async throws {
+        let link = Link()
+        makeSource(invocation: link.invocation(server))
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "t", "choose-tree"])
+        openScreens()
+        await attach(window)
+        type([prefix, key("t")], into: id)
+        // No `await` until the link is gone, so the source reads nothing that tmux says of the Client.
+        let opened = try (1...2000).contains { _ in try value("#{pane_mode}", of: id.rawValue) == "tree-mode" }
+        XCTAssertTrue(opened, "no chooser")
+        link.isUp = false
+        XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
+        try server.run(["send-keys", "-t", id.rawValue, "q"])
+
+        await eventually("the link is not lost") { self.linkLosses == 1 }
+        link.isUp = true
+        try await eventually("the Client stayed", timeout: 15) {
+            try self.server.run(["list-clients", "-F", "#{client_control_mode}"]) == "1\n"
+        }
+    }
+
     func testAProgramMayWriteTheClipboardOnlyWhileTmuxsOptionIsOn() async throws {
         let (window, _) = try await startReader()
         await attach(window)

@@ -292,7 +292,8 @@ final class TmuxPaneSource: PaneSource {
                  "'' 'set-option -s \(Self.endedOption) \(client) ; detach-client -t \(client)'"]) { _ in }
     }
 
-    private func readScreenClient() {
+    /// `afterBreak`: tmux told no one of a mode that ended while the link was down.
+    private func readScreenClient(afterBreak: Bool = false) {
         guard let option = screen?.option, screen?.client == nil else { return }
         request([Self.read(option)]) { [weak self] replies in
             // The form of a tty, as the name goes into commands.
@@ -301,7 +302,7 @@ final class TmuxPaneSource: PaneSource {
             screen?.client = name
             request(["set-option -su \(option)"]) { _ in }
             // Another Pane can have become active during the attach.
-            if screen?.modePane != nil { followMode() }
+            if afterBreak || screen?.modePane != nil { followMode(ended: afterBreak) }
             if case .screenClient = waitsFor {
                 waitsFor = nil
                 takeSteps()
@@ -624,7 +625,7 @@ final class TmuxPaneSource: PaneSource {
         }
         if let selectedWhileDown { select(selectedWhileDown) }
         selectedWhileDown = nil
-        readScreenClient()
+        readScreenClient(afterBreak: true)
         endAfterKeys?()
         endAfterKeys = nil
         // tmux told no one that a mode ended in between.
