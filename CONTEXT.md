@@ -86,8 +86,16 @@ The buttons at the top right of the Pane under the pointer: Chat View, Zoom, spl
 _Avoid_: Pane toolbar, Pane header, hover menu
 
 **Client**:
-A terminal attached to a tmux server, showing one of its Sessions. Each App Window's Terminal is one Client; Ghostty.app or another terminal attached to the same server is another.
+A terminal attached to a tmux server, showing one of its Sessions. Each App Window's Terminal is one Client; Ghostty.app or another terminal attached to the same server is another. With Native Panes the Terminal's Client is a control-mode one, which has no terminal of its own.
 _Avoid_: attachment, connection, viewer
+
+**Native Panes**:
+The Terminal drawing each Pane in a terminal of its own, at the place that tmux's layout gives it, in place of the one screen that tmux draws. On with `ui.native_panes`.
+_Avoid_: control mode, native splits
+
+**Temporary Client**:
+A tmux Client over Native Panes that draws the screen a key binding opened, such as a prompt, a menu or a chooser, and ends once that screen is gone.
+_Avoid_: overlay client, popup client
 
 **Listener**:
 Muxify's control-mode Client. It hears every change on a tmux server and writes the Colour Reports of Muxify's Terminal. It sits in the Session that Muxify's Terminal shows and moves with it, on this Mac and on a Remote Environment's host; before the Terminal attaches, it sits in the Session that tmux picks. Each App Window has one.

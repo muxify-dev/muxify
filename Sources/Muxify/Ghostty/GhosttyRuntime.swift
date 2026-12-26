@@ -151,8 +151,8 @@ final class GhosttyRuntime {
             confirm_read_clipboard_cb: { userdata, string, state, request in
                 GhosttyRuntime.confirmReadClipboard(userdata, string: string, state: state, request: request)
             },
-            write_clipboard_cb: { _, location, content, count, _ in
-                GhosttyRuntime.writeClipboard(location: location, content: content, count: count)
+            write_clipboard_cb: { userdata, location, content, count, _ in
+                GhosttyRuntime.writeClipboard(userdata, location: location, content: content, count: count)
             },
             close_surface_cb: { userdata, _ in
                 guard let view = TerminalSurfaceView.from(userdata) else { return }
@@ -193,8 +193,12 @@ final class GhosttyRuntime {
         theme = nil
     }
 
+    private var isTicking = false
+
     func tick() {
         guard let app else { return }
+        isTicking = true
+        defer { isTicking = false }
         ghostty_app_tick(app)
     }
 
@@ -377,7 +381,10 @@ final class GhosttyRuntime {
         value.withCString { ghostty_surface_complete_clipboard_request(surface, $0, state, true) }
     }
 
-    private static func writeClipboard(location: ghostty_clipboard_e, content: UnsafePointer<ghostty_clipboard_content_s>?, count: Int) {
+    private static func writeClipboard(_ userdata: UnsafeMutableRawPointer?, location: ghostty_clipboard_e,
+                                       content: UnsafePointer<ghostty_clipboard_content_s>?, count: Int) {
+        // A program's write comes from the terminal's thread, through the tick. The user's copy comes from their event.
+        if shared.isTicking, let view = TerminalSurfaceView.from(userdata), !view.programsMayCopy() { return }
         guard location == GHOSTTY_CLIPBOARD_STANDARD, let content, count > 0 else { return }
         var text: String?
         for i in 0..<count {

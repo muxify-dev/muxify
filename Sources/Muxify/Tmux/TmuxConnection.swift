@@ -70,6 +70,15 @@ final class TmuxConnection: @unchecked Sendable {
         return try localServer.invocation(args)
     }
 
+    /// Where native Panes get their tmux from: this server, or the remote one over its SSH master.
+    @MainActor
+    func paneSource(scheduler: any Scheduler) -> any PaneSource {
+        let invocation = { [self] (args: [String]) in try self.invocation(args) }
+        guard let remote else { return TmuxPaneSource(invocation: invocation, scheduler: scheduler) }
+        return TmuxPaneSource(invocation: invocation, terminalInvocation: { remote.terminalChannel($0) },
+                              marker: remote.markerOption, open: { [self] in try openMaster(onEnd: {}) }, scheduler: scheduler)
+    }
+
     func run(_ args: [String]) throws -> String {
         lock.lock()
         let stopped = retired
@@ -164,11 +173,12 @@ final class TmuxConnection: @unchecked Sendable {
                     return
                 }
             }
-            guard let client, !client.isControl else { return }
+            // The store passes only the App Window's own Client, which with native Panes is a control client.
+            guard let client else { return }
             let option = self.localMarkerOption
                 ?? ClientMarker.option(nonce: UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
-            let value = [String(client.pid), client.tty, NSHomeDirectory(), Tmux.hostName, "local"]
-                .joined(separator: Tmux.separator)
+            let value = ([String(client.pid), client.name, NSHomeDirectory(), Tmux.hostName, "local"]
+                + (client.isControl ? [ClientMarker.control] : [])).joined(separator: Tmux.separator)
             self.localMarker = (option, client.pid, false)
             do {
                 _ = try self.run(["set-option", "-sq", option, value])
@@ -238,12 +248,14 @@ final class TmuxConnection: @unchecked Sendable {
         guard (try? runner.run(remote.control("check"), timeout: 1)) != nil else { throw TmuxError.notReady }
         let marker = try run(["show-option", "-sqv", remote.markerOption])
             .trimmingCharacters(in: .newlines).components(separatedBy: Tmux.separator)
-        guard marker.count == 5, marker[4] == "remote", let pid = Int(marker[0]), !marker[1].isEmpty else { throw TmuxError.notReady }
+        let control = marker.count == 6 && marker[5] == ClientMarker.control
+        guard marker.count == (control ? 6 : 5), marker[4] == "remote", let pid = Int(marker[0]), !marker[1].isEmpty
+        else { throw TmuxError.notReady }
         var snapshot = try Tmux.readSnapshot(using: run)
-        guard let client = snapshot.clients.first(where: { $0.pid == pid && $0.tty == marker[1] && !$0.isControl }) else {
+        guard let client = snapshot.clients.first(where: { $0.pid == pid && $0.name == marker[1] && $0.isControl == control }) else {
             throw TmuxError.notReady
         }
-        snapshot.ownClientTTY = client.tty
+        snapshot.ownClientTTY = client.name
         snapshot.stampHost(home: marker[2], hostName: marker[3])
         return stamped(snapshot)
     }
@@ -258,6 +270,15 @@ final class TmuxConnection: @unchecked Sendable {
     }
 
     var closedSnapshot: TmuxSnapshot? { remote?.closedSnapshot.map(stamped) }
+
+    /// The inventory of a Remote Environment whose native Panes' Client ended, with nil when it does not answer.
+    func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void) {
+        queue.async { [self] in
+            let text = remote.flatMap { try? runner.run($0.closingInvocation()) }
+            let snapshot = text.flatMap { remote?.snapshot(reported: $0) }.map(stamped)
+            DispatchQueue.main.async { MainActor.assumeIsolated { completion(snapshot) } }
+        }
+    }
 
     func terminalCommand(_ args: [String], target: String? = nil, picksLatestSession: Bool = true,
                          newSession: RemoteSSH.NewSession? = nil, hidesStatusLine: Bool = false) throws -> String {

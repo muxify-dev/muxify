@@ -125,7 +125,7 @@ class Browser(unittest.TestCase):
         cls.config.write_text('')
         cls.session = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'browser', '-x', '200', '-y', '50', SHELL)
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
-        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+        wait(lambda: s.terminal_clients(), 'the app attached no tmux client')
 
     def open_page(self, query, left=(), name=None):
         """A new Window whose Browser shows the fixture page with the query, selected in the app's tmux client.

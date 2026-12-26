@@ -16,10 +16,30 @@ final class SurfaceBytes: @unchecked Sendable {
     private let onInput: (Data) -> Void
     /// Guards what follows it.
     private let condition = NSCondition()
-    private var waiting: [Data] = []
+    /// `sized` marks a screen, which waits until the terminal has the view's grid.
+    private var waiting: [(bytes: Data, sized: Bool)] = []
+    /// The grid that the view asked Ghostty for, and the one that the terminal last reported.
+    private var asked: Grid?
+    private var reported: Grid?
     private var backlog = 0
     private var closed = false
     private var reading = false
+
+    private struct Grid: Equatable {
+        let rows: Int
+        let columns: Int
+    }
+
+    /// The view's grid changed. The terminal takes it later, on the Surface's IO thread.
+    func resized(rows: Int, columns: Int) {
+        condition.lock()
+        let grid = Grid(rows: rows, columns: columns)
+        // A report of an earlier grid says nothing about this one.
+        if grid != asked { reported = nil }
+        asked = grid
+        condition.broadcast()
+        condition.unlock()
+    }
 
     init(onInput: @escaping (Data) -> Void) {
         self.onInput = onInput
@@ -45,10 +65,11 @@ final class SurfaceBytes: @unchecked Sendable {
         return surface
     }
 
-    func write(_ bytes: Data) {
+    /// With `sized`, the bytes wait until the terminal has the view's grid. They must start with a full reset.
+    func write(_ bytes: Data, sized: Bool = false) {
         condition.lock()
         if !closed, !bytes.isEmpty {
-            waiting.append(bytes)
+            waiting.append((bytes, sized))
             backlog += bytes.count
             condition.broadcast()
         }
@@ -81,12 +102,28 @@ final class SurfaceBytes: @unchecked Sendable {
 
     private func read(into surface: ghostty_surface_t) {
         condition.lock()
+        var reports = false
         while !closed {
-            guard !waiting.isEmpty else {
+            guard let next = waiting.first else {
                 condition.wait()
                 continue
             }
-            let bytes = waiting.removeFirst()
+            if next.sized, let asked, asked != reported {
+                if reports {
+                    condition.wait()
+                } else {
+                    // Mode 2048: the terminal says its size now, and after each resize.
+                    reports = true
+                    feed("\u{1b}[?2048h", to: surface)
+                }
+                continue
+            }
+            if reports {
+                reports = false
+                feed("\u{1b}[?2048l", to: surface)
+                continue
+            }
+            let bytes = waiting.removeFirst().bytes
             var start = bytes.startIndex
             while start < bytes.endIndex, !closed {
                 let slice = bytes[start..<min(start + Self.sliceBytes, bytes.endIndex)]
@@ -107,7 +144,27 @@ final class SurfaceBytes: @unchecked Sendable {
         condition.unlock()
     }
 
+    /// Gives the terminal the app's own bytes, between those of the output. Called with the lock held.
+    private func feed(_ text: String, to surface: ghostty_surface_t) {
+        condition.unlock()
+        autoreleasepool {
+            Array(text.utf8).withUnsafeBufferPointer { ghostty_surface_write_buffer(surface, $0.baseAddress, UInt($0.count)) }
+        }
+        condition.lock()
+    }
+
     private func received(_ data: Data) {
+        // A size report, `CSI 48 ; rows ; columns ; height ; width t`, is for `read`: no program asked this terminal.
+        if data.starts(with: Data("\u{1b}[48;".utf8)), data.last == UInt8(ascii: "t") {
+            let fields = String(decoding: data.dropFirst(5), as: UTF8.self).split(separator: ";")
+            if fields.count == 4, let rows = Int(fields[0]), let columns = Int(fields[1]) {
+                condition.lock()
+                reported = Grid(rows: rows, columns: columns)
+                condition.broadcast()
+                condition.unlock()
+                return
+            }
+        }
         DispatchQueue.main.async { [self] in
             // Only the main thread sets `closed`, so it reads it without the lock.
             if !closed { onInput(data) }

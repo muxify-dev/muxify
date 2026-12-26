@@ -72,6 +72,8 @@ final class HostEnvironmentLink: EnvironmentLink {
     private var serverPath: String?
     /// Once the server named the App Window's own Client, its going away is the end of the attachment.
     private var sawOwnClient = false
+    /// The App Window's Client attaches again by itself, as native Panes' source does, so its going away ends nothing.
+    private var reattaches = false
     /// The store's handler for the server's requests.
     private var hostRequests: HostRequestHandler?
     /// The network commands that run on the server, by operation, whose askpass questions come back as `ask`.
@@ -411,7 +413,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         }) {
             events.send(.changed(read: nil))
         }
-        if hadOwnClient, state.server?.ownClient == nil, sawOwnClient {
+        if hadOwnClient, state.server?.ownClient == nil, sawOwnClient, !reattaches {
             // The attachment ended: its master waits for this channel, so the Terminal sees SSH exit only once it closes.
             end()
         } else {
@@ -665,8 +667,16 @@ final class HostEnvironmentLink: EnvironmentLink {
     func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
                          newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String {
         attaches = true
+        reattaches = false
         return try inner.terminalCommand(arguments, target: target, picksLatestSession: picksLatestSession, newSession: newSession,
                                   hidesStatusLine: hidesStatusLine)
+    }
+
+    func paneSource(scheduler: any Scheduler) -> (any PaneSource)? {
+        attaches = true
+        let source = inner.paneSource(scheduler: scheduler)
+        reattaches = source != nil
+        return source
     }
 
     func updateLocalClient(_ client: TmuxClient?) { inner.updateLocalClient(client) }
@@ -676,8 +686,14 @@ final class HostEnvironmentLink: EnvironmentLink {
         if !serving { inner.startListening() }
     }
 
-    func stopListening() { inner.stopListening() }
+    func stopListening() {
+        inner.stopListening()
+        // The Terminal ended, and nothing else ends a channel whose Client went before.
+        if reattaches, sawOwnClient, state.server?.ownClient == nil { end() }
+        reattaches = false
+    }
     var attachmentEnd: AttachmentEnd? { inner.attachmentEnd }
+    func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void) { inner.readClosedSnapshot(completion) }
     var localClientExitStatus: Int? { inner.localClientExitStatus }
 
     // MARK: Topics

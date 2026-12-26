@@ -185,7 +185,7 @@ struct TopicExecutor {
             try server.run(["select-pane", "-t", id])
         }
         guard let window, let id = WindowID(rawValue: window.id) else { throw TopicEditFailure.sourceUnavailable }
-        if let client, snapshot.clients.contains(where: { $0.tty == client }) {
+        if let client, snapshot.clients.contains(where: { $0.name == client }) {
             try server.run(["switch-client", "-c", client, "-t", window.sessionID + ":" + window.id])
         }
         return .window(id)

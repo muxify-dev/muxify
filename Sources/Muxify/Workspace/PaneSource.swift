@@ -9,8 +9,9 @@ protocol PaneSource: AnyObject {
     var limits: PaneSourceLimits { get }
     var onEvent: (PaneSourceEvent) -> Void { get set }
     /// Shows `window` in `columns` by `rows` cells: its `.layout`, then a `.screen` for each Pane on the screen, then
-    /// their `.output`. Call it again for another size or Window.
-    func show(_ window: WindowID, columns: Int, rows: Int)
+    /// their `.output`. Call it again for another size or Window. With no `window`, as at a first call for a server
+    /// whose Windows the app has not read, a `.windowChanged` names the one that tmux picks.
+    func show(_ window: WindowID?, columns: Int, rows: Int)
     /// Types `input` into `pane`, which must be the active one for keys and text. A typed key is `.keys`, so that tmux's
     /// bindings act on it; `.text` is for a paste, which no binding reads. Input keeps its order, also with `select`,
     /// and no key is lost or typed twice when the link breaks.
@@ -21,8 +22,30 @@ protocol PaneSource: AnyObject {
     func releaseHeld(_ pane: PaneID)
     /// Throws them away.
     func dropHeld(_ pane: PaneID)
+
+    /// The source's own Client, as `#{client_name}` gives it. Nil until it attached.
+    var clientName: String? { get }
+    /// Whether a program in a Pane may write the clipboard.
+    var programsMayCopy: Bool { get }
+    /// Asks tmux for `columns` or `rows` of a Pane. A `.layout` follows.
+    func resize(_ pane: PaneID, columns: Int?, rows: Int?)
+
+    /// Starts a tmux screen: the Client that runs `command`, a binding's, on the shown Window draws the screen that
+    /// `command` opens, and ends itself once the screen is gone. The source follows it to another Session, and `send`
+    /// gives it the keys typed into the active Pane, until the screen is gone. Nil with no Window.
+    func openScreen(for command: String) -> ScreenClient?
+    /// That Client ended, or never ran.
+    func screenClosed()
+    /// The user gave that Client a click, which can have closed its menu.
+    func checkScreen()
     /// Ends the source. No event comes after it.
     func close()
+}
+
+struct ScreenClient {
+    let invocation: CommandInvocation
+    /// Its keys go through `PaneSource.send`. False for a popup, whose keys its terminal takes.
+    let takesKeys: Bool
 }
 
 enum PaneSourceEvent: Equatable {
@@ -32,6 +55,11 @@ enum PaneSourceEvent: Equatable {
     case screen(PaneID, Data)
     /// Adds to it.
     case output(PaneID, Data)
+    /// The Client now shows this Window: a binding, or a `switch-client` of the app, moved it. The owner answers
+    /// with `show`.
+    case windowChanged(WindowID)
+    /// The user did something that this tmux, which names itself `version`, cannot do.
+    case missing(PaneSourceLimits, version: String)
     /// The link broke and the source connects again. The next `.layout` says that it is up.
     case linkLost(reason: String?)
     /// The keys that now wait for the human before they go to the Pane, or nil when none does.
@@ -53,6 +81,10 @@ struct PaneSourceLimits: OptionSet, Equatable {
     static let noColourReports = PaneSourceLimits(rawValue: 1 << 1)
     static let noCopyMode = PaneSourceLimits(rawValue: 1 << 2)
     static let noFloatingPlaces = PaneSourceLimits(rawValue: 1 << 3)
+    /// tmux runs a key of `send-keys -K` after the commands that it already has, not before the next one.
+    static let lateKeys = PaneSourceLimits(rawValue: 1 << 4)
+    /// Before tmux 3.7, a key of `send-keys -K` never reaches an open menu, and before 3.8 one after a menu can be lost.
+    static let noMenus = PaneSourceLimits(rawValue: 1 << 5)
 
     init(rawValue: Int) { self.rawValue = rawValue }
 
@@ -61,7 +93,8 @@ struct PaneSourceLimits: OptionSet, Equatable {
     init(version: String) {
         self = []
         guard let match = version.firstMatch(of: /(\d+)\.(\d+)/), let major = Int(match.1), let minor = Int(match.2) else { return }
-        for (limit, first) in [(Self.noKeyTables, 4), (.noColourReports, 5), (.noCopyMode, 6), (.noFloatingPlaces, 8)]
+        for (limit, first) in [(Self.noKeyTables, 4), (.noColourReports, 5), (.noCopyMode, 6), (.noFloatingPlaces, 8),
+                               (.lateKeys, 8), (.noMenus, 8)]
         where (major, minor) < (3, first) {
             insert(limit)
         }

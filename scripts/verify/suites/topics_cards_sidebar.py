@@ -325,8 +325,7 @@ class TopicsCardsSidebar(TopicsSidebar):
 
     def terminal_window(self):
         """The Window of the Terminal's Client; the app's control Clients are not it."""
-        listed = self.s.tmux('list-clients', '-F', '#{client_control_mode}|#{window_id}')
-        return next((line.split('|')[1] for line in listed.splitlines() if line.startswith('0|')), None)
+        return next((window for window, in self.s.terminal_clients('#{window_id}')), None)
 
     def a_click_on_a_header_window_switches_to_it_and_the_header_follows_tmux(self):
         s = self.s

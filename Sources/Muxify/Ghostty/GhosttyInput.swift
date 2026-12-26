@@ -1,8 +1,49 @@
 import AppKit
 import GhosttyKit
+import MuxifyCore
 
 /// NSEvent -> libghostty input conversions.
 enum GhosttyInput {
+    /// The keys that type no character, by their macOS key code.
+    private static let specialKeys: [UInt16: TmuxKey.Special] = [
+        36: .enter, 76: .enter, 48: .tab, 51: .backspace, 53: .escape, 123: .left, 124: .right, 125: .down, 126: .up,
+        115: .home, 119: .end, 116: .pageUp, 121: .pageDown, 114: .insert, 117: .delete,
+        122: .function(1), 120: .function(2), 99: .function(3), 118: .function(4), 96: .function(5), 97: .function(6),
+        98: .function(7), 100: .function(8), 101: .function(9), 109: .function(10), 103: .function(11), 111: .function(12),
+    ]
+
+    /// A key press as input for a tmux Pane: the typed character with its modifiers, by name. `translation` is `event`
+    /// with the modifiers that the user's Ghostty Config leaves for the text, so Option is Meta only where that Config
+    /// makes it Alt. `text` is what the keyboard typed. Nil for what a Pane cannot take, such as a Command shortcut.
+    static func paneInput(_ event: NSEvent, translation: NSEvent, text: String) -> PaneInput? {
+        let flags = event.modifierFlags
+        guard !flags.contains(.command) else { return nil }
+        let isAlt = flags.contains(.option) && !translation.modifierFlags.contains(.option)
+        var modifiers: TmuxKey.Modifiers = []
+        if flags.contains(.control) { modifiers.insert(.control) }
+        if let special = specialKeys[event.keyCode] {
+            if flags.contains(.shift) { modifiers.insert(.shift) }
+            if flags.contains(.option) { modifiers.insert(.option) }
+            return TmuxKey(special: special, modifiers: modifiers).map { .keys([$0]) }
+        }
+        if isAlt { modifiers.insert(.option) }
+        var character = text.isEmpty ? translation.characters ?? "" : text
+        if !modifiers.isEmpty {
+            let held = flags.intersection([.shift, .capsLock])
+            character = event.characters(byApplyingModifiers: held) ?? ""
+            // A layout with no Latin letters still has them under Command.
+            if modifiers.contains(.control), !character.allSatisfy(\.isASCII),
+               let latin = event.characters(byApplyingModifiers: .command) {
+                character = latin
+            }
+        }
+        if let key = TmuxKey(character: character, modifiers: modifiers) { return .keys([key]) }
+        let printable = !character.unicodeScalars.contains {
+            $0.properties.generalCategory == .control || $0.properties.generalCategory == .privateUse
+        }
+        return character.isEmpty || !printable ? nil : .text(character)
+    }
+
     // Device-dependent right-side modifier bits (IOKit's NX_DEVICER*KEYMASK).
     private static let rightShift: UInt = 0x0000_0004
     private static let rightControl: UInt = 0x0000_2000

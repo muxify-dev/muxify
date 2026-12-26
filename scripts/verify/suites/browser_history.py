@@ -64,7 +64,7 @@ class BrowserHistory(unittest.TestCase):
         (s.root/'config/muxify/config.yaml').write_text('browser:\n  history: true\n')
         cls.session = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'history', '-x', '200', '-y', '50', SHELL)
         s.launch()
-        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+        wait(lambda: s.terminal_clients(), 'the app attached no tmux client')
 
     def setUp(self):
         server = DualStackServer(('::', 0), partial(QuietHandler, directory=str(self.site)))

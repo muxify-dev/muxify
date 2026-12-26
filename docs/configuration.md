@@ -694,6 +694,42 @@ The Terminal and the Browser each pick the value for their own appearance.
 Changes apply live. An invalid value uses the default and appears in the Config
 problems banner.
 
+### Native Panes
+
+```yaml
+ui:
+  native_panes: true
+```
+
+On trial. The Terminal draws each tmux Pane in a terminal of its own, at the
+place that tmux gives it, instead of the one screen that tmux draws. The
+default is `false`. A change applies the next time a Terminal attaches, such
+as in a new App Window or after you quit Muxify.
+
+With it on:
+
+- tmux owns the layout. A drag of a divider resizes the Pane in tmux.
+- A tmux key binding that opens a prompt, a menu, a popup or a chooser shows
+  it in a temporary tmux Client over the Panes, which takes the keys and ends
+  by itself.
+- tmux shows no status line where the Terminal is, whatever
+  `ui.status_line.enabled` says.
+- tmux's own mouse bindings do not run: a click selects a Pane, a mouse report
+  goes to its program, and the wheel scrolls the lines of the Pane.
+- A program in a Pane can write the Mac's clipboard (OSC 52) only when tmux's
+  `set-clipboard` is `on`. tmux's default is `external`, which stops it.
+- The App Window stays open when the last Session ends and tmux stops with it,
+  as after `tmux kill-server`: tmux tells Muxify the same for both.
+- A Host with an older tmux loses what that tmux lacks, and Muxify says so
+  once: without `send-keys -K` (before 3.4) your key bindings, before 3.5 the
+  theme's colours in answers to programs, and before 3.8 tmux menus and the
+  place of floating Panes.
+- tmux's copy mode has no screen yet. After `prefix [` your keys go to copy mode
+  until you leave it, for example with `q`.
+
+A value that is not a boolean uses the default and appears in the Config
+problems banner.
+
 ## Agents that bring their own Chat View
 
 Any name in the Pane's `@muxify_agent` option is an Agent with a Status and a
@@ -1645,11 +1681,11 @@ shows every Window of the server and opens `@muxify_open` on any of them.
 ```sh
 muxify_environment() (
     [ -n "${TMUX_PANE:-}" ] || { printf '%s\n' no; return 1; }
-    clients=$(tmux list-clients -F '#{client_control_mode} #{client_pid} #{client_tty}') || return 2
+    clients=$(tmux list-clients -F '#{client_control_mode} #{client_pid} #{client_name}') || return 2
     options=$(tmux show-options -s) || return 2
     attached() {
-        while read -r control pid tty; do
-            [ "$control" = 0 ] && [ "$pid" = "$1" ] && [ "$tty" = "$2" ] && return 0
+        while read -r control pid name; do
+            [ "$control" = "$1" ] && [ "$pid" = "$2" ] && [ "$name" = "$3" ] && return 0
         done <<EOF
 $clients
 EOF
@@ -1663,10 +1699,14 @@ EOF
             *) continue ;;
         esac
         marker=$(tmux show-options -sqv "$option") || return 2
+        control=0
+        case "$marker" in
+            *"$separator"control) control=1 marker=${marker%"$separator"*} ;;
+        esac
         pid=${marker%%"$separator"*}
-        tty=${marker#*"$separator"}
-        tty=${tty%%"$separator"*}
-        attached "$pid" "$tty" || continue
+        name=${marker#*"$separator"}
+        name=${name%%"$separator"*}
+        attached "$control" "$pid" "$name" || continue
         case "${marker##*"$separator"}" in
             local) answer=local ;;
             remote) [ "$answer" = local ] || answer=remote ;;
@@ -1681,8 +1721,9 @@ muxify_environment
 ```
 
 Each Muxify Client has a server option named `@muxify_client_<nonce>`. Its value
-has five `␟`-separated fields: Client PID, TTY, home directory, host name, and
-`local` or `remote`. Muxify removes its option when the Client detaches. A stale
+has five `␟`-separated fields: Client PID, Client name (its TTY), home directory,
+host name, and `local` or `remote`. With `ui.native_panes` a sixth field,
+`control`, says that the Client is a control client, which has no TTY. Muxify removes its option when the Client detaches. A stale
 option from a crash cannot match a Client that is no longer attached.
 
 When a local and a remote Muxify both show the server, the answer is `local`. The

@@ -158,6 +158,10 @@ final class FakeEnvironmentLink: EnvironmentLink {
     /// The name of the tmux server of a link to another Environment than the App Window's first (`AppHarness.environment`).
     var server: String?
 
+    /// What a Terminal with native Panes draws from; nil for a link that has none.
+    var panes: (any PaneSource)?
+    func paneSource(scheduler: any Scheduler) -> (any PaneSource)? { panes }
+
     /// The App Window's Client marker, which the Listener follows to tell of the focus.
     func updateLocalClient(_ client: TmuxClient?) {
         tmux?.ownClientTTY = client.flatMap { $0.isControl ? nil : $0.tty }
@@ -178,7 +182,11 @@ final class FakeEnvironmentLink: EnvironmentLink {
         listening = false
         tmux?.listening = false
     }
-    var attachmentEnd: AttachmentEnd? { nil }
+    /// Set by a test of a link to a Host, whose Terminal's Client ends with its SSH connection.
+    var attachmentEnd: AttachmentEnd?
+    /// The server as the link reads it after a clean end.
+    var closedSnapshot: TmuxSnapshot?
+    func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void) { completion(closedSnapshot) }
     /// The exit status of the Terminal's Client, as the real link reads it after the Client exits: 0 after its Session
     /// ended, 1 after kill-server.
     var localClientExitStatus: Int?

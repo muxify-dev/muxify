@@ -68,7 +68,7 @@ class PerfLargeTranscript(unittest.TestCase):
         cls.big_count = sum(1 for _ in cls.big_transcript.open())
 
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
-        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+        wait(lambda: s.terminal_clients(), 'the app attached no tmux client')
 
     @classmethod
     def big_file(cls, name, megabytes):
