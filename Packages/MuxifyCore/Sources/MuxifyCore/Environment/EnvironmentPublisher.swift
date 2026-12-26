@@ -62,7 +62,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private let rememberingOrder: SessionOrder?
     private let delivery: DispatchQueue
     private let report: (String) -> Void
-    private let processes: @Sendable (CommandRunner) -> String?
+    private let processes: @Sendable ([String], CommandRunner) -> String?
     private let queue = DispatchQueue(label: "dev.muxify.environment-publisher", qos: .userInitiated)
     private let commandLineQueue = DispatchQueue(label: "dev.muxify.environment-publisher.ps", qos: .userInitiated)
     private var home: String { topics.paths.home }
@@ -142,19 +142,19 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// How often tmux checks the format subscription, with a margin.
     static let subscriptionCheck: TimeInterval = 1.1
     static let readTimeout: TimeInterval = 5
-    /// How long a read waits for `ps`, which is fast, but can stall for seconds on a loaded Mac.
+    /// How long a read waits for the command lines, which are fast, but `ps` can stall for seconds on a loaded machine.
     static let commandLineWait: TimeInterval = 0.5
 
     /// `startControlClient` starts the control Client; the app passes one on a pty. Events go to the handler on
     /// `delivery`. `clientMarker` names the server option of the subscriber's Client marker, whose Client the
     /// `server` event then carries. With `rememberingOrder`, each read writes the Sessions it gives each Topic onto the
-    /// Topic's record (ADR 0080), as an App Window does for the Local Environment. `processes` gives the output of
-    /// `PaneCommandLines.script` on the runner that `stop` cancels. A test that counts the reads a change makes gives
+    /// Topic's record (ADR 0080), as an App Window does for the Local Environment. `processes` gives the
+    /// `PaneProcesses.rows` of terminals, on the runner that `stop` cancels. A test that counts the reads a change makes gives
     /// `wholeReadTicks` so many ticks that no whole read comes while it counts.
     public init(server: TmuxServer, topics: TopicStore, delivery: DispatchQueue,
                 startControlClient: @escaping TmuxControlClientStart = PipeControlClient.start,
                 clientMarker: String? = nil, rememberingOrder: SessionOrder? = nil,
-                processes: @escaping @Sendable (CommandRunner) -> String? = EnvironmentPublisher.processes,
+                processes: @escaping @Sendable ([String], CommandRunner) -> String? = PaneProcesses.rows,
                 wholeReadTicks: Int = EnvironmentPublisher.ticksPerWholeRead,
                 report: @escaping (String) -> Void = { _ in }) {
         self.server = server
@@ -166,10 +166,6 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         self.rememberingOrder = rememberingOrder
         self.processes = processes
         self.report = report
-    }
-
-    @Sendable public static func processes(on runner: CommandRunner) -> String? {
-        try? runner.run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", PaneCommandLines.script]))
     }
 
     /// Returns once no `ps` of this publisher runs, which `stop` ends. An owner that counts its processes or open files,
@@ -543,7 +539,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         let runner = commandLineRunner
         lock.unlock()
         commandLineQueue.async { [weak self, processes] in
-            answer.output = processes(runner)
+            answer.output = processes(PaneCommandLines.terminals(of: snapshot), runner)
             answer.done.signal()
             self?.queue.async { self?.commandLineAnswer(number, for: snapshot, output: answer.output) }
         }

@@ -154,7 +154,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec \(claude) 600"])
         let stall = DispatchSemaphore(value: 0)
         defer { stall.signal() }
-        let recorder = start(processes: { stall.wait(); return EnvironmentPublisher.processes(on: $0) })
+        let recorder = start(processes: { stall.wait(); return PaneProcesses.rows(on: $0, runner: $1) })
 
         await eventually("the first item waited for ps") { !self.sentPanes(recorder).isEmpty }
         XCTAssertNil(sentPanes(recorder).first?.agentStart, "the Agent's start came without ps")
@@ -170,7 +170,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     func testStopEndsAPsThatStillRuns() async throws {
         try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
         let started = DispatchSemaphore(value: 0)
-        let recorder = start(processes: { runner in
+        let recorder = start(processes: { _, runner in
             started.signal()
             return try? runner.run(CommandInvocation(executable: "/bin/sleep", arguments: ["600"]), timeout: 600)
         })
@@ -221,7 +221,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     }
 
     /// For a test that counts events: a `ps` that answers late, as on a busy Mac, makes one more.
-    private let noProcesses: @Sendable (CommandRunner) -> String? = { _ in nil }
+    private let noProcesses: @Sendable ([String], CommandRunner) -> String? = { _, _ in nil }
 
     /// Until the shell of a Pane has started its program, the Pane's command can still change, which is an event.
     private func waitForSleep(panes: Int) async throws {
@@ -1117,7 +1117,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     }
 
     private func start(clientMarker: String? = nil, sent: SentLines? = nil, news: NewsLog? = nil,
-                       processes: @escaping @Sendable (CommandRunner) -> String? = EnvironmentPublisher.processes) -> Recorder {
+                       processes: @escaping @Sendable ([String], CommandRunner) -> String? = PaneProcesses.rows) -> Recorder {
         let recorder = Recorder()
         let startControlClient: TmuxControlClientStart = sent?.recording() ?? PipeControlClient.start
         let publisher = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),

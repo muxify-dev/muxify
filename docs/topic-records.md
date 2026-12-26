@@ -237,8 +237,8 @@ object for each Pane in tmux order. A Pane stores its tmux `index`, its
 `directory`, and `active`, which is true for the Window's active Pane. An Agent
 Pane stores `agent` and `agent_conversation` as the Window does. A Pane that runs
 another program, not a shell, stores its full command line in `command`. Muxify
-reads it with `ps` on the Environment's machine, because tmux gives only the
-program's name. A zoomed Pane is not stored as zoomed.
+reads it from the processes of the Pane's terminal on the Environment's machine,
+because tmux gives only the program's name. A zoomed Pane is not stored as zoomed.
 
 Reopen makes each Pane again in its folder, then sets `layout`, and makes the
 remembered active Pane active. It resumes each Agent Pane. It types each

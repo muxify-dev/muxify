@@ -158,7 +158,7 @@ extension EnvironmentService {
             try checkMembership(request.expectedSessionIDs, choices: choices, topic: topic, snapshot: snapshot)
             var snapshot = snapshot
             snapshot.commandLines = PaneCommandLines().updating(for: snapshot) {
-                try? CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", PaneCommandLines.script]))
+                PaneProcesses.rows(on: PaneCommandLines.terminals(of: snapshot))
             }
             return Planned(edit: TopicSettlePlan(topic: topic, snapshot: snapshot, sessionPaths: sessionPaths, choices: choices,
                                                  mergedWorktrees: TopicWorktrees.merged(in: topic, paths: paths),
