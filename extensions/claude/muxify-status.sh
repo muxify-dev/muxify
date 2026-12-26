@@ -46,16 +46,29 @@ ours() {
 	[ -z "$server" ] || [ "$(tmux display -p -t "$pane" '#{pid}' 2>/dev/null)" = "$server" ]
 }
 
+# The Window follows the conversation's title, as `/rename` or Claude Code sets it (docs/adr/0146). tmux renames the
+# Window itself: by the active Pane's title without Claude Code's glyph, or by the Pane's command when that Pane shows
+# no Claude Code or no title. A name that somebody gave stays, because tmux then turned automatic-rename off for the
+# Window. Reopen turns it off too, so it comes back on for a name that Reopen marked, and for a version or a shell.
+shell='^-?(ba|da|fi|k|z)?sh$'
+titled="#{==:#{@muxify_agent}#{m/r:$shell,#{pane_current_command}}#{==:#{pane_title},#{host}},claude00}"
+name_format="#{?$titled,#{s/^[✳✢✶✻✽·⠀-⣿] +//:pane_title},#{pane_current_command}}"
+frozen="#{||:#{m/r:^[0-9]+\.[0-9]+\.[0-9]+$|$shell,#{window_name}},#{==:#{@muxify_automatic_name},#{window_name}}}"
+name_window() {
+	tmux set -w -t "$pane" automatic-rename-format "$name_format" \; if -F -t "$pane" "$frozen" "set -wu -t $pane automatic-rename ; set -wqu -t $pane @muxify_automatic_name" >/dev/null 2>&1
+}
+
 case $event in
 SessionStart)
 	ours || exit 0
+	name_window
 	# Name the Agent, but leave the Status alone: no turn has run yet.
 	tmux set -p -t "$pane" @muxify_agent claude \; set -p -t "$pane" @muxify_agent_conversation "$conversation" \; set -p -t "$pane" @muxify_agent_transcript "$transcript" \; set -p -t "$pane" @muxify_agent_launcher "$launcher" >/dev/null 2>&1
 	exit 0
 	;;
 SessionEnd)
 	ours || exit 0
-	tmux set -p -u -t "$pane" @muxify_agent \; set -p -u -t "$pane" @muxify_agent_status \; set -p -u -t "$pane" @muxify_agent_conversation \; set -p -u -t "$pane" @muxify_agent_transcript \; set -p -u -t "$pane" @muxify_agent_launcher >/dev/null 2>&1
+	tmux set -p -u -t "$pane" @muxify_agent \; set -p -u -t "$pane" @muxify_agent_status \; set -p -u -t "$pane" @muxify_agent_conversation \; set -p -u -t "$pane" @muxify_agent_transcript \; set -p -u -t "$pane" @muxify_agent_launcher \; set -w -u -t "$pane" automatic-rename-format >/dev/null 2>&1
 	exit 0
 	;;
 UserPromptSubmit | PostToolUse | ElicitationResult)
@@ -77,6 +90,9 @@ StopFailure)
 esac
 
 ours || exit 0
+
+# Also for an Extension installed in the middle of a conversation. Not on every tool call, which would only repeat it.
+[ "$event" != UserPromptSubmit ] || name_window
 
 # Name the Agent with every Status, so an Extension installed in the middle of
 # a conversation (after its SessionStart) still shows up.

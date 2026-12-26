@@ -68,6 +68,9 @@ public struct TmuxWindow: Identifiable, Hashable {
     /// `last-window` means it. Muxify keeps no Last Window of its own: `TmuxSnapshot.lastWindowID`
     /// (`@muxify_last_window`) is the Window last selected in Muxify on the whole server, not this.
     public var isLastWindow = false
+    /// tmux names the Window itself, or Reopen gave it the name that tmux last did (`Tmux.automaticNameOption`). False
+    /// for a name that somebody gave.
+    public var hasAutomaticName = false
 
     /// The pane title is what shells and TUIs set via OSC 0/2 (fish sets it to
     /// `~/w/sessionPath`), so it is the best human label. tmux defaults it to the
@@ -379,6 +382,10 @@ public enum Tmux {
     public static let resumePIDOption = "@muxify_resume_pid"
     /// Set by Reopen, cleared by the App Window that types it: the command that starts the Pane's program (ADR 0136).
     public static let pendingStartOption = "@muxify_pending_start"
+    /// Set by Reopen on a Window whose name tmux chose: that name. `new-window -n` turns `automatic-rename` off, and
+    /// the Claude Code Extension turns it on again while the Window still has this name (ADR 0146).
+    public static let automaticNameOption = "@muxify_automatic_name"
+    static let automaticNameFlag = "#{?#{||:#{automatic-rename},#{==:#{\(automaticNameOption)},#{window_name}}},1,}"
     /// Set by Muxify, not the Extension: the Agent finished or got blocked
     /// while you weren't looking at its Window.
     public static let agentUnreadOption = "@muxify_agent_unread"
@@ -486,6 +493,7 @@ public enum Tmux {
             "#{\(lastWindowOption)}", "#{\(agentOption)}", "#{@muxify_topic}", "#{session_path}", "#{pane_id}", "#{pane_start_command}",
             "#{\(maximizeOption)}", "#{session_created}", "#{window_layout}", "#{@muxify_lock}", "#{@muxify_session_id}",
             "#{window_zoomed_flag}", "#{window_last_flag}", "#{\(tabTitlesOption)}", "#{status}", "#{status-position}",
+            automaticNameFlag,
         ].joined(separator: s) + lineEnd
         let clientFormat = ["C", "#{client_tty}", "#{session_id}", "#{window_id}", "#{client_pid}", "#{client_control_mode}",
                             "#{client_flags}"].joined(separator: s) + lineEnd
@@ -534,7 +542,8 @@ public enum Tmux {
                     topicID: field(19).isEmpty ? nil : field(19), savedSessionID: field(27), legacyLockOrder: Double(field(26)).flatMap { $0.isFinite ? $0 : nil },
                     sessionPath: field(20),
                     activePaneID: field(21), startCommand: field(22), sessionCreated: Int(field(24)) ?? 0,
-                    layout: field(25), isZoomed: field(28) == "1", isLastWindow: field(29) == "1"
+                    layout: field(25), isZoomed: field(28) == "1", isLastWindow: field(29) == "1",
+                    hasAutomaticName: field(33) == "1"
                 ))
                 windows[windows.count - 1].statusRows = StatusRows(status: field(31), position: field(32))
                 if !f[17].isEmpty { lastWindowID = f[17] }

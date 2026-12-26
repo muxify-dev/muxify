@@ -695,7 +695,7 @@ extension TmuxWindow {
                  isRemote: isRemote, sourceID: sourceID, topicID: topicID, savedSessionID: savedSessionID,
                  legacyLockOrder: legacyLockOrder, sessionPath: sessionPath, activePaneID: activePaneID ?? self.activePaneID,
                  startCommand: startCommand, sessionCreated: sessionCreated, layout: layout ?? self.layout,
-                 isZoomed: isZoomed ?? self.isZoomed, isLastWindow: isLastWindow)
+                 isZoomed: isZoomed ?? self.isZoomed, isLastWindow: isLastWindow, hasAutomaticName: hasAutomaticName)
         window.statusRows = statusRows
         return window
     }

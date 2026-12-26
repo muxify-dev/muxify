@@ -42,6 +42,19 @@ final class TmuxServerTests: DescriptorCheckedTestCase {
         XCTAssertEqual(snapshot.windows.map(\.name), ["editor"])
     }
 
+    func testAWindowHasAnAutomaticNameUntilSomebodyGivesItOne() throws {
+        try other.run(["new-session", "-d", "-s", "work", "-c", directory.path])
+        let windowID = try XCTUnwrap(try other.snapshot().windows.first?.id)
+        func automatic() throws -> Bool? { try other.snapshot().windows.first?.hasAutomaticName }
+        XCTAssertEqual(try automatic(), true)
+        try other.run(["rename-window", "-t", windowID, "mine, too"])
+        XCTAssertEqual(try automatic(), false)
+        try other.run(["set-option", "-w", "-t", windowID, Tmux.automaticNameOption, "mine, too"])
+        XCTAssertEqual(try automatic(), true, "Reopen marked the name")
+        try other.run(["rename-window", "-t", windowID, "mine"])
+        XCTAssertEqual(try automatic(), false, "a rename after Reopen")
+    }
+
     func testAWindowKeepsTheTogglesAndMaximizeWrittenOntoIt() throws {
         try other.run(["new-session", "-d", "-s", "work", "-c", directory.path])
         let windowID = try XCTUnwrap(try other.snapshot().windows.first?.id)

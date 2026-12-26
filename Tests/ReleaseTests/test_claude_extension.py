@@ -4,6 +4,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -70,6 +71,61 @@ class ClaudeExtensionTests(unittest.TestCase):
         self.assertEqual(self.options(), dict.fromkeys(OPTIONS, ""))
         for name in OPTIONS:
             self.assertEqual(self.tmux("show", "-p", "-t", self.pane, name).stdout, "", name)
+
+    def set_title(self, title):
+        # As a program writes it: tmux expands a title from `select-pane -T`, and never one from the program.
+        path = Path(self.directory) / "title"
+        path.write_text(f"\033]2;{title}\007")
+        self.tmux("respawn-pane", "-k", "-t", self.pane, f"cat '{path}'; exec sleep 600")
+
+    def window_name(self, expected):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            name = self.tmux("display", "-p", "-t", self.pane, "#{window_name}").stdout.rstrip("\n")
+            if name == expected:
+                break
+            time.sleep(0.05)
+        self.assertEqual(name, expected)
+
+    def test_the_window_follows_the_title_of_the_conversation(self):
+        self.hook("SessionStart")
+        for title, name in [("✳ Fix: login, #1 #{pane_id}", "Fix: login, #1 #{pane_id}"), ("⠂ Renamed", "Renamed"), ("Нет значка", "Нет значка")]:
+            with self.subTest(title=title):
+                self.set_title(title)
+                self.window_name(name)
+
+    def test_a_window_whose_name_froze_as_a_version_or_a_shell_follows_the_title_again(self):
+        self.set_title("✳ Fix login")
+        for frozen in ("2.1.335", "zsh"):
+            with self.subTest(frozen=frozen):
+                self.tmux("rename-window", "-t", self.pane, frozen)
+                self.hook("UserPromptSubmit")
+                self.set_title("✳ Fix login")
+                self.window_name("Fix login")
+
+    def test_a_name_that_the_user_gave_stays(self):
+        self.tmux("rename-window", "-t", self.pane, "mine 2.1.335")
+        self.hook("SessionStart")
+        self.hook("UserPromptSubmit")
+        self.assertEqual(self.tmux("display", "-p", "-t", self.pane, "#{window_name} #{automatic-rename}").stdout.strip(), "mine 2.1.335 0")
+
+    def test_a_name_that_reopen_marked_automatic_follows_the_title_until_the_user_renames_it(self):
+        self.tmux("rename-window", "-t", self.pane, "Old, title")
+        self.tmux("set", "-w", "-t", self.pane, "@muxify_automatic_name", "Old, title")
+        self.tmux("rename-window", "-t", self.pane, "mine")
+        self.hook("SessionStart")
+        self.assertEqual(self.tmux("display", "-p", "-t", self.pane, "#{automatic-rename}").stdout.strip(), "0")
+        self.tmux("rename-window", "-t", self.pane, "Old, title")
+        self.hook("SessionStart")
+        self.set_title("✳ New title")
+        self.window_name("New title")
+
+    def test_the_window_is_named_by_its_command_again_when_claude_ends(self):
+        self.hook("SessionStart")
+        self.set_title("✳ Fix login")
+        self.window_name("Fix login")
+        self.hook("SessionEnd")
+        self.assertEqual(self.tmux("show", "-w", "-t", self.pane, "automatic-rename-format").stdout, "")
 
     def server_variable(self, pid):
         socket = self.tmux("display", "-p", "#{socket_path}").stdout.strip()
