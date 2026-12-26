@@ -1,5 +1,6 @@
 import base64
 import gzip
+import hashlib
 import importlib.util
 import io
 import json
@@ -31,6 +32,7 @@ class ReleaseTests(unittest.TestCase):
                      "ghostty-version.env", "sparkle-public-key.env", "stamp-debug-update-key.sh",
                      "sparkle-debug-public-key.env"]:
             shutil.copy(ROOT / "scripts" / name, self.root / "scripts" / name)
+        shutil.copytree(ROOT / "scripts/ghostty-patches", self.root / "scripts/ghostty-patches")
         self.env = dict(os.environ)
         for name in ["GHOSTTYKIT", "GHOSTTY_SRC", "GHOSTTY_RESOURCES", "GHOSTTY_NOTICES", "ZIG", "BUILD_NUMBER",
                      "MUXIFY_RELEASE_IDENTITY", "MUXIFY_RELEASE_KEYCHAIN"]:
@@ -86,6 +88,7 @@ class ReleaseTests(unittest.TestCase):
         )
         self.write("vendor/ghostty/build-info.json", json.dumps({
             "commit": pins["GHOSTTY_COMMIT"], "zig": pins["GHOSTTY_ZIG_VERSION"], "arch": "arm64", "dirty": False,
+            "patch": hashlib.sha256((ROOT / "scripts/ghostty-patches/host-managed-io.patch").read_bytes()).hexdigest(),
         }))
         self.write("vendor/ghostty/notices/Ghostty.txt", "Upstream notices\n")
         self.write("scripts/sparkle-public-key.env", f"SPARKLE_PUBLIC_ED_KEY={self.PUBLIC_KEY}\n")
@@ -203,6 +206,17 @@ if [ "$1" = -dvv ]; then echo "Authority=Muxify Release Signing" >&2; fi''')
         self.package("tip")
         args = (self.root / "xcode-args.txt").read_text()
         self.assertIn("COMPILATION_CACHE_ENABLE_CACHING=YES\nONLY_ACTIVE_ARCH=YES\n-quiet\nbuild\n", args)
+
+    def test_package_refuses_a_libghostty_without_the_patch_before_building(self):
+        self.package_fixture()
+        info = self.root / "vendor/ghostty/build-info.json"
+        built = json.loads(info.read_text())
+        del built["patch"]
+        info.write_text(json.dumps(built))
+        result = self.run_script("package-release.sh", "v0.1.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("pinned Ghostty build", result.stderr)
+        self.assertFalse((self.root / "xcode-args.txt").exists())
 
     def test_package_refuses_a_shallow_checkout_before_building(self):
         self.package_fixture()

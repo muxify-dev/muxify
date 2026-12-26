@@ -40,7 +40,7 @@ struct Terminals {
         Terminals(theme: { GhosttyRuntime.shared.theme },
                   failure: { GhosttyRuntime.shared.app == nil ? "libghostty failed to initialize." : nil },
                   make: { launch in
-                      TerminalSurfaceView(command: launch.command, workingDirectory: launch.workingDirectory,
+                      TerminalSurfaceView(io: .program(command: launch.command, workingDirectory: launch.workingDirectory),
                                           delegate: launch.delegate, scheduler: launch.scheduler)
                   })
     }

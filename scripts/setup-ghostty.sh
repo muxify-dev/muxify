@@ -2,7 +2,8 @@
 # Vendors libghostty (GhosttyKit) into vendor/ghostty as a thin static library
 # plus the C header + module map, so the Xcode project can `import GhosttyKit`.
 #
-# By default, builds the pinned upstream source in vendor/ghostty-src.
+# By default, builds the pinned upstream source in vendor/ghostty-src, from a
+# copy with scripts/ghostty-patches/host-managed-io.patch applied.
 # Explicit development overrides: GHOSTTY_SRC, or GHOSTTYKIT together with
 # GHOSTTY_RESOURCES (the matching build's zig-out/share directory).
 set -euo pipefail
@@ -12,6 +13,7 @@ OUT="$ROOT/vendor/ghostty"
 ARCH="${ARCH:-$(uname -m)}"
 # shellcheck source=ghostty-version.env
 source "$ROOT/scripts/ghostty-version.env"
+PATCH="$ROOT/scripts/ghostty-patches/host-managed-io.patch"
 export ZIG_GLOBAL_CACHE_DIR="${ZIG_GLOBAL_CACHE_DIR:-$ROOT/vendor/zig-cache}"
 
 zig_for() {
@@ -58,6 +60,8 @@ SRC=""
 COMMIT=unknown
 ZIG_VERSION=unknown
 DIRTY=true
+# Stays "unknown" for a prebuilt override, whose sources this script does not see.
+PATCH_HASH=unknown
 if [ -n "${GHOSTTYKIT:-}" ]; then
   XCF="$GHOSTTYKIT"
   RESOURCES="${GHOSTTY_RESOURCES:?Set GHOSTTY_RESOURCES to the matching zig-out/share directory}"
@@ -78,9 +82,17 @@ else
       echo "Pinned Ghostty checkout has local changes; refusing to overwrite them." >&2; exit 1;
     }
   fi
-  build_xcframework "$SRC"
-  XCF="$SRC/macos/GhosttyKit.xcframework"
-  RESOURCES="$SRC/zig-out/share"
+  # The patch goes into a copy, so SRC stays clean. rsync puts the copy back to SRC and keeps its build cache.
+  BUILD="$ROOT/vendor/ghostty-src/patched"
+  mkdir -p "$BUILD"
+  rsync -a --delete --exclude /.zig-cache --exclude /zig-out --exclude /macos/GhosttyKit.xcframework "$SRC/" "$BUILD/"
+  git -C "$BUILD" apply "$PATCH" || {
+    echo "$PATCH does not apply to $SRC" >&2; exit 1;
+  }
+  PATCH_HASH="$(shasum -a 256 "$PATCH" | cut -d' ' -f1)"
+  build_xcframework "$BUILD"
+  XCF="$BUILD/macos/GhosttyKit.xcframework"
+  RESOURCES="$BUILD/zig-out/share"
   COMMIT="$(git -C "$SRC" rev-parse HEAD)"
   ZIG_VERSION="$(sed -n 's/.*minimum_zig_version = "\([^"]*\)".*/\1/p' "$SRC/build.zig.zon")"
   if git -C "$SRC" diff --quiet HEAD --; then DIRTY=false; fi
@@ -116,17 +128,18 @@ rsync -a --delete "$RESOURCES/terminfo/" "$OUT/resources/terminfo/"
 rsync -a --delete --exclude doc "$RESOURCES/ghostty/" "$OUT/resources/ghostty/"
 if [ -n "$SRC" ]; then
   python3 "$ROOT/scripts/collect-notices.py" "$OUT/notices/Ghostty.txt" \
-    Ghostty "$SRC" Zig-dependencies "$ZIG_GLOBAL_CACHE_DIR/p"
+    Ghostty "$SRC" Zig-dependencies "$ZIG_GLOBAL_CACHE_DIR/p" Ghostty-patches "$ROOT/scripts/ghostty-patches"
 elif [ -n "${GHOSTTY_NOTICES:-}" ]; then
   cp "$GHOSTTY_NOTICES" "$OUT/notices/Ghostty.txt"
 else
   echo "Prebuilt development override: set GHOSTTY_NOTICES to supply dependency notices." >&2
 fi
-python3 - "$OUT/build-info.json" "$COMMIT" "$ZIG_VERSION" "$ARCH" "$DIRTY" <<'PY'
+python3 - "$OUT/build-info.json" "$COMMIT" "$ZIG_VERSION" "$ARCH" "$DIRTY" "$PATCH_HASH" <<'PY'
 import json
 import sys
 from pathlib import Path
-path, commit, zig, arch, dirty = sys.argv[1:]
-Path(path).write_text(json.dumps({"commit": commit, "zig": zig, "arch": arch, "dirty": dirty == "true"}, indent=2) + "\n")
+path, commit, zig, arch, dirty, patch = sys.argv[1:]
+info = {"commit": commit, "zig": zig, "arch": arch, "dirty": dirty == "true", "patch": patch}
+Path(path).write_text(json.dumps(info, indent=2) + "\n")
 PY
 du -sh "$OUT/lib/libghostty.a"

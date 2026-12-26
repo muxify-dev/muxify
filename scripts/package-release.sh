@@ -72,10 +72,12 @@ source "$ROOT/scripts/ghostty-version.env"
 make project
 # A development override or stale cache must not slip into a published build.
 python3 - "$GHOSTTY_COMMIT" "$GHOSTTY_ZIG_VERSION" <<'PY'
+import hashlib
 import json
 import sys
 from pathlib import Path
-expected = {"commit": sys.argv[1], "zig": sys.argv[2], "arch": "arm64", "dirty": False}
+patch = hashlib.sha256(Path("scripts/ghostty-patches/host-managed-io.patch").read_bytes()).hexdigest()
+expected = {"commit": sys.argv[1], "zig": sys.argv[2], "arch": "arm64", "dirty": False, "patch": patch}
 actual = json.loads(Path("vendor/ghostty/build-info.json").read_text())
 if actual != expected:
     sys.exit("Release requires the pinned Ghostty build; run ./scripts/setup-ghostty.sh without development overrides.")

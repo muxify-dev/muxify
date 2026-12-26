@@ -142,7 +142,12 @@ installs `xcodegen` with Homebrew if missing, then runs `scripts/setup-ghostty.s
 if the library or resources are not vendored yet. The script builds the exact
 commit in `scripts/ghostty-version.env`, in the ignored `vendor/ghostty-src/`
 directory. It downloads that commit's exact Zig compiler with a SHA-256 check
-and installs Xcode's Metal Toolchain if missing. The library, terminfo, themes,
+and installs Xcode's Metal Toolchain if missing. It applies
+`scripts/ghostty-patches/host-managed-io.patch` to a copy in
+`vendor/ghostty-src/patched`, so the checkout stays clean, and builds the copy.
+It stops where the patch does not apply. `build-info.json` records the hash of
+the patch: `make setup` builds the library again when the patch changed, and
+release packaging refuses a library with another hash. The library, terminfo, themes,
 shell integration, and upstream dependency notices are vendored together;
 an installed Ghostty.app is not used.
 
@@ -157,7 +162,8 @@ GHOSTTY_SRC=~/src/ghostty ./scripts/setup-ghostty.sh    # builds it with zig
 
 If a custom checkout requires another Zig version, set `ZIG=/path/to/zig`.
 For prebuilt development overrides, `GHOSTTY_NOTICES=/path/to/notices.txt` can
-supply the matching build's dependency notices. To refresh the default pinned
+supply the matching build's dependency notices. A prebuilt framework must be a
+build with that patch. To refresh the default pinned
 library and resources, run `./scripts/setup-ghostty.sh` without overrides.
 
 From the installed app's **Muxify** menu, **Install Command Line Tool** links
