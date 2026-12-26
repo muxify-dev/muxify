@@ -38,6 +38,7 @@ final class ConfigTests: XCTestCase {
             (["chat_view", "open_agents"], \.chatView.opensAgents, false, true),
             (["ui", "focus_marker"], \.focusMarker, false, false),
             (["ui", "native_panes"], \.nativePanes, false, false),
+            (["ui", "pane_controls"], \.paneControls, true, false),
             (["ui", "pulse"], \.pulse, true, false),
             (["topics", "reopen_at_launch"], \.topics.reopenAtLaunch, false, false),
             (["worktrees", "recreate_on_reopen"], \.topics.recreateWorktreesOnReopen, true, false),
