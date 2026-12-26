@@ -8,14 +8,34 @@ import MuxifyTestSupport
 /// that is its own responsible process.
 final class SessionHelperTests: XCTestCase {
     private typealias ResponsibleFor = @convention(c) (pid_t) -> pid_t
+    /// HOME of every test here: the helper keeps its copies under it, not in the user's Library.
+    private static let home = URL(fileURLWithPath: "/tmp/mxsh-home-" + UUID().uuidString.prefix(8), isDirectory: true)
     private var directory: URL!
     private var socket: String { directory.appendingPathComponent("s").path }
     private var tmux = ""
     private var environment: [String: String] = [:]
 
-    private var helper: String {
-        Bundle(for: Self.self).bundleURL.deletingLastPathComponent()
+    private static var helper: String {
+        Bundle(for: SessionHelperTests.self).bundleURL.deletingLastPathComponent()
             .appendingPathComponent("Muxify Session Helper.app/Contents/MacOS/Muxify Session").path
+    }
+
+    private var helper: String { Self.helper }
+
+    /// The helper makes its copy and starts it here, so no test is the first to start it.
+    override class func setUp() {
+        super.setUp()
+        do {
+            try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+            try firstStart(helper, ["--check"], environment: ProcessInfo.processInfo.environment.merging(["HOME": home.path]) { $1 })
+        } catch {
+            XCTFail("the Session Helper did not start: \(error)")
+        }
+    }
+
+    override class func tearDown() {
+        try? FileManager.default.removeItem(at: home)
+        super.tearDown()
     }
 
     override func setUpWithError() throws {
@@ -27,8 +47,7 @@ final class SessionHelperTests: XCTestCase {
         environment["TMUX"] = nil
         environment["TMUX_PANE"] = nil
         environment["TMUX_TMPDIR"] = directory.path
-        // The helper keeps its copies under HOME: here in the run's folder, not in the user's Library.
-        environment["HOME"] = directory.path
+        environment["HOME"] = Self.home.path
         environment["SHELL"] = "/bin/sh"
     }
 
@@ -80,7 +99,7 @@ final class SessionHelperTests: XCTestCase {
     /// helper that the test bundle names `/tmp/...`.
     private var copies: String {
         // realpath, not resolvingSymlinksInPath: that one drops /private again.
-        (realpath(directory.path, nil).map { String(cString: $0) } ?? directory.path) + "/Library/Application Support/Muxify/Session Helper"
+        (realpath(Self.home.path, nil).map { String(cString: $0) } ?? Self.home.path) + "/Library/Application Support/Muxify/Session Helper"
     }
 
     /// Whether `pid` runs the helper from one of its copies, which no update of the app deletes.
@@ -103,13 +122,6 @@ final class SessionHelperTests: XCTestCase {
         XCTAssertEqual(responsibleFor(server), owner, "the server does not count as the helper")
     }
 
-    // known-flake symptom: ^XCTAssertTrue failed
-    // known-flake cause (likely): each test starts the helper from a copy that it has just made, and macOS holds the first
-    //   start of a new program for a check. On a busy Mac the first owner then does not run in time.
-    // known-flake remedy: look at the load of the Mac and let the retry pass. It is a regression when it fails on an idle
-    //   Mac, or when the server's parent is not the Session Helper.
-    // known-flake reruns: 2
-    // known-flake seen: 2026-12-26 make test on the branch muxify-tests-wait-until-the-app-is-ready
     func testAnOwnerThatExitsBeforeServingGetsReplacedBeforeTheFirstSession() throws {
         let program = directory.appendingPathComponent("tmux")
         environment["TEST_TMUX"] = tmux
@@ -121,6 +133,7 @@ final class SessionHelperTests: XCTestCase {
         exec "$TEST_TMUX" "$@"
         """.write(to: program, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
+        try firstStart(program.path, ["-V"], environment: environment)
         tmux = program.path
         XCTAssertEqual(try throughHelper(["new-session", "-d", "-s", "work"]), 0)
         XCTAssertTrue(FileManager.default.fileExists(atPath: directory.appendingPathComponent("first-owner").path))
@@ -154,14 +167,6 @@ final class SessionHelperTests: XCTestCase {
 
     /// macOS reads a Pane's permissions from the owner's executable file. An update deletes the old app, and with it
     /// the helper inside it: an owner that ran from there left its Panes without Full Disk Access.
-    // known-flake symptom: ^XCTAssertTrue failed - the server's parent runs /sbin/launchd,
-    // known-flake cause (known): macOS holds the first start of a new program for a Gatekeeper check. On a busy Mac the
-    //   check of the test's new copy took 59 s, by the system log. The helper waits 45 s for each owner, and then tmux
-    //   starts the server without one, as it must.
-    // known-flake remedy: look at the load of the Mac and let the retry pass. The test then takes about 90 s. It is a
-    //   regression when it fails on an idle Mac, or much sooner than that.
-    // known-flake reruns: 2
-    // known-flake seen: 2026-12-26 make test on the branch muxify-tests-wait-until-the-app-is-ready
     func testTheOwnerKeepsItsExecutableWhenAnUpdateDeletesTheApp() throws {
         let app = directory.appendingPathComponent("Old.app/Contents/Helpers/Muxify Session Helper.app")
         try FileManager.default.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)

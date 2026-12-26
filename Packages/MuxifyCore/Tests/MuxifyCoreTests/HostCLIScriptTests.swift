@@ -1,5 +1,6 @@
 import XCTest
 @testable import MuxifyCore
+import MuxifyTestSupport
 
 /// The Host CLI install with a real `sh` (and `dash` where there is one), a temporary HOME, a PATH of only the tools
 /// it may use, and a `file://` base URL whose assets are small scripts that print a version line.
@@ -67,7 +68,8 @@ final class HostCLIScriptTests: XCTestCase {
 
     private func run(_ shell: String, bundle: String? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> String {
         let arguments = ["-c", HostCLI.script, "muxify", "file://\(assets)/", bundle ?? bundled]
-        let output = try CommandRunner().run(CommandInvocation(executable: shell, arguments: arguments),
+        // The script starts programs that the test has just written, and macOS holds each first start for a check.
+        let output = try CommandRunner().run(CommandInvocation(executable: shell, arguments: arguments), timeout: scaled(90),
                                              environment: ["HOME": home, "PATH": tools])
         XCTAssertEqual(output.filter { $0 == "\n" }.count, 1, "one result line: \(output)", file: file, line: line)
         return output.trimmingCharacters(in: .newlines)
@@ -169,13 +171,6 @@ final class HostCLIScriptTests: XCTestCase {
         XCTAssertEqual(try versionLine(installed), published)
     }
 
-    // known-flake symptom: The tmux command timed out
-    // known-flake cause (guess): the script starts programs that the test has just written, and macOS holds the first
-    //   start of a new program for a check. On a busy Mac this can take longer than the 10 s that the command may run (#334).
-    // known-flake remedy: look at the load of the Mac and let the retry pass. It is a regression when it fails on an idle
-    //   Mac, or with another message than the timeout.
-    // known-flake reruns: 2
-    // known-flake seen: 2026-12-26 make test on the branch muxify-tests-wait-until-the-app-is-ready
     func testOneInsideAMuxifyAppIsSkipped() throws {
         for shell in shells {
             try reset()
