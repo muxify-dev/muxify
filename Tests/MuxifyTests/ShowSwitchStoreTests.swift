@@ -77,7 +77,8 @@ final class ShowSwitchStoreTests: XCTestCase {
         local.sessionPathAnswer = { SessionPathDiscovery.output(for: $0) }
         app.show(nil, link: local)
         await app.until("Local's card was not shown: \(app.board)") { app.board.contains("a on Local") }
-        await app.until("the shown Local did not look for its SessionPaths") { local.sessionPathLooks == 1 }
+        await app.until("the shown Local did not find its SessionPaths") { app.store.configStore.config.sessionPaths.map(\.name) == ["alpha"] }
+        XCTAssertEqual(local.sessionPathLooks, 1)
         let card = try XCTUnwrap(app.store.board.list.lazy.compactMap { item -> BoardModel.EnvironmentCard? in
             if case .environmentCard(let card) = item, card.card == .topic("a") { return card }
             return nil

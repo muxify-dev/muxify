@@ -282,6 +282,29 @@ final class SessionPathDiscoveryTests: XCTestCase {
         await eventually("the finished look did not replace the saved one") { store.sessionPaths.map(\.name) == ["alpha", "beta"] }
     }
 
+    @MainActor
+    func testTheAsksDuringALookShareOneLookAfterItWhichFindsAFolderMadeMeanwhile() async throws {
+        let root = try TestDirectory()
+        keepStateIn(root)
+        try makeFolder("work/alpha", in: root)
+        let look = LookGate()
+        let link = FakeEnvironmentLink()
+        link.sessionPathAnswer = { roots in
+            let output = SessionPathDiscovery.output(for: roots)
+            await look.wait()
+            return output
+        }
+        let store = store(on: link, config: "sessions:\n  paths:\n    - path: \(root.url.path)/work/*\n")
+        await eventually("the store did not start its own look") { link.sessionPathLooks == 1 && look.isWaiting }
+        try makeFolder("work/beta", in: root)
+        for _ in 1...3 { store.refreshSessionPaths() }
+        look.open()
+        await eventually("the asks during the look did not find the new folder") { store.sessionPaths.map(\.name) == ["alpha", "beta"] }
+        XCTAssertEqual(link.sessionPathLooks, 2, "three asks during a look start one look")
+        store.refreshSessionPaths()
+        await eventually("an ask after the looks started none") { link.sessionPathLooks == 3 }
+    }
+
     /// New Folder's last step: the store makes the folder in the chosen parent, looks for the Session Paths again, and
     /// starts a No Topic Session in the new one, named after it.
     @MainActor
