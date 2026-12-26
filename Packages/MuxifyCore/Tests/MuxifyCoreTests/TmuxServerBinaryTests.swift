@@ -37,6 +37,7 @@ final class TmuxServerBinaryTests: DescriptorCheckedTestCase {
     private func copyOfTmux(named name: String) throws -> String {
         let copy = directory.appendingPathComponent("bin/\(name)").path
         try FileManager.default.copyItem(atPath: URL(fileURLWithPath: try requireTmux()).resolvingSymlinksInPath().path, toPath: copy)
+        try firstStart(copy, ["-V"])
         return copy
     }
 
