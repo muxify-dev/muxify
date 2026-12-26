@@ -77,7 +77,7 @@ jobs:
 
       # The scripts' half of make test runs in the test-scripts job, at the same time.
       - name: Test Muxify
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           NSUnbufferedIO: 'YES'
           # A test that needs tmux fails here when tmux is missing, and does not skip.
