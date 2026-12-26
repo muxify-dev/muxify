@@ -94,6 +94,10 @@ public struct KeyTable: Equatable, Sendable {
         "command-prompt", "confirm-before", "confirm", "display-popup", "popup", "display-menu", "menu",
         "choose-tree", "choose-buffer", "choose-client", "customize-mode", "find-window", "findw", "switch-mode",
         "display-panes", "displayp",
+        // tmux shows what these print in a mode of the Pane, but gives it to a control client as text.
+        "list-keys", "lsk", "list-commands", "lscm", "list-buffers", "lsb", "list-clients", "lsc", "list-panes", "lsp",
+        "list-sessions", "ls", "list-windows", "lsw", "show-options", "show", "show-window-options", "showw",
+        "show-environment", "showenv", "show-hooks", "show-messages", "showmsgs", "show-buffer", "showb",
     ]
 
     private static func tokens(_ line: String) -> [Token] {

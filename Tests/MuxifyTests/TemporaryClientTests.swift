@@ -56,6 +56,8 @@ final class TemporaryClientTests: NativePanesTestCase {
         await eventually("\(message): \(clients) Clients") { self.panes.screen == nil && self.clients == 1 }
     }
 
+    private var paneText: String { (try? server.run(["capture-pane", "-p", "-t", pane.rawValue])) ?? "" }
+
     private func option(_ name: String) throws -> String {
         try server.run(["show-option", "-gqv", name]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
@@ -149,6 +151,53 @@ final class TemporaryClientTests: NativePanesTestCase {
         press(view, keyCode: 12, characters: "q")
 
         await waitForTheEnd("the closed chooser left the Client")
+    }
+
+    /// The keys of copy mode go through the Client, and the one after its end goes to the program.
+    func testCopyModeShowsTheHistoryUntilItEnds() async throws {
+        try server.run(["set-option", "-g", "mode-keys", "vi"])
+        try server.run(["respawn-pane", "-k", "-t", pane.rawValue, "seq 1 200; exec cat"])
+        await eventually("no lines") { self.paneText.contains("200") }
+        let view = try await open(["copy-mode"])
+        await eventually("copy mode does not show") { self.screen(view).contains("200") }
+
+        press(view, keyCode: 5, characters: "g")
+        await eventually("not the top of the history: \(screen(view))") {
+            self.screen(view).split(separator: "\n").first?.split(separator: " ").first == "1"
+        }
+        press(view, keyCode: 12, characters: "q")
+        press(view, keyCode: 7, characters: "x")
+
+        await waitForTheEnd("the end of copy mode left the Client")
+        await eventually("the key after copy mode got lost: \(paneText)") { self.paneText.contains("x") }
+        XCTAssertFalse(paneText.contains("q"), paneText)
+    }
+
+    func testTheClientFollowsTheModeOfTheActivePane() async throws {
+        let other = try XCTUnwrap(PaneID(rawValue: try server.run(["split-window", "-d", "-t", pane.rawValue, "-P", "-F", "#{pane_id}", "cat"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        try await attach()
+        try server.run(["copy-mode", "-t", pane.rawValue])
+        await eventually("no Client for the mode that a script started") { self.panes.screen != nil && self.clients == 2 }
+
+        try server.run(["select-pane", "-t", other.rawValue])
+        await waitForTheEnd("the Client stayed over a Pane with no mode")
+        try server.run(["select-pane", "-t", pane.rawValue])
+        await eventually("no Client for the Pane that is still in the mode") { self.panes.screen != nil && self.clients == 2 }
+
+        try server.run(["send-keys", "-t", pane.rawValue, "-X", "cancel"])
+        await waitForTheEnd("the end of the mode left the Client")
+    }
+
+    func testAListOfTheKeysShowsUntilItCloses() async throws {
+        // tmux 3.7 shows a list of one line as a message.
+        for key in ["x", "y"] { try server.run(["bind-key", "-T", "mine", key, "display-message", "only mine"]) }
+        let view = try await open(["list-keys", "-T", "mine"])
+        await eventually("no list: \(screen(view))") { self.screen(view).contains("only mine") }
+
+        press(view, keyCode: 12, characters: "q")
+
+        await waitForTheEnd("the closed list left the Client")
     }
 
     func testACommandThatFailsLeavesNoClient() async throws {

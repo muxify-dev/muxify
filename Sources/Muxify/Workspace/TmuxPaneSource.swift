@@ -36,8 +36,8 @@ final class TmuxPaneSource: PaneSource {
         let chooses: Bool
         /// Nil until the Client attached.
         var client: String?
-        /// The Pane that was seen in a chooser.
-        var chooser: PaneID?
+        /// The Pane that was seen in a mode.
+        var modePane: PaneID?
     }
     private var screen: Screen?
     private var screenCount = 0
@@ -140,8 +140,8 @@ final class TmuxPaneSource: PaneSource {
     /// A key that no one types. A menu or a prompt takes it and does nothing; once neither is open, it reaches the
     /// Client's key table, which says so.
     private static let screenProbe = "C-M-S-F12"
-    /// The modes that are a screen of their own. A temporary Client stays while its Pane is in one.
-    private static let chooserMode = "#{m/r:^(tree|buffer|client|options|panes|switch)-mode$,#{pane_mode}}"
+    /// Whether a Pane is in a mode of tmux, such as copy mode or a chooser, which only a Client with a terminal draws.
+    private static let inMode = "#{!=:#{pane_in_mode},0}"
 
     init(invocation: @escaping ([String]) throws -> CommandInvocation,
          terminalInvocation: (([String]) throws -> CommandInvocation)? = nil, marker: String? = nil,
@@ -219,10 +219,10 @@ final class TmuxPaneSource: PaneSource {
         // `run-shell` reads the formats in its argument, and `##` keeps them for the command. It leaves `##[` as it is.
         if needsProbe { arguments += [";", "switch-client", "-T", Self.screenTable] }
         // One list with the command, so that the screen is open when a key can come after the message.
-        let tells = "set-option -su \(Self.endedOption) ; set-option -s \(option) '#{client_name}' ; display-message -c '\(clientName)' \(option) ; "
+        let tells = "set-option -su \(Self.endedOption) ; set-option -s \(option) '#{client_name}' ; display-message -c '\(clientName)' \(option)" + (command.isEmpty ? "" : " ; ")
         arguments += [";", "run-shell", "-C", tells + command.replacing(/#+(?![#\[])/) { $0.output + $0.output }]
         arguments += needsProbe ? [";", "send-keys", "-K", Self.screenProbe]
-            : [";", "if-shell", "-F", Self.chooserMode, "", Self.end]
+            : [";", "if-shell", "-F", Self.inMode, "", Self.end]
         guard let invocation = try? terminalInvocation(arguments) else { return nil }
         screen = Screen(option: option, needsProbe: needsProbe,
                         chooses: command.contains(/\b(choose-\w+|customize-mode|find-window|switch-mode)\b/))
@@ -244,6 +244,9 @@ final class TmuxPaneSource: PaneSource {
                 if replies.first.map({ Self.text($0.lines) }) ?? "" == "" { holdSteps() }
                 askPlace()
             }
+        } else {
+            // One that the user detached leaves the Pane in its mode.
+            followMode()
         }
         switch waitsFor {
         case .screenEnd, nil: askPlace()
@@ -257,35 +260,35 @@ final class TmuxPaneSource: PaneSource {
         // A key on its way asks again after its answer. Before tmux 3.8 its own question would read a probe's return as its.
         guard let screen, screen.needsProbe, let client = screen.client else { return }
         if case .screenKeys = waitsFor { return }
-        press([Self.screenProbe], in: client) { [weak self] in if $0 { self?.endScreen(client, unlessChooserIn: nil) } }
+        press([Self.screenProbe], in: client) { [weak self] in if $0 { self?.endScreen(client, unlessInMode: nil) } }
     }
 
     /// Types `keys` into the screen of `client`, and says whether they came back, as it shows none.
     private func press(_ keys: [String], in client: String, then done: @escaping (_ returned: Bool) -> Void) {
-        // An open menu or prompt keeps a key from the key tables. A chooser is the Pane's own mode, so its keys go through
+        // An open menu or prompt keeps a key from the key tables. A mode is the Pane's own, so its keys go through
         // the Client's normal tables, as from its terminal. tmux reads the prefix before any table.
         // A Client that is gone, or about to end, takes no key. One that ends with the key took it.
         let isClient = "#{==:#{client_name},\(client)}"
         request(keys: ["list-clients -F '#{?#{&&:\(isClient),#{!=:#{\(Self.endedOption)},#{client_name}}},there,}'",
                        "set-option -su @\(Self.returnTable)",
-                       "if-shell -F '\(Self.chooserMode)' '' 'switch-client -c \(client) -T \(Self.returnTable)'",
+                       "if-shell -F '\(Self.inMode)' '' 'switch-client -c \(client) -T \(Self.returnTable)'",
                        "send-keys -K -c \(client) -- " + keys.map(KeyOutbox.quote).joined(separator: " ")],
                 thenAsk: ["display-message -p '#{?#{@\(Self.returnTable)},returned,}'",
-                          "list-clients -F '#{?#{&&:\(isClient),#{&&:#{==:#{client_key_table},prefix},#{!=:\(Self.chooserMode),1}}},returned,}'"]
+                          "list-clients -F '#{?#{&&:\(isClient),#{&&:#{==:#{client_key_table},prefix},#{!=:\(Self.inMode),1}}},returned,}'"]
         ) { typed, answers in
             let wasThere = typed.first?.lines.contains(Data("there".utf8)) == true
             done(!wasThere || answers.contains { $0.lines.contains(Data("returned".utf8)) })
         }
     }
 
-    /// Ends the temporary Client, unless `pane`, or the active one, shows a chooser.
-    private func endScreen(_ client: String, unlessChooserIn pane: PaneID?) {
+    /// Ends the temporary Client, unless `pane`, or the active one, is in a mode.
+    private func endScreen(_ client: String, unlessInMode pane: PaneID?) {
         // The answer to a key on its way is about a Client that is still there.
         if case .screenKeys = waitsFor {
-            endAfterKeys = { [weak self] in self?.endScreen(client, unlessChooserIn: pane) }
+            endAfterKeys = { [weak self] in self?.endScreen(client, unlessInMode: pane) }
             return
         }
-        request(["if-shell -F\(pane.map { " -t \($0.rawValue)" } ?? "") '\(Self.chooserMode)' " +
+        request(["if-shell -F\(pane.map { " -t \($0.rawValue)" } ?? "") '\(Self.inMode)' " +
                  "'' 'set-option -s \(Self.endedOption) \(client) ; detach-client -t \(client)'"]) { _ in }
     }
 
@@ -297,6 +300,8 @@ final class TmuxPaneSource: PaneSource {
                   case let name = Self.text(reply.lines), name.wholeMatch(of: /\/dev\/[A-Za-z0-9\/]+/) != nil else { return }
             screen?.client = name
             request(["set-option -su \(option)"]) { _ in }
+            // Another Pane can have become active during the attach.
+            if screen?.modePane != nil { followMode() }
             if case .screenClient = waitsFor {
                 waitsFor = nil
                 takeSteps()
@@ -372,7 +377,7 @@ final class TmuxPaneSource: PaneSource {
             request(["set-option -sqF \(marker) '\(value)'"]) { _ in }
         }
         request(["display-message -p '#{client_name}'",
-                 "bind-key -T \(Self.screenTable) Any if-shell -F '\(Self.chooserMode)' '' '\(Self.end)'",
+                 "bind-key -T \(Self.screenTable) Any if-shell -F '\(Self.inMode)' '' '\(Self.end)'",
                  "bind-key -T \(Self.returnTable) Any set-option -s @\(Self.returnTable) 1"]) { [weak self] replies in
             // `client-<pid>` or a tty, as the name goes into commands.
             if let reply = replies.first, reply.ok, case let name = Self.text(reply.lines),
@@ -528,20 +533,24 @@ final class TmuxPaneSource: PaneSource {
     }
 
     private func modeChanged(_ pane: PaneID?) {
-        guard let pane else { return }
-        if screen != nil {
-            request(["display-message -p -t \(pane.rawValue) '\(Self.chooserMode)'"]) { [weak self] replies in
-                guard let self, let screen, let reply = replies.first, reply.ok else { return }
-                if Self.text(reply.lines) == "1" {
-                    self.screen?.chooser = pane
-                } else if let client = screen.client, screen.chooser == pane || screen.chooses && pane == active {
-                    endScreen(client, unlessChooserIn: pane)
-                }
+        guard let pane, pane == shown?.active || pane == screen?.modePane else { return }
+        followMode(ended: true)
+    }
+
+    /// Opens a temporary Client while the active Pane is in a mode, whatever put it there, and ends it after that.
+    /// `ended`: a mode of a Pane changed, so a chooser that opened none by now is done.
+    private func followMode(ended: Bool = false) {
+        guard attached else { return }
+        request(["display-message -p '#{pane_id} \(Self.inMode)'"]) { [weak self] replies in
+            guard let self, let reply = replies.first, reply.ok else { return }
+            let words = Self.text(reply.lines).split(separator: " ").map(String.init)
+            guard words.count == 2, let pane = PaneID(rawValue: words[0]), pane == shown?.active else { return }
+            if words[1] == "1" {
+                if screen == nil { emit(.screenCommand("", pane: pane)) }
+                screen?.modePane = pane
+            } else if let screen, let client = screen.client, screen.modePane != nil || ended && screen.chooses {
+                endScreen(client, unlessInMode: nil)
             }
-        }
-        guard limits.contains(.noCopyMode) else { return }
-        request(["display-message -p -t \(pane.rawValue) '#{pane_mode}'"]) { [weak self] replies in
-            if let reply = replies.first, reply.ok, Self.text(reply.lines) == "copy-mode" { self?.emit(.missing(.noCopyMode, version: self?.version ?? "")) }
         }
     }
 
@@ -618,9 +627,9 @@ final class TmuxPaneSource: PaneSource {
         readScreenClient()
         endAfterKeys?()
         endAfterKeys = nil
-        // tmux told no one that a chooser closed in between.
-        if let screen, let client = screen.client, screen.chooses || screen.chooser != nil {
-            endScreen(client, unlessChooserIn: screen.chooser)
+        // tmux told no one that a mode ended in between.
+        if let screen, let client = screen.client, screen.chooses || screen.modePane != nil {
+            endScreen(client, unlessInMode: screen.modePane)
         }
     }
 
@@ -629,6 +638,7 @@ final class TmuxPaneSource: PaneSource {
         let zoomedPane = zoomed ? ids.first : nil
         guard let pane = zoomedPane ?? active.flatMap({ ids.contains($0) ? $0 : nil }) ?? ids.first,
               shown.map({ $0 != (layout, zoomedPane, pane) }) ?? true else { return }
+        let isOther = shown?.active != pane
         shown = (layout, zoomedPane, pane)
         focused = pane
         if waitsFor == nil { target = pane }
@@ -643,6 +653,7 @@ final class TmuxPaneSource: PaneSource {
         if limits.contains(.noFloatingPlaces), layout.panes.contains(where: \.floats) { emit(.missing(.noFloatingPlaces, version: version)) }
         emit(.layout(layout, zoomed: zoomedPane, active: pane))
         for id in ids where show == shows && panes[id] == nil { readScreen(of: id) }
+        if isOther, show == shows { followMode() }
     }
 
     // MARK: - Input

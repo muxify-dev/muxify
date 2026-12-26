@@ -30,4 +30,4 @@ We decide that Find in Pane searches the history of the current Window's active 
 - With output that arrives while the Pane is in copy mode, the count of the current match can be off by the matches in that output. tmux shows copy mode a copy of the history, and `capture-pane` reads the live Pane.
 - A tmux older than 3.2 does not report `search_count`. The bar then shows "Not found" or nothing, and the highlight and the steps still work.
 
-With native Panes (`ui.native_panes`), on trial, tmux draws no copy mode screen for the App Window's control Client, so a match does not show in the Pane yet.
+With native Panes (`ui.native_panes`), on trial, the match shows in the temporary Client that draws copy mode while the active Pane is in it.

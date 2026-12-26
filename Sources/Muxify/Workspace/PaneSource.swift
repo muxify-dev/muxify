@@ -79,7 +79,6 @@ struct PaneSourceLimits: OptionSet, Equatable {
 
     static let noKeyTables = PaneSourceLimits(rawValue: 1 << 0)
     static let noColourReports = PaneSourceLimits(rawValue: 1 << 1)
-    static let noCopyMode = PaneSourceLimits(rawValue: 1 << 2)
     static let noFloatingPlaces = PaneSourceLimits(rawValue: 1 << 3)
     /// tmux runs a key of `send-keys -K` after the commands that it already has, not before the next one.
     static let lateKeys = PaneSourceLimits(rawValue: 1 << 4)
@@ -93,7 +92,7 @@ struct PaneSourceLimits: OptionSet, Equatable {
     init(version: String) {
         self = []
         guard let match = version.firstMatch(of: /(\d+)\.(\d+)/), let major = Int(match.1), let minor = Int(match.2) else { return }
-        for (limit, first) in [(Self.noKeyTables, 4), (.noColourReports, 5), (.noCopyMode, 6), (.noFloatingPlaces, 8),
+        for (limit, first) in [(Self.noKeyTables, 4), (.noColourReports, 5), (.noFloatingPlaces, 8),
                                (.lateKeys, 8), (.noMenus, 8)]
         where (major, minor) < (3, first) {
             insert(limit)

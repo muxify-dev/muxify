@@ -2950,7 +2950,6 @@ final class WorkspaceStore {
         switch limit {
         case .noKeyTables: missing = "Your tmux key bindings need tmux 3.4"
         case .noColourReports: missing = "Programs get the theme's colours from tmux 3.5"
-        case .noCopyMode: missing = "The copy mode screen needs tmux 3.6"
         case .noMenus: missing = "tmux menus need tmux 3.8"
         default: missing = "Floating Panes need tmux 3.8"
         }

@@ -259,10 +259,10 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
     func testTheDefaultBindings() throws {
         let table = try keyTable()
         let key = { (character: String) in TmuxKey(character: character)! }
-        for character in [":", ",", "$", "&", "'", ".", "/", "<", ">", "=", "C", "D", "f", "q", "s", "w", "x"] {
+        for character in [":", ",", "$", "&", "'", ".", "/", "<", ">", "=", "C", "D", "f", "q", "s", "w", "x", "?", "#"] {
             XCTAssertNotNil(table.opensTmuxScreen(key(character), table: "prefix"), character)
         }
-        for character in ["%", "\"", "c", "d", "n", "o", "z", "[", "]", "{", "}", ";", "#"] {
+        for character in ["%", "\"", "c", "d", "n", "o", "z", "[", "]", "{", "}", ";"] {
             XCTAssertNil(table.opensTmuxScreen(key(character), table: "prefix"), character)
         }
         XCTAssertEqual(table.next(after: prefix, in: "root"), .waits("prefix"))

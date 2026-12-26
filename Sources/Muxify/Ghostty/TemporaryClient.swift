@@ -1,8 +1,9 @@
 import AppKit
 import MuxifyCore
 
-/// A tmux attach Client over native Panes, for the screen that a key binding opens: a prompt, a menu, a popup or a
-/// chooser, which only tmux can draw. Its command ends it once the screen is gone (`PaneSource.openScreen`).
+/// A tmux attach Client over native Panes, for a screen that only tmux can draw: a prompt, a menu or a popup of a
+/// key binding, or a mode of the active Pane, such as copy mode. It ends once the screen is gone
+/// (`PaneSource.openScreen`).
 @MainActor
 final class TemporaryClient {
     let view: TerminalSurfaceView
