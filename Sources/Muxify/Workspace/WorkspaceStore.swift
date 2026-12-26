@@ -580,6 +580,7 @@ final class WorkspaceStore {
         enter(shown.environment, through: shown.link)
         terminal = resumed
         terminalHost.show(resumed)
+        resumed?.check()
         clearServerState()
         // The held order is of the Environments that are shown beside the Location's now.
         if heldOrders != nil { heldOrders = Dictionary(shownEnvironments.map { ($0.name, $0.contents) }, uniquingKeysWith: { first, _ in first }) }

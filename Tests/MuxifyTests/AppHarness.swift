@@ -499,6 +499,10 @@ final class FakeTerminal: NSView, Terminal {
 
     func takeFocus() { window?.makeFirstResponder(self) }
 
+    /// How often the store asked whether the Client still answers.
+    private(set) var checks = 0
+    func check() { checks += 1 }
+
     override var acceptsFirstResponder: Bool { true }
 
     func close() {

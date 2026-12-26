@@ -731,6 +731,18 @@ With it on:
 - After a Pane changes its size, as when the one beside it closes, Muxify reads
   the Pane from tmux again before it shows more output. The Pane then has the
   last 2,000 lines again and shows the newest ones, and a selection is gone.
+- A Pane that waits for its screen for over a second says "Reading the Pane…".
+  When tmux could not give the screen, the notice has the reason, and Muxify
+  reads again after 1, 2, 4, 8 and 16 seconds, and then every 30.
+- When Muxify waits for an answer and the Client sends nothing for 8 seconds,
+  Muxify asks tmux again. After 16 seconds the Terminal says "tmux does not
+  answer". After 60 seconds Muxify replaces the Client and keeps the keys that
+  you typed, as after a lost link. A new Client that stays silent too gets 2
+  minutes, and each one after it 4. A visit to an Environment that you
+  saw before asks tmux too. Anything that the Client sends, also the
+  output of a Pane, starts the time again. A tmux binding that runs a slow
+  script with `run-shell` holds back the answers of its Client: use
+  `run-shell -b` for a script that needs longer than a few seconds.
 - Find in Pane marks the matches in the Pane itself, and ignores capitals. A Pane
   with more than 2,000 lines, or with a full-screen program over older lines,
   shows them in copy mode instead, so that no match is missed.

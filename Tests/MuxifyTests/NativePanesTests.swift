@@ -196,6 +196,35 @@ final class NativePanesTests: NativePanesTestCase {
         XCTAssertEqual(source.asked, ["release %1", "drop %1"])
     }
 
+    func testAPaneWithoutItsScreenSaysSoUntilTheScreenComesAndTheLinksNoticeComesFirst() throws {
+        try layout()
+        XCTAssertEqual(notices, [])
+
+        source.onEvent(.screenLate(left, reason: nil))
+        source.onEvent(.screenLate(right, reason: "no space"))
+        XCTAssertEqual(notices, ["native-screen-late", "native-screen-late"])
+
+        source.onEvent(.silent(true))
+        XCTAssertEqual(notices, ["native-link-silent"])
+        source.onEvent(.linkLost(reason: "tmux did not answer"))
+        XCTAssertEqual(notices, ["native-link-lost"])
+        // The link is up, and the Panes still have no screen.
+        try layout()
+        XCTAssertEqual(notices, ["native-screen-late", "native-screen-late"])
+
+        source.onEvent(.screen(left, Data("here".utf8)))
+        XCTAssertEqual(notices, ["native-screen-late"])
+        source.onEvent(.silent(true))
+        source.onEvent(.silent(false))
+        source.onEvent(.screen(right, Data("here".utf8)))
+        XCTAssertEqual(notices, [])
+    }
+
+    /// The identifiers of the notices over the Panes.
+    private var notices: [String] {
+        panes.subviews.filter { String(describing: type(of: $0)).contains("NativePaneNotice") }.map { $0.identifier?.rawValue ?? "" }
+    }
+
     /// AppKit offers a key equivalent to every view of the window, wherever Focus is.
     func testTheShortcutsOfHeldKeysDoNothingWhileFocusIsElsewhere() throws {
         try layout()

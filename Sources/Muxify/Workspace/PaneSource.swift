@@ -40,6 +40,8 @@ protocol PaneSource: AnyObject {
     func screenClosed()
     /// The user gave that Client a click, which can have closed its menu.
     func checkScreen()
+    /// Finds out whether the source's Client still answers, as when its Panes show again after a time away.
+    func check()
     /// Ends the source. No event comes after it.
     func close()
 }
@@ -55,6 +57,9 @@ enum PaneSourceEvent: Equatable {
     case layout(WindowLayout, zoomed: PaneID?, active: PaneID)
     /// Replaces all that the Pane's Surface shows.
     case screen(PaneID, Data)
+    /// The Pane has waited for a `.screen` for a time that a human notices, and still waits. `reason`: why the last read
+    /// gave none, if one failed.
+    case screenLate(PaneID, reason: String?)
     /// Adds to it.
     case output(PaneID, Data)
     /// The Client now shows this Window: a binding, or a `switch-client` of the app, moved it. The owner answers
@@ -62,6 +67,8 @@ enum PaneSourceEvent: Equatable {
     case windowChanged(WindowID)
     /// The user did something that this tmux, which names itself `version`, cannot do.
     case missing(PaneSourceLimits, version: String)
+    /// tmux has not answered for some time, or answers again. After more time the source takes the link as broken.
+    case silent(Bool)
     /// The link broke and the source connects again. The next `.layout` says that it is up.
     case linkLost(reason: String?)
     /// The keys that now wait for the human before they go to the Pane, or nil when none does.

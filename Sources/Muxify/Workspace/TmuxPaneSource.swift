@@ -10,6 +10,8 @@ final class TmuxPaneSource: PaneSource {
     static let historyLines = 2000
     /// Output that waits this long for the app pauses its Pane. The Pane then starts again from a new screen.
     static let pauseAfterSeconds = 1
+    /// A Pane that waits this long for its screen says so. Most reads end long before, also over SSH.
+    static let screenGrace = Duration.seconds(1)
     /// The subscription that says when an option that `readKeys` reads changed.
     private static let keysSubscription = "muxify-keys"
 
@@ -47,16 +49,31 @@ final class TmuxPaneSource: PaneSource {
     private let scheduler: any Scheduler
     /// The tmux version that `limits` come from, when not the server's own: a test of the paths of an older tmux.
     private let assumedVersion: String?
+    /// The Environment, for the log.
+    private let name: String
+    /// Takes a line for the log. None has what a Pane shows, or a key.
+    private let report: (String) -> Void
     private var client: ControlClient?
     /// Counts the clients, so that nothing of an earlier one is read.
     private var clients = 0
-    /// Closed, or ended: nothing goes out any more.
-    private var finished = false
-    /// The client showed a Window.
-    private var attached = false
-    /// From the break until a new client has sent what did not arrive.
-    private var linkDown = false
-    private var retry: Scheduled?
+    private var link = Link.idle
+    private enum Link {
+        /// Before the first `show`.
+        case idle
+        /// The first client, which has shown no Window yet.
+        case attaching
+        /// The client showed a Window.
+        case up
+        /// From the break until a new client has sent what did not arrive. `retry` starts that client, when it waits.
+        case down(retry: Scheduled?)
+        /// Closed, or ended: nothing goes out any more.
+        case finished
+    }
+    private var isUp: Bool { if case .up = link { true } else { false } }
+    private var isDown: Bool { if case .down = link { true } else { false } }
+    private var isFinished: Bool { if case .finished = link { true } else { false } }
+    /// Whether the client still answers.
+    private lazy var watch = AnswerWatch(scheduler: scheduler) { [weak self] in self?.found($0) }
     /// The clients in a row that did not attach.
     private var failures = 0
     private var serverPID: Int?
@@ -74,8 +91,6 @@ final class TmuxPaneSource: PaneSource {
     private let requestToken = UUID().uuidString
 
     private var window: WindowID?
-    /// The first `show` came.
-    private var started = false
     private var size = (columns: 80, rows: 24)
     /// The Window that tmux moved this client to, which the owner's `show` then only reads: a later switch can
     /// already be on its way, and a switch from here would undo it.
@@ -86,13 +101,25 @@ final class TmuxPaneSource: PaneSource {
     private var shown: (layout: WindowLayout, zoomed: PaneID?, active: PaneID)?
     private var active: PaneID?
     /// The Panes on the screen. Output only adds to a screen that tmux and the Surface have alike.
-    private var panes: [PaneID: ScreenRead] = [:]
-    private enum ScreenRead {
+    private var panes: [PaneID: ScreenState] = [:]
+    /// A Pane has its screen, or something is on its way that gives it one.
+    private enum ScreenState {
         /// The Surface has the screen, so output goes to it.
-        case done
+        case shown
         /// The screen is on its way, with all the output until then in it. `again`: it is of the past already, so
         /// another read follows it.
-        case reading(again: Bool)
+        case reading(ScreenWait, again: Bool)
+        /// The last read gave no screen, and `retry` starts the next one.
+        case failed(ScreenWait, retry: Scheduled)
+    }
+    /// From the first read that a Pane needs until its screen comes.
+    private final class ScreenWait {
+        var failures = 0
+        /// Why the last read gave no screen.
+        var reason: String?
+        /// The grace time passed.
+        var isLate = false
+        var grace: Scheduled?
     }
     /// What tmux, or SSH, said outside the protocol before the client showed a Window: why it could not.
     private var refusal: [String] = []
@@ -153,25 +180,28 @@ final class TmuxPaneSource: PaneSource {
 
     init(invocation: @escaping ([String]) throws -> CommandInvocation,
          terminalInvocation: (([String]) throws -> CommandInvocation)? = nil, marker: String? = nil,
-         open: (@Sendable () throws -> Void)? = nil, scheduler: any Scheduler = SystemScheduler.shared, assumedVersion: String? = nil) {
+         open: (@Sendable () throws -> Void)? = nil, scheduler: any Scheduler = SystemScheduler.shared, assumedVersion: String? = nil,
+         name: String = "Local", report: @escaping (String) -> Void = Diagnostics.report) {
         self.invocation = invocation
         self.terminalInvocation = terminalInvocation ?? invocation
         self.marker = marker
         self.open = open
         self.scheduler = scheduler
         self.assumedVersion = assumedVersion
+        self.name = name
+        self.report = report
     }
 
     func show(_ window: WindowID?, columns: Int, rows: Int) {
-        guard !finished else { return }
+        guard !isFinished else { return }
         let previous = self.window
         if window != previous {
             self.window = window
             forgetScreens()
         }
         size = (max(1, columns), max(1, rows))
-        if !started {
-            started = true
+        if case .idle = link {
+            link = .attaching
             return start()
         }
         if window != previous { readKeys() }
@@ -180,7 +210,7 @@ final class TmuxPaneSource: PaneSource {
     }
 
     func send(_ input: PaneInput, to pane: PaneID) {
-        guard !finished else { return }
+        guard !isFinished else { return }
         var follows = pane == focused
         if case .mouse = input { follows = false }
         steps.append(.input(input, pane: pane, follows: follows, at: scheduler.now))
@@ -204,7 +234,7 @@ final class TmuxPaneSource: PaneSource {
 
     func dropHeld(_ pane: PaneID) {
         guard let burn = outbox.drop(pane) else { return }
-        if !linkDown { write(burn) }
+        if !isDown { write(burn) }
         reportHeld()
     }
 
@@ -248,7 +278,7 @@ final class TmuxPaneSource: PaneSource {
         guard let closed = screen else { return }
         screen = nil
         endAfterKeys = nil
-        guard !finished, !linkDown else { return }
+        guard !isFinished, !isDown else { return }
         if closed.client == nil {
             // The Client can end before tmux said that it attached. One that never did leaves keys that were for its
             // screen, which only the human can place.
@@ -326,19 +356,29 @@ final class TmuxPaneSource: PaneSource {
 
     private static func read(_ option: String) -> String { "display-message -p '#{\(option)}'" }
 
+    func check() {
+        if requests.isEmpty { ask() }
+    }
+
     func close() {
-        finished = true
-        retry?.cancel()
+        if case .down(let retry) = link { retry?.cancel() }
+        link = .finished
+        dropClient()
+        steps = []
+    }
+
+    private func dropClient() {
         client?.stop()
         client = nil
         requests = []
-        steps = []
+        watch.stop()
+        keepScreens(of: [])
     }
 
     // MARK: - The link
 
     private func start() {
-        guard !finished else { return }
+        guard !isFinished else { return }
         clients += 1
         let token = clients
         guard let open else { return attach(token) }
@@ -347,14 +387,15 @@ final class TmuxPaneSource: PaneSource {
                 do { try open() } catch { return "\(error)" }
                 return nil
             }.value
-            guard let self, !finished, token == clients else { return }
+            guard let self, !isFinished, token == clients else { return }
             // A failure shows when the client that has nothing to go over ends, which tries again or gives up.
-            if let failure, !attached, !linkDown { return end(failure) }
+            if let failure, case .attaching = link { return end(failure) }
             attach(token)
         }
     }
 
     private func attach(_ token: Int) {
+        log("Client \(token) starts")
         forgetScreens()
         refusal = []
         do {
@@ -374,8 +415,8 @@ final class TmuxPaneSource: PaneSource {
             var parser = ControlModeParser()
             client = try ControlClient(binary: invocation.executable, arguments: invocation.arguments, environment: environment,
                                        keepsErrors: true, onBytes: { [weak self] bytes in
+                // Also with no whole message, such as in the middle of a long reply: the client is not silent then.
                 let messages = parser.feed(bytes)
-                guard !messages.isEmpty else { return }
                 // `sync`: the reading waits for the app, so a flood stays in tmux, which pauses the Pane.
                 DispatchQueue.main.sync { MainActor.assumeIsolated { self?.handle(messages, of: token) } }
             }, onEnd: { [weak self] in
@@ -404,34 +445,65 @@ final class TmuxPaneSource: PaneSource {
     }
 
     private func lost(_ token: Int, reason: String?) {
-        guard !finished, token == clients, client != nil else { return }
-        client?.stop()
-        client = nil
-        requests = []
-        repeating = nil
+        guard !isFinished, token == clients, client != nil else { return }
         let said = refusal.joined(separator: "\n")
-        if !attached, !Self.canRetry(said) { return end(said) }
-        let wasAttached = attached
-        attached = false
-        if !linkDown {
-            linkDown = true
+        if !isUp, !Self.canRetry(said) { return end(said) }
+        connectAgain(reason: reason ?? (said.isEmpty ? nil : said))
+    }
+
+    private func connectAgain(reason: String?) {
+        dropClient()
+        repeating = nil
+        let wasUp = isUp
+        if !isDown {
+            link = .down(retry: nil)
             outbox.linkLost()
             // What waits goes behind the binding, as keys that tmux did not confirm.
             if case .window(let pane) = waitsFor { target = pane }
             if case .screenKeys(let keys, _) = waitsFor { hold(.keys(keys)) }
             waitsFor = nil
             takeSteps()
-            emit(.linkLost(reason: reason ?? (said.isEmpty ? nil : said)))
+            emit(.linkLost(reason: reason))
         }
         // The pace of the Listener and the Terminal: at once after a client that attached, then 1 s, 2 s, up to 30 s.
-        if wasAttached {
+        let delay = wasUp ? 0 : Self.pause(after: failures)
+        log("Client \(clients) is lost: \(reason ?? "no reason"); the next one starts \(wasUp ? "now" : "in \(Int(delay)) s")")
+        if wasUp {
             start()
         } else {
-            let delay = min(pow(2, Double(min(failures, 5))), 30)
             failures += 1
-            retry = scheduler.after(.seconds(delay)) { [weak self] in self?.start() }
+            link = .down(retry: scheduler.after(.seconds(delay)) { [weak self] in self?.start() })
         }
     }
+
+    /// The seconds before the next try: 1, 2, 4, 8, 16, and then 30.
+    private static func pause(after failures: Int) -> TimeInterval { min(pow(2, Double(min(failures, 5))), 30) }
+
+    private func found(_ finding: AnswerWatch.Finding) {
+        let quiet = Int(watch.quiet)
+        switch finding {
+        case .ask:
+            log("Client \(clients) is silent for \(quiet) s while \(requests.count) requests wait; asks tmux")
+            ask()
+        case .silent:
+            log("Client \(clients) is silent for \(quiet) s")
+            // While the link is down, the owner says so already.
+            if !isDown { emit(.silent(true)) }
+        case .answered(let wasSilent):
+            log("Client \(clients) answers after \(quiet) s")
+            if wasSilent, !isDown { emit(.silent(false)) }
+        case .dead:
+            log("Client \(clients) is silent for \(quiet) s; replaces it")
+            connectAgain(reason: "tmux did not answer")
+        }
+    }
+
+    /// Any answer to this command, which changes nothing, shows that the client works.
+    private func ask() {
+        request(["display-message -p ''"]) { _ in }
+    }
+
+    private func log(_ text: String) { report("Native Panes: \(name): \(text)") }
 
     /// Whether another try can help a client that did not attach and said `refusal`. One that said nothing was ended
     /// from outside, and an SSH that lost its way can find it again. What tmux itself refuses, it refuses again.
@@ -442,13 +514,14 @@ final class TmuxPaneSource: PaneSource {
     }
 
     private func end(_ reason: String?) {
-        guard !finished else { return }
+        guard !isFinished else { return }
+        log("Client \(clients) ended: \(reason ?? "no reason")")
         close()
         onEvent(.ended(reason: reason))
     }
 
     private func emit(_ event: PaneSourceEvent) {
-        if !finished { onEvent(event) }
+        if !isFinished { onEvent(event) }
     }
 
     private func request(_ commands: [String], then done: @escaping ([(ok: Bool, lines: [Data])]) -> Void) {
@@ -456,6 +529,7 @@ final class TmuxPaneSource: PaneSource {
         requestCount += 1
         let marker = "muxify-pane-source-\(requestToken)-\(requestCount)"
         requests.append(Request(marker: Data(marker.utf8), done: done))
+        watch.requestWaits(failures: failures)
         client.send(commands.joined(separator: " ; ") + "\ndisplay-message -p \(marker)")
     }
 
@@ -473,10 +547,13 @@ final class TmuxPaneSource: PaneSource {
     }
 
     private func handle(_ messages: [ControlMessage], of token: Int) {
-        for message in messages where !finished && token == clients && client != nil {
+        guard token == clients, client != nil else { return }
+        watch.heard()
+        defer { if requests.isEmpty { watch.stop() } }
+        for message in messages where token == clients && client != nil {
             switch message {
             case .output(let pane, let data):
-                if case .done = panes[pane] { emit(.output(pane, data)) }
+                if case .shown = panes[pane] { emit(.output(pane, data)) }
             case .reply(_, let ok, let lines):
                 guard let request = requests.first else { continue }
                 if ok, lines == [request.marker] {
@@ -498,7 +575,7 @@ final class TmuxPaneSource: PaneSource {
             case .exit(let reason):
                 // tmux ends a Client with no reason when it means to, as for a detach or the last Session's end. A
                 // Client that it could not keep, and a link that breaks, come back.
-                if attached, reason.map({ $0.hasPrefix("detached") || $0.hasPrefix("server exited") }) ?? true {
+                if isUp, reason.map({ $0.hasPrefix("detached") || $0.hasPrefix("server exited") }) ?? true {
                     end(reason)
                 } else {
                     lost(token, reason: reason)
@@ -523,7 +600,7 @@ final class TmuxPaneSource: PaneSource {
                     }
                 } else if text.hasPrefix("%pane-mode-changed ") {
                     modeChanged(PaneID(rawValue: String(text.dropFirst("%pane-mode-changed ".count))))
-                } else if !attached, !text.hasPrefix("%") {
+                } else if !isUp, !text.hasPrefix("%") {
                     refusal.append(text)
                 }
             case .continued:
@@ -534,7 +611,7 @@ final class TmuxPaneSource: PaneSource {
 
     /// Reads which Window this client shows now, and says so when it is another one.
     private func follow() {
-        guard attached else { return }
+        guard isUp else { return }
         request(["display-message -p '#{window_id}'"]) { [weak self] replies in
             guard let self, let reply = replies.first, reply.ok,
                   let shownWindow = WindowID(rawValue: Self.text(reply.lines)), shownWindow != window else { return }
@@ -555,7 +632,7 @@ final class TmuxPaneSource: PaneSource {
     /// Opens a temporary Client while the active Pane is in a mode, whatever put it there, and ends it after that.
     /// `ended`: a mode of a Pane changed, so a chooser that opened none by now is done.
     private func followMode(ended: Bool = false) {
-        guard attached else { return }
+        guard isUp else { return }
         request(["display-message -p '#{pane_id} \(Self.inMode)'"]) { [weak self] replies in
             guard let self, let reply = replies.first, reply.ok else { return }
             let words = Self.text(reply.lines).split(separator: " ").map(String.init)
@@ -575,7 +652,20 @@ final class TmuxPaneSource: PaneSource {
         shows += 1
         shown = nil
         active = nil
-        panes = [:]
+        keepScreens(of: [])
+    }
+
+    private func keepScreens(of kept: [PaneID]) {
+        for (pane, state) in panes where !kept.contains(pane) {
+            switch state {
+            case .shown: break
+            case .reading(let wait, _): wait.grace?.cancel()
+            case .failed(let wait, let retry):
+                wait.grace?.cancel()
+                retry.cancel()
+            }
+            panes[pane] = nil
+        }
     }
 
     /// Reads which Window tmux picked for a client that was given none, so that the owner shows it.
@@ -604,8 +694,9 @@ final class TmuxPaneSource: PaneSource {
             let words = replies.count == move.count + 3
                 ? Self.text(replies[move.count + 1].lines).split(separator: " ", maxSplits: 3).map(String.init) : []
             guard words.count == 4, let pane = PaneID(rawValue: words[2]), let layout = WindowLayout(words[3]) else {
-                if !attached { end(replies.first { !$0.ok }.map { Self.text($0.lines) }) }
-                return
+                let reason = Self.refusal(in: replies)
+                if !isUp { return end(reason) }
+                return log("the read of Window \(target) failed: \(reason ?? "no layout")")
             }
             let marks = PaneMark.panes(replies[move.count + 2].lines.map { String(decoding: $0, as: UTF8.self) })
             if let pid = marks.values.first?.serverPID {
@@ -615,10 +706,12 @@ final class TmuxPaneSource: PaneSource {
             }
             version = assumedVersion ?? words[0]
             limits = PaneSourceLimits(version: version)
-            if !attached, limits.contains(.noColourReports) { emit(.missing(.noColourReports, version: version)) }
-            attached = true
+            if !isUp, limits.contains(.noColourReports) { emit(.missing(.noColourReports, version: version)) }
+            if !isUp { log("Client \(clients) shows Window \(target)") }
             failures = 0
-            if linkDown { resume(marks) }
+            let wasDown = isDown
+            link = .up
+            if wasDown { resume(marks) }
             active = pane
             apply(layout, zoomed: words[1] == "1")
             reportHeld()
@@ -627,7 +720,6 @@ final class TmuxPaneSource: PaneSource {
 
     /// Sends what did not arrive over the link that broke, before anything typed from now on.
     private func resume(_ marks: [PaneID: PaneMark]) {
-        linkDown = false
         let result = outbox.afterBreak(marks, table: limits.contains(.noKeyTables) ? nil : keyTable, at: scheduler.now)
         result.burns.forEach { write($0) }
         var pane: PaneID?
@@ -662,7 +754,7 @@ final class TmuxPaneSource: PaneSource {
         shown = (layout, zoomedPane, pane)
         focused = pane
         if waitsFor == nil { target = pane }
-        panes = panes.filter { ids.contains($0.key) }
+        keepScreens(of: ids)
         let show = shows
         // What a Pane is now, for the keys that a break leaves unconfirmed. Asked before the owner can type into it.
         if ids.contains(where: { panes[$0] == nil }) {
@@ -700,7 +792,7 @@ final class TmuxPaneSource: PaneSource {
     }
 
     private func makeActive(_ pane: PaneID) {
-        if linkDown {
+        if isDown {
             selectedWhileDown = pane
         } else {
             request(["select-pane -t \(pane.rawValue)"]) { _ in }
@@ -709,7 +801,7 @@ final class TmuxPaneSource: PaneSource {
 
     /// Asks which Pane is active before the next step goes out.
     private func askPlace() {
-        guard !linkDown, client != nil else { return }
+        guard !isDown, client != nil else { return }
         placeCount += 1
         let number = placeCount
         waitsFor = .place(number)
@@ -796,7 +888,7 @@ final class TmuxPaneSource: PaneSource {
             waiting = nil
             if limits.contains(.noMenus), command.contains("display-menu") { return emit(.missing(.noMenus, version: version)) }
             // The screen before it is closed, and its Client ends.
-            if screen != nil, !linkDown {
+            if screen != nil, !isDown {
                 waitsFor = .screenEnd
                 return steps.insert(.returned(keys, at: now), at: 0)
             }
@@ -872,7 +964,7 @@ final class TmuxPaneSource: PaneSource {
         case .text(let text): text.compactMap { TmuxKey(character: String($0)) }
         case .mouse: []
         }
-        if linkDown { return hold(.keys(keys)) }
+        if isDown { return hold(.keys(keys)) }
         guard let screen, let client = screen.client else {
             waitsFor = .screenClient
             steps.insert(.input(.keys(keys), pane: pane, follows: true, at: time), at: 0)
@@ -946,12 +1038,30 @@ final class TmuxPaneSource: PaneSource {
         lines.map { String(decoding: $0, as: UTF8.self) }.joined(separator: "\n")
     }
 
+    /// What tmux said of the command that failed.
+    private static func refusal(in replies: [(ok: Bool, lines: [Data])]) -> String? {
+        replies.first { !$0.ok }.map { text($0.lines) }
+    }
+
     /// Reads what `pane` shows, in one line, so tmux takes no output of the Pane between the reads. Output that comes
     /// before the replies is in them; output after them is not.
     private func readScreen(of pane: PaneID) {
         // One read at a time, so a drag that gives many sizes does not fill the link with screens that no one sees.
-        if case .reading = panes[pane] { return panes[pane] = .reading(again: true) }
-        panes[pane] = .reading(again: false)
+        let wait: ScreenWait
+        switch panes[pane] {
+        case .reading(let current, _): return panes[pane] = .reading(current, again: true)
+        case .failed(let current, let retry):
+            retry.cancel()
+            wait = current
+        case .shown, nil:
+            wait = ScreenWait()
+            wait.grace = scheduler.after(Self.screenGrace) { [weak self, weak wait] in
+                guard let wait else { return }
+                wait.isLate = true
+                self?.emit(.screenLate(pane, reason: wait.reason))
+            }
+        }
+        panes[pane] = .reading(wait, again: false)
         let show = shows
         let target = "-t \(pane.rawValue)"
         request(["refresh-client -A '\(pane.rawValue):continue'",
@@ -962,15 +1072,26 @@ final class TmuxPaneSource: PaneSource {
                  "capture-pane -p -e -J \(target) -a -q",
                  // The start of an escape sequence that the Pane has not finished.
                  "capture-pane -p -P -C \(target)"]) { [weak self] replies in
-            guard let self, show == shows, case .reading(let again) = panes[pane] else { return }
-            panes[pane] = nil
+            guard let self, show == shows, case .reading(let wait, let again) = panes[pane] else { return }
+            guard replies.count == 6, replies.allSatisfy(\.ok), let state = replies[1].lines.first else {
+                return screenFailed(pane, wait, reason: Self.refusal(in: replies) ?? "tmux gave no screen")
+            }
+            wait.grace?.cancel()
+            panes[pane] = .shown
             if again { return readScreen(of: pane) }
-            guard replies.count == 6, replies.allSatisfy(\.ok), let state = replies[1].lines.first else { return }
-            panes[pane] = .done
             emit(.screen(pane, PaneScreen(state: String(decoding: state, as: UTF8.self), history: replies[2].lines,
                                           visible: replies[3].lines, saved: replies[4].lines,
                                           pending: replies[5].lines).bytes))
         }
+    }
+
+    private func screenFailed(_ pane: PaneID, _ wait: ScreenWait, reason: String) {
+        let delay = Self.pause(after: wait.failures)
+        wait.failures += 1
+        wait.reason = reason
+        log("read \(wait.failures) of the screen of \(pane.rawValue) failed: \(reason); reads again in \(Int(delay)) s")
+        panes[pane] = .failed(wait, retry: scheduler.after(.seconds(delay)) { [weak self] in self?.readScreen(of: pane) })
+        if wait.isLate { emit(.screenLate(pane, reason: reason)) }
     }
 }
 

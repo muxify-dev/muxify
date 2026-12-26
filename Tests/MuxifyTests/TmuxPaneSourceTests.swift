@@ -9,6 +9,8 @@ final class TmuxPaneSourceTests: XCTestCase {
     var server: TmuxServer!
     var source: TmuxPaneSource!
     var events: [PaneSourceEvent] = []
+    /// What the source of `makeSource` wrote to the log.
+    var log: [String] = []
 
     override func setUp() async throws {
         _ = try requireTmux()

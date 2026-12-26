@@ -76,7 +76,8 @@ final class TmuxConnection: @unchecked Sendable {
         let invocation = { [self] (args: [String]) in try self.invocation(args) }
         guard let remote else { return TmuxPaneSource(invocation: invocation, scheduler: scheduler) }
         return TmuxPaneSource(invocation: invocation, terminalInvocation: { remote.terminalChannel($0) },
-                              marker: remote.markerOption, open: { [self] in try openMaster(onEnd: {}) }, scheduler: scheduler)
+                              marker: remote.markerOption, open: { [self] in try openMaster(onEnd: {}) }, scheduler: scheduler,
+                              name: remote.environment.name)
     }
 
     func run(_ args: [String]) throws -> String {
