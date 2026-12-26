@@ -80,7 +80,7 @@ class ChatViewHarness(unittest.TestCase):
             s.tmux('set-option', '-p', '-t', cls.pane, option, value)
         cls.window = s.tmux('display-message', '-p', '-t', cls.pane, '#{window_id}')
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
-        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+        wait(lambda: s.terminal_clients(), 'the app attached no tmux client')
         cls.show_chat_view()
 
     @staticmethod

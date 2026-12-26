@@ -676,7 +676,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// Follows the marked Client to its Session, and starts the Listener when a Session runs and none listens.
     private func keepListening(_ snapshot: TmuxSnapshot) {
         terminalSession = ownClient.flatMap { own in
-            snapshot.clients.first { $0.pid == own.pid && $0.tty == own.tty && !$0.isControl }?.sessionID
+            snapshot.clients.first { $0.pid == own.pid && $0.name == own.tty }?.sessionID
         }
         guard snapshot.serverRunning, !snapshot.windows.isEmpty else { return }
         // tmux answers a Pane's background question (OSC 11) without a Colour Report from the first Client of its
@@ -854,19 +854,20 @@ public final class EnvironmentPublisher: @unchecked Sendable {
                 if shownWindow()?.window == window { tell(.focusChanged(window: window)) }
             case .layout(let window, let width, let height):
                 guard let shown = shownWindow(), shown.window == window else { continue }
-                if width != shown.width || height != shown.height { tell(.taken(window: window)) }
+                if width != shown.width || (shown.height.map { $0 != height } ?? false) { tell(.taken(window: window)) }
             }
         }
     }
 
     /// The Window that the Terminal shows, and the size that the Terminal gives it: its own, less tmux's status lines.
-    private func shownWindow() -> (window: String, width: Int, height: Int)? {
+    /// A control Client, as with native Panes, has no height and draws no status line.
+    private func shownWindow() -> (window: String, width: Int, height: Int?)? {
         guard let tty = ownClient?.tty,
               let fields = try? run(["display-message", "-p", "-c", tty, "#{window_id} #{client_width} #{client_height} #{status}"])
-                .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " "),
-              fields.count == 4, let width = Int(fields[1]), let height = Int(fields[2]) else { return nil }
+                .trimmingCharacters(in: .whitespacesAndNewlines).split(separator: " ", omittingEmptySubsequences: false),
+              fields.count == 4, let width = Int(fields[1]) else { return nil }
         let statusLines = fields[3] == "off" ? 0 : Int(fields[3]) ?? 1
-        return (String(fields[0]), width, height - statusLines)
+        return (String(fields[0]), width, Int(fields[2]).map { $0 - statusLines })
     }
 
     /// Moves the Listener to the Terminal's Session, on its own control connection.

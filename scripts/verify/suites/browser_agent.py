@@ -68,7 +68,7 @@ class BrowserAgent(unittest.TestCase):
         (s.root/'config/muxify/config.yaml').write_text('')
         cls.session = s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', 'agent', '-x', '200', '-y', '50', SHELL)
         s.launch()
-        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+        wait(lambda: s.terminal_clients(), 'the app attached no tmux client')
         wait(lambda: s.tmux('show-options', '-sqv', '@muxify_browser_socket'), 'the app did not publish its Browser socket')
         cls.cli = str(s.app/'Contents/Resources/bin/muxify')
 

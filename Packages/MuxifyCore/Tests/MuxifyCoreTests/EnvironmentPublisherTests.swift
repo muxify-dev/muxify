@@ -671,6 +671,33 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         await eventually("the Session's new Window did not reach the subscriber") { news.lines.contains("focus " + added) }
     }
 
+    /// Native Panes' Client is a control Client: tmux gives it a width and no height.
+    func testAFocusChangeReachesTheSubscriberWhenTheTerminalIsAControlClient() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24"])
+        let second = try server.run(["split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "work:"])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let news = NewsLog()
+        let marker = ClientMarker.option(nonce: "terminal")
+        _ = start(clientMarker: marker, sent: sent, news: news)
+        let terminal = try controlClient(attachingTo: "work")
+        defer { terminal.terminate() }
+        let pid = Int(terminal.processIdentifier)
+        try await eventually("the control Client did not attach") { try !self.controlClientNames().isEmpty }
+        let value = [String(pid), "client-\(pid)", "/Users/u", "mac", "local", ClientMarker.control]
+        try server.run(["set-option", "-sq", marker, value.joined(separator: Tmux.separator)])
+        await publishers[0].read()
+        // The Terminal's own control Client is one of the two, so `listenerFollowsTheTerminal` does not apply.
+        try await eventually("the Listener did not start") { sent.latest?.attached == true }
+        try await tmuxRanTheListenersCommands()
+        await settled("the news did not stop") { news.lines }
+        let shown = try windowID("work:")
+        news.clear()
+
+        try server.run(["select-pane", "-t", second])
+
+        await eventually("the focus change did not reach the subscriber") { news.lines.contains("focus " + shown) }
+    }
+
     func testAnotherClientThatMovesIntoTheTerminalsSessionTakesTheShownWindow() async throws {
         try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24"])
         let news = NewsLog()

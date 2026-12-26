@@ -50,8 +50,10 @@ class TmuxEvents(unittest.TestCase):
             self.launch()
 
     def control_clients(self):
+        """The Listeners: the control Clients that are not the Terminal's."""
         listing = self.s.tmux_ok('list-clients', '-F', '#{client_pid} #{client_control_mode}').stdout.split('\n')
-        return [int(line.split()[0]) for line in listing if line.endswith(' 1')]
+        terminal = [pid for pid, in self.s.terminal_clients('#{client_pid}')]
+        return [int(line.split()[0]) for line in listing if line.endswith(' 1') and line.split()[0] not in terminal]
 
     def rename_until(self, stop):
         n = 0

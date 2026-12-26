@@ -741,9 +741,18 @@ extension RequestInvocation {
         case .createWorktree(_, _, _, true), .removeWorktree(_, kill: true, _): break
         default: return nil
         }
-        guard let caller, let tty = try? TmuxServer.local.run(["display-message", "-p", "-t", caller.rawValue, "#{client_tty}"])
-            .trimmingCharacters(in: .whitespacesAndNewlines), !tty.isEmpty else { return nil }
-        return tty
+        let server = TmuxServer.local
+        guard let caller, let shown = try? server.run(["display-message", "-p", "-t", caller.rawValue, "#{session_id} #{client_tty}"])
+            .trimmingCharacters(in: .newlines).split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false).map(String.init),
+            shown.count == 2 else { return nil }
+        if !shown[1].isEmpty { return shown[1] }
+        // tmux picked a control client. An App Window's own one, with native Panes, is a terminal too, and its marker
+        // names it. A Listener is none.
+        guard let clients = try? server.snapshot().clients.filter({ $0.isControl && $0.sessionID == shown[0] }), !clients.isEmpty,
+              let options = try? server.run(["show-options", "-s"]) else { return nil }
+        return options.split(separator: "\n").compactMap { $0.split(separator: " ").first.map(String.init) }
+            .filter { $0.hasPrefix(ClientMarker.option(nonce: "")) }.lazy
+            .compactMap { (try? server.run(["show-options", "-sqv", $0])).flatMap { ClientMarker.client($0, in: clients)?.tty } }.first
     }
 
     /// A response that ends the command before its request, such as the failure of a read that the request needs.

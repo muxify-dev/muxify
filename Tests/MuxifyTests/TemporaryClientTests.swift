@@ -1,0 +1,176 @@
+import XCTest
+@testable import MuxifyCore
+import MuxifyTestSupport
+
+/// The temporary Client of native Panes, and the marker of their own Client, against a throwaway tmux server.
+final class TemporaryClientTests: NativePanesTestCase {
+    private var directory: URL!
+    private var server: TmuxServer!
+    private var source: TmuxPaneSource!
+    private var window: WindowID!
+    private var pane: PaneID!
+
+    override func setUp() async throws {
+        _ = try requireTmux()
+        try await super.setUp()
+        // A short path: a socket path must fit in 104 bytes.
+        directory = URL(fileURLWithPath: "/tmp/mxtc-" + UUID().uuidString.prefix(8), isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        // `-S` names the server on each command line, whatever `$TMUX` says.
+        server = TmuxServer(socketPath: directory.appendingPathComponent("s").path, configPath: "/dev/null")
+        let id = try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "-P", "-F", "#{window_id} #{pane_id}", "cat"])
+            .split(whereSeparator: \.isWhitespace).map(String.init)
+        window = try XCTUnwrap(WindowID(rawValue: id[0]))
+        pane = try XCTUnwrap(PaneID(rawValue: id[1]))
+        try server.run(["set-option", "-g", "status-keys", "emacs"])
+    }
+
+    override func tearDown() async throws {
+        try await super.tearDown()
+        if let server, let actual = try? server.run(["display-message", "-p", "#{socket_path}"]),
+           actual.trimmingCharacters(in: .whitespacesAndNewlines) == server.socketPath {
+            _ = try? server.run(["kill-server"])
+        }
+        if let directory { try? FileManager.default.removeItem(at: directory) }
+    }
+
+    private func attach(marker: String? = nil) async throws {
+        source = TmuxPaneSource(invocation: server.invocation, marker: marker)
+        try show(source, window: window)
+        await eventually("no Pane") { !self.surfaces.isEmpty && self.source.clientName != nil }
+    }
+
+    /// Types `F5`, which `command` is bound to, and waits for the temporary Client.
+    private func open(_ command: [String]) async throws -> TerminalSurfaceView {
+        try server.run(["bind-key", "-n", "F5"] + command)
+        try await attach()
+        // The source reads the bindings before it shows the Window.
+        press(surfaces[0], keyCode: 96, characters: "\u{F708}", modifiers: [.function])
+        await eventually("no temporary Client") { self.panes.screen != nil }
+        return try XCTUnwrap(panes.screen?.view)
+    }
+
+    private var clients: Int { (try? server.run(["list-clients", "-F", "#{client_name}"]).split(separator: "\n").count) ?? 0 }
+
+    private func waitForTheEnd(_ message: String) async {
+        await eventually("\(message): \(clients) Clients") { self.panes.screen == nil && self.clients == 1 }
+    }
+
+    private func option(_ name: String) throws -> String {
+        try server.run(["show-option", "-gqv", name]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    func testAQuestionEndsTheClientOnEitherAnswerAndRunsOnYes() async throws {
+        let view = try await open(["confirm-before", "-p", "really?", "set-option -g @done 1"])
+        await eventually("no question: \(screen(view))") { self.screen(view).contains("really?") }
+        press(view, keyCode: 45, characters: "n")
+        await waitForTheEnd("the no left the Client")
+        XCTAssertEqual(try option("@done"), "")
+
+        press(surfaces[0], keyCode: 96, characters: "\u{F708}", modifiers: [.function])
+        await eventually("no second Client") { self.panes.screen != nil }
+        let second = try XCTUnwrap(panes.screen?.view)
+        await eventually("no question") { self.screen(second).contains("really?") }
+        press(second, keyCode: 16, characters: "y")
+        await waitForTheEnd("the yes left the Client")
+        XCTAssertEqual(try option("@done"), "1")
+    }
+
+    func testAPromptEndsTheClientWhenItIsCancelled() async throws {
+        let view = try await open(["command-prompt", "-p", "name", "set-option -g @done '%%'"])
+        await eventually("no prompt: \(screen(view))") { self.screen(view).contains("name") }
+
+        // Not Escape: tmux can read its one byte as the start of an answer that the Surface writes just after it.
+        press(view, keyCode: 8, characters: "\u{3}", modifiers: [.control])
+
+        await waitForTheEnd("the cancelled prompt left the Client")
+    }
+
+    func testAPopupEndsTheClientWithItsProgram() async throws {
+        let view = try await open(["display-popup", "-E", "printf 'in the popup'; read line"])
+        await eventually("no popup: \(screen(view))") { self.screen(view).contains("in the popup") }
+
+        press(view, keyCode: 36, characters: "\r")
+
+        await waitForTheEnd("the closed popup left the Client")
+    }
+
+    func testAMenuEndsTheClientOnceItCloses() async throws {
+        let view = try await open(["display-menu", "-T", "choices", "first", "f", "set-option -g @done 1"])
+        await eventually("no menu: \(screen(view))") { self.screen(view).contains("choices") }
+
+        press(view, keyCode: 3, characters: "f")
+
+        await waitForTheEnd("the closed menu left the Client")
+        XCTAssertEqual(try option("@done"), "1")
+    }
+
+    func testAMenuKeepsTheStylesOfItsTexts() async throws {
+        let view = try await open(["display-menu", "-T", "#[align=centre]styled #{session_name}", "Go #[underscore]there", "g",
+                                   "set-option -g @done 1"])
+        await eventually("no menu: \(screen(view))") { self.screen(view).contains("styled work") }
+        XCTAssertTrue(screen(view).contains("Go there"), screen(view))
+        XCTAssertFalse(screen(view).contains("#["), screen(view))
+
+        press(view, keyCode: 5, characters: "g")
+
+        await waitForTheEnd("the closed menu left the Client")
+    }
+
+    /// In braces, `\;` is an argument: here of the inner `bind-key`, whose binding has two commands.
+    func testAnArgumentInBracesStaysAsItIsBound() async throws {
+        let file = directory.appendingPathComponent("bindings")
+        try #"bind-key -n F5 confirm-before -p "really?" { bind-key -n F6 set-option -g @one 1 \; set-option -g @two 2 }"#
+            .write(to: file, atomically: true, encoding: .utf8)
+        try server.run(["source-file", file.path])
+        try await attach()
+        press(surfaces[0], keyCode: 96, characters: "\u{F708}", modifiers: [.function])
+        await eventually("no temporary Client") { self.panes.screen != nil }
+        let view = try XCTUnwrap(panes.screen?.view)
+        await eventually("no question: \(screen(view))") { self.screen(view).contains("really?") }
+
+        press(view, keyCode: 16, characters: "y")
+
+        await waitForTheEnd("the yes left the Client")
+        XCTAssertEqual(try option("@two"), "", "a command of the inner binding ran at once")
+        // tmux 3.7 lists nothing when it gets a key.
+        await eventually("no inner binding") {
+            (try? self.server.run(["list-keys", "-T", "root"]))?.split(separator: "\n").contains { $0.contains(" F6 ") && $0.contains("@two") } == true
+        }
+    }
+
+    func testAChooserKeepsTheClientUntilItCloses() async throws {
+        let view = try await open(["choose-tree", "-Zs"])
+        await eventually("no chooser") { (try? self.server.run(["display-message", "-p", "-t", self.pane.rawValue, "#{pane_mode}"]))?
+            .contains("tree-mode") == true }
+        XCTAssertNotNil(panes.screen)
+
+        await eventually("no chooser on the screen: \(screen(view))") { self.screen(view).contains("work") }
+        press(view, keyCode: 12, characters: "q")
+
+        await waitForTheEnd("the closed chooser left the Client")
+    }
+
+    func testACommandThatFailsLeavesNoClient() async throws {
+        try server.run(["bind-key", "-n", "F5", "command-prompt", "-p", "name", "set-option -g @done '%%'"])
+        try await attach()
+
+        source.onEvent(.screenCommand("display-popup -t nowhere:9", pane: pane))
+
+        await waitForTheEnd("the failed command left the Client")
+    }
+
+    /// The marker that the source writes over SSH names its control client, which the app and the CLI then accept.
+    func testTheSourcesMarkerNamesItsControlClient() async throws {
+        let marker = "@muxify_client_test"
+        try await attach(marker: marker)
+        await eventually("no marker") { (try? self.server.run(["show-option", "-sqv", marker]))?.isEmpty == false }
+
+        let value = try server.run(["show-option", "-sqv", marker]).trimmingCharacters(in: .newlines)
+        let clients = try server.snapshot().clients
+        let named = try XCTUnwrap(ClientMarker.client(value, in: clients), "\(value) names none of \(clients)")
+        XCTAssertEqual(named.tty, source.clientName)
+        XCTAssertTrue(ClientMarker.isControl(value))
+        XCTAssertEqual(value.components(separatedBy: Tmux.separator)[2], NSHomeDirectory())
+    }
+}

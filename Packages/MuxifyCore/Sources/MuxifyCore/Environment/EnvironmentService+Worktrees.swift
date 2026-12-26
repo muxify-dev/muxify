@@ -77,7 +77,7 @@ extension EnvironmentService {
             // The kills go last: the caller's own Pane may be one of them, and its process stops with it.
             let killed = Set(users.map(\.sessionID))
             var kills: [[String]] = []
-            if let client, let current = snapshot.clients.first(where: { $0.tty == client }), killed.contains(current.sessionID) {
+            if let client, let current = snapshot.clients.first(where: { $0.name == client }), killed.contains(current.sessionID) {
                 if let next = snapshot.windows.first(where: { !killed.contains($0.sessionID) && $0.isActive }) {
                     kills.append(["switch-client", "-c", client, "-t", next.sessionID + ":" + next.id])
                 }

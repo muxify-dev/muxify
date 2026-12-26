@@ -57,7 +57,7 @@ class ChatView(unittest.TestCase):
         cls.mark_agent(cls.send_agent, cls.send_transcript)
 
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
-        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+        wait(lambda: s.terminal_clients(), 'the app attached no tmux client')
 
     @classmethod
     def transcript_copy(cls, source, name):

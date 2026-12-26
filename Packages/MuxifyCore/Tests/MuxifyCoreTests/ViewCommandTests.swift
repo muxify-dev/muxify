@@ -164,6 +164,29 @@ final class ViewCommandExecutorTests: DescriptorCheckedTestCase {
         return ViewCommandExecutor.Client(tty: fields[0], pid: try XCTUnwrap(Int(fields[1])))
     }
 
+    /// A control Client, as native Panes attach, has no tty: its name stands for one.
+    func testASwitchMovesAControlClientThatItNamesAsItsOwn() throws {
+        try server.run(["new-session", "-d", "-s", "other"])
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: try XCTUnwrap(server.binary))
+        process.arguments = ["-S", socket, "-f", "/dev/null", "-C", "attach-session", "-t", "work"]
+        process.standardInput = Pipe()
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        clientProcess = process
+        var name = ""
+        XCTAssertTrue(eventually("no control Client", until: {
+            name = (try? tmux(["list-clients", "-F", "#{client_name}"])) ?? ""
+            return !name.isEmpty
+        }))
+        let client = ViewCommandExecutor.Client(tty: name, pid: Int(process.processIdentifier))
+
+        try ViewCommandExecutor(server: server, ownClient: client).run(.switchClient(client: name, target: "=other:"))
+
+        XCTAssertEqual(try tmux(["list-clients", "-F", "#{session_name}"]), "other")
+    }
+
     func testStartPendingClearsTheOptionAndTypesTheCommandWithEnter() throws {
         let pane = try tmux(["new-window", "-P", "-F", "#{pane_id}", "-t", "=work:", "exec cat"])
         try server.run(["set-option", "-p", "-t", pane, Tmux.pendingStartOption, "echo started"])

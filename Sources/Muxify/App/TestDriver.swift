@@ -247,6 +247,7 @@ enum TestDriver {
 
     private static func terminal(in view: NSView?) -> TerminalSurfaceView? {
         guard let view else { return nil }
+        if let panes = view as? NativePanes { return MainActor.assumeIsolated { panes.activeSurface } }
         return view as? TerminalSurfaceView ?? view.subviews.lazy.compactMap(terminal).first
     }
 
@@ -740,7 +741,7 @@ enum TestDriver {
                 guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
                                                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                                    context: nil, characters: character, charactersIgnoringModifiers: character,
-                                                   isARepeat: false, keyCode: 0) else { continue }
+                                                   isARepeat: false, keyCode: character == "\r" ? 36 : 0) else { continue }
                 window.sendEvent(event)
             }
             return ["rows": [], "pressed": true]

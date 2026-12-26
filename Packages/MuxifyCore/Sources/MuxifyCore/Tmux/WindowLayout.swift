@@ -32,13 +32,21 @@ public struct PlacedPane: Hashable, Sendable {
 /// split down.
 public struct PaneBorder: Hashable, Sendable {
     public enum Side: Hashable, Sendable { case right, down }
+    /// A Pane whose own size moves the border.
+    public enum Handle: Hashable, Sendable {
+        /// It ends at the border, or it starts there.
+        case before(PaneID), after(PaneID)
+    }
 
     public let split: Side
     public let cells: CellRect
+    /// Nil where no `resize-pane` moves the border.
+    public let handle: Handle?
 
-    public init(split: Side, cells: CellRect) {
+    public init(split: Side, cells: CellRect, handle: Handle?) {
         self.split = split
         self.cells = cells
+        self.handle = handle
     }
 }
 
@@ -93,13 +101,31 @@ private struct Cell {
         case .split(let side, let children):
             children.forEach { $0.collect(&tiled, &floating, &borders) }
             // Each border follows a tiled child that is not the last. A floating Pane takes no room in the split.
-            for child in children.filter({ !$0.floats }).dropLast() {
+            let placed = children.filter { !$0.floats }
+            for (child, next) in zip(placed, placed.dropFirst()) {
+                // tmux moves the border after a child, and for the last child the one before it.
+                let handle = child.pane(across: side).map(PaneBorder.Handle.before)
+                    ?? (next.isLast(of: children) ? next.pane(across: side).map(PaneBorder.Handle.after) : nil)
                 borders.append(PaneBorder(split: side, cells: side == .right
                     ? CellRect(left: child.cells.left + child.cells.columns, top: cells.top, columns: 1, rows: cells.rows)
-                    : CellRect(left: cells.left, top: child.cells.top + child.cells.rows, columns: cells.columns, rows: 1)))
+                    : CellRect(left: cells.left, top: child.cells.top + child.cells.rows, columns: cells.columns, rows: 1),
+                    handle: handle))
             }
         }
     }
+
+    /// A Pane that is as wide, or as high, as this node. `resize-pane` changes the nearest split of its direction above
+    /// the Pane, so a Pane in a nested split of the same direction moves a border of that one.
+    private func pane(across side: PaneBorder.Side) -> PaneID? {
+        switch content {
+        case .pane(let id, depth: nil): id
+        case .pane: nil
+        case .split(side, _): nil
+        case .split(_, let children): children.lazy.compactMap { $0.pane(across: side) }.first
+        }
+    }
+
+    private func isLast(of children: [Cell]) -> Bool { children.last?.cells == cells }
 }
 
 // MARK: - The JSON form

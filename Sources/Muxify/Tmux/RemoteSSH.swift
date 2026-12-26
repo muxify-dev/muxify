@@ -58,7 +58,9 @@ final class RemoteSSH {
     /// connection if the master disappears. The failing proxy closes that race.
     func command(_ args: [String]) -> CommandInvocation {
         var checks = ""
-        if args != ["show-option", "-sqv", markerOption] {
+        // Native Panes' control client attaches before it can write the marker that it names itself in.
+        let namesItself = args.contains("-N") && args.contains("attach-session")
+        if args != ["show-option", "-sqv", markerOption], !namesItself {
             // A server restart must not turn queued IDs into commands against
             // a new server. This nonce belongs only to our attachment/server.
             checks = """
@@ -70,7 +72,7 @@ final class RemoteSSH {
                 checks += """
 
                 expected=${marker%%\(Tmux.separator)*}
-                actual=$(tmux -u list-clients -F '#{client_tty} #{client_pid}' | while IFS= read -r line; do
+                actual=$(tmux -u list-clients -F '#{client_name} #{client_pid}' | while IFS= read -r line; do
                     tty=${line% *}
                     pid=${line##* }
                     if [ "$tty" = \(Tmux.shellQuote(args[index + 1])) ]; then printf '%s' "$pid"; break; fi
@@ -79,6 +81,7 @@ final class RemoteSSH {
                 """
             }
         }
+        if namesItself { checks = "export MUXIFY_TERMINAL=1" }
         let tmux = "tmux -u " + args.map(Tmux.shellQuote).joined(separator: " ")
         let script: String
         if args.first == "-C" {
@@ -101,11 +104,40 @@ final class RemoteSSH {
             done
             wait "$listener"
             """
+        } else if namesItself {
+            // Nothing on the Host clears the marker when the Mac cannot. A later client can have written itself there,
+            // so only the name of this one goes. `-N`: a server that is gone stays gone.
+            let names = "#{m:'\"$client\"'\(Tmux.separator)*,#{\(markerOption)}}"
+            script = Self.remotePath + "\n" + checks + """
+
+            exec 3<&0
+            \(tmux) <&3 &
+            client=$!
+            exec 3<&-
+            wait "$client"
+            status=$?
+            tmux -u -N if-shell -F '\(names)' 'set-option -su \(markerOption)' >/dev/null 2>&1
+            exit "$status"
+            """
         } else {
             script = Self.remotePath + "\n" + checks + "\nexec " + tmux
         }
         return CommandInvocation(executable: sshExecutable, arguments: options + [
             "-T", "-o", "ControlMaster=no", "-o", "BatchMode=yes", "-o", "ProxyCommand=/usr/bin/false",
+            "--", environment.host, "exec /bin/sh -c " + Tmux.shellQuote(script),
+        ])
+    }
+
+    /// A tmux Client with a terminal over the master, for the temporary Client of native Panes.
+    func terminalChannel(_ args: [String]) -> CommandInvocation {
+        let script = Self.remotePath + """
+
+        if ! command -v infocmp >/dev/null 2>&1 || ! infocmp "$TERM" >/dev/null 2>&1; then TERM=xterm-256color; fi
+        export TERM COLORTERM=truecolor
+        exec tmux -u -T RGB \(args.map(Tmux.shellQuote).joined(separator: " "))
+        """
+        return CommandInvocation(executable: sshExecutable, arguments: options + [
+            "-tt", "-o", "ControlMaster=no", "-o", "BatchMode=yes", "-o", "ProxyCommand=/usr/bin/false",
             "--", environment.host, "exec /bin/sh -c " + Tmux.shellQuote(script),
         ])
     }
@@ -219,17 +251,9 @@ final class RemoteSSH {
     private var snapshotStart: String { "Muxify snapshot \(nonce)" }
     private var snapshotEnd: String { "Muxify snapshot end \(nonce)" }
 
-    /// The connection's script on the remote machine. With no Session of the user's there, it starts none by itself
-    /// (Start a Session… chooses the folder): it reports the empty server and exits, unless `newSession` names the
-    /// Session to go to, or to start in its folder. Without a `target`, `picksLatestSession` attaches to the Session
-    /// with the latest activity, else to the first Window.
-    /// `hidesStatusLine`: the Client lists itself as a Muxify Terminal and sets the hooks that hide tmux's status line
-    /// before it attaches, so no frame shows it (`TmuxStatusLine`, ADR 0104).
-    func bootstrap(target: String? = nil, picksLatestSession: Bool = true, newSession: NewSession? = nil,
-                   hidesStatusLine: Bool = false) -> String {
-        let targetSetup = target.map { "target=\(Tmux.shellQuote($0))" }
-            ?? (newSession == nil ? nil : "target=\"$new_session\"")
-            ?? "target=$(tmux -u show-options -gqv \(Tmux.shellQuote(Tmux.lastWindowOption)) 2>/dev/null)"
+    /// Two parts of a script: `report()`, and then what reads the server's inventory and writes it on stderr in the
+    /// form that `snapshot(reported:)` reads.
+    private var snapshotReport: (report: String, reportSnapshot: String) {
         let snapshotCommand = "tmux -u " + Tmux.snapshotArguments.map(Tmux.shellQuote).joined(separator: " ")
         // An unsupported DCS is ignored by the renderer, so the handoff does
         // not flash raw Session/Browser records in the terminal before exit.
@@ -256,6 +280,28 @@ final class RemoteSSH {
             esac
         fi
         """
+        return (report, reportSnapshot)
+    }
+
+    /// Native Panes run no script around their Client, so this does what `bootstrap` does after its Client ends: it
+    /// clears the marker, which ends the channels that wait for it, and reports the inventory on stdout.
+    func closingInvocation() -> CommandInvocation {
+        let (report, reportSnapshot) = snapshotReport
+        return script("exec 2>&1\ntmux -u set-option -su \(Tmux.shellQuote(markerOption)) 2>/dev/null\n\(report)\n\(reportSnapshot)")
+    }
+
+    /// The connection's script on the remote machine. With no Session of the user's there, it starts none by itself
+    /// (Start a Session… chooses the folder): it reports the empty server and exits, unless `newSession` names the
+    /// Session to go to, or to start in its folder. Without a `target`, `picksLatestSession` attaches to the Session
+    /// with the latest activity, else to the first Window.
+    /// `hidesStatusLine`: the Client lists itself as a Muxify Terminal and sets the hooks that hide tmux's status line
+    /// before it attaches, so no frame shows it (`TmuxStatusLine`, ADR 0104).
+    func bootstrap(target: String? = nil, picksLatestSession: Bool = true, newSession: NewSession? = nil,
+                   hidesStatusLine: Bool = false) -> String {
+        let (report, reportSnapshot) = snapshotReport
+        let targetSetup = target.map { "target=\(Tmux.shellQuote($0))" }
+            ?? (newSession == nil ? nil : "target=\"$new_session\"")
+            ?? "target=$(tmux -u show-options -gqv \(Tmux.shellQuote(Tmux.lastWindowOption)) 2>/dev/null)"
         let sessionSetup = newSession.map { session in
             let shape = Tmux.shellQuote("#{session_id}:#{window_id}")
             return """
@@ -351,6 +397,10 @@ final class RemoteSSH {
     /// A transport/authentication failure is never evidence of an empty server.
     var closedSnapshot: TmuxSnapshot? {
         guard exitStatus == 0, let text = try? String(contentsOf: snapshotFile, encoding: .utf8) else { return nil }
+        return snapshot(reported: text)
+    }
+
+    func snapshot(reported text: String) -> TmuxSnapshot? {
         let lines = text.components(separatedBy: .newlines)
         guard let start = lines.lastIndex(of: snapshotStart),
               let end = lines[(start + 1)...].firstIndex(of: snapshotEnd),

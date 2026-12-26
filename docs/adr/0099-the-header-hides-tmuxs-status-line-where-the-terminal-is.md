@@ -27,3 +27,5 @@ tmux reads a Client's environment in formats (`#{I/e:MUXIFY_TERMINAL}`) from 3.8
 - The publisher installs tmux hooks, which it did not do before. They are Muxify's only hooks, and turning `ui.status_line.enabled` off removes them.
 - `shownWindow()` already reads the Client's `status`, so the Terminal's Window size stays right whether the status line shows or not.
 - The fixtures folder `4-status-line` pins the new `hello`s and the request.
+
+With native Panes (`ui.native_panes`) the Terminal draws no status line, whatever the Config says: tmux draws the line for a Client with a terminal only. While `ui.status_line.enabled` is on, Muxify still turns `status` off in the Session that such a Terminal shows, so that a temporary Client has the Window's own size and draws no line.
