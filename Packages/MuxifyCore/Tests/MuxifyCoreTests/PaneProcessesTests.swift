@@ -52,7 +52,10 @@ final class PaneProcessesTests: DescriptorCheckedTestCase {
 
     func testEachProgramOfAPaneHasItsRowWithItsWholeCommandLine() throws {
         let tty = try terminal(running: "sleep 599 & exec -a 'my \"tool\"\tone\ntwo é' sleep 600")
-        eventually("not the two programs: \(rows(on: [tty]))") { self.rows(on: [tty]).filter { $0.line.contains(" 599") || $0.line.contains(" 600") }.count == 2 }
+        // Until each program starts, its row is the shell's, whose line names both.
+        eventually("not the two programs: \(rows(on: [tty]))") {
+            self.rows(on: [tty]).filter { $0.line.contains(" 599") != $0.line.contains(" 600") }.count == 2
+        }
         let read = rows(on: [tty])
         let main = try XCTUnwrap(read.first { $0.line.contains(" 600") }), job = try XCTUnwrap(read.first { $0.line.contains(" 599") })
         XCTAssertEqual(main.line, "my \"tool\"\\011one\\012two é 600")
