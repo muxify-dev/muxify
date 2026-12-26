@@ -3709,7 +3709,7 @@ final class WorkspaceStore {
     /// A Chat View has Focus, the active Pane's or, just after a click in it, another's.
     private var chatHasKeyFocus: Bool { chatViews.values.contains(where: \.hasKeyFocus) }
 
-    /// The Location's active Pane, when it offers the Chat View: the Header's icon shows for it.
+    /// The Location's active Pane, when it offers the Chat View: the View menu's item is enabled for it.
     var chatOfferedPane: TmuxPane? {
         guard !showsPage, let window = selectedWindow,
               let pane = panes.first(where: { $0.id == window.activePaneID && $0.windowID == window.id }),

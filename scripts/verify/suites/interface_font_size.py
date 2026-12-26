@@ -58,7 +58,7 @@ HEADER = 'header-bar'
 # The header's buttons, which all hold their text or symbol in a fixed height: 24 points at 12 for the Git button, the
 # Window list's buttons and the titlebar buttons (`HeaderTextButton` in Sources/Muxify/UI/HeaderGitButton.swift and
 # `TitlebarButton` in Sources/Muxify/UI/ContentView.swift), and 22 for the Environment badge.
-HEADER_BUTTONS = ['toggle-git-view', 'header-environment-selector', 'toggle-maximize', 'toggle-sidebar',
+HEADER_BUTTONS = ['toggle-git-view', 'header-environment-selector', 'toggle-sidebar',
                   'toggle-terminal', 'toggle-browser']
 # `HeaderTextButton` has 8 points on each side of its text.
 HEADER_BUTTON_SIDES = 8 + 8

@@ -22,7 +22,7 @@ from scripts.verify.suites.update import FeedServer, feed
 LAUNCH_ARGS = ['-sidebarVisible', 'YES']
 SETTING = 'AppleActionOnDoubleClick'
 # The controls on the header's right, from the first; the header's empty space ends at the first that shows.
-RIGHT_CONTROLS = ['update-button', 'toggle-git-view', 'header-environment-selector', 'toggle-maximize', 'toggle-sidebar',
+RIGHT_CONTROLS = ['update-button', 'toggle-git-view', 'header-environment-selector', 'toggle-sidebar',
                   'toggle-terminal', 'toggle-browser']
 
 
@@ -172,10 +172,10 @@ class GestureDoubleClick(unittest.TestCase):
         zoomed = lambda: self.s.tmux('display-message', '-p', '-t', self.window, '#{window_zoomed_flag}')
         self.s.tmux('resize-pane', '-Z', '-t', self.window)
         wait(lambda: zoomed() == '1', 'tmux did not zoom the Pane')
-        maximize = self.s.row('toggle-maximize').get('accessibilityValue')
+        maximize = self.s.row('toggle-terminal').get('accessibilityValue')
         self.assert_zooms_and_restores(self.double_click_header, 'the header')
         self.assertEqual(zoomed(), '1', 'a header double-click changed tmux\'s Zoom')
-        self.assertEqual(self.s.row('toggle-maximize').get('accessibilityValue'), maximize,
+        self.assertEqual(self.s.row('toggle-terminal').get('accessibilityValue'), maximize,
                          'a header double-click changed Muxify\'s Maximize')
 
     def session_name_zooms(self):
@@ -221,14 +221,14 @@ class GestureDoubleClick(unittest.TestCase):
         self.addCleanup(lambda: self.s.has('browser-panel') and self.s.act('menu', path=['Browser', 'Hide Browser']))
         self.s.act('menu', path=['Browser', 'Show Browser'])
         window_item = 'header-window-' + second
-        keys = ['toggle-sidebar', window_item, 'toggle-git-view', 'toggle-maximize', 'toggle-terminal', 'toggle-browser']
+        keys = ['toggle-sidebar', window_item, 'toggle-git-view', 'toggle-terminal', 'toggle-browser']
         self.s.wait_rows(lambda rs: all(self.s.has(key, rs) for key in keys) and self.s.has('browser-panel', rs),
                          lambda: 'the header does not show %s' % [key for key in keys if not self.s.has(key)])
         before = self.frame()
         value = lambda key: self.s.row(key).get('accessibilityValue')
         # Two clicks on a toggle turn it on and off again. One that the empty space took would leave the toggle
         # turned once, or zoom the App Window.
-        for key in ['toggle-sidebar', 'toggle-git-view', 'toggle-maximize', 'toggle-terminal', 'toggle-browser']:
+        for key in ['toggle-sidebar', 'toggle-git-view', 'toggle-terminal', 'toggle-browser']:
             with self.subTest(key):
                 start = value(key)
                 self.s.act('click', key, count=2)

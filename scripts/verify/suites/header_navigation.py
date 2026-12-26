@@ -81,7 +81,7 @@ class HeaderNavigation(unittest.TestCase):
                               and not any(key.startswith('header-window-') for key in self.s.ids(rs)),
                               'status_line.enabled: false did not hide Session and Window navigation')
         for key in ['toggle-git-view', 'header-environment-selector', 'toggle-sidebar',
-                    'toggle-terminal', 'toggle-browser', 'toggle-maximize']:
+                    'toggle-terminal', 'toggle-browser']:
             self.assertTrue(self.s.has(key, rs), key + ' disappeared with status_line.enabled: false')
         self.assertEqual(self.s.row('toggle-git-view', rs)['accessibilityLabel'], 'header-main')
         # The only click on the header's Git button in the suites: it opens the Git View.
@@ -182,7 +182,7 @@ class HeaderNavigation(unittest.TestCase):
         git_x = bounds(self.s.row('toggle-git-view', rs))[0]
         self.assertGreater(name[2], 200, 'Session name did not use the available width')
         self.assertLessEqual(name[0] + name[2], git_x, 'Session name overlaps the Git button')
-        for key in ['toggle-git-view', 'header-environment-selector', 'toggle-maximize',
+        for key in ['toggle-git-view', 'header-environment-selector',
                     'toggle-sidebar', 'toggle-terminal', 'toggle-browser']:
             x, _, width, _ = bounds(self.s.row(key, rs))
             self.assertGreaterEqual(x, left, key + ' moved before the App Window')

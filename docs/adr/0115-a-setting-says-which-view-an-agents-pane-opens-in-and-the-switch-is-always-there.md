@@ -4,6 +4,8 @@
 
 > **Changed by [ADR-0129](0129-an-agents-pane-opens-in-the-chat-view-from-the-hosts-agent-phase.md):** a Pane offers the Chat View from its Agent Phase, which the Host reads from the Pane's processes, not when the Extension has reported. A Pane whose built-in Agent's program starts offers it at once.
 
+> **Changed on 2026-12-26:** the Header has no icon for the switch. Each Pane has its own at its top right, and the View menu item and `toggle_chat_view` stay.
+
 Decided on 2026-12-01, at Gleb's request. The phone made the same choice in its ADR 0049.
 
 The Chat View is in development. Until now, `chat_view.enabled` turned the whole Chat View on or off: off, no Pane offered it, so the Header icon, the View menu item and the `toggle_chat_view` keybind were not there. Gleb wants to try the Chat View on any Agent's Pane while Agents still open in the terminal, and to make the Chat View the start view when he is ready.

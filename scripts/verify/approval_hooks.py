@@ -17,7 +17,6 @@ FIXTURE = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures/claude-2.1.33
 CONVERSATION = '6556aa6c-7edd-4a18-9ec2-72926dd97a52'
 HOOK = REPO/'extensions/claude/muxify-approval.sh'
 CLI_FOLDER = DEBUG_APP/'Contents/Resources/bin'
-ICON = 'toggle-chat-view'
 ALLOW = '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'
 CODEX_FIXTURE = REPO/'Packages/MuxifyCore/Tests/MuxifyCoreTests/Fixtures/codex-0.170.0.jsonl'
 CODEX_CONVERSATION = '01a21254-f04b-76e3-9ccf-4dce1499c4e0'

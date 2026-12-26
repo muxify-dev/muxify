@@ -19,7 +19,6 @@ import uuid
 from scripts.verify.sandbox import Sandbox, wait, e2e
 
 CONVERSATION = '0b7c1a4e-5d62-4f0a-9a34-6c1d2e8f7a90'
-ICON = 'toggle-chat-view'
 
 NOTICE_TEXT = ('<task-notification>\n<task-id>af742d5c</task-id>\n<tool-use-id>toolu_01Y3X</tool-use-id>\n'
                '<status>completed</status>\n<summary>Agent "Find callers" completed</summary>\n'
@@ -94,9 +93,7 @@ class ChatViewHarness(unittest.TestCase):
         s = cls.s
         s.show(cls.window)
         s.tmux('select-pane', '-t', cls.pane)
-        rs = s.wait_rows(lambda rs: s.has(ICON, rs), 'the Header has no Chat View icon')
-        if s.row(ICON, rs).get('accessibilityValue') != 'on':
-            s.act('press', ICON)
+        s.show_chat_view()
         s.wait_rows(lambda rs: s.has('chat-group-9', rs), 'the Chat View shows no Tool group', seconds=30)
 
     def rows_built_at_rest(self):

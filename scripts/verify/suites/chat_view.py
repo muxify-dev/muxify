@@ -1,4 +1,4 @@
-"""The Chat View: an Agent Pane opens in a list of its conversation in the Terminal's place, a Header icon switches the
+"""The Chat View: an Agent Pane opens in a list of its conversation in the Terminal's place, the View menu switches the
 Pane to the Terminal View and back, the app keeps the switch for each Pane, and a Pane that runs
 a shell has only its Terminal View (ADR 0111). The input under the list sends the user's text to the Agent as a paste
 into its Pane, then Enter, and takes the keys typed on the list. The sent text shows at once as a pending row at the end
@@ -31,7 +31,6 @@ FIXTURE = FIXTURES/'claude-2.1.332.jsonl'
 CONVERSATION = '6556aa6c-7edd-4a18-9ec2-72926dd97a52'
 # The text of the fixture's first user Entry, which its scrubber wrote.
 FIRST_USER_TEXT = 'scrubbed 25'
-ICON = 'toggle-chat-view'
 
 
 class ChatView(unittest.TestCase):
@@ -83,9 +82,7 @@ class ChatView(unittest.TestCase):
     def show_chat_view(self, pane):
         """Leaves the Pane in its Chat View, whatever the app kept for it."""
         self.s.tmux('select-pane', '-t', pane)
-        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon for %s' % pane)
-        if self.s.row(ICON, rs).get('accessibilityValue') != 'on':
-            self.s.act('press', ICON)
+        self.s.show_chat_view()
         self.s.wait_rows(lambda rs: self.s.has('chat-view', rs), 'the Chat View did not show for %s' % pane)
 
     def rows_with_text(self, text, rs=None):
