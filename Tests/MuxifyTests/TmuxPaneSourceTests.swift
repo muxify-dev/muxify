@@ -251,9 +251,9 @@ final class TmuxPaneSourceTests: XCTestCase {
     }
 
     func testOlderTmuxVersionsLackMore() {
-        XCTAssertEqual(PaneSourceLimits(version: "3.2a"), [.noKeyTables, .noColourReports, .noCopyMode, .noFloatingPlaces, .lateKeys, .noMenus])
-        XCTAssertEqual(PaneSourceLimits(version: "3.4"), [.noColourReports, .noCopyMode, .noFloatingPlaces, .lateKeys, .noMenus])
-        XCTAssertEqual(PaneSourceLimits(version: "3.5a"), [.noCopyMode, .noFloatingPlaces, .lateKeys, .noMenus])
+        XCTAssertEqual(PaneSourceLimits(version: "3.2a"), [.noKeyTables, .noColourReports, .noFloatingPlaces, .lateKeys, .noMenus])
+        XCTAssertEqual(PaneSourceLimits(version: "3.4"), [.noColourReports, .noFloatingPlaces, .lateKeys, .noMenus])
+        XCTAssertEqual(PaneSourceLimits(version: "3.5a"), [.noFloatingPlaces, .lateKeys, .noMenus])
         XCTAssertEqual(PaneSourceLimits(version: "3.7c"), [.noFloatingPlaces, .lateKeys, .noMenus])
         XCTAssertEqual(PaneSourceLimits(version: "next-3.9"), [])
         XCTAssertEqual(PaneSourceLimits(version: "master"), [])

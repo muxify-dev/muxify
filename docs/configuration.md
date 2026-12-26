@@ -709,9 +709,11 @@ as in a new App Window or after you quit Muxify.
 With it on:
 
 - tmux owns the layout. A drag of a divider resizes the Pane in tmux.
-- A tmux key binding that opens a prompt, a menu, a popup or a chooser shows
-  it in a temporary tmux Client over the Panes, which takes the keys and ends
-  by itself.
+- A tmux key binding that opens a prompt, a menu, a popup, a chooser or a list,
+  such as `prefix ?`, shows it in a temporary tmux Client over the Panes, which
+  takes the keys and ends by itself. Copy mode and tmux's other modes show in
+  one too, for as long as the active Pane is in the mode, also when a script
+  started it.
 - tmux shows no status line where the Terminal is, whatever
   `ui.status_line.enabled` says.
 - tmux's own mouse bindings do not run: a click selects a Pane, a mouse report
@@ -724,8 +726,8 @@ With it on:
   once: without `send-keys -K` (before 3.4) your key bindings, before 3.5 the
   theme's colours in answers to programs, and before 3.8 tmux menus and the
   place of floating Panes.
-- tmux's copy mode has no screen yet. After `prefix [` your keys go to copy mode
-  until you leave it, for example with `q`.
+- What a `run-shell` binding prints does not show with tmux 3.5 or later. Use
+  `run-shell -t` with a Pane, or a popup, for a script that prints.
 
 A value that is not a boolean uses the default and appears in the Config
 problems banner.
