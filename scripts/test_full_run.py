@@ -13,8 +13,9 @@ import unittest
 from scripts import full_run_status
 
 SCRIPT = pathlib.Path(__file__).resolve().parent/'full-run.sh'
-PROCESS = {**os.environ, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t', 'GIT_COMMITTER_NAME': 't',
-           'GIT_COMMITTER_EMAIL': 't@t'}
+# Without the user's git config, whose commit signing can ask a program that does not answer.
+PROCESS = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@t',
+           'GIT_COMMITTER_NAME': 't', 'GIT_COMMITTER_EMAIL': 't@t'}
 # make verify-all in the stub Makefile writes a run folder, and fails when build/fail exists.
 MAKEFILE = '''setup:
 \t@true
