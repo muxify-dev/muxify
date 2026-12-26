@@ -467,13 +467,19 @@ struct OtherEnvironment {
 final class FakeTerminal: NSView, Terminal {
     private(set) var ttyName: String?
     private(set) var processExited = false
+    private(set) var clientEnd: AttachmentEnd?
     /// Set by a test of the Pane controls; a stand-in draws no cells.
     var grid: TerminalGrid?
+    var drawsStatusLine: Bool { panes == nil }
+    /// What the launch gave a Terminal with native Panes.
+    private(set) var panes: (source: any PaneSource, window: WindowID?)?
 
     init?(launch: TerminalLaunch, tmux: FakeTmux) {
         let words = launch.command.split(separator: " ").map(String.init)
         let target: [String]
-        if let at = words.firstIndex(of: "-t"), at + 1 < words.count {
+        if let panes = launch.panes, let window = tmux.windows.first(where: { $0.id == panes.window?.rawValue }) {
+            target = [window.sessionID, window.id]
+        } else if let at = words.firstIndex(of: "-t"), at + 1 < words.count {
             target = words[at + 1].split(separator: ":", maxSplits: 1).map(String.init)
         } else if words.contains("-L"), let latest = tmux.windows.last?.sessionID {
             // A Host's attach with no target goes to the latest Session, as its bootstrap does.
@@ -485,10 +491,13 @@ final class FakeTerminal: NSView, Terminal {
             if target.count == 2 { try tmux.selectWindow(target[1]) }
             ttyName = try tmux.attachTerminal(to: target[0]).tty
         } catch { return nil }
+        panes = launch.panes
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
     }
 
     required init?(coder: NSCoder) { nil }
+
+    func takeFocus() { window?.makeFirstResponder(self) }
 
     override var acceptsFirstResponder: Bool { true }
 
@@ -498,8 +507,9 @@ final class FakeTerminal: NSView, Terminal {
     }
 
     /// The Client ends by itself, as tmux's Client does when its server stops; the store hears of it in
-    /// `terminalClosed`.
-    func exit() {
+    /// `terminalClosed`. With native Panes, `end` is what their source said.
+    func exit(_ end: AttachmentEnd? = nil) {
+        clientEnd = end
         processExited = true
     }
 }

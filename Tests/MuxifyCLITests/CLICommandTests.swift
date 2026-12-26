@@ -731,8 +731,10 @@ final class CLICommandTests: XCTestCase {
         }
 
         // A plain Client with newer activity, local over remote, and markers of Clients that are not attached.
-        let clients = "1 999 /dev/ttys009\n0 300 /dev/ttys003\n0 100 /dev/ttys001\n"
-        for markers in [[], ["100␟/dev/ttys001␟home␟host␟remote"], ["100␟/dev/ttys001␟home␟host␟local"],
+        let clients = "1 999 /dev/ttys009\n0 300 /dev/ttys003\n0 100 /dev/ttys001\n1 400 client-400\n"
+        for markers in [[], ["400␟client-400␟home␟host␟local␟control"], ["400␟client-400␟home␟host␟remote␟control"],
+                        ["400␟client-400␟home␟host␟local"], ["100␟/dev/ttys001␟home␟host␟local␟control"],
+                        ["100␟/dev/ttys001␟home␟host␟remote"], ["100␟/dev/ttys001␟home␟host␟local"],
                         ["100␟/dev/ttys001␟home␟host␟remote", "300␟/dev/ttys003␟home␟host␟local"],
                         ["200␟/dev/ttys002␟home␟host␟local"], ["100␟/dev/ttys005␟home␟host␟local"], ["999␟/dev/ttys009␟home␟host␟local"],
                         ["100␟/dev/ttys001␟home␟host␟unknown"], ["100"]] {

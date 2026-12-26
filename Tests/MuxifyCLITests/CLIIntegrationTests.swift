@@ -1340,6 +1340,30 @@ final class CLIWorktreeIntegrationTests: CLIIntegrationTestCase {
         XCTAssertTrue(again.stderr.contains("is already a Muxify Worktree"), again.stderr)
     }
 
+    /// The new Session shows in the caller's terminal. tmux can pick a control client for it, which is a Listener, or the
+    /// App Window's own Client with native Panes when its marker names it.
+    func testWorktreeCreateShowsItsSessionInNoControlClientButTheAppWindowsOwn() async throws {
+        let sandbox = try TopicSandbox()
+        defer { sandbox.stop() }
+        let repository = try makeRepository("app", setup: nil, sandbox: sandbox)
+        let environment = sandbox.cliEnvironment(pane: try sandbox.pane(of: "main"))
+        try sandbox.attachListener(to: "main")
+        func client() throws -> [String] {
+            try sandbox.tmux(["list-clients", "-F", "#{client_pid} #{client_name} #{client_session}"]).split(separator: " ").map(String.init)
+        }
+
+        await eventually("the control client did not attach") { (try? client())?.last == "main" }
+        let first = try await run(cli, arguments: ["worktree", "create", "one"], environment: environment, in: repository)
+        XCTAssertEqual(first.status, 0, first.output)
+        let listener = try client()
+        XCTAssertEqual(listener.last, "main", "the command moved a Listener")
+
+        try sandbox.tmux(["set-option", "-s", "@muxify_client_test", (listener[..<2] + ["/home", "host", "local", "control"]).joined(separator: "␟")])
+        let second = try await run(cli, arguments: ["worktree", "create", "two"], environment: environment, in: repository)
+        XCTAssertEqual(second.status, 0, second.output)
+        XCTAssertEqual(try client().last, "app/two", "the App Window's Client did not show the new Session")
+    }
+
     func testWorktreeInitWritesTheTemplateAtTheTopOfTheCheckoutOnceAndCreateReadsIt() async throws {
         let sandbox = try TopicSandbox()
         defer { sandbox.stop() }
@@ -2818,6 +2842,18 @@ private final class TopicSandbox {
         }
         guard let tty else { throw CLIError("no client attached to \(session)") }
         return tty
+    }
+
+    /// A control client on pipes, as Muxify's own are: it has no tty.
+    func attachListener(to session: String) throws {
+        let process = Process(), input = Pipe()
+        process.executableURL = URL(fileURLWithPath: tmuxBinary)
+        process.arguments = ["-C", "attach-session", "-t", "=" + session]
+        process.environment = tmuxEnvironment
+        process.standardInput = input
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        clients.append((process, input))
     }
 
     func clientSession(_ tty: String) throws -> String {

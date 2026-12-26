@@ -1205,8 +1205,9 @@ final class HostEnvironment: @unchecked Sendable {
     static func ownClient(on tmux: TmuxServer, nonce: String) -> ViewCommandExecutor.Client? {
         guard let value = try? tmux.run(["show-option", "-sqv", ClientMarker.option(nonce: nonce)]),
               let named = ClientMarker.named(by: value),
-              let clients = try? tmux.run(["list-clients", "-F", "#{client_pid} #{client_tty} #{client_control_mode}"]) else { return nil }
-        let attached = clients.split(separator: "\n").contains { $0 == "\(named.pid) \(named.tty) 0" }
+              let clients = try? tmux.run(["list-clients", "-F", "#{client_pid} #{client_name} #{client_control_mode}"]) else { return nil }
+        let control = ClientMarker.isControl(value) ? 1 : 0
+        let attached = clients.split(separator: "\n").contains { $0 == "\(named.pid) \(named.tty) \(control)" }
         return attached ? named : nil
     }
 

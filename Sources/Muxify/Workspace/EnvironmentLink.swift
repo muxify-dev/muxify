@@ -210,6 +210,9 @@ protocol EnvironmentLink: AnyObject {
                          newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String
     /// Whether the link hides tmux's status line when asked (`hideStatusLine`); a Sessions-only link does not.
     var hidesStatusLineWhenAsked: Bool { get }
+    /// A source for a Terminal with native Panes, whose control client is then the App Window's own Client. Nil for a
+    /// link that has none.
+    func paneSource(scheduler: any Scheduler) -> (any PaneSource)?
     /// Marks the App Window's own Client on this Mac's server, or removes the mark with nil.
     func updateLocalClient(_ client: TmuxClient?)
     /// Whether the link hears every change of the server and the records itself and keeps its own Listener, so
@@ -222,6 +225,8 @@ protocol EnvironmentLink: AnyObject {
     func stopListening()
     /// How the attachment ended, for a link whose attachment owns its transport; nil on this Mac.
     var attachmentEnd: AttachmentEnd? { get }
+    /// What `attachmentEnd` has in `closedSnapshot`, read for native Panes, whose Client runs no script.
+    func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void)
     /// The exit status of the Terminal's tmux Client on this Mac, once it exited: 0 after its Session ended or it
     /// detached, 1 after the server was killed. Nil elsewhere.
     var localClientExitStatus: Int? { get }
@@ -390,6 +395,7 @@ extension EnvironmentLink {
     func reportColours(toWindow window: String) {}
     func hideStatusLine(_ hides: Bool) {}
     var hidesStatusLineWhenAsked: Bool { false }
+    func paneSource(scheduler: any Scheduler) -> (any PaneSource)? { nil }
     func probeRepository(_ path: String) async -> RepositoryProbe? { nil }
 }
 
@@ -520,13 +526,23 @@ class TmuxConnectionLink {
                                         hidesStatusLine: hidesStatusLine)
     }
 
+    @MainActor
+    func paneSource(scheduler: any Scheduler) -> (any PaneSource)? {
+        connection?.paneSource(scheduler: scheduler)
+    }
+
     func updateLocalClient(_ client: TmuxClient?) {
         connection?.updateLocalClient(client)
         guard connection?.isOnThisMac == true else { return }
-        ownClient = client.flatMap { $0.isControl || $0.pid <= 0 ? nil : ViewCommandExecutor.Client(tty: $0.tty, pid: $0.pid) }
+        ownClient = client.flatMap { $0.pid <= 0 ? nil : ViewCommandExecutor.Client(tty: $0.name, pid: $0.pid) }
     }
 
     var localClientExitStatus: Int? { connection?.localClientExitStatus }
+
+    func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void) {
+        guard let connection else { return completion(nil) }
+        connection.readClosedSnapshot(completion)
+    }
 
     var attachmentEnd: AttachmentEnd? {
         guard let connection, let remote = connection.remote else { return nil }

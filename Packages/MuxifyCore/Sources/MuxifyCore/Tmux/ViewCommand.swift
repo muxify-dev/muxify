@@ -320,7 +320,7 @@ public struct ViewCommandExecutor {
     /// Refuses a command whose `-c <tty>` no longer names the own Client: the client at that tty must have its pid.
     private func check(_ tty: String) throws {
         guard let ownClient else { return }
-        let clients = try execute(["list-clients", "-F", "#{client_pid} #{client_tty}"])
+        let clients = try execute(["list-clients", "-F", "#{client_pid} #{client_name}"])
         let pid = clients.split(separator: "\n").lazy.compactMap { line -> Int? in
             let fields = line.split(separator: " ", maxSplits: 1)
             guard fields.count == 2, fields[1] == tty else { return nil }
