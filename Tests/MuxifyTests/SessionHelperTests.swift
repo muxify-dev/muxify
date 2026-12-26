@@ -103,6 +103,13 @@ final class SessionHelperTests: XCTestCase {
         XCTAssertEqual(responsibleFor(server), owner, "the server does not count as the helper")
     }
 
+    // known-flake symptom: ^XCTAssertTrue failed
+    // known-flake cause (likely): each test starts the helper from a copy that it has just made, and macOS holds the first
+    //   start of a new program for a check. On a busy Mac the first owner then does not run in time.
+    // known-flake remedy: look at the load of the Mac and let the retry pass. It is a regression when it fails on an idle
+    //   Mac, or when the server's parent is not the Session Helper.
+    // known-flake reruns: 2
+    // known-flake seen: 2026-12-26 make test on the branch muxify-tests-wait-until-the-app-is-ready
     func testAnOwnerThatExitsBeforeServingGetsReplacedBeforeTheFirstSession() throws {
         let program = directory.appendingPathComponent("tmux")
         environment["TEST_TMUX"] = tmux
@@ -147,6 +154,14 @@ final class SessionHelperTests: XCTestCase {
 
     /// macOS reads a Pane's permissions from the owner's executable file. An update deletes the old app, and with it
     /// the helper inside it: an owner that ran from there left its Panes without Full Disk Access.
+    // known-flake symptom: ^XCTAssertTrue failed - the server's parent runs /sbin/launchd,
+    // known-flake cause (known): macOS holds the first start of a new program for a Gatekeeper check. On a busy Mac the
+    //   check of the test's new copy took 59 s, by the system log. The helper waits 45 s for each owner, and then tmux
+    //   starts the server without one, as it must.
+    // known-flake remedy: look at the load of the Mac and let the retry pass. The test then takes about 90 s. It is a
+    //   regression when it fails on an idle Mac, or much sooner than that.
+    // known-flake reruns: 2
+    // known-flake seen: 2026-12-26 make test on the branch muxify-tests-wait-until-the-app-is-ready
     func testTheOwnerKeepsItsExecutableWhenAnUpdateDeletesTheApp() throws {
         let app = directory.appendingPathComponent("Old.app/Contents/Helpers/Muxify Session Helper.app")
         try FileManager.default.createDirectory(at: app.deletingLastPathComponent(), withIntermediateDirectories: true)

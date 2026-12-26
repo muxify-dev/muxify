@@ -220,6 +220,9 @@ final class AppKeysAndVisitsTests: XCTestCase {
         let (window, _) = try agentSession(app, "live-auto-target", topic: "live-auto-target", status: "working", unread: false)
         try await app.show(window)
         try await app.recordsRead()
+        await app.until("the visit's own read did not end, so no row offers Mark Unread") {
+            app.store.canChangeRead(.unread, in: .topic("live-auto-target"))
+        }
         app.palette.open(named: "Go to…", query: "live-auto-target")
         app.palette.act("Mark Unread", on: "topic-live-auto-target")
         await app.until("Mark Unread did not mark the Topic") { (try? app.record("live-auto-target"))??.isUnread == true }

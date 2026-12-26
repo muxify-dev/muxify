@@ -99,10 +99,21 @@ class ChatViewHarness(unittest.TestCase):
             s.act('press', ICON)
         s.wait_rows(lambda rs: s.has('chat-group-9', rs), 'the Chat View shows no Tool group', seconds=30)
 
+    def rows_built_at_rest(self):
+        """How many rows the Chat View has laid out, once that stays the same for three looks. After the rows first
+        show, the Pane can still get its final width, which lays each row out again."""
+        seen = []
+
+        def rest():
+            seen.append(self.s.act('counts')['counts'].get('ChatRow', 0))
+            return seen[-3:] == [seen[-1]] * 3
+        wait(rest, lambda: 'the rows never came to rest: %s' % seen, step=.3)
+        return seen[-1]
+
     @e2e('gesture:text-select')
     def test_a_drag_in_a_row_selects_its_text_and_copy_puts_it_on_the_pasteboard(self):
         rs = self.s.wait_rows(lambda rs: self.s.has('chat-row-8', rs), 'the assistant row did not show')
-        before = self.s.act('counts')['counts'].get('ChatRow', 0)
+        before = self.rows_built_at_rest()
         # From the middle of the row to its upper quarter, past the end of the lines there: a range that spans a line break.
         self.s.act('drag', 'chat-row-8', 'chat-row-8')
         result = self.s.act('copy_selection')
