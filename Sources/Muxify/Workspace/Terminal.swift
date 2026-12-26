@@ -18,6 +18,8 @@ protocol Terminal: NSView {
     var drawsStatusLine: Bool { get }
     /// Makes the view that takes its keys the window's first responder.
     func takeFocus()
+    /// It shows again after a time away: finds out whether its Client still answers.
+    func check()
     /// Ends the program that it runs, if it still runs, and frees what holds it.
     func close()
 }
@@ -63,4 +65,6 @@ extension TerminalSurfaceView: Terminal {
     var clientEnd: AttachmentEnd? { nil }
     var drawsStatusLine: Bool { true }
     func takeFocus() { window?.makeFirstResponder(self) }
+    /// Its Client draws on it without being asked, and SSH ends when its link is dead.
+    func check() {}
 }

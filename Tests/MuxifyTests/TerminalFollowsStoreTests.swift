@@ -54,6 +54,7 @@ final class TerminalFollowsStoreTests: XCTestCase {
 
         try go(to: "a", of: app)
         XCTAssertTrue(app.store.terminal === local, "the visit back shows the kept Local Terminal")
+        XCTAssertEqual([local.checks, host.checks], [1, 0], "only the kept Terminal that shows again finds out whether its Client answers")
         XCTAssertNil(app.store.activeEnvironment)
         await app.until("the Location did not go back to a") { app.store.board.activeTopic == .topic("a") }
         XCTAssertEqual(app.tmux.clients.filter { !$0.isControl }.count, 1, "no second attachment to this Mac")

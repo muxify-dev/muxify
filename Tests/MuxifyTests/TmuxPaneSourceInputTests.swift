@@ -71,8 +71,10 @@ extension TmuxPaneSourceTests {
         try server.run(["bind-key", "-r", "y", "set-option", "-ga", "@ran", "y"])
         try server.run(["bind-key", "-r", "u", "if-shell -F 0 { command-prompt }"])
         await attach(window)
+        await eventually("not all read") { scheduler.pending == 0 }
 
         source.send(.keys([prefix]), to: id)
+        await eventually("no answer about the prefix") { scheduler.pending == 0 }
         scheduler.advance(by: .seconds(101))
         source.send(.keys([key("c")]), to: id)
         await expectTyped("c", in: "first")
@@ -465,7 +467,7 @@ extension TmuxPaneSourceTests {
         link.isUp = false
         XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
         // At once after a client that attached, then after 1 s, then 2 s.
-        await eventually("no try at once") { link.tries == 2 && scheduler.pending == 1 }
+        await eventually("no try at once") { link.tries == 2 && self.waitsToTryAgain }
         source.send(.text("b"), to: first)
         source.send(.keys([key(.enter)]), to: first)
         source.send(.mouse(Data("lost".utf8)), to: first)
@@ -474,7 +476,7 @@ extension TmuxPaneSourceTests {
         scheduler.advance(by: .milliseconds(999))
         XCTAssertEqual(link.tries, 2)
         scheduler.advance(by: .milliseconds(1))
-        await eventually("no second try") { link.tries == 3 && scheduler.pending == 1 }
+        await eventually("no second try") { link.tries == 3 && self.waitsToTryAgain }
         scheduler.advance(by: .milliseconds(1999))
         XCTAssertEqual(link.tries, 3)
 
@@ -501,14 +503,17 @@ extension TmuxPaneSourceTests {
         source.send(.keys([key(.enter)]), to: id)
         link.isUp = false
         XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
-        await eventually("no try at once") { link.tries == 2 && scheduler.pending == 1 }
+        await eventually("no try at once") { link.tries == 2 && self.waitsToTryAgain }
         // Too old to go again by itself.
         scheduler.advance(by: .seconds(40))
         link.isUp = true
-        await eventually("not held") {
-            scheduler.advance(by: .seconds(30))
-            return self.held(on: id) != nil
+        let tries = link.tries
+        await eventually("no new client") {
+            // Not on while the new client attaches: that time is real, and a client that takes long is replaced.
+            if link.tries == tries { scheduler.advance(by: .seconds(1)) }
+            return link.tries > tries
         }
+        await eventually("not held") { self.held(on: id) != nil }
         source.dropHeld(id)
         source.send(.text("z"), to: id)
         await expectTyped("z", in: "first")
@@ -522,7 +527,7 @@ extension TmuxPaneSourceTests {
         await attach(window)
         link.isUp = false
         XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
-        await eventually("no try at once") { link.tries == 2 && scheduler.pending == 1 }
+        await eventually("no try at once") { link.tries == 2 && self.waitsToTryAgain }
 
         try server.run(["kill-server"])
         link.isUp = true
@@ -543,7 +548,7 @@ extension TmuxPaneSourceTests {
         let client = try clientPID()
         link.isUp = false
         XCTAssertEqual(kill(client, SIGKILL), 0)
-        await eventually("no try at once") { link.tries == 2 && scheduler.pending == 1 }
+        await eventually("no try at once") { link.tries == 2 && self.waitsToTryAgain }
 
         source.close()
         events = []
@@ -561,9 +566,10 @@ extension TmuxPaneSourceTests {
     // MARK: -
 
     /// The way to the server, which a test can cut: a client then fails as SSH does. With `deaf`, the first client's
-    /// input or output can stop first, so that tmux never gets a line, or its answer never comes.
-    @MainActor private final class Link {
-        enum Side { case input, output }
+    /// input or output can stop first, so that tmux never gets a line, or its answer never comes. With `.screens`, tmux
+    /// refuses each read of a screen until `mend`.
+    @MainActor final class Link {
+        enum Side { case input, output, screens }
 
         var isUp = true
         var tries = 0
@@ -579,6 +585,8 @@ extension TmuxPaneSourceTests {
             XCTAssertTrue(FileManager.default.createFile(atPath: deaf!, contents: nil))
         }
 
+        func mend() throws { try FileManager.default.removeItem(atPath: deaf!) }
+
         func invocation(_ server: TmuxServer) -> ([String]) throws -> CommandInvocation {
             { [self] arguments in
                 tries += 1
@@ -591,27 +599,31 @@ extension TmuxPaneSourceTests {
                 let script = switch side {
                 case .input: #"exec "$0" "$@" < <(exec 2>/dev/null; \#(filter))"#
                 case .output: #""$0" "$@" | \#(filter)"#
+                case .screens: #"exec "$0" "$@" < <(exec 2>/dev/null; while IFS= read -r line; do [ -e \#(deaf) ] && line=${line//capture-pane/refused}; printf '%s\n' "$line"; done)"#
                 }
                 return CommandInvocation(executable: "/bin/bash", arguments: ["-c", script, real.executable] + real.arguments)
             }
         }
     }
 
-    private func makeSource(scheduler: any Scheduler = SystemScheduler.shared, assumedVersion: String? = nil,
-                            invocation: (([String]) throws -> CommandInvocation)? = nil) {
+    func makeSource(scheduler: any Scheduler = SystemScheduler.shared, assumedVersion: String? = nil,
+                    invocation: (([String]) throws -> CommandInvocation)? = nil) {
         source.close()
         source = TmuxPaneSource(invocation: invocation ?? server.invocation, scheduler: scheduler,
-                                assumedVersion: assumedVersion)
+                                assumedVersion: assumedVersion, report: { [unowned self] in log.append($0) })
         source.onEvent = { [unowned self] in events.append($0) }
     }
 
+    /// The last client is gone, and the next one starts later.
+    private var waitsToTryAgain: Bool { log.last?.contains("the next one starts in") ?? false }
+
     /// A program that keeps each byte it gets in the file `name`.
-    private func reader(_ name: String) -> String {
+    func reader(_ name: String) -> String {
         let path = directory.appendingPathComponent(name).path
         return "stty raw -echo; : > \(path).ready; exec cat > \(path)"
     }
 
-    private func reading(_ name: String, in pane: PaneID) async throws {
+    func reading(_ name: String, in pane: PaneID) async throws {
         let ready = directory.appendingPathComponent("\(name).ready").path
         // Also that the shell became `cat`: a key is held when the program changed under it.
         try await eventually("\(name) does not read yet") {
@@ -619,33 +631,33 @@ extension TmuxPaneSourceTests {
         }
     }
 
-    private func startReader() async throws -> (WindowID, PaneID) {
+    func startReader() async throws -> (WindowID, PaneID) {
         let window = try start(reader("first"))
         let id = try pane(window.rawValue)
         try await reading("first", in: id)
         return (window, id)
     }
 
-    private func splitReader(_ name: String) async throws -> PaneID {
+    func splitReader(_ name: String) async throws -> PaneID {
         let id = try split(reader(name))
         try await reading(name, in: id)
         return id
     }
 
-    private func attach(_ window: WindowID) async {
+    func attach(_ window: WindowID) async {
         source.show(window, columns: 80, rows: 24)
         await eventually("no layout") { self.lastLayout != nil }
     }
 
     /// Waits until the program of `name` has read as much as `text`, which it must be.
-    private func expectTyped(_ text: String, in name: String, file: StaticString = #filePath, line: UInt = #line) async {
+    func expectTyped(_ text: String, in name: String, file: StaticString = #filePath, line: UInt = #line) async {
         let url = directory.appendingPathComponent(name)
         func typed() -> Data { (try? Data(contentsOf: url)) ?? Data() }
         await eventually("\(name) did not read all of it", fail: ignoreTheTimeout) { typed().count >= text.utf8.count }
         XCTAssertEqual(String(decoding: typed(), as: UTF8.self), text, file: file, line: line)
     }
 
-    private func clientPID() throws -> pid_t {
+    func clientPID() throws -> pid_t {
         try XCTUnwrap(pid_t(try server.run(["list-clients", "-F", "#{?client_control_mode,#{client_pid},}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
@@ -677,29 +689,29 @@ extension TmuxPaneSourceTests {
     }
 
     /// One key for each call, with no wait between them, as the Surface with Focus gives them.
-    private func type(_ keys: [TmuxKey], into pane: PaneID) {
+    func type(_ keys: [TmuxKey], into pane: PaneID) {
         keys.forEach { source.send(.keys([$0]), to: pane) }
     }
 
-    private var prefix: TmuxKey { key("b", .control) }
-    private func key(_ character: String, _ modifiers: TmuxKey.Modifiers = []) -> TmuxKey {
+    var prefix: TmuxKey { key("b", .control) }
+    func key(_ character: String, _ modifiers: TmuxKey.Modifiers = []) -> TmuxKey {
         TmuxKey(character: character, modifiers: modifiers)!
     }
-    private func key(_ special: TmuxKey.Special) -> TmuxKey { TmuxKey(special: special)! }
+    func key(_ special: TmuxKey.Special) -> TmuxKey { TmuxKey(special: special)! }
 
     private var screenCommands: [String] {
         events.compactMap { if case .screenCommand(let command, _) = $0 { command } else { nil } }
     }
 
-    private var layouts: Int {
+    var layouts: Int {
         events.filter { if case .layout = $0 { true } else { false } }.count
     }
 
-    private var linkLosses: Int {
+    var linkLosses: Int {
         events.filter { if case .linkLost = $0 { true } else { false } }.count
     }
 
-    private func held(on pane: PaneID) -> HeldKeys? {
+    func held(on pane: PaneID) -> HeldKeys? {
         events.reversed().lazy.compactMap { if case .held(pane, let held) = $0 { .some(held) } else { nil } }.first ?? nil
     }
 }

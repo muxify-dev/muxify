@@ -198,6 +198,10 @@ The app then writes to `~/Library/Logs/Muxify/`:
   sample, and `git_view` records that time the Git View (below); Muxify's own
   messages and the errors the system logged for the app; and the app,
   window, Space, screen and sleep changes.
+- With [Native Panes](configuration.md#native-panes), Muxify's own messages
+  start with `Native Panes: <Environment>:` and tell each start, attach, loss
+  and replacement of a Client, each answer that came late, and each failed read
+  of a Pane or Window. They hold no Pane content and no keys.
 - A record is one line that a program can read: the timestamp, a kind word
   (`minute`, `burst`, `freeze`, `digest`, `git_view` or `limit`), then
   space-separated `key=value` fields. A value holds no spaces, a list is

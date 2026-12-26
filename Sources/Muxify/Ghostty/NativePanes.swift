@@ -86,7 +86,14 @@ final class NativePanes: NSView, Terminal {
     private(set) var activePane: PaneID?
     private var sizeShown: (columns: Int, rows: Int)?
     private var held: [PaneID: HeldKeys] = [:]
-    private var linkLost: String??
+    /// The Panes that wait for their screen for too long, each with why its last read failed.
+    private var late: [PaneID: String?] = [:]
+    private var link = Link.up
+    private enum Link: Equatable {
+        case up, silent, lost(reason: String?)
+
+        var isLost: Bool { if case .lost = self { true } else { false } }
+    }
     private var notices: [NSView] = []
     private(set) var screen: TemporaryClient?
     /// The font size bindings that ran, which a new Surface runs too.
@@ -152,6 +159,8 @@ final class NativePanes: NSView, Terminal {
         window?.makeFirstResponder(screen?.view ?? activeSurface ?? self)
     }
 
+    func check() { source.check() }
+
     func close() {
         guard !closed else { return }
         closed = true
@@ -209,15 +218,22 @@ final class NativePanes: NSView, Terminal {
         switch event {
         case .layout(let layout, let zoomed, let active):
             let first = layoutShown == nil
-            linkLost = nil
+            link = .up
             apply(layout, zoomed: zoomed, active: active)
             if first { onAttach() }
         case .screen(let pane, let data):
             holders[pane]?.surface.write(screen: data)
+            if late.removeValue(forKey: pane) != nil { showNotices() }
+        case .screenLate(let pane, let reason):
+            late[pane] = .some(reason)
+            showNotices()
         case .output(let pane, let data):
             holders[pane]?.surface.write(data)
+        case .silent(let isSilent):
+            link = isSilent ? .silent : .up
+            showNotices()
         case .linkLost(let reason):
-            linkLost = .some(reason)
+            link = .lost(reason: reason)
             showNotices()
         case .held(let pane, let keys):
             held[pane] = keys
@@ -244,6 +260,7 @@ final class NativePanes: NSView, Terminal {
             holder.removeFromSuperview()
             holders[pane] = nil
             held[pane] = nil
+            late[pane] = nil
         }
         // In the layout's order, so that a floating Pane lies over the others. A Pane that stays keeps its Surface.
         for pane in layout.panes where holders[pane.id] == nil {
@@ -359,7 +376,7 @@ final class NativePanes: NSView, Terminal {
     // MARK: - The temporary Client
 
     private func open(_ command: String) {
-        guard linkLost == nil else {
+        guard !link.isLost else {
             return explain("Not opened", "The link to tmux is down")
         }
         guard screen == nil, let delegate = runtimeDelegate,
@@ -389,26 +406,42 @@ final class NativePanes: NSView, Terminal {
     private func showNotices() {
         notices.forEach { $0.removeFromSuperview() }
         notices = []
-        if case .some(let reason) = linkLost {
+        switch link {
+        case .up: break
+        case .silent:
+            add(NativePaneNotice(title: "tmux does not answer", detail: "Muxify connects again if this lasts", id: "native-link-silent"),
+                over: bounds)
+        case .lost(let reason):
             add(NativePaneNotice(title: "Connecting to tmux again…", detail: reason, id: "native-link-lost"), over: bounds)
         }
-        for (pane, keys) in held {
-            guard let holder = holders[pane], !holder.isHidden else { continue }
-            add(NativePaneNotice(title: "Not typed yet: \(keys.summary)", detail: keys.reason.words, id: "native-held",
-                                 send: linkLost == nil ? { [weak self] in self?.source.releaseHeld(pane) } : nil,
-                                 drop: { [weak self] in self?.source.dropHeld(pane) }),
-                over: holder.frame)
+        for (pane, holder) in holders where !holder.isHidden {
+            var free = holder.frame
+            if let keys = held[pane] {
+                free.size.height -= add(NativePaneNotice(title: "Not typed yet: \(keys.summary)", detail: keys.reason.words, id: "native-held",
+                                                         send: !link.isLost ? { [weak self] in self?.source.releaseHeld(pane) } : nil,
+                                                         drop: { [weak self] in self?.source.dropHeld(pane) }),
+                                        over: free)
+            }
+            // The notice about the link says why no Pane gets its screen.
+            if link == .up, let reason = late[pane] {
+                add(NativePaneNotice(title: "Reading the Pane…", detail: reason.map { "The last read failed: \($0)" },
+                                     id: "native-screen-late"), over: free)
+            }
         }
     }
 
-    private func add(_ notice: NativePaneNotice, over frame: CGRect) {
+    /// Shows `notice` at the bottom of `frame`, and returns its height.
+    @discardableResult
+    private func add(_ notice: NativePaneNotice, over frame: CGRect) -> CGFloat {
         let view = NSHostingView(rootView: notice.environment(\.interfaceFontSize, fontSize()))
+        view.identifier = NSUserInterfaceItemIdentifier(notice.id)
         view.sizingOptions = [.intrinsicContentSize]
         let size = view.fittingSize
         view.frame = CGRect(x: frame.midX - min(size.width, frame.width) / 2, y: max(frame.minY, frame.maxY - size.height),
                             width: min(size.width, frame.width), height: size.height)
         addSubview(view)
         notices.append(view)
+        return size.height
     }
 
     /// While the active Pane holds keys, ⌘↩ types them and ⌘⌫ throws them away, before the Pane and the menus get the
@@ -416,7 +449,7 @@ final class NativePanes: NSView, Terminal {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         if hasFocus, let activePane, held[activePane] != nil,
            event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
-            if event.keyCode == 36, linkLost == nil {
+            if event.keyCode == 36, !link.isLost {
                 source.releaseHeld(activePane)
                 return true
             }
