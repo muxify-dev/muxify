@@ -5,10 +5,10 @@ import MuxifyTestSupport
 /// Runs the Pane source against a throwaway tmux server.
 @MainActor
 final class TmuxPaneSourceTests: XCTestCase {
-    private var directory: URL!
-    private var server: TmuxServer!
-    private var source: TmuxPaneSource!
-    private var events: [PaneSourceEvent] = []
+    var directory: URL!
+    var server: TmuxServer!
+    var source: TmuxPaneSource!
+    var events: [PaneSourceEvent] = []
 
     override func setUp() async throws {
         _ = try requireTmux()
@@ -34,6 +34,7 @@ final class TmuxPaneSourceTests: XCTestCase {
         let window = try start("printf 'one\\n'; exec cat")
         let second = try split("printf '\\033[41mtwo\\033[0m\\n'; exec cat")
         let first = try pane("\(window.rawValue).0")
+        try await printed("one", in: first)
         try await printed("two", in: second)
         source.show(window, columns: 100, rows: 30)
         try await eventually("no screen of both Panes") { self.screens(of: first) != [] && self.screens(of: second) != [] }
@@ -235,38 +236,38 @@ final class TmuxPaneSourceTests: XCTestCase {
 
     // MARK: -
 
-    private func start(_ command: String) throws -> WindowID {
+    func start(_ command: String) throws -> WindowID {
         let id = try server.run(["new-session", "-d", "-x", "80", "-y", "24", "-P", "-F", "#{window_id}", command])
         return try XCTUnwrap(WindowID(rawValue: id.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
-    private func split(_ command: String) throws -> PaneID {
+    func split(_ command: String) throws -> PaneID {
         let id = try server.run(["split-window", "-h", "-P", "-F", "#{pane_id}", command])
         return try XCTUnwrap(PaneID(rawValue: id.trimmingCharacters(in: .whitespacesAndNewlines)))
     }
 
-    private func pane(_ target: String) throws -> PaneID {
+    func pane(_ target: String) throws -> PaneID {
         try XCTUnwrap(PaneID(rawValue: try value("#{pane_id}", of: target)))
     }
 
-    private func value(_ format: String, of target: String? = nil) throws -> String {
+    func value(_ format: String, of target: String? = nil) throws -> String {
         try server.run(["display-message", "-p"] + (target.map { ["-t", $0] } ?? []) + [format])
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func printed(_ text: String, in pane: PaneID) async throws {
+    func printed(_ text: String, in pane: PaneID) async throws {
         try await eventually("the Pane did not print \(text)") {
             try self.server.run(["capture-pane", "-p", "-t", pane.rawValue]).contains(text)
         }
     }
 
-    private func screens(of pane: PaneID) -> [String] {
+    func screens(of pane: PaneID) -> [String] {
         events.compactMap { if case .screen(pane, let data) = $0 { String(decoding: data, as: UTF8.self) } else { nil } }
     }
 
     /// What the Pane's Surface got since its last screen, that screen first. Its bytes are joined before they are read
     /// as text, as one output can end in the middle of a character.
-    private func text(of pane: PaneID) -> String {
+    func text(of pane: PaneID) -> String {
         var bytes = Data()
         for event in events {
             switch event {
@@ -278,13 +279,13 @@ final class TmuxPaneSourceTests: XCTestCase {
         return String(decoding: bytes, as: UTF8.self)
     }
 
-    private var lastLayout: (layout: WindowLayout, zoomed: PaneID?, active: PaneID)? {
+    var lastLayout: (layout: WindowLayout, zoomed: PaneID?, active: PaneID)? {
         events.reversed().lazy.compactMap {
             if case .layout(let layout, let zoomed, let active) = $0 { (layout, zoomed, active) } else { nil }
         }.first
     }
 
-    private var ends: [String?] {
+    var ends: [String?] {
         events.compactMap { if case .ended(let reason) = $0 { .some(reason) } else { nil } }
     }
 }

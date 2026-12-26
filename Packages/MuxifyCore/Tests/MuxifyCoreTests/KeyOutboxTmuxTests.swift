@@ -88,8 +88,8 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
 
     /// Sends the line of `batch` and returns the Pane's mark after it.
     @discardableResult
-    private func send(_ batch: KeyBatch, keyTables: Bool = true) throws -> PaneMark? {
-        let replies = try XCTUnwrap(client).run(outbox.line(for: batch, keyTables: keyTables))
+    private func send(_ batch: KeyBatch, runsBinding: Bool = false) throws -> PaneMark? {
+        let replies = try XCTUnwrap(client).run(outbox.line(for: batch, runsBinding: runsBinding))
         return replies.last.flatMap(PaneMark.init)
     }
 
@@ -115,67 +115,50 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
         try tmux("bind-key", "d", "split-window", "-d", "exec sleep 600")
         _ = try attach()
         let batch = put(.keys([prefix, TmuxKey(character: "d")!]), for: first)
-        try send(batch)
+        try send(batch, runsBinding: true)
         try eventually("the binding did not run") { try panes() == 2 }
-        try send(batch)
+        try send(batch, runsBinding: true)
         try send(put(keys("z"), for: first))
         try expect("first", "z")
         XCTAssertEqual(try panes(), 2)
     }
 
-    func testAKeyWhoseClientDiedAfterThePrefixReachesTheProgram() throws {
-        let first = try pane("first")
-        try tmux("bind-key", "d", "split-window", "-d", "exec sleep 600")
-        _ = try attach()
-        try send(put(.keys([prefix]), for: first))
-        _ = try attach()
-        try send(put(keys("d"), for: first))
-        try expect("first", "d")
-        XCTAssertEqual(try panes(), 1, "so a prefix and its key are one Batch")
-    }
-
-    func testAKeyForAPaneThatIsNotActiveTypesNothingAndTheNumberShowsIt() throws {
-        let first = try pane("first")
+    func testABindingForAPaneThatIsNotActiveDoesNotRunAndTheNumberShowsIt() throws {
+        _ = try pane("first")
         let second = try pane("second", split: true)
-        let control = try attach()
-        _ = try control.run("send-keys -K x")
-        try expect("first", "x")
+        try tmux("bind-key", "-n", "a", "set-option", "-ga", "@ran", "a")
+        _ = try attach()
 
         let batch = put(keys("a"), for: second)
-        XCTAssertEqual(try send(batch)?.number, 0)
+        XCTAssertEqual(try send(batch, runsBinding: true)?.number, 0)
         try tmux("select-pane", "-t", second.rawValue)
+        XCTAssertEqual(try send(batch, runsBinding: true)?.number, batch.number)
+        try eventually("the binding did not run") { try tmux("show-options", "-gqv", "@ran") == "a" }
+    }
+
+    func testATypedKeyReachesItsPaneAlsoWhileAnotherIsActive() throws {
+        _ = try pane("first")
+        let second = try pane("second", split: true)
+        _ = try attach()
+        let batch = put(keys("a"), for: second)
         XCTAssertEqual(try send(batch)?.number, batch.number)
-        try expect("first", "x")
         try expect("second", "a")
+        try expect("first", "")
     }
 
     func testABatchDoesNotPassOneThatTmuxSkipped() throws {
-        let first = try pane("first")
+        _ = try pane("first")
         let second = try pane("second", split: true)
+        try tmux("bind-key", "-n", "a", "set-option", "-ga", "@ran", "a")
         _ = try attach()
         let skipped = put(keys("a"), for: second)
         let next = put(keys("b"), for: second)
-        try send(skipped)
-        try tmux("select-pane", "-t", second.rawValue)
+        try send(skipped, runsBinding: true)
         XCTAssertEqual(try send(next)?.number, 0)
-        try send(skipped)
+        try tmux("select-pane", "-t", second.rawValue)
+        try send(skipped, runsBinding: true)
         XCTAssertEqual(try send(next)?.number, next.number)
-        try expect("second", "ab")
-        try expect("first", "")
-        XCTAssertNotEqual(first, second)
-    }
-
-    func testABindingThatSelectsAnotherPaneActsBeforeTheNextLineIsJudged() throws {
-        let first = try pane("first")
-        _ = try pane("second", split: true)
-        let control = try attach()
-        let away = put(.keys([prefix, TmuxKey(character: "o")!]), for: first)
-        let late = put(keys("a"), for: first)
-        let replies = try control.run(outbox.line(for: away, keyTables: true) + "\n" + outbox.line(for: late, keyTables: true))
-        XCTAssertEqual(replies.last.flatMap(PaneMark.init)?.number, away.number)
-        try tmux("send-keys", "-t", "0:0.1", "-l", "z")
-        try expect("second", "z")
-        try expect("first", "")
+        try expect("second", "b")
     }
 
     func testMouseBytesReachAPaneThatIsNotActive() throws {
@@ -232,18 +215,6 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
             all += text
             try expect("first", all)
         }
-    }
-
-    func testATextAndNamesReachThePaneWithoutKeyTablesToo() throws {
-        let first = try pane("first")
-        _ = try attach()
-        var all = ""
-        for text in texts {
-            try send(put(.text(text), for: first), keyTables: false)
-            all += text
-        }
-        try send(put(keys(";", "'", "-", "\\"), for: first), keyTables: false)
-        try expect("first", all + ";'-\\")
     }
 
     func testEachCharacterKeyReachesThePaneByName() throws {
