@@ -8,6 +8,8 @@ final class SurfaceSearchTests: NativePanesTestCase {
     private let source = FakePaneSource()
     private let finder = PaneFinder()
     private var sentToTmux: [ViewCommand] = []
+    private var lines = ""
+    private var screenOfLines: Data { Data(("\u{1b}c" + lines).utf8) }
     private let left = PaneID(rawValue: "%1")!, right = PaneID(rawValue: "%2")!
 
     override func setUp() async throws {
@@ -15,8 +17,8 @@ final class SurfaceSearchTests: NativePanesTestCase {
         try show(source, window: WindowID(rawValue: "@1"))
         try layout(active: left)
         // 300 lines of which three match.
-        let lines = (1...300).map { $0 % 100 == 0 ? "needle \($0)" : "line \($0)" }.joined(separator: "\r\n")
-        source.onEvent(.screen(left, Data(("\u{1b}c" + lines).utf8)))
+        lines = (1...300).map { $0 % 100 == 0 ? "needle \($0)" : "line \($0)" }.joined(separator: "\r\n")
+        source.onEvent(.screen(left, screenOfLines))
         await eventually("no lines") { self.screen(self.surfaces[0]).contains("needle 300") }
         finder.windowID = { "@1" }
         finder.surfaceSearch = { [weak self] in { self?.panes.search($0) } }
@@ -57,6 +59,20 @@ final class SurfaceSearchTests: NativePanesTestCase {
         finder.close()
         await eventually("the newest output does not show") { self.screen(self.surfaces[0]).contains("needle 300") }
         XCTAssertEqual(sentToTmux, [])
+    }
+
+    func testTheSearchGoesOnInTheScreenThatFollowsAResize() async throws {
+        finder.show()
+        finder.findQuery = "needle"
+        await waitFor(.match(index: 0, total: 3))
+        finder.findNext()
+        await waitFor(.match(index: 1, total: 3))
+        source.onEvent(.screen(left, screenOfLines))
+        // The place of the current match is gone with the old lines, so the search starts at the newest one again.
+        await waitFor(.match(index: 0, total: 3))
+        finder.findNext()
+        await waitFor(.match(index: 1, total: 3))
+        await eventually("the Pane did not scroll") { self.screen(self.surfaces[0]).contains("needle 200") }
     }
 
     func testEachNewQueryHasItsOwnCurrentMatch() async throws {

@@ -728,6 +728,9 @@ With it on:
 - The wheel scrolls the lines of the Pane under the pointer, and a drag selects
   in that Pane only. A Pane starts with the last 2,000 lines that tmux keeps.
   Copy mode has the older ones.
+- After a Pane changes its size, as when the one beside it closes, Muxify reads
+  the Pane from tmux again before it shows more output. The Pane then has the
+  last 2,000 lines again and shows the newest ones, and a selection is gone.
 - Find in Pane marks the matches in the Pane itself, and ignores capitals. A Pane
   with more than 2,000 lines, or with a full-screen program over older lines,
   shows them in copy mode instead, so that no match is missed.

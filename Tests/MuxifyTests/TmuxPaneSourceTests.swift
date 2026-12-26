@@ -97,7 +97,7 @@ final class TmuxPaneSourceTests: XCTestCase {
 
         source.show(window, columns: 90, rows: 20)
         await eventually("tmux did not take the size") { self.lastLayout.map { [$0.layout.columns, $0.layout.rows] } == [90, 20] }
-        XCTAssertEqual(screens(of: first), [], "a Pane that stayed got a second screen")
+        await eventually("no screen at the new size") { !self.screens(of: first).isEmpty }
 
         events = []
         source.show(other, columns: 90, rows: 20)
@@ -119,8 +119,15 @@ final class TmuxPaneSourceTests: XCTestCase {
         try await eventually("no screen of the new Pane") { self.text(of: second).contains("new") }
         guard case .layout(let split, _, _) = events.first else { return XCTFail("no layout first: \(events)") }
         XCTAssertEqual(split.panes.map(\.id), [first, second])
-        XCTAssertEqual(screens(of: first), [], "a Pane that stayed got a second screen")
+        try await eventually("no screen of the Pane that the split made smaller") { !self.screens(of: first).isEmpty }
         try await eventually("the new Pane is not the active one") { self.lastLayout?.active == second }
+
+        events = []
+        try server.run(["select-pane", "-t", first.rawValue])
+        try await eventually("the first Pane is not the active one") { self.lastLayout?.active == first }
+        try server.run(["select-pane", "-t", second.rawValue])
+        try await eventually("the new Pane is not the active one again") { self.lastLayout?.active == second }
+        XCTAssertEqual(screens(of: first) + screens(of: second), [], "a Pane that kept its size got a second screen")
 
         try server.run(["resize-pane", "-Z", "-t", second.rawValue])
         try await eventually("no Zoom") { self.lastLayout?.zoomed == second }
