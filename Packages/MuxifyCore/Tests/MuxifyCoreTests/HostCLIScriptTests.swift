@@ -169,6 +169,13 @@ final class HostCLIScriptTests: XCTestCase {
         XCTAssertEqual(try versionLine(installed), published)
     }
 
+    // known-flake symptom: The tmux command timed out
+    // known-flake cause (guess): the script starts programs that the test has just written, and macOS holds the first
+    //   start of a new program for a check. On a busy Mac this can take longer than the 10 s that the command may run (#334).
+    // known-flake remedy: look at the load of the Mac and let the retry pass. It is a regression when it fails on an idle
+    //   Mac, or with another message than the timeout.
+    // known-flake reruns: 2
+    // known-flake seen: 2026-12-26 make test on the branch muxify-tests-wait-until-the-app-is-ready
     func testOneInsideAMuxifyAppIsSkipped() throws {
         for shell in shells {
             try reset()
