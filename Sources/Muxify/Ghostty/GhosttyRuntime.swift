@@ -182,6 +182,17 @@ final class GhosttyRuntime {
         }
     }
 
+    /// For tests, after their last Surface: libghostty reads the process's environment again with each config, from
+    /// where it lay at `start`, and crashes when a later test has changed it. The app changes it only before `start`.
+    func stop() {
+        guard let app else { return }
+        self.app = nil
+        ghostty_app_free(app)
+        if let config { ghostty_config_free(config) }
+        config = nil
+        theme = nil
+    }
+
     func tick() {
         guard let app else { return }
         ghostty_app_tick(app)

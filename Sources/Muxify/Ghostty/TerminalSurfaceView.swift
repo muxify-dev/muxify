@@ -2,9 +2,19 @@ import AppKit
 import GhosttyKit
 import MuxifyCore
 
+/// Where a Surface's output comes from, and where its input goes.
+enum SurfaceIO {
+    /// Ghostty runs the command on a PTY. Nil starts it in the home folder.
+    case program(command: String, workingDirectory: String?)
+    /// The app gives the output with `write`. `onInput` gets, on the main thread, what the Surface would write to a
+    /// program: keys, mouse reports, pastes, focus reports and the answers to a program's queries.
+    case app(onInput: (Data) -> Void)
+}
+
 /// An NSView that hosts one libghostty surface. libghostty attaches its own
-/// Metal layer to this view and runs the PTY; we only forward input, size,
-/// scale and focus. Input handling follows Ghostty's own macOS SurfaceView.
+/// Metal layer to this view and runs the PTY, if the Surface has a program; we
+/// forward input, size, scale and focus. Input handling follows Ghostty's own
+/// macOS SurfaceView.
 final class TerminalSurfaceView: NSView {
     private(set) var surface: ghostty_surface_t?
     weak var delegate: GhosttyRuntimeDelegate?
@@ -26,15 +36,17 @@ final class TerminalSurfaceView: NSView {
     private var displaySync: Scheduled?
     private let scheduler: any Scheduler
     private(set) var isHandlingKeyDown = false
+    /// The bytes of an `.app` Surface; nil for a program's.
+    private let bytes: SurfaceBytes?
 
     static func from(_ userdata: UnsafeMutableRawPointer?) -> TerminalSurfaceView? {
         guard let userdata else { return nil }
         return Unmanaged<TerminalSurfaceView>.fromOpaque(userdata).takeUnretainedValue()
     }
 
-    init?(command: String, workingDirectory: String?, delegate: GhosttyRuntimeDelegate,
-          scheduler: any Scheduler = SystemScheduler.shared) {
+    init?(io: SurfaceIO, delegate: GhosttyRuntimeDelegate, scheduler: any Scheduler = SystemScheduler.shared) {
         self.scheduler = scheduler
+        bytes = if case .app(let onInput) = io { SurfaceBytes(onInput: onInput) } else { nil }
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         self.delegate = delegate
         guard let app = GhosttyRuntime.shared.app else { return nil }
@@ -48,6 +60,21 @@ final class TerminalSurfaceView: NSView {
         config.scale_factor = Double(NSScreen.main?.backingScaleFactor ?? 2)
         config.context = GHOSTTY_SURFACE_CONTEXT_WINDOW
 
+        switch io {
+        case .program(let command, let workingDirectory):
+            surface = Self.programSurface(app, config, running: command, in: workingDirectory)
+        case .app:
+            surface = bytes?.makeSurface(app, config)
+        }
+        guard surface != nil else { return nil }
+        observeDisplays()
+        updateColorScheme()
+        registerForDraggedTypes(GhosttyInput.dropTypes)
+    }
+
+    private static func programSurface(_ app: ghostty_app_t, _ config: ghostty_surface_config_s, running command: String,
+                                       in workingDirectory: String?) -> ghostty_surface_t? {
+        var config = config
         // libghostty otherwise appends Contents/MacOS and points GHOSTTY_BIN_DIR
         // there. That folder holds only the app, so the tmux client, and a
         // server it starts, would not have the bundled CLI.
@@ -60,7 +87,7 @@ final class TerminalSurfaceView: NSView {
             ghostty_env_var_s(key: UnsafePointer(strings[$0 * 2]), value: UnsafePointer(strings[$0 * 2 + 1]))
         }
         let cwd = workingDirectory ?? NSHomeDirectory()
-        surface = command.withCString { commandPtr in
+        return command.withCString { commandPtr in
             cwd.withCString { cwdPtr in
                 config.command = commandPtr
                 config.working_directory = cwdPtr
@@ -71,10 +98,6 @@ final class TerminalSurfaceView: NSView {
                 }
             }
         }
-        guard surface != nil else { return nil }
-        observeDisplays()
-        updateColorScheme()
-        registerForDraggedTypes(GhosttyInput.dropTypes)
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -83,7 +106,16 @@ final class TerminalSurfaceView: NSView {
         windowObservers.forEach { NotificationCenter.default.removeObserver($0) }
         displayObservers.forEach { $0.center.removeObserver($0.token) }
         displaySync?.cancel()
-        if let surface { ghostty_surface_free(surface) }
+        guard let surface else { return }
+        bytes?.close()
+        ghostty_surface_free(surface)
+    }
+
+    /// Gives an `.app` Surface output to show, after all that it got before. For the main thread, and only for `.app`:
+    /// a program's Surface takes none. It returns before the Surface has read the bytes, unless much waits to be read.
+    /// After `close()` it does nothing.
+    func write(_ output: Data) {
+        bytes?.write(output)
     }
 
     /// Frees the libghostty surface (kills the PTY child if still running).
@@ -91,6 +123,7 @@ final class TerminalSurfaceView: NSView {
         guard let surface else { return }
         self.surface = nil
         displaySync?.cancel()
+        bytes?.close()
         ghostty_surface_free(surface)
     }
 
