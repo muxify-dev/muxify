@@ -49,6 +49,7 @@ extension TopicRecord {
             fields["window_id"] = .string(window.id)
             fields["directory"] = .string(window.path)
             fields["name"] = .string(window.name)
+            fields["automatic_name"] = window.hasAutomaticName ? .bool(true) : nil
             fields["pane_count"] = nil
             fields["start_command"] = .string(window.startCommand)
             fields["browser_tabs"] = .array(window.storedBrowser.tabURLs.map(JSONValue.string))

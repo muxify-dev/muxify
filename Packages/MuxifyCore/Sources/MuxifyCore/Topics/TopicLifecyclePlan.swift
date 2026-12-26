@@ -124,6 +124,8 @@ public struct TopicReopening: Hashable {
 
     public struct Window: Hashable {
         public let name: String
+        /// tmux or Muxify chose the name, so the Window can follow the title of its Agent again.
+        public var hasAutomaticName = false
         public let directory: String
         public let browser: StoredBrowser
         /// tmux `#{window_layout}`, nil for a Window with one Pane or a record from before Panes were remembered.
@@ -203,7 +205,7 @@ public struct TopicReopening: Hashable {
     static func windows(of session: JSONValue, directory: String, choice: Choice) -> [Window] {
         let saved = session["windows"]?.array ?? []
         guard choice == .reopen, !saved.isEmpty else {
-            return [Window(name: "shell", directory: directory, browser: StoredBrowser(), layout: nil,
+            return [Window(name: "shell", hasAutomaticName: true, directory: directory, browser: StoredBrowser(), layout: nil,
                            panes: [Pane(directory: directory, isActive: true, start: .shell)])]
         }
         return saved.map { window($0, directory: directory) }
@@ -285,7 +287,7 @@ public struct TopicReopening: Hashable {
         let panes = (window["panes"]?.array).flatMap { $0.isEmpty ? nil : $0.map { Self.pane($0, directory: windowDirectory) } }
             ?? [Pane(directory: windowDirectory, isActive: true, start: agent(window).map(Pane.Start.agent) ?? .shell)]
         let layout = window["layout"]?.string
-        return Window(name: window["name"]?.string ?? "shell", directory: windowDirectory,
+        return Window(name: window["name"]?.string ?? "shell", hasAutomaticName: window["automatic_name"] == .bool(true), directory: windowDirectory,
                       browser: StoredBrowser(tabURLs: tabs, activeTab: active, layout: PanelLayout(shown: shown)),
                       layout: panes.count > 1 && layout?.isEmpty == false ? layout : nil, panes: panes)
     }
@@ -379,6 +381,9 @@ extension TopicReopenPlan {
                 }
             } else {
                 commands.append(.tmux(["new-window", "-d", "-a", "-t", windowTarget, "-c", first, "-n", window.name]))
+            }
+            if window.hasAutomaticName {
+                commands.append(.tmux(["set-option", "-w", "-t", windowTarget, Tmux.automaticNameOption, window.name]))
             }
             commands.append(.tmux(window.browser.setOptionArgs(windowID: windowTarget)))
             commands += panes(of: window, target: windowTarget)
