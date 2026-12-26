@@ -1,8 +1,8 @@
 import MuxifyCore
 import SwiftUI
 
-/// The bar over a Terminal View whose Pane's Approval a Chat View holds elsewhere, on this Mac or on another client. While
-/// the hook holds it, the terminal shows no dialog, so the bar says where the Approval is and gives it back with "Answer
+/// The bar over a Pane in its Terminal View whose Approval a Chat View holds elsewhere, on this Mac or on another client.
+/// While the hook holds it, the terminal shows no dialog, so the bar says where the Approval is and gives it back with "Answer
 /// here". It floats where Find in Pane does (ADR 0051), so the Panes keep their size.
 struct ApprovalBar: View {
     let approval: Approval

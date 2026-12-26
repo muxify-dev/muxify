@@ -77,8 +77,12 @@ _Avoid_: previous Window, back, last-visited Window
 One split of a Window, laid out by tmux.
 _Avoid_: split, terminal
 
+**Chat View**:
+The view of one Pane that shows its Agent's conversation as a chat, in the Pane's place, where the Terminal View of the Pane shows its terminal. Each Pane has its own, so several can show at once; the active Pane's takes the keys.
+_Avoid_: chat panel, chat window
+
 **Pane Controls**:
-The buttons at the top right of the Pane under the pointer: Chat View, Zoom, split right, split down and Close. Each one acts on its own Pane, active or not.
+The buttons at the top right of the Pane under the pointer: Chat View, Zoom, split right, split down and Close. Each one acts on its own Pane, active or not. On a Pane that shows its Chat View they lie below the Chat View's top line, and the first one shows the Terminal View.
 _Avoid_: Pane toolbar, Pane header, hover menu
 
 **Client**:

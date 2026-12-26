@@ -103,7 +103,7 @@ struct MenuCommand {
                  enabled: store?.canToggleBench == true) { store?.toggleBenchPresentation() },
             item(store?.currentGitView?.isOpen == true ? "Hide Git View" : "Show Git View", keybinds.firstTrigger(for: .toggleGitView),
                  enabled: store.map { $0.selectedWindow != nil && $0.gitViewRefusal == nil } ?? false) { store?.toggleGitView() },
-            item(store?.chatPane != nil ? "Show Terminal View" : "Show Chat View", keybinds.firstTrigger(for: .toggleChatView),
+            item(store?.activeChatPane != nil ? "Show Terminal View" : "Show Chat View", keybinds.firstTrigger(for: .toggleChatView),
                  enabled: store?.chatOfferedPane != nil) { store?.toggleChatView() },
             .separator,
         ] + config.commandPalettes.map { palette in

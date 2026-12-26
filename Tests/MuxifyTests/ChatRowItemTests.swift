@@ -51,7 +51,7 @@ final class ChatRowItemTests: XCTestCase {
     func testANoticeRowOpensToItsResultAtAPressAndACompactionIsAMarkerLine() throws {
         let notice = Entry.Notice(status: "completed", summary: #"Agent "Find callers" completed"#, toolUses: 33, durationMs: 555_586)
         let summary = ConversationEntry(entry: Entry(index: 2, at: nil, role: .user, text: "what came before", meta: .compactSummary, turn: 1))
-        let list = ChatListContainer(chatView: ChatView(windowID: "@1"))
+        let list = ChatListContainer(chatView: ChatView(paneID: "%1"))
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
         list.show([entry(0, .user, "go"), entry(1, .notice, "Parse is called from 3 files.", notice: notice), summary],
                   [Marker(before: 2, kind: .compacted)], subagents: nil, pending: [], of: "a", fontSize: 13)
@@ -76,7 +76,7 @@ final class ChatRowItemTests: XCTestCase {
     /// A tool call and its result are one row, closed with the call's summary; a press opens it to the result and closes it again.
     @MainActor
     func testAToolCallAndItsResultAreOneClosedRowThatAPressOpensToTheResult() throws {
-        let list = ChatListContainer(chatView: ChatView(windowID: "@1"))
+        let list = ChatListContainer(chatView: ChatView(paneID: "%1"))
         list.frame = NSRect(x: 0, y: 0, width: 500, height: 400)
         list.show([entry(0, .user, "go"), entry(1, .toolCall, #"{"command":"ls -la"}"#, tool: "Bash", call: "c1"),
                    entry(2, .toolResult, "result-of-ls.txt", tool: "Bash", call: "c1")],

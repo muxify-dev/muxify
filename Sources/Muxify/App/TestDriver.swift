@@ -1022,10 +1022,10 @@ enum TestDriver {
     private static var hovered: [(owner: NSResponder, area: NSTrackingArea, window: NSWindow)] = []
 
     /// Puts the pointer on the element, or on the screen point `at` when it has one, for the views under it, without
-    /// moving the real pointer: each tracking area that the last `hover` entered gets a synthesized exited event, and each tracking area under the new point an
-    /// entered and a moved event. A SwiftUI window has one tracking area for all its views, and a moved event alone
-    /// does not end the hover of the view the pointer left, so the pointer leaves and comes back, and `onHover`
-    /// follows.
+    /// moving the real pointer: each tracking area that the last `hover` entered gets a synthesized exited event, and
+    /// each tracking area under the new point an entered and a moved event. A SwiftUI window has one tracking area for
+    /// all its views, and a moved event alone does not end the hover of the view the pointer left, so the pointer leaves
+    /// and comes back, and `onHover` follows.
     private static func hover(_ target: String, at: [Double]?) -> Bool {
         let element = { (dump().first { $0.row["accessibilityIdentifier"] == target }?.object
                              .value(forKey: "accessibilityFrame") as? NSValue)?.rectValue }
@@ -1053,13 +1053,13 @@ enum TestDriver {
             }
             view = current.superview
         }
-        // A tracking view behind a row lets the row take clicks, so it is outside the hit-test path.
+        // A tracking view behind a row or a Chat View lets that take clicks, so it is outside the hit-test path.
         func collect(_ view: NSView) {
             let local = view.convert(point, from: nil)
             guard !view.isHidden, view.visibleRect.contains(local) else { return }
-            if let region = view as? SidebarHoverView, region.bounds.contains(local) {
-                for area in region.trackingAreas where area.owner === region {
-                    entered.append((region, area, window))
+            if view is SidebarHoverView || view is TerminalHostView, view.bounds.contains(local) {
+                for area in view.trackingAreas where area.owner === view && !entered.contains(where: { $0.area === area }) {
+                    entered.append((view, area, window))
                 }
             }
             for child in view.subviews { collect(child) }

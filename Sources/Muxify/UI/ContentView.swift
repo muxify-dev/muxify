@@ -396,6 +396,8 @@ private struct ConfigProblemsBanner: View {
         .padding(10)
         // A maximum, so in a narrower App Window the banner takes the width there is.
         .frame(maxWidth: fontSize(560))
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { store.configBanner = $0 }
+        .onDisappear { store.configBanner = nil }
         .chrome(theme: theme, material: .popover)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
@@ -451,12 +453,13 @@ private struct FocusMarker: View {
     }
 }
 
-private struct TerminalArea: View {
+struct TerminalArea: View {
     let store: WorkspaceStore
     @Environment(\.colorScheme) private var systemColorScheme
     @Environment(\.interfaceFontSize) private var fontSize
-    /// Where the Find bar or the "Answer here" bar is, while one shows.
-    @State private var barFrame = CGRect.zero
+    /// Where the Find bar is, and where each Pane's "Answer here" bar is, while they show.
+    @State private var findFrame = CGRect.zero
+    @State private var barFrames: [String: CGRect] = [:]
 
     var body: some View {
         ZStack {
@@ -475,17 +478,24 @@ private struct TerminalArea: View {
                 .background(Color(nsColor: .windowBackgroundColor))
                 .accessibilityIdentifier("empty-no-topic")
             }
-            if store.paneFinder.isShown, store.terminal != nil, !store.showsPage {
-                findBar
-                PaneControlsOverlay(store: store, bar: barFrame)
-            } else if let held = store.heldApproval, store.terminal != nil {
-                ApprovalBar(approval: held, answering: store.answeringHere, failure: store.currentChatView?.answerFailures[held.id],
-                            answerHere: store.answerHere, onFrame: { barFrame = $0 }, space: Self.space)
-                PaneControlsOverlay(store: store, bar: barFrame)
-            } else {
-                PaneControlsOverlay(store: store, bar: nil)
+            // Under the bars and the controls, which float on the Panes.
+            ForEach(store.chatPanes, id: \.id) { pane in
+                if let chatView = store.chatView(of: pane) {
+                    ChatViewPanel(chatView: chatView).modifier(PanePlace(frame: store.chatFrame(of: pane)))
+                }
             }
-            if store.chatPane != nil, let chatView = store.currentChatView { ChatViewPanel(chatView: chatView) }
+            // Find searches the active Pane's terminal, which a Chat View covers.
+            if store.paneFinder.isShown, store.activeChatPane == nil, store.terminal != nil, !store.showsPage {
+                findBar
+                PaneControlsOverlay(store: store) { _ in findFrame }
+            } else if store.terminal != nil {
+                ForEach(store.heldApprovals, id: \.pane.id) { held in
+                    approvalBar(held.pane, held.approval)
+                }
+                PaneControlsOverlay(store: store) { pane in
+                    store.heldApprovals.contains { $0.pane.id == pane.id } ? barFrames[pane.id] : nil
+                }
+            }
             if let gitView = store.currentGitView {
                 GitViewOverlay(gitView: gitView, config: store.config.gitView, placement: .terminal)
             }
@@ -493,7 +503,16 @@ private struct TerminalArea: View {
         .coordinateSpace(name: Self.space)
     }
 
-    private static let space = "terminal-area"
+    static let space = "terminal-area"
+
+    private func approvalBar(_ pane: TmuxPane, _ approval: Approval) -> some View {
+        let chatView = store.chatView(of: pane)
+        return ApprovalBar(approval: approval, answering: chatView?.answering.contains(approval.id) == true,
+                           failure: chatView?.answerFailures[approval.id], answerHere: { chatView?.answerHere() },
+                           onFrame: { barFrames[pane.id] = $0; store.paneOverlays[pane.id] = $0 }, space: Self.space)
+            .modifier(PanePlace(frame: store.chatFrame(of: pane)))
+            .onDisappear { store.paneOverlays[pane.id] = nil }
+    }
 
     /// Find in Pane floats over the Terminal's top right corner, so the Panes keep their size (ADR 0051). Its width is a
     /// maximum, so over a narrower Terminal the bar takes the width there is.
@@ -507,7 +526,8 @@ private struct TerminalArea: View {
         .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("terminal-find-bar")
-        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { barFrame = $0 }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.space)) } action: { findFrame = $0; store.paneOverlays["find"] = $0 }
+        .onDisappear { store.paneOverlays["find"] = nil }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }
@@ -608,6 +628,18 @@ private struct TerminalArea: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: store.theme?.background ?? .windowBackgroundColor))
         .environment(\.colorScheme, store.theme.map { $0.isDark ? .dark : .light } ?? systemColorScheme)
+    }
+}
+
+/// Puts a view over a Pane's place in the Terminal's place; with no place, over all of it.
+private struct PanePlace: ViewModifier {
+    let frame: CGRect?
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: frame?.width, height: frame?.height)
+            .offset(x: frame?.minX ?? 0, y: frame?.minY ?? 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
 

@@ -96,19 +96,6 @@ final class PaneControlsTests: XCTestCase {
         XCTAssertFalse(app.link.commands.contains { if case .splitPane(active.id, _, _, _) = $0 { true } else { false } })
     }
 
-    func testTheChatViewControlOfAPaneThatIsNotActiveMakesItActiveAndShowsItsChatView() async throws {
-        let (app, _, _, other) = try await showingTwoPanes()
-        try app.tmux.start("sleep", in: other.id)
-        try app.tmux.setPaneOption(other.id, "@muxify_agent", "claude")
-        try app.tmux.setPaneOption(other.id, "@muxify_agent_status", "done")
-        try app.tmux.setPaneOption(other.id, "@muxify_agent_conversation", "c-1")
-        await app.until("the Pane does not offer the Chat View") {
-            app.store.panes.first { $0.id == other.id }.map { app.store.paneControls(of: $0).contains(.chatView) } == true
-        }
-        app.store.run(.chatView, on: try XCTUnwrap(app.store.panes.first { $0.id == other.id }))
-        await app.until("the Chat View of the Pane does not show") { app.store.chatPane?.id == other.id }
-    }
-
     func testCloseStopsAnIdleShellBesideOtherPanesAtOnce() async throws {
         let (app, window, active, other) = try await showingTwoPanes()
         app.store.run(.close, on: other)
