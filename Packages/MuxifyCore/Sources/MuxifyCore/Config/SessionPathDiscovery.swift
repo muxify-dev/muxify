@@ -158,23 +158,23 @@ public enum SessionPathDiscovery {
             }
         }
         var sessionPaths: [SessionPath] = []
-        var repositoryFolders: [Folder] = []
+        var taken = FolderSet()
+        var repositoryFolders = FolderSet()
         let ordered = found.enumerated().sorted { ($0.element.root, $0.element.path) < ($1.element.root, $1.element.path) }.map(\.element)
         // git gives real paths. A checkout that the script also found under a root takes that root's spelling.
         let resolver = FolderResolver.known(ordered.filter { roots.indices.contains($0.root) }.map(\.folder))
         let folderAliases = Dictionary(aliases.map { (resolver.folder(expand($0.key, home: home)), $0.value) }, uniquingKeysWith: { first, _ in first })
-        let mainRepositories = ordered.filter(\.isMainRepository).map(\.folder)
+        let mainRepositories = FolderSet(ordered.filter(\.isMainRepository).map(\.folder))
         for entry in ordered where roots.indices.contains(entry.root) {
-            guard !sessionPaths.contains(where: { $0.folder == entry.folder }),
-                  !repositoryFolders.contains(where: { $0.contains(entry.folder) }) else { continue }
+            guard !repositoryFolders.holds(entry.folder) else { continue }
             // A linked Worktree whose repository was also found is a row of that SessionPath, whichever sorts first.
             if entry.kind != "directory", !entry.isMainRepository, let main = entry.mainCheckout,
-               mainRepositories.contains(where: { $0.contains(main) }) { continue }
+               mainRepositories.holds(main) { continue }
             let layout = RepositoryLayout(kind: entry.kind, worktrees: RepositoryLayout.parse(worktreeList: entry.worktrees.joined(separator: "\n"), resolver: resolver))
-            if entry.kind != "directory" { repositoryFolders += [entry.folder] + layout.worktrees.map(\.folder) }
+            if entry.kind != "directory" { ([entry.folder] + layout.worktrees.map(\.folder)).forEach { repositoryFolders.insert($0) } }
             let name = entry.path.split(separator: "/").suffix(roots[entry.root].displayDepth)
                 .map { SessionPath.sessionName(String($0)) }.joined(separator: "/")
-            guard !name.isEmpty else { continue }
+            guard !name.isEmpty, taken.insert(entry.folder) else { continue }
             sessionPaths.append(SessionPath(folder: entry.folder, name: name, alias: folderAliases[entry.folder], layout: layout))
         }
         return sessionPaths
@@ -184,8 +184,9 @@ public enum SessionPathDiscovery {
     /// folder that is, or is inside, a repository the same run found is left out: discovery reads a new folder
     /// there as that repository's subfolder. The first root to find a folder names it.
     public static func parents(in output: String, roots: [SessionPathRoot]) -> [SessionPathParent] {
-        let repositoryFolders = sessionPaths(in: output, roots: roots, aliases: [:]).filter { $0.layout != .directory }
-            .flatMap { [$0.folder] + $0.layout.worktrees.map(\.folder) }
+        let repositoryFolders = FolderSet(sessionPaths(in: output, roots: roots, aliases: [:]).filter { $0.layout != .directory }
+            .flatMap { [$0.folder] + $0.layout.worktrees.map(\.folder) })
+        var taken = FolderSet()
         var root = 0
         var parents: [SessionPathParent] = []
         for line in output.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -194,8 +195,7 @@ public enum SessionPathDiscovery {
             case "R" where fields.count == 2: root = Int(fields[1]) ?? root
             case "P" where fields.count == 4:
                 let folder = Folder(path: fields[1], real: fields[2])
-                guard roots.indices.contains(root), !parents.contains(where: { $0.folder == folder }),
-                      !repositoryFolders.contains(where: { $0.contains(folder) }) else { continue }
+                guard roots.indices.contains(root), !repositoryFolders.holds(folder), taken.insert(folder) else { continue }
                 parents.append(SessionPathParent(folder: folder, rootIndex: root, namePattern: fields[3].isEmpty ? nil : fields[3]))
             default: continue
             }

@@ -135,17 +135,48 @@ final class WorkspaceStore {
         }
         // A closed remote master cannot run the look; the last saved one shows.
         guard link.isOnThisMac || (isLinked && terminal != nil) else { done?(); return }
-        send({ try await $0.sessionPathOutput(roots: roots, arguments: arguments) }) { result in
+        // A look over thousands of folders takes seconds of every core, and each palette asks for one. So the asks that
+        // come during a look share one look after it, which also finds a folder made since the first one started. A
+        // caller that waits for the end does not share.
+        let look = SessionPathLook(roots: roots, aliases: aliases, generation: generation)
+        if done == nil, look == sessionPathLook {
+            looksForSessionPathsAgain = true
+            return
+        }
+        sessionPathLook = look
+        looksForSessionPathsAgain = false
+        send({ link -> (output: String, sessionPaths: [SessionPath], parents: [SessionPathParent])? in
+            guard let output = try await link.sessionPathOutput(roots: roots, arguments: arguments) else { return nil }
+            return await Task.detached(priority: .userInitiated) {
+                (output, SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases),
+                 SessionPathDiscovery.parents(in: output, roots: roots))
+            }.value
+        }) { [weak self] result in
+            defer { self?.sessionPathLookEnded(look) }
             switch result {
-            case .success(let output?):
-                DispatchQueue.global(qos: .utility).async { cache.save(output, for: arguments) }
-                found(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases),
-                      SessionPathDiscovery.parents(in: output, roots: roots))
+            case .success(let look?):
+                DispatchQueue.global(qos: .utility).async { cache.save(look.output, for: arguments) }
+                found(look.sessionPaths, look.parents)
             case .success(nil): break
             case .failure(let error): Diagnostics.report("SessionPaths: \(error)")
             }
             done?()
         }
+    }
+
+    /// The look for SessionPaths that runs now. A look of an earlier `generation` never answers.
+    private struct SessionPathLook: Equatable {
+        let roots: [SessionPathRoot]
+        let aliases: [String: String]
+        let generation: UUID
+    }
+    @ObservationIgnored private var sessionPathLook: SessionPathLook?
+    @ObservationIgnored private var looksForSessionPathsAgain = false
+
+    private func sessionPathLookEnded(_ look: SessionPathLook) {
+        guard sessionPathLook == look else { return }
+        sessionPathLook = nil
+        if looksForSessionPathsAgain { refreshSessionPaths() }
     }
 
     @ObservationIgnored private lazy var sessionPathRowsCache = ObservedCache { [unowned self] in
@@ -1542,7 +1573,8 @@ final class WorkspaceStore {
         let configStore = self.configStore
         Task {
             guard let output = try? await link.sessionPathOutput(roots: roots, arguments: arguments) else { return }
-            configStore.updateSessionPaths(SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases), foundFor: config)
+            let found = await Task.detached { SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases) }.value
+            configStore.updateSessionPaths(found, foundFor: config)
         }
     }
 
@@ -2006,7 +2038,7 @@ final class WorkspaceStore {
     }
 
     @ObservationIgnored let terminalHost = TerminalHostView()
-    @ObservationIgnored private let configStore: ConfigStore
+    @ObservationIgnored let configStore: ConfigStore
     @ObservationIgnored private var browsers: [String: Browser] = [:]
     /// The read that had started when each Window's Browser was made. A read that started before that lists the Windows
     /// tmux had then, so it can leave out the Window of a Browser that an agent's `open` made for a new Window meanwhile.

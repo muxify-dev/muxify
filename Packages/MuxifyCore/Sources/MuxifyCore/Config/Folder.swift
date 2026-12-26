@@ -72,7 +72,9 @@ private func relative(_ path: String, to folder: String) -> String? {
 /// so it maps the path through the folders that discovery found there, whose real paths that machine gave.
 public enum FolderResolver: Sendable {
     case local
-    case known([Folder])
+    case indexed(KnownFolders)
+
+    public static func known(_ folders: [Folder]) -> FolderResolver { .indexed(KnownFolders(folders)) }
 
     /// A Remote Environment's resolver: its SessionPaths' folders and their Worktrees' folders, as discovery found them.
     public static func remote(_ sessionPaths: [SessionPath]) -> FolderResolver {
@@ -84,16 +86,57 @@ public enum FolderResolver: Sendable {
     public func folder(_ path: String) -> Folder {
         switch self {
         case .local: return .local(path)
-        case .known(let folders):
-            let path = Folder.lexical(path)
-            let matches = folders.flatMap { known in
-                [relative(path, to: known.path).map { (length: known.path.count, folder: Folder(path: path, real: joined(known.real, $0))) },
-                 relative(path, to: known.real).map { (length: known.real.count, folder: Folder(path: joined(known.path, $0), real: path)) }]
-                    .compactMap { $0 }
+        case .indexed(let known): return known.folder(path)
+        }
+    }
+}
+
+/// Folders of one machine by both of their spellings, so that a look for the one that holds a path takes one step for
+/// each part of the path, not one for each folder. A Config can find thousands of folders, and discovery looks up each
+/// Worktree among all of them.
+public struct KnownFolders: Sendable {
+    /// Each spelling, with its folder and whether it is the shown one. The first folder with a spelling keeps it.
+    private var spellings: [String: (folder: Folder, isShown: Bool)] = [:]
+
+    init(_ folders: [Folder]) {
+        spellings.reserveCapacity(folders.count * 2)
+        for folder in folders {
+            for (spelling, isShown) in [(folder.path, true), (folder.real, false)] where !spelling.isEmpty && spellings[spelling] == nil {
+                spellings[spelling] = (folder, isShown)
             }
-            return matches.max { $0.length < $1.length }?.folder ?? Folder(path: path, real: path)
         }
     }
 
+    fileprivate func folder(_ path: String) -> Folder {
+        let path = Folder.lexical(path)
+        for holder in ancestors(of: path) {
+            guard let known = spellings[holder], let rest = relative(path, to: holder) else { continue }
+            return known.isShown ? Folder(path: path, real: joined(known.folder.real, rest)) : Folder(path: joined(known.folder.path, rest), real: path)
+        }
+        return Folder(path: path, real: path)
+    }
+
     private func joined(_ folder: String, _ rest: String) -> String { rest.isEmpty || folder == "/" ? folder + rest : folder + "/" + rest }
+}
+
+/// A set of folders that tells whether one of them holds a folder, in one step for each part of its path.
+struct FolderSet {
+    private var reals: Set<String> = []
+
+    init(_ folders: [Folder] = []) { folders.forEach { insert($0) } }
+
+    /// Whether the folder was not in the set yet.
+    @discardableResult
+    mutating func insert(_ folder: Folder) -> Bool { reals.insert(folder.real).inserted }
+
+    /// True when a folder of the set is `folder` or a folder above it, as `Folder.contains` says.
+    func holds(_ folder: Folder) -> Bool { !folder.real.isEmpty && ancestors(of: folder.real).contains(where: reals.contains) }
+}
+
+/// `path` and each folder above it, nearest first: `/a/b`, `/a`, `/`.
+private func ancestors(of path: String) -> UnfoldFirstSequence<String> {
+    sequence(first: path) { below in
+        guard below != "/", let slash = below.lastIndex(of: "/") else { return nil }
+        return slash == below.startIndex ? "/" : String(below[..<slash])
+    }
 }
