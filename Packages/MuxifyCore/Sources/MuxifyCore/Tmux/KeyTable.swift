@@ -72,6 +72,9 @@ public struct KeyTable: Equatable, Sendable {
         prefixes.contains(key.name) || binding(key.name, "root") != nil
     }
 
+    /// Whether the root table takes every key, also one that no one types.
+    public var bindsAnyKey: Bool { tables["root"]?["Any"] != nil }
+
     private func binding(_ key: String, _ table: String) -> Binding? {
         tables[table]?[key] ?? tables[table]?["Any"]
     }
