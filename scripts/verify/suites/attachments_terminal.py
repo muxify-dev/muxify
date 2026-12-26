@@ -57,9 +57,8 @@ exec /bin/sh -c "$command"
         sandbox.debug_host_cli = False
         sandbox.tmux('new-session', '-d', '-s', 'attachments', '/bin/sh')
         sandbox.launch(args=('-selectedEnvironment', 'Fixture', '-sidebarVisible', 'YES'))
-        cls.tty = wait(lambda: next((line.split('|')[1] for line in sandbox.tmux(
-            'list-clients', '-F', '#{client_control_mode}|#{client_tty}').splitlines()
-            if line.startswith('0|')), None), 'remote Client did not attach')
+        cls.tty = wait(lambda: next((name for name, in sandbox.terminal_clients('#{client_name}')), None),
+                       'remote Client did not attach')
         sandbox.wait_rows(lambda rows: any(r.get('accessibilityIdentifier') == 'client-input' for r in rows),
                           'Client actions missing')
         # The window falls back to Sessions only once the Host Server fails to start; the checks begin after it.

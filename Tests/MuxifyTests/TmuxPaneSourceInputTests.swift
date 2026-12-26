@@ -39,7 +39,7 @@ extension TmuxPaneSourceTests {
         await eventually("the binding did not run") { (try? self.value("#{window_panes}")) == "2" }
 
         source.send(.keys([prefix, key(":")]), to: id)
-        XCTAssertEqual(screenCommands, ["command-prompt"])
+        await eventually("the screen binding was not told") { self.screenCommands == ["command-prompt"] }
         source.send(.keys([key("z")]), to: id)
         await expectTyped("z", in: "first")
     }
@@ -82,8 +82,206 @@ extension TmuxPaneSourceTests {
         source.send(.keys([key("y")]), to: id)
         await eventually("the binding did not repeat") { (try? self.value("#{@ran}")) == "yyy" }
         source.send(.keys([key("u")]), to: id)
-        XCTAssertEqual(screenCommands.count, 1)
+        await eventually("the repeated key did not run its binding") { self.screenCommands.count == 1 }
         await expectTyped("c", in: "first")
+    }
+
+    func testKeysTypedRightAfterABindingGoToThePaneThatItMadeActive() async throws {
+        let (window, first) = try await startReader()
+        _ = try await splitReader("second")
+        try server.run(["select-pane", "-t", first.rawValue])
+        await attach(window)
+
+        type([prefix, key("o")] + "hello".map { key(String($0)) } + [key(.up), key(.enter)], into: first)
+        await expectTyped("hello\u{1b}[A\r", in: "second")
+        await expectTyped("", in: "first")
+        XCTAssertNil(held(on: first))
+    }
+
+    func testKeysTypedRightAfterABindingThatWaitsOrChangesNothingOrFailsKeepTheirPaneAndOrder() async throws {
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "s", "run-shell", "sleep 0.3"])
+        try server.run(["bind-key", "n", "set-option", "-ga", "@ran", "n"])
+        try server.run(["bind-key", "f", "select-pane", "-t", "nowhere:9"])
+        await attach(window)
+
+        type([key("a"), prefix, key("s"), key("b"), prefix, key("n"), key("c"), prefix, key("f"), key("d")], into: id)
+        source.send(.text("paste"), to: id)
+        await expectTyped("abcdpaste", in: "first")
+        XCTAssertEqual(try value("#{@ran}"), "n")
+        XCTAssertNil(held(on: id))
+    }
+
+    func testKeysTypedRightAfterABindingGoToTheWindowOrThePaneThatItLeaves() async throws {
+        let (window, first) = try await startReader()
+        let second = try await splitReader("second")
+        try server.run(["bind-key", "c", "new-window", reader("new")])
+        try server.run(["bind-key", "x", "kill-pane"])
+        let onEvent = source.onEvent
+        source.onEvent = { [unowned self] event in
+            onEvent(event)
+            if case .windowChanged(let window) = event { source.show(window, columns: 80, rows: 24) }
+        }
+        await attach(window)
+
+        type([prefix, key("x"), key("a"), prefix, key("c")], into: second)
+        await expectTyped("a", in: "first")
+        let new = directory.appendingPathComponent("new.ready").path
+        await eventually("no new Window") { FileManager.default.fileExists(atPath: new) }
+        type([key("b"), prefix, key("p"), key("c")], into: try XCTUnwrap(lastLayout?.active))
+        await expectTyped("b", in: "new")
+        await expectTyped("ac", in: "first")
+        XCTAssertNil(held(on: first))
+    }
+
+    func testAClickAfterABindingTakesTheKeysAfterItOnly() async throws {
+        let (window, first) = try await startReader()
+        _ = try await splitReader("second")
+        try server.run(["select-pane", "-t", first.rawValue])
+        await attach(window)
+
+        type([prefix, key("o"), key("a")], into: first)
+        source.select(first)
+        type([key("b")], into: first)
+        await expectTyped("a", in: "second")
+        await expectTyped("b", in: "first")
+    }
+
+    func testKeysAfterABindingWhoseAnswerNeverComesWaitBehindItWhenTheLinkBreaks() async throws {
+        let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .input)
+        makeSource(invocation: link.invocation(server))
+        let (window, first) = try await startReader()
+        _ = try await splitReader("second")
+        try server.run(["select-pane", "-t", first.rawValue])
+        await attach(window)
+
+        link.cut()
+        type([prefix, key("o"), key("a"), key("b")], into: first)
+        XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
+
+        await eventually("not held: \(String(describing: held(on: first)))") {
+            self.held(on: first) == HeldKeys(reason: .riskyKeys, inputs: [.keys([self.prefix, self.key("o")]),
+                                                                          .keys([self.key("a")]), .keys([self.key("b")])])
+        }
+        await expectTyped("", in: "second")
+    }
+
+    func testKeysTypedAsAScreenClosesGoToThePaneInOrder() async throws {
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "p", "command-prompt", "-p", "name", "set-option -g @named '%%'"])
+        try server.run(["bind-key", "t", "choose-tree"])
+        try server.run(["bind-key", "m", "display-menu", "choose", "c", "choose-tree", "mark", "k", "set-option -g @marked 1"])
+        openScreens()
+        await attach(window)
+
+        // The Client has not even started when the first of these come.
+        type([prefix, key("p")] + "ab".map { key(String($0)) } + [key(.enter), key("1")], into: id)
+        await expectTyped("1", in: "first")
+        XCTAssertEqual(try value("#{@named}"), "ab")
+        type([prefix, key("t"), key(.down), key(.up), key("q"), key("2"), key(.up)], into: id)
+        await expectTyped("12\u{1b}[A", in: "first")
+        // An item that opens another screen, and a screen right after a screen.
+        type([prefix, key("m"), key("c"), key("q"), key("3"), prefix, key("m"), key("k"), key("4")], into: id)
+        await expectTyped("12\u{1b}[A34", in: "first")
+        XCTAssertEqual(try value("#{@marked}"), "1")
+        try await eventually("a Client stayed") { try self.server.run(["list-clients"]).split(separator: "\n").count == 1 }
+        XCTAssertNil(held(on: id))
+        XCTAssertFalse(try server.run(["show-options", "-s"]).contains("@muxify-screen"))
+    }
+
+    func testTheKeyThatClosesAPromptThatDoesNotWaitDoesNotReachTheProgram() async throws {
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "p", "command-prompt", "-b", "-p", "name", "set-option -g @named '%%'"])
+        openScreens()
+        await attach(window)
+
+        var typed = ""
+        for round in 0..<20 {
+            type([prefix, key("p")] + "ab\(round % 10)".map { key(String($0)) } + [key(.enter), key(String(round % 10))], into: id)
+            typed += String(round % 10)
+            await expectTyped(typed, in: "first")
+            XCTAssertEqual(try value("#{@named}"), "ab\(round % 10)")
+        }
+    }
+
+    func testKeysTypedAfterAChoiceGoToTheSessionThatWasChosen() async throws {
+        let (window, id) = try await startReader()
+        try server.run(["new-session", "-d", "-s", "other", reader("other")])
+        let ready = directory.appendingPathComponent("other.ready").path
+        await eventually("no other Session") { FileManager.default.fileExists(atPath: ready) }
+        try server.run(["bind-key", "t", "choose-tree", "-s", "-f", "#{==:#{session_name},other}"])
+        openScreens()
+        await attach(window)
+
+        type([prefix, key("t"), key(.enter)] + "next".map { key(String($0)) }, into: id)
+        await expectTyped("next", in: "other")
+        await expectTyped("", in: "first")
+    }
+
+    func testKeysForAScreenWhoseClientNeverRanWaitForTheHuman() async throws {
+        let (window, id) = try await startReader()
+        openScreens { _ in CommandInvocation(executable: "/usr/bin/false", arguments: []) }
+        await attach(window)
+
+        type([prefix, key(":"), key("a"), key(.enter)], into: id)
+        await eventually("not held") {
+            self.held(on: id) == HeldKeys(reason: .notTyped, inputs: [.keys([self.key("a")]), .keys([self.key(.enter)])])
+        }
+        await expectTyped("", in: "first")
+    }
+
+    func testAScreenThatClosesWhileTheLinkIsDownLeavesNoClient() async throws {
+        let link = Link()
+        makeSource(invocation: link.invocation(server))
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "t", "choose-tree"])
+        openScreens()
+        await attach(window)
+        type([prefix, key("t")], into: id)
+        try await eventually("no chooser") { try self.value("#{pane_mode}", of: id.rawValue) == "tree-mode" }
+        try await eventually("no Client") { try self.server.run(["list-clients"]).split(separator: "\n").count == 2 }
+
+        link.isUp = false
+        XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
+        await eventually("the link is not lost") { self.linkLosses == 1 }
+        type([key("x")], into: id)
+        XCTAssertEqual(held(on: id), HeldKeys(reason: .notTyped, inputs: [.keys([key("x")])]))
+        try server.run(["send-keys", "-t", id.rawValue, "q"])
+        link.isUp = true
+        try await eventually("the Client stayed", timeout: 15) {
+            try self.server.run(["list-clients", "-F", "#{client_control_mode}"]) == "1\n"
+        }
+        await expectTyped("", in: "first")
+    }
+
+    func testAProgramMayWriteTheClipboardOnlyWhileTmuxsOptionIsOn() async throws {
+        let (window, _) = try await startReader()
+        await attach(window)
+        XCTAssertFalse(source.programsMayCopy, "tmux's default lets no program")
+        for value in ["on", "off", "on", "external"] {
+            try server.run(["set-option", "-s", "set-clipboard", value])
+            await eventually("the source did not follow \(value)") { self.source.programsMayCopy == (value == "on") }
+        }
+    }
+
+    func testANameInTmuxsStreamRunsNoCommand() async throws {
+        let ran = directory.appendingPathComponent("ran").path
+        // A line that the text of a Pane could make: it closes the quotes of the command that follows the Client.
+        let forge = #"{ print; fflush() } /^%client-session-changed/ { client = $2 } /^%pane-mode-changed/ && client "#
+            + #"{ print "%client-session-changed " client " $0\047\t;run-shell\t\047touch\t\#(ran)"; fflush() }"#
+        makeSource(invocation: { [server] arguments in
+            let real = try server!.invocation(arguments)
+            return CommandInvocation(executable: "/bin/bash", arguments: ["-c", #""$0" "$@" | awk "$FORGE""#.replacingOccurrences(
+                of: "$FORGE", with: forge.replacingOccurrences(of: "$", with: "\\$").replacingOccurrences(of: "\"", with: "\\\"")),
+                                                                       real.executable] + real.arguments)
+        })
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "t", "choose-tree"])
+        openScreens()
+        await attach(window)
+        type([prefix, key("t"), key(.down), key("q"), key("x")], into: id)
+        await expectTyped("x", in: "first")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: ran))
     }
 
     func testAnOlderTmuxGetsEachKeyInTheProgram() async throws {
@@ -93,6 +291,17 @@ extension TmuxPaneSourceTests {
         XCTAssertTrue(source.limits.contains(.noKeyTables))
         source.send(.keys([prefix, key("d")]), to: id)
         await expectTyped("\u{2}d", in: "first")
+    }
+
+    func testAnOlderTmuxOpensNoMenuAndTheNextKeyGoesToThePane() async throws {
+        makeSource(assumedVersion: "3.7")
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "m", "display-menu", "item", "k", "set-option -g @marked 1"])
+        await attach(window)
+        source.send(.keys([prefix, key("m"), key("a")]), to: id)
+        await expectTyped("a", in: "first")
+        XCTAssertEqual(screenCommands, [])
+        XCTAssertTrue(events.contains(.missing(.noMenus, version: "3.7")))
     }
 
     func testAKeyTypedRightAfterASelectGoesToThatPane() async throws {
@@ -415,7 +624,39 @@ extension TmuxPaneSourceTests {
     }
 
     private func clientPID() throws -> pid_t {
-        try XCTUnwrap(pid_t(try server.run(["list-clients", "-F", "#{client_pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
+        try XCTUnwrap(pid_t(try server.run(["list-clients", "-F", "#{?client_control_mode,#{client_pid},}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
+    }
+
+    /// Does what the owner does: shows the Window that tmux moved to, and runs the temporary Client of each screen
+    /// command, on a terminal of its own.
+    private func openScreens(_ terminal: ((CommandInvocation) -> CommandInvocation)? = nil) {
+        let onEvent = source.onEvent
+        source.onEvent = { [unowned self] event in
+            onEvent(event)
+            if case .windowChanged(let window) = event { source.show(window, columns: 80, rows: 24) }
+            guard case .screenCommand(let command, _) = event, let real = source.openScreen(for: command)?.invocation else { return }
+            let invocation = terminal?(real)
+                ?? CommandInvocation(executable: "/usr/bin/script", arguments: ["-q", "/dev/null", real.executable] + real.arguments)
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: invocation.executable)
+            process.arguments = invocation.arguments
+            process.environment = ProcessInfo.processInfo.environment.merging(["TERM": "xterm-256color"]) { $1 }
+            process.environment?["TMUX"] = nil
+            // Open for as long as the Client runs: at an end, `script` types one into it.
+            let input = Pipe()
+            process.standardInput = input
+            process.standardOutput = FileHandle.nullDevice
+            process.terminationHandler = { [weak self] _ in
+                withExtendedLifetime(input) {}
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.source.screenClosed() } }
+            }
+            do { try process.run() } catch { XCTFail("no Client: \(error)") }
+        }
+    }
+
+    /// One key for each call, with no wait between them, as the Surface with Focus gives them.
+    private func type(_ keys: [TmuxKey], into pane: PaneID) {
+        keys.forEach { source.send(.keys([$0]), to: pane) }
     }
 
     private var prefix: TmuxKey { key("b", .control) }

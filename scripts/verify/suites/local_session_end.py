@@ -47,11 +47,8 @@ exec /bin/sh -c "$command"
         self.ensure_app()
 
     def client(self):
-        """The tty of the Terminal's Client, and its Session."""
-        def attached():
-            listed = self.s.tmux_ok('list-clients', '-F', '#{client_control_mode}|#{client_tty}|#{session_name}').stdout
-            return next((line.split('|')[1:] for line in listed.splitlines() if line.startswith('0|')), None)
-        return wait(attached, 'the Terminal\'s Client is not attached')
+        """The name of the Terminal's Client, and its Session."""
+        return wait(lambda: next(iter(self.s.terminal_clients('#{client_name}', '#{session_name}')), None), 'the Terminal\'s Client is not attached')
 
     def stop_app(self):
         if self.s.pid is not None and alive(self.s.pid):
@@ -79,8 +76,7 @@ exec /bin/sh -c "$command"
         self.client()
 
     def attached(self):
-        listed = self.s.tmux_ok('list-clients', '-F', '#{client_control_mode}').stdout.split()
-        return '0' in listed
+        return bool(self.s.terminal_clients())
 
     def assert_detach_keeps_the_session(self, shown):
         """Detaches the Terminal's Client, and waits until the app shows `shown` and opens no other Session."""
@@ -88,8 +84,7 @@ exec /bin/sh -c "$command"
         self.s.tmux('detach-client', '-t', tty)
         wait(lambda: any(r.get('accessibilityValue') == shown for r in self.s.rows()), 'the app does not show the detach')
         time.sleep(scaled(3))  # absence: the app attaches no Client to another Session after the detach.
-        clients = self.s.tmux_ok('list-clients', '-F', '#{client_control_mode}').stdout.split()
-        self.assertNotIn('0', clients, 'a detach opened another Session')
+        self.assertEqual(self.s.terminal_clients(), [], 'a detach opened another Session')
         self.assertTrue(alive(self.s.pid), 'a detach closed Muxify')
 
     @e2e('journey:session-end')
@@ -120,7 +115,7 @@ exec /bin/sh -c "$command"
             self.assertTrue(alive(self.s.pid), 'a stopped server closed Muxify')
         with self.subTest('the last Local Session ends: Muxify quits'):
             self.ensure_app()
-            self.close_the_last_session(self.open_alone('journey-last'))
+            self.close_the_last_session(self.open_alone('journey-last'), 'tmux server is not running')
         with self.subTest('a Remote detach keeps the Session and opens no other, and Retry attaches again'):
             self.ensure_app('Fixture')
             self.s.tmux('new-session', '-d', '-s', 'journey-remote-other', '/bin/sh')
@@ -141,15 +136,20 @@ exec /bin/sh -c "$command"
             self.s.wait_rows(
                 lambda rs: self.s.row('header-session-name', rs).get('accessibilityValue') == 'journey-remote-last',
                 lambda: 'the app does not show journey-remote-last: it shows %s' % self.s.row('header-session-name'))
-            self.close_the_last_session(window)
+            self.close_the_last_session(window, 'The tmux server ended.')
 
-    def close_the_last_session(self, window):
-        """Kills every other Session, then the last Window of the Session left, and waits until Muxify quits."""
+    def close_the_last_session(self, window, stopped):
+        """Kills every other Session, then the last Window of the Session left, and waits until Muxify quits. With native
+        Panes this looks like a kill-server, so Muxify stays and shows `stopped`."""
         session = self.s.tmux('display-message', '-p', '-t', window, '#{session_name}')
         for other in self.s.tmux('list-sessions', '-F', '#{session_name}').split():
             if other != session:
                 self.s.tmux('kill-session', '-t', '=' + other)
         self.s.tmux('kill-window', '-t', window)
+        if os.environ.get('MUXIFY_VERIFY_NATIVE_PANES') == '1':
+            wait(lambda: any(r.get('accessibilityValue') == stopped for r in self.s.rows()), 'the app does not show that tmux stopped')
+            self.assertTrue(alive(self.s.pid), 'the end of the last Session closed Muxify')
+            return
         wait(lambda: not alive(self.s.pid), 'Muxify did not close after the last Session closed', 20)
 
 

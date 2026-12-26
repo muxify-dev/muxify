@@ -146,6 +146,38 @@ final class RemoteTmuxTests: XCTestCase {
         withExtendedLifetime((terminalInput, otherInput)) {}
     }
 
+    /// The control client of native Panes writes its own marker, and no Mac is left to clear it when the link broke.
+    func testTheMarkerOfAControlClientGoesWithItButNotThatOfALaterOne() throws {
+        _ = try requireTmux()
+        let host = try TestRemoteHost()
+        defer { withExtendedLifetime(host) {} }
+        _ = try host.raw(["new-session", "-d", "-s", "main", "-c", host.home.path])
+        let ssh = try RemoteSSH(environment: RemoteEnvironment(name: "test", host: "unused", username: "unused"),
+                                temporaryDirectory: host.root.url)
+        func marker() -> String { (try? host.raw(["show-option", "-sqv", ssh.markerOption]))?.trimmingCharacters(in: .newlines) ?? "" }
+        let command = try XCTUnwrap(ssh.command(["-N", "-C", "attach-session", "-t", "main"]).arguments.last)
+        for later in [false, true] {
+            let client = Process(), input = Pipe()
+            client.executableURL = URL(fileURLWithPath: "/bin/sh")
+            client.arguments = ["-c", command]
+            client.environment = host.environment
+            client.standardInput = input
+            client.standardOutput = FileHandle.nullDevice
+            try client.run()
+            defer { host.stop(client) }
+            input.fileHandleForWriting.write(Data("set-option -sF \(ssh.markerOption) '#{client_pid}\(Tmux.separator)#{client_name}'\n".utf8))
+            eventually("no marker") { !marker().isEmpty }
+            let other = "1\(Tmux.separator)client-1"
+            if later { _ = try host.raw(["set-option", "-s", ssh.markerOption, other]) }
+
+            try input.fileHandleForWriting.close()
+            eventually("the client did not end") { !client.isRunning }
+
+            XCTAssertEqual(client.terminationStatus, 0)
+            XCTAssertEqual(marker(), later ? other : "")
+        }
+    }
+
     func testMissingMasterCannotFallBackToAnIndependentSshConnection() throws {
         let root = try TestDirectory()
         defer { withExtendedLifetime(root) {} }

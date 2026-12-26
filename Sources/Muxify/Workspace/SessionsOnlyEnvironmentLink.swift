@@ -40,7 +40,7 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
 
     private func followTerminal(in snapshot: TmuxSnapshot) {
         let tty = snapshot.ownClientTTY
-        tmuxEvents.follow(client: tty, session: snapshot.clients.first { $0.tty == tty && !$0.isControl }?.sessionID)
+        tmuxEvents.follow(client: tty, session: snapshot.clients.first { $0.name == tty }?.sessionID)
     }
 
     func startListening() {

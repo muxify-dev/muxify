@@ -1,0 +1,340 @@
+import AppKit
+import GhosttyKit
+import MuxifyTestSupport
+import XCTest
+@testable import MuxifyCore
+
+/// `NativePanes` with real Ghostty Surfaces, on no screen.
+@MainActor
+class NativePanesTestCase: XCTestCase {
+    let delegate = NativePanesDelegate()
+    var panes: NativePanes!
+    var hosting: NSWindow!
+
+    override func setUp() async throws {
+        _ = NSApplication.shared
+        GhosttyRuntime.shared.start(ghosttyConfigFile: nil, theme: nil)
+    }
+
+    override func tearDown() async throws {
+        panes?.close()
+        panes = nil
+        hosting = nil
+    }
+
+    override class func tearDown() {
+        MainActor.assumeIsolated { GhosttyRuntime.shared.stop() }
+        super.tearDown()
+    }
+
+    func show(_ source: any PaneSource, window: WindowID?) throws {
+        panes = try XCTUnwrap(NativePanes(source: source, window: window, delegate: delegate, scheduler: SystemScheduler.shared))
+        delegate.panes = panes
+        hosting = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled],
+                           backing: .buffered, defer: false)
+        hosting.isReleasedWhenClosed = false
+        hosting.contentView = NSView(frame: NSRect(x: 0, y: 0, width: 800, height: 500))
+        panes.frame = hosting.contentView!.bounds
+        hosting.contentView!.addSubview(panes)
+    }
+
+    /// The Surfaces of the Panes on the screen, from left to right.
+    var surfaces: [TerminalSurfaceView] {
+        descendants(of: panes).compactMap { $0 as? TerminalSurfaceView }
+            .filter { $0.accessibilityIdentifier() == "native-pane" && !$0.isHiddenOrHasHiddenAncestor }
+            .sorted { $0.convert(NSPoint.zero, to: panes).x < $1.convert(NSPoint.zero, to: panes).x }
+    }
+
+    func descendants(of view: NSView) -> [NSView] {
+        view.subviews + view.subviews.flatMap { descendants(of: $0) }
+    }
+
+    func press(_ view: NSView, keyCode: UInt16, characters: String, modifiers: NSEvent.ModifierFlags = []) {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 1, windowNumber: 0, context: nil,
+            characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode)
+        else { return XCTFail("no event") }
+        view.keyDown(with: event)
+    }
+
+    func screen(_ view: TerminalSurfaceView) -> String {
+        guard let surface = view.surface else { return "" }
+        let selection = ghostty_selection_s(
+            top_left: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_TOP_LEFT, x: 0, y: 0),
+            bottom_right: ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_BOTTOM_RIGHT, x: 0, y: 0),
+            rectangle: false)
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, selection, &text) else { return "" }
+        defer { ghostty_surface_free_text(surface, &text) }
+        return text.text.map { String(decoding: UnsafeRawBufferPointer(start: $0, count: Int(text.text_len)), as: UTF8.self) } ?? ""
+    }
+}
+
+final class NativePanesTests: NativePanesTestCase {
+    private let source = FakePaneSource()
+    private let window = WindowID(rawValue: "@1")!
+    private let left = PaneID(rawValue: "%1")!, right = PaneID(rawValue: "%2")!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        try show(source, window: window)
+    }
+
+    /// Two Panes side by side that fill the size that was asked for, the left one `width` cells wide.
+    private func layout(width: Int? = nil, zoomed: PaneID? = nil, active: PaneID? = nil) throws {
+        let size = try XCTUnwrap(source.sizes.last)
+        let width = width ?? size.columns / 2
+        let rest = size.columns - width - 1
+        let layout = try XCTUnwrap(WindowLayout(
+            "0000,\(size.columns)x\(size.rows),0,0{\(width)x\(size.rows),0,0,1,\(rest)x\(size.rows),\(width + 1),0,2}"))
+        source.onEvent(.layout(layout, zoomed: zoomed, active: active ?? left))
+    }
+
+    /// A new Surface's terminal takes the size of its Pane some time after the layout, and a screen that came before
+    /// would lose its first rows when the terminal shrinks to that size.
+    func testAScreenThatComesWithTheLayoutShowsAtTheSizeOfThePane() async throws {
+        try layout()
+        let rows = try XCTUnwrap(source.sizes.last).rows
+        source.onEvent(.screen(left, Data(("\u{1b}cfirst" + String(repeating: "\r\n", count: rows - 1) + "last\u{1b}[H").utf8)))
+        // Written after the screen, so the terminal has read the screen when it shows.
+        source.onEvent(.output(left, Data("\u{1b}[2;1Hmarked".utf8)))
+        await eventually("the screen did not show: \(screen(surfaces[0]))") { self.screen(self.surfaces[0]).contains("marked") }
+        XCTAssertTrue(screen(surfaces[0]).hasPrefix("first"), screen(surfaces[0]))
+        XCTAssertTrue(screen(surfaces[0]).contains("last"), screen(surfaces[0]))
+    }
+
+    func testItAsksForTheCellsThatFitAndDrawsEachPaneAtItsPlace() throws {
+        let size = try XCTUnwrap(source.sizes.last)
+        let grid = try XCTUnwrap(panes.grid)
+        XCTAssertEqual([size.columns, size.rows], [grid.columns, grid.rows])
+
+        try layout(width: 20)
+
+        XCTAssertEqual(surfaces.count, 2)
+        for (surface, columns) in zip(surfaces, [20, size.columns - 21]) {
+            XCTAssertEqual(surface.grid?.columns, columns)
+            XCTAssertEqual(surface.grid?.rows, size.rows)
+        }
+        let start = surfaces[1].convert(NSPoint.zero, to: panes).x + (surfaces[1].grid?.origin.x ?? 0)
+        XCTAssertEqual(start, grid.origin.x + 21 * grid.cell.width, accuracy: 0.6)
+    }
+
+    func testAPaneThatStaysKeepsItsSurfaceAndItsScreen() async throws {
+        try layout(width: 20)
+        let before = surfaces
+        source.onEvent(.screen(left, Data("kept".utf8)))
+        await eventually("no screen: \(screen(before[0]))") { self.screen(before[0]).contains("kept") }
+
+        try layout(width: 30)
+        XCTAssertEqual(surfaces, before)
+        XCTAssertEqual(surfaces[0].grid?.columns, 30)
+        XCTAssertTrue(screen(surfaces[0]).contains("kept"))
+
+        try layout(zoomed: right, active: right)
+        XCTAssertEqual(surfaces, [before[1]])
+        try layout(width: 30)
+        XCTAssertEqual(surfaces, before)
+        XCTAssertTrue(screen(surfaces[0]).contains("kept"))
+    }
+
+    func testFocusFollowsTheActivePane() throws {
+        try layout()
+        panes.takeFocus()
+        XCTAssertIdentical(hosting.firstResponder, surfaces[0])
+
+        try layout(active: right)
+
+        XCTAssertIdentical(hosting.firstResponder, surfaces[1])
+    }
+
+    func testATypedKeyGoesByNameAndAPasteAsText() async throws {
+        try layout()
+
+        press(surfaces[0], keyCode: 0, characters: "a")
+        press(surfaces[0], keyCode: 126, characters: "\u{F700}", modifiers: [.function, .numericPad])
+        press(surfaces[0], keyCode: 8, characters: "\u{3}", modifiers: [.control])
+        XCTAssertEqual(source.sent.map(\.input), [
+            .keys([try XCTUnwrap(TmuxKey(character: "a"))]),
+            .keys([try XCTUnwrap(TmuxKey(special: .up))]),
+            .keys([try XCTUnwrap(TmuxKey(character: "c", modifiers: .control))]),
+        ])
+        XCTAssertEqual(Set(source.sent.map(\.pane)), [left])
+
+        source.onEvent(.screen(left, Data("\u{1b}[?2004hbracketed".utf8)))
+        await eventually("no screen") { self.screen(self.surfaces[0]).contains("bracketed") }
+        "two\nlines".withCString { ghostty_surface_text(surfaces[0].surface, $0, UInt(strlen($0))) }
+        await eventually("no paste: \(source.sent)") { self.source.sent.count == 4 }
+        XCTAssertEqual(source.sent.last?.input, .text("\u{1b}[200~two\nlines\u{1b}[201~"))
+    }
+
+    func testASurfacesAnswersToAProgramDoNotGoOut() async throws {
+        try layout()
+
+        // The queries, and text that shows that the Surface read them.
+        source.onEvent(.output(left, Data("\u{1b}[6n\u{1b}[cread".utf8)))
+        await eventually("no output") { self.screen(self.surfaces[0]).contains("read") }
+        "after".withCString { ghostty_surface_text(surfaces[0].surface, $0, UInt(strlen($0))) }
+        await eventually("no paste") { !self.source.sent.isEmpty }
+
+        XCTAssertEqual(source.sent.map(\.input), [.text("after")])
+    }
+
+    func testHeldKeysShowWithTheirActionsAndTheShortcutsRunThem() throws {
+        try layout()
+        let key = try XCTUnwrap(TmuxKey(character: "x"))
+
+        source.onEvent(.held(left, HeldKeys(reason: .riskyKeys, inputs: [.keys([key])])))
+        XCTAssertEqual(descendants(of: panes).filter { String(describing: type(of: $0)).contains("NativePaneNotice") }.count, 1)
+        panes.takeFocus()
+        XCTAssertTrue(panes.performKeyEquivalent(with: command(36)))
+        XCTAssertTrue(panes.performKeyEquivalent(with: command(51)))
+        XCTAssertEqual(source.asked, ["release %1", "drop %1"])
+
+        source.onEvent(.held(left, nil))
+        // Ghostty has a binding of its own for it.
+        _ = panes.performKeyEquivalent(with: command(36))
+        XCTAssertEqual(source.asked, ["release %1", "drop %1"])
+    }
+
+    /// AppKit offers a key equivalent to every view of the window, wherever Focus is.
+    func testTheShortcutsOfHeldKeysDoNothingWhileFocusIsElsewhere() throws {
+        try layout()
+        let key = try XCTUnwrap(TmuxKey(character: "x"))
+        source.onEvent(.held(left, HeldKeys(reason: .riskyKeys, inputs: [.keys([key])])))
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
+        try XCTUnwrap(hosting.contentView).addSubview(field)
+        XCTAssertTrue(hosting.makeFirstResponder(field))
+
+        _ = hosting.performKeyEquivalent(with: command(36))
+        _ = hosting.performKeyEquivalent(with: command(51))
+
+        XCTAssertEqual(source.asked, [])
+    }
+
+    func testAProgramWritesTheClipboardOnlyWhenTheSourceLetsIt() async throws {
+        let saved = NSPasteboard.general.string(forType: .string)
+        defer {
+            NSPasteboard.general.clearContents()
+            if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString("before", forType: .string)
+        try layout()
+
+        source.onEvent(.output(left, Data("\u{1b}]52;c;aGk=\u{7}read".utf8)))
+        await eventually("no output") { self.screen(self.surfaces[0]).contains("read") }
+        // absence: the write would come through the runtime's next tick.
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "before")
+
+        // The user's own copy passes.
+        XCTAssertTrue("select_all".withCString { ghostty_surface_binding_action(surfaces[0].surface, $0, UInt(strlen($0))) })
+        XCTAssertTrue("copy_to_clipboard".withCString { ghostty_surface_binding_action(surfaces[0].surface, $0, UInt(strlen($0))) })
+        await eventually("the user's copy did not reach the clipboard") {
+            NSPasteboard.general.string(forType: .string)?.contains("read") == true
+        }
+
+        source.programsMayCopy = true
+        source.onEvent(.output(left, Data("\u{1b}]52;c;aGk=\u{7}".utf8)))
+        await eventually("the program's write did not pass") { NSPasteboard.general.string(forType: .string) == "hi" }
+    }
+
+    private func command(_ keyCode: UInt16) -> NSEvent {
+        NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1, windowNumber: 0, context: nil,
+                         characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: keyCode)!
+    }
+
+    func testABindingThatOpensAScreenSaysSoWhileTheLinkIsDown() throws {
+        try layout()
+        var said: [String] = []
+        panes.explain = { title, value in said.append("\(title): \(value)") }
+
+        source.onEvent(.linkLost(reason: nil))
+        source.onEvent(.screenCommand("display-popup", pane: left))
+
+        XCTAssertEqual(said, ["Not opened: The link to tmux is down"])
+    }
+
+    func testAMovedClientShowsItsNewWindowAtTheSameSize() throws {
+        let size = try XCTUnwrap(source.sizes.last)
+
+        source.onEvent(.windowChanged(try XCTUnwrap(WindowID(rawValue: "@7"))))
+
+        XCTAssertEqual(source.sizes.last?.window?.rawValue, "@7")
+        XCTAssertEqual(source.sizes.last?.columns, size.columns)
+    }
+
+    func testADragOfADividerResizesThePaneBeforeIt() throws {
+        try layout(width: 20)
+        try dragDivider()
+        XCTAssertEqual(source.asked, ["resize %1 -x 23"])
+    }
+
+    /// The size of a Pane in a nested split moves a border of that split.
+    func testADragOfADividerAfterANestedSplitResizesAPaneThatMovesIt() throws {
+        let size = try XCTUnwrap(source.sizes.last)
+        let (columns, rows) = (size.columns, size.rows), rest = columns - 21
+        func show(_ last: String) throws {
+            source.onEvent(.layout(try XCTUnwrap(WindowLayout(
+                "0000,\(columns)x\(rows),0,0{20x\(rows),0,0[20x5,0,0{9x5,0,0,1,10x5,10,0,2},20x\(rows - 6),0,6\(last)],\(rest)x\(rows),21,0,4}")),
+                zoomed: nil, active: left))
+        }
+        // `%1|%2` over `%3`, left of `%4`.
+        try show(",3")
+        try dragDivider(left: 20)
+        XCTAssertEqual(source.asked, ["resize %3 -x 23"])
+
+        // Both rows on the left are split, so only `%4` moves the border.
+        try show("{9x\(rows - 6),0,6,3,10x\(rows - 6),10,6,5}")
+        try dragDivider(left: 20)
+        XCTAssertEqual(source.asked.last, "resize %4 -x \(rest - 3)")
+    }
+
+    /// Drags the divider `left` cells from the left three cells to the right.
+    private func dragDivider(left: Int = 20) throws {
+        let grid = try XCTUnwrap(panes.grid)
+        let divider = try XCTUnwrap(descendants(of: panes).first {
+            $0.accessibilityIdentifier() == "pane-divider" && abs($0.frame.minX - grid.origin.x - CGFloat(left) * grid.cell.width) < 1
+        })
+        let cell = try XCTUnwrap(panes.grid?.cell)
+        let start = divider.convert(NSPoint(x: divider.bounds.midX, y: divider.bounds.midY), to: nil)
+        func mouse(_ type: NSEvent.EventType, _ x: CGFloat) -> NSEvent {
+            NSEvent.mouseEvent(with: type, location: NSPoint(x: x, y: start.y), modifierFlags: [], timestamp: 1,
+                               windowNumber: hosting.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)!
+        }
+
+        divider.mouseDown(with: mouse(.leftMouseDown, start.x))
+        divider.mouseDragged(with: mouse(.leftMouseDragged, start.x + 3 * cell.width))
+    }
+
+    func testTheSourcesEndIsTheTerminalsEnd() {
+        var ended = false
+        panes.onEnd = { ended = true }
+
+        source.onEvent(.ended(reason: nil))
+
+        XCTAssertTrue(ended)
+        XCTAssertTrue(panes.processExited)
+        XCTAssertEqual(panes.clientEnd?.exitStatus, 0)
+        panes.close()
+        XCTAssertNil(panes.ttyName)
+        XCTAssertEqual(source.asked, ["close"])
+    }
+}
+
+final class NativePanesDelegate: GhosttyRuntimeDelegate {
+    weak var panes: NativePanes?
+
+    func ghosttyOpenURL(_ url: URL) {}
+    func ghosttyNewTab() {}
+    func ghosttyNewWindow() {}
+    func ghosttyNewSplit(_ direction: ghostty_action_split_direction_e) {}
+    func ghosttyGotoSplit(_ direction: ghostty_action_goto_split_e) {}
+    func ghosttyToggleSplitZoom() {}
+    func ghosttyStartSearch() {}
+    func ghosttyEqualizeSplits() {}
+    func ghosttyGotoTab(_ tab: Int32) {}
+    func ghosttySurfaceClosed(_ view: TerminalSurfaceView) { MainActor.assumeIsolated { panes?.surfaceClosed(view) } }
+    func ghosttyThemeChanged(_ theme: TerminalTheme) {}
+    func ghosttyReloadConfig() {}
+}

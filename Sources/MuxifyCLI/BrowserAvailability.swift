@@ -18,15 +18,17 @@ enum BrowserAvailability: String {
             }
             return result.output
         }
-        let attached = Set(try tmux(["list-clients", "-F", "#{client_control_mode} #{client_pid} #{client_tty}"])
-            .split(separator: "\n").filter { $0.hasPrefix("0 ") }.map { String($0.dropFirst(2)) })
+        let attached = Set(try tmux(["list-clients", "-F", "#{client_control_mode} #{client_pid} #{client_name}"])
+            .split(separator: "\n").map(String.init))
         let options = try tmux(["show-options", "-s"]).split(separator: "\n")
             .compactMap { $0.split(separator: " ").first }.filter { $0.hasPrefix("@muxify_client_") }
         let kinds = try options.compactMap { option -> Self? in
             let fields = try tmux(["show-options", "-sqv", String(option)])
                 .trimmingCharacters(in: .newlines).components(separatedBy: "␟")
-            guard fields.count >= 3, attached.contains("\(fields[0]) \(fields[1])") else { return nil }
-            return Self(rawValue: fields[fields.count - 1]).flatMap { $0 == .no ? nil : $0 }
+            // A sixth field `control`: the App Window's Client is that control client, as with native Panes.
+            let control = fields.count > 5 && fields[5] == "control"
+            guard fields.count >= 3, attached.contains("\(control ? 1 : 0) \(fields[0]) \(fields[1])") else { return nil }
+            return Self(rawValue: fields[control ? 4 : fields.count - 1]).flatMap { $0 == .no ? nil : $0 }
         }
         return kinds.contains(.local) ? .local : kinds.contains(.remote) ? .remote : .no
     }

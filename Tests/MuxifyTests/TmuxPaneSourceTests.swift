@@ -201,6 +201,38 @@ final class TmuxPaneSourceTests: XCTestCase {
         XCTAssertEqual(ends.count, 1)
     }
 
+    func testADetachEndsTheSourceAsItEndsATerminal() async throws {
+        let window = try start("exec cat")
+        source.show(window, columns: 80, rows: 24)
+        try await eventually("no layout") { self.lastLayout != nil }
+
+        try server.run(["detach-client", "-s", try value("#{session_id}")])
+
+        try await eventually("no end") { !self.ends.isEmpty }
+        XCTAssertEqual(ends, [nil])
+        XCTAssertEqual(try server.run(["list-clients"]), "")
+    }
+
+    /// The Panes made after the attach get the variables that `update-environment` names, as with any other terminal.
+    func testTheSessionGetsTheTerminalsEnvironment() async throws {
+        let window = try start("exec cat")
+        try server.run(["set-option", "-g", "update-environment", "MUXIFY_TERMINAL"])
+        source.show(window, columns: 80, rows: 24)
+        try await eventually("no layout") { self.lastLayout != nil }
+
+        XCTAssertEqual(try server.run(["show-environment", "MUXIFY_TERMINAL"]), "MUXIFY_TERMINAL=1\n")
+    }
+
+    func testWithNoWindowTheSourceNamesTheOneThatTmuxPicksAndThenShowsIt() async throws {
+        let window = try start("exec cat")
+        source.show(nil, columns: 80, rows: 24)
+
+        try await eventually("no Window") { self.events.contains(.windowChanged(window)) }
+        XCTAssertNil(lastLayout)
+        source.show(window, columns: 80, rows: 24)
+        try await eventually("no layout") { self.lastLayout != nil }
+    }
+
     func testAWindowThatIsNotThereEndsTheSourceWithWhatTmuxSaid() async throws {
         _ = try start("exec sleep 1000")
         source.show(try XCTUnwrap(WindowID(rawValue: "@99")), columns: 80, rows: 24)
@@ -219,10 +251,10 @@ final class TmuxPaneSourceTests: XCTestCase {
     }
 
     func testOlderTmuxVersionsLackMore() {
-        XCTAssertEqual(PaneSourceLimits(version: "3.2a"), [.noKeyTables, .noColourReports, .noCopyMode, .noFloatingPlaces])
-        XCTAssertEqual(PaneSourceLimits(version: "3.4"), [.noColourReports, .noCopyMode, .noFloatingPlaces])
-        XCTAssertEqual(PaneSourceLimits(version: "3.5a"), [.noCopyMode, .noFloatingPlaces])
-        XCTAssertEqual(PaneSourceLimits(version: "3.7c"), [.noFloatingPlaces])
+        XCTAssertEqual(PaneSourceLimits(version: "3.2a"), [.noKeyTables, .noColourReports, .noCopyMode, .noFloatingPlaces, .lateKeys, .noMenus])
+        XCTAssertEqual(PaneSourceLimits(version: "3.4"), [.noColourReports, .noCopyMode, .noFloatingPlaces, .lateKeys, .noMenus])
+        XCTAssertEqual(PaneSourceLimits(version: "3.5a"), [.noCopyMode, .noFloatingPlaces, .lateKeys, .noMenus])
+        XCTAssertEqual(PaneSourceLimits(version: "3.7c"), [.noFloatingPlaces, .lateKeys, .noMenus])
         XCTAssertEqual(PaneSourceLimits(version: "next-3.9"), [])
         XCTAssertEqual(PaneSourceLimits(version: "master"), [])
     }

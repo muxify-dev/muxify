@@ -222,8 +222,7 @@ exec /bin/sh -c "$command"
 
         self.agent_ok(pane, 'window', 'open')
         def terminal():
-            return [line.split()[1] for line in self.s.tmux('list-clients', '-F', '#{client_control_mode} #{window_id}').splitlines()
-                    if line.startswith('0 ')]
+            return [window for window, in self.s.terminal_clients('#{window_id}')]
         wait(lambda: terminal() == [window], lambda: 'the Remote App Window\'s Terminal shows %s, not %s' % (terminal(), window),
              seconds=20)
         self.s.wait_rows(lambda rs: self.s.row('topic-window-' + window, rs).get('accessibilityValue') == 'selected',
@@ -252,8 +251,7 @@ exec /bin/sh -c "$command"
         """Shows a new Session in the repository in the Remote App Window, and opens its Git View there."""
         session = self.s.tmux('new-session', '-d', '-P', '-F', '#{session_id}', '-s', repo.name, '-c', str(repo), '/bin/sh')
         window = self.s.tmux('display-message', '-p', '-t', session + ':', '#{window_id}')
-        tty = next(line.split()[1] for line in self.s.tmux('list-clients', '-F', '#{client_control_mode} #{client_tty}').splitlines()
-                   if line.startswith('0 '))
+        tty = next(name for name, in self.s.terminal_clients('#{client_name}'))
         self.s.tmux('switch-client', '-c', tty, '-t', window)
         # The cleanups run last first: the Git View closes, the Client goes back to `start`, then the Session ends.
         self.addCleanup(self.s.tmux_ok, 'kill-session', '-t', session)
@@ -288,8 +286,8 @@ exec /bin/sh -c "$command"
                          'the Git View did not follow a change on the Host', seconds=8)
 
     def own_client_tty(self):
-        return wait(lambda: next((line.split()[1] for line in self.s.tmux('list-clients', '-F', '#{client_control_mode} #{client_tty}')
-                                  .splitlines() if line.startswith('0 ')), None), 'the Terminal\'s Client did not attach')
+        return wait(lambda: next((name for name, in self.s.terminal_clients('#{client_name}')), None),
+                    'the Terminal\'s Client did not attach')
 
     def a_dropped_file_is_pasted_as_a_path_on_the_host(self):
         recorder = self.s.root/'record.py'

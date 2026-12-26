@@ -12,7 +12,7 @@ struct ClientVerification: ViewModifier {
                 .accessibilityIdentifier("client-input")
                 .accessibilityActions {
                     Button("Client input") {
-                        (store.terminal as? NSTextInputClient)?.insertText(" ", replacementRange: NSRange(location: NSNotFound, length: 0))
+                        surface?.insertText(" ", replacementRange: NSRange(location: NSNotFound, length: 0))
                     }
                     Button("Reattach Client") { store.reattach() }
                     Button("New Window") { store.ghosttyNewTab() }
@@ -26,6 +26,11 @@ struct ClientVerification: ViewModifier {
     }
 
     #if DEBUG
+    /// The Surface that takes the Terminal's input.
+    private var surface: TerminalSurfaceView? {
+        store.terminal as? TerminalSurfaceView ?? (store.terminal as? NativePanes)?.activeSurface
+    }
+
     /// Private pasteboards leave the user's clipboard intact. These actions
     /// reach the same attachment input as Paste and a system drop, without focus.
     private func pasteFixture(image: Bool) {
@@ -40,7 +45,7 @@ struct ClientVerification: ViewModifier {
             guard let path = try? String(contentsOf: root.appendingPathComponent("paste-file"), encoding: .utf8) else { return }
             pasteboard.writeObjects([URL(fileURLWithPath: path) as NSURL])
         }
-        _ = (store.terminal as? TerminalSurfaceView)?.pasteAttachments(from: pasteboard)
+        _ = image ? surface?.pasteAttachments(from: pasteboard) : surface?.drop(from: pasteboard)
     }
     #endif
 }

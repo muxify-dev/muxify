@@ -23,3 +23,5 @@ We decide that tmux itself hides the status line, in the hook, when a Muxify Ter
 
 - One Session still has one `status`: when another terminal and the Terminal show the same Session, the last one to arrive still wins.
 - A pid can stay listed after its Terminal ended while no Muxify runs. A later Client of another terminal with the same pid would lose the status line in the Sessions it arrives in, until Muxify starts and removes the pid.
+
+With native Panes (`ui.native_panes`) the Terminal's Client has no terminal and tmux draws no status line for it, so nothing is listed before the attach: the publisher hides the line once it knows that Client.

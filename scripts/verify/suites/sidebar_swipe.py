@@ -77,11 +77,10 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
                     self.doCleanups()
 
     def terminal_clients(self):
-        """The Window of each Client that is not in control mode: the Terminal's, and no Listener's. The app's Listener
+        """The Window of each Client that is the Terminal's, and no Listener's. The app's Listener
         is a control Client with a tty of its own (TmuxEvents.swift), and it attaches again by design, as when it
         attached before the Terminal's Client, so its tty can change while the Terminal's Client stays."""
-        listed = self.s.tmux('list-clients', '-F', '#{client_control_mode}|#{client_tty}|#{window_id}')
-        return sorted(line.split('|', 1)[1] for line in listed.splitlines() if line.startswith('0|'))
+        return sorted(self.s.terminal_clients('#{client_name}', '#{window_id}'))
 
     def swipe_over_the_sidebar(self):
         before = self.terminal_clients()

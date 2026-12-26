@@ -43,7 +43,7 @@ class PerfApproval(unittest.TestCase):
         cls.hook_env.pop('TMUX_PANE', None)
         (s.root/'config/muxify/config.yaml').write_text('chat_view:\n  open_agents: true\n')
         s.launch(['-sidebarVisible', 'YES', '-sessionsVisible', 'YES'])
-        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(), 'the app attached no tmux client')
+        wait(lambda: s.terminal_clients(), 'the app attached no tmux client')
 
     def setUp(self):
         self.chat_view_with_no_card()

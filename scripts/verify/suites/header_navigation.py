@@ -17,7 +17,7 @@ class HeaderNavigation(unittest.TestCase):
         s.tmux('new-session', '-d', '-s', 'header-bootstrap', SHELL)
         s.tmux('set-option', '-g', 'base-index', '1')
         s.launch()
-        wait(lambda: '0' in s.tmux('list-clients', '-F', '#{client_control_mode}').split(),
+        wait(lambda: s.terminal_clients(),
              'the app attached no tmux client')
 
     def setUp(self):
@@ -36,9 +36,8 @@ class HeaderNavigation(unittest.TestCase):
                                        env=self.s.env, text=True, stderr=subprocess.DEVNULL).strip()
 
     def select_window(self, window):
-        for client in self.s.tmux('list-clients', '-F', '#{client_tty} #{client_control_mode}').splitlines():
-            if client.endswith(' 0'):
-                self.s.tmux('switch-client', '-c', client.split()[0], '-t', window)
+        for client, in self.s.terminal_clients('#{client_name}'):
+            self.s.tmux('switch-client', '-c', client, '-t', window)
         self.s.wait_shown(window)
 
     def wait_head(self, expected):

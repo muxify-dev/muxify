@@ -147,6 +147,17 @@ public struct KeyOutbox: Sendable {
         return sent
     }
 
+    /// Takes `input` that was for a tmux screen that is gone, to wait for the human.
+    public mutating func hold(_ input: PaneInput, for pane: PaneID, at now: Date) {
+        var lane = lanes[pane] ?? Lane()
+        for piece in Self.pieces(input) {
+            number += 1
+            lane.held.append(KeyBatch(number: number, pane: pane, input: piece, typedAt: now, repeatsBinding: false))
+        }
+        if lane.reason == nil || lane.held.count == 1 { lane.reason = .notTyped }
+        lanes[pane] = lane
+    }
+
     /// The marks of a connection that is up, also the one that a burn answered with: what `afterBreak` compares the
     /// next ones with.
     public mutating func saw(_ marks: [PaneID: PaneMark]) {
@@ -340,7 +351,7 @@ public struct KeyOutbox: Sendable {
 
     /// `text` as one argument of a command line, which tmux reads as it is. Single quotes keep everything but cannot
     /// hold one, or a new line. Double quotes take those with escapes, and then `$` and `~` need one too.
-    static func quote(_ text: String) -> String {
+    public static func quote(_ text: String) -> String {
         let isControl = { (scalar: Unicode.Scalar) in scalar.value < 0x20 || scalar.value == 0x7f }
         if !text.unicodeScalars.contains(where: { $0 == "'" || isControl($0) }) { return "'\(text)'" }
         var quoted = "\""

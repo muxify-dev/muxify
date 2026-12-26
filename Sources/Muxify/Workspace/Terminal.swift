@@ -1,4 +1,5 @@
 import AppKit
+import MuxifyCore
 
 /// The Terminal of an App Window: the view in the Terminal's place that runs the App Window's own tmux Client. The
 /// store reads that Client's tty from it to find, move and name the Client, asks whether its program still runs, gives
@@ -9,8 +10,14 @@ protocol Terminal: NSView {
     var ttyName: String? { get }
     /// Whether the program that it runs has ended.
     var processExited: Bool { get }
+    /// How its Client ended, where the Terminal itself knows, as with native Panes; the link says it for every other one.
+    var clientEnd: AttachmentEnd? { get }
     /// Where it draws its cells; nil where it cannot say.
     var grid: TerminalGrid? { get }
+    /// Whether tmux's status line takes rows of the grid.
+    var drawsStatusLine: Bool { get }
+    /// Makes the view that takes its keys the window's first responder.
+    func takeFocus()
     /// Ends the program that it runs, if it still runs, and frees what holds it.
     func close()
 }
@@ -23,6 +30,8 @@ struct TerminalLaunch {
     let workingDirectory: String?
     let delegate: GhosttyRuntimeDelegate
     let scheduler: any Scheduler
+    /// Set with native Panes on: the Terminal then draws `window`'s Panes from `source`, and runs no `command`.
+    var panes: (source: any PaneSource, window: WindowID?)? = nil
 }
 
 /// Where an App Window's Terminals come from: Ghostty in the app. A store test gives Terminals that start without
@@ -40,10 +49,18 @@ struct Terminals {
         Terminals(theme: { GhosttyRuntime.shared.theme },
                   failure: { GhosttyRuntime.shared.app == nil ? "libghostty failed to initialize." : nil },
                   make: { launch in
-                      TerminalSurfaceView(io: .program(command: launch.command, workingDirectory: launch.workingDirectory),
+                      if let panes = launch.panes {
+                          return NativePanes(source: panes.source, window: panes.window, delegate: launch.delegate,
+                                             scheduler: launch.scheduler)
+                      }
+                      return TerminalSurfaceView(io: .program(command: launch.command, workingDirectory: launch.workingDirectory),
                                           delegate: launch.delegate, scheduler: launch.scheduler)
                   })
     }
 }
 
-extension TerminalSurfaceView: Terminal {}
+extension TerminalSurfaceView: Terminal {
+    var clientEnd: AttachmentEnd? { nil }
+    var drawsStatusLine: Bool { true }
+    func takeFocus() { window?.makeFirstResponder(self) }
+}

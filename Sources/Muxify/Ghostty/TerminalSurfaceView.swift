@@ -19,6 +19,16 @@ final class TerminalSurfaceView: NSView {
     private(set) var surface: ghostty_surface_t?
     weak var delegate: GhosttyRuntimeDelegate?
 
+    /// Set on the Surface of a tmux Pane: a typed key then goes here by name, and Ghostty encodes none, since tmux
+    /// reads the key tables.
+    var typed: ((PaneInput) -> Void)?
+    /// Whether a program that this Surface shows may write the clipboard (OSC 52).
+    var programsMayCopy: () -> Bool = { true }
+    /// A key binding of Ghostty ran on a Surface with `typed`.
+    var ranBinding: ((NSEvent) -> Void)?
+    /// The user gave this Surface a key or a mouse button.
+    var userActed: ((NSEvent) -> Void)?
+
     private var markedText = NSMutableAttributedString()
     /// Non-nil while inside keyDown: collects text produced by interpretKeyEvents.
     private var keyTextAccumulator: [String]?
@@ -116,6 +126,12 @@ final class TerminalSurfaceView: NSView {
     /// After `close()` it does nothing.
     func write(_ output: Data) {
         bytes?.write(output)
+    }
+
+    /// Gives an `.app` Surface a whole screen, which starts with a full reset. The terminal reads it, and all that
+    /// comes after it, when it has the view's size: it takes a new one later than the view does.
+    func write(screen: Data) {
+        bytes?.write(screen, sized: true)
     }
 
     /// Frees the libghostty surface (kills the PTY child if still running).
@@ -229,6 +245,8 @@ final class TerminalSurfaceView: NSView {
         guard let surface, bounds.width > 0, bounds.height > 0 else { return }
         let size = convertToBacking(bounds.size)
         ghostty_surface_set_size(surface, UInt32(size.width.rounded(.down)), UInt32(size.height.rounded(.down)))
+        let grid = ghostty_surface_size(surface)
+        bytes?.resized(rows: Int(grid.rows), columns: Int(grid.columns))
     }
 
     private func updateContentScale() {
@@ -364,19 +382,23 @@ final class TerminalSurfaceView: NSView {
         delegate?.ghosttyTerminalInput()
         window?.makeFirstResponder(self)
         sendMouseButton(event, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT)
+        userActed?(event)
     }
 
     override func mouseUp(with event: NSEvent) {
         sendMouseButton(event, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT)
+        userActed?(event)
     }
 
     override func rightMouseDown(with event: NSEvent) {
         delegate?.ghosttyTerminalInput()
         sendMouseButton(event, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT)
+        userActed?(event)
     }
 
     override func rightMouseUp(with event: NSEvent) {
         sendMouseButton(event, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_RIGHT)
+        userActed?(event)
     }
 
     override func otherMouseDown(with event: NSEvent) {
@@ -434,13 +456,7 @@ final class TerminalSurfaceView: NSView {
 
         // Ghostty keybinds (including the user's cmd+… → tmux bindings) win
         // over menu shortcuts while the terminal is focused.
-        var keyEvent = GhosttyInput.keyEvent(event, action: GHOSTTY_ACTION_PRESS)
-        let isBinding = (event.characters ?? "").withCString { ptr -> Bool in
-            keyEvent.text = ptr
-            var flags = ghostty_binding_flags_e(0)
-            return ghostty_surface_key_is_binding(surface, keyEvent, &flags)
-        }
-        if isBinding {
+        if isBinding(event) {
             keyDown(with: event)
             return true
         }
@@ -490,7 +506,18 @@ final class TerminalSurfaceView: NSView {
         return true
     }
 
+    private func isBinding(_ event: NSEvent) -> Bool {
+        guard let surface else { return false }
+        var keyEvent = GhosttyInput.keyEvent(event, action: GHOSTTY_ACTION_PRESS)
+        return (event.characters ?? "").withCString { ptr -> Bool in
+            keyEvent.text = ptr
+            var flags = ghostty_binding_flags_e(0)
+            return ghostty_surface_key_is_binding(surface, keyEvent, &flags)
+        }
+    }
+
     override func keyDown(with event: NSEvent) {
+        defer { userActed?(event) }
         delegate?.ghosttyTerminalInput()
         isHandlingKeyDown = true
         defer { isHandlingKeyDown = false }
@@ -536,6 +563,21 @@ final class TerminalSurfaceView: NSView {
         interpretKeyEvents([translationEvent])
         syncPreedit(clearIfNeeded: hadMarkedText)
 
+        if let typed {
+            if !isBinding(event) {
+                // While a dead key or an input method composes, its keys are not the program's.
+                guard markedText.length == 0 else { return }
+                let texts = keyTextAccumulator ?? []
+                if hadMarkedText {
+                    if !texts.isEmpty { typed(.text(texts.joined())) }
+                } else if let input = GhosttyInput.paneInput(event, translation: translationEvent, text: texts.joined()) {
+                    typed(input)
+                }
+                return
+            }
+            defer { ranBinding?(event) }
+        }
+
         if let texts = keyTextAccumulator, !texts.isEmpty {
             for text in texts {
                 sendKey(action, event: event, translationEvent: translationEvent, text: text)
@@ -552,11 +594,12 @@ final class TerminalSurfaceView: NSView {
     }
 
     override func keyUp(with event: NSEvent) {
+        guard typed == nil else { return }
         sendKey(GHOSTTY_ACTION_RELEASE, event: event)
     }
 
     override func flagsChanged(with event: NSEvent) {
-        guard let mod = GhosttyInput.modifier(forKeyCode: event.keyCode), !hasMarkedText() else { return }
+        guard typed == nil, let mod = GhosttyInput.modifier(forKeyCode: event.keyCode), !hasMarkedText() else { return }
         var action = GHOSTTY_ACTION_RELEASE
         if GhosttyInput.mods(event.modifierFlags).rawValue & mod.rawValue != 0,
            GhosttyInput.sidePressed(keyCode: event.keyCode, flags: event.modifierFlags) {
@@ -610,9 +653,14 @@ final class TerminalSurfaceView: NSView {
     }
 
     override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        if pasteAttachments(from: sender.draggingPasteboard) { return true }
+        drop(from: sender.draggingPasteboard)
+    }
+
+    /// What a drop of `pasteboard` on this Surface does.
+    func drop(from pasteboard: NSPasteboard) -> Bool {
+        if pasteAttachments(from: pasteboard) { return true }
         guard let surface,
-              let text = GhosttyInput.dropText(sender.draggingPasteboard, stagingDirectory: Self.dropStagingDirectory)
+              let text = GhosttyInput.dropText(pasteboard, stagingDirectory: Self.dropStagingDirectory)
         else { return false }
         // Sent as a paste (bracketed when the program asks for it), like Ghostty.
         text.withCString { ghostty_surface_text(surface, $0, UInt(text.utf8.count)) }

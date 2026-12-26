@@ -34,9 +34,9 @@ class ClientTerminal(unittest.TestCase):
              'Muxify did not register its first Client')
 
     def clients(self):
-        output = self.sandbox.tmux('list-clients', '-F', '#{client_pid}|#{client_tty}|#{client_activity}|#{client_control_mode}')
-        return {int(pid): dict(tty=tty, activity=int(activity), control=control)
-                for pid, tty, activity, control in (line.split('|') for line in output.splitlines())}
+        """The Terminal's Clients by pid. A Client's name is its tty, when it has one."""
+        return {int(pid): dict(name=name, control=control) for pid, name, control in self.sandbox.terminal_clients(
+            '#{client_pid}', '#{client_name}', '#{client_control_mode}')}
 
     def markers(self):
         options = self.sandbox.tmux('show-options', '-s')
@@ -53,7 +53,7 @@ class ClientTerminal(unittest.TestCase):
         its marker option, and writes it again for each Client it attaches."""
         clients = self.clients()
         return next(((key, value) for key, value in self.markers().items()
-                     if len(value) == 5 and (key, value[0]) not in previous and int(value[0]) in clients), None)
+                     if len(value) >= 5 and (key, value[0]) not in previous and int(value[0]) in clients), None)
 
     @e2e('seam:terminal')
     def test_the_ghostty_surface_attaches_a_client_that_takes_keys_and_runs_the_bundled_muxify(self):
@@ -68,6 +68,8 @@ class ClientTerminal(unittest.TestCase):
              self.muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started),
             ('the control on the Pane under the pointer acts on that Pane, not on the active one',
              self.pane_control_acts_on_its_own_pane),
+            ('with native Panes, a control client is the App Window\'s Client, and each Pane takes what is typed and pasted into it',
+             self.native_panes_take_input),
         ]:
             with self.subTest(name):
                 row()
@@ -115,6 +117,53 @@ class ClientTerminal(unittest.TestCase):
             made = (set(panes()) - set(before)).pop()
             self.assertEqual(panes()[1:3], [right, made], control + ' did not split the Pane under the pointer')
 
+    def native_panes_take_input(self):
+        sandbox = self.sandbox
+        config = sandbox.root/'config/muxify/config.yaml'
+        before = config.read_text()
+        def native_marker():
+            return next((value for value in self.markers().values() if len(value) == 6 and value[5] == 'control'), None)
+        def restore():
+            config.write_text(before)
+            control = '1' if 'native_panes: true' in before else '0'
+            def terminal_again():
+                found = any(client['control'] == control for client in self.clients().values())
+                if not found:
+                    sandbox.act('action', 'client-input', 'Reattach Client')
+                return found
+            wait(terminal_again, 'the run\'s own Terminal did not come back', step=1.0)
+        self.addCleanup(restore)
+        window = sandbox.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', 'client:', 'exec cat')
+        self.addCleanup(sandbox.tmux_ok, 'kill-window', '-t', window)
+        right = sandbox.tmux('split-window', '-h', '-P', '-F', '#{pane_id}', '-t', window, 'exec cat')
+        sandbox.tmux('split-window', '-d', '-v', '-t', right, 'printf "lower pane\\n"; exec cat')
+        sandbox.turn_native_panes_on()
+
+        def reattached():
+            # The app reads the Config file a moment after the write, and the next attach takes it. A Reattach removes
+            # the marker until the app has read its new Client, so this looks before the next one.
+            found = native_marker()
+            if not found:
+                sandbox.act('action', 'client-input', 'Reattach Client')
+            return found
+        marker = wait(reattached, 'Muxify did not mark a control client', step=1.0)
+        self.assertEqual([marker[0]], [pid for pid, in sandbox.terminal_clients('#{client_pid}')],
+                         'the control client is not the only Terminal Client')
+        sandbox.show(window)
+        sandbox.wait_rows(lambda rs: sandbox.ids(rs).count('native-pane') == 3, 'the three Panes do not show')
+        sandbox.act('snapshot', '', str(sandbox.root/'native-panes.png'))
+
+        path = sandbox.root/'native-drop'
+        (sandbox.root/'paste-file').write_text(str(path))
+        sandbox.act('action', 'client-input', 'Drop Fixture File')
+        wait(lambda: str(path) in sandbox.tmux('capture-pane', '-p', '-J', '-t', right),
+             lambda: 'the drop did not reach the active Pane: ' + sandbox.tmux('capture-pane', '-p', '-J', '-t', right))
+
+        sandbox.act('type', text='\rtyped-in-pane\r')
+        # The tty shows the line once, and `cat` again when Return arrives.
+        wait(lambda: sandbox.tmux('capture-pane', '-p', '-t', right).split('\n').count('typed-in-pane') == 2,
+             lambda: 'the keys did not reach the active Pane: ' + sandbox.tmux('capture-pane', '-p', '-J', '-t', right))
+
     def muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started(self):
         sandbox = self.sandbox
         # Before the bundled CLI, libghostty gave the tmux client Contents/MacOS in PATH. A client that is
@@ -134,7 +183,7 @@ class ClientTerminal(unittest.TestCase):
 
     def attach(self):
         """Attaches a new Client with Reattach Client, and returns its marker option and the marker's fields:
-        pid, tty, …, 'local'. Each row starts from its own Client, so no row depends on the Client of another."""
+        pid, name, …, 'local', and 'control' for a control client. Each row starts from its own Client, so no row depends on the Client of another."""
         previous = {(key, value[0]) for key, value in self.markers().items()}
         self.sandbox.act('action', 'client-input', 'Reattach Client')
         option, fields = wait(lambda: self.marker_of_a_new_client(previous), 'Muxify did not register its Client')
@@ -144,7 +193,7 @@ class ClientTerminal(unittest.TestCase):
     def client_identifies_itself(self):
         _, fields = self.attach()
         self.assertEqual(fields[4], 'local')
-        self.assertEqual(self.clients()[int(fields[0])]['tty'], fields[1])
+        self.assertEqual(self.clients()[int(fields[0])]['name'], fields[1])
         session = self.sandbox.tmux('display-message', '-p', '-c', fields[1], '#{session_id}')
         self.assertEqual(self.sandbox.tmux('show-environment', '-t', session, 'MUXIFY_TERMINAL'), 'MUXIFY_TERMINAL=1')
 
@@ -222,8 +271,7 @@ class ClientTerminal(unittest.TestCase):
         sandbox.show(window)
         sandbox.wait_rows(lambda rs: sandbox.has('terminal-panel', rs) and sandbox.has('browser-panel', rs),
                           'the Window does not show its Terminal and its Browser')
-        width = lambda: [line.split()[1] for line in sandbox.tmux(
-            'list-clients', '-F', '#{client_control_mode} #{client_width}').splitlines() if line.startswith('0 ')]
+        width = lambda: [columns for columns, in sandbox.terminal_clients('#{client_width}')]
         last = [None]
         def steady():
             """The width when it is the same as one read before, so the Client is done with a resize."""
@@ -248,9 +296,8 @@ class ClientTerminal(unittest.TestCase):
         socket = sandbox.tmux('display-message', '-p', '#{socket_path}')
         self.assertTrue(pathlib.Path(socket).resolve().is_relative_to(sandbox.root.resolve()))
         server = int(sandbox.tmux('display-message', '-p', '#{pid}'))
-        for pid, client in self.clients().items():
-            if client['control'] == '0':
-                sandbox.tmux('detach-client', '-t', client['tty'])
+        for client in self.clients().values():
+            sandbox.tmux('detach-client', '-t', client['name'])
         sandbox.wait_rows(lambda rs: any(r.get('accessibilityLabel') == 'Reattach' for r in rs),
                           'the detached Client has no Reattach button')
         os.kill(server, signal.SIGSTOP)
@@ -260,6 +307,5 @@ class ClientTerminal(unittest.TestCase):
         finally:
             os.kill(server, signal.SIGCONT)
         sandbox.act('press', 'Reattach')
-        wait(lambda: any(client['control'] == '0' for client in self.clients().values()),
-             'the Terminal Client did not attach after the Local Inventory read timed out')
+        wait(self.clients, 'the Terminal Client did not attach after the Local Inventory read timed out')
 

@@ -20,7 +20,7 @@ ADR 0063 moved the Listener out of the user's Sessions because tmux took a contr
 
 ## Consequences
 
-- The Listener shows in `list-clients`, and a Session it sits in counts it as attached (`#{session_attached}`), as Muxify Mobile's control Client does. Muxify's own reads leave out control Clients.
+- The Listener shows in `list-clients`, and a Session it sits in counts it as attached (`#{session_attached}`), as Muxify Mobile's control Client does. Muxify's own reads leave out control Clients, except the one that an App Window's marker names, the Terminal's own Client with native Panes (`ui.native_panes`). That Client attaches without `ignore-size`, so tmux counts it for the Window's size and another Listener takes it for a screen.
 - When the Session that the Listener sits in closes, tmux detaches it or moves it, by the Session's `detach-on-destroy`. A Listener that tmux detaches while the server runs starts again at once, in the Terminal's Session, so it misses no event; only a start that fails waits a second before the next.
 - On connect, Muxify kills a Session named `muxify-watch` that an earlier version left.
 - A Session that only a Listener shows, before the Terminal attaches, answers a Pane with no Colour Report black.
