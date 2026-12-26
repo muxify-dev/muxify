@@ -513,8 +513,11 @@ public enum TopicOrder {
             SortKey.newKeys(own.count, between: lower, and: upper, digits, packing: packing)
         }!
         var change = BoardChange()
-        for (index, key) in keys.sorted(by: { $0.key < $1.key }) {
-            switch slots[index].with(key: key) {
+        for (index, slot) in slots.enumerated() {
+            // A moved card can draw the key it already has. It is in the change all the same: the caller may have changed
+            // more than its key, as Reopen and Pin do, and writes only what is in the change.
+            guard let key = keys[index] ?? (moved.contains(slot.id) ? slot.key : nil) else { continue }
+            switch slot.with(key: key) {
             case .card(let card): change.entries.append(card)
             case .line(let key): change.benchLine = key
             }

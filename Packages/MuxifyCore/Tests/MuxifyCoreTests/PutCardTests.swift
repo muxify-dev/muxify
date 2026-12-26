@@ -125,4 +125,25 @@ final class PutCardTests: XCTestCase {
         try board.apply(TopicRecordChange(before: before, after: settled))
         XCTAssertThrowsError(try board.place(.topic("a"), at: key("2V")))
     }
+
+    /// The 2 random digits of a new key can be the ones that the card has now: 1 time in 3782 when it returns to the same
+    /// neighbors. The card changed all the same, so the change must hold it.
+    func testAReturningCardIsInTheChangeWhenItsNewKeyIsItsOldKey() throws {
+        let same = SortKey.DigitSource { 1 }
+        func cut(_ cards: [BoardCard]) -> BenchLineCut<BoardCard> { BenchLineCut(cards, line: key("5")) }
+        var first = TopicRecord(id: "first")
+        first.sortKey = key("2")
+        var returning = TopicRecord(id: "returning")
+        let old = try XCTUnwrap(TopicOrder.inserting(.topic(returning), in: cut([.topic(first)]), digits: same).entries.records.first)
+        returning.sortKey = old.sortKey
+        XCTAssertEqual(TopicOrder.inserting(.topic(returning), in: cut([.topic(first)]), digits: same).entries.records, [old],
+                       "a Settled Topic that Reopen brings back to its old key")
+
+        first.isPinned = true
+        let pinned = try XCTUnwrap(TopicOrder.pinning(.topic("returning"), true, in: cut([.topic(first), .topic(returning)]), digits: same)
+            .entries.records.first)
+        returning.sortKey = pinned.sortKey
+        XCTAssertEqual(try TopicOrder.pinning(.topic("returning"), true, in: cut([.topic(first), .topic(returning)]), digits: same).entries.records,
+                       [pinned], "a card that Pin gives the key it has")
+    }
 }
