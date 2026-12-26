@@ -91,6 +91,10 @@ final class LocalEnvironmentLinkTests: XCTestCase {
         let path = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin"
         saved["PATH"] = path
         setenv("PATH", bin.path + ":" + path, 1)
+        // tmux answers new-session before the Pane's program runs.
+        await eventually("the Pane does not run sleep") {
+            (try? server.run(["display-message", "-p", "-t", "work", "#{pane_current_command}"]))?.hasPrefix("sleep") == true
+        }
         let link = link()
         try link.connect()
 
