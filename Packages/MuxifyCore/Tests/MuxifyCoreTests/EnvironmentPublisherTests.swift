@@ -188,15 +188,13 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         // a later step: each Pane runs a program that writes nothing, so tmux never names its Window after it.
         try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
         try server.run(["new-session", "-d", "-s", "other", "exec sleep 600"])
-        try await eventually("the Panes do not run their program") {
-            try server.run(["list-panes", "-a", "-F", "#{pane_current_command}"]).split(separator: "\n") == ["sleep", "sleep"]
-        }
+        try await waitForSleep(panes: 2)
         let work = "session " + (try sessionID("work"))
         let other = try sessionID("other")
         // Another process: a store with its own connection.
         let external = TopicStore(paths: paths)
         try external.write { try $0.create(TopicRecord(id: "first", title: "First")) }
-        let recorder = start()
+        let recorder = start(processes: noProcesses)
         try await settle(recorder, controlClients: 1)
 
         let pane = try server.run(["split-window", "-d", "-t", "work:", "-P", "-F", "#{pane_id}", "exec sleep 600"])
@@ -222,15 +220,27 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         try await expectOnly("topic first", from: recorder, "a write by the publisher's own process")
     }
 
+    /// For a test that counts events: a `ps` that answers late, as on a busy Mac, makes one more.
+    private let noProcesses: @Sendable (CommandRunner) -> String? = { _ in nil }
+
+    /// Until the shell of a Pane has started its program, the Pane's command can still change, which is an event.
+    private func waitForSleep(panes: Int) async throws {
+        try await eventually("the Panes do not run their program") {
+            try server.run(["list-panes", "-a", "-F", "#{pane_current_command}"]).split(separator: "\n") == Array(repeating: "sleep", count: panes)
+        }
+    }
+
     func testAChangeBackToTheLastReadIsAnEventAfterTheSubscriberReadTheChangeBetween() async throws {
         try server.run(["new-session", "-d", "-s", "work", "exec sleep 600"])
+        try await waitForSleep(panes: 1)
         let work = "session " + (try sessionID("work"))
         // No Listener: no notification makes a read between the steps, as none came when tmux's format subscription
         // did not see the mark that was gone for less than its second.
         let recorder = Recorder()
         let publisher = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),
                                              delivery: DispatchQueue(label: "test.environment-events"),
-                                             startControlClient: { _, _, _, _ in throw TmuxError.notReady })
+                                             startControlClient: { _, _, _, _ in throw TmuxError.notReady },
+                                             processes: noProcesses)
         publishers.append(publisher)
         publisher.start(recorder.add)
         await publisher.read()
@@ -253,6 +263,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
 
     func testAChangeBackComesAboutASecondAfterTheSubscriberReadTheStateBetweenAndNotOnlyAtTheWholeRead() async throws {
         try server.run(["new-session", "-d", "-s", "work", "exec sleep 600"])
+        try await waitForSleep(panes: 1)
         let work = "session " + (try sessionID("work"))
         // A Listener that tells nothing, as tmux's format subscription tells nothing of a mark that was gone for less
         // than its check: only the whole read every 5 s and the read after the subscriber's read find the change.
@@ -261,7 +272,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
                                              delivery: DispatchQueue(label: "test.environment-events"),
                                              startControlClient: { invocation, environment, _, onExit in
                                                  try PipeControlClient.start(invocation, environment, { _ in }, onExit)
-                                             })
+                                             }, processes: noProcesses)
         publishers.append(publisher)
         publisher.start(recorder.add)
         try await settle(recorder, controlClients: 1)
@@ -284,6 +295,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
 
     func testAChangeBackComesAboutASecondAfterTheReadThatFoundTheStateBetweenAndNotOnlyAtTheWholeRead() async throws {
         try server.run(["new-session", "-d", "-s", "work", "exec sleep 600"])
+        try await waitForSleep(panes: 1)
         let work = "session " + (try sessionID("work"))
         // A Listener that tells nothing, as tmux's format subscription tells nothing of an option that was unset for
         // less than its check, even when the publisher's own read found it unset.
@@ -292,7 +304,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
                                              delivery: DispatchQueue(label: "test.environment-events"),
                                              startControlClient: { invocation, environment, _, onExit in
                                                  try PipeControlClient.start(invocation, environment, { _ in }, onExit)
-                                             })
+                                             }, processes: noProcesses)
         publishers.append(publisher)
         publisher.start(recorder.add)
         try await settle(recorder, controlClients: 1)
