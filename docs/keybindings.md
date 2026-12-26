@@ -57,6 +57,7 @@ listed below.
 | `focus_browser` | ⌘⇧B | Move Focus to the Browser: to its page, or to the address field of a blank Tab. If the Browser is hidden, show it. If the Terminal is Maximized, Restore first |
 | `toggle_focus` | ⌘0 | Move Focus to the Terminal while the Browser has Focus, and to the Browser otherwise, as `focus_terminal` and `focus_browser` do. ⌘0 is also Ghostty's default for `reset_font_size` |
 | `toggle_zoom_pane` | ⌘M | Zoom the current Pane: show it alone in its Window, or show all the Panes again. While a Pane is Zoomed, its Window's Pane badge in the Sidebar is on an accent capsule. Terminal Focus only |
+| `close_pane` | Unbound | Close the current Pane and stop what runs in it, as the Close control on the Pane does. It asks first when a program or an Agent runs in the Pane, or when it is the last Pane of its Window. Terminal Focus only |
 | `split_pane_right` | ⌘D | Split the current Pane and put the new Pane on its right, in the same folder. Muxify runs tmux's `split-window` itself, so it works with no tmux config and on a Remote Environment. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
 | `split_pane_down` | ⌘⇧D | Split the current Pane and put the new Pane below it, in the same folder, as `split_pane_right` does. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
 | `split_pane_left` | Unbound | Split the current Pane and put the new Pane on its left, in the same folder, as `split_pane_right` does. Terminal Focus or Chat View Focus: in the Chat View it splits the Pane that the Chat View shows. |
@@ -158,6 +159,8 @@ Split Window Down and Equalize Panes run at once too, as `split_pane_right`,
 `split_pane_down`, `split_pane_left`, `split_pane_up`, `split_window_right`,
 `split_window_down` and `equalize_panes` do.
 A row appears only when its action can change something.
+Close Pane runs at once on the current Pane when it stops only an idle shell and the Window stays, and
+asks otherwise, as `close_pane` does.
 
 Move opens for a Pane with ⌘⇧T (while the Browser does not have Focus), a Window with `move_window` or a Session with ⌘⇧M.
 Its Pane, Window and Session buttons select what moves. For a Pane or Window,

@@ -24,7 +24,7 @@ final class TopicWireTests: XCTestCase {
             .newWindow(command: ["make", "test"]), .newWindow(command: nil, directory: "/work"), .newSession(sessionPath: "/work", name: "notes"), .renameSession(name: "n"),
             .newSession(sessionPath: "/work", name: nil, command: ["claude", "Read x.md"]),
             .addSession(sessionPath: "/work", workingCopy: .directory, chosenName: "agent", command: ["claude", "Read x.md"]),
-            .renameWindow(name: "w"), .zoomPane, .killWindow, .killSession, .pin, .unpin, .moveCard(.up), .moveCard(.down),
+            .renameWindow(name: "w"), .zoomPane, .killPane(ifIdle: true), .killWindow, .killSession, .pin, .unpin, .moveCard(.up), .moveCard(.down),
             .moveCard(.before(.topic(.id("fix")))), .moveCard(.after(.liveSession(session))), .replaceFromBench(with: .liveSession(session)),
             .chooseInPlay([.liveSession(session), .topic(.named("Fix"))]),
             .forgetSettled(olderThan: 14, asOf: nil), .forgetSettled(olderThan: 14, asOf: Date(timeIntervalSinceReferenceDate: 815_000_000)),

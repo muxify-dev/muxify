@@ -1121,6 +1121,17 @@ enum CLIVerbs {
             guard parsed.operands.isEmpty else { throw CLIError.usage }
             return .request(try RequestInvocation(.kill(session: false), parsed: parsed))
         },
+        CLIVerb(path: .paneKill, synopsis: "[--window <id> | --pane <id>] [--json]",
+                options: [.flag("--json")], targets: [.window, .pane],
+                help: """
+                Closes this Pane and stops every process in it, as Close Pane does. With
+                --window, it closes the Window's current Pane. The last Pane closes its
+                Window. It does not ask. With --json, "stopped" lists the Agent Pane
+                that stopped.
+                """) { parsed in
+            guard parsed.operands.isEmpty else { throw CLIError.usage }
+            return .request(try RequestInvocation(.killPane, parsed: parsed))
+        },
     ]
 
     // MARK: - read

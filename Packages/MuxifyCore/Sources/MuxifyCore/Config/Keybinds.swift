@@ -102,6 +102,7 @@ public enum ConfigAction: String, KeybindAction {
     case focusBrowser = "focus_browser"
     case toggleFocus = "toggle_focus"
     case toggleZoomPane = "toggle_zoom_pane"
+    case closePane = "close_pane"
     case splitPaneRight = "split_pane_right"
     case splitPaneDown = "split_pane_down"
     case splitPaneLeft = "split_pane_left"
@@ -209,6 +210,7 @@ public enum ConfigAction: String, KeybindAction {
         .focusBrowser: ["cmd+shift+b"],
         .toggleFocus: ["cmd+0"],
         .toggleZoomPane: ["cmd+m"],
+        .closePane: [],
         .splitPaneRight: ["cmd+d"],
         .splitPaneDown: ["cmd+shift+d"],
         .splitPaneLeft: [],
@@ -282,7 +284,7 @@ public enum ConfigAction: String, KeybindAction {
     /// from the Browser, and a Tab key does not take one from the Terminal.
     public var requiredFocus: PanelLayout.Side? {
         switch self {
-        case .toggleZoomPane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight, .splitWindowDown, .equalizePanes, .resizePaneLeft, .resizePaneRight, .resizePaneUp, .resizePaneDown,
+        case .toggleZoomPane, .closePane, .splitPaneRight, .splitPaneDown, .splitPaneLeft, .splitPaneUp, .splitWindowRight, .splitWindowDown, .equalizePanes, .resizePaneLeft, .resizePaneRight, .resizePaneUp, .resizePaneDown,
              .selectPaneLeft, .selectPaneRight, .selectPaneUp, .selectPaneDown, .selectPanePrevious, .selectPaneNext, .findInPane: .terminal
         case .findInPage, .selectNextTab, .selectPrevTab, .browserBack, .browserForward, .closeTab, .reopenClosedTab: .browser
         default: nil

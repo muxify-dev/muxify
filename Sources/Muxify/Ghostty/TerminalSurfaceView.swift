@@ -99,6 +99,37 @@ final class TerminalSurfaceView: NSView {
         return ghostty_surface_process_exited(surface)
     }
 
+    private struct GridKey: Equatable {
+        let screen, cell, cells: SIMD2<Int>
+        let scale: CGFloat
+        let config: Int
+    }
+
+    private var lastGrid: (key: GridKey, grid: TerminalGrid)?
+
+    /// Read on each move of the pointer. The text read waits for the lock that Ghostty holds while it draws output, so
+    /// it runs again only when the size, the font or the config changed.
+    var grid: TerminalGrid? {
+        guard let surface else { return nil }
+        let size = ghostty_surface_size(surface)
+        let key = GridKey(screen: [Int(size.width_px), Int(size.height_px)], cell: [Int(size.cell_width_px), Int(size.cell_height_px)],
+                          cells: [Int(size.columns), Int(size.rows)], scale: convertToBacking(NSSize(width: 1, height: 1)).width,
+                          config: GhosttyRuntime.shared.configGeneration)
+        if let lastGrid, lastGrid.key == key { return lastGrid.grid }
+        let first = ghostty_point_s(tag: GHOSTTY_POINT_VIEWPORT, coord: GHOSTTY_POINT_COORD_EXACT, x: 0, y: 0)
+        var text = ghostty_text_s()
+        guard ghostty_surface_read_text(surface, ghostty_selection_s(top_left: first, bottom_right: first, rectangle: false), &text)
+        else { return nil }
+        defer { ghostty_surface_free_text(surface, &text) }
+        var x = 0.0, imeBottom = 0.0, width = 0.0, height = 0.0
+        ghostty_surface_ime_point(surface, &x, &imeBottom, &width, &height)
+        let grid = TerminalGrid(columns: key.cells.x, rows: key.cells.y, cellPixels: (key.cell.x, key.cell.y),
+                                screenPixels: (key.screen.x, key.screen.y),
+                                firstText: CGPoint(x: text.tl_px_x, y: text.tl_px_y), imeBottom: imeBottom, scale: key.scale)
+        lastGrid = grid.map { (key, $0) }
+        return grid
+    }
+
     /// Path of the PTY slave, e.g. `/dev/ttys012`. Identifies our tmux client.
     var ttyName: String? {
         guard let surface else { return nil }

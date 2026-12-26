@@ -30,7 +30,11 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     /// own machine. A Host Server without `new-session-path` does not know the request.
     static let newFolder = EnvironmentFeatures(rawValue: 1 << 8)
 
-    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows, .newFolder]
+    /// Close Pane. A Host Server without `kill-pane` does not know the request.
+    static let closePane = EnvironmentFeatures(rawValue: 1 << 9)
+
+    static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows, .newFolder,
+                                           .closePane]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces

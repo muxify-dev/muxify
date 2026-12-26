@@ -9,6 +9,8 @@ protocol Terminal: NSView {
     var ttyName: String? { get }
     /// Whether the program that it runs has ended.
     var processExited: Bool { get }
+    /// Where it draws its cells; nil where it cannot say.
+    var grid: TerminalGrid? { get }
     /// Ends the program that it runs, if it still runs, and frees what holds it.
     func close()
 }

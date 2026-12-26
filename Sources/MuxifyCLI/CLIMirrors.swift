@@ -27,6 +27,7 @@ extension EnvironmentCommand {
         case .renameWindow: .verb(.windowRename)
         case .moveWindow: .verb(.windowMove)
         case .zoomPane: .verb(.windowZoom)
+        case .killPane: .verb(.paneKill)
         case .killWindow: .verb(.windowKill)
         case .killSession: .verb(.sessionKill)
         case .pin: .verb(.topicPin)

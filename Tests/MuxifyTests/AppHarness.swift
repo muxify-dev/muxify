@@ -467,6 +467,8 @@ struct OtherEnvironment {
 final class FakeTerminal: NSView, Terminal {
     private(set) var ttyName: String?
     private(set) var processExited = false
+    /// Set by a test of the Pane controls; a stand-in draws no cells.
+    var grid: TerminalGrid?
 
     init?(launch: TerminalLaunch, tmux: FakeTmux) {
         let words = launch.command.split(separator: " ").map(String.init)

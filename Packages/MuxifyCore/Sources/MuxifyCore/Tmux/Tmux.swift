@@ -3,6 +3,23 @@ import Darwin
 #endif
 import Foundation
 
+/// Where tmux's status line lies on a Client: how many rows it takes above the Window and below it.
+public struct StatusRows: Codable, Hashable, Sendable {
+    public let above: Int
+    public let below: Int
+
+    public init(above: Int, below: Int) {
+        self.above = above
+        self.below = below
+    }
+
+    /// From `#{status}` (`off`, `on` or `2` to `5`) and `#{status-position}`; nil for any other text.
+    public init?(status: String, position: String) {
+        guard let rows = status == "off" ? 0 : status == "on" ? 1 : Int(status), ["top", "bottom"].contains(position) else { return nil }
+        self.init(above: position == "top" ? rows : 0, below: position == "top" ? 0 : rows)
+    }
+}
+
 /// A tmux window as shown in the sidebar.
 public struct TmuxWindow: Identifiable, Hashable {
     /// Server-unique window id, e.g. "@27".
@@ -45,6 +62,8 @@ public struct TmuxWindow: Identifiable, Hashable {
     public var layout = ""
     /// tmux `#{window_zoomed_flag}`: one Pane of the Window is Zoomed.
     public var isZoomed = false
+    /// The rows that tmux's status line takes from a Client on the Window's Session. Nil where the server does not say.
+    public var statusRows: StatusRows?
     /// tmux `#{window_last_flag}`: the Last Window of its Session, the one it showed before its current one, as
     /// `last-window` means it. Muxify keeps no Last Window of its own: `TmuxSnapshot.lastWindowID`
     /// (`@muxify_last_window`) is the Window last selected in Muxify on the whole server, not this.
@@ -466,7 +485,7 @@ public enum Tmux {
             "#{\(tabsOption)}", "#{\(activeTabOption)}", "#{\(shownOption)}", "#{\(openOption)}",
             "#{\(lastWindowOption)}", "#{\(agentOption)}", "#{@muxify_topic}", "#{session_path}", "#{pane_id}", "#{pane_start_command}",
             "#{\(maximizeOption)}", "#{session_created}", "#{window_layout}", "#{@muxify_lock}", "#{@muxify_session_id}",
-            "#{window_zoomed_flag}", "#{window_last_flag}", "#{\(tabTitlesOption)}",
+            "#{window_zoomed_flag}", "#{window_last_flag}", "#{\(tabTitlesOption)}", "#{status}", "#{status-position}",
         ].joined(separator: s) + lineEnd
         let clientFormat = ["C", "#{client_tty}", "#{session_id}", "#{window_id}", "#{client_pid}", "#{client_control_mode}",
                             "#{client_flags}"].joined(separator: s) + lineEnd
@@ -517,6 +536,7 @@ public enum Tmux {
                     activePaneID: field(21), startCommand: field(22), sessionCreated: Int(field(24)) ?? 0,
                     layout: field(25), isZoomed: field(28) == "1", isLastWindow: field(29) == "1"
                 ))
+                windows[windows.count - 1].statusRows = StatusRows(status: field(31), position: field(32))
                 if !f[17].isEmpty { lastWindowID = f[17] }
             } else if f.first == "C", f.count >= 4 {
                 clients.append(TmuxClient(tty: f[1], sessionID: f[2], windowID: f[3],

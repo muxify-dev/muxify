@@ -242,7 +242,17 @@ final class FakeEnvironmentLink: EnvironmentLink {
                             worktreesRoot: String?) -> EnvironmentService? {
         guard let tmux, let topics else { return nil }
         return EnvironmentService(paths: topics.paths, server: FakeTmuxRunner(tmux: tmux), sessionPaths: sessionPaths, topics: config,
-                                  notifications: notifications, worktreesRoot: worktreesRoot)
+                                  notifications: notifications, worktreesRoot: worktreesRoot, processes: { [processes] _ in processes })
+    }
+
+    /// Command lines that tmux does not tell, by Pane: a script that runs under its shell's name.
+    var commandLines: [String: String] = [:]
+
+    /// What `ps` prints on the fake Host, in the columns of `PaneCommandLines.script`.
+    private var processes: String {
+        (tmux?.panes ?? []).enumerated().map { at, pane in
+            "\(at + 100) \(at + 100) \(at + 100) \(pane.tty.dropFirst(5)) \(commandLines[pane.id] ?? pane.command)\n"
+        }.joined()
     }
 
     /// What Settle offers for a Topic; nil asks the store's service, as the real link does.
@@ -390,7 +400,7 @@ final class FakeEnvironmentLink: EnvironmentLink {
 
     /// The Host Server answered and sent its first state, as `HostEnvironmentLink` tells the store: the features, the
     /// records and a change to read, then the Host's Config as its own subscription pushes it.
-    func serve(features: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows, .newFolder],
+    func serve(features: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows, .newFolder, .closePane],
                config: HostConfig? = nil) {
         served = (features, config)
         self.features = features

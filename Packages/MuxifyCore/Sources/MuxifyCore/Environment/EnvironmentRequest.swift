@@ -396,6 +396,11 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     case moveWindow(to: WindowPlacement)
     /// Zooms the target Pane, or the current Pane of the target Window, or ends the Zoom of its Window.
     case zoomPane
+    /// Closes the target Pane, or the current Pane of the target Window, with `kill-pane`. tmux closes the Window with
+    /// its last Pane. With `expectedPaneIDs`, only while the Window's Panes are those. With `ifIdle`, only while the
+    /// Pane has an interactive shell and no other program, also no job; else it fails with `pane_busy`. A Topic record
+    /// remembers what is left. Needs `kill-pane`.
+    case killPane(ifIdle: Bool)
     /// Kills the target's Window. With `expectedPaneIDs`, only while its Panes are the ones the user reviewed. A Topic
     /// record remembers what is left.
     case killWindow
@@ -470,6 +475,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
         case renameWindow = "rename_window"
         case moveWindow = "move_window"
         case zoomPane = "zoom_pane"
+        case killPane = "kill_pane"
         case killWindow = "kill_window"
         case killSession = "kill_session"
         case pin, unpin
@@ -513,6 +519,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
         case olderThan = "older_than"
         case asOf = "as_of"
     }
+    private enum KillPaneCodingKeys: String, CodingKey { case ifIdle = "if_idle" }
     private enum NoteCodingKeys: String, CodingKey { case _0 = "text" }
     private enum MoveCardCodingKeys: String, CodingKey { case _0 = "move" }
     private enum ChooseInPlayCodingKeys: String, CodingKey { case _0 = "cards" }
@@ -706,6 +713,8 @@ public struct TopicFailure: Error, Codable, Hashable, Sendable, CustomStringConv
         public static let topicsUnavailable = Kind(rawValue: "topics_unavailable")
         public static let sessionNameInvalid = Kind(rawValue: "session_name_invalid")
         public static let panesChanged = Kind(rawValue: "panes_changed")
+        /// A Close Pane for an idle Pane only found a program there.
+        public static let paneBusy = Kind(rawValue: "pane_busy")
         public static let cardAtEnd = Kind(rawValue: "card_at_end")
         public static let sessionAtEnd = Kind(rawValue: "session_at_end")
         public static let cardHidden = Kind(rawValue: "card_hidden")

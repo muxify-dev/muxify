@@ -77,6 +77,10 @@ _Avoid_: previous Window, back, last-visited Window
 One split of a Window, laid out by tmux.
 _Avoid_: split, terminal
 
+**Pane Controls**:
+The buttons at the top right of the Pane under the pointer: Chat View, Zoom, split right, split down and Close. Each one acts on its own Pane, active or not.
+_Avoid_: Pane toolbar, Pane header, hover menu
+
 **Client**:
 A terminal attached to a tmux server, showing one of its Sessions. Each App Window's Terminal is one Client; Ghostty.app or another terminal attached to the same server is another.
 _Avoid_: attachment, connection, viewer

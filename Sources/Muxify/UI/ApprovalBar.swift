@@ -9,6 +9,9 @@ struct ApprovalBar: View {
     let answering: Bool
     let failure: String?
     let answerHere: () -> Void
+    /// Hears where the bar is in `space`, so what else draws at the top of the Terminal stays clear of it.
+    let onFrame: (CGRect) -> Void
+    let space: String
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
@@ -41,6 +44,7 @@ struct ApprovalBar: View {
         .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("approval-bar")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { onFrame($0) }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
     }

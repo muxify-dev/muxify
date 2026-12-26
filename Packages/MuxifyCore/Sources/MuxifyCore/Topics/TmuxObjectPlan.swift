@@ -91,6 +91,19 @@ enum TmuxObjectPlan {
                                   selection: .unchanged))
     }
 
+    /// Closes one Pane of `window`, while the Window's Panes are `expectedPaneIDs`. tmux closes a Window with its last
+    /// Pane, so `topic` remembers what is left without that Pane, or without the Window. The record is written first.
+    static func kill(pane paneID: String, of window: TmuxWindow, snapshot: TmuxSnapshot, expectedPaneIDs: Set<PaneID>?, topic: TopicRecord?,
+                     order: SessionOrder) -> Result<TopicEdit, TopicRequestError> {
+        let paneIDs = Set(snapshot.panes.filter { $0.windowID == window.id }.compactMap { PaneID(rawValue: $0.id) })
+        if let expectedPaneIDs, expectedPaneIDs != paneIDs { return .failure(.panesChanged) }
+        var remaining = snapshot
+        remaining.panes.removeAll { $0.id == paneID }
+        if !remaining.panes.contains(where: { $0.windowID == window.id }) { remaining.windows.removeAll { $0.id == window.id } }
+        let remembered = topic.flatMap { $0.remembering(remaining, order: order, previously: snapshot.windows) }
+        return .success(TopicEdit(record: remembered, commands: [.tmux(["kill-pane", "-t", paneID])], selection: .unchanged))
+    }
+
     /// The Agent Panes that the kill stops, for the answer.
     static func agents(killedBy window: TmuxWindow, session: Bool, in snapshot: TmuxSnapshot) -> [PaneID] {
         let windowIDs = Set(snapshot.windows.filter { session ? $0.sessionID == window.sessionID : $0.id == window.id }.map(\.id))

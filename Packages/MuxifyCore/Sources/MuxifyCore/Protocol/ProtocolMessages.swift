@@ -28,7 +28,8 @@ public enum HostProtocol {
                                                    HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
                                                    HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
                                                    HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue,
-                                                   HostCapability.subagents.rawValue, HostCapability.tasks.rawValue, HostCapability.sortKeys.rawValue]
+                                                   HostCapability.subagents.rawValue, HostCapability.tasks.rawValue, HostCapability.sortKeys.rawValue,
+                                                   HostCapability.killPane.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -115,6 +116,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// server that declared it, and the server answers `unsupported` to a client that sends it without declaring it. A `say`
     /// with no `request` needs nothing new. It implies `conversation`.
     case sayRequest = "say-request"
+    /// The `kill_pane` command of an `environment` request. A server that did not declare it does not know the command,
+    /// so the Mac offers Close Pane only for a server that declared it.
+    case killPane = "kill-pane"
 }
 
 /// The `kind` of a frame.
@@ -315,11 +319,13 @@ public enum HostRequest: Codable, Equatable, Sendable {
     case say(ConversationSay)
 
     /// Every capability that the client must have declared for the server to serve this request: `capability`, and
-    /// `topic-windows` for a `new_window` with a `directory`, and `sort-keys` and `bench-line` for a `put_card`.
+    /// `topic-windows` for a `new_window` with a `directory`, `sort-keys` and `bench-line` for a `put_card`, and
+    /// `kill-pane` for a `kill_pane`.
     public var capabilities: [HostCapability] {
         var needed = capability.map { [$0] } ?? []
         if case .environment(let request) = self, case .newWindow(_, .some) = request.command { needed.append(.topicWindows) }
         if case .environment(let request) = self, case .putCard = request.command { needed += [.sortKeys, .benchLine] }
+        if case .environment(let request) = self, case .killPane = request.command { needed.append(.killPane) }
         if case .say(let say) = self, say.request != nil { needed.append(.sayRequest) }
         return needed
     }

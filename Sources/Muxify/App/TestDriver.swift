@@ -660,7 +660,7 @@ enum TestDriver {
         let text = command["text"] as? String ?? ""
         var pressed = false
         if name == "snapshot" { return ["rows": [], "pressed": snapshot(of: target, to: text)] }
-        if name == "hover" { return ["rows": [], "pressed": hover(target)] }
+        if name == "hover" { return ["rows": [], "pressed": hover(target, at: command["at"] as? [Double])] }
         if name == "scroll" { return ["rows": [], "pressed": scroll(target, fromEnd: command["from_end"] as? Double ?? 0)] }
         if name == "links" { return ["rows": [], "pressed": true, "links": links] }
         if name == "counts" {
@@ -1021,14 +1021,15 @@ enum TestDriver {
     /// The tracking areas that the last `hover` entered, with their owners and window, so the next one can exit them.
     private static var hovered: [(owner: NSResponder, area: NSTrackingArea, window: NSWindow)] = []
 
-    /// Puts the pointer on the element for the views under it, without moving the real pointer: each tracking area
-    /// that the last `hover` entered gets a synthesized exited event, and each tracking area under the new point an
+    /// Puts the pointer on the element, or on the screen point `at` when it has one, for the views under it, without
+    /// moving the real pointer: each tracking area that the last `hover` entered gets a synthesized exited event, and each tracking area under the new point an
     /// entered and a moved event. A SwiftUI window has one tracking area for all its views, and a moved event alone
     /// does not end the hover of the view the pointer left, so the pointer leaves and comes back, and `onHover`
     /// follows.
-    private static func hover(_ target: String) -> Bool {
-        guard let screen = (dump().first { $0.row["accessibilityIdentifier"] == target }?.object
-                                .value(forKey: "accessibilityFrame") as? NSValue)?.rectValue,
+    private static func hover(_ target: String, at: [Double]?) -> Bool {
+        let element = { (dump().first { $0.row["accessibilityIdentifier"] == target }?.object
+                             .value(forKey: "accessibilityFrame") as? NSValue)?.rectValue }
+        guard let screen = at.map({ NSRect(x: $0[0], y: $0[1], width: 0, height: 0) }) ?? element(),
               let parent = NSApp.windows.first(where: { $0.isVisible && !$0.ignoresMouseEvents &&
                   $0.frame.contains(NSPoint(x: screen.midX, y: screen.midY)) }) else { return false }
         // A child panel can cover its App Window at the target, even when NSApp lists the parent first.

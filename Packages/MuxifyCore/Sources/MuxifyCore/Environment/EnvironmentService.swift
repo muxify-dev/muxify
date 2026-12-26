@@ -22,11 +22,14 @@ public struct EnvironmentService: Sendable {
     /// Gives each Window of `show` and `environment show` its Browser Tabs (ADR 0127). The Host CLI and the Host
     /// Server give it; with nil, as in the app, the answers have no Tabs.
     public let tabs: (@Sendable (TmuxWindow) -> [TabSummary])?
+    /// Gives the processes of terminals of this machine: their `PaneProcesses.rows`.
+    let processes: @Sendable ([String]) -> String?
     let store: TopicStore
 
     public init(paths: MuxifyPaths, server: any TmuxRunning = TmuxServer.local, sessionPaths: [SessionPath] = [],
                 topics: Config.Topics = Config.Topics(), notifications: Config.Notifications = Config.Notifications(),
-                worktreesRoot: String? = nil, request: PendingRequest? = nil, tabs: (@Sendable (TmuxWindow) -> [TabSummary])? = nil) {
+                worktreesRoot: String? = nil, request: PendingRequest? = nil, tabs: (@Sendable (TmuxWindow) -> [TabSummary])? = nil,
+                processes: @escaping @Sendable ([String]) -> String? = { PaneProcesses.rows(on: $0) }) {
         self.paths = paths
         self.server = server
         self.sessionPaths = sessionPaths
@@ -35,6 +38,7 @@ public struct EnvironmentService: Sendable {
         self.worktreesRoot = worktreesRoot
         self.request = request
         self.tabs = tabs
+        self.processes = processes
         store = TopicStore(paths: paths, request: request)
     }
 
@@ -285,6 +289,7 @@ public struct EnvironmentService: Sendable {
             case .sessionNameInvalid: return .sessionNameInvalid
             case .sessionNameTaken: return .duplicateSession
             case .panesChanged: return .panesChanged
+            case .paneBusy: return .paneBusy
             case .cardAtEnd: return .cardAtEnd
             case .sessionAtEnd: return .sessionAtEnd
             case .cardHidden: return .cardHidden
@@ -363,7 +368,7 @@ extension EnvironmentCommand {
             return .records
         case .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename,
              .reopen, .startFresh, .moveSession, .sortSessions, .newWindow, .newSession, .renameSession,
-             .renameWindow, .moveWindow, .zoomPane, .killWindow, .killSession, .createWorktree, .removeWorktree, .forgetSettled: return .edit
+             .renameWindow, .moveWindow, .zoomPane, .killPane, .killWindow, .killSession, .createWorktree, .removeWorktree, .forgetSettled: return .edit
         }
     }
 
@@ -391,7 +396,7 @@ extension EnvironmentCommand {
         // A second run could apply these twice: a move from the place where the first run left the card, a Session or
         // a Window that tmux makes again, a Topic that is no longer where the first run found it.
         case .settle, .forget, .forgetSettled, .move, .removeFromTopic, .removeAndKill, .reopen, .startFresh, .moveSession, .newWindow,
-             .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killWindow, .killSession, .moveCard, .moveBenchLine,
+             .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killPane, .killWindow, .killSession, .moveCard, .moveBenchLine,
              .replaceFromBench, .unbenchTopic, .benchTopic, .createWorktree, .removeWorktree, .chooseInPlay, .makeGuest, .fillOpenPlace:
             return .inDoubt
         }
@@ -450,6 +455,7 @@ extension EnvironmentCommand {
         case .renameWindow: "Rename Window"
         case .moveWindow: "Move Window"
         case .zoomPane: "Zoom Pane"
+        case .killPane: "Close Pane"
         case .killWindow: "Kill Window"
         case .killSession: "Kill Session"
         case .createWorktree: "New Worktree"
@@ -461,7 +467,7 @@ extension EnvironmentCommand {
     /// Whether the command reads or writes a Topic record whatever its target.
     public var needsRecords: Bool {
         switch self {
-        case .newWindow, .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killWindow, .killSession: return false
+        case .newWindow, .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killPane, .killWindow, .killSession: return false
         // A Muxify Worktree request is refused on its own where the Worktrees are unavailable (ADR 0090); where they
         // are served, it also updates the Topics.
         case .createWorktree, .removeWorktree, .listWorktrees: return false
@@ -529,6 +535,8 @@ public enum TopicRequestError: Error, CustomStringConvertible {
     /// A Session outside the Topic has the name that the caller chose for a new Session of the Topic.
     case sessionNameTaken(String)
     case panesChanged
+    /// The command line that runs in the Pane; nil when no read of the processes gave one.
+    case paneBusy(String?)
     case cardAtEnd(card: String, up: Bool, pinned: Bool)
     case sessionAtEnd(session: String, topic: String, up: Bool)
     case cardHidden(String)
@@ -575,6 +583,7 @@ public enum TopicRequestError: Error, CustomStringConvertible {
                              + "Or add one: muxify topic add-session <dir> --topic \(id)."
                            : "The Topic \(topic) has no Session. Add one first: muxify topic add-session <dir> --topic \(id)."
         case .panesChanged: return "The Windows or Panes changed. Review them and confirm again."
+        case .paneBusy(let line): return line.map { "\($0) runs in the Pane." } ?? "A program can still run in the Pane."
         case .cardAtEnd(let card, let up, let pinned):
             return "\(card) is the \(up ? "first" : "last") card among the \(pinned ? "Pinned cards" : "cards that are not Pinned")."
         case .sessionAtEnd(let session, let topic, let up):
