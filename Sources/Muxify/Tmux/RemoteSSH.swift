@@ -391,9 +391,11 @@ final class RemoteSSH {
         }
     }
 
-    var shouldReconnect: Bool {
-        guard exitStatus == 255 else { return false }
-        let error = failureMessage.lowercased()
+    var shouldReconnect: Bool { exitStatus == 255 && Self.isTransportFailure(failureMessage) }
+
+    /// Whether what SSH said is a failure of the way to the host, which another try can get past.
+    static func isTransportFailure(_ message: String) -> Bool {
+        let error = message.lowercased()
         // Authentication/setup failures require user action; reconnecting may
         // otherwise repeatedly ask for a passphrase or host-key approval.
         if ["permission denied", "host key verification failed", "host identification has changed",
