@@ -132,7 +132,9 @@ final class TmuxEvents {
 
 /// A `tmux -C` client whose controlling terminal is a pty that only Muxify
 /// holds. A control client can outlive a dead parent that only closed its
-/// input; the pty hangup when Muxify ends, however it ends, stops it.
+/// input; the pty hangup when Muxify ends, however it ends, stops it. Its
+/// output comes through a pipe: a pty gives about 1 KB at a time, and what is
+/// unread half a second after the client ends is lost.
 final class ControlClient: TmuxControlClient {
     private let pid: pid_t
     private let reader: DispatchSourceRead
@@ -153,8 +155,6 @@ final class ControlClient: TmuxControlClient {
         var pending: [UInt8] = []
         /// A new write source starts suspended; it runs only while bytes are pending.
         var writerSuspended = true
-        /// The master is closed once both sources are cancelled, so neither watches a closed descriptor.
-        var openSources = 2
 
         init(master: Int32, queue: DispatchQueue) {
             self.master = master
@@ -167,7 +167,7 @@ final class ControlClient: TmuxControlClient {
                 flush()
             }
             // Dispatch releases the handlers once the source is cancelled, which ends this cycle.
-            writer.setCancelHandler { self.sourceCancelled() }
+            writer.setCancelHandler { close(self.master) }
         }
 
         /// Writes `bytes` after any that are pending.
@@ -203,7 +203,8 @@ final class ControlClient: TmuxControlClient {
             }
         }
 
-        /// Drops what is pending and cancels both sources; the last cancel handler closes the master.
+        /// Drops what is pending and cancels both sources. Each source's cancel handler closes its descriptor, so
+        /// neither watches a closed one.
         func stop() {
             lock.lock()
             defer { lock.unlock() }
@@ -217,13 +218,6 @@ final class ControlClient: TmuxControlClient {
                 writer.resume()
                 writerSuspended = false
             }
-        }
-
-        func sourceCancelled() {
-            lock.lock()
-            defer { lock.unlock() }
-            openSources -= 1
-            if openSources == 0 { close(master) }
         }
     }
 
@@ -242,22 +236,23 @@ final class ControlClient: TmuxControlClient {
         defer { argv.forEach { free($0) } }
         let envp = environment.map { $0.map { strdup("\($0.key)=\($0.value)") } + [nil] }
         defer { envp?.forEach { free($0) } }
-        var master: Int32 = -1
-        let pid = envp.map { muxify_forkpty_exec(binary, argv, $0, &master) } ?? muxify_forkpty_exec(binary, argv, environ, &master)
+        var master: Int32 = -1, output: Int32 = -1
+        let pid = envp.map { muxify_forkpty_exec(binary, argv, $0, &master, &output) }
+            ?? muxify_forkpty_exec(binary, argv, environ, &master, &output)
         guard pid > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         self.pid = pid
-        _ = fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK)
+        for descriptor in [master, output] { _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK) }
 
         let queue = DispatchQueue(label: "muxify.tmux-events")
         let state = State(master: master, queue: queue)
         self.state = state
-        reader = DispatchSource.makeReadSource(fileDescriptor: master, queue: queue)
+        reader = DispatchSource.makeReadSource(fileDescriptor: output, queue: queue)
         var buffer = Data()
-        reader.setEventHandler {
-            var chunk = [UInt8](repeating: 0, count: 16384)
-            let count = read(master, &chunk, chunk.count)
+        // What a full pipe holds.
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+        reader.setEventHandler { [output] in
+            let count = read(output, &chunk, chunk.count)
             guard count > 0 else {
-                // A pty whose client has gone reads as EIO, not as end of file.
                 if count == 0 || (errno != EAGAIN && errno != EINTR) { state.stop() }
                 return
             }
@@ -271,7 +266,7 @@ final class ControlClient: TmuxControlClient {
             }
             if !lines.isEmpty { onLines(lines) }
         }
-        reader.setCancelHandler { state.sourceCancelled() }
+        reader.setCancelHandler { [output] in close(output) }
         state.lock.lock()
         state.reader = reader
         state.lock.unlock()
@@ -283,13 +278,13 @@ final class ControlClient: TmuxControlClient {
             if reap() { onExit() }
         }
         exitSource.resume()
-        // A client that exited before the source was watching gets no event.
+        // A client that exited before the source was watching gets no event. The reader still reads what it said, to
+        // the end, and then stops the state.
         if waitpid(pid, nil, WNOHANG) == pid {
             state.lock.lock()
             state.exited = true
             state.lock.unlock()
             exitSource.cancel()
-            state.stop()
             DispatchQueue.main.async(execute: onExit)
         }
     }
