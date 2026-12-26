@@ -276,6 +276,8 @@ public struct Config: Equatable {
     /// `ui.native_panes`: the Terminal draws each tmux Pane in a Surface of its own, instead of the one screen that tmux
     /// draws. A change applies the next time a Terminal attaches.
     public var nativePanes = false
+    /// `ui.pane_controls`: the Pane under the pointer shows its Pane Controls.
+    public var paneControls = true
     /// `ui.focus_marker`: a short line on the top edge of the side that has Focus, while the Terminal and the Browser
     /// both show.
     public var focusMarker = false
@@ -419,6 +421,8 @@ public struct Config: Equatable {
         #   # place that tmux gives it. A change applies the next time a Terminal
         #   # attaches.
         #   native_panes: false
+        #   # false hides the buttons at the top right of the Pane under the pointer.
+        #   pane_controls: true
         #   # A short line on the top edge of the Terminal or the Browser, whichever
         #   # has Focus. It shows only while both show.
         #   focus_marker: false
@@ -1507,6 +1511,12 @@ private struct ConfigReader {
                     continue
                 }
                 config.nativePanes = enabled
+            case "pane_controls":
+                guard value.tag == Yams.Tag(.bool), let enabled = value.bool else {
+                    problem(at: value, "ui.pane_controls: expected a boolean")
+                    continue
+                }
+                config.paneControls = enabled
             case "focus_marker":
                 guard value.tag == Yams.Tag(.bool), let enabled = value.bool else {
                     problem(at: value, "ui.focus_marker: expected a boolean")

@@ -3906,7 +3906,7 @@ final class WorkspaceStore {
 
     /// The Pane under the pointer, whose controls show, and where it is. Nil while the Panes are not on screen.
     var hoveredPane: (pane: TmuxPane, frame: CGRect)? {
-        guard let pointerInTerminal, !showsPage, panelLayout.shows(.terminal), currentGitView?.isOpen != true,
+        guard config.paneControls, let pointerInTerminal, !showsPage, panelLayout.shows(.terminal), currentGitView?.isOpen != true,
               let terminal, !terminal.processExited, let frames = paneFrames, let id = shownPane(at: pointerInTerminal, in: frames),
               let frame = frames[pane: id], let pane = panes.first(where: { $0.id == id.rawValue && $0.windowID == selectedWindowID })
         else { return nil }

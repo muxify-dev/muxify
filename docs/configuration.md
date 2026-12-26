@@ -696,6 +696,20 @@ The Terminal and the Browser each pick the value for their own appearance.
 Changes apply live. An invalid value uses the default and appears in the Config
 problems banner.
 
+### Pane Controls
+
+```yaml
+ui:
+  pane_controls: false
+```
+
+The Pane under the pointer shows buttons at its top right: Chat View, Zoom,
+split right, split down and Close. `pane_controls: false` hides them on every
+Pane, for when you use the keys. The same Actions stay in the Commands palette
+and on their keybindings. The default is `true`. Changes apply live. A value
+that is not a boolean uses the default and appears in the Config problems
+banner.
+
 ### Native Panes
 
 ```yaml

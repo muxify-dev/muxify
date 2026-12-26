@@ -84,6 +84,16 @@ final class PaneControlsTests: XCTestCase {
         await app.until("controls showed on a Window that is not the Terminal's size") { app.store.hoveredPane == nil }
     }
 
+    func testTheSettingHidesTheControlsLiveAndBringsThemBack() async throws {
+        let (app, window, _, _) = try await showingTwoPanes()
+        app.store.pointerInTerminal = CGPoint(x: 10, y: 20)
+        XCTAssertEqual(app.store.hoveredPane?.pane.id, panes(app, of: window)[0])
+        try app.writeConfig("ui:\n  pane_controls: false\n")
+        await app.until("the controls stayed with pane_controls: false") { app.store.hoveredPane == nil }
+        try app.writeConfig("ui:\n  pane_controls: true\n")
+        await app.until("the controls did not come back") { app.store.hoveredPane != nil }
+    }
+
     func testZoomAndSplitActOnThePaneOfTheControlThatIsNotActive() async throws {
         let (app, window, active, other) = try await showingTwoPanes()
         app.store.run(.zoom, on: other)

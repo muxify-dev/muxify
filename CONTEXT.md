@@ -82,7 +82,7 @@ The view of one Pane that shows its Agent's conversation as a chat, in the Pane'
 _Avoid_: chat panel, chat window
 
 **Pane Controls**:
-The buttons at the top right of the Pane under the pointer: Chat View, Zoom, split right, split down and Close. Each one acts on its own Pane, active or not. On a Pane that shows its Chat View they lie below the Chat View's top line, and the first one shows the Terminal View.
+The buttons at the top right of the Pane under the pointer: Chat View, Zoom, split right, split down and Close. Each one acts on its own Pane, active or not. On a Pane that shows its Chat View they lie below the Chat View's top line, and the first one shows the Terminal View. `ui.pane_controls: false` hides them.
 _Avoid_: Pane toolbar, Pane header, hover menu
 
 **Client**:
