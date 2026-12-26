@@ -100,6 +100,25 @@ final class TmuxEventsTests: XCTestCase {
         XCTAssertEqual(try controlClients(), ["third"], "the Listener followed another Client")
     }
 
+    /// With a pty for the output, the client cannot end before they are read, or macOS drops them.
+    func testAControlClientsLastLinesArriveWhenTheyAreReadOnlyAfterItEnded() throws {
+        let ended = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var lines: [String] = []
+        var exited = false
+        let client = try ControlClient(binary: "/bin/sh", arguments: ["-c", "echo first; read line; echo last"], onLines: { new in
+            lock.withLock { lines += new }
+            // The next read waits for the end.
+            if new.contains("first") { ended.wait() }
+        }, onExit: { exited = true })
+        defer { client.stop() }
+        try eventually("the first line did not come") { lock.withLock { lines == ["first"] } }
+        client.send("go on")
+        try eventually("the client did not end") { exited }
+        ended.signal()
+        try eventually("the last line is lost") { lock.withLock { lines == ["first", "last"] } }
+    }
+
     func testAControlClientWritesABatchFarLargerThanItsPtyWholeAndInOrder() throws {
         let python = "/usr/bin/python3"
         try XCTSkipUnless(FileManager.default.isExecutableFile(atPath: python), "no python3 for the probe")
