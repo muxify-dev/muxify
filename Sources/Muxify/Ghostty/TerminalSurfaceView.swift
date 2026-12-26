@@ -131,7 +131,7 @@ final class TerminalSurfaceView: NSView {
     /// Gives an `.app` Surface a whole screen, which starts with a full reset. The terminal reads it, and all that
     /// comes after it, when it has the view's size: it takes a new one later than the view does.
     func write(screen: Data) {
-        bytes?.write(screen, sized: true)
+        bytes?.write(screen, sized: true) { [weak self] in self?.onNewScreen?() }
     }
 
     /// Frees the libghostty surface (kills the PTY child if still running).
@@ -208,6 +208,9 @@ final class TerminalSurfaceView: NSView {
 
     /// Gets what Ghostty's search in this Surface found. A search runs on, and reports again as output comes.
     var onSearch: ((SearchReport) -> Void)?
+    /// A screen from `write(screen:)` replaced all lines, and with them the search's current match, which Ghostty does
+    /// not report.
+    var onNewScreen: (() -> Void)?
     func searched(_ report: SearchReport) { onSearch?(report) }
 
     // MARK: - Geometry

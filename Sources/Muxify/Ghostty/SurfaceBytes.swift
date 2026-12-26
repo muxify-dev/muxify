@@ -17,7 +17,7 @@ final class SurfaceBytes: @unchecked Sendable {
     /// Guards what follows it.
     private let condition = NSCondition()
     /// `sized` marks a screen, which waits until the terminal has the view's grid.
-    private var waiting: [(bytes: Data, sized: Bool)] = []
+    private var waiting: [(bytes: Data, sized: Bool, done: @MainActor () -> Void)] = []
     /// The grid that the view asked Ghostty for, and the one that the terminal last reported.
     private var asked: Grid?
     private var reported: Grid?
@@ -65,11 +65,12 @@ final class SurfaceBytes: @unchecked Sendable {
         return surface
     }
 
-    /// With `sized`, the bytes wait until the terminal has the view's grid. They must start with a full reset.
-    func write(_ bytes: Data, sized: Bool = false) {
+    /// With `sized`, the bytes wait until the terminal has the view's grid. They must start with a full reset. `done`
+    /// runs once Ghostty has read them.
+    func write(_ bytes: Data, sized: Bool = false, done: @escaping @MainActor () -> Void = {}) {
         condition.lock()
         if !closed, !bytes.isEmpty {
-            waiting.append((bytes, sized))
+            waiting.append((bytes, sized, done))
             backlog += bytes.count
             condition.broadcast()
         }
@@ -123,7 +124,8 @@ final class SurfaceBytes: @unchecked Sendable {
                 feed("\u{1b}[?2048l", to: surface)
                 continue
             }
-            let bytes = waiting.removeFirst().bytes
+            let bytes = next.bytes
+            waiting.removeFirst()
             var start = bytes.startIndex
             while start < bytes.endIndex, !closed {
                 let slice = bytes[start..<min(start + Self.sliceBytes, bytes.endIndex)]
@@ -137,6 +139,10 @@ final class SurfaceBytes: @unchecked Sendable {
                 start = slice.endIndex
                 if !closed { backlog -= slice.count }
                 condition.broadcast()
+            }
+            DispatchQueue.main.async { [self] in
+                // Only the main thread sets `closed`, so it reads it without the lock.
+                if !closed { next.done() }
             }
         }
         reading = false

@@ -85,8 +85,15 @@ final class TmuxPaneSource: PaneSource {
     /// The last `.layout` of `window`.
     private var shown: (layout: WindowLayout, zoomed: PaneID?, active: PaneID)?
     private var active: PaneID?
-    /// The Panes on the screen: false while a Pane's screen is read, when its output is already in that screen.
-    private var panes: [PaneID: Bool] = [:]
+    /// The Panes on the screen. Output only adds to a screen that tmux and the Surface have alike.
+    private var panes: [PaneID: ScreenRead] = [:]
+    private enum ScreenRead {
+        /// The Surface has the screen, so output goes to it.
+        case done
+        /// The screen is on its way, with all the output until then in it. `again`: it is of the past already, so
+        /// another read follows it.
+        case reading(again: Bool)
+    }
     /// What tmux, or SSH, said outside the protocol before the client showed a Window: why it could not.
     private var refusal: [String] = []
 
@@ -469,7 +476,7 @@ final class TmuxPaneSource: PaneSource {
         for message in messages where !finished && token == clients && client != nil {
             switch message {
             case .output(let pane, let data):
-                if panes[pane] == true { emit(.output(pane, data)) }
+                if case .done = panes[pane] { emit(.output(pane, data)) }
             case .reply(_, let ok, let lines):
                 guard let request = requests.first else { continue }
                 if ok, lines == [request.marker] {
@@ -647,6 +654,11 @@ final class TmuxPaneSource: PaneSource {
         guard let pane = zoomedPane ?? active.flatMap({ ids.contains($0) ? $0 : nil }) ?? ids.first,
               shown.map({ $0 != (layout, zoomedPane, pane) }) ?? true else { return }
         let isOther = shown?.active != pane
+        let before = Dictionary(uniqueKeysWithValues: (shown?.layout.panes ?? []).map { ($0.id, $0.cells) })
+        // tmux and a Surface wrap their lines again each in its own way, and a program draws from where tmux's cursor is.
+        let resized = Set(layout.panes.filter { pane in
+            before[pane.id].map { ($0.columns, $0.rows) != (pane.cells.columns, pane.cells.rows) } ?? false
+        }.map(\.id))
         shown = (layout, zoomedPane, pane)
         focused = pane
         if waitsFor == nil { target = pane }
@@ -660,7 +672,7 @@ final class TmuxPaneSource: PaneSource {
         }
         if limits.contains(.noFloatingPlaces), layout.panes.contains(where: \.floats) { emit(.missing(.noFloatingPlaces, version: version)) }
         emit(.layout(layout, zoomed: zoomedPane, active: pane))
-        for id in ids where show == shows && panes[id] == nil { readScreen(of: id) }
+        for id in ids where show == shows && (panes[id] == nil || resized.contains(id)) { readScreen(of: id) }
         if isOther, show == shows { followMode() }
     }
 
@@ -937,7 +949,9 @@ final class TmuxPaneSource: PaneSource {
     /// Reads what `pane` shows, in one line, so tmux takes no output of the Pane between the reads. Output that comes
     /// before the replies is in them; output after them is not.
     private func readScreen(of pane: PaneID) {
-        panes[pane] = false
+        // One read at a time, so a drag that gives many sizes does not fill the link with screens that no one sees.
+        if case .reading = panes[pane] { return panes[pane] = .reading(again: true) }
+        panes[pane] = .reading(again: false)
         let show = shows
         let target = "-t \(pane.rawValue)"
         request(["refresh-client -A '\(pane.rawValue):continue'",
@@ -948,9 +962,11 @@ final class TmuxPaneSource: PaneSource {
                  "capture-pane -p -e -J \(target) -a -q",
                  // The start of an escape sequence that the Pane has not finished.
                  "capture-pane -p -P -C \(target)"]) { [weak self] replies in
-            guard let self, show == shows, panes[pane] != nil, replies.count == 6, replies.allSatisfy(\.ok),
-                  let state = replies[1].lines.first else { return }
-            panes[pane] = true
+            guard let self, show == shows, case .reading(let again) = panes[pane] else { return }
+            panes[pane] = nil
+            if again { return readScreen(of: pane) }
+            guard replies.count == 6, replies.allSatisfy(\.ok), let state = replies[1].lines.first else { return }
+            panes[pane] = .done
             emit(.screen(pane, PaneScreen(state: String(decoding: state, as: UTF8.self), history: replies[2].lines,
                                           visible: replies[3].lines, saved: replies[4].lines,
                                           pending: replies[5].lines).bytes))
@@ -990,8 +1006,8 @@ struct PaneScreen {
             write("\u{1b}[0m")
         }
 
-        // A full reset, and no lines above the screen.
-        write("\u{1b}c\u{1b}[3J")
+        // A full reset, and no lines above the screen. The terminal draws nothing until the whole screen is there.
+        write("\u{1b}c\u{1b}[3J\u{1b}[?2026h")
         let alternate = value("alternate_on") == 1
         // With no history, tmux answers `-E -1` with the first line of the screen.
         if value("history_size") > 0 {
@@ -1018,6 +1034,7 @@ struct PaneScreen {
         let row = value("cursor_y") - (value("origin_flag") == 1 ? top : 0)
         write("\u{1b}[\(row + 1);\(value("cursor_x") + 1)H")
         if values["cursor_flag"] == 0 { write("\u{1b}[?25l") }
+        write("\u{1b}[?2026l")
         for (index, line) in pending.enumerated() {
             if index > 0 { write("\n") }
             bytes.append(ControlModeParser.unescaped(line))
