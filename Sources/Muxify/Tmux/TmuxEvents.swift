@@ -230,8 +230,26 @@ final class ControlClient: TmuxControlClient {
     /// Starts the client. `onLines` gets each chunk of complete output lines on a background queue, and `onExit`
     /// runs once on the main thread after the client has been reaped. Without `environment`, the client gets the
     /// app's own.
-    init(binary: String, arguments: [String], environment: [String: String]? = nil,
-         onLines: @escaping ([String]) -> Void, onExit: @escaping () -> Void) throws {
+    convenience init(binary: String, arguments: [String], environment: [String: String]? = nil,
+                     onLines: @escaping ([String]) -> Void, onExit: @escaping () -> Void) throws {
+        var buffer = Data()
+        try self.init(binary: binary, arguments: arguments, environment: environment, onBytes: { chunk in
+            buffer.append(chunk)
+            var lines: [String] = []
+            while let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
+                var line = buffer[buffer.startIndex..<newline]
+                if line.last == UInt8(ascii: "\r") { line = line.dropLast() }
+                lines.append(String(decoding: line, as: UTF8.self))
+                buffer.removeSubrange(buffer.startIndex...newline)
+            }
+            if !lines.isEmpty { onLines(lines) }
+        }, onEnd: {}, onExit: onExit)
+    }
+
+    /// Starts the client. `onBytes` gets its output as it comes, on a background queue, and `onEnd` runs there after
+    /// the last of it. `onExit` runs as above.
+    init(binary: String, arguments: [String], environment: [String: String]?,
+         onBytes: @escaping (Data) -> Void, onEnd: @escaping () -> Void, onExit: @escaping () -> Void) throws {
         let argv = ([binary] + arguments).map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
         let envp = environment.map { $0.map { strdup("\($0.key)=\($0.value)") } + [nil] }
@@ -247,7 +265,6 @@ final class ControlClient: TmuxControlClient {
         let state = State(master: master, queue: queue)
         self.state = state
         reader = DispatchSource.makeReadSource(fileDescriptor: output, queue: queue)
-        var buffer = Data()
         // What a full pipe holds.
         var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         reader.setEventHandler { [output] in
@@ -256,17 +273,12 @@ final class ControlClient: TmuxControlClient {
                 if count == 0 || (errno != EAGAIN && errno != EINTR) { state.stop() }
                 return
             }
-            buffer.append(contentsOf: chunk[..<count])
-            var lines: [String] = []
-            while let newline = buffer.firstIndex(of: UInt8(ascii: "\n")) {
-                var line = buffer[buffer.startIndex..<newline]
-                if line.last == UInt8(ascii: "\r") { line = line.dropLast() }
-                lines.append(String(decoding: line, as: UTF8.self))
-                buffer.removeSubrange(buffer.startIndex...newline)
-            }
-            if !lines.isEmpty { onLines(lines) }
+            onBytes(Data(chunk[..<count]))
         }
-        reader.setCancelHandler { [output] in close(output) }
+        reader.setCancelHandler { [output] in
+            close(output)
+            onEnd()
+        }
         state.lock.lock()
         state.reader = reader
         state.lock.unlock()
