@@ -251,7 +251,6 @@ private struct HeaderBar: View {
                 UpdateButton(model: updates)
                     .layoutPriority(2)
             }
-            HeaderChatButton(store: store, help: { help($0, .toggleChatView) })
             if let window = store.selectedWindow, !store.showsPage {
                 HeaderGitButton(store: store, window: window,
                                 help: help(store.currentGitView?.isOpen == true ? "Hide Git View" : "Show Git View", .toggleGitView))
@@ -267,14 +266,6 @@ private struct HeaderBar: View {
                 .accessibilityIdentifier("header-environment-selector")
                 .layoutPriority(2)
             let layout = store.panelLayout
-            TitlebarButton(
-                systemName: layout.maximized == nil ? "arrow.up.left.and.arrow.down.right" : "arrow.down.right.and.arrow.up.left",
-                help: help(layout.maximized == nil ? "Maximize" : "Restore", .toggleMaximize),
-                isOn: layout.maximized != nil,
-                action: store.toggleMaximize
-            )
-            .disabled(!store.canToggleMaximize)
-            .accessibilityIdentifier("toggle-maximize")
             TitlebarButton(
                 systemName: "sidebar.left",
                 help: help(store.sidebarShown ? "Hide Sidebar" : "Show Sidebar", .toggleSidebar),

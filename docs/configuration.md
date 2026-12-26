@@ -1623,7 +1623,7 @@ and a syntax error in one keeps the last good remote Config.
 
 ## Browser and keybindings
 
-The top-right header has the Maximize button and toggles the Sidebar, the Git
+The top-right header toggles the Sidebar, the Git
 View, the Terminal and the Browser. ⌘J toggles the current Window's Terminal and
 ⌘B its Browser; the toggle of the only side shown does nothing. Maximize (⇧⌘↩)
 shows the side that has Focus alone, with the Sidebar hidden. Press it again to

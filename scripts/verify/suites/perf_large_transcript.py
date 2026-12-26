@@ -29,7 +29,6 @@ FIXTURE = FIXTURES/'claude-2.1.332.jsonl'
 SUBAGENTS = FIXTURES/'claude-2.1.332/subagents'
 # The Claude Code session that the fixture records: its Transcript is named for it.
 CONVERSATION = '6556aa6c-7edd-4a18-9ec2-72926dd97a52'
-ICON = 'toggle-chat-view'
 # What the fixture's Entries are, as `muxify agent conversation --tools` prints them: 1 is a Bash call that 2 answers, 4 the
 # Agent call that 5 answers, 6 the compaction's summary after its Marker, 7 the interrupt after its Marker.
 BASH_ROW, BASH_RESULT = 'chat-row-1', 'scrubbed 222'
@@ -99,9 +98,7 @@ class PerfLargeTranscript(unittest.TestCase):
         """Shows the Window with its Agent Pane in the Chat View, whatever the app kept for it."""
         self.s.show(window)
         self.s.tmux('select-pane', '-t', pane)
-        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon for %s' % pane)
-        if self.s.row(ICON, rs).get('accessibilityValue') != 'on':
-            self.s.act('press', ICON)
+        self.s.show_chat_view()
         return self.s.wait_rows(lambda rs: self.row_ids(rs), 'the Chat View of %s shows no row' % pane, seconds=30)
 
     def row_ids(self, rs):
@@ -131,8 +128,8 @@ class PerfLargeTranscript(unittest.TestCase):
         return 'chat-row-%d' % max(indexes) if indexes else None
 
     def the_last_row_draws_within_500_ms_of_the_switch_and_nothing_freezes(self):
-        # Metric: the time from the switch to the drawn last row. Probe: press the Header icon and poll the dump for the
-        # last row, the first frame of which the press's watch also reads. The driver answers within about 30 ms.
+        # Metric: the time from the switch to the drawn last row. Probe: choose View › Show Chat View and poll the dump for the
+        # last row, the first frame of which the choice's watch also reads. The driver answers within about 30 ms.
         opened = time.monotonic()
         self.show_chat_view(self.big_window, self.big_agent)
         # The scroll row leaves the list away from its end: start from the end, where the last row draws.
@@ -142,11 +139,11 @@ class PerfLargeTranscript(unittest.TestCase):
         # Not asserted: the first open of the Pane reads the file, which a switch later finds already read.
         print('perf_large_transcript: the first open of the 11 MB Transcript drew %s %.0f ms after the Window was asked for'
               % (last, (time.monotonic() - opened) * 1000), file=sys.stderr)
-        self.s.act('press', ICON)
-        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the Header icon did not switch to the Terminal View')
+        self.s.act('menu', path=['View', 'Show Terminal View'])
+        self.s.wait_rows(lambda rs: not self.s.has('chat-view', rs), 'the View menu did not switch to the Terminal View')
         log = self.s.log_text()
         started = time.monotonic()
-        pressed = self.s.act('press', ICON, watch=[last], watch_seconds=.05)
+        pressed = self.s.act('menu', path=['View', 'Show Chat View'], watch=[last], watch_seconds=.05)
         wait(lambda: self.s.has(last), 'the last row %s did not draw' % last, seconds=10, step=.005)
         elapsed = time.monotonic() - started
         print('perf_large_transcript: the 11 MB Transcript drew %s %.0f ms after the switch' % (last, elapsed * 1000), file=sys.stderr)

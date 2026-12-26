@@ -167,7 +167,7 @@
     "swift": [
       "ChatViewTests.testOnlyAPaneWhereAnAgentRunsAndTheLinkCanReadOffersTheChatView"
     ],
-    "asserts": "Shell Pane offers no Chat View in the model; header wiring kept by keybind_and_view_menu"
+    "asserts": "Shell Pane offers no Chat View in the model; menu wiring kept by keybind_and_view_menu"
   },
   "chat_view.ChatView.test_with_the_setting_off_an_agent_pane_opens_in_the_terminal_view_and_the_switch_still_works": {
     "swift": [
@@ -2044,9 +2044,9 @@
   },
   "chat_view.ChatView.test_header_icon_switches_to_the_terminal_view_and_the_pane_keeps_it": {
     "swift": [
-      "AppKeysAndVisitsTests.testTheHeaderIconSwitchesToTheTerminalViewAndThePaneKeepsIt"
+      "AppKeysAndVisitsTests.testTheViewMenuSwitchesToTheTerminalViewAndThePaneKeepsIt"
     ],
-    "asserts": "A press of the Header icon (HeaderChatButton) switches the Agent Pane to the Terminal View, Focus goes from the Chat View to the Terminal in one hidden window, the icon hides for a shell Pane, and the Agent Pane keeps the Terminal View after another Pane was active"
+    "asserts": "View › Show Terminal View switches the Agent Pane to the Terminal View, Focus goes from the Chat View to the Terminal in one hidden window, the menu offers no Chat View for a shell Pane, and the Agent Pane keeps the Terminal View after another Pane was active"
   },
   "app_window.AppWindow.test_the_sidebar_item_names_what_choosing_it_does": {
     "swift": [

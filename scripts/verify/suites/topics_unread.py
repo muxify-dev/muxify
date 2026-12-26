@@ -8,7 +8,7 @@ import unittest
 import uuid
 
 from scripts.verify.sandbox import wait, e2e
-from scripts.verify.approval_hooks import ALLOW, CLI_FOLDER, CONVERSATION, FIXTURE, ICON, finish, payload, start_hook
+from scripts.verify.approval_hooks import ALLOW, CLI_FOLDER, CONVERSATION, FIXTURE, finish, payload, start_hook
 from scripts.verify.topics_sidebar import TopicsSidebar
 
 # The Claude Code Extension's status hook, which reports the Agent's Status on its Pane.
@@ -82,9 +82,7 @@ notifications:
         # The user goes to the Topic, and the Chat View shows the conversation.
         self.enter(topic)
         self.s.wait_shown(window)
-        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon for the Agent')
-        if self.s.row(ICON, rs).get('accessibilityValue') != 'on':
-            self.s.act('press', ICON)
+        self.s.show_chat_view()
         self.s.wait_rows(lambda rs: self.s.has('chat-view', rs) and self.s.has('chat-status', rs), 'the Chat View did not show')
         watching = self.s.root/'run/watching'
         wait(lambda: watching.exists() and any(name.startswith(CONVERSATION + '.') for name in os.listdir(watching)),

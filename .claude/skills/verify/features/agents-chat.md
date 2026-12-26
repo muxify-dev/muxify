@@ -7,7 +7,7 @@ Guards: `Sources/Muxify/Chat/*` `Sources/Muxify/UI/Chat*` `Sources/Muxify/UI/App
 
 ## Sub-features
 
-- `chat-view` opens an Agent Pane in the Chat View, switches to the Terminal view, and sends text from the input (`chat_view`). The App Harness proves the keybind, the View menu item, and the Header icon that switches to the Terminal view (`AppKeysAndVisitsTests`).
+- `chat-view` opens an Agent Pane in the Chat View, switches to the Terminal view, and sends text from the input (`chat_view`). The App Harness proves the keybind and the View menu item that switch the view (`AppKeysAndVisitsTests`).
 - `chat-rows` shows tool calls, threads, compaction, older Entries and the new-entries pill. `ChatViewTests` proves the rows, the pill and that an append draws only the new row (`make test`); `perf_large_transcript` measures the 11 MB conversation.
 - `harness-entries` shows slash commands, shell commands, Notices and Tool groups (`chat_view_harness`).
 - `approvals` shows Claude Code and Codex Approvals as cards and answers the hook. `ApprovalCardViewTests` presses the card's buttons and field in a hosted window (`make test`); `perf_approval` measures the answer.
@@ -19,7 +19,7 @@ Guards: `Sources/Muxify/Chat/*` `Sources/Muxify/UI/Chat*` `Sources/Muxify/UI/App
 ## How to get to it (user POV)
 
 - Open an Agent Pane. It opens in the Chat View when the setting is on.
-- Press the Chat icon in the header, or its keybind, to switch views.
+- Press the Chat View control at the Pane's top right, or use the View menu or the keybind, to switch views.
 - Type in the Chat View input and press Send.
 - Read the Agents section of the Sidebar.
 

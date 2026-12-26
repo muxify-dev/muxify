@@ -502,9 +502,7 @@ class Browser(unittest.TestCase):
             self.s.tmux('set-option', '-p', '-t', pane, option, value)
         window = self.s.tmux('display-message', '-p', '-t', pane, '#{window_id}')
         self.s.show(window)
-        rs = self.s.wait_rows(lambda rs: self.s.has('toggle-chat-view', rs), 'the Header has no Chat View icon')
-        if self.s.row('toggle-chat-view', rs).get('accessibilityValue') != 'on':
-            self.s.act('press', 'toggle-chat-view')
+        self.s.show_chat_view()
         self.s.wait_rows(lambda rs: self.s.has('chat-row-1', rs), 'the Chat View shows no assistant row', seconds=30)
 
         # A drag in a row gives Focus to the list, as a click on it does.

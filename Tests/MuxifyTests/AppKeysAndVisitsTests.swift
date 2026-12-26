@@ -146,7 +146,7 @@ final class AppKeysAndVisitsTests: XCTestCase {
         XCTAssertEqual(app.store.activeChatPane?.id, pane, "the View menu did not switch back to the Chat View")
     }
 
-    func testTheHeaderIconSwitchesToTheTerminalViewAndThePaneKeepsIt() async throws {
+    func testTheViewMenuSwitchesToTheTerminalViewAndThePaneKeepsIt() async throws {
         let app = try AppHarness(self, config: "chat_view:\n  open_agents: true\n")
         let (window, agent) = try agentSession(app, "chat-icon", status: "working", unread: false)
         try app.tmux.setPaneOption(agent, "@muxify_agent_conversation", "6556aa6c-7edd-4a18-9ec2-72926dd97a52")
@@ -154,39 +154,31 @@ final class AppKeysAndVisitsTests: XCTestCase {
         _ = try app.tmux.run(["select-pane", "-t", agent])
         try await app.show(window)
         await app.until("the Agent's Pane did not open in the Chat View") { app.store.activeChatPane?.id == agent }
-        // The Terminal, the Chat View over it and the Header icon, in one hidden window, as the App Window has them.
+        // The Terminal and the Chat View over it, in one hidden window, as the App Window has them.
         let chat = try XCTUnwrap(app.store.activeChatView)
         let content = NSView(frame: NSRect(x: 0, y: 0, width: 900, height: 640))
         for (view, frame) in [(app.store.terminalHost, NSRect(x: 0, y: 0, width: 900, height: 600)),
                               (NSHostingView(rootView: ChatViewPanel(chatView: chat).environment(\.scheduler, app.clock)),
-                               NSRect(x: 0, y: 0, width: 900, height: 600)),
-                              (NSHostingView(rootView: HeaderChatButton(store: app.store, help: { $0 })
-                                .transaction { $0.disablesAnimations = true }), NSRect(x: 0, y: 600, width: 120, height: 40))] {
+                               NSRect(x: 0, y: 0, width: 900, height: 600))] {
             view.frame = frame
             content.addSubview(view)
         }
-        let header = HostedWindow(content, size: content.frame.size)
-        defer { header.close() }
-        await header.settle()
+        let hosted = HostedWindow(content, size: content.frame.size)
+        defer { hosted.close() }
+        await hosted.settle()
         chat.takeFocus()
         await app.until("the Chat View did not take Focus") { chat.hasKeyFocus }
-        let icon = { header.element("toggle-chat-view")?.value }
-        XCTAssertTrue(header.press("toggle-chat-view"), "the Header icon took no press")
-        XCTAssertNil(app.store.activeChatPane, "the Header icon did not switch to the Terminal View")
+        XCTAssertTrue(app.menu.choose("View", "Show Terminal View"), "the View menu offers no Terminal View")
+        XCTAssertNil(app.store.activeChatPane, "the View menu did not switch to the Terminal View")
         await app.until("the Terminal does not have Focus") { app.store.terminalHasFocus }
-        await header.settle()
-        XCTAssertEqual(icon(), "off", "the Header icon does not show the Terminal View")
         // The shell Pane, then the Agent Pane again: the Pane is still in the Terminal View.
         _ = try app.tmux.run(["select-pane", "-t", shell])
-        await app.until("the Header icon stays for the shell Pane") { app.store.chatOfferedPane == nil }
-        await header.settle()
-        XCTAssertNil(header.element("toggle-chat-view"), "the Header icon shows for the shell Pane")
+        await app.until("the shell Pane offers a Chat View") { app.store.chatOfferedPane == nil }
+        XCTAssertNotEqual(app.menu.item("View", "Show Chat View")?.isEnabled, true, "the View menu offers a Chat View for the shell Pane")
         _ = try app.tmux.run(["select-pane", "-t", agent])
-        await app.until("the Header icon is missing for the Agent Pane") { app.store.chatOfferedPane?.id == agent }
+        await app.until("the Agent Pane offers no Chat View") { app.store.chatOfferedPane?.id == agent }
         await waitForTheMainQueueAsync()
-        await header.settle()
         XCTAssertNil(app.store.activeChatPane, "the Agent Pane went back to the Chat View after another Pane was active")
-        XCTAssertEqual(icon(), "off", "the Header icon does not show the Terminal View for the Agent Pane")
     }
 
     // MARK: Visits to an Empty Topic

@@ -527,6 +527,16 @@ class Sandbox:
     def ids(self, rs=None):
         return [r.get('accessibilityIdentifier', '') for r in (rs if rs is not None else self.rows())]
 
+    def show_chat_view(self, seconds=20):
+        """Shows the active Agent Pane's Chat View through the View menu, when the Pane is in its Terminal View."""
+        def shown():
+            view = next(menu for menu in self.act('menus')['menus'] if menu.get('title') == 'View')
+            offered = [item['title'] for item in view['items'] if item.get('enabled')]
+            if 'Show Chat View' in offered:
+                self.act('menu', path=['View', 'Show Chat View'])
+            return 'Show Terminal View' in offered
+        wait(shown, 'the View menu offers no Chat View for the active Pane', seconds)
+
     def row(self, key, rs=None):
         return next((r for r in (rs if rs is not None else self.rows()) if r.get('accessibilityIdentifier') == key), {})
 

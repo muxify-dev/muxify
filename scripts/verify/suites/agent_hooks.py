@@ -26,7 +26,7 @@ import uuid
 
 from scripts.verify.sandbox import PATH, REPO, Sandbox, wait, e2e
 from scripts.verify.approval_hooks import (
-    ALLOW, CLI_FOLDER, CODEX_CONVERSATION, CODEX_FIXTURE, CODEX_HOOK, CODEX_STATUS, CONVERSATION, FIXTURE, ICON,
+    ALLOW, CLI_FOLDER, CODEX_CONVERSATION, CODEX_FIXTURE, CODEX_HOOK, CODEX_STATUS, CONVERSATION, FIXTURE, 
     codex_payload, finish, payload, start_hook)
 
 
@@ -205,9 +205,7 @@ trust_level = "trusted"
 
     def show_chat_view(self, window, conversation):
         self.s.show(window)
-        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon', seconds=30)
-        if self.s.row(ICON, rs).get('accessibilityValue') != 'on':
-            self.s.act('press', ICON)
+        self.s.show_chat_view(seconds=30)
         self.s.wait_rows(lambda rs: self.s.has('chat-view', rs) and self.s.has('chat-status', rs), 'the Chat View did not show')
         # The Chat View holds the hooks once its subscription has a presence file.
         folder = self.s.root/'run/watching'

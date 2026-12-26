@@ -18,7 +18,7 @@ import time
 import unittest
 import uuid
 
-from scripts.verify.approval_hooks import (ALLOW, CLI_FOLDER, CONVERSATION, FIXTURE, ICON, finish, payload, plan_payload,
+from scripts.verify.approval_hooks import (ALLOW, CLI_FOLDER, CONVERSATION, FIXTURE, finish, payload, plan_payload,
                                            start_hook)
 from scripts.verify.sandbox import Sandbox, wait, e2e
 
@@ -54,9 +54,7 @@ class PerfApproval(unittest.TestCase):
         self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'a card of an earlier check stayed')
 
     def show_chat_view(self):
-        rs = self.s.wait_rows(lambda rs: self.s.has(ICON, rs), 'the Header has no Chat View icon')
-        if self.s.row(ICON, rs).get('accessibilityValue') != 'on':
-            self.s.act('press', ICON)
+        self.s.show_chat_view()
         self.s.wait_rows(lambda rs: self.s.has('chat-view', rs) and self.s.has('chat-status', rs), 'the Chat View did not show')
         # The Chat View holds the hooks once its subscription has a presence file.
         wait(self.watched, 'the Chat View holds no presence file of the conversation')
