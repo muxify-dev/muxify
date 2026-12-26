@@ -2,7 +2,7 @@ import Foundation
 import Darwin
 import MuxifyCore
 
-/// One foreground, prompt-owning SSH master and its master-only channels.
+/// One SSH master in the foreground, which the app or a sign-in Surface holds, and its master-only channels.
 /// No helper or listening port is installed on the remote machine.
 final class RemoteSSH {
     let environment: RemoteEnvironment
@@ -12,9 +12,6 @@ final class RemoteSSH {
     private var ownsDirectory = false
     var socketPath: String { directory.appendingPathComponent("s").path }
     var markerOption: String { ClientMarker.option(nonce: nonce) }
-    private var exitFile: URL { directory.appendingPathComponent("exit") }
-    private var errorFile: URL { directory.appendingPathComponent("stderr") }
-    private var snapshotFile: URL { directory.appendingPathComponent("snapshot") }
 
     init(environment: RemoteEnvironment, temporaryDirectory: URL = FileManager.default.temporaryDirectory,
          sshExecutable: String = "/usr/bin/ssh") throws {
@@ -87,8 +84,8 @@ final class RemoteSSH {
         if args.first == "-C" {
             // The Listener attaches with no target and `TmuxEvents` moves it to the Session that the marked Client,
             // the Terminal's, shows; it makes no Session. The SSH master, and so the Terminal, waits for every channel
-            // over it. It ends itself once the attachment's marker is gone, which the bootstrap clears
-            // when its Client ends. The control client reads the channel's input, saved before `&` replaces it.
+            // over it. It ends itself once the attachment's marker is gone, which goes when the App Window's
+            // Client ends. The control client reads the channel's input, saved before `&` replaces it.
             script = Self.remotePath + "\n" + checks + """
 
             exec 3<&0
@@ -192,55 +189,25 @@ final class RemoteSSH {
         let folder: String
     }
 
-    func terminalCommand(target: String? = nil, picksLatestSession: Bool = true, newSession: NewSession? = nil,
-                         hidesStatusLine: Bool = false) -> String {
-        terminalInvocation(target: target, picksLatestSession: picksLatestSession, newSession: newSession,
-                           hidesStatusLine: hidesStatusLine).commandLine
-    }
-
-    func terminalInvocation(target: String? = nil, picksLatestSession: Bool = true, newSession: NewSession? = nil,
-                            hidesStatusLine: Bool = false) -> CommandInvocation {
-        let ssh = attachmentInvocation(target: target, picksLatestSession: picksLatestSession, newSession: newSession,
-                                       hidesStatusLine: hidesStatusLine)
-        // Stream stdout unchanged to the terminal (fd 3). SSH's remote PTY
-        // merges remote stderr into stdout, so retain only a bounded tail in
-        // memory and save just the nonce-framed final snapshot on exit.
-        // Both pipelines finish before Ghostty reports the child closed.
-        // Prompts still read /dev/tty; save SSH's status, not tee/login's status.
-        let script = """
-        export SSH_ASKPASS_REQUIRE=never
-        export TERM="${TERM:-xterm-256color}"
-        exec 3>&1
-        {
-            {
-                \(ssh.commandLine) 2>&1 >&4
-                printf '%s\\n' "$?" > \(Tmux.shellQuote(exitFile.path))
-            } | /usr/bin/tee \(Tmux.shellQuote(errorFile.path)) >&2
-        } 4>&1 | /usr/bin/tee /dev/fd/3 | /usr/bin/tail -c 1048576 | /usr/bin/tr -d '\\r' | /usr/bin/sed -n \(Tmux.shellQuote("/^\(snapshotStart)$/,/^\(snapshotEnd)$/p")) > \(Tmux.shellQuote(snapshotFile.path))
-        status=$(cat \(Tmux.shellQuote(exitFile.path)))
-        exit "${status:-255}"
-        """
-        return CommandInvocation(executable: "/bin/bash", arguments: ["-c", script])
-    }
-
-    /// Reads the normal SSH config, including Host aliases and IdentityAgent
-    /// (e.g. 1Password). Only our session/socket lifecycle and safety settings
-    /// override it; background channels still cannot independently authenticate.
-    /// The attach goes over the master that `masterInvocation` opened, when one runs; else it is the master, and its
-    /// Terminal asks for what the sign-in needs.
-    func attachmentInvocation(target: String? = nil, picksLatestSession: Bool = true, newSession: NewSession? = nil,
-                              hidesStatusLine: Bool = false) -> CommandInvocation {
-        CommandInvocation(executable: sshExecutable, arguments: options + [
-            "-tt", "-o", "ControlMaster=auto", "-o", "ControlPersist=no",
-            "--", environment.host,
-            "exec /bin/sh -c " + Tmux.shellQuote(bootstrap(target: target, picksLatestSession: picksLatestSession, newSession: newSession,
-                                                           hidesStatusLine: hidesStatusLine)),
+    /// The `ssh` that a Surface runs when the sign-in needs the user: a key's passphrase or a new host key (ADR 0006).
+    /// It asks there, then holds the master for as long as it runs. With a master already there, it only rides on it.
+    func signInInvocation() -> CommandInvocation {
+        let ssh = CommandInvocation(executable: sshExecutable, arguments: options + [
+            "-T", "-o", "ControlMaster=auto", "-o", "ControlPersist=no",
+            "--", environment.host, "exec /bin/sh -c " + Tmux.shellQuote("exec cat >/dev/null"),
         ])
+        return CommandInvocation(executable: "/bin/sh", arguments: ["-c", "export SSH_ASKPASS_REQUIRE=never; exec " + ssh.commandLine])
     }
 
-    /// A master with no Terminal, for a Host that the Board lists before the App Window attaches there (ADR 0142). It
-    /// asks nothing: a sign-in that needs a passphrase or a new host key fails, and the attach asks for it later. Its own
-    /// session reads the app's input, so the master ends when the app ends, also after a crash.
+    /// Whether `message`, what a BatchMode `ssh` said, is of a sign-in that needs the user.
+    static func needsSignIn(_ message: String) -> Bool {
+        let error = message.lowercased()
+        return error.contains("permission denied") || error.contains("host key verification failed")
+    }
+
+    /// The master that the app owns (ADR 0006, ADR 0142). It asks nothing: a sign-in that needs a passphrase or a new
+    /// host key fails, and `signInInvocation` asks for it. Its own session reads the app's input, so the master ends
+    /// when the app ends, also after a crash.
     func masterInvocation() -> CommandInvocation {
         CommandInvocation(executable: sshExecutable, arguments: options + [
             "-T", "-M", "-o", "ControlPersist=no", "-o", "BatchMode=yes",
@@ -251,20 +218,15 @@ final class RemoteSSH {
     private var snapshotStart: String { "Muxify snapshot \(nonce)" }
     private var snapshotEnd: String { "Muxify snapshot end \(nonce)" }
 
-    /// Two parts of a script: `report()`, and then what reads the server's inventory and writes it on stderr in the
-    /// form that `snapshot(reported:)` reads.
+    /// Two parts of a script: `report()`, and then what reads the server's inventory and writes it in the form that
+    /// `snapshot(reported:)` reads.
     private var snapshotReport: (report: String, reportSnapshot: String) {
         let snapshotCommand = "tmux -u " + Tmux.snapshotArguments.map(Tmux.shellQuote).joined(separator: " ")
-        // An unsupported DCS is ignored by the renderer, so the handoff does
-        // not flash raw Session/Browser records in the terminal before exit.
-        // The records go in hex: Ghostty takes any byte 0x80-0x9F as a C1
-        // control even inside a DCS, and UTF-8 such as ␟ or ✳ holds those
-        // bytes, so plain text would end the DCS and print the rest.
         let report = """
         report() {
-            printf '\\033Pmuxify;\\n%s\\n' \(Tmux.shellQuote(snapshotStart)) >&2
-            od -An -v -tx1 | tr -d ' ' >&2
-            printf '%s\\n\\033\\\\' \(Tmux.shellQuote(snapshotEnd)) >&2
+            printf '%s\\n' \(Tmux.shellQuote(snapshotStart))
+            cat
+            printf '%s\\n' \(Tmux.shellQuote(snapshotEnd))
         }
         """
         let reportSnapshot = """
@@ -283,57 +245,33 @@ final class RemoteSSH {
         return (report, reportSnapshot)
     }
 
-    /// Native Panes run no script around their Client, so this does what `bootstrap` does after its Client ends: it
-    /// clears the marker, which ends the channels that wait for it, and reports the inventory on stdout.
+    /// Runs once the App Window's Client ended: it clears the marker, which ends the channels that wait for it, and
+    /// reports the inventory that is left.
     func closingInvocation() -> CommandInvocation {
         let (report, reportSnapshot) = snapshotReport
-        return script("exec 2>&1\ntmux -u set-option -su \(Tmux.shellQuote(markerOption)) 2>/dev/null\n\(report)\n\(reportSnapshot)")
+        return script("tmux -u set-option -su \(Tmux.shellQuote(markerOption)) 2>/dev/null\n\(report)\n\(reportSnapshot)")
     }
 
-    /// The connection's script on the remote machine. With no Session of the user's there, it starts none by itself
-    /// (Start a Session… chooses the folder): it reports the empty server and exits, unless `newSession` names the
-    /// Session to go to, or to start in its folder. Without a `target`, `picksLatestSession` attaches to the Session
-    /// with the latest activity, else to the first Window.
-    /// `hidesStatusLine`: the Client lists itself as a Muxify Terminal and sets the hooks that hide tmux's status line
-    /// before it attaches, so no frame shows it (`TmuxStatusLine`, ADR 0104).
-    func bootstrap(target: String? = nil, picksLatestSession: Bool = true, newSession: NewSession? = nil,
-                   hidesStatusLine: Bool = false) -> String {
-        let (report, reportSnapshot) = snapshotReport
-        let targetSetup = target.map { "target=\(Tmux.shellQuote($0))" }
-            ?? (newSession == nil ? nil : "target=\"$new_session\"")
-            ?? "target=$(tmux -u show-options -gqv \(Tmux.shellQuote(Tmux.lastWindowOption)) 2>/dev/null)"
-        let sessionSetup = newSession.map { session in
-            let shape = Tmux.shellQuote("#{session_id}:#{window_id}")
-            return """
-            new_session=$(tmux -u list-windows -t \(Tmux.shellQuote("=" + session.name)) -F \(shape) 2>/dev/null | head -n 1)
-            if [ -z "$new_session" ]; then
-                new_session=$(tmux -u new-session -d -s \(Tmux.shellQuote(session.name)) -c \(Tmux.shellQuote(session.folder)) -P -F \(shape)) || exit $?
+    /// Runs over the master once, before the App Window's Client attaches, and prints the Window it attaches to. With no
+    /// Session of the user's there, it prints nothing and starts none by itself (Start a Session… chooses the folder),
+    /// unless `newSession` names the Session to go to, or to start in its folder. It takes `window` while that is there,
+    /// else the Window of `@muxify_last_window`. Without either, `picksLatestSession` takes the Session with the latest
+    /// activity, else the first Window. It also gives back a status line that an older Muxify hid.
+    func preparation(window: WindowID?, picksLatestSession: Bool, newSession: NewSession?) -> CommandInvocation {
+        let windowShape = Tmux.shellQuote("#{window_id}")
+        let chosen = newSession.map { session in
+            """
+            target=$(tmux -u list-windows -t \(Tmux.shellQuote("=" + session.name)) -F \(windowShape) 2>/dev/null | head -n 1)
+            if [ -z "$target" ]; then
+                target=$(tmux -u new-session -d -s \(Tmux.shellQuote(session.name)) -c \(Tmux.shellQuote(session.folder)) -P -F \(windowShape)) || exit $?
             fi
             """
         } ?? """
-        if ! tmux -u list-sessions -F . 2>/dev/null | grep -q .; then
-            \(reportSnapshot)
-            exit 0
-        fi
+        tmux -u list-sessions -F . 2>/dev/null | grep -q . || exit 0
+        target=\(window.map { Tmux.shellQuote($0.rawValue) }
+                    ?? "$(tmux -u show-options -gqv \(Tmux.shellQuote(Tmux.lastWindowOption)) 2>/dev/null)")
         """
-        // A child owns the tmux client PID recorded in the marker. Its parent
-        // remains on the same foreground SSH/PTY to report inventory on exit.
-        // no-detach-on-destroy (tmux 3.6+; older tmux ignores it): when the Client's Session ends, tmux moves the
-        // Client to the most recent Session left, so the connection stays instead of reconnecting.
-        let attachment = """
-        marker="$$\(Tmux.separator)$1\(Tmux.separator)${HOME}\(Tmux.separator)$(uname -n)\(Tmux.separator)remote"
-        tmux -u set-option -sq \(Tmux.shellQuote(markerOption)) "$marker" || exit $?
-        \(hidesStatusLine ? TmuxStatusLine.attachSetup(tmux: "tmux -u") : ":")
-        if [ -n "$2" ]; then
-            exec tmux -u -T RGB attach-session -f no-detach-on-destroy -t "$2"
-        else
-            exec tmux -u -T RGB attach-session -f no-detach-on-destroy
-        fi
-        """
-        return """
-        \(Self.remotePath)
-        unset TMUX TMUX_PANE
-        \(report)
+        return script("""
         if ! command -v tmux >/dev/null 2>&1; then
             echo 'Muxify: tmux was not found on the remote machine.' >&2
             exit 127
@@ -348,64 +286,30 @@ final class RemoteSSH {
             echo 'Muxify: remote tmux 3.2 or newer is required.' >&2
             exit 2
         fi
-        # SSH carries Ghostty's TERM with the PTY. Keep it when the remote
-        # terminfo knows it; do not require installing an entry or infocmp.
-        if [ -z "${TERM:-}" ] || ! command -v infocmp >/dev/null 2>&1 || ! infocmp "$TERM" >/dev/null 2>&1; then
-            TERM=xterm-256color
-        fi
-        # Set this here rather than relying on the SSH server's AcceptEnv.
+        # A server that this script starts gives its Panes this environment.
+        TERM=xterm-256color
         export TERM COLORTERM=truecolor MUXIFY_TERMINAL=1
         # An earlier Muxify's Listener sat in a Session of its own; it goes, so it neither counts nor gets the Terminal.
         tmux -u kill-session -t \(Tmux.shellQuote("=" + EnvironmentPublisher.leftoverWatchSession)) 2>/dev/null
-        \(sessionSetup)
-        \(targetSetup)
+        (
+        \(TmuxStatusLine.givingBack(tmux: "tmux -u", unlessATerminalIsAttached: true))
+        )
+        \(chosen)
         if [ -n "$target" ] && ! tmux -u list-panes -t "$target" >/dev/null 2>&1; then target=; fi
         \(picksLatestSession
             ? "if [ -z \"$target\" ]; then target=$(tmux -u list-sessions -F '#{session_activity} #{session_id}' | sort -rn | head -n 1 | cut -d ' ' -f 2); fi"
-            : "if [ -z \"$target\" ]; then target=$(tmux -u list-windows -a -F '#{session_id}:#{window_id}' | head -n 1); fi")
-        # Some SSH servers (including OrbStack) omit SSH_TTY despite -tt.
-        client_tty=${SSH_TTY:-$(tty)}
-        case "$client_tty" in
-            /dev/*) ;;
-            *) echo 'Muxify: the remote SSH connection did not provide a terminal.' >&2; exit 2;;
-        esac
-        # Our renderer supports RGB even if the fallback terminfo does not.
-        # Advertise it for this client only, without rewriting server options.
-        /bin/sh -c \(Tmux.shellQuote(attachment)) muxify "$client_tty" "$target"
-        status=$?
-        # The SSH master stays until every channel over it closes. Clearing the marker ends them: the listener ends
-        # itself, and the Mac closes the Host Server's channel once the server says its Client is gone.
-        tmux -u set-option -su \(Tmux.shellQuote(markerOption)) 2>/dev/null
-        \(reportSnapshot)
-        exit "$status"
-        """
+            : "if [ -z \"$target\" ]; then target=$(tmux -u list-windows -a -F '#{window_id}' | head -n 1); fi")
+        tmux -u display-message -p -t "$target" \(windowShape)
+        """)
     }
 
     private static let remotePath = "unset TMUX TMUX_PANE\nPATH=\"$PATH:/opt/homebrew/bin:/usr/local/bin:$HOME/.nix-profile/bin:/run/current-system/sw/bin\"; export PATH"
 
-    var exitStatus: Int? {
-        (try? String(contentsOf: exitFile, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
-    }
-
-    var failureMessage: String {
-        let text = (try? String(contentsOf: errorFile, encoding: .utf8)) ?? ""
-        let lines = text.split(separator: "\n").map(String.init)
-        return lines.suffix(4).joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    /// Accept only a complete report from a cleanly exited foreground owner.
-    /// A transport/authentication failure is never evidence of an empty server.
-    var closedSnapshot: TmuxSnapshot? {
-        guard exitStatus == 0, let text = try? String(contentsOf: snapshotFile, encoding: .utf8) else { return nil }
-        return snapshot(reported: text)
-    }
-
     func snapshot(reported text: String) -> TmuxSnapshot? {
         let lines = text.components(separatedBy: .newlines)
         guard let start = lines.lastIndex(of: snapshotStart),
-              let end = lines[(start + 1)...].firstIndex(of: snapshotEnd),
-              let decoded = Self.text(hex: lines[(start + 1)..<end].joined()) else { return nil }
-        var records = decoded.components(separatedBy: "\n")
+              let end = lines[(start + 1)...].firstIndex(of: snapshotEnd) else { return nil }
+        var records = Array(lines[(start + 1)..<end])
         if records.last == "" { records.removeLast() }
         guard records.count >= 2 else { return nil }
         let metadata = records[0].components(separatedBy: Tmux.separator)
@@ -418,30 +322,6 @@ final class RemoteSSH {
         snapshot.stampHost(home: metadata[0], hostName: metadata[1])
         return snapshot
     }
-
-    /// The text that `od -An -v -tx1` wrote as hex digits, or nil when they are not whole bytes of UTF-8.
-    static func text(hex: String) -> String? {
-        let digits = Array(hex.utf8)
-        guard digits.count % 2 == 0 else { return nil }
-        var bytes = [UInt8]()
-        bytes.reserveCapacity(digits.count / 2)
-        for index in stride(from: 0, to: digits.count, by: 2) {
-            guard let high = hexValue(digits[index]), let low = hexValue(digits[index + 1]) else { return nil }
-            bytes.append(high << 4 | low)
-        }
-        return String(bytes: bytes, encoding: .utf8)
-    }
-
-    private static func hexValue(_ digit: UInt8) -> UInt8? {
-        switch digit {
-        case UInt8(ascii: "0")...UInt8(ascii: "9"): digit - UInt8(ascii: "0")
-        case UInt8(ascii: "a")...UInt8(ascii: "f"): digit - UInt8(ascii: "a") + 10
-        case UInt8(ascii: "A")...UInt8(ascii: "F"): digit - UInt8(ascii: "A") + 10
-        default: nil
-        }
-    }
-
-    var shouldReconnect: Bool { exitStatus == 255 && Self.isTransportFailure(failureMessage) }
 
     /// Whether what SSH said is a failure of the way to the host, which another try can get past.
     static func isTransportFailure(_ message: String) -> Bool {

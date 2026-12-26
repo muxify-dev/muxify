@@ -89,6 +89,9 @@ final class NativePanes: NSView, Terminal {
     private var linkLost: String??
     private var notices: [NSView] = []
     private(set) var screen: TemporaryClient?
+    /// The Surface of the `ssh` that signs in to the Host, over all else while it asks. It then stays, hidden, as it
+    /// holds the connection.
+    private(set) var signIn: TerminalSurfaceView?
     /// The font size bindings that ran, which a new Surface runs too.
     private var fontKeys: [NSEvent] = []
     /// The Interface font size of the App Window, which its notices take: they are not under its SwiftUI root.
@@ -134,7 +137,7 @@ final class NativePanes: NSView, Terminal {
     var ttyName: String? { closed ? nil : source.clientName }
     var processExited: Bool { clientEnd != nil || closed }
     var grid: TerminalGrid? { ruler.grid }
-    var drawsStatusLine: Bool { false }
+    var attached: Bool { layoutShown != nil }
 
     /// The Surface of the active Pane.
     var activeSurface: TerminalSurfaceView? { activePane.flatMap { holders[$0]?.surface } }
@@ -149,23 +152,55 @@ final class NativePanes: NSView, Terminal {
     }
 
     func takeFocus() {
-        window?.makeFirstResponder(screen?.view ?? activeSurface ?? self)
+        let asking = signIn.flatMap { $0.isHidden ? nil : $0 }
+        window?.makeFirstResponder(asking ?? screen?.view ?? activeSurface ?? self)
     }
 
     func close() {
         guard !closed else { return }
         closed = true
         endScreen()
+        signIn?.close()
         source.onEvent = { _ in }
         source.close()
         holders.values.forEach { $0.surface.close() }
         ruler.close()
     }
 
-    /// Ghostty closed one of the Surfaces in here: a temporary Client's ends with its program, and no other one closes.
+    /// Ghostty closed one of the Surfaces in here: a temporary Client's and the sign-in's end with their programs, and
+    /// no other one closes.
     func surfaceClosed(_ view: TerminalSurfaceView) {
-        guard view === screen?.view, view.processExited else { return }
-        endScreen()
+        guard view.processExited else { return }
+        if view === screen?.view { return endScreen() }
+        guard view === signIn else { return }
+        endSignIn()
+        source.signInEnded()
+    }
+
+    // MARK: - Sign-in
+
+    private func showSignIn(_ invocation: CommandInvocation) {
+        endSignIn()
+        let focused = hasFocus
+        guard let delegate = runtimeDelegate,
+              let view = TerminalSurfaceView(io: .program(command: invocation.commandLine, workingDirectory: nil),
+                                             delegate: delegate, scheduler: scheduler)
+        else { return }
+        view.setAccessibilityIdentifier("ssh-sign-in")
+        signIn = view
+        view.frame = bounds
+        addSubview(view)
+        showNotices()
+        if focused { window?.makeFirstResponder(view) }
+    }
+
+    private func endSignIn() {
+        guard let view = signIn else { return }
+        let focused = window?.firstResponder === view
+        signIn = nil
+        view.close()
+        view.removeFromSuperview()
+        if focused { takeFocus() }
     }
 
     // MARK: - Size
@@ -189,6 +224,7 @@ final class NativePanes: NSView, Terminal {
     private func fit() {
         ruler.frame = bounds
         screen?.view.frame = bounds
+        signIn?.frame = bounds
         guard !closed, window != nil, bounds.width > 0, bounds.height > 0 else { return }
         place()
         guard let grid = ruler.grid, sizeShown.map({ $0 != (grid.columns, grid.rows) }) ?? true else { return }
@@ -224,6 +260,14 @@ final class NativePanes: NSView, Terminal {
             showNotices()
         case .screenCommand(let command, _):
             open(command)
+        case .signIn(let invocation):
+            showSignIn(invocation)
+        case .signedIn:
+            guard let signIn else { break }
+            let focused = window?.firstResponder === signIn
+            signIn.isHidden = true
+            showNotices()
+            if focused { takeFocus() }
         case .windowChanged(let window):
             show(window)
         case .missing(let limit, let version):
@@ -231,7 +275,7 @@ final class NativePanes: NSView, Terminal {
         case .ended(let reason):
             // tmux gives a reason only for an end that it did not mean.
             clientEnd = AttachmentEnd(exitStatus: reason == nil ? 0 : 1, failureMessage: reason ?? "",
-                                      shouldReconnect: false, closedSnapshot: nil)
+                                      shouldReconnect: reason.map(RemoteSSH.isTransportFailure) ?? false, closedSnapshot: nil)
             onEnd()
         }
     }
@@ -261,7 +305,7 @@ final class NativePanes: NSView, Terminal {
     /// Whether this view or the Surface of one of its Panes is where the keys go.
     private var hasFocus: Bool {
         guard let view = window?.firstResponder as? NSView else { return false }
-        return view === self || holders.values.contains { $0.surface === view }
+        return view === self || view === signIn || holders.values.contains { $0.surface === view }
     }
 
     private func makeHolder(_ pane: PaneID) -> Holder? {
@@ -302,8 +346,7 @@ final class NativePanes: NSView, Terminal {
         guard let (layout, zoomed) = layoutShown, let measured = ruler.grid else { return }
         // By the layout's own size: while another Client holds the Window's size, it shows as a smaller one would.
         let grid = TerminalGrid(columns: layout.columns, rows: layout.rows, cell: measured.cell, origin: measured.origin)
-        let none = StatusRows(above: 0, below: 0)
-        guard let frames = PaneFrames(layout, zoomed: zoomed, statusRows: none, grid: grid) else { return }
+        guard let frames = PaneFrames(layout, zoomed: zoomed, grid: grid) else { return }
         for (pane, holder) in holders {
             let frame = frames[pane: pane]
             holder.isHidden = frame == nil
@@ -389,6 +432,8 @@ final class NativePanes: NSView, Terminal {
     private func showNotices() {
         notices.forEach { $0.removeFromSuperview() }
         notices = []
+        // The sign-in says what it asks for.
+        if signIn?.isHidden == false { return }
         if case .some(let reason) = linkLost {
             add(NativePaneNotice(title: "Connecting to tmux again…", detail: reason, id: "native-link-lost"), over: bounds)
         }

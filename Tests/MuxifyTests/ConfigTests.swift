@@ -26,6 +26,13 @@ final class ConfigTests: XCTestCase {
         XCTAssertEqual(try load("chat_view:\n  enabled: 1").problems.map(\.message), ["chat_view.enabled: expected a boolean"])
     }
 
+    func testAnOldConfigWithNativePanesStillLoadsAndSaysThatTheKeyIsGone() throws {
+        let config = try load("ui:\n  native_panes: true\n  pulse: false")
+        XCTAssertFalse(config.pulse, "the rest of the Config did not load")
+        XCTAssertEqual(config.problems, [ConfigProblem(path: root, line: 2,
+                                                       message: "ui.native_panes is gone: native Panes are the Terminal")])
+    }
+
     /// One row for each boolean key: its default, the other value, a value that is not a boolean, an unknown key beside
     /// it, its section that is not a mapping, and whether a remote Config cannot set it.
     func testEachBooleanKeyTakesOnlyABooleanAndKeepsItsDefault() throws {
@@ -37,7 +44,6 @@ final class ConfigTests: XCTestCase {
             (["diagnostics", "display_links"], \.diagnostics.displayLinks, false, true),
             (["chat_view", "open_agents"], \.chatView.opensAgents, false, true),
             (["ui", "focus_marker"], \.focusMarker, false, false),
-            (["ui", "native_panes"], \.nativePanes, false, false),
             (["ui", "pulse"], \.pulse, true, false),
             (["topics", "reopen_at_launch"], \.topics.reopenAtLaunch, false, false),
             (["worktrees", "recreate_on_reopen"], \.topics.recreateWorktreesOnReopen, true, false),

@@ -1256,7 +1256,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
 
     // MARK: - tmux's status line (ADR 0099)
 
-    func testTheStatusLineRequestNeedsItsCapabilityAndHidesTheStatusLineWhereTheMacsTerminalIs() async throws {
+    func testTheStatusLineRequestNeedsItsCapabilityHidesNothingAndGivesAHiddenStatusLineBack() async throws {
         let refused = try await connect()
         do {
             _ = try await refused.call(HostRequest.statusLine(StatusLineRequest(hidden: true)), as: ProtocolEmpty.self)
@@ -1267,15 +1267,15 @@ final class HostServerTests: DescriptorCheckedTestCase {
         }
 
         let nonce = "n" + UUID().uuidString.prefix(8).lowercased()
-        let client = try await connect(nonce: nonce, capabilities: HostProtocol.macCapabilities)
+        let client = try await connect(nonce: nonce, capabilities: ["status-line"])
         _ = subscribe(client)
         let terminal = try attachClient(to: "work")
         let value = [String(terminal.pid), terminal.tty, "/home/u", "box", "remote"].joined(separator: Tmux.separator)
         try tmux.run(["set-option", "-sq", ClientMarker.option(nonce: nonce), value])
         try await client.call(HostRequest.statusLine(StatusLineRequest(hidden: true)), as: ProtocolEmpty.self)
-        try await eventually("the Terminal's Session on the Host kept its status line") {
-            try self.tmuxOutput(["show-options", "-qv", "-t", "=work:", "status"]) == "off"
-        }
+        XCTAssertEqual(try tmuxOutput(["show-options", "-qv", "-t", "=work:", "status"]), "", "an older Mac hides it itself")
+        // An older Mac's own attach left this, while its Client stays attached.
+        try leaveStatusLineHidden(in: "=work:", terminal: terminal.pid, run: { try self.tmux.run($0) })
         try await client.call(HostRequest.statusLine(StatusLineRequest(hidden: false)), as: ProtocolEmpty.self)
         try await eventually("the Terminal's Session on the Host did not get its status line back") {
             try self.tmuxOutput(["show-options", "-qv", "-t", "=work:", "status"]) == ""

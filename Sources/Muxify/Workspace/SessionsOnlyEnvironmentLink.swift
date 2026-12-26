@@ -25,7 +25,7 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
 
     var isListening: Bool { tmuxEvents.isRunning }
 
-    /// Each read also tells the Listener where the Terminal's Client, the one the bootstrap's marker names, is.
+    /// Each read also tells the Listener where the Terminal's Client, the one the attach's marker names, is.
     override func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
         let snapshot = try await super.snapshot(updating: commandLines)
         followTerminal(in: snapshot)

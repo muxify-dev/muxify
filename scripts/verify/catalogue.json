@@ -15,10 +15,6 @@
     "limit": 1,
     "proves": "The Terminal takes its theme from the Config, then from a Ghostty config file, then from Muxify's default"
   },
-  "seam:status-line": {
-    "limit": 1,
-    "proves": "The header takes the tmux status line and gives it back"
-  },
   "seam:cli": {
     "limit": 1,
     "proves": "muxify in a Pane, muxify:// links and automations reach the running app"
@@ -97,7 +93,7 @@
   },
   "journey:session-end": {
     "limit": 1,
-    "proves": "The last Window of a Session closes: another Session shows, or Muxify quits. A detach or a stopped server keeps Muxify open"
+    "proves": "The last Window of a Session closes: another Session shows. With no Session left, after a detach and after a stopped server, Muxify stays open"
   },
   "journey:worktree": {
     "limit": 1,

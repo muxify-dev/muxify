@@ -136,12 +136,6 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         publisher.reportColours(toWindow: window)
     }
 
-    var hidesStatusLineWhenAsked: Bool { true }
-
-    func hideStatusLine(_ hides: Bool) {
-        publisher.hideStatusLine(hides)
-    }
-
     func git(_ read: GitRead) async throws -> GitAnswer {
         #if DEBUG
         // clock: a verify run's git_delay holds the read back in real time, as the TestDriver does (Debug only).

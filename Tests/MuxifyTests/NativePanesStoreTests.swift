@@ -2,11 +2,11 @@ import MuxifyTestSupport
 import XCTest
 @testable import MuxifyCore
 
-/// How the store attaches a Terminal with native Panes.
+/// How the store attaches the Terminal.
 @MainActor
 final class NativePanesStoreTests: XCTestCase {
-    func testWithNativePanesOnTheTerminalGetsASourceForTheWindow() async throws {
-        let app = try AppHarness(self, config: "ui:\n  native_panes: true\n")
+    func testTheTerminalGetsASourceForTheWindow() async throws {
+        let app = try AppHarness(self)
         let source = FakePaneSource()
         app.link.panes = source
         let session = app.tmux.newSession("work")
@@ -15,18 +15,8 @@ final class NativePanesStoreTests: XCTestCase {
         await eventually("no Terminal") { app.store.terminal != nil }
 
         let terminal = try XCTUnwrap(app.store.terminal as? FakeTerminal)
-        XCTAssertIdentical(terminal.panes?.source, source)
-        XCTAssertEqual(terminal.panes?.window?.rawValue, window)
-    }
-
-    func testWithNativePanesOffTheTerminalAttachesItsOwnClient() async throws {
-        let app = try AppHarness(self)
-        app.link.panes = FakePaneSource()
-        _ = app.tmux.newSession("work")
-        app.store.refresh()
-        await eventually("no Terminal") { app.store.terminal != nil }
-
-        XCTAssertNil((app.store.terminal as? FakeTerminal)?.panes)
+        XCTAssertIdentical(terminal.panes.source, source)
+        XCTAssertEqual(terminal.panes.window?.rawValue, window)
     }
 
     func testAMissingAbilityIsExplainedOnceForEachVersion() throws {

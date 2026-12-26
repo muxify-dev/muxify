@@ -441,15 +441,13 @@ final class FakeServers {
     /// The link of a Local that a test shows again, in place of the App Window's first.
     var local: FakeEnvironmentLink?
 
-    /// The Terminal of an attach to the server that the command names with `-L`, else to `first`, the App Window's
-    /// first server. An attach to a Host marks its Client as the App Window's own, as a Host's bootstrap does.
+    /// The Terminal of an attach to the server of the launch's source, else to `first`, the App Window's first server.
+    /// An attach to a Host marks its Client as the App Window's own, as a Host's source does.
     func terminal(_ launch: TerminalLaunch, otherwise first: FakeTmux) -> FakeTerminal? {
-        let words = launch.command.split(separator: " ").map(String.init)
-        guard let at = words.firstIndex(of: "-L"), at + 1 < words.count, let tmux = tmux[words[at + 1]] else {
-            return FakeTerminal(launch: launch, tmux: first)
-        }
+        let source = launch.source as? FakePaneSource
+        let tmux = source?.tmux ?? first
         let terminal = FakeTerminal(launch: launch, tmux: tmux)
-        if links[words[at + 1]]?.isOnThisMac == false { tmux.markedClientTTY = terminal?.ttyName }
+        if source?.marksClient == true { tmux.markedClientTTY = terminal?.ttyName }
         return terminal
     }
 }
@@ -461,37 +459,35 @@ struct OtherEnvironment {
     let topics: TopicStore
 }
 
-/// The Terminal of a store test, in place of Ghostty: a view that attaches a Client of `FakeTmux` to the Window that the
-/// attach names, as `tmux attach-session -t <session>:<window>` does in Ghostty's PTY.
+/// The Terminal of a store test, in place of Ghostty: a view that attaches a Client of `FakeTmux` to the Window of the
+/// launch, as native Panes' control client does.
 @MainActor
 final class FakeTerminal: NSView, Terminal {
     private(set) var ttyName: String?
     private(set) var processExited = false
     private(set) var clientEnd: AttachmentEnd?
+    var attached = true
     /// Set by a test of the Pane controls; a stand-in draws no cells.
     var grid: TerminalGrid?
-    var drawsStatusLine: Bool { panes == nil }
-    /// What the launch gave a Terminal with native Panes.
-    private(set) var panes: (source: any PaneSource, window: WindowID?)?
+    /// What the launch gave the Terminal.
+    let panes: (source: any PaneSource, window: WindowID?)
 
     init?(launch: TerminalLaunch, tmux: FakeTmux) {
-        let words = launch.command.split(separator: " ").map(String.init)
         let target: [String]
-        if let panes = launch.panes, let window = tmux.windows.first(where: { $0.id == panes.window?.rawValue }) {
-            target = [window.sessionID, window.id]
-        } else if let at = words.firstIndex(of: "-t"), at + 1 < words.count {
-            target = words[at + 1].split(separator: ":", maxSplits: 1).map(String.init)
-        } else if words.contains("-L"), let latest = tmux.windows.last?.sessionID {
-            // A Host's attach with no target goes to the latest Session, as its bootstrap does.
+        if let window = launch.window {
+            guard let found = tmux.windows.first(where: { $0.id == window.rawValue }) else { return nil }
+            target = [found.sessionID, found.id]
+        } else if let latest = tmux.windows.last?.sessionID {
+            // A Host's source with no Window goes to the latest Session.
             target = [latest]
         } else {
             return nil
         }
+        panes = (launch.source, launch.window)
         do {
             if target.count == 2 { try tmux.selectWindow(target[1]) }
             ttyName = try tmux.attachTerminal(to: target[0]).tty
         } catch { return nil }
-        panes = launch.panes
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
     }
 
@@ -506,9 +502,9 @@ final class FakeTerminal: NSView, Terminal {
         ttyName = nil
     }
 
-    /// The Client ends by itself, as tmux's Client does when its server stops; the store hears of it in
-    /// `terminalClosed`. With native Panes, `end` is what their source said.
-    func exit(_ end: AttachmentEnd? = nil) {
+    /// The Client ends as its source says; the store hears of it in `terminalClosed`. With nothing else said, tmux ended
+    /// it cleanly, as after a detach, the last Session's end or a kill-server.
+    func exit(_ end: AttachmentEnd = AttachmentEnd(exitStatus: 0, failureMessage: "", shouldReconnect: false, closedSnapshot: nil)) {
         clientEnd = end
         processExited = true
     }

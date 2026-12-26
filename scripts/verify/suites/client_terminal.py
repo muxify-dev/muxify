@@ -68,8 +68,8 @@ class ClientTerminal(unittest.TestCase):
              self.muxify_in_a_pane_never_runs_the_app_on_a_server_that_an_older_build_started),
             ('the control on the Pane under the pointer acts on that Pane, not on the active one',
              self.pane_control_acts_on_its_own_pane),
-            ('with native Panes, a control client is the App Window\'s Client, and each Pane takes what is typed and pasted into it',
-             self.native_panes_take_input),
+            ('a control client is the App Window\'s Client, and each Pane takes what is typed and pasted into it',
+             self.panes_take_input),
         ]:
             with self.subTest(name):
                 row()
@@ -117,43 +117,21 @@ class ClientTerminal(unittest.TestCase):
             made = (set(panes()) - set(before)).pop()
             self.assertEqual(panes()[1:3], [right, made], control + ' did not split the Pane under the pointer')
 
-    def native_panes_take_input(self):
+    def panes_take_input(self):
         sandbox = self.sandbox
-        config = sandbox.root/'config/muxify/config.yaml'
-        before = config.read_text()
-        def native_marker():
-            return next((value for value in self.markers().values() if len(value) == 6 and value[5] == 'control'), None)
-        def restore():
-            config.write_text(before)
-            control = '1' if 'native_panes: true' in before else '0'
-            def terminal_again():
-                found = any(client['control'] == control for client in self.clients().values())
-                if not found:
-                    sandbox.act('action', 'client-input', 'Reattach Client')
-                return found
-            wait(terminal_again, 'the run\'s own Terminal did not come back', step=1.0)
-        self.addCleanup(restore)
+        _, fields = self.attach()
         window = sandbox.tmux('new-window', '-d', '-P', '-F', '#{window_id}', '-t', 'client:', 'exec cat')
         self.addCleanup(sandbox.tmux_ok, 'kill-window', '-t', window)
         right = sandbox.tmux('split-window', '-h', '-P', '-F', '#{pane_id}', '-t', window, 'exec cat')
         sandbox.tmux('split-window', '-d', '-v', '-t', right, 'printf "lower pane\\n"; exec cat')
-        sandbox.turn_native_panes_on()
-
-        def reattached():
-            # The app reads the Config file a moment after the write, and the next attach takes it. A Reattach removes
-            # the marker until the app has read its new Client, so this looks before the next one.
-            found = native_marker()
-            if not found:
-                sandbox.act('action', 'client-input', 'Reattach Client')
-            return found
-        marker = wait(reattached, 'Muxify did not mark a control client', step=1.0)
-        self.assertEqual([marker[0]], [pid for pid, in sandbox.terminal_clients('#{client_pid}')],
+        self.assertEqual(fields[5:], ['control'], 'Muxify did not mark a control client')
+        self.assertEqual([fields[0]], [pid for pid, in sandbox.terminal_clients('#{client_pid}')],
                          'the control client is not the only Terminal Client')
         sandbox.show(window)
         sandbox.wait_rows(lambda rs: sandbox.ids(rs).count('native-pane') == 3, 'the three Panes do not show')
-        sandbox.act('snapshot', '', str(sandbox.root/'native-panes.png'))
+        sandbox.act('snapshot', '', str(sandbox.root/'panes.png'))
 
-        path = sandbox.root/'native-drop'
+        path = sandbox.root/'pane-drop'
         (sandbox.root/'paste-file').write_text(str(path))
         sandbox.act('action', 'client-input', 'Drop Fixture File')
         wait(lambda: str(path) in sandbox.tmux('capture-pane', '-p', '-J', '-t', right),

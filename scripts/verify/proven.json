@@ -1084,7 +1084,7 @@
     "swift": [
       "HostEnvironmentLinkTests.testANewSessionInAFolderThatTheHostFoundStartsOnTheHost",
       "SessionPathDiscoveryScriptTests.testTheParallelScriptPrintsEachFolderWholeAndInOrderInEveryShell",
-      "RemoteTmuxTests.testClosingSessionsReportsSurvivorsAndOnlyStartASessionCreatesOne"
+      "RemoteAttachTests.testStartASessionWithNoServerMakesItInItsFolderAndAttaches"
     ],
     "asserts": "the Host's server discovers the Host's folder and the link's newSession starts Session host-folder-alpha in it on the Host; the discovery script expands ~ with the Host's $HOME; a connection with NewSession starts the Session in its folder"
   },
@@ -1111,11 +1111,11 @@
     "swift": [
       "EnvironmentLinkStoreTests.testTheSessionsOnlyListenerSitsInItsTerminalsSessionAndFollowsItsClient"
     ],
-    "asserts": "a SessionsOnlyEnvironmentLink over a fake ssh to a throwaway tmux server reads its Terminal's Client from the bootstrap marker, its Listener sits in that Client's Session, makes no Session, and follows the Client to another Session"
+    "asserts": "a SessionsOnlyEnvironmentLink over a fake ssh to a throwaway tmux server reads its Terminal's Client from its marker, its Listener sits in that Client's Session, makes no Session, and follows the Client to another Session"
   },
   "remote_session_end.RemoteSessionEnd.test_closing_the_last_window_of_a_session_opens_another_session": {
     "swift": [
-      "RemoteTmuxTests.testClosingSessionsReportsSurvivorsAndOnlyStartASessionCreatesOne"
+      "RemoteAttachTests.testTheShownSessionsEndMovesTheSameClientToTheSessionLeft"
     ],
     "asserts": "over the production remote command, a Session's end moves the same Terminal Client (same pid) to the Session left and the connection stays running"
   },
@@ -2095,5 +2095,12 @@
       "SidebarViewTests.testHiddenAgentRowsKeepASummaryLineUntilShown"
     ],
     "asserts": "a card with more Windows than it shows keeps a more line with the strongest hidden Agent mark, and a press on it shows a line for each Agent"
+  },
+  "header_navigation.HeaderNavigation.test_the_header_takes_the_tmux_status_line_and_gives_it_back": {
+    "swift": [
+      "EnvironmentPublisherTests.testTheListenerGivesBackAStatusLineThatAnEarlierMuxifyHid",
+      "TmuxStatusLineTests.testItGivesBackOnlyWhatMuxifyHidAndASecondRunChangesNothing"
+    ],
+    "asserts": "a status line that Muxify hid comes back; with ui.status_line.enabled false, which the header layout check covers, the Session and Window navigation hides and the Git button stays"
   }
 }

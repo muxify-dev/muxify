@@ -46,22 +46,19 @@ final class PaneControlsTests: XCTestCase {
                                   firstText: CGPoint(x: 3.5, y: 24.5), imeBottom: 28.5, scale: 2), "a grid wider than the screen")
     }
 
-    func testPaneFramesLeaveRoomForTheStatusLineAndGiveAZoomedPaneTheWindowAndAFloatingPaneThePoint() throws {
+    func testPaneFramesAreOfTheTerminalsOwnSizeAndGiveAZoomedPaneTheWindowAndAFloatingPaneThePoint() throws {
         let grid = TerminalGrid(columns: 80, rows: 24, cell: CGSize(width: 10, height: 20), origin: CGPoint(x: 2, y: 4))
         let first = try XCTUnwrap(PaneID(rawValue: "%1")), second = try XCTUnwrap(PaneID(rawValue: "%2"))
-        let layout = try XCTUnwrap(WindowLayout("0000,80x22,0,0{40x22,0,0,1,39x22,41,0,2}"))
-        let top = try XCTUnwrap(PaneFrames(layout, zoomed: nil, statusRows: StatusRows(above: 2, below: 0), grid: grid))
-        XCTAssertEqual(top[pane: second], CGRect(x: 412, y: 44, width: 390, height: 440))
-        XCTAssertNil(top.pane(at: CGPoint(x: 100, y: 30)), "the status line is no Pane")
-        let bottom = try XCTUnwrap(PaneFrames(layout, zoomed: nil, statusRows: StatusRows(above: 0, below: 2), grid: grid))
-        XCTAssertEqual(bottom[pane: first], CGRect(x: 2, y: 4, width: 400, height: 440))
-        XCTAssertNil(PaneFrames(layout, zoomed: nil, statusRows: StatusRows(above: 0, below: 1), grid: grid),
-                     "a Window that is not the Terminal's size less the status line")
-        let zoomed = try XCTUnwrap(PaneFrames(layout, zoomed: second, statusRows: StatusRows(above: 0, below: 2), grid: grid))
-        XCTAssertEqual(zoomed[pane: second], CGRect(x: 2, y: 4, width: 800, height: 440))
+        let layout = try XCTUnwrap(WindowLayout("0000,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"))
+        let frames = try XCTUnwrap(PaneFrames(layout, zoomed: nil, grid: grid))
+        XCTAssertEqual(frames[pane: second], CGRect(x: 412, y: 4, width: 390, height: 480))
+        XCTAssertNil(PaneFrames(try XCTUnwrap(WindowLayout("0000,80x22,0,0,1")), zoomed: nil, grid: grid),
+                     "a Window that is not the Terminal's size")
+        let zoomed = try XCTUnwrap(PaneFrames(layout, zoomed: second, grid: grid))
+        XCTAssertEqual(zoomed[pane: second], CGRect(x: 2, y: 4, width: 800, height: 480))
         XCTAssertNil(zoomed[pane: first])
         let floating = try XCTUnwrap(WindowLayout(#"{"V":2,"L":{"t":"h","w":80,"h":24,"x":0,"y":0,"c":[{"t":"p","w":80,"h":24,"x":0,"y":0,"I":"%1"},{"t":"p","w":20,"h":6,"x":10,"y":5,"z":0,"I":"%2"},{"t":"p","w":20,"h":6,"x":20,"y":5,"z":1,"I":"%3"}]}}"#))
-        let over = try XCTUnwrap(PaneFrames(floating, zoomed: nil, statusRows: StatusRows(above: 0, below: 0), grid: grid))
+        let over = try XCTUnwrap(PaneFrames(floating, zoomed: nil, grid: grid))
         XCTAssertEqual(over.pane(at: CGPoint(x: 250, y: 150)), second, "the Pane with z 0 lies on top where two floating Panes overlap")
         XCTAssertEqual(over.pane(at: CGPoint(x: 350, y: 150)), PaneID(rawValue: "%3"))
         XCTAssertEqual(over.pane(at: CGPoint(x: 10, y: 10)), first)

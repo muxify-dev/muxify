@@ -1,6 +1,22 @@
 import Foundation
 import MuxifyCore
 
+/// How a source gets to the tmux of a Host, over SSH. Each closure blocks, and none runs on the main thread.
+struct PaneSourceHost: Sendable {
+    /// Connects, or throws with what SSH said. It asks the user nothing.
+    let connect: @Sendable () throws -> Void
+    /// Whether the connection answers now.
+    let isConnected: @Sendable () -> Bool
+    /// The `ssh` that asks the user for what `connect` could not, and then holds the connection.
+    let signIn: CommandInvocation
+    /// Runs once connected, before the first Client: the Window to attach to, given the one that the owner asked for.
+    /// Nil with no Session there.
+    let prepare: @Sendable (WindowID?) throws -> WindowID?
+
+    /// `connect` failed: only then can a sign-in help.
+    struct NotConnected: Error { let reason: String }
+}
+
 /// The `PaneSource` of a tmux server, on this Mac or over SSH: one control client that gets the Panes' output, sizes
 /// the Window it shows and types into its Panes.
 @MainActor
@@ -23,7 +39,11 @@ final class TmuxPaneSource: PaneSource {
     /// The server option that this client names itself in, where no one else does: over SSH (`ClientMarker`).
     private let marker: String?
     /// Opens what each attach goes over, such as an SSH master. It blocks.
-    private let open: (@Sendable () throws -> Void)?
+    private let host: PaneSourceHost?
+    /// `host` picked the Window of the first Client.
+    private var prepared = false
+    /// What SSH said before the user was asked to sign in, while the sign-in runs.
+    private var signingIn: String?
     private(set) var clientName: String?
     /// As tmux's `set-clipboard` says. tmux itself takes the write out for a Client with a terminal, but not here.
     private(set) var programsMayCopy = false
@@ -146,11 +166,11 @@ final class TmuxPaneSource: PaneSource {
 
     init(invocation: @escaping ([String]) throws -> CommandInvocation,
          terminalInvocation: (([String]) throws -> CommandInvocation)? = nil, marker: String? = nil,
-         open: (@Sendable () throws -> Void)? = nil, scheduler: any Scheduler = SystemScheduler.shared, assumedVersion: String? = nil) {
+         host: PaneSourceHost? = nil, scheduler: any Scheduler = SystemScheduler.shared, assumedVersion: String? = nil) {
         self.invocation = invocation
         self.terminalInvocation = terminalInvocation ?? invocation
         self.marker = marker
-        self.open = open
+        self.host = host
         self.scheduler = scheduler
         self.assumedVersion = assumedVersion
     }
@@ -168,7 +188,7 @@ final class TmuxPaneSource: PaneSource {
             return start()
         }
         if window != previous { readKeys() }
-        readWindow(moves: window != followed)
+        readWindow(moves: window == followed ? .never : window == previous ? .ifStillThere : .always)
         followed = nil
     }
 
@@ -334,17 +354,73 @@ final class TmuxPaneSource: PaneSource {
         guard !finished else { return }
         clients += 1
         let token = clients
-        guard let open else { return attach(token) }
+        guard let host else { return attach(token) }
+        let window = self.window, prepared = self.prepared
         Task { [weak self] in
-            let failure = await Task.detached { () -> String? in
-                do { try open() } catch { return "\(error)" }
-                return nil
+            let result = await Task.detached { () -> Result<WindowID??, Error> in
+                Result {
+                    do { try host.connect() }
+                    catch { throw PaneSourceHost.NotConnected(reason: Self.reason(error)) }
+                    return prepared ? nil : .some(try host.prepare(window))
+                }
             }.value
             guard let self, !finished, token == clients else { return }
-            // A failure shows when the client that has nothing to go over ends, which tries again or gives up.
-            if let failure, !attached, !linkDown { return end(failure) }
-            attach(token)
+            switch result {
+            case .success(.some(let picked)):
+                // No Session to attach to.
+                guard let picked else { return end(nil) }
+                self.prepared = true
+                if self.window == window, picked != window {
+                    self.window = picked
+                    emit(.windowChanged(picked))
+                }
+                attach(token)
+            case .success(.none):
+                attach(token)
+            case .failure(let error):
+                if let failed = error as? PaneSourceHost.NotConnected, RemoteSSH.needsSignIn(failed.reason) {
+                    signingIn = failed.reason
+                    emit(.signIn(host.signIn))
+                    return awaitSignIn(token)
+                }
+                let reason = (error as? PaneSourceHost.NotConnected)?.reason ?? Self.reason(error)
+                // After a break, the Client that has nothing to go over ends, which tries again or gives up.
+                if !attached, !linkDown { return end(reason) }
+                attach(token)
+            }
         }
+    }
+
+    /// What tmux or SSH said.
+    private nonisolated static func reason(_ error: Error) -> String {
+        if case TmuxError.failed(_, let stderr) = error { return stderr.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return "\(error)"
+    }
+
+    /// Looks for the connection that the sign-in holds, and goes on once it is there.
+    private func awaitSignIn(_ token: Int) {
+        retry = scheduler.after(.milliseconds(500)) { [weak self] in
+            self?.checkSignIn(token) { $0.awaitSignIn(token) }
+        }
+    }
+
+    private func checkSignIn(_ token: Int, otherwise: @escaping (TmuxPaneSource) -> Void) {
+        guard let host else { return }
+        Task { [weak self] in
+            let connected = await Task.detached { host.isConnected() }.value
+            guard let self, !finished, token == clients, signingIn != nil else { return }
+            guard connected else { return otherwise(self) }
+            signingIn = nil
+            retry?.cancel()
+            emit(.signedIn)
+            start()
+        }
+    }
+
+    func signInEnded() {
+        guard signingIn != nil else { return }
+        retry?.cancel()
+        checkSignIn(clients) { $0.end($0.signingIn) }
     }
 
     private func attach(_ token: Int) {
@@ -582,25 +658,37 @@ final class TmuxPaneSource: PaneSource {
         }
     }
 
-    /// Reads the Window at the asked size. With `moves`, the client also goes to it first.
-    private func readWindow(moves: Bool = true) {
+    /// Whether a read of the Window first takes the client to it.
+    private enum Move { case always, ifStillThere, never }
+
+    /// Reads the Window at the asked size.
+    private func readWindow(moves: Move = .always) {
         guard let window else { return }
         let show = shows
         let target = window.rawValue
         // `select-window` also makes this client the latest on the Window, whose size the Window then takes.
-        let move = moves ? ["switch-client -t \(target)", "select-window -t \(target)"] : []
+        // For another size only, the app can have switched the client on another connection, and this source not have
+        // heard of it yet: tmux looks where the client is, so that it does not go back.
+        let go = ["switch-client -t \(target)", "select-window -t \(target)"]
+        let move = switch moves {
+        case .always: go
+        case .ifStillThere: ["if-shell -F '#{==:#{window_id},\(target)}' '\(go.joined(separator: " ; "))'"]
+        case .never: [String]()
+        }
         request(["refresh-client -C \(size.columns)x\(size.rows)"] + move + [
                  "display-message -p -t \(target) '#{version} #{window_zoomed_flag} #{pane_id} #{window_visible_layout}'",
                  outbox.marksLine]) { [weak self] replies in
             guard let self, show == shows else { return }
             defer { if case .window(let pane) = waitsFor { settle(on: shown?.active ?? pane) } }
-            let words = replies.count == move.count + 3
-                ? Self.text(replies[move.count + 1].lines).split(separator: " ", maxSplits: 3).map(String.init) : []
+            // From the end: the commands that `if-shell` runs can reply too. A failed command ends the list.
+            let answers = replies.suffix(2)
+            let words = replies.count >= 3 && answers.allSatisfy(\.ok)
+                ? Self.text(answers[answers.startIndex].lines).split(separator: " ", maxSplits: 3).map(String.init) : []
             guard words.count == 4, let pane = PaneID(rawValue: words[2]), let layout = WindowLayout(words[3]) else {
                 if !attached { end(replies.first { !$0.ok }.map { Self.text($0.lines) }) }
                 return
             }
-            let marks = PaneMark.panes(replies[move.count + 2].lines.map { String(decoding: $0, as: UTF8.self) })
+            let marks = PaneMark.panes(replies[replies.count - 1].lines.map { String(decoding: $0, as: UTF8.self) })
             if let pid = marks.values.first?.serverPID {
                 // Another server on the same socket has other Windows under these names.
                 if let serverPID, serverPID != pid { return end("The tmux server ended.") }
@@ -717,7 +805,7 @@ final class TmuxPaneSource: PaneSource {
         if shownWindow == window, pane == shown?.active { return settle(on: pane) }
         // The owner's Focus goes there first, so that its next key is for that Pane.
         waitsFor = .window(pane)
-        if shownWindow == window { return readWindow(moves: false) }
+        if shownWindow == window { return readWindow(moves: .never) }
         follow(to: shownWindow)
         if shownWindow != window { settle(on: pane) }
     }

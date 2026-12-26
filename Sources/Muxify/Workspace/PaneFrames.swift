@@ -46,13 +46,13 @@ struct PaneFrames: Equatable {
     /// In the order of `WindowLayout.panes`.
     private let placed: [Placed]
 
-    /// Nil when the geometry cannot be trusted: the Window is not the size that the Terminal's grid leaves beside tmux's
-    /// status line, as while another Client of another size holds the Window's size. A Zoomed Pane has the whole Window.
-    init?(_ layout: WindowLayout, zoomed: PaneID?, statusRows: StatusRows, grid: TerminalGrid) {
-        guard layout.columns == grid.columns, layout.rows == grid.rows - statusRows.above - statusRows.below else { return nil }
+    /// Nil when the geometry cannot be trusted: the Window is not the size of the Terminal's grid, as while another Client
+    /// of another size holds the Window's size. A Zoomed Pane has the whole Window.
+    init?(_ layout: WindowLayout, zoomed: PaneID?, grid: TerminalGrid) {
+        guard layout.columns == grid.columns, layout.rows == grid.rows else { return nil }
         let frame = { (cells: CellRect) in
             CGRect(x: grid.origin.x + CGFloat(cells.left) * grid.cell.width,
-                   y: grid.origin.y + CGFloat(statusRows.above + cells.top) * grid.cell.height,
+                   y: grid.origin.y + CGFloat(cells.top) * grid.cell.height,
                    width: CGFloat(cells.columns) * grid.cell.width, height: CGFloat(cells.rows) * grid.cell.height)
         }
         if let zoomed {
@@ -64,8 +64,7 @@ struct PaneFrames: Equatable {
 
     subscript(pane pane: PaneID) -> CGRect? { placed.first { $0.pane == pane }?.frame }
 
-    /// The Pane that shows at `point`; a floating Pane lies on top of the others. Nil on a border, on the status line and
-    /// in the padding.
+    /// The Pane that shows at `point`; a floating Pane lies on top of the others. Nil on a border and in the padding.
     func pane(at point: CGPoint) -> PaneID? {
         placed.last { $0.frame.contains(point) }?.pane
     }

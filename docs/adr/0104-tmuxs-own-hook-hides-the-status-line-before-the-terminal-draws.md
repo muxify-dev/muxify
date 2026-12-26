@@ -1,5 +1,7 @@
 # tmux's own hook hides the status line before the Terminal draws
 
+> **Superseded by native Panes ([ADR-0001](0001-tmux-is-the-source-of-truth.md)):** the hooks are gone. [ADR-0099](0099-the-header-hides-tmuxs-status-line-where-the-terminal-is.md) says how Muxify gives back what they changed.
+
 [ADR-0099](0099-the-header-hides-tmuxs-status-line-where-the-terminal-is.md) let the publisher hide tmux's status line after the Terminal moved, and let a tmux hook give it back to other terminals. Users still saw the status line for a moment on many switches, and on a Remote Environment on almost every switch. Measured on throwaway servers, by recording every byte the Terminal's Client wrote while it switched (tmux 3.8 on the Mac, tmux 3.2a on Ubuntu 22.04):
 
 - A switch made inside tmux, a new Session, or a Session that another terminal had visited drew the status line once: the publisher's `status off` reached tmux after tmux drew the Client.
@@ -23,5 +25,3 @@ We decide that tmux itself hides the status line, in the hook, when a Muxify Ter
 
 - One Session still has one `status`: when another terminal and the Terminal show the same Session, the last one to arrive still wins.
 - A pid can stay listed after its Terminal ended while no Muxify runs. A later Client of another terminal with the same pid would lose the status line in the Sessions it arrives in, until Muxify starts and removes the pid.
-
-With native Panes (`ui.native_panes`) the Terminal's Client has no terminal and tmux draws no status line for it, so nothing is listed before the attach: the publisher hides the line once it knows that Client.

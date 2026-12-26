@@ -110,6 +110,9 @@ final class SurfaceSearchTests: NativePanesTestCase {
     func testTheWheelGoesToAProgramThatTakesTheMouse() async throws {
         source.onEvent(.output(left, Data("\u{1b}[?1000h\u{1b}[?1006h".utf8)))
         let surface = surfaces[0], wheel = try XCTUnwrap(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0))
+        // The Surface reads the output on a thread of its own, so a wheel right away can scroll the Pane instead.
+        let ghostty = try XCTUnwrap(surface.surface)
+        await eventually("the Surface did not read the mouse mode") { ghostty_surface_mouse_captured(ghostty) }
         surface.mouseMoved(with: try mouse(.mouseMoved, in: surface, x: 30, y: 30))
         surface.scrollWheel(with: try XCTUnwrap(NSEvent(cgEvent: wheel)))
         await eventually("no report of the wheel: \(source.sent)") { self.source.sent.contains { $0.pane == self.left } }

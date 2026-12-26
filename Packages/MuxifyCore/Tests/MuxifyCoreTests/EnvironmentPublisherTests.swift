@@ -64,8 +64,9 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
     }
 
     func testTheFirstItemHoldsEveryKeyAndAnUnchangedReadSendsNothing() async throws {
-        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24"])
-        try server.run(["new-session", "-d", "-s", "other"])
+        // With names of their own: tmux names a new Window "tmux" until the shell started, and renames it later.
+        try server.run(["new-session", "-d", "-s", "work", "-n", "one", "-x", "80", "-y", "24"])
+        try server.run(["new-session", "-d", "-s", "other", "-n", "two"])
         try TopicStore(paths: paths).write { try $0.create(TopicRecord(id: "first", title: "First")) }
         let recorder = start()
 
@@ -800,189 +801,19 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
 
     // MARK: - tmux's status line (ADR 0099)
 
-    func testWhileTheHeaderShowsTheSessionEachSessionTheTerminalShowsHasNoStatusLine() async throws {
-        try server.run(["new-session", "-d", "-s", "work"])
-        try server.run(["new-session", "-d", "-s", "other"])
-        try server.run(["new-session", "-d", "-s", "third"])
-        let terminal = try startTerminal(in: "work", colours: nil, hidingStatusLine: true)
-        try await eventually("the Terminal's Session kept its status line") { try self.sessionStatus("work") == "off" }
-        XCTAssertNil(try sessionStatus("other"), "a Session that the Terminal never showed lost its status line")
-        try await eventually("the Listener did not move to the Terminal's Session") { try self.controlClients() == ["work"] }
-
-        XCTAssertTrue(try publishers[0].switchClient(terminal.tty, to: "=other"), "no Listener ran the switch")
-        try await eventually("a switch that Muxify started kept the status line") { try self.sessionStatus("other") == "off" }
-
-        try server.run(["switch-client", "-c", terminal.tty, "-t", "=third"])
-        try await eventually("a switch made inside tmux kept the status line") { try self.sessionStatus("third") == "off" }
-        XCTAssertEqual(try sessionStatus("work"), "off", "the Terminal's own arrival gave the status line back")
-    }
-
-    func testAnotherTerminalThatArrivesInAHiddenSessionGetsTheStatusLineBack() async throws {
-        try server.run(["new-session", "-d", "-s", "work"])
-        try server.run(["new-session", "-d", "-s", "other"])
-        try server.run(["set-option", "-t", "=other:", "status", "2"])
-        _ = try startTerminal(in: "work", colours: nil, hidingStatusLine: true)
-        try await eventually("the Terminal's Session kept its status line") { try self.sessionStatus("work") == "off" }
-        try await waitForTheHooks()
-
-        let screen = try attachClient(to: "other")
-        try server.run(["switch-client", "-c", screen.tty, "-t", "=work"])
-        try await eventually("another terminal's move did not give the status line back") { try self.sessionStatus("work") == nil }
-        XCTAssertEqual(try sessionStatus("other"), "2", "the hook changed a status line that Muxify did not hide")
-        XCTAssertEqual(try server.run(["show-options", "-qv", "-t", "=work:", TmuxStatusLine.marker]), "", "the mark stayed")
-    }
-
-    func testTurningItOffGivesEveryHiddenSessionItsStatusLineBackAndRemovesTheHooks() async throws {
-        try server.run(["new-session", "-d", "-s", "work"])
-        try server.run(["new-session", "-d", "-s", "other"])
-        try server.run(["set-option", "-t", "=other:", "status", "2"])
-        let terminal = try startTerminal(in: "work", colours: nil, hidingStatusLine: true)
-        // The Listener hides the status line once it starts again in the Terminal's Session. A hide on a connection
-        // that tmux has not run yet can come after the give-back, so the test turns it off once tmux ran the hide.
-        try await listenerFollowsTheTerminal(in: "work")
-        XCTAssertEqual(try sessionStatus("work"), "off", "the Terminal's Session kept its status line")
-        try await waitForTheHooks()
-
-        publishers[0].hideStatusLine(false)
-        try await tmuxRanTheListenersCommands()
-        XCTAssertEqual(try sessionStatus("work"), nil, "the Terminal's Session did not get its status line back")
-        XCTAssertFalse(try server.run(["show-hooks", "-g"]).contains("[77]"), "Muxify's hooks stayed")
-        XCTAssertEqual(try sessionStatus("other"), "2", "a status line that Muxify did not hide changed")
-
-        try server.run(["switch-client", "-c", terminal.tty, "-t", "=other"])
-        try await eventually("the Listener did not follow the Terminal") { try self.controlClients() == ["other"] }
-        try await tmuxRanTheListenersCommands()
-        XCTAssertEqual(try sessionStatus("other"), "2", "a move hid the status line while the header does not show the Session")
-    }
-
-    /// The blink that ADR 0104 removes: a Terminal that arrives in a Session whose status line shows, by a switch
-    /// made inside tmux, at its first attach or in a new Session, never draws a frame with it. tmux's hook hides it
-    /// before tmux draws the Client; no publisher runs here.
-    func testATerminalThatListedItselfNeverDrawsTheStatusLine() async throws {
-        try server.run(["new-session", "-d", "-s", "work"])
-        try server.run(["new-session", "-d", "-s", "other"])
-        try server.run(["set-option", "-g", "status-left", "STATUSLINE"])
-        try server.run(["set-option", "-g", "status-left-length", "20"])
-        let output = Output()
-        let terminal = try await attachListedTerminal(to: "work", output: output)
-        try await eventually("the Terminal did not draw") { output.text.count > 100 }
-        XCTAssertEqual(try sessionStatus("work"), "off")
-
-        try server.run(["switch-client", "-c", terminal.tty, "-t", "=other"])
-        XCTAssertEqual(try sessionStatus("other"), "off", "the hook did not hide the status line before the switch ended")
-        try server.run(["new-session", "-d", "-s", "third"])
-        try server.run(["switch-client", "-c", terminal.tty, "-t", "=third"])
-        XCTAssertEqual(try sessionStatus("third"), "off", "the hook did not hide the status line before the switch ended")
-        // absence: the Terminal draws no status line in a Session made after it attached.
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertFalse(output.text.contains("STATUSLINE"), "the Terminal drew the status line")
-
-        _ = try attachClient(to: "other")
-        try await eventually("another terminal did not get the status line back") { try self.sessionStatus("other") == nil }
-    }
-
-    /// The blink at Muxify's start: the Listener starts again in the Terminal's Session, and a hook of the user's from
-    /// before ADR 0099, at a lower index than Muxify's, turned `status` off for the Terminal and on for the Listener.
-    /// Muxify's entry runs after it, marks the Session at the Terminal's arrival and hides the status line again before
-    /// tmux draws the Terminal; no publisher runs here.
-    func testAControlClientThatArrivesInAHiddenSessionNeverShowsTheStatusLine() async throws {
-        try server.run(["new-session", "-d", "-s", "work"])
-        try server.run(["new-session", "-d", "-s", "other"])
-        try server.run(["set-option", "-g", "status-left", "STATUSLINE"])
-        try server.run(["set-option", "-g", "status-left-length", "20"])
-        // As the user's hook read MUXIFY_TERMINAL, which tmux reads in a hook from 3.8 on only.
-        let usersHook = "set-option -F status \"#{?#{m:* #{client_pid} *,#{\(TmuxStatusLine.terminals)}},off,on}\""
-        for hook in ["client-attached[0]", "client-session-changed[0]"] {
-            try server.run(["set-hook", "-g", hook, usersHook])
-        }
-        let output = Output()
-        _ = try await attachListedTerminal(to: "work", output: output)
-        try await eventually("the Terminal did not draw") { output.text.count > 100 }
-        XCTAssertEqual(try sessionStatus("work"), "off")
-
-        _ = try controlClient(attachingTo: "work")
-        _ = try controlClient(attachingTo: "other")
-        var other: String?
-        try await eventually("the control Clients did not attach") {
-            let clients = try self.controlClientNames()
-            other = clients.first { $0.session == "other" }?.name
-            return clients.count == 2
-        }
-        XCTAssertEqual(try sessionStatus("work"), "off", "a control Client's arrival showed the status line")
-        try server.run(["switch-client", "-c", try XCTUnwrap(other), "-t", "=work"])
-        XCTAssertEqual(try sessionStatus("work"), "off", "a control Client's move showed the status line")
-        // absence: the Terminal draws no status line after the control Clients arrived.
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertFalse(output.text.contains("STATUSLINE"), "the Terminal drew the status line")
-    }
-
-    func testThePublisherForgetsTheTerminalsWhoseProcessEnded() async throws {
+    func testTheListenerGivesBackAStatusLineThatAnEarlierMuxifyHid() async throws {
         try server.run(["new-session", "-d", "-s", "work"])
         let ended = Process()
         ended.executableURL = URL(fileURLWithPath: "/bin/sh")
         ended.arguments = ["-c", "exit 0"]
         try ended.run()
         ended.waitUntilExit()
-        try server.run(["set-option", "-g", TmuxStatusLine.terminals, " \(ended.processIdentifier) "])
-        let terminal = try startTerminal(in: "work", colours: nil, hidingStatusLine: true)
-        try await eventually("the publisher did not list its Terminal") {
-            TmuxStatusLine.listedTerminals(try self.server.run(["show-option", "-gqv", TmuxStatusLine.terminals])).contains(terminal.pid)
-        }
-        try await eventually("the ended Terminal stayed listed", timeout: 30) {
-            !TmuxStatusLine.listedTerminals(try self.server.run(["show-option", "-gqv", TmuxStatusLine.terminals]))
-                .contains(Int(ended.processIdentifier))
-        }
-    }
+        try leaveStatusLineHidden(in: "=work:", terminal: Int(ended.processIdentifier), run: { try self.server.run($0) })
 
-    /// What a Client drew.
-    private final class Output: @unchecked Sendable {
-        private let lock = NSLock()
-        private var data = Data()
-        var text: String { lock.lock(); defer { lock.unlock() }; return String(decoding: data, as: UTF8.self) }
-        func add(_ more: Data) { lock.lock(); data.append(more); lock.unlock() }
-    }
+        _ = start()
 
-    /// A Terminal's Client as Muxify starts it while the header shows the Session: it lists itself and sets the hooks,
-    /// then attaches to `session`. What it draws goes to `output`.
-    private func attachListedTerminal(to session: String, output: Output) async throws -> ViewCommandExecutor.Client {
-        let binary = try XCTUnwrap(server.binary)
-        let tmux = [binary, "-u", "-S", socket, "-f", "/dev/null"].map(Tmux.shellQuote).joined(separator: " ")
-        let script = TmuxStatusLine.attachSetup(tmux: tmux) + "\nexec \(tmux) attach-session -t \(Tmux.shellQuote(session))"
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
-        #if os(Linux)
-        process.arguments = ["-qfc", "/bin/sh -c \(Tmux.shellQuote(script))", "/dev/null"]
-        #else
-        process.arguments = ["-q", "/dev/null", "/bin/sh", "-c", script]
-        #endif
-        var environment = ProcessInfo.processInfo.environment
-        environment["TMUX"] = nil
-        environment["TMUX_PANE"] = nil
-        environment["TERM"] = "xterm-256color"
-        process.environment = environment
-        process.standardInput = Pipe()
-        let pipe = Pipe()
-        pipe.fileHandleForReading.readabilityHandler = { output.add($0.availableData) }
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        try process.run()
-        if clientProcess == nil { clientProcess = process } else { otherProcesses.append(process) }
-        var client: ViewCommandExecutor.Client?
-        try await eventually("the Terminal did not attach", timeout: 8, fail: ignoreTheTimeout) {
-            client = try self.nonControlClients().first
-            return client != nil
-        }
-        guard let client else { throw TmuxError.timedOut }
-        return client
-    }
-
-    /// Muxify's hooks come after `status off` on the Listener's connection, so a Session can lose its status line
-    /// before they are set.
-    private func waitForTheHooks() async throws {
-        try await eventually("no hook gives the status line back") {
-            let hooks = try self.server.run(["show-hooks", "-g"])
-            return hooks.contains("client-attached[77]") && hooks.contains("client-session-changed[77]")
-        }
+        try await eventually("the status line stayed hidden") { try self.sessionStatus("work") == nil }
+        try await eventually("Muxify's hooks stayed") { try !self.server.run(["show-hooks", "-g"]).contains("[77]") }
     }
 
     private static let light = ColourProbes.light
@@ -990,12 +821,10 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
 
     /// A publisher with a Client marker, a Terminal's Client attached to `session` that the marker names, and the
     /// colours of the key App Window, or none.
-    private func startTerminal(in session: String, colours: TerminalColours?, news: NewsLog? = nil,
-                               hidingStatusLine: Bool = false) throws -> ViewCommandExecutor.Client {
+    private func startTerminal(in session: String, colours: TerminalColours?, news: NewsLog? = nil) throws -> ViewCommandExecutor.Client {
         let marker = ClientMarker.option(nonce: "terminal")
         _ = start(clientMarker: marker, sent: sent, news: news)
         publishers[0].reportColours(colours)
-        if hidingStatusLine { publishers[0].hideStatusLine(true) }
         // Muxify sets it for its Terminal's processes, on this Mac and over SSH.
         let terminal = try attachClient(to: session, environment: ["MUXIFY_TERMINAL": "1"])
         let value = [String(terminal.pid), terminal.tty, "/Users/u", "mac", "local"].joined(separator: Tmux.separator)

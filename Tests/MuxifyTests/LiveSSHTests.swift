@@ -5,7 +5,31 @@ import MuxifyTestSupport
 
 /// Opt-in smoke test of the real SSH lanes on a Linux/macOS host. Its tmux
 /// server is isolated under a unique remote temp directory, not the user's.
+@MainActor
 final class LiveSSHTests: XCTestCase {
+    /// The App Window's connection, its control client, and what that said.
+    @MainActor
+    private final class Attached {
+        let connection: TmuxConnection
+        let source: any PaneSource
+        var events: [PaneSourceEvent] = []
+
+        init(_ connection: TmuxConnection) {
+            self.connection = connection
+            source = connection.paneSource(newSession: nil, picksLatestSession: true, scheduler: SystemScheduler.shared)
+            source.onEvent = { [unowned self] in events.append($0) }
+            source.show(nil, columns: 80, rows: 24)
+        }
+
+        func stop() {
+            source.close()
+            connection.retire()
+        }
+
+        var layouts: Int { events.filter { if case .layout = $0 { true } else { false } }.count }
+        var lostLinks: Int { events.filter { if case .linkLost = $0 { true } else { false } }.count }
+    }
+
     func testRemoteAttachmentCommandsEventsAndReconnect() throws {
         let env = ProcessInfo.processInfo.environment
         guard let host = env["MUXIFY_SSH_TEST_HOST"], let username = env["MUXIFY_SSH_TEST_USER"] else {
@@ -68,58 +92,30 @@ final class LiveSSHTests: XCTestCase {
         """.write(to: shim, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shim.path)
 
-        func connect() throws -> (TmuxConnection, Process, Pipe, FileHandle, URL) {
-            let connection = try TmuxConnection(environment: environment, sshExecutable: shim.path)
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/bin/script")
-            process.arguments = ["-q", "/dev/null", "/bin/sh", "-c", try connection.terminalCommand([])]
-            var terminalEnvironment = ProcessInfo.processInfo.environment
-            terminalEnvironment["TERM"] = "xterm-ghostty"
-            process.environment = terminalEnvironment
-            let input = Pipe()
-            process.standardInput = input
-            let log = directory.url.appendingPathComponent(UUID().uuidString + ".log")
-            FileManager.default.createFile(atPath: log.path, contents: nil)
-            let output = try FileHandle(forWritingTo: log)
-            process.standardOutput = output
-            process.standardError = output
-            try process.run()
-            return (connection, process, input, output, log)
+        func connect() throws -> Attached {
+            Attached(try TmuxConnection(environment: environment, sshExecutable: shim.path))
         }
-        func ready(_ connection: TmuxConnection, log: URL) throws -> TmuxSnapshot {
+        func ready(_ attached: Attached) throws -> TmuxSnapshot {
             var value: TmuxSnapshot?
             var lastError: Error?
             // The unwrap below reports a timeout, with what the server said.
-            eventually("", timeout: 10, fail: ignoreTheTimeout) {
-                do { value = try connection.snapshot() } catch { lastError = error }
+            eventually("", timeout: 30, fail: ignoreTheTimeout) {
+                do { value = try attached.connection.snapshot() } catch { lastError = error }
                 return value != nil
             }
-            if let value { return value }
-            let marker = try? connection.run(["show-option", "-sqv", try XCTUnwrap(connection.remote).markerOption])
-            let clients = try? connection.run(["list-clients", "-F", "#{client_pid} #{client_tty} #{client_control_mode}"])
-            return try XCTUnwrap(value, "Last error: \(String(describing: lastError)); marker: \(marker ?? "unavailable"); clients: \(clients ?? "unavailable"); terminal: \((try? String(contentsOf: log, encoding: .utf8))?.suffix(200) ?? "unavailable")")
+            return try XCTUnwrap(value, "Last error: \(String(describing: lastError)); events: \(attached.events)")
         }
-        let (connection, terminal, input, output, log) = try connect()
-        defer {
-            connection.retire()
-            stop(terminal)
-            try? output.close()
-            withExtendedLifetime(input) {}
-        }
-        let initial = try ready(connection, log: log)
+        let attached = try connect()
+        let connection = attached.connection
+        defer { attached.stop() }
+        let initial = try ready(attached)
         let main = try XCTUnwrap(initial.windows.first)
         let tty = try XCTUnwrap(initial.ownClientTTY)
         XCTAssertEqual(initial.windows.count, 1)
         XCTAssertEqual(main.sessionName, "main")
         XCTAssertEqual(main.path, initial.homeDirectory)
-        XCTAssertTrue(tty.hasPrefix("/dev/"))
-        XCTAssertNotEqual(initial.clients.first { $0.tty == tty }?.pid, 0)
+        XCTAssertNotEqual(initial.clients.first { $0.name == tty }?.pid, 0)
         XCTAssertTrue(main.isRemote)
-        let clientInfo = try connection.run(["list-clients", "-F", "#{client_tty} #{client_termname} #{client_termfeatures}"])
-        let ownInfo = try XCTUnwrap(clientInfo.split(separator: "\n").first { $0.hasPrefix(tty + " ") })
-        XCTAssertTrue(ownInfo.split(separator: " ").last?.split(separator: ",").contains("RGB") == true, String(ownInfo))
-        let remoteTerm = try raw("if infocmp xterm-ghostty >/dev/null 2>&1; then printf xterm-ghostty; else printf xterm-256color; fi")
-        XCTAssertEqual(ownInfo.split(separator: " ").dropFirst().first.map(String.init), remoteTerm)
         if env["MUXIFY_SSH_TEST_REQUIRE_AGENT"] == "1" {
             // A custom update-environment may omit the per-Session override;
             // Panes then inherit the server's global environment instead.
@@ -139,7 +135,7 @@ final class LiveSSHTests: XCTestCase {
         events.start(invocation: connection.invocation)
         defer { events.stop() }
         try eventually("the Listener's control Client did not attach") {
-            try connection.snapshot().clients.contains(where: \.isControl)
+            try connection.snapshot().clients.contains { $0.isControl && $0.name != tty }
         }
         let beforeMutation = notificationCount
 
@@ -157,19 +153,19 @@ final class LiveSSHTests: XCTestCase {
         let updated = try connection.snapshot()
         XCTAssertEqual(updated.windows.first { $0.id == windowID }?.name, name)
         XCTAssertEqual(updated.windows.first { $0.id == windowID }?.storedBrowser, stored)
-        XCTAssertEqual(updated.clients.first { $0.tty == tty }?.windowID, windowID)
+        XCTAssertEqual(updated.clients.first { $0.name == tty }?.windowID, windowID)
         XCTAssertEqual(updated.agents.first { $0.paneID == paneID }?.status, .blocked)
         eventually("the mutations sent no notification") { notificationCount > beforeMutation }
 
         let other = try connection.run(["new-session", "-d", "-s", "other", "-P", "-F", "#{session_id}"])
             .trimmingCharacters(in: .whitespacesAndNewlines)
         _ = try connection.run(["switch-client", "-c", tty, "-t", other])
-        XCTAssertEqual(try connection.snapshot().clients.first { $0.tty == tty }?.sessionID, other)
+        XCTAssertEqual(try connection.snapshot().clients.first { $0.name == tty }?.sessionID, other)
         // The Listener follows the Terminal's Client there on its `%client-session-changed`.
         try eventually("the Listener did not follow the Terminal's Client") {
-            try connection.snapshot().clients.first(where: \.isControl)?.sessionID == other
+            try connection.snapshot().clients.first { $0.isControl && $0.name != tty }?.sessionID == other
         }
-        XCTAssertEqual(try connection.snapshot().clients.first { $0.isControl }?.sessionID, other,
+        XCTAssertEqual(try connection.snapshot().clients.first { $0.isControl && $0.name != tty }?.sessionID, other,
                        "the Listener sits in the Session that the Terminal shows")
         XCTAssertFalse(try connection.snapshot().windows.contains { $0.sessionName == EnvironmentPublisher.leftoverWatchSession })
         _ = try connection.run(["rename-window", "-t", windowID, "renamed"])
@@ -179,97 +175,63 @@ final class LiveSSHTests: XCTestCase {
         XCTAssertEqual(try connection.snapshot().windows.first { $0.id == windowID }?.name, "renamed")
         XCTAssertFalse(try connection.snapshot().windows.contains { $0.id == disposable })
 
-        // The listener still runs over the master, as in the app: the bootstrap must end it, or SSH never exits.
+        // The listener still runs over the master, as in the app: the read after the Client's end must end it.
         XCTAssertTrue(events.isRunning)
         _ = try connection.run(["detach-client", "-t", tty])
-        stopAfterExit(terminal)
-        XCTAssertEqual(connection.remote?.exitStatus, 0)
-        XCTAssertEqual(connection.closedSnapshot?.windows.first { $0.id == windowID }?.name, "renamed")
+        eventually("the source did not end") { attached.events.contains(.ended(reason: nil)) }
+        let remote = try XCTUnwrap(connection.remote)
+        let survivors = remote.snapshot(reported: try runner.run(remote.closingInvocation(), timeout: 10))
+        XCTAssertEqual(survivors?.windows.first { $0.id == windowID }?.name, "renamed")
         events.stop()
-        XCTAssertFalse(connection.remote?.shouldReconnect ?? true)
-        connection.retire()
-        XCTAssertThrowsError(try runner.run(try XCTUnwrap(connection.remote).command(["list-sessions"]), timeout: 3)) {
+        attached.stop()
+        XCTAssertThrowsError(try runner.run(remote.command(["list-sessions"]), timeout: 3)) {
             guard case .failed(let status, _) = $0 as? TmuxError else { return XCTFail("Expected master-only SSH, got \($0)") }
             XCTAssertEqual(status, 255)
         }
         XCTAssertNoThrow(try raw(prefix + "tmux has-session -t '=main'"))
 
-        let (reconnected, nextTerminal, nextInput, nextOutput, nextLog) = try connect()
-        defer {
-            reconnected.retire()
-            stop(nextTerminal)
-            try? nextOutput.close()
-            withExtendedLifetime(nextInput) {}
-        }
-        let restored = try ready(reconnected, log: nextLog)
+        let reconnected = try connect()
+        defer { reconnected.stop() }
+        let restored = try ready(reconnected)
         XCTAssertEqual(restored.windows.first { $0.id == windowID }?.storedBrowser, stored)
         XCTAssertEqual(restored.agents.first { $0.paneID == paneID }?.status, .blocked)
         XCTAssertNotEqual(restored.windows.first?.sourceID, initial.windows.first?.sourceID)
 
         // Drop only this test's TCP pipe: no VM restart, firewall changes or
         // interference with other SSH connections. tmux must remain running.
+        let shown = reconnected.layouts
         let proxyPID = try XCTUnwrap(Int32(try String(contentsOf: proxyPIDFile, encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)))
         XCTAssertEqual(kill(proxyPID, SIGTERM), 0)
-        stopAfterExit(nextTerminal)
-        XCTAssertEqual(reconnected.remote?.exitStatus, 255)
-        XCTAssertTrue(reconnected.remote?.shouldReconnect == true, reconnected.remote?.failureMessage ?? "No SSH diagnostic")
-        reconnected.retire()
+        eventually("the source did not hear of the lost link", timeout: 30) { reconnected.lostLinks > 0 }
+        eventually("the source did not attach again", timeout: 30) { reconnected.layouts > shown }
         XCTAssertNoThrow(try raw(prefix + "tmux has-session -t '=main'"))
 
-        let (recovered, recoveredTerminal, recoveredInput, recoveredOutput, recoveredLog) = try connect()
-        defer {
-            recovered.retire()
-            stop(recoveredTerminal)
-            try? recoveredOutput.close()
-            withExtendedLifetime(recoveredInput) {}
-        }
-        let recoveredSnapshot = try ready(recovered, log: recoveredLog)
-        XCTAssertEqual(recoveredSnapshot.windows.first { $0.id == windowID }?.storedBrowser, stored)
-        XCTAssertEqual(recoveredSnapshot.agents.first { $0.paneID == paneID }?.status, .blocked)
+        let recovered = try ready(reconnected)
+        XCTAssertEqual(recovered.windows.first { $0.id == windowID }?.storedBrowser, stored)
+        XCTAssertEqual(recovered.agents.first { $0.paneID == paneID }?.status, .blocked)
         // Another App Window owns a different master/client on this same host.
         // Retiring the first must not remove the sibling's marker or transport.
-        let (sibling, siblingTerminal, siblingInput, siblingOutput, siblingLog) = try connect()
-        defer {
-            sibling.retire()
-            stop(siblingTerminal)
-            try? siblingOutput.close()
-            withExtendedLifetime(siblingInput) {}
-        }
-        let siblingSnapshot = try ready(sibling, log: siblingLog)
-        XCTAssertNotEqual(siblingSnapshot.ownClientTTY, recoveredSnapshot.ownClientTTY)
+        let sibling = try connect()
+        defer { sibling.stop() }
+        let siblingSnapshot = try ready(sibling)
+        XCTAssertNotEqual(siblingSnapshot.ownClientTTY, recovered.ownClientTTY)
         // The quit path must finish background retirement/file cleanup while
         // leaving tmux and its Browser state available for another attachment.
         let cleanup = ConnectionCleanup()
         let shutDown = expectation(description: "background SSH shutdown")
-        cleanup.run(retire: { recovered.retire(flushing: [stored.setOptionArgs(windowID: windowID)]) },
-                    closeSurface: { self.stop(recoveredTerminal) },
-                    cleanup: { recovered.cleanup() })
+        let flushed = reconnected.connection
+        cleanup.run(retire: { flushed.retire(flushing: [stored.setOptionArgs(windowID: windowID)]) },
+                    closeSurface: { reconnected.source.close() },
+                    cleanup: { flushed.cleanup() })
         cleanup.whenFinished { shutDown.fulfill() }
         wait(for: [shutDown], timeout: 8)
-        XCTAssertFalse(recoveredTerminal.isRunning)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(recovered.remote).directory.path))
-        XCTAssertTrue(siblingTerminal.isRunning)
-        XCTAssertEqual(try sibling.snapshot().ownClientTTY, siblingSnapshot.ownClientTTY)
-        XCTAssertNoThrow(try sibling.run(["has-session", "-t", "=main"]))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try XCTUnwrap(flushed.remote).directory.path))
+        XCTAssertEqual(try sibling.connection.snapshot().ownClientTTY, siblingSnapshot.ownClientTTY)
+        XCTAssertNoThrow(try sibling.connection.run(["has-session", "-t", "=main"]))
         XCTAssertNoThrow(try raw(prefix + "tmux has-session -t '=main'"))
         XCTAssertEqual(try raw(prefix + "tmux show-option -wqv -t " + Tmux.shellQuote(windowID) + " " + Tmux.tabsOption)
             .trimmingCharacters(in: .whitespacesAndNewlines), stored.tabURLs.joined(separator: " "))
         print("Live SSH passed on \(username)@\(host): attach, snapshots, client targeting, events, Browser/Agent state, mutations, detach, connection loss, reconnect and independent background shutdown")
-    }
-
-    private func stopAfterExit(_ process: Process) {
-        eventually("SSH attachment did not exit") { !process.isRunning }
-        if !process.isRunning { process.waitUntilExit() }
-    }
-
-    private func stop(_ process: Process) {
-        guard process.isRunning else { return }
-        process.terminate()
-        // Given a moment to exit on the terminate, then killed.
-        if !eventually("", timeout: 1, fail: ignoreTheTimeout, until: { !process.isRunning }) {
-            kill(process.processIdentifier, SIGKILL)
-        }
-        process.waitUntilExit()
     }
 }

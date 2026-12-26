@@ -108,6 +108,25 @@ final class TmuxPaneSourceTests: XCTestCase {
         await eventually("no output of the other Window") { self.text(of: second).contains("typed") }
     }
 
+    func testAnotherSizeDoesNotPullTheClientBackFromAWindowItWasSwitchedTo() async throws {
+        let window = try start("exec sleep 1000")
+        try server.run(["new-session", "-d", "-s", "other", "exec sleep 1000"])
+        let other = try server.run(["display-message", "-p", "-t", "other:", "#{window_id}"])
+        source.show(window, columns: 80, rows: 24)
+        let first = try pane(window.rawValue)
+        await eventually("no screen") { !self.screens(of: first).isEmpty }
+        let client = try server.run(["list-clients", "-F", "#{client_name}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // The app switches the client on another connection, and its layout changes size before the source heard of it.
+        try server.run(["switch-client", "-c", client, "-t", "other"])
+        source.show(window, columns: 90, rows: 20)
+        // tmux answers in order: this answer comes after what `show` sent.
+        var answered = false
+        source.gaveAllLines(of: first) { _ in answered = true }
+        await eventually("no answer") { answered }
+        XCTAssertEqual(try server.run(["list-clients", "-F", "#{window_id}"]), other)
+    }
+
     func testASplitGivesTheNewPanesScreenAndAKilledPaneLeavesTheLayout() async throws {
         let window = try start("exec sleep 1000")
         let first = try pane(window.rawValue)

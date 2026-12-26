@@ -45,66 +45,6 @@ class HeaderNavigation(unittest.TestCase):
                               'header did not show Git HEAD ' + expected)
         self.assertEqual(self.s.row('toggle-git-view', rs)['accessibilityLabel'], expected)
 
-    def status(self):
-        """The `status` that the check's Session sets itself; empty when it takes tmux's global one."""
-        return self.s.tmux('show-options', '-qv', '-t', '=' + self.name + ':', 'status')
-
-    @e2e('seam:status-line')
-    def test_the_header_takes_the_tmux_status_line_and_gives_it_back(self):
-        """Each row writes the Config that it needs and removes it when it ends, so no row depends on another."""
-        self.config = self.s.root/'config/muxify/config.yaml'
-        for row in [self.header_takes_the_status_line,
-                    self.status_line_off_gives_it_back_and_keeps_git_and_the_controls,
-                    self.status_line_on_again_takes_it_and_shows_the_navigation]:
-            with self.subTest(row.__name__):
-                try:
-                    row()
-                finally:
-                    self.doCleanups()
-
-    def write_status_line(self, enabled):
-        """Writes ui.status_line.enabled, or an empty Config for None; the row's clean-up removes the Config."""
-        self.addCleanup(self.config.unlink, missing_ok=True)
-        self.config.write_text('' if enabled is None else 'ui:\n  status_line:\n    enabled: %s\n' % str(enabled).lower())
-
-    def header_takes_the_status_line(self):
-        self.write_status_line(None)
-        wait(lambda: self.status() == 'off', lambda: 'tmux still shows its status line under the header: %r' % self.status())
-
-    def status_line_off_gives_it_back_and_keeps_git_and_the_controls(self):
-        self.write_status_line(None)
-        self.wait_head('header-main')
-        wait(lambda: self.status() == 'off', 'tmux still shows its status line under the header')
-        self.write_status_line(False)
-        wait(lambda: self.status() == '', lambda: 'tmux did not get its status line back: %r' % self.status())
-        rs = self.s.wait_rows(lambda rs: not self.s.has('header-session-name', rs)
-                              and not any(key.startswith('header-window-') for key in self.s.ids(rs)),
-                              'status_line.enabled: false did not hide Session and Window navigation')
-        for key in ['toggle-git-view', 'header-environment-selector', 'toggle-sidebar',
-                    'toggle-terminal', 'toggle-browser', 'toggle-maximize']:
-            self.assertTrue(self.s.has(key, rs), key + ' disappeared with status_line.enabled: false')
-        self.assertEqual(self.s.row('toggle-git-view', rs)['accessibilityLabel'], 'header-main')
-        # The only click on the header's Git button in the suites: it opens the Git View.
-        self.addCleanup(self.close_git_view)
-        self.s.act('click', 'toggle-git-view')
-        self.s.wait_rows(lambda rs: self.s.has('git-view', rs), 'Git View stopped opening with the Session header hidden')
-
-    def close_git_view(self):
-        if self.s.has('git-view'):
-            self.s.act('press', 'toggle-git-view')
-            self.s.wait_rows(lambda rs: not self.s.has('git-view', rs), 'the Git button did not close the Git View')
-
-    def status_line_on_again_takes_it_and_shows_the_navigation(self):
-        self.write_status_line(False)
-        wait(lambda: self.status() == '', lambda: 'tmux did not get its status line back: %r' % self.status())
-        self.s.wait_rows(lambda rs: not self.s.has('header-session-name', rs), 'status_line.enabled: false did not hide the Session name')
-        self.write_status_line(None)
-        rs = self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs)
-                              and self.s.has('header-window-' + self.window, rs),
-                              'removing status_line.enabled did not restore Session and Window navigation')
-        self.assertEqual(self.s.row('header-window-' + self.window, rs)['accessibilityValue'], 'selected')
-        wait(lambda: self.status() == 'off', lambda: 'tmux kept its status line under the header: %r' % self.status())
-
     @e2e('drawing:header-layout')
     def test_header_lays_out_the_session_name_window_list_and_buttons_in_each_case(self):
         """Each row sets the Config, the sidebar and the Session name that it needs, so no row depends on another."""
@@ -118,9 +58,34 @@ class HeaderNavigation(unittest.TestCase):
                     self.oversized_name_shrinks_and_keeps_every_button_in_the_app_window,
                     self.window_list_follows_the_name_while_the_sidebar_is_hidden,
                     self.git_button_sits_between_the_window_list_and_the_environment,
-                    self.window_list_collapses_when_it_cannot_fit_and_expands_when_it_can]:
+                    self.window_list_collapses_when_it_cannot_fit_and_expands_when_it_can,
+                    self.status_line_off_hides_the_navigation_and_keeps_git_and_the_controls]:
             with self.subTest(row.__name__):
                 row()
+
+    def status_line_off_hides_the_navigation_and_keeps_git_and_the_controls(self):
+        self.prepare(wrap=True, sidebar=True)
+        self.wait_head('header-main')
+        self.config.write_text('ui:\n  status_line:\n    enabled: false\n')
+        rs = self.s.wait_rows(lambda rs: not self.s.has('header-session-name', rs)
+                              and not any(key.startswith('header-window-') for key in self.s.ids(rs)),
+                              'status_line.enabled: false did not hide Session and Window navigation')
+        for key in ['toggle-git-view', 'header-environment-selector', 'toggle-sidebar',
+                    'toggle-terminal', 'toggle-browser', 'toggle-maximize']:
+            self.assertTrue(self.s.has(key, rs), key + ' disappeared with status_line.enabled: false')
+        self.assertEqual(self.s.row('toggle-git-view', rs)['accessibilityLabel'], 'header-main')
+        # The only click on the header's Git button in the suites: it opens the Git View.
+        self.addCleanup(self.close_git_view)
+        self.s.act('click', 'toggle-git-view')
+        self.s.wait_rows(lambda rs: self.s.has('git-view', rs), 'Git View stopped opening with the Session header hidden')
+        self.config.unlink()
+        self.s.wait_rows(lambda rs: self.s.has('header-session-name', rs) and self.s.has('header-window-' + self.window, rs),
+                         'removing status_line.enabled did not restore Session and Window navigation')
+
+    def close_git_view(self):
+        if self.s.has('git-view'):
+            self.s.act('press', 'toggle-git-view')
+            self.s.wait_rows(lambda rs: not self.s.has('git-view', rs), 'the Git button did not close the Git View')
 
     def prepare(self, wrap, sidebar):
         """Sets ui.status_line.session.wrap and shows or hides the sidebar for one row."""

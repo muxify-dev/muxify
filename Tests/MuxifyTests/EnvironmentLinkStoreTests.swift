@@ -539,7 +539,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
     }
 
     /// A Host with no Host Server: the Sessions-only link's Listener sits in the Session of its own Terminal's Client,
-    /// which the bootstrap's marker names, and follows that Client to another Session. It makes no Session.
+    /// which the attach's marker names, and follows that Client to another Session. It makes no Session.
     func testTheSessionsOnlyListenerSitsInItsTerminalsSessionAndFollowsItsClient() async throws {
         let host = try TestRemoteHost()
         defer { withExtendedLifetime(host) {} }
@@ -564,25 +564,19 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let link = SessionsOnlyEnvironmentLink(environment: box, sshExecutable: ssh.path)
         try link.connect()
         defer { link.retire(flushing: []); link.cleanup() }
-        let terminal = Process()
-        terminal.executableURL = URL(fileURLWithPath: "/usr/bin/script")
-        terminal.arguments = ["-q", "/dev/null", "/bin/sh", "-c",
-                              try link.terminalCommand([], target: nil, picksLatestSession: true, newSession: nil, hidesStatusLine: false)]
-        terminal.environment = host.environment
-        let input = Pipe()
-        terminal.standardInput = input
-        terminal.standardOutput = FileHandle.nullDevice
-        terminal.standardError = FileHandle.nullDevice
-        try terminal.run()
-        defer { host.stop(terminal); try? input.fileHandleForWriting.close() }
+        let source = try XCTUnwrap(link.paneSource(newSession: nil, picksLatestSession: true, scheduler: SystemScheduler.shared))
+        defer { source.close() }
+        source.show(nil, columns: 80, rows: 24)
 
         /// The Terminal's Client as a read of the link names it, and the Sessions of the control Clients.
         func placement() -> (tty: String?, session: String?, listeners: [String]) {
             let snapshot = try? link.snapshotNow()
             let tty = snapshot?.ownClientTTY
-            let session = snapshot?.clients.first { $0.tty == tty && !$0.isControl }?.sessionID
-            let listeners = ((try? host.raw(["list-clients", "-F", "#{client_control_mode} #{session_id}"])) ?? "")
-                .split(separator: "\n").filter { $0.hasPrefix("1 ") }.map { String($0.dropFirst(2)) }
+            let session = snapshot?.clients.first { $0.tty == tty }?.sessionID
+            // The Terminal's Client is a control Client too.
+            let listeners = ((try? host.raw(["list-clients", "-F", "#{client_control_mode} #{client_name} #{session_id}"])) ?? "")
+                .split(separator: "\n").map { $0.split(separator: " ").map(String.init) }
+                .filter { $0.count == 3 && $0[0] == "1" && $0[1] != tty }.map { $0[2] }
             return (tty, session, listeners)
         }
         await eventually("the Terminal's Client is not attached") { placement().tty != nil }

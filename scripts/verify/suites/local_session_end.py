@@ -1,6 +1,6 @@
-"""The end of a Session: when its last Window closes, the Terminal opens another Session, and Muxify closes when no
-Session is left, in the Local Environment and in a Remote Environment. A detach and a stopped server keep Muxify open
-and open no other Session.
+"""The end of a Session: when its last Window closes, the Terminal shows another Session. When no Session is left, after
+a detach and after a stopped server, Muxify stays open and opens no other Session, in the Local Environment and in a
+Remote Environment.
 
 The SSH fixture runs remote commands locally, so the Remote Environment's tmux server is the Sandbox server.
 """
@@ -33,9 +33,8 @@ unset TMUX TMUX_PANE XDG_CONFIG_HOME XDG_STATE_HOME
 export TMUX_TMPDIR=%s TMPDIR=%s HOME=%s
 for arg do
     if [ "$arg" = -O ]; then exit 0; fi
-    # The remote PTY of ssh -tt merges stderr into stdout, where the Terminal reads the snapshot that the remote
-    # tmux reports on exit.
-    if [ "$arg" = -tt ]; then exec 2>&1; fi
+    # The master holds the connection for as long as it runs.
+    if [ "$arg" = -M ]; then exec cat >/dev/null; fi
     command=$arg
 done
 exec /bin/sh -c "$command"
@@ -88,7 +87,7 @@ exec /bin/sh -c "$command"
         self.assertTrue(alive(self.s.pid), 'a detach closed Muxify')
 
     @e2e('journey:session-end')
-    def test_the_last_window_of_a_session_closes_and_another_session_shows_or_muxify_quits(self):
+    def test_the_last_window_of_a_session_closes_and_another_session_shows_or_muxify_stays_open(self):
         """Each step after one that leaves the Terminal without a Client starts the app again."""
         with self.subTest('a Local Session ends while another is left: the Terminal shows the other'):
             self.s.tmux('new-session', '-d', '-s', 'journey-survivor', '-c', str(self.s.root), '/bin/sh')
@@ -113,7 +112,7 @@ exec /bin/sh -c "$command"
             wait(lambda: any(r.get('accessibilityValue') == 'tmux server is not running' for r in self.s.rows()),
                  'the app does not show that the server stopped')
             self.assertTrue(alive(self.s.pid), 'a stopped server closed Muxify')
-        with self.subTest('the last Local Session ends: Muxify quits'):
+        with self.subTest('the last Local Session ends: Muxify stays open'):
             self.ensure_app()
             self.close_the_last_session(self.open_alone('journey-last'), 'tmux server is not running')
         with self.subTest('a Remote detach keeps the Session and opens no other, and Retry attaches again'):
@@ -128,7 +127,7 @@ exec /bin/sh -c "$command"
             self.assert_detach_keeps_the_session('Detached from remote tmux.')
             self.s.act('press', 'retry-connection')
             self.client()
-        with self.subTest('the last Session of a Remote Environment ends: Muxify quits'):
+        with self.subTest('the last Session of a Remote Environment ends: Muxify stays open'):
             self.ensure_app('Fixture')
             window = self.s.tmux('new-session', '-d', '-P', '-F', '#{window_id}', '-s', 'journey-remote-last', '/bin/sh')
             tty, _ = self.client()
@@ -139,18 +138,15 @@ exec /bin/sh -c "$command"
             self.close_the_last_session(window, 'The tmux server ended.')
 
     def close_the_last_session(self, window, stopped):
-        """Kills every other Session, then the last Window of the Session left, and waits until Muxify quits. With native
-        Panes this looks like a kill-server, so Muxify stays and shows `stopped`."""
+        """Kills every other Session, then the last Window of the Session left, and waits until Muxify shows `stopped`:
+        a control client gets the same end as after a kill-server, so Muxify stays open."""
         session = self.s.tmux('display-message', '-p', '-t', window, '#{session_name}')
         for other in self.s.tmux('list-sessions', '-F', '#{session_name}').split():
             if other != session:
                 self.s.tmux('kill-session', '-t', '=' + other)
         self.s.tmux('kill-window', '-t', window)
-        if os.environ.get('MUXIFY_VERIFY_NATIVE_PANES') == '1':
-            wait(lambda: any(r.get('accessibilityValue') == stopped for r in self.s.rows()), 'the app does not show that tmux stopped')
-            self.assertTrue(alive(self.s.pid), 'the end of the last Session closed Muxify')
-            return
-        wait(lambda: not alive(self.s.pid), 'Muxify did not close after the last Session closed', 20)
+        wait(lambda: any(r.get('accessibilityValue') == stopped for r in self.s.rows()), 'the app does not show that tmux stopped')
+        self.assertTrue(alive(self.s.pid), 'the end of the last Session closed Muxify')
 
 
 if __name__ == '__main__':

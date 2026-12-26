@@ -157,7 +157,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
         await eventually("Try Again did not open the master again") { ends.count == 2 }
         XCTAssertEqual(servers.count, 1, "a server that runs keeps running")
 
-        _ = try? link.terminalCommand([], target: nil, picksLatestSession: true, newSession: nil, hidesStatusLine: false)
+        _ = link.paneSource(newSession: nil, picksLatestSession: true, scheduler: SystemScheduler.shared)
         XCTAssertThrowsError(try link.snapshotNow(), "an attach waits for its own Client") { XCTAssertEqual($0 as? TmuxError, .notReady) }
 
         ends.end()
@@ -301,43 +301,37 @@ final class HostEnvironmentLinkTests: XCTestCase {
         XCTAssertEqual(sent.requests.count, 4, "a Window was written with no colours")
     }
 
-    /// Native Panes' control client attaches again by itself, and until its marker names the new one, the Host has no own
+    /// The App Window's control client attaches again by itself, and until its marker names the new one, the Host has no own
     /// Client for the App Window (ADR 0086).
-    func testTheHostsFeaturesStayWhileTheControlClientOfNativePanesAttachesAgain() async throws {
+    func testTheHostsFeaturesStayWhileTheAppWindowsClientAttachesAgain() async throws {
         let paths = paths!, tmux = tmux!
-        for draws in [true, false] {
-            let events = EventLog()
-            let inner = FakeEnvironmentLink(isOnThisMac: false, features: [])
-            inner.panes = draws ? FakePaneSource() : nil
-            let link = link(inner: inner, serve: { request, _ in
-                if case .subscribe(.environment)? = try? request.body(HostRequest.self) { events.start(request) }
-            }, context: { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) })
-            try link.connect()
-            _ = link.paneSource(scheduler: SystemScheduler.shared)
-            link.startServer()
-            events.send(client: 100)
-            await eventually("the link does not serve") { link.features.contains(.topics) }
-            var changes = 0
-            let subscription = link.subscribe { if case .changed = $0 { changes += 1 } }
-            defer { subscription.cancel() }
+        let events = EventLog()
+        let inner = FakeEnvironmentLink(isOnThisMac: false, features: [])
+        inner.panes = FakePaneSource()
+        let link = link(inner: inner, serve: { request, _ in
+            if case .subscribe(.environment)? = try? request.body(HostRequest.self) { events.start(request) }
+        }, context: { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) })
+        try link.connect()
+        _ = link.paneSource(newSession: nil, picksLatestSession: true, scheduler: SystemScheduler.shared)
+        link.startServer()
+        events.send(client: 100)
+        await eventually("the link does not serve") { link.features.contains(.topics) }
+        var changes = 0
+        let subscription = link.subscribe { if case .changed = $0 { changes += 1 } }
+        defer { subscription.cancel() }
 
-            events.send(client: nil)
-            guard draws else {
-                await eventually("the end of the attachment did not end the channel") { !link.features.contains(.topics) }
-                continue
-            }
-            await eventually("the link did not hear that the Client went") { changes == 1 }
-            XCTAssertTrue(link.features.contains(.topics), "the gap between two control clients stopped the Host's features")
-            events.send(client: 101)
-            await eventually("the link did not hear of the new Client") { changes == 2 }
-            XCTAssertTrue(link.features.contains(.topics))
+        events.send(client: nil)
+        await eventually("the link did not hear that the Client went") { changes == 1 }
+        XCTAssertTrue(link.features.contains(.topics), "the gap between two control clients stopped the Host's features")
+        events.send(client: 101)
+        await eventually("the link did not hear of the new Client") { changes == 2 }
+        XCTAssertTrue(link.features.contains(.topics))
 
-            // The Terminal's own end still ends the channel, in either order.
-            events.send(client: nil)
-            await eventually("the link did not hear that the Client went") { changes == 3 }
-            link.stopListening()
-            XCTAssertFalse(link.features.contains(.topics), "the channel outlived the Terminal")
-        }
+        // The Terminal's own end still ends the channel, in either order.
+        events.send(client: nil)
+        await eventually("the link did not hear that the Client went") { changes == 3 }
+        link.stopListening()
+        XCTAssertFalse(link.features.contains(.topics), "the channel outlived the Terminal")
     }
 
     /// The Git View reads its parts only from a server that declared `git-parts` (ADR 0122): an older server's link has no

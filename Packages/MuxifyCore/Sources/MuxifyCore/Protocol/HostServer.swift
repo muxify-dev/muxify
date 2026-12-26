@@ -334,8 +334,6 @@ final class HostEnvironment: @unchecked Sendable {
     private var stopped = false
     /// The id of the `colours` request whose colours the publisher has.
     private var coloursID = 0
-    /// The id of the `status_line` request that the publisher follows.
-    private var statusLineID = 0
 
     // Only `delivery` touches these.
     private var state = EnvironmentState()
@@ -732,17 +730,11 @@ final class HostEnvironment: @unchecked Sendable {
         }
     }
 
-    /// The Mac's header shows the Session and its Windows, or no longer does: the publisher's Listener hides tmux's
-    /// status line in the Terminal's Sessions, or gives it back (ADR 0099). The Mac sends it after each `hello` and
-    /// when its Config changes; the last request's answer is what holds.
+    /// An older Mac's header shows the Session, or no longer does. Its Terminal hides tmux's status line with hooks that
+    /// it sets itself, so the publisher only gives the line back.
     func statusLine(_ statusLine: StatusLineRequest, for request: ProtocolIncomingRequest, nonce: String?) {
         Task {
-            let publisher = await self.publisher(nonce: nonce)
-            lock.withLock {
-                guard request.id > statusLineID else { return }
-                statusLineID = request.id
-                publisher.hideStatusLine(statusLine.hidden)
-            }
+            if !statusLine.hidden { await self.publisher(nonce: nonce).giveStatusLineBack() }
             request.finish()
         }
     }

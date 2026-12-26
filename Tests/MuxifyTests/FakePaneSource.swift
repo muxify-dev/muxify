@@ -9,6 +9,9 @@ final class FakePaneSource: PaneSource {
     var clientName: String? = "client-1"
     var programsMayCopy = false
     var gaveAllLines = true
+    /// The server whose Client a `FakeTerminal` attaches, and whether it marks that Client, as a Host's source does.
+    var tmux: FakeTmux?
+    var marksClient = false
     /// What was asked of the source, in order, without the sizes.
     private(set) var asked: [String] = []
     private(set) var sizes: [(window: WindowID?, columns: Int, rows: Int)] = []
@@ -26,5 +29,6 @@ final class FakePaneSource: PaneSource {
     func openScreen(for command: String) -> ScreenClient? { nil }
     func screenClosed() {}
     func checkScreen() {}
+    func signInEnded() { asked.append("sign-in ended") }
     func close() { asked.append("close") }
 }

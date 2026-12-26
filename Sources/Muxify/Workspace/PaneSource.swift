@@ -40,6 +40,8 @@ protocol PaneSource: AnyObject {
     func screenClosed()
     /// The user gave that Client a click, which can have closed its menu.
     func checkScreen()
+    /// The sign-in program of `.signIn` ended.
+    func signInEnded()
     /// Ends the source. No event comes after it.
     func close()
 }
@@ -68,6 +70,11 @@ enum PaneSourceEvent: Equatable {
     case held(PaneID, HeldKeys?)
     /// A typed key has a binding that draws a tmux screen, so it is not typed: `command` is what a temporary Client runs.
     case screenCommand(String, pane: PaneID)
+    /// The Host asks for the user: the owner runs this `ssh` in a Surface, which also holds the connection.
+    case signIn(CommandInvocation)
+    /// The connection of `.signIn` is up.
+    case signedIn
+    /// The Client is gone for good, or never came: `reason` when tmux or SSH did not mean it.
     case ended(reason: String?)
 }
 

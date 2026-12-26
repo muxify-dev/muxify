@@ -2120,8 +2120,6 @@ final class WorkspaceStore {
     @ObservationIgnored private var isLinked = false
     @ObservationIgnored private var linkSubscription: EnvironmentSubscription?
     @ObservationIgnored private var generation = UUID()
-    /// What the link was last told of `ui.status_line`, so a Config change elsewhere tells it nothing.
-    @ObservationIgnored private var toldHidesStatusLine: Bool?
     /// Why this attachment shows Sessions only, once its Host Server could not run; nil until then.
     private(set) var topicsUnavailableReason: HostServerUnavailable?
     /// When the Host Server stopped during this attachment, to count 3 within 60 s.
@@ -2133,20 +2131,14 @@ final class WorkspaceStore {
     @ObservationIgnored private var reconnectAttempt = 0
     /// The Session of the Terminal's Client at the last read that found it, so its exit can tell a closed Session from a detach.
     @ObservationIgnored private var clientSessionID: String?
-    /// A read found that Session gone while the server still ran: it ended, and tmux did not stop with it. Or the
-    /// server stopped with it: the Local Client exited with 0, as tmux's Client does when its Session ends.
+    /// A read found that Session gone while the server still ran: it ended, and tmux did not stop with it.
     @ObservationIgnored private var clientSessionEnded = false
     /// The last read started before a Local Client exited.
     @ObservationIgnored private var exitedAfterRead: Int?
-    /// The exit status of the Local Client that exited last: 0 when its Session ended or it detached, 1 when the
-    /// server was killed.
-    @ObservationIgnored private var clientExitStatus: Int?
     @ObservationIgnored private var attachmentTarget: Target?
     @ObservationIgnored private var attachmentReadsOnArrival = false
     @ObservationIgnored private var pendingAttachment: Router.IntentID?
     @ObservationIgnored private var picksLatestSession = true
-    /// The next attach runs tmux's own Client, also with native Panes on.
-    @ObservationIgnored private var attachesOwnClient = false
     /// Start a Session… on a Remote Environment with no Session: the connection starts it. Used by one attachment.
     @ObservationIgnored private var startingSession: RemoteSSH.NewSession?
     @ObservationIgnored private var serverID: String?
@@ -2392,8 +2384,6 @@ final class WorkspaceStore {
     private func subscribeToLink() {
         let current = generation
         reportColours()
-        toldHidesStatusLine = nil
-        followStatusLineSetting()
         linkSubscription = link.subscribe { [weak self] event in
             guard let self, self.generation == current else { return }
             self.receive(event)
@@ -2490,7 +2480,6 @@ final class WorkspaceStore {
         clientSessionID = nil
         clientSessionEnded = false
         exitedAfterRead = nil
-        clientExitStatus = nil
         readGeneration += 1
         pendingReads = 0
         pendingReadNavigations.removeAll()
@@ -2794,12 +2783,11 @@ final class WorkspaceStore {
             clientSessionEnded = false
         } else if let session = clientSessionID, snapshot.serverRunning, !windows.contains(where: { $0.sessionID == session }) {
             clientSessionEnded = true
-        } else if clientSessionID != nil, !snapshot.serverRunning, !hasTerminalView, let clientExitStatus {
-            // tmux exits with its last Session, and nothing keeps it running; a detach leaves the server running.
-            // The Client's own exit decides: 0 after its Session ended, 1 after kill-server. A read taken while
-            // kill-server ran can list the server with no Session left and mark the Session ended, and Muxify then
-            // quit as after the last Session.
-            clientSessionEnded = clientExitStatus == 0
+        } else if !snapshot.serverRunning, !hasTerminalView {
+            // tmux stops with its last Session, and a control client gets the same end after a kill-server, so a server
+            // that stopped keeps the App Window open. A read taken while kill-server ran can list the server with no
+            // Session left and mark the Session ended.
+            clientSessionEnded = false
         }
         if isTransitioning { return }
         if let arrival, pendingAttachment == nil, terminalRuns {
@@ -2902,31 +2890,27 @@ final class WorkspaceStore {
         }
     }
 
-    /// Starts our tmux client on `target`. With none on this Mac, the user chooses where the first Session starts; a
-    /// Remote Environment's connection reports a server with no Session and makes none, unless Start a Session… chose one.
-    /// When the Client's Session ends, `no-detach-on-destroy` (tmux 3.6+) moves it to the most recent Session left, so
-    /// the Terminal stays; it exits only with the last Session.
+    /// Starts our tmux client on `target`. With none on this Mac, the user chooses where the first Session starts. A
+    /// Remote Environment's source connects first, and reports a server with no Session and makes none, unless Start a
+    /// Session… chose one. When the Client's Session ends, `no-detach-on-destroy` (tmux 3.6+) moves it to the most
+    /// recent Session left, so the Terminal stays; it ends only with the last Session.
     private func attach(to target: Target?, intent: Router.IntentID, picksLatestSession: Bool = true) {
-        guard let args = target.map({ ["-u", "attach-session", "-f", "no-detach-on-destroy", "-t", $0.tmuxTarget] })
-                ?? (link.isOnThisMac ? nil : []) else {
+        if target == nil, link.isOnThisMac {
             route(.commandFinished(intent, .failure, lastStartedRead: lastStartedRead))
             offerStartSession()
             return
         }
         let newSession = startingSession
         startingSession = nil
-        let hidesStatusLine = config.statusLine.enabled && link.hidesStatusLineWhenAsked
-        // Native Panes draw a Window that there is: before a new Session, and after their source found none, tmux's
-        // own Client draws.
-        let panes = isLinked && config.nativePanes && newSession == nil && !attachesOwnClient ? nativePanes(showing: target) : nil
-        attachesOwnClient = false
-        let command = panes == nil ? try? link.terminalCommand(args, target: target?.tmuxTarget, picksLatestSession: picksLatestSession,
-                                                               newSession: newSession, hidesStatusLine: hidesStatusLine) : ""
-        guard isLinked, let command,
-              let view = terminals.make(TerminalLaunch(command: command, workingDirectory: link.isOnThisMac ? target?.path : nil,
-                                                     delegate: self, scheduler: scheduler, panes: panes))
+        // With no target, the last active Window of the server. A Remote Environment's Windows are not read before its
+        // first attach, so its source then picks one.
+        let window = (target?.windowID ?? Self.initialWindow(in: windowsWithActivity)?.id).flatMap(WindowID.init(rawValue:))
+        let source = isLinked ? link.paneSource(newSession: newSession, picksLatestSession: picksLatestSession, scheduler: scheduler) : nil
+        guard let source,
+              let view = terminals.make(TerminalLaunch(source: source, window: newSession == nil ? window : nil,
+                                                       delegate: self, scheduler: scheduler))
         else {
-            panes?.source.close()
+            source?.close()
             terminalMessage = Self.terminalStartFailure
             explainTerminalStartFailure()
             route(.commandFinished(intent, .failure, lastStartedRead: lastStartedRead))
@@ -2938,7 +2922,6 @@ final class WorkspaceStore {
         }
         pendingAttachment = intent
         exitedAfterRead = nil
-        clientExitStatus = nil
         let oldTerminal = terminal
         terminal = view
         oldTerminal?.close()
@@ -2953,14 +2936,6 @@ final class WorkspaceStore {
             guard let self, generation == current else { return }
             refresh()
         }
-    }
-
-    /// What a Terminal with native Panes draws `target` from; without one, the last active Window of the server. A
-    /// Remote Environment's Windows are not read before its first attach, so tmux then picks one.
-    private func nativePanes(showing target: Target?) -> (source: any PaneSource, window: WindowID?)? {
-        let window = (target?.windowID ?? Self.initialWindow(in: windowsWithActivity)?.id).flatMap(WindowID.init(rawValue:))
-        guard window != nil || !link.isOnThisMac, let source = link.paneSource(scheduler: scheduler) else { return nil }
-        return (source, window)
     }
 
     private func follow(_ native: NativePanes) {
@@ -3899,9 +3874,8 @@ final class WorkspaceStore {
     /// Where the Panes of the shown Window are on the Terminal; nil while that cannot be trusted.
     var paneFrames: PaneFrames? {
         guard let window = selectedWindow, let layout = WindowLayout(window.layout), let terminal,
-              let statusRows = terminal.drawsStatusLine ? window.statusRows : StatusRows(above: 0, below: 0),
               let grid = terminal.grid else { return nil }
-        return PaneFrames(layout, zoomed: window.isZoomed ? PaneID(rawValue: window.activePaneID) : nil, statusRows: statusRows, grid: grid)
+        return PaneFrames(layout, zoomed: window.isZoomed ? PaneID(rawValue: window.activePaneID) : nil, grid: grid)
     }
 
     /// The Pane under the pointer, whose controls show, and where it is. Nil while the Panes are not on screen.
@@ -4981,24 +4955,6 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         }
     }
 
-    /// Tells the link whether the header shows the Session and its Windows (`ui.status_line`), so that tmux's status line
-    /// does not show them a second time (ADR 0099): now, and again each time this App Window's Config changes it.
-    private func followStatusLineSetting() {
-        let current = generation
-        let hides = withObservationTracking { config.statusLine.enabled } onChange: { [weak self] in
-            // Called before the change is stored: read the new Config on the next turn.
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated {
-                    guard let self, self.generation == current else { return }
-                    self.followStatusLineSetting()
-                }
-            }
-        }
-        guard hides != toldHidesStatusLine else { return }
-        toldHidesStatusLine = hides
-        link.hideStatusLine(hides)
-    }
-
     /// Tells the link the Terminal's colours while this is the key App Window, so programs in the Terminal's Session
     /// get them as the answer to a colour question (ADR 0095), and no colours otherwise, so it writes none. The key App
     /// Window calls it again when it becomes key: the screen in use writes last.
@@ -5054,22 +5010,20 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         }
     }
 
-    func ghosttySurfaceClosed(_ view: TerminalSurfaceView) { terminalClosed(view) }
+    /// A Surface inside native Panes is theirs to close.
+    func ghosttySurfaceClosed(_ view: TerminalSurfaceView) {
+        guard let panes = terminal as? NativePanes, view.isDescendant(of: panes) else { return view.close() }
+        panes.surfaceClosed(view)
+    }
 
-    /// Ghostty closed `view`: after its Client exited, the store follows the exit; a close request while the Client
-    /// still runs keeps it. A store test closes its own Terminal here.
+    /// The Terminal's Client ended, and the store follows it. A store test closes its own Terminal here.
     func terminalClosed(_ view: any Terminal) {
-        // A Surface inside native Panes is theirs to close.
-        if let panes = terminal as? NativePanes, view !== panes, view.isDescendant(of: panes) {
-            if let surface = view as? TerminalSurfaceView { panes.surfaceClosed(surface) }
-            return
-        }
         guard view === terminal else {
             view.close()
             return
         }
-        // A close request (e.g. cmd+w) while tmux is still attached: keep the client.
-        guard view.processExited else { return }
+        guard let end = view.clientEnd else { return }
+        let attached = view.attached
         link.updateLocalClient(nil)
         if let command = pendingAttachment {
             pendingAttachment = nil
@@ -5079,32 +5033,28 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         terminal = nil
         clientTTY = nil
         terminalHost.show(nil)
-        // Native Panes' source knows how its Client ended. The link reads that from the other Terminal's script.
-        // A control client gets the same clean end after a kill-server as after the last Session's end, so with the
-        // server gone both count as a kill-server, which keeps the App Window open.
-        let paneEnd = view.clientEnd
-        let tmuxStopped = AttachmentEnd(exitStatus: 1, failureMessage: "The tmux server ended.", shouldReconnect: false, closedSnapshot: nil)
-        // tmux picked no Window, as on a server with no Session: the other Terminal's script says why, and offers one.
-        if let panes = view as? NativePanes, panes.shownWindow == nil {
-            attachesOwnClient = true
-            return transition(to: activeEnvironment)
-        }
-        if let end = link.attachmentEnd.map({ paneEnd ?? $0 }) {
-            guard paneEnd?.exitStatus == 0 else { return remoteTerminalEnded(end) }
-            let current = generation
-            link.readClosedSnapshot { [weak self] snapshot in
-                guard let self, generation == current, terminal == nil else { return }
-                if snapshot?.serverRunning == false { return remoteTerminalEnded(tmuxStopped) }
-                remoteTerminalEnded(AttachmentEnd(exitStatus: end.exitStatus, failureMessage: end.failureMessage,
-                                                  shouldReconnect: end.shouldReconnect, closedSnapshot: snapshot))
-            }
+        if link.isOnThisMac {
+            // A Client that never attached shows nothing that says why.
+            if !attached, end.exitStatus != 0 { terminalMessage = end.failureMessage }
+            // A read already under way may still list the Session, so only a read that starts after this one decides.
+            exitedAfterRead = lastStartedRead
+            refresh()
             return
         }
-        // A read already under way may still list the Session, so only a read that starts after this one decides.
-        exitedAfterRead = lastStartedRead
-        // Read only once the server is gone.
-        clientExitStatus = paneEnd == nil ? link.localClientExitStatus : tmuxStopped.exitStatus
-        refresh()
+        guard end.exitStatus == 0 else { return remoteTerminalEnded(end) }
+        let current = generation
+        link.readClosedSnapshot { [weak self] snapshot in
+            guard let self, generation == current, terminal == nil else { return }
+            // A control client gets the same clean end after a kill-server as after the last Session's end, so with the
+            // server gone both count as a kill-server, which keeps the App Window open. One that never attached found
+            // no Session, and the App Window offers one.
+            if attached, snapshot?.serverRunning == false {
+                return remoteTerminalEnded(AttachmentEnd(exitStatus: 1, failureMessage: "The tmux server ended.",
+                                                         shouldReconnect: false, closedSnapshot: nil))
+            }
+            remoteTerminalEnded(AttachmentEnd(exitStatus: end.exitStatus, failureMessage: end.failureMessage,
+                                              shouldReconnect: end.shouldReconnect, closedSnapshot: snapshot))
+        }
     }
 
     /// A Remote Environment's Terminal ended: `end` says how, with the inventory that was left.
@@ -5120,9 +5070,6 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         if end.exitStatus == 0 {
             if let snapshot = end.closedSnapshot {
                 terminalMessage = nil
-                // As on this Mac: a clean exit with the server gone means the last Session ended, even when no
-                // read saw the Session go before the server did.
-                clientExitStatus = end.exitStatus
                 // The remote home, for Start a Session… when no Session is left.
                 homeDirectory = snapshot.homeDirectory ?? homeDirectory
                 lastStartedRead += 1

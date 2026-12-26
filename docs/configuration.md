@@ -118,9 +118,8 @@ set -ga update-environment ' MUXIFY_TERMINAL'
 ```
 
 This records the attaching terminal, not which terminal is currently showing a
-Pane. tmux's `status` option belongs to the Session; Muxify hides it itself
-while the header shows the Session (see [Header](#header)), so a tmux config
-needs no hook for that.
+Pane. The Terminal shows no tmux status line (see [Terminal](#terminal)), so a
+tmux config needs no hook to hide it there.
 
 ## Remote Environments
 
@@ -491,18 +490,13 @@ Environment selector and panel controls stay visible. Changes apply live.
 Removing the setting restores the default. Invalid values use the default and
 appear in the Config problems banner.
 
-While `status_line.enabled` is on, tmux shows no status line of its own in the
-Session that the Terminal shows, on this Mac and on a Remote Environment's host,
-so the Session and its Windows do not show twice. You need no tmux config for
-it. tmux's `status` belongs to a Session, not to a terminal, so the last
-terminal to arrive in a Session wins: when another terminal, such as iTerm or
-Ghostty.app, attaches to or switches into a Session that Muxify hid the status
-line in, that Session gets it back, also after Muxify quits. Muxify only ever
-undoes its own change, never a `status` that your tmux config sets. Turning
-`status_line.enabled` off gives every such Session its status line back. On tmux
-before 3.8, tmux cannot tell a Muxify Terminal from another terminal, so the
-status line can flash for a moment when the Terminal moves. A Remote Environment
-in Sessions-only mode keeps tmux's status line. See
+The setting changes only the header. The Terminal shows no tmux status line
+with either value (see [Terminal](#terminal)). Other terminals on the same
+server keep theirs.
+
+An earlier Muxify hid tmux's status line with `status off` and two hooks.
+Muxify gives those status lines back and removes the hooks when it connects to
+the server. See
 [ADR 0099](adr/0099-the-header-hides-tmuxs-status-line-where-the-terminal-is.md).
 
 `status_line.session.wrap` keeps the Session name over the sidebar: a name
@@ -649,8 +643,8 @@ highlight is black or white, whichever is easier to read on it.
 
 Muxify gives the searched Pane these colors as its tmux `copy-mode-match-style`
 and `copy-mode-current-match-style` while Find in Pane is open, and removes
-them when it closes. tmux's own copy mode search keeps your tmux styles. With
-[native Panes](#native-panes) they also replace Ghostty's `search-background`,
+them when it closes. tmux's own copy mode search keeps your tmux styles. In the
+[Terminal](#terminal) they also replace Ghostty's `search-background`,
 `search-selected-background` and their `foreground` settings. Leave
 out a key to keep its default. An invalid value keeps the default, and it and
 an unknown key appear in the Config problems banner. A change applies at the
@@ -696,19 +690,12 @@ The Terminal and the Browser each pick the value for their own appearance.
 Changes apply live. An invalid value uses the default and appears in the Config
 problems banner.
 
-### Native Panes
+### Terminal
 
-```yaml
-ui:
-  native_panes: true
-```
-
-On trial. The Terminal draws each tmux Pane in a terminal of its own, at the
-place that tmux gives it, instead of the one screen that tmux draws. The
-default is `false`. A change applies the next time a Terminal attaches, such
-as in a new App Window or after you quit Muxify.
-
-With it on:
+The Terminal draws each tmux Pane in a terminal of its own, at the place that
+tmux gives it. It has no setting. The `ui.native_panes` key of an earlier
+version does nothing now, and appears in the Config problems banner until you
+remove it.
 
 - tmux owns the layout. A drag of a divider resizes the Pane in tmux.
 - The wheel scrolls the lines of the Pane under the pointer, and a drag selects
@@ -722,8 +709,10 @@ With it on:
   takes the keys and ends by itself. Copy mode and tmux's other modes show in
   one too, for as long as the active Pane is in the mode, also when a script
   started it.
-- tmux shows no status line where the Terminal is, whatever
-  `ui.status_line.enabled` says.
+- tmux shows no status line in the Terminal. tmux draws that line only for a
+  Client that has a terminal.
+- For a Remote Environment, when ssh needs a passphrase or must ask about an
+  unknown host key, the Terminal shows ssh's question and takes your answer.
 - tmux's own mouse bindings do not run: a click selects a Pane, a mouse report
   or the wheel goes to a program that asks for the mouse.
 - A program in a Pane can write the Mac's clipboard (OSC 52) only when tmux's
@@ -1732,8 +1721,8 @@ muxify_environment
 
 Each Muxify Client has a server option named `@muxify_client_<nonce>`. Its value
 has five `␟`-separated fields: Client PID, Client name (its TTY), home directory,
-host name, and `local` or `remote`. With `ui.native_panes` a sixth field,
-`control`, says that the Client is a control client, which has no TTY. Muxify removes its option when the Client detaches. A stale
+host name, and `local` or `remote`. A sixth field, `control`, says that the
+Client is a control client, which has no TTY. Muxify's own Client has it. Muxify removes its option when the Client detaches. A stale
 option from a crash cannot match a Client that is no longer attached.
 
 When a local and a remote Muxify both show the server, the answer is `local`. The

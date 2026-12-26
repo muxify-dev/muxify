@@ -2,10 +2,10 @@
 
 ## How it works
 
-Each Muxify App Window runs a `tmux attach` client in a libghostty terminal, so
-tmux draws your Windows and Panes exactly as it does in Ghostty, with your
-`~/.config/ghostty/config`. A tmux control-mode client and a once-a-second poll
-keep the sidebar in sync. Muxify keeps its own state (Browser Tabs and visibility,
+Each Muxify App Window runs a tmux control-mode client and draws each Pane in a
+libghostty terminal of its own, with your `~/.config/ghostty/config`, at the
+place that tmux's layout gives it. A second control-mode client and a
+once-a-second poll keep the sidebar in sync. Muxify keeps its own state (Browser Tabs and visibility,
 Agent Statuses) in tmux options on the Window or Pane it belongs to, so it
 survives a relaunch and goes away with the Window. Agents report their Status
 through Extensions installed into each Agent's own hook or plugin system.

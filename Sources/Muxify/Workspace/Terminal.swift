@@ -1,37 +1,34 @@
 import AppKit
 import MuxifyCore
 
-/// The Terminal of an App Window: the view in the Terminal's place that runs the App Window's own tmux Client. The
-/// store reads that Client's tty from it to find, move and name the Client, asks whether its program still runs, gives
-/// it Focus, and closes it. In the app it is Ghostty's `TerminalSurfaceView`; a store test gives a stand-in.
+/// The Terminal of an App Window: the view in the Terminal's place that holds the App Window's own tmux Client. The
+/// store reads that Client's name from it to find, move and name the Client, asks whether it ended, gives it Focus, and
+/// closes it. In the app it is `NativePanes`; a store test gives a stand-in.
 @MainActor
 protocol Terminal: NSView {
-    /// The tty of the Client that it runs, such as `/dev/ttys012`. Nil before the Client has one, and after `close()`.
+    /// The name of its Client, such as `client-12`. Nil before the Client has one, and after `close()`.
     var ttyName: String? { get }
-    /// Whether the program that it runs has ended.
+    /// Whether its Client ended, or it is closed.
     var processExited: Bool { get }
-    /// How its Client ended, where the Terminal itself knows, as with native Panes; the link says it for every other one.
+    /// How its Client ended.
     var clientEnd: AttachmentEnd? { get }
+    /// Whether its Client reached tmux and showed a Window.
+    var attached: Bool { get }
     /// Where it draws its cells; nil where it cannot say.
     var grid: TerminalGrid? { get }
-    /// Whether tmux's status line takes rows of the grid.
-    var drawsStatusLine: Bool { get }
     /// Makes the view that takes its keys the window's first responder.
     func takeFocus()
-    /// Ends the program that it runs, if it still runs, and frees what holds it.
+    /// Ends its Client and frees what holds it.
     func close()
 }
 
 /// What a new Terminal starts with when the store attaches.
 struct TerminalLaunch {
-    /// The shell command that attaches the Client, as the link makes it.
-    let command: String
-    /// The folder that the command starts in; nil starts it in the home folder.
-    let workingDirectory: String?
+    let source: any PaneSource
+    /// The Window to show; nil where the source picks one.
+    let window: WindowID?
     let delegate: GhosttyRuntimeDelegate
     let scheduler: any Scheduler
-    /// Set with native Panes on: the Terminal then draws `window`'s Panes from `source`, and runs no `command`.
-    var panes: (source: any PaneSource, window: WindowID?)? = nil
 }
 
 /// Where an App Window's Terminals come from: Ghostty in the app. A store test gives Terminals that start without
@@ -44,23 +41,10 @@ struct Terminals {
     /// Makes the Terminal of an attach, or answers nil when it cannot start.
     let make: @MainActor (TerminalLaunch) -> (any Terminal)?
 
-    /// A Ghostty surface for each attach, on the app's one libghostty.
+    /// Native Panes on the app's one libghostty.
     static var ghostty: Terminals {
         Terminals(theme: { GhosttyRuntime.shared.theme },
                   failure: { GhosttyRuntime.shared.app == nil ? "libghostty failed to initialize." : nil },
-                  make: { launch in
-                      if let panes = launch.panes {
-                          return NativePanes(source: panes.source, window: panes.window, delegate: launch.delegate,
-                                             scheduler: launch.scheduler)
-                      }
-                      return TerminalSurfaceView(io: .program(command: launch.command, workingDirectory: launch.workingDirectory),
-                                          delegate: launch.delegate, scheduler: launch.scheduler)
-                  })
+                  make: { NativePanes(source: $0.source, window: $0.window, delegate: $0.delegate, scheduler: $0.scheduler) })
     }
-}
-
-extension TerminalSurfaceView: Terminal {
-    var clientEnd: AttachmentEnd? { nil }
-    var drawsStatusLine: Bool { true }
-    func takeFocus() { window?.makeFirstResponder(self) }
 }

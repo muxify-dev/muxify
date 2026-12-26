@@ -273,9 +273,6 @@ public struct Config: Equatable {
 
     /// `ui.pulse`: every Working mark moves. False keeps them still.
     public var pulse = true
-    /// `ui.native_panes`: the Terminal draws each tmux Pane in a Surface of its own, instead of the one screen that tmux
-    /// draws. A change applies the next time a Terminal attaches.
-    public var nativePanes = false
     /// `ui.focus_marker`: a short line on the top edge of the side that has Focus, while the Terminal and the Browser
     /// both show.
     public var focusMarker = false
@@ -406,7 +403,6 @@ public struct Config: Equatable {
         #   header_height: 30
         #   status_line:
         #     # Show the Session name and Window selector. Git and other controls stay visible.
-        #     # While on, tmux shows no status line of its own where the Terminal is.
         #     enabled: true
         #     session:
         #       # A long Session name is cut with "…" in the middle to stay over
@@ -415,10 +411,6 @@ public struct Config: Equatable {
         #       wrap: true
         #   # false keeps every Working mark still.
         #   pulse: true
-        #   # On trial: true draws each tmux Pane in a terminal of its own, at the
-        #   # place that tmux gives it. A change applies the next time a Terminal
-        #   # attaches.
-        #   native_panes: false
         #   # A short line on the top edge of the Terminal or the Browser, whichever
         #   # has Focus. It shows only while both show.
         #   focus_marker: false
@@ -1502,11 +1494,7 @@ private struct ConfigReader {
                 }
                 config.pulse = pulse
             case "native_panes":
-                guard value.tag == Yams.Tag(.bool), let enabled = value.bool else {
-                    problem(at: value, "ui.native_panes: expected a boolean")
-                    continue
-                }
-                config.nativePanes = enabled
+                problem(at: key, "ui.native_panes is gone: native Panes are the Terminal")
             case "focus_marker":
                 guard value.tag == Yams.Tag(.bool), let enabled = value.bool else {
                     problem(at: value, "ui.focus_marker: expected a boolean")

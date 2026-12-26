@@ -1,5 +1,7 @@
 # The header hides tmux's status line where the Terminal is
 
+> **Superseded by native Panes ([ADR-0001](0001-tmux-is-the-source-of-truth.md)):** the Terminal is a control Client, for which tmux draws no status line, so Muxify hides nothing and sets no hooks. See the last section.
+
 > **Partly superseded by [ADR-0104](0104-tmuxs-own-hook-hides-the-status-line-before-the-terminal-draws.md):** the hook itself hides the status line when a Muxify Terminal arrives, knowing it by its Client's pid in `@muxify_terminals`, not by `MUXIFY_TERMINAL`, and the Terminal lists itself before it attaches. The status line no longer shows for a moment at a move, on any tmux from 3.2. The rest below stands.
 
 While `ui.status_line.enabled` is on, which is the default, the App Window's header shows the Session and its Windows. tmux's own status line then shows them a second time, under the Terminal. Users hid it with a hook in their tmux config that read `MUXIFY_TERMINAL`, and a user without a tmux config had no way to hide it. We decide that Muxify hides tmux's status line itself, on this Mac and on a Remote Environment's host, in each Session that its Terminal shows. The last terminal to arrive in a Session wins.
@@ -28,4 +30,10 @@ tmux reads a Client's environment in formats (`#{I/e:MUXIFY_TERMINAL}`) from 3.8
 - `shownWindow()` already reads the Client's `status`, so the Terminal's Window size stays right whether the status line shows or not.
 - The fixtures folder `4-status-line` pins the new `hello`s and the request.
 
-With native Panes (`ui.native_panes`) the Terminal draws no status line, whatever the Config says: tmux draws the line for a Client with a terminal only. While `ui.status_line.enabled` is on, Muxify still turns `status` off in the Session that such a Terminal shows, so that a temporary Client has the Window's own size and draws no line.
+## After native Panes
+
+A server can still have what an earlier Muxify left: `status off` and `@muxify_status_hidden` on a Session, entry 77 of the two hooks, and `@muxify_terminals`. The publisher gives all of it back each time its Listener attaches, and the SSH attach does the same on a Remote Environment's host. It does nothing while a listed pid is still an attached Client, which is an older Muxify at work on the same server. Running it again changes nothing.
+
+`ui.status_line.enabled` now decides only what the header shows.
+
+On the protocol ([ADR 0086](0086-the-mac-and-the-host-server-speak-one-versioned-protocol.md)) the Host Server still declares `status-line` and reads `status_line`, because an older Mac sends it. `hidden: true` does nothing: that Mac's own attach command still sets the hooks. `hidden: false` gives the status line back. A newer Mac neither declares the capability nor sends the request.

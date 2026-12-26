@@ -28,7 +28,7 @@ struct ClientVerification: ViewModifier {
     #if DEBUG
     /// The Surface that takes the Terminal's input.
     private var surface: TerminalSurfaceView? {
-        store.terminal as? TerminalSurfaceView ?? (store.terminal as? NativePanes)?.activeSurface
+        (store.terminal as? NativePanes)?.activeSurface
     }
 
     /// Private pasteboards leave the user's clipboard intact. These actions

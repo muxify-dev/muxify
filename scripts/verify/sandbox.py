@@ -346,8 +346,6 @@ class Sandbox:
         if self.app.exists():
             shutil.rmtree(self.app)
         shutil.copytree(app_source, self.app, symlinks=True)
-        if os.environ.get('MUXIFY_VERIFY_NATIVE_PANES') == '1':
-            self.turn_native_panes_on()
         plist = str(self.app/'Contents/Info.plist')
         for key, value in [('CFBundleIdentifier', self.bundle_id), ('CFBundleName', 'MuxifyVerify-' + self.name)]:
             subprocess.run(['/usr/libexec/PlistBuddy', '-c', 'Set :%s %s' % (key, value), plist], check=True)
@@ -483,20 +481,9 @@ class Sandbox:
             time.sleep(.01)
         raise AssertionError('test driver timed out: %s' % (self.driver_dir/'command.json').read_text())
 
-    def turn_native_panes_on(self):
-        """Sets `ui.native_panes` in the run's Config, and keeps the rest of it. A check that writes the whole Config
-        again turns it off."""
-        path = self.root/'config/muxify/config.yaml'
-        text = path.read_text() if path.exists() else ''
-        setting = '  native_panes: true\n'
-        if setting in text:
-            return
-        text, found = re.subn(r'(?m)^ui:[ \t]*\n', lambda match: match.group(0) + setting, text, count=1)
-        path.write_text(text if found else text + ('' if text.endswith('\n') or not text else '\n') + 'ui:\n' + setting)
-
     def terminal_clients(self, *formats):
-        """One list of the `formats` for each Client that is a Terminal's: a Client with a terminal, or the control
-        client of native Panes, which asks tmux to pause its Panes."""
+        """One list of the `formats` for each Client that is a Terminal's: the control client, which asks tmux to pause
+        its Panes, or a temporary Client with a terminal."""
         listing = self.tmux_ok('list-clients', '-F', '\t'.join(['#{client_control_mode}', '#{client_flags}', *formats])).stdout
         return [row[2:] for row in (line.split('\t') for line in listing.splitlines())
                 if row[0] == '0' or 'pause-after' in row[1]]

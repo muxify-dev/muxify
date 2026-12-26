@@ -13,7 +13,7 @@ import XCTest
 /// `unsupported`.
 @MainActor
 final class FakeEnvironmentLink: EnvironmentLink {
-    let isOnThisMac: Bool
+    var isOnThisMac: Bool
     var features: EnvironmentFeatures
     let tmux: FakeTmux?
     let topics: TopicStore?
@@ -148,19 +148,23 @@ final class FakeEnvironmentLink: EnvironmentLink {
     }
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String { throw TmuxError.notReady }
 
-    /// With a tmux model, the command that `FakeTerminal` runs: tmux and the arguments of the attach, as the local link
-    /// makes it, with `-L server` when the link names its server. Without one, no Terminal can start.
-    func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
-                         newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String {
-        guard tmux != nil else { throw TmuxError.notReady }
-        return (["tmux"] + (server.map { ["-L", $0] } ?? []) + arguments).joined(separator: " ")
-    }
     /// The name of the tmux server of a link to another Environment than the App Window's first (`AppHarness.environment`).
     var server: String?
 
-    /// What a Terminal with native Panes draws from; nil for a link that has none.
+    /// What the Terminal draws from, when a test sets it; else a new source on `tmux`, and none without a tmux model, so
+    /// no Terminal can start.
     var panes: (any PaneSource)?
-    func paneSource(scheduler: any Scheduler) -> (any PaneSource)? { panes }
+    /// What the store asked the last source for.
+    private(set) var asked: (newSession: RemoteSSH.NewSession?, picksLatestSession: Bool)?
+    func paneSource(newSession: RemoteSSH.NewSession?, picksLatestSession: Bool, scheduler: any Scheduler) -> (any PaneSource)? {
+        asked = (newSession, picksLatestSession)
+        if let panes { return panes }
+        guard let tmux, isConnected else { return nil }
+        let source = FakePaneSource()
+        source.tmux = tmux
+        source.marksClient = server != nil && !isOnThisMac
+        return source
+    }
 
     /// The App Window's Client marker, which the Listener follows to tell of the focus.
     func updateLocalClient(_ client: TmuxClient?) {
@@ -182,14 +186,9 @@ final class FakeEnvironmentLink: EnvironmentLink {
         listening = false
         tmux?.listening = false
     }
-    /// Set by a test of a link to a Host, whose Terminal's Client ends with its SSH connection.
-    var attachmentEnd: AttachmentEnd?
     /// The server as the link reads it after a clean end.
     var closedSnapshot: TmuxSnapshot?
     func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void) { completion(closedSnapshot) }
-    /// The exit status of the Terminal's Client, as the real link reads it after the Client exits: 0 after its Session
-    /// ended, 1 after kill-server.
-    var localClientExitStatus: Int?
     func installHostCLI(environmentName: String) {}
     /// How many times a shown Environment opened the link to list it.
     private(set) var listingOpens = 0

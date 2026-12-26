@@ -23,7 +23,7 @@ public enum HostProtocol {
     /// uses, such as the Mac's `macCapabilities`.
     public static let capabilities: [String] = HostCapability.allCases.map(\.rawValue)
     /// What the Mac uses of a Host Server's capabilities.
-    public static let macCapabilities: [String] = [HostCapability.statusLine.rawValue, HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
+    public static let macCapabilities: [String] = [HostCapability.board.rawValue, HostCapability.benchLine.rawValue,
                                                    HostCapability.conversation.rawValue,
                                                    HostCapability.approvals.rawValue, HostCapability.gitParts.rawValue,
                                                    HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
@@ -54,7 +54,8 @@ public enum HostCapability: String, CaseIterable, Sendable {
     case rankedSessionPaths = "ranked-session-paths"
     /// `browser_tabs`: a Window's stored Browser Tabs.
     case browserTabs = "browser-tabs"
-    /// `status_line`: the Host Server's Listener hides tmux's status line in the Terminal's Sessions (ADR 0099).
+    /// `status_line`: an older Mac asks the Host Server to hide tmux's status line. It stays declared, as a capability
+    /// does while its protocol is spoken (ADR 0086), and only the give-back still does something.
     case statusLine = "status-line"
     /// The Board Sessions, which a tmux restart keeps and which sit above the Bench line or are Pinned: the
     /// `board_sessions` event of the `environment` subscription, `dormant_session` cards in `snapshot` items and

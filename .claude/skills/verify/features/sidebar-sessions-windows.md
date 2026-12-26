@@ -12,7 +12,7 @@ Guards: `Sources/Muxify/UI/Sidebar*` `Sources/Muxify/UI/HoverLabel.swift` `Sourc
 - `window-rows` orders Window rows by drag, and shows the Pane badge and the bell (`window_order_sidebar`; `SidebarViewTests` proves the parts and the bell in a hosted window).
 - `hover-labels` opens a label with the whole title over a cut-off Window row, and follows the tooltip policy (`hover_labels_sidebar`).
 - `window-close` follows tmux to the Window it chose after the shown Window closes, a row of the `seam:tmux-client` check (`topics_cards_sidebar`).
-- `session-end` opens another Session when the last Window of a Local or Remote Session closes, and closes Muxify after the last Session. A detach or a stopped server keeps Muxify open (`local_session_end`, Local and Remote rows).
+- `session-end` opens another Session when the last Window of a Local or Remote Session closes, and keeps Muxify open after the last Session, a detach or a stopped server (`local_session_end`, Local and Remote rows).
 - `header` shows the Session name and the Window list in the titlebar (`header_navigation`).
 - `tmux-events` listens to tmux through one control Client, and a rename, a new or closed Window, a checkout, the active Pane's folder and a Topic option reach the Sidebar and the header (`tmux_events`). How soon a Topic option and a Topic record reach the card is `perf_tmux_refresh`.
 

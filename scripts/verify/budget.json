@@ -1,5 +1,5 @@
 {
-  "checks": 59,
+  "checks": 58,
   "sleeps": {
     "scripts/verify/run.py": 1,
     "scripts/verify/sandbox.py": 5,

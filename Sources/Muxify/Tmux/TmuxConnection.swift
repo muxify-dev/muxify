@@ -31,9 +31,6 @@ final class TmuxConnection: @unchecked Sendable {
     private let localMarkerOption: String?
     /// Runs a switch on the App Window's Listener, after its Colour Report; false when the switch runs here.
     private let switchOnListener: ((_ client: String, _ target: String) throws -> Bool)?
-    /// Where the Terminal's command on this Mac writes its tmux Client's exit status, as a Remote Environment's writes
-    /// SSH's: Ghostty's own is that of `login`.
-    private let localExitFile: URL?
     /// The server on this Mac that the connection runs on: the app's, or a test's throwaway server.
     private let localServer: TmuxServer
     /// The master that `openMaster` started, and the input its session reads, while it runs.
@@ -43,7 +40,6 @@ final class TmuxConnection: @unchecked Sendable {
         remote = try environment.map { try RemoteSSH(environment: $0, sshExecutable: sshExecutable) }
         localMarkerOption = nil
         switchOnListener = nil
-        localExitFile = environment == nil ? Self.makeLocalExitFile() : nil
         localServer = .app
     }
 
@@ -56,11 +52,6 @@ final class TmuxConnection: @unchecked Sendable {
         remote = nil
         localMarkerOption = clientMarker
         self.switchOnListener = switchOnListener
-        localExitFile = Self.makeLocalExitFile()
-    }
-
-    private static func makeLocalExitFile() -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("muxify-client-exit-\(UUID().uuidString)")
     }
 
     var isOnThisMac: Bool { remote == nil }
@@ -70,13 +61,24 @@ final class TmuxConnection: @unchecked Sendable {
         return try localServer.invocation(args)
     }
 
-    /// Where native Panes get their tmux from: this server, or the remote one over its SSH master.
+    /// Where native Panes get their tmux from: this server, or the remote one over its SSH master. On a Remote
+    /// Environment the source connects, makes `newSession` and picks the Window before its Client attaches
+    /// (`RemoteSSH.preparation`).
     @MainActor
-    func paneSource(scheduler: any Scheduler) -> any PaneSource {
+    func paneSource(newSession: RemoteSSH.NewSession?, picksLatestSession: Bool, scheduler: any Scheduler) -> any PaneSource {
         let invocation = { [self] (args: [String]) in try self.invocation(args) }
         guard let remote else { return TmuxPaneSource(invocation: invocation, scheduler: scheduler) }
+        let host = PaneSourceHost(
+            connect: { [self] in try openMaster(onEnd: {}) },
+            isConnected: { (try? CommandRunner().run(remote.control("check"), timeout: 1)) != nil },
+            signIn: remote.signInInvocation(),
+            prepare: { [self] window in
+                let preparation = remote.preparation(window: window, picksLatestSession: picksLatestSession, newSession: newSession)
+                return try runner.run(preparation, timeout: 20).split(separator: "\n")
+                    .compactMap { WindowID(rawValue: String($0)) }.last
+            })
         return TmuxPaneSource(invocation: invocation, terminalInvocation: { remote.terminalChannel($0) },
-                              marker: remote.markerOption, open: { [self] in try openMaster(onEnd: {}) }, scheduler: scheduler)
+                              marker: remote.markerOption, host: host, scheduler: scheduler)
     }
 
     func run(_ args: [String]) throws -> String {
@@ -269,46 +271,13 @@ final class TmuxConnection: @unchecked Sendable {
         return snapshot
     }
 
-    var closedSnapshot: TmuxSnapshot? { remote?.closedSnapshot.map(stamped) }
-
-    /// The inventory of a Remote Environment whose native Panes' Client ended, with nil when it does not answer.
+    /// The inventory of a Remote Environment whose App Window's Client ended, with nil when it does not answer.
     func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void) {
         queue.async { [self] in
             let text = remote.flatMap { try? runner.run($0.closingInvocation()) }
             let snapshot = text.flatMap { remote?.snapshot(reported: $0) }.map(stamped)
             DispatchQueue.main.async { MainActor.assumeIsolated { completion(snapshot) } }
         }
-    }
-
-    func terminalCommand(_ args: [String], target: String? = nil, picksLatestSession: Bool = true,
-                         newSession: RemoteSSH.NewSession? = nil, hidesStatusLine: Bool = false) throws -> String {
-        if let remote {
-            return remote.terminalCommand(target: target, picksLatestSession: picksLatestSession, newSession: newSession,
-                                          hidesStatusLine: hidesStatusLine)
-        }
-        var tmux = try invocation(args).commandLine
-        if hidesStatusLine {
-            // The Client lists itself as a Muxify Terminal and sets the hooks before it attaches, so no frame shows
-            // tmux's status line (`TmuxStatusLine`, ADR 0104). With `exec`, the shell's pid is the Client's.
-            let setup = TmuxStatusLine.attachSetup(tmux: try invocation([]).commandLine)
-            tmux = CommandInvocation(executable: "/bin/sh", arguments: ["-c", "\(setup)\nexec \(tmux)"]).commandLine
-        }
-        guard let localExitFile else { return tmux }
-        try? FileManager.default.removeItem(at: localExitFile)
-        let script = """
-        \(tmux)
-        status=$?
-        printf '%s\\n' "$status" > \(Tmux.shellQuote(localExitFile.path))
-        exit "$status"
-        """
-        return CommandInvocation(executable: "/bin/bash", arguments: ["-c", script]).commandLine
-    }
-
-    /// The exit status of the last Terminal's tmux Client on this Mac, once it exited: 0 after its Session ended or
-    /// it detached, 1 after the server was killed.
-    var localClientExitStatus: Int? {
-        localExitFile.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-            .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
     /// Cancel old operations immediately. Flush only idempotent Browser state,
@@ -341,7 +310,6 @@ final class TmuxConnection: @unchecked Sendable {
 
     func cleanup() {
         remote?.cleanup()
-        if let localExitFile { try? FileManager.default.removeItem(at: localExitFile) }
     }
 }
 

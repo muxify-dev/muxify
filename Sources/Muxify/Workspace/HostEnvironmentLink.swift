@@ -23,9 +23,6 @@ import MuxifyCore
 /// as the App Window becomes key or Ghostty's colours change. The server's Listener writes them as on this Mac. What it
 /// hears of the focus comes back on the `focus` subscription, and the store decides, as for this Mac, whether to write
 /// a Window, which goes in `colours` too.
-///
-/// Whether the header shows the Session goes to the server in `status_line` (ADR 0099), on each `hello` and when it
-/// changes, to a server that declared `status-line`; an older server's Sessions keep tmux's status line.
 @MainActor
 final class HostEnvironmentLink: EnvironmentLink {
     let isOnThisMac = false
@@ -72,8 +69,6 @@ final class HostEnvironmentLink: EnvironmentLink {
     private var serverPath: String?
     /// Once the server named the App Window's own Client, its going away is the end of the attachment.
     private var sawOwnClient = false
-    /// The App Window's Client attaches again by itself, as native Panes' source does, so its going away ends nothing.
-    private var reattaches = false
     /// The store's handler for the server's requests.
     private var hostRequests: HostRequestHandler?
     /// The network commands that run on the server, by operation, whose askpass questions come back as `ask`.
@@ -84,8 +79,6 @@ final class HostEnvironmentLink: EnvironmentLink {
     private var toldConsumes: Bool?
     /// The Terminal's colours as the store last reported them, which each new server gets after its `hello`.
     private var colours: TerminalColours?
-    /// Whether the store last asked for no tmux status line, which each new server gets after its `hello`.
-    private var hidesStatusLine: Bool?
     private var focusSubscription: Task<Void, Never>?
 
     init(environmentName: String, inner: EnvironmentLink, build: String = AppBuild.line, nonce: @escaping () -> String?,
@@ -307,7 +300,6 @@ final class HostEnvironmentLink: EnvironmentLink {
             } catch {}
         }
         if colours != nil { sendColours(window: nil) }
-        sendStatusLine()
         startPinging(client)
         adoptWaitingWorktrees(on: client)
     }
@@ -339,24 +331,6 @@ final class HostEnvironmentLink: EnvironmentLink {
         guard let client, session != nil else { return }
         lastSent = scheduler.now
         _ = client.begin(HostRequest.colours(ColoursRequest(colours, window: window)), as: ProtocolEmpty.self)
-    }
-
-    // MARK: tmux's status line (ADR 0099)
-
-    var hidesStatusLineWhenAsked: Bool { true }
-
-    func hideStatusLine(_ hides: Bool) {
-        guard hides != hidesStatusLine else { return }
-        hidesStatusLine = hides
-        sendStatusLine()
-    }
-
-    /// Nothing waits for the answer; a server that has not answered gets it after its `hello`.
-    private func sendStatusLine() {
-        guard let client, let session, session.supports(HostCapability.statusLine.rawValue),
-              let hidesStatusLine else { return }
-        lastSent = scheduler.now
-        _ = client.begin(HostRequest.statusLine(StatusLineRequest(hidden: hidesStatusLine)), as: ProtocolEmpty.self)
     }
 
     /// Once after each `hello`: the Mac's Muxify Worktree rows that wait for this Environment go to the Host, which
@@ -391,7 +365,6 @@ final class HostEnvironmentLink: EnvironmentLink {
     private func receive(_ changes: [EnvironmentChange], from client: ProtocolClient) {
         guard client === self.client else { return }
         let topics = state.keyedContents
-        let hadOwnClient = state.server?.ownClient != nil
         state.apply(changes)
         guard serving else {
             serving = true
@@ -413,12 +386,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         }) {
             events.send(.changed(read: nil))
         }
-        if hadOwnClient, state.server?.ownClient == nil, sawOwnClient, !reattaches {
-            // The attachment ended: its master waits for this channel, so the Terminal sees SSH exit only once it closes.
-            end()
-        } else {
-            noteOwnClient()
-        }
+        noteOwnClient()
     }
 
     /// The Host's Config, pushed first at once and then after each edit on the Host.
@@ -604,7 +572,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         return try servedSnapshot()
     }
 
-    /// Whether an App Window asked for the command that attaches through the link. Until then the link only lists the
+    /// Whether an App Window asked for the source that attaches through the link. Until then the link only lists the
     /// Host for the Board (ADR 0142), and a read needs no Client of its own.
     private var attaches = false
 
@@ -664,19 +632,9 @@ final class HostEnvironmentLink: EnvironmentLink {
         }
     }
 
-    func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
-                         newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String {
+    func paneSource(newSession: RemoteSSH.NewSession?, picksLatestSession: Bool, scheduler: any Scheduler) -> (any PaneSource)? {
         attaches = true
-        reattaches = false
-        return try inner.terminalCommand(arguments, target: target, picksLatestSession: picksLatestSession, newSession: newSession,
-                                  hidesStatusLine: hidesStatusLine)
-    }
-
-    func paneSource(scheduler: any Scheduler) -> (any PaneSource)? {
-        attaches = true
-        let source = inner.paneSource(scheduler: scheduler)
-        reattaches = source != nil
-        return source
+        return inner.paneSource(newSession: newSession, picksLatestSession: picksLatestSession, scheduler: scheduler)
     }
 
     func updateLocalClient(_ client: TmuxClient?) { inner.updateLocalClient(client) }
@@ -689,12 +647,9 @@ final class HostEnvironmentLink: EnvironmentLink {
     func stopListening() {
         inner.stopListening()
         // The Terminal ended, and nothing else ends a channel whose Client went before.
-        if reattaches, sawOwnClient, state.server?.ownClient == nil { end() }
-        reattaches = false
+        if sawOwnClient, state.server?.ownClient == nil { end() }
     }
-    var attachmentEnd: AttachmentEnd? { inner.attachmentEnd }
     func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void) { inner.readClosedSnapshot(completion) }
-    var localClientExitStatus: Int? { inner.localClientExitStatus }
 
     // MARK: Topics
 

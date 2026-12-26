@@ -32,7 +32,7 @@ final class RemoteSSHTests: XCTestCase {
         let directory = try TestDirectory()
         let ssh = try RemoteSSH(environment: RemoteEnvironment(name: "Home", host: "home", username: "user", forwardAgent: false),
                                 temporaryDirectory: directory.url)
-        for invocation in [ssh.attachmentInvocation(), ssh.command(["list-sessions"]), ssh.control("check")] {
+        for invocation in [ssh.masterInvocation(), ssh.command(["list-sessions"]), ssh.control("check")] {
             XCTAssertTrue(invocation.arguments.contains("-a"))
             XCTAssertFalse(invocation.arguments.contains("-A"))
             XCTAssertFalse(invocation.arguments.contains("-p"))
@@ -61,7 +61,7 @@ final class RemoteSSHTests: XCTestCase {
         func resolved(_ environment: RemoteEnvironment) throws -> [String: String] {
             let ssh = try RemoteSSH(environment: environment, temporaryDirectory: directory.url)
             // A fixture config instead of modifying the user's ~/.ssh/config.
-            let owner = ssh.attachmentInvocation()
+            let owner = ssh.masterInvocation()
             let output = try CommandRunner().run(CommandInvocation(
                 executable: owner.executable, arguments: ["-G", "-F", config.path] + owner.arguments
             ))
@@ -99,72 +99,26 @@ final class RemoteSSHTests: XCTestCase {
         XCTAssertEqual(permissions, 0o700)
     }
 
-    func testTerminalAndRemoteBootstrapScriptsParseWithoutExecutingSsh() throws {
+    func testTheSignInAsksInItsTerminalAndItsScriptsParse() throws {
         let directory = try TestDirectory()
         let ssh = try remote(in: directory)
-        let invocation = ssh.terminalInvocation(target: "$0:@0")
-        XCTAssertEqual(invocation.executable, "/bin/bash")
-        let script = invocation.arguments[1]
+        let invocation = ssh.signInInvocation()
+        XCTAssertEqual(invocation.executable, "/bin/sh")
+        let script = try XCTUnwrap(invocation.arguments.last)
         XCTAssertTrue(script.contains("SSH_ASKPASS_REQUIRE=never"))
-        XCTAssertTrue(script.contains("TERM=\"${TERM:-xterm-256color}\""))
+        XCTAssertTrue(script.contains("ControlMaster=auto"))
         XCTAssertTrue(script.contains("ControlPersist=no"))
-        XCTAssertNoThrow(try CommandRunner().run(CommandInvocation(executable: "/bin/bash", arguments: ["-n", "-c", script])))
-        XCTAssertNoThrow(try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-n", "-c", ssh.bootstrap()])))
-        let bootstrap = ssh.bootstrap()
-        XCTAssertTrue(bootstrap.contains("${SSH_TTY:-$(tty)}"))
-        XCTAssertTrue(bootstrap.contains("$$"))
-        XCTAssertTrue(bootstrap.contains("tmux 3.2 or newer"))
-        let marker = try XCTUnwrap(bootstrap.range(of: "set-option -sq"))
-        let attach = try XCTUnwrap(bootstrap.range(of: "exec tmux -u -T RGB attach-session -f no-detach-on-destroy"))
-        XCTAssertLessThan(marker.lowerBound, attach.lowerBound)
+        XCTAssertFalse(script.contains("BatchMode=yes"), "a sign-in that asks nothing is no sign-in")
+        XCTAssertNoThrow(try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-n", "-c", script])))
+        let preparation = try XCTUnwrap(ssh.preparation(window: nil, picksLatestSession: true,
+                                                        newSession: .init(name: "quo'te", folder: "/a b")).arguments.last)
+        XCTAssertNoThrow(try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-n", "-c", preparation])))
     }
 
-    func testTerminalPreservesGhosttyTermAndDefaultsOnlyWhenMissing() throws {
-        let directory = try TestDirectory()
-        defer { withExtendedLifetime(directory) {} }
-        let fake = directory.url.appendingPathComponent("ssh")
-        try "#!/bin/sh\nprintf '%s' \"$TERM\"\n".write(to: fake, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-        let ssh = try RemoteSSH(environment: RemoteEnvironment(name: "fake", host: "unused", username: "unused"),
-                                temporaryDirectory: directory.url, sshExecutable: fake.path)
-        for term in ["xterm-ghostty", "xterm-256color", ""] {
-            var environment = ProcessInfo.processInfo.environment
-            environment["TERM"] = term
-            XCTAssertEqual(try CommandRunner().run(ssh.terminalInvocation(), environment: environment),
-                           term.isEmpty ? "xterm-256color" : term)
-        }
-    }
-
-    func testBootstrapPreservesTerminalIdentityAndAdvertisesTrueColor() throws {
-        let directory = try TestDirectory()
-        defer { withExtendedLifetime(directory) {} }
-        let tmux = directory.url.appendingPathComponent("tmux")
-        try """
-        #!/bin/sh
-        if [ "$2" = -V ]; then printf 'tmux 3.2\\n'; fi
-        if [ "$2" = -T ]; then printf '%s|%s|%s|%s' "$TERM" "$COLORTERM" "$MUXIFY_TERMINAL" "$*"; fi
-        true
-
-        """.write(to: tmux, atomically: true, encoding: .utf8)
-        let infocmp = directory.url.appendingPathComponent("infocmp")
-        try "#!/bin/sh\n[ \"$1\" = xterm-ghostty ]\n".write(to: infocmp, atomically: true, encoding: .utf8)
-        for file in [tmux, infocmp] {
-            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-        }
-        let ssh = try remote(in: directory)
-        var environment = ProcessInfo.processInfo.environment
-        environment["PATH"] = directory.url.path + ":/usr/bin:/bin"
-        environment["SSH_TTY"] = "/dev/fake"
-        environment["MUXIFY_TERMINAL"] = "not-muxify"
-        for term in ["xterm-ghostty", "missing-terminfo", ""] {
-            environment["TERM"] = term
-            let expectedTerm = term == "xterm-ghostty" ? term : "xterm-256color"
-            for target in [nil, "$0:@0"] as [String?] {
-                let output = try CommandRunner().run(CommandInvocation(executable: "/bin/sh", arguments: ["-c", ssh.bootstrap(target: target, newSession: .init(name: "main", folder: "/"))]),
-                                                     environment: environment)
-                XCTAssertEqual(output, "\(expectedTerm)|truecolor|1|-u -T RGB attach-session -f no-detach-on-destroy" + (target.map { " -t \($0)" } ?? ""))
-            }
-        }
+    func testOnlyARefusedSignInAsksTheUser() {
+        XCTAssertTrue(RemoteSSH.needsSignIn("user@host: Permission denied (publickey)."))
+        XCTAssertTrue(RemoteSSH.needsSignIn("Host key verification failed."))
+        XCTAssertFalse(RemoteSSH.needsSignIn("ssh: connect to host home port 22: Connection refused"))
     }
 
     func testMutationChecksOwnMarkerAndClientPid() throws {
@@ -177,91 +131,40 @@ final class RemoteSSHTests: XCTestCase {
         XCTAssertFalse(ssh.command(["show-option", "-sqv", ssh.markerOption]).arguments.last!.contains("attachment is no longer available"))
     }
 
-    func testReconnectDistinguishesDetachAndAuthenticationOrSetupFailure() throws {
-        let directory = try TestDirectory()
-        let ssh = try remote(in: directory)
-        for (status, error, expected) in [
-            (0, "", false), (255, "Connection reset by peer", true),
-            (255, "Permission denied (publickey).", false),
-            (255, "Host key verification failed.", false),
-            (255, "", false),
-            (255, "The authenticity of host home cannot be established.", false),
-            (255, "Timeout, server home not responding.", true),
-            (127, "Muxify: tmux was not found on the remote machine.", false),
-            (2, "Muxify: remote tmux 3.2 or newer is required.", false),
+    func testReconnectDistinguishesTransportFromAuthenticationOrSetupFailure() {
+        for (error, expected) in [
+            ("Connection reset by peer", true),
+            ("Permission denied (publickey).", false),
+            ("Host key verification failed.", false),
+            ("", false),
+            ("The authenticity of host home cannot be established.", false),
+            ("Timeout, server home not responding.", true),
+            ("Muxify: tmux was not found on the remote machine.", false),
+            ("Muxify: remote tmux 3.2 or newer is required.", false),
         ] {
-            try String(status).write(to: ssh.directory.appendingPathComponent("exit"), atomically: true, encoding: .utf8)
-            try error.write(to: ssh.directory.appendingPathComponent("stderr"), atomically: true, encoding: .utf8)
-            XCTAssertEqual(ssh.shouldReconnect, expected, error)
+            XCTAssertEqual(RemoteSSH.isTransportFailure(error), expected, error)
         }
     }
 
-    func testTerminalLoggerPreservesStdoutAndActualSshExitStatus() throws {
-        let directory = try TestDirectory()
-        defer { withExtendedLifetime(directory) {} }
-        let fake = directory.url.appendingPathComponent("ssh")
-        try "#!/bin/sh\nprintf pane-output\nprintf 'diagnostic\\n' >&2\nexit 0\n"
-            .write(to: fake, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-        let ssh = try RemoteSSH(environment: RemoteEnvironment(name: "fake", host: "unused", username: "unused"),
-                                temporaryDirectory: directory.url, sshExecutable: fake.path)
-        XCTAssertEqual(try CommandRunner().run(ssh.terminalInvocation()), "pane-output")
-        XCTAssertEqual(ssh.exitStatus, 0)
-        XCTAssertEqual(ssh.failureMessage, "diagnostic")
-        try "#!/bin/sh\nprintf 'Connection reset by peer\\n' >&2\nexit 255\n"
-            .write(to: fake, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-        XCTAssertThrowsError(try CommandRunner().run(ssh.terminalInvocation()))
-        XCTAssertEqual(ssh.exitStatus, 255)
-        XCTAssertTrue(ssh.shouldReconnect)
-    }
-
-    func testFinalSnapshotIsCapturedFromPtyStdoutWithoutSavingTerminalOutput() throws {
-        let directory = try TestDirectory()
-        let fake = directory.url.appendingPathComponent("ssh")
-        let ssh = try RemoteSSH(environment: RemoteEnvironment(name: "fake", host: "unused", username: "unused"),
-                                temporaryDirectory: directory.url, sshExecutable: fake.path)
-        let report = "Muxify snapshot \(ssh.nonce)\n" + hex("/home/test\(Tmux.separator)host\nempty\n") + "Muxify snapshot end \(ssh.nonce)\n"
-        try ("#!/bin/sh\nprintf pane-output\nprintf '%s' " + Tmux.shellQuote("\n" + report) + "\n")
-            .write(to: fake, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fake.path)
-        XCTAssertEqual(try CommandRunner().run(ssh.terminalInvocation()), "pane-output\n" + report)
-        let snapshot = try XCTUnwrap(ssh.closedSnapshot)
-        XCTAssertFalse(snapshot.serverRunning)
-        XCTAssertTrue(snapshot.windows.isEmpty)
-        XCTAssertEqual(snapshot.homeDirectory, "/home/test")
-        XCTAssertEqual(ssh.failureMessage, "")
-        XCTAssertFalse(try String(contentsOf: ssh.directory.appendingPathComponent("snapshot"), encoding: .utf8).contains("pane-output"))
-        try "255".write(to: ssh.directory.appendingPathComponent("exit"), atomically: true, encoding: .utf8)
-        XCTAssertNil(ssh.closedSnapshot, "A network failure must not report an empty tmux server")
-    }
-
-    func testIncompleteSnapshotCannotBeMistakenForNoSessions() throws {
+    func testAnIncompleteSnapshotCannotBeMistakenForNoSessions() throws {
         let directory = try TestDirectory()
         let ssh = try remote(in: directory)
-        try "0".write(to: ssh.directory.appendingPathComponent("exit"), atomically: true, encoding: .utf8)
-        try ("Muxify snapshot \(ssh.nonce)\n" + hex("/home/test\(Tmux.separator)host\nempty\n"))
-            .write(to: ssh.directory.appendingPathComponent("snapshot"), atomically: true, encoding: .utf8)
-        XCTAssertNil(ssh.closedSnapshot)
+        let start = "Muxify snapshot \(ssh.nonce)\n" + "/home/test\(Tmux.separator)host\nempty\n"
+        XCTAssertNil(ssh.snapshot(reported: start))
+        let whole = try XCTUnwrap(ssh.snapshot(reported: "a line of the shell\n" + start + "Muxify snapshot end \(ssh.nonce)\n"))
+        XCTAssertFalse(whole.serverRunning)
+        XCTAssertEqual(whole.homeDirectory, "/home/test")
     }
 
-    func testSnapshotDecodesFromHexAndRejectsBrokenHex() throws {
-        let text = "/home/✳\(Tmux.separator)host\nempty\n"
-        XCTAssertEqual(RemoteSSH.text(hex: hex(text).replacingOccurrences(of: "\n", with: "")), text)
-        XCTAssertNil(RemoteSSH.text(hex: "e29"))
-        XCTAssertNil(RemoteSSH.text(hex: "zz"))
-        XCTAssertNil(RemoteSSH.text(hex: "e29c"), "Half a UTF-8 character")
-    }
-
-    func testOnlyTheListenerWatchesTheMarkerAndTheBootstrapKillsNothing() throws {
+    func testOnlyTheListenerWatchesTheMarkerAndTheAttachKillsNoListener() throws {
         let directory = try TestDirectory()
         let ssh = try remote(in: directory)
         XCTAssertTrue(ssh.command(["-C", "attach-session", "-f", "no-output,ignore-size"]).arguments.last!.contains("kill -HUP"))
         XCTAssertFalse(ssh.command(["list-sessions"]).arguments.last!.contains("kill -HUP"))
-        let kills = ssh.bootstrap().components(separatedBy: "\n").filter { $0.contains("kill") }
-        XCTAssertEqual(kills.map { $0.trimmingCharacters(in: .whitespaces) },
-                       ["tmux -u kill-session -t '=\(EnvironmentPublisher.leftoverWatchSession)' 2>/dev/null"],
-                       "the bootstrap ends no listener, each channel ends itself; it kills only an earlier Muxify's Watch Session")
+        let script = try XCTUnwrap(ssh.preparation(window: nil, picksLatestSession: true, newSession: nil).arguments.last)
+        let kills = script.components(separatedBy: "\n").filter { $0.contains("kill") }
+        XCTAssertEqual(kills.count, 1, "no listener is ended, each channel ends itself; only an earlier Muxify's Watch Session is")
+        XCTAssertTrue(kills.first?.contains(EnvironmentPublisher.leftoverWatchSession) == true)
     }
 
     func testTheHostServerIsAChannelOfTheMasterThatNeverSignsInOnItsOwn() throws {
@@ -273,12 +176,5 @@ final class RemoteSSHTests: XCTestCase {
         }
         XCTAssertTrue(arguments.contains("-T"))
         XCTAssertTrue(arguments.last!.contains("exec \"$muxify\" server"))
-    }
-
-    /// The report as `od -An -v -tx1 | tr -d ' '` writes it.
-    private func hex(_ text: String) -> String {
-        let digits = Array(text.utf8).map { String(format: "%02x", $0) }
-        return stride(from: 0, to: digits.count, by: 16)
-            .map { digits[$0..<min($0 + 16, digits.count)].joined() + "\n" }.joined()
     }
 }

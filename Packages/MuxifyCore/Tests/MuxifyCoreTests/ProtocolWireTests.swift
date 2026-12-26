@@ -1232,9 +1232,9 @@ final class ProtocolWireTests: XCTestCase {
             XCTAssertEqual(request.capability, .statusLine)
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
-        XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
+        XCTAssertEqual(HostProtocol.macCapabilities, ["board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
                                                       "subagents", "tasks", "sort-keys", "kill-pane"],
-                       "the Mac declares it, so the server serves it")
+                       "the Mac sends no `status_line`, so it does not declare it; an older Mac does")
     }
 
     func testTheBenchLineRequestsAndFailureKindsArePinned() throws {

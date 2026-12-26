@@ -98,7 +98,7 @@ enum HostServerUnavailable: Equatable {
     }
 }
 
-/// How the App Window's attachment to a Remote Environment ended, read once its terminal process exited.
+/// How the App Window's Client ended.
 struct AttachmentEnd {
     let exitStatus: Int?
     let failureMessage: String
@@ -204,15 +204,10 @@ protocol EnvironmentLink: AnyObject {
     func makeSessionPath(_ path: String, roots: [SessionPathRoot]) async throws -> String
     /// Pastes the attachments into the Client's current Pane, uploading files first where they are not on this Mac.
     func pasteAttachments(_ attachments: TerminalAttachments, client: String) async throws -> String
-    /// The command line that attaches the App Window's terminal.
-    /// `hidesStatusLine`: the Terminal hides tmux's status line from its first frame (ADR 0104).
-    func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
-                         newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String
-    /// Whether the link hides tmux's status line when asked (`hideStatusLine`); a Sessions-only link does not.
-    var hidesStatusLineWhenAsked: Bool { get }
-    /// A source for a Terminal with native Panes, whose control client is then the App Window's own Client. Nil for a
-    /// link that has none.
-    func paneSource(scheduler: any Scheduler) -> (any PaneSource)?
+    /// A source for the App Window's Terminal, whose control client is then the App Window's own Client. On a Remote
+    /// Environment it makes `newSession` before it attaches, and without a Window of the owner's, `picksLatestSession`
+    /// takes the latest Session's. Nil while the link has no connection.
+    func paneSource(newSession: RemoteSSH.NewSession?, picksLatestSession: Bool, scheduler: any Scheduler) -> (any PaneSource)?
     /// Marks the App Window's own Client on this Mac's server, or removes the mark with nil.
     func updateLocalClient(_ client: TmuxClient?)
     /// Whether the link hears every change of the server and the records itself and keeps its own Listener, so
@@ -223,13 +218,8 @@ protocol EnvironmentLink: AnyObject {
     var isListening: Bool { get }
     func startListening()
     func stopListening()
-    /// How the attachment ended, for a link whose attachment owns its transport; nil on this Mac.
-    var attachmentEnd: AttachmentEnd? { get }
-    /// What `attachmentEnd` has in `closedSnapshot`, read for native Panes, whose Client runs no script.
+    /// The server as a Remote Environment's ended Client left it, with its marker cleared; nil when it does not answer.
     func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void)
-    /// The exit status of the Terminal's tmux Client on this Mac, once it exited: 0 after its Session ended or it
-    /// detached, 1 after the server was killed. Nil elsewhere.
-    var localClientExitStatus: Int? { get }
     /// Puts the Host CLI on the Environment's machine once it connects. Nothing waits for it.
     func installHostCLI(environmentName: String)
     /// Opens what lists the Environment for the Board while no Terminal attached there (ADR 0142), and again after it
@@ -294,10 +284,6 @@ protocol EnvironmentLink: AnyObject {
     /// Writes the colours to every Pane of `window`, as the store decided after a `focusChanged` or a `windowTaken`
     /// event, without waiting. It writes nothing while no colours were reported.
     func reportColours(toWindow window: String)
-    /// While `hides`, tmux shows no status line in the Session that this App Window's Terminal shows, nor in each one
-    /// it moves to, because the header shows the Session and its Windows (ADR 0099); false gives it back. The Local
-    /// Environment's publisher hides it; a Host's link sends it to its Host Server. A Sessions-only link does nothing.
-    func hideStatusLine(_ hides: Bool)
 
     // MARK: Git
 
@@ -393,9 +379,7 @@ extension EnvironmentLink {
     func setOpenConsumer(_ consumes: Bool) {}
     func reportColours(_ colours: TerminalColours?) {}
     func reportColours(toWindow window: String) {}
-    func hideStatusLine(_ hides: Bool) {}
-    var hidesStatusLineWhenAsked: Bool { false }
-    func paneSource(scheduler: any Scheduler) -> (any PaneSource)? { nil }
+    func paneSource(newSession: RemoteSSH.NewSession?, picksLatestSession: Bool, scheduler: any Scheduler) -> (any PaneSource)? { nil }
     func probeRepository(_ path: String) async -> RepositoryProbe? { nil }
 }
 
@@ -520,15 +504,9 @@ class TmuxConnectionLink {
         }
     }
 
-    func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
-                         newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String {
-        try connected().terminalCommand(arguments, target: target, picksLatestSession: picksLatestSession, newSession: newSession,
-                                        hidesStatusLine: hidesStatusLine)
-    }
-
     @MainActor
-    func paneSource(scheduler: any Scheduler) -> (any PaneSource)? {
-        connection?.paneSource(scheduler: scheduler)
+    func paneSource(newSession: RemoteSSH.NewSession?, picksLatestSession: Bool, scheduler: any Scheduler) -> (any PaneSource)? {
+        connection?.paneSource(newSession: newSession, picksLatestSession: picksLatestSession, scheduler: scheduler)
     }
 
     func updateLocalClient(_ client: TmuxClient?) {
@@ -537,17 +515,9 @@ class TmuxConnectionLink {
         ownClient = client.flatMap { $0.pid <= 0 ? nil : ViewCommandExecutor.Client(tty: $0.name, pid: $0.pid) }
     }
 
-    var localClientExitStatus: Int? { connection?.localClientExitStatus }
-
     func readClosedSnapshot(_ completion: @escaping @MainActor (TmuxSnapshot?) -> Void) {
         guard let connection else { return completion(nil) }
         connection.readClosedSnapshot(completion)
-    }
-
-    var attachmentEnd: AttachmentEnd? {
-        guard let connection, let remote = connection.remote else { return nil }
-        return AttachmentEnd(exitStatus: remote.exitStatus, failureMessage: remote.failureMessage,
-                             shouldReconnect: remote.shouldReconnect, closedSnapshot: connection.closedSnapshot)
     }
 
     func installHostCLI(environmentName: String) {}

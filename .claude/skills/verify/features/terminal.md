@@ -1,6 +1,6 @@
 # Terminal
 
-The Terminal is a Ghostty surface with a tmux Client of the shown Session. The user searches a Pane's history with Find in Pane, pastes images, and quits with Ghostty's `quit` keybind. Programs in a Session get Muxify's colours through a Colour Report.
+The Terminal is a tmux control Client of the shown Session, with a Ghostty surface for each Pane. The user searches a Pane's history with Find in Pane, pastes images, and quits with Ghostty's `quit` keybind. Programs in a Session get Muxify's colours through a Colour Report.
 
 Suites: `client_terminal` `attachments_terminal` `colour_report_terminal` `terminal_theme` `app_window` `browser`
 Guards: `Sources/Muxify/Ghostty/*` `Sources/Muxify/UI/FindBar.swift` `Sources/Muxify/UI/ClientVerification.swift` `scripts/verify/fixtures/colour_probe.py`
