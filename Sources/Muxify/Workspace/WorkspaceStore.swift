@@ -2578,7 +2578,12 @@ final class WorkspaceStore {
         if Self.changesFocus(command) { lastFocusCommand = scheduler.now }
         send({ try await $0.view(command) }) { [weak self] result in
             self?.lastWrite = .now
-            if case .failure(let error) = result { Diagnostics.report("tmux command failed: \(error)") }
+            if case .failure(let error) = result {
+                Diagnostics.report("tmux command failed: \(error)")
+                if case .splitPane = command, case EnvironmentLinkError.refused(let reason) = error {
+                    self?.showAlert("Could not confirm the split", reason)
+                }
+            }
             completion?(result)
         }
         return true

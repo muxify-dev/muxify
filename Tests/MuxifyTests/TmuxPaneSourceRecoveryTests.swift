@@ -4,6 +4,45 @@ import MuxifyTestSupport
 
 /// How the Pane source gets a Pane its screen when a read fails or its Client stops to answer, on a throwaway tmux server.
 extension TmuxPaneSourceTests {
+    func testASplitWhoseReplyWasLostIsAlreadyThere() async throws {
+        try await splitAcrossBreak(.output)
+    }
+
+    func testASplitThatDidNotReachTmuxRunsOnceOnTheNewClient() async throws {
+        try await splitAcrossBreak(.input)
+    }
+
+    func testAnOlderTmuxGetsNoSecondSplit() async throws {
+        try await splitAcrossBreak(.input, older: true)
+    }
+
+    private func splitAcrossBreak(_ side: Link.Side, older: Bool = false) async throws {
+        let scheduler = VirtualScheduler()
+        let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: side)
+        makeSource(scheduler: scheduler, assumedVersion: older ? "3.1" : nil, invocation: link.invocation(server))
+        let (window, id) = try await startReader()
+        await attach(window)
+        await eventually("not all read") { scheduler.pending == 0 }
+        link.cut()
+        var result: Result<String, Error>?
+        Task {
+            do { result = .success(try await source.split(.splitPane(target: id.rawValue, side: .right))) }
+            catch { result = .failure(error) }
+        }
+        await eventually("the split never went out") { scheduler.pending > 0 }
+        if side == .output {
+            try await eventually("the first Client did not split") { try self.value("#{window_panes}") == "2" }
+        }
+        scheduler.advance(by: .seconds(60))
+        await eventually("the split never finished") { result != nil }
+        if older {
+            XCTAssertTrue(String(describing: result).contains("older than 3.2"))
+        } else {
+            XCTAssertEqual(try result?.get(), "")
+        }
+        XCTAssertEqual(try value("#{window_panes}"), older ? "1" : "2")
+    }
+
     func testAReadThatTmuxRefusesIsRepeatedAfterGrowingPausesUntilTheScreenComes() async throws {
         let scheduler = VirtualScheduler()
         let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .screens)
@@ -46,7 +85,9 @@ extension TmuxPaneSourceTests {
         let window = try start("exec cat"), id = try pane(window.rawValue)
         link.cut()
         await attach(window)
-        await eventually("no failed read") { scheduler.pending == 2 }
+        await eventually("no failed read") {
+            self.log.contains { $0.contains("of the screen of \(id.rawValue) failed") } && scheduler.pending == 2
+        }
 
         try link.mend()
         source.show(window, columns: 90, rows: 24)

@@ -51,6 +51,8 @@ final class HostEnvironmentLink: EnvironmentLink {
     private let id = UUID()
     private let transport = Transport()
     private var innerSubscription: EnvironmentSubscription?
+    private let outbox = HostOutbox()
+    private var waiting: [UUID: CheckedContinuation<Void, Never>] = [:]
     /// The client of the current channel, from its start until it ends.
     private var client: ProtocolClient?
     private var errors = HostServerErrors()
@@ -72,6 +74,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     private var serverPath: String?
     /// Once the server named the App Window's own Client, its going away is the end of the attachment.
     private var sawOwnClient = false
+    private weak var nativeClient: (any PaneSource)?
     /// The App Window's Client attaches again by itself, as native Panes' source does, so its going away ends nothing.
     private var reattaches = false
     /// The store's handler for the server's requests.
@@ -395,6 +398,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         state.apply(changes)
         guard serving else {
             serving = true
+            wakeWriters()
             // The Sessions-only link stops listening: the server's publisher hears tmux through its own Listener.
             inner.stopListening()
             events.send(.featuresChanged)
@@ -473,6 +477,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         toldConsumes = nil
         let wasServing = serving
         serving = false
+        if !sendingEvents { wakeWriters() }
         state = EnvironmentState()
         if sendingEvents, wasServing {
             events.send(.featuresChanged)
@@ -588,6 +593,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     // MARK: Sessions
 
     func view(_ command: ViewCommand) async throws -> String {
+        if case .splitPane = command, let nativeClient { return try await nativeClient.split(command) }
         guard serving else { return try await inner.view(command) }
         return try await call(.view(command), as: ViewOutput.self).output
     }
@@ -667,6 +673,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     func terminalCommand(_ arguments: [String], target: String?, picksLatestSession: Bool,
                          newSession: RemoteSSH.NewSession?, hidesStatusLine: Bool) throws -> String {
         attaches = true
+        nativeClient = nil
         reattaches = false
         return try inner.terminalCommand(arguments, target: target, picksLatestSession: picksLatestSession, newSession: newSession,
                                   hidesStatusLine: hidesStatusLine)
@@ -675,6 +682,11 @@ final class HostEnvironmentLink: EnvironmentLink {
     func paneSource(scheduler: any Scheduler) -> (any PaneSource)? {
         attaches = true
         let source = inner.paneSource(scheduler: scheduler)
+        nativeClient = source
+        source?.onReconnect = { [weak self, weak source] in
+            guard let self, let source, self.nativeClient === source, self.client == nil else { return }
+            self.startServer()
+        }
         reattaches = source != nil
         return source
     }
@@ -690,6 +702,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         inner.stopListening()
         // The Terminal ended, and nothing else ends a channel whose Client went before.
         if reattaches, sawOwnClient, state.server?.ownClient == nil { end() }
+        nativeClient = nil
         reattaches = false
     }
     var attachmentEnd: AttachmentEnd? { inner.attachmentEnd }
@@ -716,7 +729,12 @@ final class HostEnvironmentLink: EnvironmentLink {
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
         guard serving else { return nil }
         do {
-            return try await call(.environment(request), as: EnvironmentResponse.self)
+            guard request.command.requestPolicy != .read, session?.supports(HostCapability.request.rawValue) == true else {
+                return try await call(.environment(request), as: EnvironmentResponse.self)
+            }
+            var write = request
+            if write.request == nil { write.request = RequestID(UUID().uuidString) }
+            return try await deliver(.environment(write), to: .board, as: EnvironmentResponse.self)
         } catch {
             return .failed(failure(error, changes: !request.command.onlyReads, action: request.command.actionName))
         }
@@ -760,7 +778,37 @@ final class HostEnvironmentLink: EnvironmentLink {
         }
     }
 
-    /// Sends a request on the current channel. A request whose channel ends fails at once and is never sent again.
+    private func wakeWriters() {
+        let writers = waiting
+        waiting.removeAll()
+        for writer in writers.values { writer.resume() }
+    }
+
+    private func waitForServer() async {
+        guard !transport.isRetired else { return }
+        let id = UUID()
+        let timeout = scheduler.after(.seconds(30)) { [weak self] in self?.waiting.removeValue(forKey: id)?.resume() }
+        defer { timeout.cancel() }
+        await withCheckedContinuation { waiting[id] = $0 }
+    }
+
+    private func deliver<Response: Decodable>(_ request: HostRequest, to target: HostOutbox.Target,
+                                               as response: Response.Type) async throws -> Response {
+        var sent: ProtocolClient?
+        return try await outbox.deliver(to: target) { _ in
+            if !self.serving || self.client === sent || self.client?.isClosed == true { await self.waitForServer() }
+            try Task.checkCancellation()
+            guard self.serving, !self.transport.isRetired, let client = self.client, client !== sent,
+                  request.capabilities.allSatisfy({ self.session?.supports($0.rawValue) == true }) else {
+                throw ProtocolError.channelEnded
+            }
+            sent = client
+            return try await self.call(request, as: response)
+        } lost: { error in
+            (error as? ProtocolError)?.code == .unavailable && sent?.isClosed == true
+        }
+    }
+
     @discardableResult
     private func call<Response: Decodable>(_ request: HostRequest, as response: Response.Type) async throws -> Response {
         guard let client, serving else { throw TmuxError.notReady }
@@ -768,8 +816,6 @@ final class HostEnvironmentLink: EnvironmentLink {
         return try await client.call(request, as: Response.self)
     }
 
-    /// What the store shows for a request that failed. A change whose channel ended before its answer may or may
-    /// not have happened, and is never retried.
     private func failure(_ error: Error, changes: Bool, action: String) -> TopicFailure {
         if let error = error as? ProtocolError {
             if let failure = error.topicFailure { return failure }
@@ -781,7 +827,6 @@ final class HostEnvironmentLink: EnvironmentLink {
         return TopicFailure(kind: .tmuxFailed, phase: .nothingChanged, message: String(describing: error))
     }
 
-    /// What a change whose channel ended before its answer says: it is never retried.
     private func disconnected(before action: String) -> String {
         "\(environmentName) disconnected before \(action) finished. It may or may not have happened."
     }
@@ -897,13 +942,20 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// The server's `answer`. Its Request id makes a resend after a lost channel apply once.
     func answer(_ answer: ApprovalAnswer) async throws -> ApprovalAnswerResult {
         guard features.contains(.approvals) else { throw EnvironmentLinkError.unsupported("Approvals") }
-        return try await call(HostRequest.answer(answer), as: ApprovalAnswerResult.self)
+        var write = answer
+        if write.request == nil { write.request = RequestID(UUID().uuidString) }
+        return try await deliver(.answer(write), to: .approval(answer.approval), as: ApprovalAnswerResult.self)
     }
 
-    /// The server's `say`, a Host Read like `conversation_entries`: the server's Chat Adapter takes the text.
+    /// Only a server with say-request can recognise a second copy of this turn.
     func say(_ say: ConversationSay) async throws -> Int? {
         guard features.contains(.conversation) else { throw EnvironmentLinkError.unsupported("The Chat View") }
-        return try await call(HostRequest.say(say), as: ConversationSaid.self).index
+        guard session?.supports(HostCapability.sayRequest.rawValue) == true else {
+            return try await call(HostRequest.say(say), as: ConversationSaid.self).index
+        }
+        var write = say
+        if write.request == nil { write.request = RequestID(UUID().uuidString) }
+        return try await deliver(.say(write), to: .conversation(say.conversation), as: ConversationSaid.self).index
     }
 
     // MARK: Retiring

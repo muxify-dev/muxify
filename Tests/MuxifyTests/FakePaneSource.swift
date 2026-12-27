@@ -5,6 +5,7 @@ import XCTest
 @MainActor
 final class FakePaneSource: PaneSource {
     var limits: PaneSourceLimits = []
+    var onReconnect: () -> Void = {}
     var onEvent: (PaneSourceEvent) -> Void = { _ in }
     var clientName: String? = "client-1"
     var programsMayCopy = false
@@ -16,6 +17,10 @@ final class FakePaneSource: PaneSource {
 
     func show(_ window: WindowID?, columns: Int, rows: Int) { sizes.append((window, columns, rows)) }
     func send(_ input: PaneInput, to pane: PaneID) { sent.append((input, pane)) }
+    func split(_ command: ViewCommand) async throws -> String {
+        asked.append("split")
+        return ""
+    }
     func select(_ pane: PaneID) { asked.append("select \(pane.rawValue)") }
     func resize(_ pane: PaneID, columns: Int?, rows: Int?) {
         asked.append("resize \(pane.rawValue) \(columns.map { "-x \($0)" } ?? "")\(rows.map { "-y \($0)" } ?? "")")

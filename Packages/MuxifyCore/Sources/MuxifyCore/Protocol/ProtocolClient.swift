@@ -151,6 +151,8 @@ public final class ProtocolClient: @unchecked Sendable {
         }
     }
 
+    public var isClosed: Bool { channel.isClosed }
+
     /// Ends the channel. Every call that waits fails with `unavailable`.
     public func close() { channel.close() }
 
