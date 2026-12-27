@@ -33,7 +33,7 @@ XCODEBUILD_TEST = env TEST_RUNNER_MUXIFY_REQUIRE_TMUX="$$MUXIFY_REQUIRE_TMUX" TE
 STRESS_ITERATIONS ?= 5
 STRESS_ONLY ?=
 
-.PHONY: all setup tools project build test test-scripts test-swift bench-git test-stress test-linux test-live-linux test-release test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install release host-cli host-cli-linux host-cli-darwin clean
+.PHONY: all setup tools project build test test-scripts test-swift bench-git test-stress test-linux test-live-linux test-release local-check test-update sparkle release-secrets verify verify-all verify-gate full-run full-run-status run install release host-cli host-cli-linux host-cli-darwin clean
 
 all: build
 
