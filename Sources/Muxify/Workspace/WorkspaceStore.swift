@@ -3101,7 +3101,7 @@ final class WorkspaceStore {
             transition(to: activeEnvironment, target: selectedWindow.map(Target.init))
         }
         native.openConfig = { [weak self] in self?.configStore.openInEditor() }
-        native.onAttach = { [weak self] in self?.refresh() }
+        native.onClientMove = { [weak self] in self?.refresh() }
         native.fontSize = { [weak self] in self?.config.interfaceFontSize ?? InterfaceFontSize() }
         native.onEnd = { [weak self, weak native] in
             if let self, let native { terminalClosed(native) }
@@ -3351,7 +3351,11 @@ final class WorkspaceStore {
         })
         let tty = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil)
         let client = snapshot?.clients.first { $0.name == tty }
-        return Router.Facts(windows: windows, ownClientWindow: client.flatMap { WindowID(rawValue: $0.windowID) },
+        // The Host can still list the old Window after the control Client confirmed the pick.
+        let confirmed = (terminal as? NativePanes)?.confirmedClientWindow
+        let ownWindow = confirmed.flatMap { id in windows.contains { $0.id == id.rawValue } ? id : nil }
+            ?? client.flatMap { WindowID(rawValue: $0.windowID) }
+        return Router.Facts(windows: windows, ownClientWindow: ownWindow,
                             records: records, entryWindows: entries, boardSessions: Set(boardSessions.map(\.id)),
                             hasTerminal: terminalRuns,
                             allowAttach: allowAttach, rememberedWindow: snapshot?.lastWindowID.flatMap(WindowID.init(rawValue:)),
