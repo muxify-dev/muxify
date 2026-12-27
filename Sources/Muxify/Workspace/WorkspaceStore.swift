@@ -254,6 +254,10 @@ final class WorkspaceStore {
     /// page or a text field, as typed keys are. From the terminal, or from a view that takes no text, it goes to
     /// the prompt of the active Pane as one shell word.
     func paste(_ text: String, into responder: NSResponder?) {
+        if let native = terminal as? NativePanes, native.isSwitching {
+            native.source.sendDuringSwitch(.paste(PaletteCatalog.shellWord(text)))
+            return
+        }
         if !(responder is any Terminal), let input = responder as? NSTextInputClient {
             input.insertText(text, replacementRange: NSRange(location: NSNotFound, length: 0))
             return
@@ -570,6 +574,10 @@ final class WorkspaceStore {
     private func visit(_ shown: ShownEnvironment, arrivingAt arrival: Arrival?) {
         guard started, !isShuttingDown, !isTransitioning,
               let index = shownEnvironments.firstIndex(where: { $0 === shown }) else { return }
+        let nativeVisit = config.nativePanes && !attachesOwnClient
+        let previous = nativeVisit ? visibleContent : nil
+        outgoing = nil
+        (terminal as? NativePanes)?.cancelSwitch()
         let parked = leaveEnvironment()
         shown.stop()
         shownEnvironments[index] = parked
@@ -579,13 +587,44 @@ final class WorkspaceStore {
         if resumed == nil { shown.terminal?.close() }
         enter(shown.environment, through: shown.link)
         terminal = resumed
-        terminalHost.show(resumed)
-        resumed?.check()
-        clearServerState()
+        if !nativeVisit {
+            terminalHost.show(resumed)
+            resumed?.check()
+        }
+        clearServerState(keeping: previous?.browser)
+        // The Shown Environment has already read its Board. Use that read to attach to the
+        // picked Window directly, before a fresh read can point at a different Session.
+        var destination: WindowID?
+        if nativeVisit, resumed == nil || resumed is NativePanes {
+            windows = shown.windows
+            sessionActivity = shown.sessionActivity
+            agents = shown.agents
+            panes = []
+            receive(.topics(shown.contents))
+            switch arrival {
+            case .card(let group): destination = entryWindow(of: group).flatMap { WindowID(rawValue: $0.id) }
+            case .session(let id):
+                destination = EntryWindow.ofSession(windows.filter { $0.sessionID == id }).flatMap { WindowID(rawValue: $0.id) }
+            case nil:
+                destination = (resumed as? NativePanes)?.shownWindow ?? Self.initialWindow(in: windowsWithActivity).flatMap { WindowID(rawValue: $0.id) }
+            }
+        }
+        if destination != nil, resumed == nil, let previous {
+            outgoing = previous
+        } else if nativeVisit {
+            previous?.browser.tearDown()
+            terminalHost.show(resumed)
+            resumed?.check()
+        }
         // The held order is of the Environments that are shown beside the Location's now.
         if heldOrders != nil { heldOrders = Dictionary(shownEnvironments.map { ($0.name, $0.contents) }, uniquingKeysWith: { first, _ in first }) }
-        self.arrival = arrival
-        startConnection(connected: true)
+        self.arrival = destination == nil ? arrival : nil
+        startConnection(connected: true, destination: destination)
+        if nativeVisit, destination == nil, case .card(let group) = arrival {
+            // A Host can send Topic records before it lists its Sessions. Select the card
+            // now. The Router leaves its Empty Topic page when a read finds its Window.
+            route(.go(.emptyTopic(group)))
+        }
         if let reason = shown.unavailable { fallBack(reason) }
         if resumed != nil { moveFocusIntoWindow() }
     }
@@ -1847,6 +1886,55 @@ final class WorkspaceStore {
         selectedWindow?.sessionName
     }
 
+    /// The Sidebar follows the Router. The Header and Browser stay with the visible Panes.
+    private struct PresentedWindow {
+        let window: TmuxWindow
+        let windows: [TmuxWindow]
+        let strip: HeaderTopicStrip?
+        let environment: RemoteEnvironment?
+        let browser: Browser
+        let head: String?
+        let gitOpen: Bool
+        let gitAvailable: Bool
+    }
+
+    private var outgoing: PresentedWindow?
+    var waitingForPanes: Bool { outgoing != nil }
+    private var visibleContent: PresentedWindow? {
+        if let outgoing { return outgoing }
+        guard let window = selectedWindow else { return nil }
+        return PresentedWindow(window: window, windows: windows, strip: headerTopicStrip,
+                               environment: activeEnvironment, browser: browser(for: window.id),
+                               head: head(of: window.path), gitOpen: currentGitView?.isOpen == true, gitAvailable: gitViewRefusal == nil)
+    }
+    var presentedGitOpen: Bool { outgoing?.gitOpen ?? (currentGitView?.isOpen == true) }
+    var presentedGitAvailable: Bool { outgoing?.gitAvailable ?? (gitViewRefusal == nil) }
+    var presentedHead: String? {
+        if let outgoing { return outgoing.head }
+        return selectedWindow.flatMap { head(of: $0.path) }
+    }
+    var presentedWindow: TmuxWindow? { outgoing?.window ?? selectedWindow }
+    var presentedWindows: [TmuxWindow] { outgoing?.windows ?? windows }
+    var presentedStrip: HeaderTopicStrip? {
+        if let outgoing { return outgoing.strip }
+        return headerTopicStrip
+    }
+    var presentedBrowser: Browser? { outgoing?.browser ?? currentBrowser }
+    var presentedLayout: PanelLayout { presentedBrowser?.layout ?? PanelLayout() }
+    var presentedEnvironment: RemoteEnvironment? {
+        if let outgoing { return outgoing.environment }
+        return activeEnvironment
+    }
+
+    private func revealWindow() {
+        guard let previous = outgoing else { return }
+        outgoing = nil
+        if browsers[previous.window.id] !== previous.browser { previous.browser.tearDown() }
+        terminalHost.reveal()
+        syncChatView()
+        if !isShuttingDown, activeChatPane != nil || currentGitView?.isOpen == true { moveFocusIntoWindow() }
+    }
+
     private func locationChanged(from old: Location?) {
         rememberSelection()
         recordVisit()
@@ -2370,7 +2458,7 @@ final class WorkspaceStore {
 
     /// Starts using the link. The link of a visited Environment is connected already, and a Terminal that still runs
     /// its Client needs no attach (ADR 0142).
-    private func startConnection(connected: Bool = false) {
+    private func startConnection(connected: Bool = false, destination: WindowID? = nil) {
         guard !isTransitioning else { return }
         if !connected {
             do { try link.connect() }
@@ -2384,16 +2472,23 @@ final class WorkspaceStore {
         if link.isOnThisMac {
             refreshSessionPaths()
             if Tmux.binary == nil {
+                if waitingForPanes {
+                    revealWindow()
+                    terminalHost.show(terminal)
+                }
                 terminalMessage = "tmux was not found. Install it with `brew install tmux`."
                 environmentStatus = "Local tmux was not found"
                 return
             }
         }
         isLinked = true
+        if let destination {
+            route(.go(.window(destination), readsOnArrival: true), reconnectIfNeeded: false)
+        }
         if !link.isOnThisMac {
             environmentStatus = "Connecting to \(environmentName)…"
             // A good read connects the attachment that the visit kept.
-            if terminalRuns { refresh(); return }
+            if terminalRuns || destination != nil { refresh(); return }
             route(.attach(attachmentTarget.flatMap { WindowID(rawValue: $0.windowID) }, readsOnArrival: attachmentReadsOnArrival),
                   target: attachmentTarget, reconnectIfNeeded: false)
         } else {
@@ -2488,11 +2583,11 @@ final class WorkspaceStore {
         gitLinkChanged()
     }
 
-    private func clearServerState() {
+    private func clearServerState(keeping browser: Browser? = nil) {
         persistWork.values.forEach { $0.cancel() }
         persistWork.removeAll()
         dirtyBrowsers.removeAll()
-        browsers.values.forEach { $0.tearDown() }
+        for value in browsers.values where value !== browser { value.tearDown() }
         browsers.removeAll()
         removeGitViews()
         removeChatViews()
@@ -2535,6 +2630,7 @@ final class WorkspaceStore {
         receiveHintInput(.reset)
         guard !isShuttingDown else { links.whenRetired(completion); return }
         isShuttingDown = true
+        revealWindow()
         started = false
         pollsWhenNeeded = false
         generation = UUID()
@@ -2947,6 +3043,10 @@ final class WorkspaceStore {
                                                      delegate: self, scheduler: scheduler, panes: panes))
         else {
             panes?.source.close()
+            if waitingForPanes {
+                revealWindow()
+                terminalHost.show(terminal)
+            }
             terminalMessage = Self.terminalStartFailure
             explainTerminalStartFailure()
             route(.commandFinished(intent, .failure, lastStartedRead: lastStartedRead))
@@ -2965,8 +3065,13 @@ final class WorkspaceStore {
         clientTTY = nil
         terminalMessage = nil
         hasNoSessions = false
-        terminalHost.show(view)
-        if let native = view as? NativePanes { follow(native) }
+        if let native = view as? NativePanes {
+            follow(native)
+            terminalHost.show(native, behindCurrent: waitingForPanes)
+        } else {
+            revealWindow()
+            terminalHost.show(view)
+        }
         moveFocusIntoWindow()
         let current = generation
         scheduler.after(.milliseconds(400)) { [weak self] in
@@ -2984,6 +3089,11 @@ final class WorkspaceStore {
     }
 
     private func follow(_ native: NativePanes) {
+        native.prepareForAttach()
+        native.onReveal = { [weak self, weak native] id in
+            guard let self, let native, terminal === native, id == location?.windowID else { return }
+            revealWindow()
+        }
         native.signIn = { [weak self, weak native] in
             guard let self, let native, terminal === native, let activeEnvironment else { return }
             // The control Client cannot answer an SSH prompt. The regular Terminal can.
@@ -3254,9 +3364,31 @@ final class WorkspaceStore {
         let facts = facts ?? routingFacts()
         var next = router
         let effects = next.handle(event, facts)
+        if next.location != old, next.location?.windowID != nil, terminal is NativePanes, outgoing == nil {
+            outgoing = visibleContent
+        }
         // Each tmux read routes, and an unchanged write would still build `topics` and the whole Sidebar again.
         if next != router { router = next }
-        if old != location { locationChanged(from: old) }
+        if old != location {
+            if let id = location?.windowID {
+                if waitingForPanes {
+                    if !panelLayout.shows(.terminal) || selectedWindow?.paneCount == 0 { revealWindow() }
+                    if panelLayout.shows(.browser), let tab = currentBrowser?.activeTab, tab.hasPage { _ = tab.webView }
+                }
+                let switchesClient = effects.contains { effect in
+                    if case .switchClient = effect { return true }
+                    return false
+                }
+                if !switchesClient, let native = terminal as? NativePanes {
+                    native.show(id)
+                    if !native.isSwitching { revealWindow() }
+                }
+            } else {
+                (terminal as? NativePanes)?.cancelSwitch()
+                revealWindow()
+            }
+            locationChanged(from: old)
+        }
         for effect in effects {
             switch effect {
             case .visit(let location):
@@ -3303,6 +3435,24 @@ final class WorkspaceStore {
     }
 
     private func executeSwitch(to target: Target, intent: Router.IntentID, onFailure: ((Error) -> Void)? = nil) {
+        if let native = terminal as? NativePanes, terminalRuns, let id = WindowID(rawValue: target.windowID) {
+            lastFocusCommand = scheduler.now
+            native.show(id) { [weak self, weak native] success in
+                DispatchQueue.main.async {
+                    guard let self, let native, self.terminal === native else { return }
+                    if success, self.location?.windowID == id {
+                        self.clientSessionID = target.sessionID
+                        self.clientSessionEnded = false
+                    }
+                    self.route(.commandFinished(intent, success ? .success : .failure, lastStartedRead: self.lastStartedRead))
+                    if !success { onFailure?(TmuxError.cancelled) }
+                    self.refresh()
+                }
+            }
+            if !native.isSwitching { revealWindow() }
+            moveFocusIntoWindow()
+            return
+        }
         moveFocusIntoWindow()
         guard terminalRuns, let tty = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil) else {
             if !link.isOnThisMac {
@@ -3433,6 +3583,10 @@ final class WorkspaceStore {
     /// to its Terminal, or to its Browser while the Terminal is hidden.
     func moveFocusIntoWindow() {
         guard !palette.isOpen else { return }
+        if waitingForPanes {
+            terminal?.takeFocus()
+            return
+        }
         // The Window's Git View, open over its sides; one just gone to
         // takes Focus once it's on screen.
         if let gitView = selectedWindowID.flatMap({ gitViews[$0] }), gitView.isOpen { return gitView.takeFocus() }
@@ -3815,7 +3969,7 @@ final class WorkspaceStore {
     /// the Pane switches to it. Only one on the screen holds the Agent's hooks: in the Terminal View, an Approval goes to
     /// the terminal at once. Focus goes with the active Pane, and only when that Pane or its view changes.
     private func syncChatView() {
-        guard !isShuttingDown else { return }
+        guard !isShuttingDown, !waitingForPanes else { return }
         placeChatViews()
         let onScreen = Set(chatPanes.map(\.id))
         var following: Set<PaneID> = []
@@ -4216,6 +4370,7 @@ final class WorkspaceStore {
         }
         browser.onShownChange = { [weak self] browser in
             guard let self, self.generation == current, browser.windowID == self.selectedWindowID else { return }
+            if !browser.layout.shows(.terminal) { revealWindow() }
             keepFocusOnScreen()
             terminalVisibilityChanged()
         }
@@ -4793,6 +4948,7 @@ final class WorkspaceStore {
                 if configBanner.contains(CGPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)) { return event }
             }
             let point = terminalHost.convert(event.locationInWindow, from: nil)
+            if waitingForPanes, terminalHost.bounds.contains(point), !palette.isOpen { return nil }
             clickedPanes(at: CGPoint(x: point.x, y: terminalHost.isFlipped ? point.y : terminalHost.bounds.height - point.y))
             return event
         case .leftMouseUp:
@@ -5103,6 +5259,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
             route(.commandFinished(command, .failure, lastStartedRead: lastStartedRead))
         }
         view.close()
+        revealWindow()
         terminal = nil
         clientTTY = nil
         terminalHost.show(nil)
@@ -5238,12 +5395,33 @@ final class TerminalHostView: NSView {
         onPointerMove(CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
     }
 
-    func show(_ view: NSView?) {
-        current?.removeFromSuperview()
+    private var previous: NSView?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard let hit = super.hitTest(point) else { return nil }
+        return previous == nil ? hit : self
+    }
+
+    func reveal() {
+        previous?.removeFromSuperview()
+        previous?.alphaValue = 1
+        previous = nil
+        current?.alphaValue = 1
+    }
+
+    func show(_ view: NSView?, behindCurrent: Bool = false) {
+        if behindCurrent, previous == nil {
+            previous = current
+            previous?.alphaValue = 0.5
+        } else {
+            if !behindCurrent { reveal() }
+            current?.removeFromSuperview()
+        }
         current = view
         guard let view else { return }
         view.frame = bounds
         view.autoresizingMask = [.width, .height]
+        view.alphaValue = previous == nil ? 1 : 0
         addSubview(view)
         onResize()
     }

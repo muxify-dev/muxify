@@ -71,6 +71,70 @@ class NativePanesTestCase: XCTestCase {
 }
 
 final class NativePanesTests: NativePanesTestCase {
+    func testOnlyTheLastPickCanRevealOrSendInput() async throws {
+        try layout()
+        let old = surfaces
+        panes.takeFocus()
+        let middle = try XCTUnwrap(WindowID(rawValue: "@2"))
+        let last = try XCTUnwrap(WindowID(rawValue: "@3"))
+        var revealed = [WindowID?]()
+        panes.onReveal = { revealed.append($0) }
+        panes.show(middle)
+        XCTAssertLessThan(try XCTUnwrap(old.first?.superview?.alphaValue), 1)
+        try layout()
+        source.onEvent(.screen(left, Data("middle".utf8)))
+        panes.show(last)
+        try layout(active: right)
+        press(try XCTUnwrap(hosting.firstResponder as? NSView), keyCode: 0, characters: "a")
+        XCTAssertTrue(source.sent.isEmpty)
+        source.onEvent(.screen(right, Data("last".utf8)))
+        let staged = descendants(of: panes).compactMap { $0 as? TerminalSurfaceView }.filter { !old.contains($0) }
+        await eventually("missing staged picture") { staged.contains { self.screen($0).contains("last") } }
+        XCTAssertEqual(surfaces, old)
+        XCTAssertEqual(revealed, [])
+        scheduler.advance(by: NativePanes.switchLimit)
+        XCTAssertEqual(revealed, [last])
+        XCTAssertTrue(old.allSatisfy { $0.surface == nil })
+        await eventually("no input after reveal") { self.source.sent.count == 1 }
+        XCTAssertEqual(source.sent.map(\.pane), [right])
+        XCTAssertIdentical(hosting.firstResponder, surfaces[1])
+        XCTAssertEqual(descendants(of: panes).filter { $0.identifier?.rawValue == "native-pane-loading" }.count, 1)
+        source.onEvent(.screen(left, Data("rest".utf8)))
+        await eventually("loading view stayed") {
+            !self.descendants(of: self.panes).contains { $0.identifier?.rawValue == "native-pane-loading" }
+        }
+        XCTAssertEqual(revealed, [last])
+    }
+
+    func testResizeKeepsThePreviousPictureAtItsOriginalSizeUntilTheNextDraw() async throws {
+        try layout(width: 20)
+        source.onEvent(.screen(left, Data("left".utf8)))
+        source.onEvent(.screen(right, Data("right".utf8)))
+        await eventually("first picture missing") { !self.panes.isSwitching }
+        let original = surfaces[0].frame
+        try layout(width: 30)
+        let picture = try XCTUnwrap(descendants(of: panes).first { $0.identifier?.rawValue == "native-last-picture" })
+        XCTAssertNotNil(picture.layer?.contents)
+        XCTAssertEqual(picture.frame, original)
+        try layout(width: 15)
+        XCTAssertEqual(picture.frame, original)
+        source.onEvent(.screen(left, Data("new".utf8)))
+        await eventually("old picture stayed") { picture.superview == nil }
+    }
+
+    func testSwitchKeepsPreviousPanesUntilTheTargetDraws() async throws {
+        try layout()
+        let old = surfaces
+        source.onEvent(.windowChanged(try XCTUnwrap(WindowID(rawValue: "@7"))))
+        let size = try XCTUnwrap(source.sizes.last)
+        let next = try XCTUnwrap(WindowLayout("0000,\(size.columns)x\(size.rows),0,0,3"))
+        let pane = try XCTUnwrap(PaneID(rawValue: "%3"))
+        source.onEvent(.layout(next, zoomed: nil, active: pane))
+        XCTAssertEqual(surfaces, old)
+        source.onEvent(.screen(pane, Data("target".utf8)))
+        await eventually("missing target") { self.surfaces.count == 1 && self.screen(self.surfaces[0]).contains("target") }
+    }
+
     private let scheduler = VirtualScheduler()
     private let source = FakePaneSource()
     private let window = WindowID(rawValue: "@1")!

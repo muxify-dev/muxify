@@ -1,3 +1,4 @@
+import AppKit
 import MuxifyTestSupport
 import XCTest
 @testable import MuxifyCore
@@ -41,5 +42,88 @@ final class NativePanesStoreTests: XCTestCase {
 
         app.store.explainLimit(.noKeyTables, version: "3.3")
         XCTAssertNotEqual(app.store.pills.shown, first)
+    }
+}
+
+/// The Sidebar moves when the Router picks a Window. The browser and header follow the first picture.
+final class NativeWindowStoreTests: NativePanesTestCase {
+    private let source = FakePaneSource()
+    private var app: AppHarness!
+
+    override func setUp() async throws {
+        try await super.setUp()
+        let terminals = Terminals(theme: { nil }, failure: { nil }, make: { launch in
+            guard let panes = launch.panes else { return nil }
+            return NativePanes(source: panes.source, window: panes.window, delegate: launch.delegate, scheduler: launch.scheduler)
+        })
+        app = try AppHarness(self, config: "ui:\n  native_panes: true\n", topics: [AppHarness.topic("first")], terminals: terminals)
+        app.link.panes = source
+        hosting = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled],
+                           backing: .buffered, defer: false)
+        hosting.isReleasedWhenClosed = false
+        hosting.contentView = app.store.terminalHost
+        let first = try app.session("first", topic: "first")
+        app.store.refresh()
+        await eventually("the first Window did not attach") { self.source.sizes.last?.window?.rawValue == first }
+        app.clock.advance(by: NativePanes.switchLimit)
+    }
+
+    override func tearDown() async throws {
+        if let app {
+            await withCheckedContinuation { wait in app.store.shutdown { wait.resume() } }
+        }
+        app = nil
+        try await super.tearDown()
+    }
+
+    func testFastPicksKeepTheFirstBrowserAndHeaderUntilTheLastWindowReplacesThem() async throws {
+        let first = try XCTUnwrap(app.store.currentBrowser)
+        let second = try app.session("second")
+        let third = try app.session("third")
+        app.store.refresh()
+        await eventually("missing Sessions") { self.app.store.windows.count == 3 }
+        for id in [second, third] {
+            app.store.select(try XCTUnwrap(app.store.windows.first { $0.id == id }))
+            XCTAssertEqual(app.store.selectedWindowID, id)
+            XCTAssertEqual(source.sizes.last?.window?.rawValue, id)
+            XCTAssertIdentical(app.store.presentedBrowser, first)
+            XCTAssertEqual(app.store.presentedWindow?.sessionName, "first")
+        }
+        app.clock.advance(by: NativePanes.switchLimit)
+        XCTAssertIdentical(app.store.presentedBrowser, app.store.browser(for: third))
+        XCTAssertEqual(app.store.presentedWindow?.sessionName, "third")
+    }
+
+    func testANewEnvironmentWithTheSameWindowIDKeepsTheOldTerminalUntilTheLimit() async throws {
+        let first = try XCTUnwrap(app.store.terminal)
+        let host = RemoteEnvironment(name: "Other", host: "other", username: "user")
+        let other = try app.environment(host, topics: [AppHarness.topic("second")], onThisMac: false)
+        let session = other.tmux.newSession("second")
+        try other.tmux.setOption(session, "@muxify_topic", "second")
+        let next = FakePaneSource()
+        other.link.panes = next
+        app.show(host, link: other.link)
+        func card() -> BoardModel.EnvironmentCard? {
+            app.store.board.list.compactMap { item -> BoardModel.EnvironmentCard? in
+                if case .environmentCard(let card) = item, card.card == .topic("second") { return card }
+                return nil
+            }.first
+        }
+        await eventually("the Host has not listed its Window") { card()?.windowCount == 1 }
+        app.store.go(to: try XCTUnwrap(card()))
+        XCTAssertEqual(next.sizes.last?.window, source.sizes.last?.window)
+        XCTAssertEqual(app.store.board.activeTopic, .topic("second"))
+        XCTAssertNil(app.store.presentedEnvironment)
+        XCTAssertIdentical(first.superview, app.store.terminalHost)
+        XCTAssertLessThan(first.alphaValue, 1)
+        XCTAssertGreaterThan(first.alphaValue, 0)
+        let container = app.store.terminalHost
+        XCTAssertIdentical(container.hitTest(NSPoint(x: container.frame.midX, y: container.frame.midY)), container)
+        app.clock.advance(by: NativePanes.switchLimit - .milliseconds(1))
+        XCTAssertIdentical(first.superview, container)
+        app.clock.advance(by: .milliseconds(1))
+        XCTAssertNil(first.superview)
+        XCTAssertEqual(app.store.presentedEnvironment, host)
+        XCTAssertEqual(app.store.terminal?.alphaValue, 1)
     }
 }

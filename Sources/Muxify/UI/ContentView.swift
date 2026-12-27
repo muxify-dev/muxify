@@ -31,14 +31,15 @@ struct ContentView: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let layout = store.panelLayout
+            let layout = store.presentedLayout
             let showsTerminal = layout.shows(.terminal)
-            let browser = layout.shows(.browser) ? store.currentBrowser : nil
+            let browser = layout.shows(.browser) ? store.presentedBrowser : nil
             let sidebar = shownSidebarWidth
             let room = proxy.size.width - sidebar
             let browserMax = max(320, room - 360)
             let browserWidth = showsTerminal ? clamp(browserShare * room, 320, browserMax) : room
             let shownTerminalWidth: Double? = showsTerminal ? (browser == nil ? room : room - browserWidth - 1) : nil
+            let pickedWidth = store.panelLayout.shows(.browser) ? room - clamp(browserShare * room, 320, browserMax) - 1 : room
             // Panels appear and disappear without animation, so switching
             // between Windows with and without a Browser is instant.
             HStack(spacing: 0) {
@@ -60,8 +61,10 @@ struct ContentView: View {
                 // so tmux does not resize the client and reflow its Panes.
                 ZStack(alignment: .topLeading) {
                     TerminalArea(store: store)
-                        .frame(width: shownTerminalWidth ?? terminalWidth ?? room)
-                        .allowsHitTesting(showsTerminal)
+                        .frame(width: store.waitingForPanes ? pickedWidth : shownTerminalWidth ?? terminalWidth ?? room)
+                        .frame(width: shownTerminalWidth ?? terminalWidth ?? room, alignment: .leading)
+                        .clipped()
+                        .allowsHitTesting(showsTerminal && !store.waitingForPanes)
                         .accessibilityElement(children: .contain)
                         .accessibilityIdentifier("terminal-panel")
                         .accessibilityHidden(!showsTerminal)
@@ -77,7 +80,8 @@ struct ContentView: View {
                                     browserShare = $0 / room
                                 }
                             }
-                            BrowserPanel(browser: browser).id(browser.windowID)
+                            BrowserPanel(browser: browser).id(ObjectIdentifier(browser))
+                                .allowsHitTesting(!store.waitingForPanes)
                                 .frame(width: browserWidth)
                                 .background(Color(nsColor: .windowBackgroundColor))
                                 .overlay(alignment: .top) { FocusMarker(store: store, side: .browser) }
@@ -96,7 +100,7 @@ struct ContentView: View {
             }
         }
         .overlay {
-            if let gitView = store.currentGitView {
+            if !store.waitingForPanes, let gitView = store.currentGitView {
                 GitViewOverlay(gitView: gitView, config: store.config.gitView, placement: .window)
             }
         }
@@ -118,9 +122,7 @@ struct ContentView: View {
         .modifier(ClientVerification(store: store))
         .ignoresSafeArea()
         // Names the window for the Window menu and Mission Control.
-        .navigationTitle(store.isRemote
-                         ? "\(store.environmentName) — \(store.locationTitle ?? "Muxify")"
-                         : store.locationTitle ?? "Muxify")
+        .navigationTitle(windowTitle)
         .onAppear { store.start() }
         .onChange(of: store.config.hints.holdDelay, initial: true) { _, delay in
             store.hintHold.configure(delay: delay)
@@ -142,6 +144,11 @@ struct ContentView: View {
             store.receiveHintInput(.reset)
         }
         .modifier(AppWindowEnvironment(store: store, config: configStore.config))
+    }
+
+    private var windowTitle: String {
+        let title = store.presentedWindow?.sessionName ?? "Muxify"
+        return store.presentedEnvironment.map { "\($0.name) — \(title)" } ?? title
     }
 
     private var interfaceFontSize: InterfaceFontSize { store.config.interfaceFontSize }
@@ -186,7 +193,7 @@ private struct HeaderBar: View {
     var body: some View {
         HStack(spacing: spacing) {
             if store.config.statusLine.enabled {
-                let strip = store.headerTopicStrip
+                let strip = store.presentedStrip
                 if let strip {
                     HeaderTextButton(isOn: store.headerTitleIsPinned, action: { store.peekSidebar() }) {
                         HStack(spacing: 5) {
@@ -207,7 +214,7 @@ private struct HeaderBar: View {
                     .help(strip.title)
                     .accessibilityIdentifier("header-topic-name")
                     .accessibilityValue(store.headerTitleIsPinned ? "pinned" : "")
-                } else if let window = store.selectedWindow, !store.showsPage {
+                } else if let window = store.presentedWindow {
                     let overSidebar = max(0, panelsLeading - TitlebarMetrics.trafficLightsWidth - spacing)
                     Group {
                         if store.sidebarRailShown {
@@ -236,7 +243,7 @@ private struct HeaderBar: View {
                            maxWidth: store.config.statusLine.wrapsSession && overSidebar > 0 ? overSidebar : nil,
                            alignment: .leading)
                 }
-                if let window = store.selectedWindow, !store.showsPage {
+                if let window = store.presentedWindow {
                     HeaderWindowSelector(store: store, current: window, strip: strip)
                 }
             }
@@ -251,21 +258,22 @@ private struct HeaderBar: View {
                 UpdateButton(model: updates)
                     .layoutPriority(2)
             }
-            if let window = store.selectedWindow, !store.showsPage {
+            if let window = store.presentedWindow {
                 HeaderGitButton(store: store, window: window,
-                                help: help(store.currentGitView?.isOpen == true ? "Hide Git View" : "Show Git View", .toggleGitView))
+                                help: help(store.presentedGitOpen ? "Hide Git View" : "Show Git View", .toggleGitView))
                     .id("\(window.sourceID):\(window.path)")
+                    .allowsHitTesting(!store.waitingForPanes)
                     // Before the Window list and the Session name give way, the branch keeps its whole width up to
                     // its maximum; it is cut only when the header has no other room left.
                     .layoutPriority(2)
             }
-            EnvironmentSelector(rows: store.environmentMenu, activeEnvironment: store.activeEnvironment,
+            EnvironmentSelector(rows: store.environmentMenu, activeEnvironment: store.presentedEnvironment,
                                 isConnected: store.isConnected, hasConnectionError: store.terminalMessage != nil,
                                 status: store.environmentStatus, shown: store.shownStates, canTryAgain: store.canTryAgain,
                                 onTryAgain: store.tryAgain, onRepair: store.repairHost, onToggle: store.toggleShown)
                 .accessibilityIdentifier("header-environment-selector")
                 .layoutPriority(2)
-            let layout = store.panelLayout
+            let layout = store.presentedLayout
             TitlebarButton(
                 systemName: "sidebar.left",
                 help: help(store.sidebarShown ? "Hide Sidebar" : "Show Sidebar", .toggleSidebar),
@@ -470,16 +478,16 @@ struct TerminalArea: View {
                 .accessibilityIdentifier("empty-no-topic")
             }
             // Under the bars and the controls, which float on the Panes.
-            ForEach(store.chatPanes, id: \.id) { pane in
+            ForEach(store.waitingForPanes ? [] : store.chatPanes, id: \.id) { pane in
                 if let chatView = store.chatView(of: pane) {
                     ChatViewPanel(chatView: chatView).modifier(PanePlace(frame: store.chatFrame(of: pane)))
                 }
             }
             // Find searches the active Pane's terminal, which a Chat View covers.
-            if store.paneFinder.isShown, store.activeChatPane == nil, store.terminal != nil, !store.showsPage {
+            if !store.waitingForPanes, store.paneFinder.isShown, store.activeChatPane == nil, store.terminal != nil, !store.showsPage {
                 findBar
                 PaneControlsOverlay(store: store) { _ in findFrame }
-            } else if store.terminal != nil {
+            } else if !store.waitingForPanes, store.terminal != nil {
                 ForEach(store.heldApprovals, id: \.pane.id) { held in
                     approvalBar(held.pane, held.approval)
                 }
@@ -487,7 +495,7 @@ struct TerminalArea: View {
                     store.heldApprovals.contains { $0.pane.id == pane.id } ? barFrames[pane.id] : nil
                 }
             }
-            if let gitView = store.currentGitView {
+            if !store.waitingForPanes, let gitView = store.currentGitView {
                 GitViewOverlay(gitView: gitView, config: store.config.gitView, placement: .terminal)
             }
         }

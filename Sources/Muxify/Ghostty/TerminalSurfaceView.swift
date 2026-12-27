@@ -130,8 +130,18 @@ final class TerminalSurfaceView: NSView {
 
     /// Gives an `.app` Surface a whole screen, which starts with a full reset. The terminal reads it, and all that
     /// comes after it, when it has the view's size: it takes a new one later than the view does.
-    func write(screen: Data) {
-        bytes?.write(screen, sized: true) { [weak self] in self?.onNewScreen?() }
+    func write(screen: Data, drawn: @escaping () -> Void = {}) {
+        bytes?.write(screen, sized: true) { [weak self] in
+            guard let self, let surface else { return }
+            onNewScreen?()
+            ghostty_surface_refresh(surface)
+            // A hidden window has no display link. Request a synchronous Metal presentation there too.
+            DispatchQueue.main.async { [weak self] in
+                guard let surface = self?.surface else { return }
+                ghostty_surface_draw(surface)
+                drawn()
+            }
+        }
     }
 
     /// Frees the libghostty surface (kills the PTY child if still running).
