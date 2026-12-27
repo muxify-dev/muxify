@@ -200,6 +200,16 @@ final class NativePanesTests: NativePanesTestCase {
         let frames = panes.subviews.filter { notices.contains($0.identifier?.rawValue ?? "") }.map(\.frame)
         XCTAssertEqual(frames.count, 2)
         XCTAssertFalse(try XCTUnwrap(frames.first).intersects(XCTUnwrap(frames.last)))
+
+        source.onEvent(.dropped(DroppedInput(pane: right, what: .keys(8))))
+        panes.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(panes.bitmapImageRepForCachingDisplay(in: panes.bounds))
+        panes.cacheDisplay(in: panes.bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let evidence = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        evidence.name = "Dropped input"
+        evidence.lifetime = .keepAlways
+        add(evidence)
     }
 
     func testAPaneWithoutItsScreenSaysSoUntilTheScreenComesAndTheLinksNoticeComesFirst() throws {
