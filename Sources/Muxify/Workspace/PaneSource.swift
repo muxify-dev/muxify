@@ -8,6 +8,8 @@ protocol PaneSource: AnyObject {
     /// What this Host's tmux lacks. Known from the first `.layout` on.
     var limits: PaneSourceLimits { get }
     var onEvent: (PaneSourceEvent) -> Void { get set }
+    var onReconnect: () -> Void { get set }
+    func split(_ command: ViewCommand) async throws -> String
     /// Shows `window` in `columns` by `rows` cells: its `.layout`, then a `.screen` for each Pane on the screen, then
     /// their `.output`. Call it again for another size or Window. With no `window`, as at a first call for a server
     /// whose Windows the app has not read, a `.windowChanged` names the one that tmux picks.
@@ -78,6 +80,7 @@ enum PaneSourceEvent: Equatable {
 struct PaneSourceLimits: OptionSet, Equatable {
     let rawValue: Int
 
+    static let noSplitGuard = PaneSourceLimits(rawValue: 1 << 2)
     static let noKeyTables = PaneSourceLimits(rawValue: 1 << 0)
     static let noColourReports = PaneSourceLimits(rawValue: 1 << 1)
     static let noFloatingPlaces = PaneSourceLimits(rawValue: 1 << 3)
@@ -93,7 +96,7 @@ struct PaneSourceLimits: OptionSet, Equatable {
     init(version: String) {
         self = []
         guard let match = version.firstMatch(of: /(\d+)\.(\d+)/), let major = Int(match.1), let minor = Int(match.2) else { return }
-        for (limit, first) in [(Self.noKeyTables, 4), (.noColourReports, 5), (.noFloatingPlaces, 8),
+        for (limit, first) in [(Self.noSplitGuard, 2), (.noKeyTables, 4), (.noColourReports, 5), (.noFloatingPlaces, 8),
                                (.lateKeys, 8), (.noMenus, 8)]
         where (major, minor) < (3, first) {
             insert(limit)

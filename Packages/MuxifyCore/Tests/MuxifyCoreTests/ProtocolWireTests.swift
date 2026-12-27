@@ -1233,7 +1233,7 @@ final class ProtocolWireTests: XCTestCase {
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
         XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                      "subagents", "tasks", "sort-keys", "kill-pane"],
+                                                      "subagents", "tasks", "sort-keys", "kill-pane", "request", "say-request"],
                        "the Mac declares it, so the server serves it")
     }
 

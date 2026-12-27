@@ -5,7 +5,7 @@ import PaneCore
 public enum SplitLane: LaneRule {
     public static let afterBreak = BreakRule.askFirst
 
-    public enum Verb: String, Sendable { case right, down, newWindow }
+    public enum Verb: String, Sendable { case right, down, left, up, newWindow }
 
     public struct Sent: Equatable, Sendable {
         public let op: Int

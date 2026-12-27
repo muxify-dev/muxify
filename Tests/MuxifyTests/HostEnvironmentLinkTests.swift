@@ -533,7 +533,82 @@ final class HostEnvironmentLinkTests: XCTestCase {
         await eventually("a window that stopped consuming @muxify_open left its socket") { option().isEmpty }
     }
 
-    func testAClosedChannelFailsAWaitingMutationWhichTheStoreReportsAndNeverSendsAgain() async throws {
+    func testARemoteSplitGoesOverTheNativeClientEvenWithoutAHostServer() async throws {
+        let inner = FakeEnvironmentLink(isOnThisMac: false, features: [])
+        let panes = TmuxPaneSource(invocation: tmux.invocation)
+        defer { panes.close() }
+        inner.panes = panes
+        let host = link(inner: inner) { _ in fatalError("no Host Server") }
+        let source = try XCTUnwrap(host.paneSource(scheduler: SystemScheduler.shared))
+        var attached = false
+        source.onEvent = { if case .layout = $0 { attached = true } }
+        let window = try tmux.run(["display", "-p", "#{window_id}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let pane = try tmux.run(["display", "-p", "#{pane_id}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        source.show(WindowID(rawValue: window), columns: 120, rows: 40)
+        await eventually("the native Client did not attach") { attached }
+        _ = try await host.view(.splitPane(target: pane, side: .left, full: true))
+        XCTAssertEqual(try tmux.run(["list-panes"]).split(separator: "\n").count, 2)
+        XCTAssertTrue(inner.commands.isEmpty)
+    }
+
+    func testANativeReconnectReopensTheHostChannelForWaitingChanges() async throws {
+        let inner = FakeEnvironmentLink(isOnThisMac: false, features: [])
+        let panes = FakePaneSource()
+        inner.panes = panes
+        let paths = paths!, tmux = tmux!
+        let host = link(inner: inner) { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) }
+        _ = host.paneSource(scheduler: SystemScheduler.shared)
+        host.startServer()
+        await eventually("no initial Host Server") { host.runsRequests }
+        try serverOutputs[0].close()
+        await eventually("the Host Server stayed open") { !host.runsRequests }
+        panes.onReconnect()
+        await eventually("no new Host Server") { host.runsRequests }
+        XCTAssertEqual(servers.count, 2)
+    }
+
+    func testARenameAndASayKeepTheirIDsAcrossABreakAndTheNextSayWaits() async throws {
+        let writes = ReceivedWrites()
+        let host = link(serve: { request, _ in
+            switch try? request.body(HostRequest.self) {
+            case .subscribe(.environment)?:
+                _ = request.sendEvent(EnvironmentItem(changes: []), key: "environment")
+            case .environment(let write)?:
+                if writes.record(write.request, for: "rename") > 1 { request.finish(EnvironmentResponse.topics([])) }
+            case .say(let say)?:
+                if writes.record(say.request, for: say.text) > 1 || say.text == "second" {
+                    request.finish(ConversationSaid(index: say.text == "second" ? 2 : 1))
+                }
+            default: break
+            }
+        }, context: { _ in fatalError("test handler") })
+        try host.connect()
+        host.startServer()
+        await eventually("no Host Server") { host.features.contains(.conversation) }
+        let rename = Task {
+            await host.run(EnvironmentRequest(.rename(title: "After"), target: .topic(.id("topic"))), client: nil, local: nil)
+        }
+        let first = Task { try await host.say(ConversationSay(conversation: "chat", text: "first")) }
+        await eventually("the first requests did not arrive") { writes.ids("first").count == 1 && writes.ids("rename").count == 1 }
+        let second = Task { try await host.say(ConversationSay(conversation: "chat", text: "second")) }
+        try serverOutputs[0].close()
+        await eventually("the channel stayed open") { !host.runsRequests }
+        host.restartServer()
+        let result = await rename.value
+        let one = try await first.value
+        let two = try await second.value
+        XCTAssertEqual(result, .topics([]))
+        XCTAssertEqual([one, two], [1, 2])
+        for name in ["rename", "first"] {
+            let ids = writes.ids(name)
+            XCTAssertEqual(ids.count, 2)
+            XCTAssertEqual(Set(ids.compactMap { $0 }).count, 1)
+            XCTAssertFalse(ids.contains(nil))
+        }
+        XCTAssertEqual(writes.turns, ["first", "first", "second"])
+    }
+
+    func testAClosedChannelResendsANewTopicOnceAfterReconnect() async throws {
         let paths = paths!, tmux = tmux!
         // The first server never gets its Config for a request once the test says so, so the request waits on it.
         let gate = Gate()
@@ -541,7 +616,6 @@ final class HostEnvironmentLinkTests: XCTestCase {
             HostServerContext(paths: paths, tmux: tmux, config: {
                 // absence: the stalled Config keeps the request waiting, so the store reports nothing before the drop.
                 if number == 0, gate.isClosed { try await Task.sleep(nanoseconds: 30_000_000_000) }
-                if number == 1 { gate.countSecond() }
                 return Config()
             })
         }
@@ -560,17 +634,12 @@ final class HostEnvironmentLinkTests: XCTestCase {
         XCTAssertEqual(alerts, [], "the request waits on the server")
         try serverOutputs[0].close()
 
-        await eventually("the store did not report the request that the drop left uncertain") { !alerts.isEmpty }
-        XCTAssertEqual(alerts, ["box disconnected before New Topic finished. It may or may not have happened."])
-
-        // The link says the server stopped while the master lives; the store starts it again on a new channel.
         await eventually("the server did not start again", timeout: 15) { servers.count == 2 && store.link.features.contains(.topics) }
-        let requests = gate.second
-        // absence: nothing is sent again to the new server after the reconnect.
-        try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(gate.second, requests, "the new server got a request: nothing is sent again after a reconnect")
-        XCTAssertFalse(try TopicStore(paths: paths).read().records.contains { $0.title == "Lost" })
-        XCTAssertEqual(alerts.count, 1)
+        try await eventually("the new server never got the Topic") {
+            try TopicStore(paths: paths).read().records.contains { $0.title == "Lost" }
+        }
+        XCTAssertEqual(try TopicStore(paths: paths).read().records.filter { $0.title == "Lost" }.count, 1)
+        XCTAssertEqual(alerts, [])
     }
 
     func testAGitWriteWhoseChannelEndsBeforeItsAnswerMayOrMayNotHaveHappened() async throws {
@@ -700,10 +769,22 @@ extension HostEnvironmentLinkTests {
 }
 
 /// What a test's Host Server contexts share across threads.
+private final class ReceivedWrites: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [(String, RequestID?)] = []
+    func ids(_ name: String) -> [RequestID?] { lock.withLock { values.filter { $0.0 == name }.map { $0.1 } } }
+    var turns: [String] { lock.withLock { values.map { $0.0 }.filter { $0 != "rename" } } }
+    func record(_ id: RequestID?, for name: String) -> Int {
+        lock.withLock {
+            values.append((name, id))
+            return values.filter { $0.0 == name }.count
+        }
+    }
+}
+
 private final class Gate: @unchecked Sendable {
     private let lock = NSLock()
     private var closed = false
-    private var secondCalls = 0
 
     var isClosed: Bool {
         lock.lock()
@@ -711,21 +792,9 @@ private final class Gate: @unchecked Sendable {
         return closed
     }
 
-    var second: Int {
-        lock.lock()
-        defer { lock.unlock() }
-        return secondCalls
-    }
-
     func close() {
         lock.lock()
         closed = true
-        lock.unlock()
-    }
-
-    func countSecond() {
-        lock.lock()
-        secondCalls += 1
         lock.unlock()
     }
 }

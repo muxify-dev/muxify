@@ -29,7 +29,7 @@ public enum HostProtocol {
                                                    HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
                                                    HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue,
                                                    HostCapability.subagents.rawValue, HostCapability.tasks.rawValue, HostCapability.sortKeys.rawValue,
-                                                   HostCapability.killPane.rawValue]
+                                                   HostCapability.killPane.rawValue, HostCapability.request.rawValue, HostCapability.sayRequest.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout

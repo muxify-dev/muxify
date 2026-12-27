@@ -16,6 +16,7 @@ final class TmuxPaneSource: PaneSource {
     private static let keysSubscription = "muxify-keys"
 
     private(set) var limits: PaneSourceLimits = []
+    var onReconnect: () -> Void = {}
     var onEvent: (PaneSourceEvent) -> Void = { _ in }
 
     /// The tmux command line for some arguments, on this Mac or over SSH.
@@ -222,6 +223,81 @@ final class TmuxPaneSource: PaneSource {
         takeSteps()
     }
 
+    private struct Split {
+        let session: SessionID
+        let verb: SplitLane.Verb
+        let line: String
+        let answer: CheckedContinuation<String, Error>
+    }
+
+    private var splitSession: SessionID?
+    private var splits: [Split] = []
+    private var lane = SplitLane.State()
+
+    func split(_ command: ViewCommand) async throws -> String {
+        guard case .splitPane(let target, let side, _, _) = command, PaneID(rawValue: target) != nil,
+              let verb = SplitLane.Verb(rawValue: side.rawValue), let session = splitSession,
+              !isFinished, serverPID != nil else { throw TmuxError.notReady }
+        if isDown { react(.userActed) }
+        let line = ViewCommandExecutor.arguments(for: command).map(KeyLane.quote).joined(separator: " ")
+        return try await withCheckedThrowingContinuation { answer in
+            splits.append(Split(session: session, verb: verb, line: line, answer: answer))
+            nextSplit()
+        }
+    }
+
+    private func nextSplit() {
+        guard isUp, client != nil, case .idle = lane.phase, let split = splits.first else { return }
+        stepSplit(.input(.tapped(split.verb, session: split.session.rawValue,
+                                 guarded: !limits.contains(.noSplitGuard), serverPID: serverPID)))
+    }
+
+    private func stepSplit(_ event: LaneEvent<SplitLane.Event>) {
+        let result = SplitLane.step(lane, event)
+        lane = result.state
+        for effect in result.effects {
+            switch effect {
+            case .read(let sent): readSplitReceipt(sent)
+            case .send(let sent): sendSplit(sent)
+            case .doubt, .settled(_, .waits): continue
+            case .settled(_, .made):
+                splits.removeFirst().answer.resume(returning: "")
+                nextSplit()
+            case .settled(_, .dropped(let reason)), .settled(_, .refused(let reason)):
+                splits.removeFirst().answer.resume(throwing: EnvironmentLinkError.refused(reason))
+                nextSplit()
+            }
+        }
+    }
+
+    private var splitOp: String { "@muxify-split-\(requestToken)" }
+
+    private func sendSplit(_ sent: SplitLane.Sent) {
+        guard let split = splits.first else { return }
+        let target = KeyLane.quote(sent.session + ":")
+        let record = "set-option -t \(target) \(splitOp) \(sent.op)"
+        guard sent.guarded else { return readSplitReceipt(sent, after: [split.line, record]) }
+        let condition = "#{e|<:#{e|+:0,#{\(splitOp)}},\(sent.op)}"
+        let run = "\(split.line) ; \(record) ; set-option -F -t \(target) \(splitOp)-pane '#{pane_id}'"
+        readSplitReceipt(sent, after: ["if-shell -F -t \(target) '\(condition)' \(KeyLane.quote(run))"])
+    }
+
+    private func readSplitReceipt(_ sent: SplitLane.Sent, after commands: [String] = []) {
+        let target = KeyLane.quote(sent.session + ":")
+        let read = "display-message -p -t \(target) '#{pid}:#{\(splitOp)}:#{\(splitOp)-pane}:#{pane_id}'"
+        request(commands + [read]) { [weak self] replies in
+            guard let self else { return }
+            let error = Self.refusal(in: replies)
+            guard let last = replies.last, last.ok,
+                  let match = Self.text(last.lines).wholeMatch(of: /(\d+):(\d*):(%\d+)?:(%\d+)?/),
+                  let pid = Int(match.1) else {
+                return stepSplit(.input(.answered(.failed(error ?? "tmux did not confirm the split."))))
+            }
+            stepSplit(.input(.answered(.read(held: Int(match.2) ?? 0, serverPID: pid, error: error,
+                                            made: match.3.map(String.init), active: match.4.map(String.init)))))
+        }
+    }
+
     func select(_ pane: PaneID) {
         if isDown { react(.userActed) }
         focused = pane
@@ -374,6 +450,8 @@ final class TmuxPaneSource: PaneSource {
         waiting = nil
         waitsFor = nil
         outbox.removeAll()
+        for split in splits { split.answer.resume(throwing: EnvironmentLinkError.refused("The tmux link ended before it confirmed the split.")) }
+        splits.removeAll()
     }
 
     private func dropClient() {
@@ -382,6 +460,7 @@ final class TmuxPaneSource: PaneSource {
         client?.stop()
         client = nil
         requests = []
+        stepSplit(.lost)
         watch.stop()
         keepScreens(of: [])
     }
@@ -743,13 +822,13 @@ final class TmuxPaneSource: PaneSource {
         // `select-window` also makes this client the latest on the Window, whose size the Window then takes.
         let move = moves ? ["switch-client -t \(target)", "select-window -t \(target)"] : []
         request(["refresh-client -C \(size.columns)x\(size.rows)"] + move + [
-                 "display-message -p -t \(target) '#{version} #{window_zoomed_flag} #{pane_id} #{window_visible_layout}'",
+                 "display-message -p -t \(target) '#{version} #{window_zoomed_flag} #{pane_id} #{session_id} #{window_visible_layout}'",
                  outbox.marksLine]) { [weak self] replies in
             guard let self, show == shows else { return }
             defer { if case .window(let pane) = waitsFor { settle(on: shown?.active ?? pane) } }
             let words = replies.count == move.count + 3
-                ? Self.text(replies[move.count + 1].lines).split(separator: " ", maxSplits: 3).map(String.init) : []
-            guard words.count == 4, let pane = PaneID(rawValue: words[2]), let layout = WindowLayout(words[3]) else {
+                ? Self.text(replies[move.count + 1].lines).split(separator: " ", maxSplits: 4).map(String.init) : []
+            guard words.count == 5, let pane = PaneID(rawValue: words[2]), let layout = WindowLayout(words[4]) else {
                 let reason = Self.refusal(in: replies)
                 if !isUp { return end(reason) }
                 return log("the read of Window \(target) failed: \(reason ?? "no layout")")
@@ -760,6 +839,7 @@ final class TmuxPaneSource: PaneSource {
                 if let serverPID, serverPID != pid { return end("The tmux server ended.") }
                 serverPID = pid
             }
+            splitSession = SessionID(rawValue: words[3])
             version = assumedVersion ?? words[0]
             limits = PaneSourceLimits(version: version)
             if !isUp, limits.contains(.noColourReports) { emit(.missing(.noColourReports, version: version)) }
@@ -768,7 +848,12 @@ final class TmuxPaneSource: PaneSource {
             let wasDown = isDown
             link = .up
             if wasDown { react(.opened) }
-            if wasDown { resume(marks) }
+            if wasDown {
+                resume(marks)
+                stepSplit(.connected)
+                nextSplit()
+                onReconnect()
+            }
             active = pane
             apply(layout, zoomed: words[1] == "1")
         }
