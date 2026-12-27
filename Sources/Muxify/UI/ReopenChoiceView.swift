@@ -70,7 +70,7 @@ struct ReopenChoiceView: View {
     }
 
     private func windowLine(_ window: TopicReopening.Window, in session: TopicReopening.Session) -> some View {
-        let tabs = window.browser.tabURLs.count
+        let tabs = window.browser.tabs.tabs.count
         let agents = window.agents.map(\.kind.displayName)
         let details = [Folder.local(window.directory) == Folder.local(session.directory) ? nil : (window.directory as NSString).abbreviatingWithTildeInPath,
                        window.panes.count == 1 ? nil : "\(window.panes.count) Panes",

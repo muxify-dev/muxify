@@ -4400,7 +4400,7 @@ final class WorkspaceStore {
 
     /// For the sidebar badge, without restoring Browsers nobody has looked at.
     func tabCount(for window: TmuxWindow) -> Int {
-        browsers[window.id]?.tabs.count ?? window.storedBrowser.tabURLs.count
+        browsers[window.id]?.tabs.count ?? window.storedBrowser.tabs.tabs.count
     }
 
     var sidebarShown: Bool { sidebarVisible && !panelLayout.hidesSidebar }

@@ -52,10 +52,10 @@ extension TopicRecord {
             fields["automatic_name"] = window.hasAutomaticName ? .bool(true) : nil
             fields["pane_count"] = nil
             fields["start_command"] = .string(window.startCommand)
-            fields["browser_tabs"] = .array(window.storedBrowser.tabURLs.map(JSONValue.string))
-            fields["browser_active_tab"] = .integer(Int64(window.storedBrowser.activeTab))
-            fields["browser_open"] = .bool(window.storedBrowser.layout.shown != .terminal)
-            fields["terminal_open"] = .bool(window.storedBrowser.layout.shown != .browser)
+            fields["browser_tabs"] = .array(window.storedBrowser.tabs.urls.map(JSONValue.string))
+            fields["browser_active_tab"] = .integer(Int64(window.storedBrowser.view.activeTab))
+            fields["browser_open"] = .bool(window.storedBrowser.view.layout.shown != .terminal)
+            fields["terminal_open"] = .bool(window.storedBrowser.view.layout.shown != .browser)
             let pane = snapshot.panes.first { $0.id == window.activePaneID && $0.windowID == window.id }
             let agent = pane.flatMap { Agent.runs(in: $0) ? $0 : nil }
             fields["agent"] = agent.map { .string($0.agent) }

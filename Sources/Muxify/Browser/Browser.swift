@@ -49,14 +49,14 @@ final class Browser {
         self.scheduler = scheduler
         self.discoversLocalServers = discoversLocalServers
         self.history = history
-        layout = stored.layout
-        tabs = stored.tabURLs.enumerated().map { index, url in
-            makeTab(url == "about:blank" ? nil : URL(string: url), title: stored.title(at: index), restored: true)
+        layout = stored.view.layout
+        tabs = stored.tabs.tabs.map { tab in
+            makeTab(tab.url == "about:blank" ? nil : URL(string: tab.url), title: tab.title, restored: true)
         }
         if tabs.isEmpty {
             layout.closeBrowser()
         } else {
-            activeTabID = tabs[min(max(stored.activeTab, 0), tabs.count - 1)].id
+            activeTabID = tabs[min(max(stored.view.activeTab, 0), tabs.count - 1)].id
         }
     }
 
@@ -66,10 +66,8 @@ final class Browser {
 
     var stored: StoredBrowser {
         StoredBrowser(
-            tabURLs: tabs.map { $0.hasPage ? $0.urlString : "about:blank" },
-            titles: tabs.map { $0.hasPage ? $0.title : "" },
-            activeTab: tabs.firstIndex { $0.id == activeTabID } ?? 0,
-            layout: layout
+            tabs: WindowTabs(tabs.map { $0.hasPage ? WindowTab(url: $0.urlString, title: $0.title) : WindowTab(url: "about:blank") }),
+            view: BrowserView(activeTab: tabs.firstIndex { $0.id == activeTabID } ?? 0, layout: layout)
         )
     }
 

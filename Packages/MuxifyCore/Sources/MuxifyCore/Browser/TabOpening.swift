@@ -85,8 +85,8 @@ extension StoredBrowser {
     /// Window's tmux server (ADR 0084). A Tab's title is the stored title, else the last title that Browser History
     /// recorded. The position gives each Tab an id that stays the same until the Tabs change.
     public func agentTabs(opening requests: [String], history: BrowserHistoryStore? = nil) -> [BrowserAgentTab] {
-        var urls = tabURLs.map { $0 == "about:blank" ? "" : $0 }
-        var active = urls.isEmpty ? nil : min(max(activeTab, 0), urls.count - 1)
+        var urls = tabs.urls.map { $0 == "about:blank" ? "" : $0 }
+        var active = urls.isEmpty ? nil : min(max(view.activeTab, 0), urls.count - 1)
         for request in requests {
             guard let url = Omnibox.url(for: request)?.absoluteString else { continue }
             switch TabOpening(url, tabURLs: urls, activeTab: active) {
@@ -99,7 +99,7 @@ extension StoredBrowser {
         }
         let recorded = (try? history?.titles(for: urls)) ?? [:]
         return urls.enumerated().map { index, url in
-            let title = url.isEmpty ? "" : title(at: index)
+            let title = url.isEmpty || !tabs.tabs.indices.contains(index) ? "" : tabs.tabs[index].title
             return BrowserAgentTab(id: Self.storedTabID(index), url: url, title: title.isEmpty ? recorded[url] ?? "" : title,
                                    active: index == active)
         }
@@ -117,7 +117,8 @@ extension StoredBrowser {
     public static func agentTabs(listedPanes output: String, paths: MuxifyPaths) -> [BrowserAgentTab]? {
         let fields = output.split(separator: "\n", omittingEmptySubsequences: false).first?.components(separatedBy: Tmux.separator) ?? []
         guard fields.count == 4 else { return nil }
-        let stored = StoredBrowser(tabs: fields[0], activeTab: fields[1], shown: "", maximized: "", titles: fields[3])
+        let stored = StoredBrowser(tabs: WindowTabs(urlsOption: fields[0], titlesOption: fields[3]),
+                                   view: BrowserView(activeTabOption: fields[1], shownOption: "", maximizeOption: ""))
         let config = Config.load(path: paths.configFile.path, read: { try? String(contentsOfFile: $0, encoding: .utf8) })
         let history = (try? config.get().browser.history) == true ? BrowserHistoryStore(paths: paths) : nil
         return stored.agentTabs(opening: fields[2].split(separator: " ").map(String.init), history: history)

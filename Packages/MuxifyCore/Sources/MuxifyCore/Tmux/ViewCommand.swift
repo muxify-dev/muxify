@@ -156,11 +156,11 @@ extension StoredBrowser: Codable {
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
-        try values.encode(tabURLs, forKey: .tabs)
-        if !titles.isEmpty { try values.encode(titles, forKey: .titles) }
-        try values.encode(activeTab, forKey: .activeTab)
-        try values.encode(layout.shown, forKey: .shown)
-        try values.encodeIfPresent(layout.maximized, forKey: .maximized)
+        try values.encode(tabs.urls, forKey: .tabs)
+        if !tabs.titles.isEmpty { try values.encode(tabs.titles, forKey: .titles) }
+        try values.encode(view.activeTab, forKey: .activeTab)
+        try values.encode(view.layout.shown, forKey: .shown)
+        try values.encodeIfPresent(view.layout.maximized, forKey: .maximized)
     }
 }
 
