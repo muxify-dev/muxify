@@ -125,7 +125,7 @@ class ClientTerminal(unittest.TestCase):
             return next((value for value in self.markers().values() if len(value) == 6 and value[5] == 'control'), None)
         def restore():
             config.write_text(before)
-            control = '1' if 'native_panes: true' in before else '0'
+            control = '0' if 'native_panes: false' in before else '1'
             def terminal_again():
                 found = any(client['control'] == control for client in self.clients().values())
                 if not found:
@@ -137,7 +137,7 @@ class ClientTerminal(unittest.TestCase):
         self.addCleanup(sandbox.tmux_ok, 'kill-window', '-t', window)
         right = sandbox.tmux('split-window', '-h', '-P', '-F', '#{pane_id}', '-t', window, 'exec cat')
         sandbox.tmux('split-window', '-d', '-v', '-t', right, 'printf "lower pane\\n"; exec cat')
-        sandbox.turn_native_panes_on()
+        sandbox.set_native_panes(True)
 
         def reattached():
             # The app reads the Config file a moment after the write, and the next attach takes it. A Reattach removes
@@ -193,6 +193,8 @@ class ClientTerminal(unittest.TestCase):
     def client_identifies_itself(self):
         _, fields = self.attach()
         self.assertEqual(fields[4], 'local')
+        expected = '0' if os.environ.get('MUXIFY_VERIFY_NATIVE_PANES') == '0' else '1'
+        self.assertEqual(self.clients()[int(fields[0])]['control'], expected)
         self.assertEqual(self.clients()[int(fields[0])]['name'], fields[1])
         session = self.sandbox.tmux('display-message', '-p', '-c', fields[1], '#{session_id}')
         self.assertEqual(self.sandbox.tmux('show-environment', '-t', session, 'MUXIFY_TERMINAL'), 'MUXIFY_TERMINAL=1')
