@@ -284,9 +284,15 @@ final class NativePanesTests: NativePanesTestCase {
         panes.takeFocus()
         XCTAssertIdentical(hosting.firstResponder, surfaces[0])
 
+        let before = surfaces
+        try layout(zoomed: right, active: right)
+        XCTAssertEqual(surfaces, [before[1]])
+        XCTAssertIdentical(hosting.firstResponder, before[1])
         try layout(active: right)
-
+        XCTAssertEqual(surfaces, before)
         XCTAssertIdentical(hosting.firstResponder, surfaces[1])
+        try layout(active: left)
+        XCTAssertIdentical(hosting.firstResponder, surfaces[0])
     }
 
     func testATypedKeyGoesByNameAndAPasteAsText() async throws {

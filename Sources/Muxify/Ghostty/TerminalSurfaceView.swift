@@ -235,6 +235,10 @@ final class TerminalSurfaceView: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // Ghostty starts focused. A Pane that has never been first responder gets no resignation to correct it.
+        if bytes != nil, let surface {
+            ghostty_surface_set_focus(surface, window?.firstResponder === self)
+        }
         windowObservers.forEach { NotificationCenter.default.removeObserver($0) }
         windowObservers = []
         guard let window else { return }

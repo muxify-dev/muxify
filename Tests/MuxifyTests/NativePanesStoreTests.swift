@@ -106,6 +106,38 @@ final class NativeWindowStoreTests: NativePanesTestCase {
         await eventually("the Sidebar did not follow tmux") { self.app.store.board.activeTopic == .topic("first") }
     }
 
+    func testReopeningATopicGivesFocusToTheActivePaneOfTheNewLayout() async throws {
+        let terminal = try XCTUnwrap(app.store.terminal as? NativePanes)
+        let first = try XCTUnwrap(source.sizes.last?.window)
+        source.clientName = try app.tmux.attachTerminal(to: first.rawValue).tty
+        try app.addTopic(AppHarness.topic("second"))
+        _ = try app.session("second", topic: "second")
+        app.link.send(.snapshot(try app.link.snapshotNow()))
+
+        func showSplit(active: Int) throws {
+            let size = try XCTUnwrap(source.sizes.last)
+            let left = size.columns / 2
+            let layout = try XCTUnwrap(WindowLayout(
+                "0000,\(size.columns)x\(size.rows),0,0{\(left)x\(size.rows),0,0,1,\(size.columns - left - 1)x\(size.rows),\(left + 1),0,2}"))
+            source.onEvent(.layout(layout, zoomed: nil, active: try XCTUnwrap(PaneID(rawValue: "%\(active)"))))
+            app.clock.advance(by: NativePanes.switchLimit)
+        }
+        try showSplit(active: 1)
+        terminal.takeFocus()
+        let old = try XCTUnwrap(terminal.activeSurface)
+        XCTAssertIdentical(hosting.firstResponder, old)
+        app.store.goToTopic(.topic("second"))
+        try showSplit(active: 1)
+        app.store.goToTopic(.topic("first"))
+        try showSplit(active: 2)
+        XCTAssertEqual(app.store.board.activeTopic, .topic("first"))
+        XCTAssertEqual(source.sizes.last?.window, first)
+        XCTAssertEqual(terminal.activePane?.rawValue, "%2")
+        let current = try XCTUnwrap(terminal.activeSurface)
+        XCTAssertFalse(current === old)
+        XCTAssertIdentical(hosting.firstResponder, current)
+    }
+
     func testFastPicksKeepTheFirstBrowserAndHeaderUntilTheLastWindowReplacesThem() async throws {
         let first = try XCTUnwrap(app.store.currentBrowser)
         let second = try app.session("second")
