@@ -89,7 +89,12 @@ extension KeyLane {
                 guard phase != .adrift else { return [] }
                 effects = answer(reply, on: pane, now: now, ttl: ttl)
             case .burned(let reply):
-                if phase != .adrift, case .mark(let mark, _) = reply, mark.number >= owed { owed = 0 }
+                guard phase != .adrift else { return [] }
+                switch reply {
+                case .gone: owed = 0
+                case .mark(let mark, _) where mark.number >= owed: owed = 0
+                default: break
+                }
                 return []
             case .release(let id):
                 guard phase == .live, let index = held.firstIndex(where: { $0.id == id }) else { return [] }
@@ -160,12 +165,8 @@ extension KeyLane {
                     default: break
                     }
                 }
-                if checking == .live {
-                    if inFlight != nil { return reject(on: pane, reason: .unsure) }
-                    return effects
-                }
                 let crossed = checking == .checking(crossed: true)
-                let decision = KeyLane.recovery(previous, mark, pending: queue, crossed: crossed, limit: Double(ttl),
+                let decision = KeyLane.recovery(previous, mark, pending: crossed ? queue : [], crossed: crossed, limit: Double(ttl),
                                                 age: { Double(now) - Double($0.at) }, plain: { $0.input.plain })
                 switch decision {
                 case .discard(let reason):
@@ -174,7 +175,10 @@ extension KeyLane {
                     if !guarded, case .message = inFlight?.input { reason = .unguarded }
                     return effects + reject(on: pane, reason: reason)
                 case .replay:
-                    if let batch = inFlight { effects.append(.deliver(batch)) }
+                    if let batch = inFlight {
+                        if checking == .live { return reject(on: pane, reason: .unsure) }
+                        effects.append(.deliver(batch))
+                    }
                     return effects
                 }
             }
@@ -186,6 +190,10 @@ extension KeyLane {
         }
 
         private mutating func reject(on pane: PaneID, reason: Reason, discard: DiscardReason? = nil) -> [Effect] {
+            if discard == nil, inFlight?.input.isGesture == true {
+                inFlight = nil
+                return [.gesturesDropped(1)]
+            }
             var effects: [Effect] = []
             if let batch = inFlight, discard != .paneGone {
                 owed = max(owed, batch.number)

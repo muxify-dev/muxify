@@ -299,7 +299,6 @@ public struct KeyLane: Sendable {
         case replay, drop(Serial.Reason), discard(DiscardReason)
     }
 
-    /// The two transports confirm different numbers of Batches at once. Both judge the entire remainder here.
     static func recovery<Item>(_ previous: PaneMark?, _ mark: PaneMark, pending: [Item], crossed: Bool = true,
                                limit: Double, age: (Item) -> Double, plain: (Item) -> Bool) -> Recovery {
         if let previous {

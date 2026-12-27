@@ -171,3 +171,25 @@ extension SerialKeyLaneTests {
         XCTAssertEqual(step(mark()), [.deliver(.init(number: 2, input: enter, at: 0))])
     }
 }
+
+extension SerialKeyLaneTests {
+    func testARefusedGestureDoesNotDropLaterKeys() {
+        for reply in [Lane.Event.answer(.refused), mark()] {
+            lane = Lane()
+            next = 1
+            attach()
+            step(.typed(.gesture([1])))
+            step(.typed(text))
+            XCTAssertEqual(step(reply), [.gesturesDropped(1), .deliver(.init(number: 2, input: text, at: 0))])
+        }
+    }
+
+    func testAReplacedPaneCannotReceiveAHeldMessage() {
+        attach()
+        step(.typed(message))
+        step(.answer(.refused))
+        step(.typed(text))
+        XCTAssertEqual(step(mark(2, pid: 21)), [.discarded("m", .paneReplaced)])
+        XCTAssertEqual(step(.release("m")), [])
+    }
+}
