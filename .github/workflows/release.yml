@@ -125,7 +125,8 @@ jobs:
         run: make test-scripts
 
   # The status local/macos of a pull request. Without the macos-ci label it asks for make local-check: the pending status
-  # keeps a pull request that nobody checked on a Mac from looking green. With the label it is the result of the runners.
+  # keeps a pull request that nobody checked on a Mac from looking green. With the label it is the result of the runners,
+  # but a runner that never came (cancelled) gives no result and leaves the status of make local-check.
   mac-status:
     needs: [test, test-scripts]
     if: >-
@@ -138,7 +139,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SHA: ${{ github.event.pull_request.head.sha }}
-      ON_RUNNERS: ${{ contains(github.event.pull_request.labels.*.name, 'macos-ci') }}
+      ON_RUNNERS: ${{ contains(github.event.pull_request.labels.*.name, 'macos-ci') && needs.test.result != 'cancelled' && needs.test-scripts.result != 'cancelled' }}
       PASSED: ${{ needs.test.result == 'success' && needs.test-scripts.result == 'success' }}
     steps:
       - name: Post the status local/macos
