@@ -9,6 +9,17 @@ final class PaneLoading: NSView {
         let animation: LoadingAnimation
         let scheduler: any Scheduler
         private var start: Date?
+        private let visible = NSHashTable<PaneLoading>.weakObjects()
+
+        func moved(_ view: PaneLoading) {
+            if view.window == nil { visible.remove(view) } else { visible.add(view) }
+            if visible.allObjects.isEmpty { start = nil }
+        }
+
+        var remaining: Duration {
+            guard start != nil else { return .zero }
+            return max(.zero, .milliseconds(LoadingAnimation.firstPassMilliseconds) - elapsed)
+        }
 
         init(scheduler: any Scheduler) {
             self.scheduler = scheduler
@@ -45,6 +56,7 @@ final class PaneLoading: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        sequence.moved(self)
         tick?.cancel()
         if window != nil { step() }
     }
@@ -62,7 +74,7 @@ final class PaneLoading: NSView {
         if hasNotice, columns < LoadingAnimation.columns || rows < LoadingAnimation.rows { return "" }
         let time = sequence.elapsed
         return reduced ? LoadingAnimation.still(at: time, columns: columns, rows: rows)
-            : sequence.animation.frame(at: time, columns: columns, rows: rows)
+            : sequence.animation.presentationFrame(at: time, columns: columns, rows: rows)
     }
 
     override func draw(_ dirtyRect: NSRect) {

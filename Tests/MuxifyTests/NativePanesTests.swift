@@ -103,6 +103,25 @@ final class NativePanesTests: NativePanesTestCase {
         XCTAssertEqual(scheduler.pending, 0)
     }
 
+    func testVisibleLoadingFinishesOnceAcrossLayoutAndDoesNotHoldInput() async throws {
+        scheduler.advance(by: NativePanes.switchLimit)
+        var finished = false
+        panes.onDrawn = { _ in finished = true }
+        let whole = try XCTUnwrap(descendants(of: panes).compactMap { $0 as? PaneLoading }.first)
+        _ = whole.text(reduced: false)
+        scheduler.advance(by: .milliseconds(150))
+        try layout()
+        let covers = descendants(of: panes).compactMap { $0 as? PaneLoading }
+        XCTAssertEqual(covers.count, 2)
+        source.onEvent(.screen(left, Data("left".utf8)))
+        source.onEvent(.screen(right, Data("right".utf8)))
+        await eventually("switch still waiting for the animation") { finished }
+        scheduler.advance(by: .milliseconds(249))
+        XCTAssertTrue(covers.allSatisfy { $0.superview != nil })
+        scheduler.advance(by: .milliseconds(1))
+        XCTAssertTrue(covers.allSatisfy { $0.superview == nil })
+    }
+
     func testOnlyTheLastPickCanRevealOrSendInput() async throws {
         try layout()
         let old = surfaces

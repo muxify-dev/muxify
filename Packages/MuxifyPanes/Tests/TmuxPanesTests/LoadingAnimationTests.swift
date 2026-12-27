@@ -2,6 +2,25 @@ import PaneCore
 import XCTest
 
 final class LoadingAnimationTests: XCTestCase {
+    func testFirstPassFinishesBeforeTheCoverLeavesAndTheNextLoopRunsAtNormalSpeed() {
+        for (columns, rows) in [(80, 25), (30, 2)] {
+            for animation in LoadingAnimation.allCases {
+                func picture(_ ms: Int) -> String {
+                    animation.presentationFrame(at: .milliseconds(ms), columns: columns, rows: rows)
+                }
+                XCTAssertNotEqual(picture(150), picture(350))
+                XCTAssertEqual(picture(350), picture(400))
+                if animation != .light {
+                    XCTAssertEqual(picture(350).trimmingCharacters(in: .whitespaces),
+                                   LoadingAnimation.still(at: .milliseconds(400), columns: columns, rows: rows)
+                                    .trimmingCharacters(in: .whitespaces))
+                }
+            }
+        }
+        XCTAssertEqual(LoadingAnimation.typed.presentationFrame(at: .milliseconds(1600), columns: 80, rows: 25),
+                       LoadingAnimation.typed.frame(at: .zero, columns: 80, rows: 25))
+    }
+
     func testFramesMatchTheThreeLogoFacetsInThePreview() {
         let middle: [LoadingAnimation: String] = [
             .typed: "   ▒▒▒▒▒▒░░░░░█    █░░░░░▒▒▒▒▒▒   ",

@@ -5,6 +5,23 @@ public enum LoadingAnimation: CaseIterable, Sendable {
     case typed, light, settling
     public static let columns = 34, rows = 13
 
+    public static let firstPassMilliseconds = 400
+
+    /// Finish the first stroke one 50 ms frame before the cover can leave. Later loops keep their usual speed.
+    public func presentationFrame(at time: Duration, columns: Int, rows: Int) -> String {
+        let compact = columns < Self.columns || rows < Self.rows
+        let end: Int
+        switch self {
+        case .typed: end = compact ? 1500 : 2000
+        case .light: end = compact ? 1430 : 2300
+        case .settling: end = 1700
+        }
+        let ms = Self.milliseconds(time)
+        let stroke = Self.firstPassMilliseconds - 50
+        let position = ms < stroke ? ms * end / stroke : end + max(0, ms - Self.firstPassMilliseconds)
+        return frame(at: .milliseconds(position), columns: columns, rows: rows)
+    }
+
     public static func pick(using random: inout some RandomNumberGenerator) -> Self {
         allCases.randomElement(using: &random)!
     }

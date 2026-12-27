@@ -43,6 +43,8 @@ final class NativePanes: NSView, Terminal {
         }
 
         func showLoading() {
+            expiry?.cancel()
+            if cover is PaneLoading { return }
             cover?.removeFromSuperview()
             let placeholder = PaneLoading(frame: bounds, sequence: animation)
             cover = placeholder
@@ -52,10 +54,23 @@ final class NativePanes: NSView, Terminal {
         func uncover(generation: Int) -> Bool {
             guard picture.didDraw(generation: generation) else { return false }
             expiry?.cancel()
+            // The Surface can take input as soon as it draws, even under the last frames of the M.
+            let wait = cover is PaneLoading ? animation.remaining : .zero
+            if wait > .zero {
+                expiry = animation.scheduler.after(wait) { [weak self] in
+                    guard let self, self.generation == generation, drawn else { return }
+                    removeCover()
+                }
+            } else {
+                removeCover()
+            }
+            return true
+        }
+
+        private func removeCover() {
             cover?.removeFromSuperview()
             cover = nil
             surface.alphaValue = 1
-            return true
         }
 
         func expose(_ visible: Bool) {
@@ -363,6 +378,8 @@ final class NativePanes: NSView, Terminal {
         layoutShown = nil
         activePane = nil
         late = [:]
+        loading?.removeFromSuperview()
+        loading = nil
         animation = PaneLoading.Sequence(scheduler: scheduler)
         shownWindow = window
         sizing = WindowSizing(interval: Self.switchLimit)
@@ -520,8 +537,6 @@ final class NativePanes: NSView, Terminal {
 
     private func apply(_ layout: WindowLayout, zoomed: PaneID?, active: PaneID) {
         let focused = hasFocus
-        loading?.removeFromSuperview()
-        loading = nil
         let panes = Set(layout.panes.map(\.id))
         for (pane, holder) in holders where !panes.contains(pane) {
             holder.dispose()
@@ -538,6 +553,8 @@ final class NativePanes: NSView, Terminal {
         layoutShown = (layout, zoomed)
         activePane = active
         place()
+        loading?.removeFromSuperview()
+        loading = nil
         showNotices()
         if focused, screen == nil { takeFocus() }
     }
