@@ -6,6 +6,7 @@ public enum PaneInput: Equatable, Sendable {
     /// Keys by name. A prefix and its key are one input, so a break cannot part them.
     case keys([TmuxKey])
     case text(String)
+    case paste(String)
     /// The bytes that a Surface made for the mouse. They are of the moment they were made in.
     case mouse(Data)
 }
@@ -16,8 +17,8 @@ public struct KeyBatch: Equatable, Sendable {
     public let pane: PaneID
     public let input: PaneInput
     public let typedAt: Date
-    /// tmux runs the key's binding again without its prefix. A new connection has forgotten that.
-    public let repeatsBinding: Bool
+    /// A binding stays unsafe even if the new Client has a different key table.
+    public let runsBinding: Bool
     /// The number of the unconfirmed Batch before this one, or 0. tmux types this one only behind that one, so a
     /// Batch that tmux skipped is never passed by the next.
     public fileprivate(set) var after = 0
@@ -25,7 +26,7 @@ public struct KeyBatch: Equatable, Sendable {
 
 /// What tmux says about a Pane at one moment.
 public struct PaneMark: Equatable, Sendable {
-    /// The highest number that the Pane took from this Outbox, or 0.
+    /// The highest number that the Pane took from this Lane, or 0.
     public let number: Int
     /// Changes when the tmux server starts again.
     public let serverPID: Int
@@ -40,14 +41,14 @@ public struct PaneMark: Equatable, Sendable {
         self.program = program
     }
 
-    /// From a line of `KeyOutbox.markLine`. Nil for a Pane that is gone, which has no process.
+    /// From a line of `KeyLane.markLine`. Nil for a Pane that is gone, which has no process.
     public init?(_ line: some StringProtocol) {
         let fields = line.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false)
         guard fields.count == 4, let server = Int(fields[1]), let pane = Int(fields[2]) else { return nil }
         self.init(number: Int(fields[0]) ?? 0, serverPID: server, panePID: pane, program: String(fields[3]))
     }
 
-    /// From the lines of `KeyOutbox.marksLine`.
+    /// From the lines of `KeyLane.marksLine`.
     public static func panes(_ lines: [some StringProtocol]) -> [PaneID: PaneMark] {
         var marks: [PaneID: PaneMark] = [:]
         for line in lines {
@@ -59,29 +60,14 @@ public struct PaneMark: Equatable, Sendable {
     }
 }
 
-/// The keys that tmux has not confirmed, by Pane, each with its number. It lives longer than one connection, so a key
-/// typed while the link breaks is here until tmux confirms it or the human has decided about it.
-public struct KeyOutbox: Sendable {
-    /// Why the Batches of a Pane wait for the human.
-    public enum HoldReason: Equatable, Sendable {
-        /// tmux answered and did not type it, such as when another Pane was active.
-        case notTyped
-        /// Enter, a control key, or a key that tmux reads as a command.
-        case riskyKeys
-        case tooOld
-        case programChanged
-        /// tmux never said what the Pane was before the break.
-        case unwitnessed
-        /// The Pane's number went back, so nothing says whether the oldest Batch arrived.
-        case numberWentBack
-    }
-
+/// Only a complete, safe queue can go again.
+public struct KeyLane: Sendable {
     public enum DiscardReason: Equatable, Sendable {
         case paneGone, serverRestarted, paneReplaced
     }
 
     public struct Discarded: Equatable, Sendable {
-        public let batch: KeyBatch
+        public let number: Int
         public let reason: DiscardReason
     }
 
@@ -95,16 +81,19 @@ public struct KeyOutbox: Sendable {
     public struct AfterBreak: Equatable, Sendable {
         public var burns: [Burn] = []
         public var send: [KeyBatch] = []
-        public var held: [KeyBatch] = []
+        public var dropped: [DroppedInput] = []
         public var discarded: [Discarded] = []
     }
 
-    private struct Lane: Sendable {
+    public struct Answered: Equatable, Sendable {
+        public var burns: [Burn] = []
+        public var discarded: [Discarded] = []
+        public var dropped: [DroppedInput] = []
+    }
+
+    fileprivate struct Lane: Sendable {
         /// Sent, or typed with no connection, and not confirmed. In order.
         var unconfirmed: [KeyBatch] = []
-        /// They wait for the human, behind all of `unconfirmed`.
-        var held: [KeyBatch] = []
-        var reason: HoldReason?
         var witness: PaneMark?
         /// The number of a burn that no mark has shown yet.
         var owed = 0
@@ -121,42 +110,25 @@ public struct KeyOutbox: Sendable {
     private var number = 0
     private var linkIsDown = false
 
-    /// `token` names this Outbox: letters and digits, new for each run of the app.
+    /// `token` names this Lane: letters and digits, new for each run of the app.
     public init(token: String) {
         option = "@muxify-mac-in-\(token)"
     }
 
-    /// Takes `input` and returns what to send now: nothing while the link is down or while the Pane's Batches wait
-    /// for the human. A long text is more than one Batch. Mouse bytes that cannot go now are dropped.
-    public mutating func put(_ input: PaneInput, for pane: PaneID, at now: Date, repeatsBinding: Bool = false) -> [KeyBatch] {
+    /// Mouse reports expire as soon as the link breaks.
+    public mutating func put(_ input: PaneInput, for pane: PaneID, at now: Date, runsBinding: Bool = false) -> [KeyBatch] {
+        if case .mouse = input, linkIsDown { return [] }
         var lane = lanes[pane] ?? Lane()
         var sent: [KeyBatch] = []
         for piece in Self.pieces(input) {
-            let waits = !lane.held.isEmpty
-            if case .mouse = piece, waits || linkIsDown { continue }
             number += 1
-            var batch = KeyBatch(number: number, pane: pane, input: piece, typedAt: now, repeatsBinding: repeatsBinding)
-            if waits {
-                lane.held.append(batch)
-            } else {
-                batch.after = lane.unconfirmed.last?.number ?? 0
-                lane.unconfirmed.append(batch)
-                if !linkIsDown { sent.append(batch) }
-            }
+            var batch = KeyBatch(number: number, pane: pane, input: piece, typedAt: now, runsBinding: runsBinding)
+            batch.after = lane.unconfirmed.last?.number ?? 0
+            lane.unconfirmed.append(batch)
+            if !linkIsDown { sent.append(batch) }
         }
         lanes[pane] = lane
         return sent
-    }
-
-    /// Takes `input` that was for a tmux screen that is gone, to wait for the human.
-    public mutating func hold(_ input: PaneInput, for pane: PaneID, at now: Date) {
-        var lane = lanes[pane] ?? Lane()
-        for piece in Self.pieces(input) {
-            number += 1
-            lane.held.append(KeyBatch(number: number, pane: pane, input: piece, typedAt: now, repeatsBinding: false))
-        }
-        if lane.reason == nil || lane.held.count == 1 { lane.reason = .notTyped }
-        lanes[pane] = lane
     }
 
     /// The marks of a connection that is up, also the one that a burn answered with: what `afterBreak` compares the
@@ -171,28 +143,24 @@ public struct KeyOutbox: Sendable {
         }
     }
 
-    /// Takes the mark that the line of Batch `number` answered with, or nil when the Pane is gone, and returns what
-    /// was thrown away. A mark below the number means that tmux did not type the Batch.
+    /// A mark below the requested number means that tmux skipped the Batch. No later Batch may pass it.
     @discardableResult
-    public mutating func answered(_ number: Int, on pane: PaneID, mark: PaneMark?) -> [Discarded] {
-        guard !linkIsDown, var lane = lanes[pane], lane.unconfirmed.contains(where: { $0.number == number }) else { return [] }
+    public mutating func answered(_ number: Int, on pane: PaneID, mark: PaneMark?) -> Answered {
+        guard !linkIsDown, var lane = lanes[pane], lane.unconfirmed.contains(where: { $0.number == number }) else { return Answered() }
         guard let mark else {
             lanes[pane] = nil
-            return Self.discarded(lane, .paneGone)
+            return lane.discard(on: pane, reason: .paneGone)
         }
+        lane.confirm(mark)
         lane.witness = mark
-        if mark.number >= number {
-            lane.unconfirmed.removeAll { $0.number <= number }
-        } else {
-            let skipped = lane.unconfirmed.filter { $0.number >= number && !$0.isMouse }
-            lane.unconfirmed.removeAll { $0.number >= number }
-            if !skipped.isEmpty {
-                lane.held.insert(contentsOf: skipped, at: 0)
-                lane.reason = .notTyped
-            }
-        }
+        let result = mark.number < number ? lane.discard(on: pane) : Answered()
         lanes[pane] = lane
-        return []
+        return result
+    }
+
+    /// The owner closed the Client for good.
+    public mutating func removeAll() {
+        lanes.removeAll()
     }
 
     /// The connection ended. Nothing is sent until `afterBreak`.
@@ -207,89 +175,21 @@ public struct KeyOutbox: Sendable {
         var result = AfterBreak()
         for pane in lanes.keys.sorted(by: { $0.rawValue < $1.rawValue }) {
             guard var lane = lanes[pane] else { continue }
-            guard let mark = marks[pane] else {
-                result.discarded += Self.discarded(lane, .paneGone)
-                lanes[pane] = nil
-                continue
-            }
-            // Before the identity of the Pane: the option outlives `respawn-pane`, so a Pane started again still
-            // shows that a Batch arrived before it.
-            lane.unconfirmed.removeAll { $0.number <= mark.number }
-            lane.held.removeAll { $0.number <= mark.number }
-            if mark.number >= lane.owed { lane.owed = 0 }
-            let replaced: DiscardReason? = lane.witness.flatMap {
-                $0.serverPID != mark.serverPID ? .serverRestarted : $0.panePID != mark.panePID ? .paneReplaced : nil
-            }
-            if let replaced {
-                let dropped = Self.discarded(lane, replaced)
-                result.discarded += dropped
-                lane.owed = replaced == .paneReplaced ? max(lane.owed, dropped.last?.batch.number ?? 0) : 0
-                (lane.unconfirmed, lane.held) = ([], [])
+            let decision: Answered
+            if let mark = marks[pane] {
+                decision = lane.recover(on: pane, mark: mark, table: table, at: now)
+                result.send += lane.unconfirmed
+                lanes[pane] = lane
             } else {
-                judge(&lane, mark: mark, table: table, at: now)
+                decision = lane.discard(on: pane, reason: .paneGone)
+                lanes[pane] = nil
             }
-            lane.witness = mark
-            if lane.owed > 0 { result.burns.append(Burn(pane: pane, number: lane.owed)) }
-            result.send += lane.unconfirmed
-            result.held += lane.held
-            lanes[pane] = lane
+            result.burns += decision.burns
+            result.discarded += decision.discarded
+            result.dropped += decision.dropped
         }
         result.send.sort { $0.number < $1.number }
         return result
-    }
-
-    /// Splits the unconfirmed Batches of a Pane that is still itself into those that go again and those that wait.
-    /// The first that must wait holds every one behind it.
-    private func judge(_ lane: inout Lane, mark: PaneMark, table: KeyTable?, at now: Date) {
-        let pending = lane.unconfirmed.filter { !$0.isMouse }
-        var waits = pending.endIndex
-        var reason: HoldReason?
-        if let witness = lane.witness, mark.number >= witness.number, mark.program == witness.program {
-            for (index, batch) in pending.enumerated() {
-                guard let doubt = Self.doubt(batch, table: table, at: now) else { continue }
-                (waits, reason) = (index, doubt)
-                break
-            }
-        } else {
-            waits = pending.startIndex
-            reason = lane.witness.map { mark.number < $0.number ? .numberWentBack : .programChanged } ?? .unwitnessed
-        }
-        if waits < pending.endIndex {
-            lane.held.insert(contentsOf: pending[waits...], at: 0)
-            lane.reason = reason
-        }
-        lane.unconfirmed = Array(pending[..<waits])
-        for index in lane.unconfirmed.indices {
-            lane.unconfirmed[index].after = index == 0 ? 0 : lane.unconfirmed[index - 1].number
-        }
-    }
-
-    public func held(on pane: PaneID) -> (reason: HoldReason, batches: [KeyBatch])? {
-        guard let lane = lanes[pane], !lane.held.isEmpty, let reason = lane.reason else { return nil }
-        return (reason, lane.held)
-    }
-
-    /// The human said to send the held Batches.
-    public mutating func release(_ pane: PaneID) -> [KeyBatch] {
-        guard !linkIsDown, var lane = lanes[pane], !lane.held.isEmpty else { return [] }
-        var released = lane.held
-        for index in released.indices {
-            released[index].after = index == 0 ? lane.unconfirmed.last?.number ?? 0 : released[index - 1].number
-        }
-        lane.unconfirmed += released
-        lane.held = []
-        lanes[pane] = lane
-        return released
-    }
-
-    /// The human threw the held Batches away, and with them those not confirmed yet: a burn covers every number below
-    /// its own. Send the burn now if the link is up; `afterBreak` asks for it again until a mark shows it.
-    public mutating func drop(_ pane: PaneID) -> Burn? {
-        guard var lane = lanes[pane], let last = lane.held.last?.number else { return nil }
-        lane.owed = last
-        (lane.unconfirmed, lane.held) = ([], [])
-        lanes[pane] = lane
-        return Burn(pane: pane, number: last)
     }
 
     // MARK: - tmux command lines
@@ -322,7 +222,7 @@ public struct KeyOutbox: Sendable {
             send = "send-keys -t \(pane) -H " + bytes.map { String(format: "%02x", $0) }.joined(separator: " ")
         case .keys(let keys):
             send = "send-keys \(runsBinding ? "-K" : "-t \(pane)") -- " + keys.map { Self.quote($0.name) }.joined(separator: " ")
-        case .text(let text):
+        case .text(let text), .paste(let text):
             send = "send-keys -t \(pane) -l -- " + Self.quote(text)
         }
         if runsBinding {
@@ -369,56 +269,106 @@ public struct KeyOutbox: Sendable {
 
     // MARK: - Rules
 
-    /// The mouse bytes go without a word.
-    private static func discarded(_ lane: Lane, _ reason: DiscardReason) -> [Discarded] {
-        (lane.unconfirmed + lane.held).filter { !$0.isMouse }.map { Discarded(batch: $0, reason: reason) }
-    }
-
     /// Empty inputs make no Batch, and a long text is cut between characters. tmux cannot hold a NUL in an argument.
     private static func pieces(_ input: PaneInput) -> [PaneInput] {
         switch input {
         case .keys(let keys): return keys.isEmpty ? [] : [input]
         case .mouse(let bytes): return bytes.isEmpty ? [] : [input]
-        case .text(let text):
+        case .text(let text), .paste(let text):
+            let make: (String) -> PaneInput
+            if case .paste = input { make = PaneInput.paste } else { make = PaneInput.text }
             var pieces: [PaneInput] = []
             var piece = String.UnicodeScalarView()
             var bytes = 0
             for scalar in text.unicodeScalars where scalar != "\0" {
                 let size = String(scalar).utf8.count
                 if bytes + size > textBytes {
-                    pieces.append(.text(String(piece)))
+                    pieces.append(make(String(piece)))
                     piece = .init()
                     bytes = 0
                 }
                 piece.append(scalar)
                 bytes += size
             }
-            if bytes > 0 { pieces.append(.text(String(piece))) }
+            if bytes > 0 { pieces.append(make(String(piece))) }
             return pieces
         }
     }
 
-    /// Why a Batch cannot go again by itself. Only text and plain arrows that tmux gives to the program can.
-    private static func doubt(_ batch: KeyBatch, table: KeyTable?, at now: Date) -> HoldReason? {
-        if now.timeIntervalSince(batch.typedAt) > freshness { return .tooOld }
-        if batch.repeatsBinding { return .riskyKeys }
+    fileprivate static func safe(_ batch: KeyBatch, table: KeyTable?, at now: Date) -> Bool {
+        guard (0..<freshness).contains(now.timeIntervalSince(batch.typedAt)), !batch.runsBinding else { return false }
         let keys: [TmuxKey?]
         switch batch.input {
         case .keys(let typed): keys = typed
-        // Nil for a control character, such as a new line.
         case .text(let text): keys = text.unicodeScalars.map { TmuxKey(character: String($0)) }
-        case .mouse: return nil
+        case .paste, .mouse: return false
         }
-        let safe = keys.allSatisfy { key in
+        return keys.allSatisfy { key in
             guard let key else { return false }
             return key.isPlain && table?.binds(key) != true
         }
-        return safe ? nil : .riskyKeys
     }
 }
 
-extension KeyBatch {
-    var isMouse: Bool {
-        if case .mouse = input { true } else { false }
+extension KeyLane {
+    public static func notices(for inputs: [PaneInput], on pane: PaneID) -> [DroppedInput] {
+        var count = 0
+        var paste = false
+        for input in inputs {
+            switch input {
+            case .keys(let keys): count += keys.count
+            case .text(let text): count += text.count
+            case .paste: paste = true
+            case .mouse: break
+            }
+        }
+        var result: [DroppedInput] = []
+        if count > 0 { result.append(DroppedInput(pane: pane, what: .keys(count))) }
+        if paste { result.append(DroppedInput(pane: pane, what: .paste)) }
+        return result
+    }
+}
+
+private extension KeyLane.Lane {
+    mutating func confirm(_ mark: PaneMark) {
+        unconfirmed.removeAll { $0.number <= mark.number }
+        if mark.number >= owed { owed = 0 }
+    }
+
+    mutating func discard(on pane: PaneID, reason: KeyLane.DiscardReason? = nil) -> KeyLane.Answered {
+        var result = KeyLane.Answered()
+        if let reason {
+            result.discarded = unconfirmed.compactMap {
+                if case .mouse = $0.input { return nil }
+                return KeyLane.Discarded(number: $0.number, reason: reason)
+            }
+        }
+        result.dropped = KeyLane.notices(for: unconfirmed.map(\.input), on: pane)
+        if reason == .paneGone || reason == .serverRestarted {
+            owed = 0
+        } else {
+            owed = max(owed, unconfirmed.last?.number ?? 0)
+            if owed > 0 { result.burns.append(.init(pane: pane, number: owed)) }
+        }
+        unconfirmed = []
+        return result
+    }
+
+    mutating func recover(on pane: PaneID, mark: PaneMark, table: KeyTable?, at now: Date) -> KeyLane.Answered {
+        // A Pane option survives respawn. Remove confirmed Batches before checking the new process.
+        confirm(mark)
+        defer { witness = mark }
+        guard let previous = witness else { return discard(on: pane) }
+        guard previous.serverPID == mark.serverPID else { return discard(on: pane, reason: .serverRestarted) }
+        guard previous.panePID == mark.panePID else { return discard(on: pane, reason: .paneReplaced) }
+        unconfirmed.removeAll { if case .mouse = $0.input { true } else { false } }
+        guard previous.number <= mark.number, previous.program == mark.program,
+              unconfirmed.allSatisfy({ KeyLane.safe($0, table: table, at: now) }) else { return discard(on: pane) }
+        for index in unconfirmed.indices {
+            unconfirmed[index].after = index == 0 ? 0 : unconfirmed[index - 1].number
+        }
+        var result = KeyLane.Answered()
+        if owed > 0 { result.burns.append(.init(pane: pane, number: owed)) }
+        return result
     }
 }

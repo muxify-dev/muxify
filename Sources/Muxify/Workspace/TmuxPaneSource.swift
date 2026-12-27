@@ -124,13 +124,13 @@ final class TmuxPaneSource: PaneSource {
     /// What tmux, or SSH, said outside the protocol before the client showed a Window: why it could not.
     private var refusal: [String] = []
 
-    private var outbox = KeyOutbox(token: String(UUID().uuidString.filter(\.isHexDigit).prefix(12)))
+    private var outbox = KeyLane(token: String(UUID().uuidString.filter(\.isHexDigit).prefix(12)))
     private var keyTable = KeyTable(listKeys: "", prefixes: [])
     private var prefixTimeout: TimeInterval = 0
     private var repeatTime: TimeInterval = 0
     private var initialRepeatTime: TimeInterval = 0
     /// Keys that wait for the key that ends their sequence. tmux gets none of them before that one.
-    private var waiting: (keys: [TmuxKey], table: String, since: Date)?
+    private var waiting: (pane: PaneID, keys: [TmuxKey], table: String, since: Date)?
     /// The table that tmux looks in again, after a binding that repeats.
     private var repeating: (table: String, until: Date)?
     /// What the owner asked while a binding ran, in order. tmux types into its active Pane only, and a binding can
@@ -140,7 +140,7 @@ final class TmuxPaneSource: PaneSource {
         /// `follows`: typed where the keys go, not at a Pane of its own as a drop or a mouse report is.
         case input(PaneInput, pane: PaneID, follows: Bool, at: Date)
         /// Keys that the screen gave back, as it had closed.
-        case returned([TmuxKey], at: Date)
+        case returned(PaneInput, at: Date)
         case select(PaneID)
     }
     /// What `steps` wait for.
@@ -151,7 +151,7 @@ final class TmuxPaneSource: PaneSource {
         /// The first read of the Window that is active now, with its Pane.
         case window(PaneID)
         /// The attach of the temporary Client, whether it took these keys, or its end.
-        case screenClient, screenKeys([TmuxKey], at: Date), screenEnd
+        case screenClient, screenKeys(PaneInput), screenEnd
     }
     private var placeCount = 0
     /// The Pane that has the owner's Focus, and the one that the next step of `steps` types into.
@@ -159,9 +159,6 @@ final class TmuxPaneSource: PaneSource {
     private var target: PaneID?
     /// The Pane that `select` named while the link was down.
     private var selectedWhileDown: PaneID?
-    private var typedPanes: Set<PaneID> = []
-    private var reportedHeld: [PaneID: HeldKeys] = [:]
-
     /// The key table of a temporary Client whose screen tmux has no end for, such as a menu.
     private static let screenTable = "muxify-screen"
     /// The key table that a key for a temporary Client goes to when its screen is closed. Its binding sets the option
@@ -223,21 +220,6 @@ final class TmuxPaneSource: PaneSource {
         takeSteps()
     }
 
-    func releaseHeld(_ pane: PaneID) {
-        let batches = outbox.release(pane)
-        guard !batches.isEmpty else { return }
-        // tmux types keys into the active Pane only.
-        makeActive(pane)
-        batches.forEach { write($0) }
-        reportHeld()
-    }
-
-    func dropHeld(_ pane: PaneID) {
-        guard let burn = outbox.drop(pane) else { return }
-        if !isDown { write(burn) }
-        reportHeld()
-    }
-
     func resize(_ pane: PaneID, columns: Int?, rows: Int?) {
         let size = (columns.map { " -x \($0)" } ?? "") + (rows.map { " -y \($0)" } ?? "")
         request(["resize-pane -t \(pane.rawValue)\(size)"]) { _ in }
@@ -280,12 +262,11 @@ final class TmuxPaneSource: PaneSource {
         endAfterKeys = nil
         guard !isFinished, !isDown else { return }
         if closed.client == nil {
-            // The Client can end before tmux said that it attached. One that never did leaves keys that were for its
-            // screen, which only the human can place.
+            // A Client that never attached cannot give keys back to the Pane.
             request([Self.read(closed.option), "set-option -su \(closed.option)"]) { [weak self] replies in
                 guard let self, case .screenClient = waitsFor else { return }
                 waitsFor = nil
-                if replies.first.map({ Self.text($0.lines) }) ?? "" == "" { holdSteps() }
+                if replies.first.map({ Self.text($0.lines) }) ?? "" == "", let pane = target ?? active { dropDependentSteps(on: pane) }
                 askPlace()
             }
         } else {
@@ -316,7 +297,7 @@ final class TmuxPaneSource: PaneSource {
         request(keys: ["list-clients -F '#{?#{&&:\(isClient),#{!=:#{\(Self.endedOption)},#{client_name}}},there,}'",
                        "set-option -su @\(Self.returnTable)",
                        "if-shell -F '\(Self.inMode)' '' 'switch-client -c \(client) -T \(Self.returnTable)'",
-                       "send-keys -K -c \(client) -- " + keys.map(KeyOutbox.quote).joined(separator: " ")],
+                       "send-keys -K -c \(client) -- " + keys.map(KeyLane.quote).joined(separator: " ")],
                 thenAsk: ["display-message -p '#{?#{@\(Self.returnTable)},returned,}'",
                           "list-clients -F '#{?#{&&:\(isClient),#{&&:#{==:#{client_key_table},prefix},#{!=:\(Self.inMode),1}}},returned,}'"]
         ) { typed, answers in
@@ -365,6 +346,9 @@ final class TmuxPaneSource: PaneSource {
         link = .finished
         dropClient()
         steps = []
+        waiting = nil
+        waitsFor = nil
+        outbox.removeAll()
     }
 
     private func dropClient() {
@@ -458,9 +442,10 @@ final class TmuxPaneSource: PaneSource {
         if !isDown {
             link = .down(retry: nil)
             outbox.linkLost()
+            queueIncompleteSequence()
             // What waits goes behind the binding, as keys that tmux did not confirm.
             if case .window(let pane) = waitsFor { target = pane }
-            if case .screenKeys(let keys, _) = waitsFor { hold(.keys(keys)) }
+            if case .screenKeys(let input) = waitsFor { drop(input) }
             waitsFor = nil
             takeSteps()
             emit(.linkLost(reason: reason))
@@ -714,14 +699,15 @@ final class TmuxPaneSource: PaneSource {
             if wasDown { resume(marks) }
             active = pane
             apply(layout, zoomed: words[1] == "1")
-            reportHeld()
         }
     }
 
     /// Sends what did not arrive over the link that broke, before anything typed from now on.
     private func resume(_ marks: [PaneID: PaneMark]) {
+        queueIncompleteSequence()
         let result = outbox.afterBreak(marks, table: limits.contains(.noKeyTables) ? nil : keyTable, at: scheduler.now)
         result.burns.forEach { write($0) }
+        result.dropped.forEach { emit(.dropped($0)) }
         var pane: PaneID?
         for batch in result.send {
             // A click while the link was down: each key goes to the Pane that it was typed at.
@@ -781,14 +767,13 @@ final class TmuxPaneSource: PaneSource {
                 }
             case .input(let input, let pane, false, let time):
                 take(input, for: pane, at: time)
-            case .returned(let keys, let time):
-                if let pane = target ?? active { take(.keys(keys), for: pane, at: time) }
+            case .returned(let input, let time):
+                if let pane = target ?? active { take(input, for: pane, at: time) }
             case .select(let pane):
                 target = pane
                 makeActive(pane)
             }
         }
-        reportHeld()
     }
 
     private func makeActive(_ pane: PaneID) {
@@ -837,7 +822,7 @@ final class TmuxPaneSource: PaneSource {
         switch input {
         case .keys(let keys) where !limits.contains(.noKeyTables):
             for key in keys { type(key, into: pane, at: time) }
-        case .text:
+        case .text, .paste:
             // A paste must not end a sequence, and so become a command.
             waiting = nil
             put(input, into: pane, at: time)
@@ -886,18 +871,19 @@ final class TmuxPaneSource: PaneSource {
         if next != .waits("prefix"), let command = keyTable.opensTmuxScreen(key, table: table) {
             let keys = (waiting?.keys ?? []) + [key]
             waiting = nil
+            if isDown { return put(.keys(keys), into: pane, at: now) }
             if limits.contains(.noMenus), command.contains("display-menu") { return emit(.missing(.noMenus, version: version)) }
             // The screen before it is closed, and its Client ends.
             if screen != nil, !isDown {
                 waitsFor = .screenEnd
-                return steps.insert(.returned(keys, at: now), at: 0)
+                return steps.insert(.returned(.keys(keys), at: now), at: 0)
             }
             return emit(.screenCommand(command, pane: pane))
         }
         let keys = (waiting?.keys ?? []) + [key]
         if case .waits(let other) = next {
             if waiting == nil { readKeys() }
-            waiting = (keys, other, now)
+            waiting = (pane, keys, other, now)
             return
         }
         waiting = nil
@@ -908,15 +894,19 @@ final class TmuxPaneSource: PaneSource {
         put(.keys(keys), into: pane, at: now, repeatsBinding: repeats)
     }
 
-    private func put(_ input: PaneInput, into pane: PaneID, at time: Date, repeatsBinding: Bool = false) {
-        typedPanes.insert(pane)
-        outbox.put(input, for: pane, at: time, repeatsBinding: repeatsBinding).forEach { write($0) }
+    private func queueIncompleteSequence() {
+        guard let waiting else { return }
+        self.waiting = nil
+        _ = outbox.put(.keys(waiting.keys), for: waiting.pane, at: waiting.since, runsBinding: true)
     }
 
-    /// Whether a binding of tmux takes the Batch. Then tmux looks it up, and every other Batch goes to its Pane by name.
-    private func runsBinding(_ batch: KeyBatch) -> Bool {
-        guard !limits.contains(.noKeyTables), case .keys(let keys) = batch.input else { return false }
-        return keys.count > 1 || batch.repeatsBinding || keys.contains(where: keyTable.binds)
+    private func put(_ input: PaneInput, into pane: PaneID, at time: Date, repeatsBinding: Bool = false) {
+        var binding = false
+        if !limits.contains(.noKeyTables), case .keys(let keys) = input {
+            binding = keys.count > 1 || repeatsBinding || keys.contains(where: keyTable.binds)
+        }
+        let batches = outbox.put(input, for: pane, at: time, runsBinding: binding)
+        batches.forEach { write($0) }
     }
 
     /// Makes this client the one in use, as a key typed into it does: tmux gives a Window the size of that client, and
@@ -925,13 +915,13 @@ final class TmuxPaneSource: PaneSource {
     private static let marksInUse = "send-keys -K SecondClick11Border"
 
     private func write(_ batch: KeyBatch) {
-        if runsBinding(batch) { return write(binding: batch) }
+        if batch.runsBinding { return write(binding: batch) }
         var isMouse = false
         if case .mouse = batch.input { isMouse = true }
         let marks = isMouse || limits.contains(.noKeyTables) || keyTable.bindsAnyKey ? [] : [Self.marksInUse]
         request(marks + [outbox.line(for: batch, runsBinding: false)]) { [weak self] replies in
             guard let self, let last = replies.last else { return }
-            if last.ok { return answered(batch, last.lines) }
+            if last.ok { answered(batch, last.lines); return }
             // A command of the line failed, so its mark was not printed.
             request([outbox.markLine(batch.pane)]) { [weak self] replies in
                 self?.answered(batch, replies.last?.lines ?? [])
@@ -945,11 +935,17 @@ final class TmuxPaneSource: PaneSource {
         placeCount += 1
         let number = placeCount
         waitsFor = .place(number)
-        request(keys: [outbox.line(for: batch, runsBinding: true)], thenAsk: [Self.place, outbox.markLine(batch.pane)]) { [weak self] _, replies in
+        let command = outbox.line(for: batch, runsBinding: true)
+        request(keys: [command], thenAsk: [Self.place, outbox.markLine(batch.pane)]) { [weak self] typed, replies in
             guard let self else { return }
-            answered(batch, replies.last.flatMap { $0.ok ? $0.lines : nil } ?? [])
-            // tmux did not type the binding, so the keys after it wait behind it.
-            if outbox.held(on: batch.pane) != nil, case .place(number) = waitsFor { return settle(on: batch.pane) }
+            // A binding can close its Pane. The mark on the key line can still confirm it.
+            let mark = [replies.last, typed.last].compactMap { reply in
+                reply.flatMap { $0.ok ? $0.lines.last : nil }.flatMap { PaneMark(String(decoding: $0, as: UTF8.self)) }
+            }.first
+            let skipped = answered(batch, mark: mark)
+            if skipped, case .place(number) = waitsFor {
+                dropDependentSteps(on: batch.pane)
+            }
             arrive(number, replies.first)
         }
     }
@@ -961,33 +957,44 @@ final class TmuxPaneSource: PaneSource {
     private func typeIntoScreen(_ input: PaneInput, from pane: PaneID, at time: Date) {
         var keys: [TmuxKey] = switch input {
         case .keys(let keys): keys
-        case .text(let text): text.compactMap { TmuxKey(character: String($0)) }
+        case .text(let text), .paste(let text): text.compactMap { TmuxKey(character: String($0)) }
         case .mouse: []
         }
-        if isDown { return hold(.keys(keys)) }
+        if isDown { return drop(input) }
         guard let screen, let client = screen.client else {
             waitsFor = .screenClient
-            steps.insert(.input(.keys(keys), pane: pane, follows: true, at: time), at: 0)
+            steps.insert(.input(input, pane: pane, follows: true, at: time), at: 0)
             return
         }
         guard let first = keys.first else { return }
         // More keys than one can go together only when none of them closes a screen: a held arrow over a slow link.
+        var sent = input
         if keys.count > 1 {
-            steps.insert(.input(.keys(Array(keys.dropFirst())), pane: pane, follows: true, at: time), at: 0)
+            let rest: PaneInput
+            if case .paste(let text) = input {
+                let characters = text.filter { TmuxKey(character: String($0)) != nil }
+                sent = .paste(String(characters.prefix(1)))
+                rest = .paste(String(characters.dropFirst()))
+            } else {
+                rest = .keys(Array(keys.dropFirst()))
+                sent = .keys([first])
+            }
+            steps.insert(.input(rest, pane: pane, follows: true, at: time), at: 0)
             keys = [first]
         }
         while Self.moves.contains(first.name), case .input(.keys([first]), _, true, _) = steps.first {
             steps.removeFirst()
             keys.append(first)
         }
-        waitsFor = .screenKeys(keys, at: time)
+        if keys.count > 1 { sent = .keys(keys) }
+        waitsFor = .screenKeys(sent)
         press(keys.map(\.name), in: client) { [weak self] returned in
             guard let self, case .screenKeys = waitsFor else { return }
             waitsFor = nil
             endAfterKeys?()
             endAfterKeys = nil
             if returned {
-                steps.insert(.returned(keys, at: time), at: 0)
+                steps.insert(.returned(sent, at: time), at: 0)
                 askPlace()
             } else if screen == nil {
                 askPlace()
@@ -1000,38 +1007,48 @@ final class TmuxPaneSource: PaneSource {
 
     private static let moves: Set<String> = ["Up", "Down", "Left", "Right", "PPage", "NPage"]
 
-    /// Keys for a screen that nothing can say more about wait for the human.
-    private func hold(_ input: PaneInput) {
+    private func drop(_ input: PaneInput) {
         guard let pane = target ?? active else { return }
-        typedPanes.insert(pane)
-        outbox.hold(input, for: pane, at: scheduler.now)
+        KeyLane.notices(for: [input], on: pane).forEach { emit(.dropped($0)) }
     }
 
-    private func holdSteps() {
-        for case .input(let input, _, true, _) in steps { hold(input) }
-        steps.removeAll { if case .input(_, _, true, _) = $0 { true } else { false } }
-        reportHeld()
+    private func dropDependentSteps(on pane: PaneID) {
+        var lost: [PaneInput] = []
+        var follows = true
+        steps.removeAll { step in
+            guard follows else { return false }
+            switch step {
+            case .input(let input, pane, _, _):
+                lost.append(input)
+                return true
+            case .returned(let input, _) where target == pane:
+                lost.append(input)
+                return true
+            case .select: follows = false
+            default: break
+            }
+            return false
+        }
+        KeyLane.notices(for: lost, on: pane).forEach { emit(.dropped($0)) }
     }
 
-    private func write(_ burn: KeyOutbox.Burn) {
+    private func write(_ burn: KeyLane.Burn) {
         request([outbox.line(for: burn)]) { [weak self] replies in
             guard let mark = replies.last?.lines.last.flatMap({ PaneMark(String(decoding: $0, as: UTF8.self)) }) else { return }
             self?.outbox.saw([burn.pane: mark])
         }
     }
 
-    private func answered(_ batch: KeyBatch, _ lines: [Data]) {
-        outbox.answered(batch.number, on: batch.pane, mark: lines.last.flatMap { PaneMark(String(decoding: $0, as: UTF8.self)) })
-        reportHeld()
+    @discardableResult
+    private func answered(_ batch: KeyBatch, _ lines: [Data]) -> Bool {
+        answered(batch, mark: lines.last.flatMap { PaneMark(String(decoding: $0, as: UTF8.self)) })
     }
 
-    private func reportHeld() {
-        for pane in typedPanes {
-            let held = outbox.held(on: pane).map { HeldKeys(reason: $0.reason, inputs: $0.batches.map(\.input)) }
-            guard held != reportedHeld[pane] else { continue }
-            reportedHeld[pane] = held
-            emit(.held(pane, held))
-        }
+    private func answered(_ batch: KeyBatch, mark: PaneMark?) -> Bool {
+        let result = outbox.answered(batch.number, on: batch.pane, mark: mark)
+        result.burns.forEach { write($0) }
+        result.dropped.forEach { emit(.dropped($0)) }
+        return mark != nil && !result.dropped.isEmpty
     }
 
     private static func text(_ lines: [Data]) -> String {

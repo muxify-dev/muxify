@@ -17,8 +17,6 @@ final class FakePaneSource: PaneSource {
     func show(_ window: WindowID?, columns: Int, rows: Int) { sizes.append((window, columns, rows)) }
     func send(_ input: PaneInput, to pane: PaneID) { sent.append((input, pane)) }
     func select(_ pane: PaneID) { asked.append("select \(pane.rawValue)") }
-    func releaseHeld(_ pane: PaneID) { asked.append("release \(pane.rawValue)") }
-    func dropHeld(_ pane: PaneID) { asked.append("drop \(pane.rawValue)") }
     func resize(_ pane: PaneID, columns: Int?, rows: Int?) {
         asked.append("resize \(pane.rawValue) \(columns.map { "-x \($0)" } ?? "")\(rows.map { "-y \($0)" } ?? "")")
     }

@@ -81,12 +81,12 @@ extension TmuxPaneSourceTests {
         await eventually("no new client") { self.layouts == 2 && scheduler.pending == 0 }
         source.send(.text("z"), to: id)
         await expectTyped("az", in: "first")
-        XCTAssertNil(held(on: id))
+        XCTAssertNil(dropped(on: id))
         await eventually("the silent client stayed") { kill(client, 0) != 0 }
         XCTAssertFalse(log.contains { $0.contains("send-keys") }, "\(self.log)")
     }
 
-    func testAKeyThatASilentClientDidNotTypeWaitsForTheHumanAndIsTypedOnce() async throws {
+    func testAKeyThatASilentClientDidNotTypeExpires() async throws {
         let scheduler = VirtualScheduler()
         let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .input)
         makeSource(scheduler: scheduler, invocation: link.invocation(server))
@@ -97,10 +97,9 @@ extension TmuxPaneSourceTests {
         link.cut()
         source.send(.text("a"), to: id)
         scheduler.advance(by: .seconds(60))
-        await eventually("the key is not held") { self.held(on: id) == HeldKeys(reason: .tooOld, inputs: [.text("a")]) }
-        source.releaseHeld(id)
+        await eventually("no loss notice") { self.dropped(on: id) == .keys(1) }
         source.send(.text("z"), to: id)
-        await expectTyped("az", in: "first")
+        await expectTyped("z", in: "first")
     }
 
     /// A binding that runs a script holds back the answers, but not the output of the Panes.

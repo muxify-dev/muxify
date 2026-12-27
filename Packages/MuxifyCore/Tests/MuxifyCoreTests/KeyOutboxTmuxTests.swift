@@ -9,7 +9,7 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
     private var socket: String!
     private var binary: String!
     private var client: ControlClientUnderTest?
-    private var outbox = KeyOutbox(token: "test")
+    private var outbox = KeyLane(token: "test")
 
     override func setUpWithError() throws {
         binary = try requireTmux()
@@ -177,7 +177,7 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
         let first = try pane("first")
         let control = try attach()
         let late = put(keys("a"), for: first)
-        let replies = try control.run(outbox.line(for: KeyOutbox.Burn(pane: first, number: late.number)))
+        let replies = try control.run(outbox.line(for: KeyLane.Burn(pane: first, number: late.number)))
         XCTAssertEqual(replies.last.flatMap(PaneMark.init)?.number, late.number)
         try send(late)
         try send(put(keys("z"), for: first))
@@ -210,7 +210,7 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
         let first = try pane("first")
         _ = try attach()
         var all = ""
-        for text in texts + [String(repeating: "'\n$\\", count: KeyOutbox.textBytes / 4)] {
+        for text in texts + [String(repeating: "'\n$\\", count: KeyLane.textBytes / 4)] {
             let batch = put(.text(text), for: first)
             XCTAssertEqual(try send(batch)?.number, batch.number, text.debugDescription)
             all += text
@@ -245,7 +245,7 @@ final class KeyOutboxTmuxTests: DescriptorCheckedTestCase {
         keys.append(TmuxKey(character: " ", modifiers: .control)!)
         // One table per name, so a name that tmux reads as another key cannot hide it.
         let lines = keys.enumerated().map { index, key in
-            "bind-key -T names\(index) -- \(KeyOutbox.quote(key.name)) switch-client -T found"
+            "bind-key -T names\(index) -- \(KeyLane.quote(key.name)) switch-client -T found"
         }
         let script = directory.appendingPathComponent("bind.conf")
         try lines.joined(separator: "\n").write(to: script, atomically: true, encoding: .utf8)

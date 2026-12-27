@@ -8,7 +8,7 @@ extension TmuxPaneSourceTests {
         let (window, id) = try await startReader()
         await attach(window)
         let paste = "a 'b' \"c\" ; #{pane_id} $HOME ~ \\ %1 { }\nnext\tline\u{1b}é 漢 😀" + String(repeating: "'\n$\\", count: 1500)
-        source.send(.text(paste), to: id)
+        source.send(.paste(paste), to: id)
         source.send(.keys([key(.up), key(.enter), key("c", .control), key(.backspace)]), to: id)
         source.send(.mouse(Data("\u{1b}[<0;1;1M".utf8)), to: id)
         var expected = paste + "\u{1b}[A\r\u{3}\u{7f}\u{1b}[<0;1;1M"
@@ -97,7 +97,7 @@ extension TmuxPaneSourceTests {
         type([prefix, key("o")] + "hello".map { key(String($0)) } + [key(.up), key(.enter)], into: first)
         await expectTyped("hello\u{1b}[A\r", in: "second")
         await expectTyped("", in: "first")
-        XCTAssertNil(held(on: first))
+        XCTAssertNil(dropped(on: first))
     }
 
     func testKeysTypedRightAfterABindingThatWaitsOrChangesNothingOrFailsKeepTheirPaneAndOrder() async throws {
@@ -108,10 +108,10 @@ extension TmuxPaneSourceTests {
         await attach(window)
 
         type([key("a"), prefix, key("s"), key("b"), prefix, key("n"), key("c"), prefix, key("f"), key("d")], into: id)
-        source.send(.text("paste"), to: id)
+        source.send(.paste("paste"), to: id)
         await expectTyped("abcdpaste", in: "first")
         XCTAssertEqual(try value("#{@ran}"), "n")
-        XCTAssertNil(held(on: id))
+        XCTAssertNil(dropped(on: id))
     }
 
     func testKeysTypedRightAfterABindingGoToTheWindowOrThePaneThatItLeaves() async throws {
@@ -133,7 +133,7 @@ extension TmuxPaneSourceTests {
         type([key("b"), prefix, key("p"), key("c")], into: try XCTUnwrap(lastLayout?.active))
         await expectTyped("b", in: "new")
         await expectTyped("ac", in: "first")
-        XCTAssertNil(held(on: first))
+        XCTAssertNil(dropped(on: first))
     }
 
     func testAClickAfterABindingTakesTheKeysAfterItOnly() async throws {
@@ -149,7 +149,7 @@ extension TmuxPaneSourceTests {
         await expectTyped("b", in: "first")
     }
 
-    func testKeysAfterABindingWhoseAnswerNeverComesWaitBehindItWhenTheLinkBreaks() async throws {
+    func testKeysAfterABindingWhoseAnswerNeverComesAreDroppedWhenTheLinkBreaks() async throws {
         let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .input)
         makeSource(invocation: link.invocation(server))
         let (window, first) = try await startReader()
@@ -161,10 +161,7 @@ extension TmuxPaneSourceTests {
         type([prefix, key("o"), key("a"), key("b")], into: first)
         XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
 
-        await eventually("not held: \(String(describing: held(on: first)))") {
-            self.held(on: first) == HeldKeys(reason: .riskyKeys, inputs: [.keys([self.prefix, self.key("o")]),
-                                                                          .keys([self.key("a")]), .keys([self.key("b")])])
-        }
+        await eventually("no loss notice") { self.dropped(on: first) == .keys(4) }
         await expectTyped("", in: "second")
     }
 
@@ -187,7 +184,7 @@ extension TmuxPaneSourceTests {
         await expectTyped("12\u{1b}[A34", in: "first")
         XCTAssertEqual(try value("#{@marked}"), "1")
         try await eventually("a Client stayed") { try self.server.run(["list-clients"]).split(separator: "\n").count == 1 }
-        XCTAssertNil(held(on: id))
+        XCTAssertNil(dropped(on: id))
         XCTAssertFalse(try server.run(["show-options", "-s"]).contains("@muxify-screen"))
     }
 
@@ -220,15 +217,13 @@ extension TmuxPaneSourceTests {
         await expectTyped("", in: "first")
     }
 
-    func testKeysForAScreenWhoseClientNeverRanWaitForTheHuman() async throws {
+    func testKeysForAScreenWhoseClientNeverRanAreDropped() async throws {
         let (window, id) = try await startReader()
         openScreens { _ in CommandInvocation(executable: "/usr/bin/false", arguments: []) }
         await attach(window)
 
         type([prefix, key(":"), key("a"), key(.enter)], into: id)
-        await eventually("not held") {
-            self.held(on: id) == HeldKeys(reason: .notTyped, inputs: [.keys([self.key("a")]), .keys([self.key(.enter)])])
-        }
+        await eventually("no loss notice") { self.dropped(on: id) == .keys(2) }
         await expectTyped("", in: "first")
     }
 
@@ -247,7 +242,7 @@ extension TmuxPaneSourceTests {
         XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
         await eventually("the link is not lost") { self.linkLosses == 1 }
         type([key("x")], into: id)
-        XCTAssertEqual(held(on: id), HeldKeys(reason: .notTyped, inputs: [.keys([key("x")])]))
+        XCTAssertEqual(dropped(on: id), .keys(1))
         try server.run(["send-keys", "-t", id.rawValue, "q"])
         link.isUp = true
         try await eventually("the Client stayed", timeout: 15) {
@@ -340,7 +335,7 @@ extension TmuxPaneSourceTests {
         await expectTyped("two", in: "second")
     }
 
-    func testABindingForAPaneThatIsNotActiveIsHeldUntilSentOrDropped() async throws {
+    func testABindingForAPaneThatIsNotActiveIsDropped() async throws {
         let (window, first) = try await startReader()
         let second = try await splitReader("second")
         try server.run(["bind-key", "-n", "F5", "set-option", "-ga", "@ran", "f"])
@@ -348,23 +343,15 @@ extension TmuxPaneSourceTests {
         source.select(first)
 
         source.send(.keys([key(.function(5))]), to: second)
-        await eventually("not held") {
-            self.held(on: second) == HeldKeys(reason: .notTyped, inputs: [.keys([self.key(.function(5))])])
-        }
+        source.send(.text("a"), to: first)
+        await eventually("no loss notice") { self.dropped(on: second) == .keys(1) }
         XCTAssertEqual(try value("#{@ran}"), "")
-        source.releaseHeld(second)
-        await eventually("the binding did not run") { (try? self.value("#{@ran}")) == "f" }
-        XCTAssertNil(held(on: second))
-
-        source.select(first)
-        source.send(.keys([key(.function(5))]), to: second)
-        await eventually("not held") { self.held(on: second) != nil }
-        source.dropHeld(second)
-        XCTAssertNil(held(on: second))
         source.send(.text("!"), to: second)
         await expectTyped("!", in: "second")
-        await expectTyped("", in: "first")
-        XCTAssertEqual(try value("#{@ran}"), "f")
+        source.send(.text("b"), to: first)
+        await expectTyped("ab", in: "first")
+        XCTAssertNil(dropped(on: first))
+        XCTAssertEqual(try value("#{@ran}"), "")
     }
 
     func testKeysAndTextReachTheirPaneWhileAnotherIsActive() async throws {
@@ -376,7 +363,7 @@ extension TmuxPaneSourceTests {
         source.send(.keys([key("b")]), to: second)
         await expectTyped("ab", in: "second")
         await expectTyped("", in: "first")
-        XCTAssertNil(held(on: second))
+        XCTAssertNil(dropped(on: second))
     }
 
     func testTheClientThatTypesGivesTheWindowItsSize() async throws {
@@ -398,7 +385,7 @@ extension TmuxPaneSourceTests {
         await expectTyped(expected, in: "first")
     }
 
-    func testAKeyThatDidNotReachTmuxBeforeABreakArrivesOnceAndEnterWaits() async throws {
+    func testEnterDropsAllUnconfirmedKeysAfterABreak() async throws {
         let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .input)
         makeSource(invocation: link.invocation(server))
         let (window, id) = try await startReader()
@@ -411,11 +398,52 @@ extension TmuxPaneSourceTests {
         source.send(.keys([key(.enter)]), to: id)
         XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
 
-        await eventually("Enter was not held") { self.held(on: id) == HeldKeys(reason: .riskyKeys, inputs: [.keys([self.key(.enter)])]) }
-        await expectTyped("ab", in: "first")
+        await eventually("no loss notice") { self.dropped(on: id) == .keys(2) }
+        await expectTyped("a", in: "first")
         XCTAssertEqual(linkLosses, 1)
-        source.releaseHeld(id)
-        await expectTyped("ab\r", in: "first")
+        source.send(.text("z"), to: id)
+        await expectTyped("az", in: "first")
+    }
+
+    func testAPrefixAloneMakesTheUnconfirmedQueueUnsafe() async throws {
+        let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .input)
+        makeSource(invocation: link.invocation(server))
+        let (window, id) = try await startReader()
+        await attach(window)
+        link.cut()
+        type([key("a"), prefix], into: id)
+        XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
+        await eventually("no loss notice") { self.dropped(on: id) == .keys(2) }
+        type([key("z")], into: id)
+        await expectTyped("z", in: "first")
+    }
+
+    func testARemovedBindingNeverBecomesPlainTextAfterABreak() async throws {
+        let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .input)
+        makeSource(invocation: link.invocation(server))
+        let (window, id) = try await startReader()
+        try server.run(["bind-key", "-n", "x", "display-message", "one"])
+        await attach(window)
+        link.cut()
+        type([key("x")], into: id)
+        try server.run(["unbind-key", "-n", "x"])
+        XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
+        await eventually("no loss notice") { self.dropped(on: id) == .keys(1) }
+        source.send(.text("z"), to: id)
+        await expectTyped("z", in: "first")
+    }
+
+    func testAPlainPasteDoesNotGoAgainAfterABreak() async throws {
+        let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .input)
+        makeSource(invocation: link.invocation(server))
+        let (window, id) = try await startReader()
+        await attach(window)
+        link.cut()
+        source.send(.paste("abc"), to: id)
+        XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
+        await eventually("no paste notice") { self.dropped(on: id) == .paste }
+        source.send(.text("z"), to: id)
+        await expectTyped("z", in: "first")
     }
 
     func testAKeyThatTmuxTypedBeforeABreakIsNotTypedAgain() async throws {
@@ -432,7 +460,7 @@ extension TmuxPaneSourceTests {
         await eventually("no new client") { self.layouts == 2 }
         source.send(.text("z"), to: id)
         await expectTyped("a\rz", in: "first")
-        XCTAssertNil(held(on: id))
+        XCTAssertNil(dropped(on: id))
     }
 
     func testBreaksAtAnyMomentLoseNoKeyAndTypeNoneTwice() async throws {
@@ -450,7 +478,7 @@ extension TmuxPaneSourceTests {
             await eventually("no new client") { self.layouts == round + 2 }
         }
         await expectTyped(expected, in: "first")
-        XCTAssertNil(held(on: id))
+        XCTAssertNil(dropped(on: id))
     }
 
     func testKeysTypedWhileTheLinkIsDownGoWhenItIsUpAgain() async throws {
@@ -482,13 +510,11 @@ extension TmuxPaneSourceTests {
 
         link.isUp = true
         scheduler.advance(by: .milliseconds(1))
-        await expectTyped("ab", in: "first")
+        await expectTyped("a", in: "first")
         await expectTyped("x", in: "second")
-        await eventually("Enter was not held") { self.held(on: first)?.reason == .riskyKeys }
+        await eventually("no loss notice") { self.dropped(on: first) == .keys(2) }
         XCTAssertEqual(linkLosses, 1)
         XCTAssertEqual(try value("#{pane_id}"), second.rawValue)
-        source.releaseHeld(first)
-        await expectTyped("ab\r", in: "first")
     }
 
     func testKeysDroppedWhileTheLinkIsDownNeverArrive() async throws {
@@ -513,8 +539,7 @@ extension TmuxPaneSourceTests {
             if link.tries == tries { scheduler.advance(by: .seconds(1)) }
             return link.tries > tries
         }
-        await eventually("not held") { self.held(on: id) != nil }
-        source.dropHeld(id)
+        await eventually("no loss notice") { self.dropped(on: id) == .keys(1) }
         source.send(.text("z"), to: id)
         await expectTyped("z", in: "first")
     }
@@ -625,7 +650,6 @@ extension TmuxPaneSourceTests {
 
     func reading(_ name: String, in pane: PaneID) async throws {
         let ready = directory.appendingPathComponent("\(name).ready").path
-        // Also that the shell became `cat`: a key is held when the program changed under it.
         try await eventually("\(name) does not read yet") {
             try FileManager.default.fileExists(atPath: ready) && self.value("#{pane_current_command}", of: pane.rawValue) == "cat"
         }
@@ -711,7 +735,8 @@ extension TmuxPaneSourceTests {
         events.filter { if case .linkLost = $0 { true } else { false } }.count
     }
 
-    func held(on pane: PaneID) -> HeldKeys? {
-        events.reversed().lazy.compactMap { if case .held(pane, let held) = $0 { .some(held) } else { nil } }.first ?? nil
+    func dropped(on pane: PaneID) -> DroppedInput.What? {
+        for case .dropped(let input) in events.reversed() where input.pane == pane { return input.what }
+        return nil
     }
 }
