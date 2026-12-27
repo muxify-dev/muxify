@@ -346,8 +346,9 @@ class Sandbox:
         if self.app.exists():
             shutil.rmtree(self.app)
         shutil.copytree(app_source, self.app, symlinks=True)
-        if os.environ.get('MUXIFY_VERIFY_NATIVE_PANES') == '1':
-            self.turn_native_panes_on()
+        mode = os.environ.get('MUXIFY_VERIFY_NATIVE_PANES')
+        if mode in ('0', '1'):
+            self.set_native_panes(mode == '1')
         plist = str(self.app/'Contents/Info.plist')
         for key, value in [('CFBundleIdentifier', self.bundle_id), ('CFBundleName', 'MuxifyVerify-' + self.name)]:
             subprocess.run(['/usr/libexec/PlistBuddy', '-c', 'Set :%s %s' % (key, value), plist], check=True)
@@ -483,13 +484,14 @@ class Sandbox:
             time.sleep(.01)
         raise AssertionError('test driver timed out: %s' % (self.driver_dir/'command.json').read_text())
 
-    def turn_native_panes_on(self):
-        """Sets `ui.native_panes` in the run's Config, and keeps the rest of it. A check that writes the whole Config
-        again turns it off."""
+    def set_native_panes(self, enabled):
+        """Override only the Terminal setting in this run's Config."""
         path = self.root/'config/muxify/config.yaml'
         text = path.read_text() if path.exists() else ''
-        setting = '  native_panes: true\n'
-        if setting in text:
+        setting = '  native_panes: ' + ('true' if enabled else 'false') + '\n'
+        text, found = re.subn(r'(?m)^  native_panes:.*(?:\n|$)', setting, text, count=1)
+        if found:
+            path.write_text(text)
             return
         text, found = re.subn(r'(?m)^ui:[ \t]*\n', lambda match: match.group(0) + setting, text, count=1)
         path.write_text(text if found else text + ('' if text.endswith('\n') or not text else '\n') + 'ui:\n' + setting)

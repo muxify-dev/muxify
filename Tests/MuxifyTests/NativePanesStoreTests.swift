@@ -6,8 +6,8 @@ import XCTest
 /// How the store attaches a Terminal with native Panes.
 @MainActor
 final class NativePanesStoreTests: XCTestCase {
-    func testWithNativePanesOnTheTerminalGetsASourceForTheWindow() async throws {
-        let app = try AppHarness(self, config: "ui:\n  native_panes: true\n")
+    func testByDefaultTheTerminalGetsASourceForTheWindow() async throws {
+        let app = try AppHarness(self)
         let source = FakePaneSource()
         app.link.panes = source
         let session = app.tmux.newSession("work")
@@ -21,7 +21,7 @@ final class NativePanesStoreTests: XCTestCase {
     }
 
     func testWithNativePanesOffTheTerminalAttachesItsOwnClient() async throws {
-        let app = try AppHarness(self)
+        let app = try AppHarness(self, config: "ui:\n  native_panes: false\n")
         app.link.panes = FakePaneSource()
         _ = app.tmux.newSession("work")
         app.store.refresh()

@@ -146,7 +146,7 @@ exec /bin/sh -c "$command"
             if other != session:
                 self.s.tmux('kill-session', '-t', '=' + other)
         self.s.tmux('kill-window', '-t', window)
-        if os.environ.get('MUXIFY_VERIFY_NATIVE_PANES') == '1':
+        if os.environ.get('MUXIFY_VERIFY_NATIVE_PANES') != '0':
             wait(lambda: any(r.get('accessibilityValue') == stopped for r in self.s.rows()), 'the app does not show that tmux stopped')
             self.assertTrue(alive(self.s.pid), 'the end of the last Session closed Muxify')
             return

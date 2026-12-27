@@ -717,10 +717,10 @@ ui:
   native_panes: true
 ```
 
-On trial. The Terminal draws each tmux Pane in a terminal of its own, at the
-place that tmux gives it, instead of the one screen that tmux draws. The
-default is `false`. A change applies the next time a Terminal attaches, such
-as in a new App Window or after you quit Muxify.
+By default, the Terminal draws each tmux Pane in its own terminal at the
+position that tmux gives it. Set `native_panes: false` to let tmux draw one
+screen for the whole Window. A change applies the next time a Terminal
+attaches, such as in a new App Window or after you quit Muxify.
 
 With it on:
 

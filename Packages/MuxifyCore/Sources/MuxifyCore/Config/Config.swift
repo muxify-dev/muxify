@@ -275,7 +275,7 @@ public struct Config: Equatable {
     public var pulse = true
     /// `ui.native_panes`: the Terminal draws each tmux Pane in a Surface of its own, instead of the one screen that tmux
     /// draws. A change applies the next time a Terminal attaches.
-    public var nativePanes = false
+    public var nativePanes = true
     /// `ui.pane_controls`: the Pane under the pointer shows its Pane Controls.
     public var paneControls = true
     /// `ui.focus_marker`: a short line on the top edge of the side that has Focus, while the Terminal and the Browser
@@ -417,10 +417,10 @@ public struct Config: Equatable {
         #       wrap: true
         #   # false keeps every Working mark still.
         #   pulse: true
-        #   # On trial: true draws each tmux Pane in a terminal of its own, at the
+        #   # true draws each tmux Pane in a terminal of its own, at the
         #   # place that tmux gives it. A change applies the next time a Terminal
         #   # attaches.
-        #   native_panes: false
+        #   native_panes: true
         #   # false hides the buttons at the top right of the Pane under the pointer.
         #   pane_controls: true
         #   # A short line on the top edge of the Terminal or the Browser, whichever
