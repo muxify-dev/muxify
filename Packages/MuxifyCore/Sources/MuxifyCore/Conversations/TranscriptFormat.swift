@@ -23,6 +23,8 @@ enum TranscriptItem {
     case turnEnd(TurnSpan.End?, at: Date?, duration: TurnDuration = .elapsed)
     /// What a record says of the Agent's background tasks, or that the Agent wrote it. It makes no Entry.
     case task(TaskEvent)
+    /// The conversation went on in another process, under another id. Claude Code writes it when a session moves to the background.
+    case continued(at: Date?)
 
     enum TurnDuration {
         case recorded(Int?)
@@ -111,6 +113,7 @@ enum TranscriptFormat {
             }
         }
         if type == "attachment" { return claudeQueuedPrompt(record, &memory) }
+        if type == "continued-in" { return [.continued(at: date(record["timestamp"]))] }
         guard let type, type == "user" || type == "assistant" else {
             _ = keepHandback(record["origin"], in: &memory)
             return []

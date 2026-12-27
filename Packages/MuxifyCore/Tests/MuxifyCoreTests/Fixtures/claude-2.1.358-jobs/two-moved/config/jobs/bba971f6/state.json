@@ -1,0 +1,42 @@
+{
+  "state": "working",
+  "detail": "REPLY to: hello one",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "needs": "send a prompt to start",
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "template": "bg",
+  "respawnFlags": [
+    "--permission-mode",
+    "auto"
+  ],
+  "bgIsolation": "none",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/tmp/bgs/c-gtwo",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-key"
+  },
+  "sessionPermissionRules": {
+    "allow": [],
+    "deny": [],
+    "addDirs": [
+      "/tmp/bgs/work"
+    ]
+  },
+  "interactiveLineage": true,
+  "intent": "hello one",
+  "sessionId": "bba971f6-f2e9-4fa5-a40d-fe197b8e052f",
+  "resumeSessionId": "bba971f6-f2e9-4fa5-a40d-fe197b8e052f",
+  "daemonShort": "bba971f6",
+  "cwd": "/private/tmp/bgs/work",
+  "createdAt": "2026-12-27T21:21:34.893Z",
+  "updatedAt": "2026-12-27T21:21:34.893Z",
+  "firstTerminalAt": null,
+  "backend": "daemon",
+  "movedFromSessionId": "049c9421-3683-467e-b442-72be2b4e9af3"
+}

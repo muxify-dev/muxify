@@ -13,6 +13,7 @@ SCRIPT = ROOT / "extensions/claude/muxify-status.sh"
 CONVERSATION = "7b0c1d2e-0a1b-4c3d-8e4f-5a6b7c8d9e0f"
 TRANSCRIPT = f"/claude config/projects/-work-game/{CONVERSATION}.jsonl"
 OPTIONS = ["@muxify_agent", "@muxify_agent_status", "@muxify_agent_conversation", "@muxify_agent_transcript"]
+STARTED = "@muxify_agent_started"
 
 
 @unittest.skipUnless(shutil.which("jq") and shutil.which("tmux"), "Claude Code Extension requires jq and tmux")
@@ -71,6 +72,26 @@ class ClaudeExtensionTests(unittest.TestCase):
         self.assertEqual(self.options(), dict.fromkeys(OPTIONS, ""))
         for name in OPTIONS:
             self.assertEqual(self.tmux("show", "-p", "-t", self.pane, name).stdout, "", name)
+
+    def started(self):
+        return self.tmux("show", "-pv", "-t", self.pane, STARTED).stdout.strip()
+
+    def test_the_start_mark_is_the_time_of_the_session_start_and_goes_at_its_end(self):
+        before = int(time.time())
+        self.hook("SessionStart")
+        self.assertTrue(before <= int(self.started()) <= int(time.time()))
+        self.tmux("set", "-p", "-t", self.pane, STARTED, "1000")
+        self.hook("UserPromptSubmit")
+        self.assertEqual(self.started(), "1000", "an event does not move the start")
+        self.assertEqual(self.options()["@muxify_agent_status"], "working")
+        self.hook("SessionStart")
+        self.assertNotEqual(self.started(), "1000")
+        self.hook("SessionEnd")
+        self.assertEqual(self.started(), "")
+
+    def test_an_extension_installed_in_a_conversation_marks_the_start_at_the_next_event(self):
+        self.hook("Stop")
+        self.assertNotEqual(self.started(), "")
 
     def job_hook(self, event, job="59b909d2", **fields):
         """Runs the hook as Claude Code's daemon does: with a job, and without a Pane."""

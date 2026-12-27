@@ -20,6 +20,9 @@ struct TranscriptDecoder {
         return span
     }
 
+    /// When the conversation last went on under another id, if it did.
+    private(set) var continuedAt: Date?
+
     /// A decoder of the Transcript of `kind`. For OpenCode, whose export is one document, only `add` gives Entries. With
     /// `collectTasks` it keeps the task facts of the records for `takeTasks`.
     init(kind: AgentKind, collectTurnUpdates: Bool = false, collectTasks: Bool = false) {
@@ -61,6 +64,8 @@ struct TranscriptDecoder {
                     }
                 }
                 save(TurnSpan(turn: turn, started: span.started, ended: ended, durationMs: durationMs, end: outcome ?? span.end ?? .done))
+            case .continued(let at):
+                continuedAt = at ?? continuedAt
             case .task(let event):
                 tasks?.append(event)
             case .marker(let kind, let at):

@@ -1,0 +1,46 @@
+{
+  "state": "working",
+  "detail": "REPLY to: hello two",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "needs": "send a prompt to start",
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "template": "bg",
+  "respawnFlags": [
+    "--permission-mode",
+    "auto",
+    "--name",
+    "twin-happy-lighthouse"
+  ],
+  "bgIsolation": "none",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/tmp/bgs/c-gtwo",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-key"
+  },
+  "sessionPermissionRules": {
+    "allow": [],
+    "deny": [],
+    "addDirs": [
+      "/tmp/bgs/work"
+    ]
+  },
+  "interactiveLineage": true,
+  "intent": "hello two",
+  "sessionId": "22ba95e5-eb3b-49c9-bd3f-80679c227a34",
+  "resumeSessionId": "22ba95e5-eb3b-49c9-bd3f-80679c227a34",
+  "daemonShort": "22ba95e5",
+  "cwd": "/private/tmp/bgs/work",
+  "createdAt": "2026-12-27T21:21:38.155Z",
+  "updatedAt": "2026-12-27T21:21:44.007Z",
+  "firstTerminalAt": null,
+  "backend": "daemon",
+  "movedFromSessionId": "cfdb8829-0106-4ab7-adf3-ec344b7a701f",
+  "name": "twin-happy-lighthouse",
+  "nameSource": "collision"
+}

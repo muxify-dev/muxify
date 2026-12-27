@@ -64,6 +64,7 @@ enum ChatSendStop: Error, Equatable {
         case .blocked(.approval): "an Approval opened"
         case .blocked(.agentEnded): "the Agent ended"
         case .blocked(.starting): "the Agent is starting"
+        case .blocked(.adapterFailure(ConversationFeed.lostConversation)): "the conversation moved"
         case .blocked(.adapterFailure): "the Agent's Chat Adapter stopped"
         case .blocked(.waiting), .paneLeft: "the Chat View left the Pane"
         }

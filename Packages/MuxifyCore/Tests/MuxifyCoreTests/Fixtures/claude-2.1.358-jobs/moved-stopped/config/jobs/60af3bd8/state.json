@@ -1,0 +1,33 @@
+{
+  "state": "stopped",
+  "detail": "stopped",
+  "tempo": "idle",
+  "tokens": 5,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 412,
+  "linkScanPath": "/tmp/bgs/c-gmv/projects/-private-tmp-bgs-work/60af3bd8-3e93-4b98-8341-9e0b79a49c27.jsonl",
+  "template": "claude",
+  "respawnFlags": [
+    "--agent",
+    "claude",
+    "--permission-mode",
+    "auto"
+  ],
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/tmp/bgs/c-gmv",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-key"
+  },
+  "intent": "task alpha",
+  "sessionId": "60af3bd8-3e93-4b98-8341-9e0b79a49c27",
+  "resumeSessionId": "60af3bd8-3e93-4b98-8341-9e0b79a49c27",
+  "daemonShort": "60af3bd8",
+  "cliVersion": "2.1.358",
+  "cwd": "/private/tmp/bgs/work",
+  "createdAt": "2026-12-27T21:21:24.420Z",
+  "updatedAt": "2026-12-27T21:21:31.221Z",
+  "firstTerminalAt": "2026-12-27T21:21:31.221Z",
+  "originCwd": "/private/tmp/bgs/work",
+  "backend": "daemon",
+  "lastTerminalAt": "2026-12-27T21:21:31.221Z"
+}

@@ -180,6 +180,10 @@ public struct TmuxPane: Hashable {
     /// `@muxify_pending_start`: the command that Reopen left for the App Window to type once its Terminal shows the Pane's
     /// Window, empty when none waits (ADR 0136).
     public var pendingStart = ""
+    /// `@muxify_agent_started`: when the Agent's program began or resumed its conversation, from Claude Code's Extension.
+    public var agentStarted: Date?
+    /// Why a message typed into the Pane would not reach `agentConversation`. Not on the wire.
+    public var agentSendOff: AgentSendOff?
 
     /// The command and arguments of the Chat Adapter that the Agent names, or nil when the option is not a JSON array of
     /// non-empty strings. Muxify runs it with no shell and adds the conversation id as the last argument.
@@ -197,6 +201,15 @@ public struct TmuxPane: Hashable {
         if !Tmux.shellNames.contains(command) { return command }
         return Paths.fishStyle(path)
     }
+}
+
+/// Why a Pane of an Agent takes no message for its conversation.
+public enum AgentSendOff: Hashable, Sendable {
+    /// The Pane shows Claude Code's list of sessions, where a message starts another session. `agentConversation` goes on
+    /// in the background.
+    case agentList
+    /// The Pane shows a conversation that Muxify cannot tell, so `agentConversation` may be an old one.
+    case unknownConversation
 }
 
 public struct TmuxSnapshot {
@@ -326,6 +339,7 @@ public enum Tmux {
     public static let agentLauncherOption = "@muxify_agent_launcher"
     public static let agentAdapterOption = "@muxify_agent_adapter"
     /// Written by Muxify, not the Extension, before it types an Agent's command (ADR 0129).
+    public static let agentStartedOption = "@muxify_agent_started"
     public static let agentStartingOption = "@muxify_agent_starting"
     // Pane options any program writes, so Reopen starts it again (ADR 0116).
     public static let resumeCommandOption = "@muxify_resume_command"
@@ -459,7 +473,7 @@ public enum Tmux {
             "#{pane_index}", "#{pane_active}", paneFolder, "#{pane_title}", "#{pane_tty}", "#{\(agentTranscriptOption)}",
             "#{\(agentLauncherOption)}", "#{\(resumeCommandOption)}", "#{\(resumePIDOption)}", "#{\(agentAdapterOption)}",
             "#{\(agentStartingOption)}",
-            "#{\(pendingStartOption)}",
+            "#{\(pendingStartOption)}", "#{\(agentStartedOption)}",
         ].joined(separator: s) + lineEnd
 
         return [
@@ -518,7 +532,8 @@ public enum Tmux {
                     title: field(11), path: field(10), command: f[3],
                     agent: f[4], agentStatus: f[5], unread: f[6] == "1", agentConversation: field(7), agentTranscript: field(13), tty: field(12),
                     agentLauncher: field(14), resumeCommand: field(15), resumePID: field(16).trimmingCharacters(in: .whitespaces),
-                    agentAdapter: field(17), agentStarting: field(18), pendingStart: field(19)
+                    agentAdapter: field(17), agentStarting: field(18), pendingStart: field(19),
+                    agentStarted: Double(field(20)).map(Date.init(timeIntervalSince1970:))
                 ))
             } else if f.first == "S", f.count >= 2 {
                 serverID = f[1]

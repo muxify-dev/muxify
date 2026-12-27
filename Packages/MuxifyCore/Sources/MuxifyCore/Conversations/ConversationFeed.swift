@@ -107,6 +107,11 @@ public enum ConversationFeedError: Error, Equatable, LocalizedError {
 /// With approval folders it is also the watcher of ADR 0112 for its machine: a subscriber that takes Approvals makes it
 /// show the Pane's conversation, held (`watch`) or listed, and gets the open Approvals of that conversation.
 public final class ConversationFeed: @unchecked Sendable {
+    /// Why a chat stops when the Pane shows a conversation that Muxify cannot tell.
+    public static let lostConversation = "Conversation moved. Open the terminal."
+    /// How long the Host has to join a Pane to the background session that its conversation moved to.
+    static let moveGrace: TimeInterval = 2
+
     /// The most Entries a subscriber gets when it opens, or when its `after` is further behind.
     public static let openCount = 200
     /// The text of a pushed Entry is cut at this many UTF-8 bytes.
@@ -656,6 +661,8 @@ public final class ConversationFeed: @unchecked Sendable {
         /// What the subscriber follows now, and from what: the Pane's Agent, conversation and Status, and its recorded path.
         private var following: Following?
         private var tail: ConversationTail?
+        /// `isConversationLost`, as the last head told it.
+        private var conversationLost = false
         /// Set instead of `tail` while a Chat Adapter's process serves the conversation.
         private var adapter: AdapterFollow?
         private var observer = 0
@@ -685,6 +692,9 @@ public final class ConversationFeed: @unchecked Sendable {
             var recorded: String
             /// The Pane's phase is `starting`.
             var starting = false
+            var sendOff: AgentSendOff?
+            /// `TmuxPane.agentStarted`.
+            var started: Date?
         }
 
         fileprivate init(feed: ConversationFeed, target: ConversationTarget, resume: (after: Int, have: String)?, approvals: Bool,
@@ -741,7 +751,8 @@ public final class ConversationFeed: @unchecked Sendable {
                 case .starting(let start):
                     return Following(agent: start.kind, id: start.conversation, status: nil, recorded: "", starting: true)
                 case .running(let kind, let conversation):
-                    return Following(agent: kind, id: conversation, status: AgentStatus(rawValue: pane.agentStatus), recorded: pane.agentTranscript)
+                    return Following(agent: kind, id: conversation, status: AgentStatus(rawValue: pane.agentStatus), recorded: pane.agentTranscript,
+                                     sendOff: pane.agentSendOff, started: pane.agentStarted)
                 }
             }
         }
@@ -811,14 +822,35 @@ public final class ConversationFeed: @unchecked Sendable {
                       Folder.local(file.path) != tail.map { Folder.local($0.file.path) } {
                 return open(first: false, knownFile: file)
             }
-            if previous.status != wanted.status || previous.starting != wanted.starting { deliver([.head(head(count: count()))]) }
+            let wasLost = conversationLost
+            conversationLost = isConversationLost()
+            if previous.status != wanted.status || previous.starting != wanted.starting || wasLost != conversationLost {
+                deliver([.head(head(count: count()))])
+            }
+        }
+
+        /// Whether the Pane shows another conversation than the one that is followed, and Muxify cannot tell which. The Host
+        /// says so, or the Transcript does: the conversation went on under another id after the Pane's program started. A
+        /// record from before the start is of an earlier run, which the user resumed.
+        ///
+        /// Claude Code writes the record at the move, a moment before the Host can join the Pane to the background session,
+        /// so a new record counts only after `ConversationFeed.moveGrace`.
+        private func isConversationLost() -> Bool {
+            if following?.sendOff == .unknownConversation { return true }
+            // The start mark has whole seconds.
+            guard let started = following?.started, let moved = tail?.sync({ $0.continuedAt }), moved >= started.addingTimeInterval(1) else { return false }
+            let wait = moved.addingTimeInterval(ConversationFeed.moveGrace).timeIntervalSinceNow
+            guard wait > 0 else { return true }
+            queue.asyncAfter(deadline: .now() + min(wait, ConversationFeed.moveGrace)) { [weak self] in self?.refresh() }
+            return false
         }
 
         private func count() -> Int { adapter?.count ?? tail?.sync { $0.entries.count } ?? 0 }
 
         private func head(count: Int) -> ConversationHead {
             ConversationHead(agent: following?.agent, id: following?.id, count: count, status: following?.status,
-                             approvals: approvals.map(\.approval.id) + questions.map(\.id), starting: following?.starting ?? false)
+                             approvals: approvals.map(\.approval.id) + questions.map(\.id),
+                             adapterFailure: conversationLost ? ConversationFeed.lostConversation : nil, starting: following?.starting ?? false)
         }
 
         private func detach() {
@@ -849,12 +881,14 @@ public final class ConversationFeed: @unchecked Sendable {
             guard let current, let kind = current.agent, let file = knownFile ?? file(of: current) else {
                 approvals = []
                 questions = []
+                conversationLost = isConversationLost()
                 let opened = approved(offers, entries: [])
                 deliver([.head(head(count: 0))] + opened.map(ConversationItem.approval))
                 return
             }
             let tail = feed.acquire(file: file, kind: kind, conversation: current.id)
             self.tail = tail
+            conversationLost = isConversationLost()
             let generation = generation
             observer = tail.observe { [weak self] change in
                 guard let self else { return }
@@ -1011,6 +1045,7 @@ public final class ConversationFeed: @unchecked Sendable {
             }
             let turns = takesTurnSpans && change.revision > openedAtRevision ? change.turns : []
             if !sent.isEmpty || !turns.isEmpty { deliver(sent, turns: turns) }
+            if change.continued { refresh() }
         }
 
         // MARK: Approvals

@@ -1,0 +1,42 @@
+{
+  "state": "working",
+  "detail": "REPLY to: hello one",
+  "tempo": "blocked",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": []
+  },
+  "needs": "send a prompt to start",
+  "output": null,
+  "children": null,
+  "linkScanOffset": 0,
+  "template": "bg",
+  "respawnFlags": [
+    "--permission-mode",
+    "auto"
+  ],
+  "bgIsolation": "none",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/tmp/bgs/c-gold",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-key"
+  },
+  "sessionPermissionRules": {
+    "allow": [],
+    "deny": [],
+    "addDirs": [
+      "/tmp/bgs/work"
+    ]
+  },
+  "interactiveLineage": true,
+  "intent": "hello one",
+  "sessionId": "51a3ad86-9beb-40d2-bb42-5c75a941eac5",
+  "resumeSessionId": "51a3ad86-9beb-40d2-bb42-5c75a941eac5",
+  "daemonShort": "51a3ad86",
+  "cwd": "/private/tmp/bgs/work",
+  "createdAt": "2026-12-27T21:21:36.062Z",
+  "updatedAt": "2026-12-27T21:21:36.062Z",
+  "firstTerminalAt": null,
+  "backend": "daemon",
+  "movedFromSessionId": "fc443038-1eb1-4bc7-991d-4f883e0f1ca2"
+}

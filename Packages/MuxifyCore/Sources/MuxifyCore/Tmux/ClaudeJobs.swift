@@ -8,9 +8,11 @@ import Foundation
 enum ClaudeJobs {
     /// What one Pane shows.
     enum Shown: Equatable {
-        /// No job: the Pane's marks are right.
-        case own
         case job(String)
+        /// Claude Code's list of sessions. `moved` is the job that the Pane's own conversation became.
+        case agentList(moved: String)
+        /// A job, but the files do not say which one.
+        case unknown
     }
 
     // MARK: - Reading
@@ -38,8 +40,9 @@ enum ClaudeJobs {
         grep -hs '"job":"' "$@" /dev/null | sed 's/^/J\(s)report\(s)/'
         set --
         for id in $ids; do set -- "$@" "jobs/$id/state.json"; done
-        grep -Hos '"linkScanPath": *"[^"]*"' "$@" /dev/null |
-            sed -n 's/^jobs\\/\\([0-9a-f]*\\)\\/state.json:"linkScanPath": *"\\(.*\\)"$/J\(s)transcript\(s)\\1\(s)\\2/p'
+        grep -Hos -e '"linkScanPath": *"[^"]*"' -e '"movedFromSessionId": *"[^"]*"' "$@" /dev/null | sed -n \\
+            -e 's/^jobs\\/\\([0-9a-f]*\\)\\/state.json:"linkScanPath": *"\\(.*\\)"$/J\(s)transcript\(s)\\1\(s)\\2/p' \\
+            -e 's/^jobs\\/\\([0-9a-f]*\\)\\/state.json:"movedFromSessionId": *"\\(.*\\)"$/J\(s)from\(s)\\1\(s)\\2/p'
     done
     """
     private static let s = Tmux.separator
@@ -75,17 +78,32 @@ enum ClaudeJobs {
             let sessionId: String
             var kind: String?
             var jobId: String?
+            /// In a terminal: the job that its own conversation became.
+            var parkedJobId: String?
+            var name: String?
+            /// True while no terminal shows the job.
+            var unwatched: Bool?
+            /// The folder that the file is in.
+            var config = ""
+
+            private enum CodingKeys: String, CodingKey { case pid, sessionId, kind, jobId, parkedJobId, name, unwatched }
         }
 
         var processes: [Process] = []
         /// The jobs that run, by job.
         var jobs: [String: Session] = [:]
+        /// The programs in terminals whose own conversation became a job, by pid.
+        var moved: [Int32: Session] = [:]
+        /// The config folder of each program in a terminal that shows a job now, by pid.
+        var showing: [Int32: String] = [:]
         var reports: [String: AgentReport] = [:]
         /// The last Transcript of a job, also after it stopped.
         var transcripts: [String: String] = [:]
+        /// The conversation that a job was, by job. Claude Code keeps this until the job's first own message, and writes the
+        /// job's Transcript only then.
+        var origins: [String: String] = [:]
         /// Paths whose change can change the answer.
         var folders: [String] = []
-        var sessionPaths: [String: String] = [:]
         var reportsFolder = ""
 
         init(_ lines: [String]) {
@@ -106,10 +124,15 @@ enum ClaudeJobs {
                     processes.append(Process(pid: pid, tty: words[1],
                                              attach: words.count >= 5 && words[3] == "attach" ? String(words[4].prefix(8)) : nil))
                 case "session":
-                    guard let session: Session = decode(rest), session.kind == "bg", let job = session.jobId else { continue }
-                    jobs[job] = session
-                    sessionPaths[job] = config + "/sessions/\(session.pid).json"
+                    guard var session: Session = decode(rest) else { continue }
+                    session.config = config
+                    if session.kind == "bg", let job = session.jobId { jobs[job] = session }
+                    if session.parkedJobId != nil { moved[session.pid] = session }
+                case "attached":
+                    struct Attached: Decodable { let pid: Int32 }
+                    if let attached: Attached = decode(rest) { showing[attached.pid] = config }
                 case "transcript" where parts.count == 3: transcripts[parts[1]] = parts[2]
+                case "from" where parts.count == 3: origins[parts[1]] = parts[2]
                 case "report":
                     if let report = AgentReports.parse([rest]).first, let job = report.job { reports[job] = report }
                 default: continue
@@ -127,6 +150,14 @@ enum ClaudeJobs {
             return (id, paths.first { $0.hasSuffix("/\(id).jsonl") } ?? "")
         }
 
+        /// The conversation that `job` was, while the job has no message, and so no Transcript, of its own. A session id starts
+        /// with the job's, but not after `/clear`.
+        func origin(of job: String) -> (id: String, transcript: String)? {
+            guard let origin = origins[job], UUID(uuidString: origin) != nil, jobs[job]?.sessionId.hasPrefix(job) != false else { return nil }
+            let folder = reports[job]?.transcript.map { ($0 as NSString).deletingLastPathComponent } ?? ""
+            return (origin, folder.isEmpty ? "" : folder + "/\(origin).jsonl")
+        }
+
         /// The report of `job`, unless it is still about an earlier conversation.
         func report(of job: String, conversation: String) -> AgentReport? {
             reports[job].flatMap { $0.conversation == conversation ? $0 : nil }
@@ -135,32 +166,100 @@ enum ClaudeJobs {
 
     // MARK: - The join
 
-    static func shown(in pane: TmuxPane, files: Files) -> Shown {
-        let tty = PaneCommandLines.name(of: pane.tty)
-        guard isCandidate(pane), let process = files.processes.first(where: { $0.tty == tty }) else { return .own }
-        if let job = process.attach { return .job(job) }
-        return .own
+    /// What each Pane shows, by its index. A Pane that is not in the answer shows its own conversation.
+    ///
+    /// Claude Code names the job of `claude attach` in the command line. For the others it says only that a terminal shows a
+    /// job, and which jobs a terminal shows. One such job is the answer for every Pane. With several, the Pane's title names
+    /// the job, and one Pane and one job that are left belong together.
+    static func shown(in panes: [TmuxPane], files: Files) -> [Int: Shown] {
+        var answer: [Int: Shown] = [:]
+        var open: [Int: [Files.Session]] = [:]
+        for (index, pane) in panes.enumerated() where isCandidate(pane) {
+            let tty = PaneCommandLines.name(of: pane.tty)
+            guard let process = files.processes.first(where: { $0.tty == tty }) else { continue }
+            if let job = process.attach {
+                answer[index] = .job(job)
+            } else if let config = files.showing[process.pid] {
+                open[index] = files.jobs.values.filter { $0.config == config && $0.unwatched != true }
+            } else if let own = files.moved[process.pid], let job = own.parkedJobId {
+                if pane.title.contains(listTitle) {
+                    answer[index] = .agentList(moved: job)
+                } else {
+                    // The title changes some 30 ms before the file that says that the terminal shows a job.
+                    let named = files.jobs.values.filter { $0.config == own.config && names($0, title: pane.title) }
+                    answer[index] = named.count == 1 ? .job(named[0].jobId ?? "") : .unknown
+                }
+            }
+        }
+        for (index, jobs) in open {
+            let named = jobs.count == 1 ? jobs : jobs.filter { names($0, title: panes[index].title) }
+            if named.count == 1, let job = named[0].jobId { answer[index] = .job(job) }
+        }
+        let left = open.keys.filter { answer[$0] == nil }
+        let taken = answer.values.compactMap { if case .job(let job) = $0 { job } else { nil } }
+        for index in left {
+            let free = (open[index] ?? []).compactMap(\.jobId).filter { !taken.contains($0) }
+            answer[index] = left.count == 1 && free.count == 1 ? .job(free[0]) : .unknown
+        }
+        return answer
+    }
+
+    /// The title of the list, after `2 awaiting input · ` when jobs wait.
+    private static let listTitle = "claude agents"
+
+    /// Whether `title` is the job's name. Claude Code cuts a long name and ends it with `…`.
+    private static func names(_ job: Files.Session, title: String) -> Bool {
+        guard let name = job.name, !name.isEmpty, let shown = Tmux.label(fromPaneTitle: title) else { return false }
+        return shown == name || (shown.hasSuffix("…") && name.hasPrefix(shown.dropLast()))
     }
 
     /// Gives each Pane the conversation, Transcript and Status of the job that it shows, as if the job's hook had marked
     /// it. A Pane keeps its own Launcher: the daemon starts every job with the environment of its own first start.
     static func apply(_ files: Files, to snapshot: inout TmuxSnapshot) {
-        var paths = files.folders
-        for index in snapshot.panes.indices {
-            guard case .job(let job) = shown(in: snapshot.panes[index], files: files) else { continue }
-            paths += [files.sessionPaths[job], files.reportsFolder + "/\(job).json"].compactMap { $0 }
-            guard let conversation = files.conversation(of: job) else { continue }
-            let report = files.report(of: job, conversation: conversation.id)
-            snapshot.panes[index].agent = AgentKind.claude.rawValue
-            snapshot.panes[index].agentStatus = report?.statusMark ?? ""
-            snapshot.panes[index].agentConversation = conversation.id
-            snapshot.panes[index].agentTranscript = conversation.transcript
-            if snapshot.panes[index].agentLauncher.isEmpty { snapshot.panes[index].agentLauncher = report?.launcher ?? "" }
+        let shown = shown(in: snapshot.panes, files: files)
+        var jobs = Set<String>()
+        for (index, shown) in shown {
+            switch shown {
+            case .unknown: lose(&snapshot.panes[index])
+            case .job(let job):
+                jobs.insert(job)
+                join(&snapshot.panes[index], to: job, files: files)
+            case .agentList(let job):
+                jobs.insert(job)
+                join(&snapshot.panes[index], to: job, files: files)
+                if snapshot.panes[index].agentSendOff == nil { snapshot.panes[index].agentSendOff = .agentList }
+            }
             let pane = snapshot.panes[index]
             for window in snapshot.windows.indices where snapshot.windows[window].activePaneID == pane.id {
                 snapshot.windows[window].agent = pane.agent
             }
         }
-        snapshot.agentFiles = paths
+        // A new job gets its name a second or two after a Pane shows it, so every job that a terminal shows can matter.
+        let sessions = shown.isEmpty ? [] : files.jobs.values.filter { $0.unwatched != true || jobs.contains($0.jobId ?? "") }
+        snapshot.agentFiles = files.folders + sessions.map { $0.config + "/sessions/\($0.pid).json" }.sorted()
+            + jobs.sorted().map { files.reportsFolder + "/\($0).json" }
+            + jobs.filter { files.origins[$0] != nil }.sorted().compactMap { job in
+                files.jobs[job].map { $0.config + "/jobs/\(job)/state.json" }
+            }
+    }
+
+    private static func join(_ pane: inout TmuxPane, to job: String, files: Files) {
+        let origin = files.origin(of: job)
+        guard let conversation = origin ?? files.conversation(of: job) else { return lose(&pane) }
+        let report = origin == nil ? files.report(of: job, conversation: conversation.id) : files.reports[job]
+        // A conversation that only moved has the Status that it had.
+        let status = origin?.id == pane.agentConversation ? pane.agentStatus : ""
+        pane.agent = AgentKind.claude.rawValue
+        pane.agentStatus = report?.status == nil ? status : report?.statusMark ?? ""
+        pane.agentConversation = conversation.id
+        pane.agentTranscript = conversation.transcript
+        if pane.agentLauncher.isEmpty { pane.agentLauncher = report?.launcher ?? "" }
+        // The mark is about the start of the Pane's own conversation.
+        pane.agentStarted = nil
+    }
+
+    private static func lose(_ pane: inout TmuxPane) {
+        pane.agentStatus = ""
+        pane.agentSendOff = .unknownConversation
     }
 }

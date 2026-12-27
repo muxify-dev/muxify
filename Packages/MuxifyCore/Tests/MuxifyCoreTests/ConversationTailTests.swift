@@ -504,6 +504,66 @@ final class ConversationFeedTests: XCTestCase {
         eventually("the new shell") { received.tasks.last == [BackgroundTask(id: "bsh2", owner: "a1", kind: .shell, title: "make test")] }
     }
 
+    /// What Claude Code appends when a session moves to the background, at `at`.
+    private func moved(_ at: Date) -> String {
+        ClaudeFile.stamped(#"{"type":"continued-in","sessionId":"old","continuedInSessionId":"new"}"# + "\n", at)
+    }
+
+    private func snapshot(_ id: String, _ file: ClaudeFile, started: Date?, sendOff: AgentSendOff? = nil) -> TmuxSnapshot {
+        var snapshot = snapshot(conversation: id, file: file, status: "done")
+        snapshot.panes[0].agentStarted = started
+        snapshot.panes[0].agentSendOff = sendOff
+        return snapshot
+    }
+
+    func testAConversationThatMovedAfterThePanesStartSaysSoWhenTheHostCannotFollowIt() throws {
+        let file = transcript("c-m1")
+        try file.append(ClaudeFile.exchange(2))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot("c-m1", file, started: Date().addingTimeInterval(-60)))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the open") { received.entries.count == 2 }
+        XCTAssertNil(received.heads.last?.adapterFailure)
+
+        let at = Date()
+        try file.append(moved(at))
+        eventually("the head says that the conversation moved") { received.heads.last?.adapterFailure == ConversationFeed.lostConversation }
+        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(at), ConversationFeed.moveGrace - 0.1, "the Host had no time to join the Pane")
+
+        // The user starts the old conversation again in this Pane: the record is now of an earlier run.
+        feed.update(snapshot("c-m1", file, started: Date().addingTimeInterval(1)))
+        eventually("the chat is live again") { received.heads.last.map { $0.adapterFailure == nil } == true }
+    }
+
+    func testARecordOfAnEarlierRunAndAPaneWithNoStartMarkLeaveTheChatLive() throws {
+        for (id, started) in [("c-m2", Date()), ("c-m3", nil)] {
+            let file = transcript(id)
+            try file.append(ClaudeFile.exchange(2) + moved(Date().addingTimeInterval(-3600)))
+            let feed = ConversationFeed(roots: roots)
+            feed.update(snapshot(id, file, started: started))
+            let (subscription, received) = subscribe(feed)
+            defer { subscription.cancel() }
+            eventually("the open of \(id)") { received.entries.count == 2 }
+            XCTAssertEqual(received.heads.map(\.adapterFailure), [nil], id)
+        }
+    }
+
+    func testAPaneThatShowsAnUnknownConversationSaysSoUntilTheHostKnowsIt() throws {
+        let file = transcript("c-m4")
+        try file.append(ClaudeFile.exchange(2))
+        let feed = ConversationFeed(roots: roots)
+        feed.update(snapshot("c-m4", file, started: nil, sendOff: .unknownConversation))
+        let (subscription, received) = subscribe(feed)
+        defer { subscription.cancel() }
+        eventually("the open") { received.heads.first?.adapterFailure == ConversationFeed.lostConversation }
+
+        let next = transcript("c-m5")
+        try next.append(ClaudeFile.exchange(4))
+        feed.update(snapshot("c-m5", next, started: nil))
+        eventually("the new conversation") { received.heads.last.map { $0.id == "c-m5" && $0.adapterFailure == nil && $0.count == 4 } == true }
+    }
+
     func testTheTasksOfASubagentUnderAKilledSubagentLeaveTheListToo() throws {
         let t0 = Date(timeIntervalSince1970: 1_800_000_000)
         let (parent, child) = try launched("c-t5", at: t0)

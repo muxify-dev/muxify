@@ -1,0 +1,38 @@
+{
+  "state": "working",
+  "detail": "REPLY to: task alpha",
+  "tempo": "idle",
+  "inFlight": {
+    "tasks": 0,
+    "queued": 0,
+    "kinds": [],
+    "drainableMonitors": 0
+  },
+  "tokens": 5,
+  "output": null,
+  "children": null,
+  "linkScanOffset": 412,
+  "linkScanPath": "/tmp/bgs/c-gmv/projects/-private-tmp-bgs-work/60af3bd8-3e93-4b98-8341-9e0b79a49c27.jsonl",
+  "template": "claude",
+  "respawnFlags": [
+    "--agent",
+    "claude",
+    "--permission-mode",
+    "auto"
+  ],
+  "intent": "task alpha",
+  "sessionId": "60af3bd8-3e93-4b98-8341-9e0b79a49c27",
+  "resumeSessionId": "60af3bd8-3e93-4b98-8341-9e0b79a49c27",
+  "daemonShort": "60af3bd8",
+  "cliVersion": "2.1.358",
+  "cwd": "/private/tmp/bgs/work",
+  "originCwd": "/private/tmp/bgs/work",
+  "providerEnv": {
+    "CLAUDE_CONFIG_DIR": "/tmp/bgs/c-gmv",
+    "CLAUDE_BG_SESSION_CREDENTIAL": "env-key"
+  },
+  "backend": "daemon",
+  "createdAt": "2026-12-27T21:21:24.420Z",
+  "updatedAt": "2026-12-27T21:21:24.522Z",
+  "firstTerminalAt": null
+}
