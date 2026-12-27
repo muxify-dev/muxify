@@ -5,6 +5,33 @@ public enum LoadingAnimation: CaseIterable, Sendable {
     case typed, light, settling
     public static let columns = 34, rows = 13
 
+    public static let firstPassMilliseconds = 400
+
+    /// Finish the first stroke one 50 ms frame before the cover can leave. Later loops keep their usual speed.
+    public func presentationFrame(at time: Duration, columns: Int, rows: Int) -> String {
+        let compact = columns < Self.columns || rows < Self.rows
+        let end: Int
+        switch self {
+        case .typed: end = compact ? 1500 : 2000
+        case .light: end = compact ? 1430 : 2300
+        case .settling: end = 1700
+        }
+        let ms = Self.milliseconds(time)
+        let stroke = Self.firstPassMilliseconds - 50
+        let position = ms < stroke ? ms * end / stroke : end + max(0, ms - Self.firstPassMilliseconds)
+        let time = Duration.milliseconds(position)
+        let picture = frame(at: time, columns: columns, rows: rows)
+        guard self == .typed, !picture.isEmpty else { return picture }
+        // Keep the entire shape visible even when the cursor has only drawn the first cell.
+        if compact {
+            let width = min(columns, Self.message.count + 1)
+            return picture.padding(toLength: width, withPad: "░", startingAt: 0)
+        }
+        var grid = Array(picture)
+        for cell in Self.cells where grid[cell.offset] == " " { grid[cell.offset] = "░" }
+        return String(grid)
+    }
+
     public static func pick(using random: inout some RandomNumberGenerator) -> Self {
         allCases.randomElement(using: &random)!
     }

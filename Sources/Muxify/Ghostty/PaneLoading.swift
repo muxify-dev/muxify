@@ -9,6 +9,17 @@ final class PaneLoading: NSView {
         let animation: LoadingAnimation
         let scheduler: any Scheduler
         private var start: Date?
+        private let visible = NSHashTable<PaneLoading>.weakObjects()
+
+        func moved(_ view: PaneLoading) {
+            if view.window == nil { visible.remove(view) } else { visible.add(view) }
+            if visible.allObjects.isEmpty { start = nil }
+        }
+
+        var remaining: Duration {
+            guard start != nil else { return .zero }
+            return max(.zero, .milliseconds(LoadingAnimation.firstPassMilliseconds) - elapsed)
+        }
 
         init(scheduler: any Scheduler) {
             self.scheduler = scheduler
@@ -45,6 +56,7 @@ final class PaneLoading: NSView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        sequence.moved(self)
         tick?.cancel()
         if window != nil { step() }
     }
@@ -62,7 +74,15 @@ final class PaneLoading: NSView {
         if hasNotice, columns < LoadingAnimation.columns || rows < LoadingAnimation.rows { return "" }
         let time = sequence.elapsed
         return reduced ? LoadingAnimation.still(at: time, columns: columns, rows: rows)
-            : sequence.animation.frame(at: time, columns: columns, rows: rows)
+            : sequence.animation.presentationFrame(at: time, columns: columns, rows: rows)
+    }
+
+    func drawingRect(for text: String) -> CGRect {
+        let cell = ("M" as NSString).size(withAttributes: [.font: font])
+        let logo = text.contains("\n")
+        let width = CGFloat(logo ? LoadingAnimation.columns : text.count) * cell.width
+        let height = CGFloat(logo ? LoadingAnimation.rows : 1) * ceil(cell.height)
+        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -71,8 +91,6 @@ final class PaneLoading: NSView {
         bounds.fill()
         let frame = text(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) as NSString
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: theme?.foreground ?? NSColor.labelColor]
-        let size = frame.size(withAttributes: attributes)
-        frame.draw(at: CGPoint(x: floor(bounds.midX - size.width / 2), y: floor(bounds.midY - size.height / 2)),
-                   withAttributes: attributes)
+        frame.draw(at: drawingRect(for: frame as String).origin, withAttributes: attributes)
     }
 }
