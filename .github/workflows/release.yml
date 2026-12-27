@@ -75,13 +75,14 @@ jobs:
           key: compilation-cache-debug-macos-26-arm64-xcode-26.6-${{ github.run_id }}
           restore-keys: compilation-cache-debug-macos-26-arm64-xcode-26.6-
 
-      - name: Test release tooling
-        run: python3 -m unittest discover -s Tests/ReleaseTests -v
-
       - name: Prepare dependencies
         run: |
           brew install tmux ripgrep
           make setup
+
+      # After Prepare dependencies: without ripgrep the lints' own tests skip.
+      - name: Test release tooling
+        run: python3 -m unittest discover -s Tests/ReleaseTests -v
 
       # The scripts' half of make test runs in the test-scripts job, at the same time.
       - name: Test Muxify

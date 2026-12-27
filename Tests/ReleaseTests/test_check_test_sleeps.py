@@ -8,7 +8,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 SUPPORT = "Packages/MuxifyCore/Sources/MuxifyTestSupport"
-FOLDERS = ["Tests/MuxifyTests", "Tests/MuxifyCLITests", "Packages/MuxifyCore/Tests/MuxifyCoreTests", SUPPORT]
+FOLDERS = ["Tests/MuxifyTests", "Tests/MuxifyCLITests", "Packages/MuxifyCore/Tests/MuxifyCoreTests",
+           "Packages/MuxifyPanes/Tests", SUPPORT]
 
 # One unmarked fixed sleep of each kind the lint knows.
 SLEEPS = [
