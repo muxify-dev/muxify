@@ -159,7 +159,11 @@ class ClientTerminal(unittest.TestCase):
         wait(lambda: str(path) in sandbox.tmux('capture-pane', '-p', '-J', '-t', right),
              lambda: 'the drop did not reach the active Pane: ' + sandbox.tmux('capture-pane', '-p', '-J', '-t', right))
 
-        sandbox.act('type', text='\rtyped-in-pane\r')
+        # Under load, `cat` prints the path after the tty shows the first keys that follow Return, and splits their line.
+        sandbox.act('type', text='\r')
+        wait(lambda: sandbox.tmux('capture-pane', '-p', '-J', '-t', right).split('\n').count(str(path)) == 2,
+             lambda: 'Return did not reach the active Pane: ' + sandbox.tmux('capture-pane', '-p', '-J', '-t', right))
+        sandbox.act('type', text='typed-in-pane\r')
         # The tty shows the line once, and `cat` again when Return arrives.
         wait(lambda: sandbox.tmux('capture-pane', '-p', '-t', right).split('\n').count('typed-in-pane') == 2,
              lambda: 'the keys did not reach the active Pane: ' + sandbox.tmux('capture-pane', '-p', '-J', '-t', right))
