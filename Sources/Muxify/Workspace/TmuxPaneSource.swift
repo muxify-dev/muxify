@@ -57,6 +57,10 @@ final class TmuxPaneSource: PaneSource {
     /// Counts the clients, so that nothing of an earlier one is read.
     private var clients = 0
     private var link = Link.idle
+    private var recovery = LinkWatch()
+    private var linkTimer: Scheduled?
+    private var wakeCheck: Scheduled?
+    private var now: Duration { .seconds(scheduler.now.timeIntervalSinceReferenceDate) }
     private enum Link {
         /// Before the first `show`.
         case idle
@@ -64,8 +68,8 @@ final class TmuxPaneSource: PaneSource {
         case attaching
         /// The client showed a Window.
         case up
-        /// From the break until a new client has sent what did not arrive. `retry` starts that client, when it waits.
-        case down(retry: Scheduled?)
+        /// From the break until a new Client gives the layout and the Pane marks.
+        case down
         /// Closed, or ended: nothing goes out any more.
         case finished
     }
@@ -201,13 +205,17 @@ final class TmuxPaneSource: PaneSource {
             link = .attaching
             return start()
         }
-        if window != previous { readKeys() }
+        if window != previous {
+            if isDown { react(.userActed) }
+            readKeys()
+        }
         readWindow(moves: window != followed)
         followed = nil
     }
 
     func send(_ input: PaneInput, to pane: PaneID) {
         guard !isFinished else { return }
+        if isDown { react(.userActed) }
         var follows = pane == focused
         if case .mouse = input { follows = false }
         steps.append(.input(input, pane: pane, follows: follows, at: scheduler.now))
@@ -215,6 +223,7 @@ final class TmuxPaneSource: PaneSource {
     }
 
     func select(_ pane: PaneID) {
+        if isDown { react(.userActed) }
         focused = pane
         steps.append(.select(pane))
         takeSteps()
@@ -341,8 +350,24 @@ final class TmuxPaneSource: PaneSource {
         if requests.isEmpty { ask() }
     }
 
+    func tryNow() {
+        if isDown { react(.tryNow) }
+    }
+
+    func didWake() {
+        if isDown, client == nil {
+            if case .refused = recovery.state { return }
+            return tryNow()
+        }
+        guard client != nil, wakeCheck == nil else { return }
+        ask()
+        wakeCheck = scheduler.after(AnswerWatch.asksAfter) { [weak self] in
+            self?.connectAgain(reason: "tmux did not answer after wake")
+        }
+    }
+
     func close() {
-        if case .down(let retry) = link { retry?.cancel() }
+        linkTimer?.cancel()
         link = .finished
         dropClient()
         steps = []
@@ -352,6 +377,8 @@ final class TmuxPaneSource: PaneSource {
     }
 
     private func dropClient() {
+        wakeCheck?.cancel()
+        wakeCheck = nil
         client?.stop()
         client = nil
         requests = []
@@ -368,12 +395,13 @@ final class TmuxPaneSource: PaneSource {
         guard let open else { return attach(token) }
         Task { [weak self] in
             let failure = await Task.detached { () -> String? in
-                do { try open() } catch { return "\(error)" }
+                do { try open() }
+                catch TmuxError.failed(_, let stderr) { return stderr }
+                catch { return error.localizedDescription }
                 return nil
             }.value
             guard let self, !isFinished, token == clients else { return }
-            // A failure shows when the client that has nothing to go over ends, which tries again or gives up.
-            if let failure, case .attaching = link { return end(failure) }
+            if let failure { return connectAgain(reason: failure, cause: Self.cause(failure)) }
             attach(token)
         }
     }
@@ -407,7 +435,8 @@ final class TmuxPaneSource: PaneSource {
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.lost(token, reason: nil) } }
             }, onExit: {})
         } catch {
-            return end(error.localizedDescription)
+            let reason = error.localizedDescription
+            return connectAgain(reason: reason, cause: Self.cause(reason))
         }
         request(["refresh-client -B '\(Self.keysSubscription)::#{prefix} #{prefix2} #{prefix-timeout} #{repeat-time} #{set-clipboard}'"]) { _ in }
         if let marker {
@@ -431,16 +460,20 @@ final class TmuxPaneSource: PaneSource {
     private func lost(_ token: Int, reason: String?) {
         guard !isFinished, token == clients, client != nil else { return }
         let said = refusal.joined(separator: "\n")
-        if !isUp, !Self.canRetry(said) { return end(said) }
-        connectAgain(reason: reason ?? (said.isEmpty ? nil : said))
+        let detail = said.isEmpty ? reason : said
+        let cause = isUp || said.isEmpty ? DisconnectCause(.transportLost) : Self.cause(said)
+        connectAgain(reason: detail, cause: cause)
     }
 
-    private func connectAgain(reason: String?) {
+    private func connectAgain(reason: String?, cause: DisconnectCause = DisconnectCause(.transportLost)) {
+        if cause.kind == .sessionEnded || cause.kind == .userClosed {
+            return react(.closed(cause))
+        }
         dropClient()
         repeating = nil
-        let wasUp = isUp
+        if !isUp { failures = min(failures + 1, 2) }
         if !isDown {
-            link = .down(retry: nil)
+            link = .down
             outbox.linkLost()
             queueIncompleteSequence()
             // What waits goes behind the binding, as keys that tmux did not confirm.
@@ -450,18 +483,42 @@ final class TmuxPaneSource: PaneSource {
             takeSteps()
             emit(.linkLost(reason: reason))
         }
-        // The pace of the Listener and the Terminal: at once after a client that attached, then 1 s, 2 s, up to 30 s.
-        let delay = wasUp ? 0 : Self.pause(after: failures)
-        log("Client \(clients) is lost: \(reason ?? "no reason"); the next one starts \(wasUp ? "now" : "in \(Int(delay)) s")")
-        if wasUp {
-            start()
-        } else {
-            failures += 1
-            link = .down(retry: scheduler.after(.seconds(delay)) { [weak self] in self?.start() })
-        }
+        react(.closed(cause))
     }
 
-    /// The seconds before the next try: 1, 2, 4, 8, 16, and then 30.
+    private func react(_ event: LinkWatch.Event, due: Duration? = nil) {
+        guard !isFinished else { return }
+        // A Date can round a fractional deadline down. The timer that fired has reached at least its own deadline.
+        let time = due.map { max(now, $0) } ?? now
+        linkTimer?.cancel()
+        let previous = recovery.state
+        let actions = recovery.handle(event, at: time, luck: Double.random(in: 0...1))
+        var connect = false
+        for action in actions {
+            switch action {
+            case .shows(.down):
+                if case .down = previous { continue }
+                emit(.reconnecting(host: name))
+            case .shows(.refused(let cause)):
+                switch cause.kind {
+                case .sessionEnded, .userClosed: end(cause.detail.isEmpty ? nil : cause.detail)
+                default: emit(.refused(host: name, cause: cause))
+                }
+            case .shows: break
+            case .connect:
+                connect = true
+            case .wake(let at):
+                if case .closed = event, let next = recovery.nextTry {
+                    log("Client \(clients) is lost; the next one starts in \(Int((next - time).timeInterval)) s")
+                }
+                linkTimer = scheduler.after(at - time) { [weak self] in self?.react(.wake, due: at) }
+            }
+        }
+        // A Client can fail to start synchronously. Its next timer must replace the one for this try.
+        if connect { start() }
+    }
+
+    /// The seconds before the next screen read: 1, 2, 4, 8, 16, and then 30.
     private static func pause(after failures: Int) -> TimeInterval { min(pow(2, Double(min(failures, 5))), 30) }
 
     private func found(_ finding: AnswerWatch.Finding) {
@@ -490,12 +547,23 @@ final class TmuxPaneSource: PaneSource {
 
     private func log(_ text: String) { report("Native Panes: \(name): \(text)") }
 
-    /// Whether another try can help a client that did not attach and said `refusal`. One that said nothing was ended
-    /// from outside, and an SSH that lost its way can find it again. What tmux itself refuses, it refuses again.
-    private static func canRetry(_ refusal: String) -> Bool {
-        if refusal.isEmpty { return true }
-        if ["can't find", "no server running", "error connecting to", "no sessions"].contains(where: refusal.contains) { return false }
-        return RemoteSSH.isTransportFailure(refusal)
+    static func cause(_ message: String) -> DisconnectCause {
+        let text = message.lowercased()
+        let kind: DisconnectCause.Kind
+        if ["host key", "host identification", "authenticity of host"].contains(where: text.contains) {
+            kind = .hostKey
+        } else if ["permission denied", "identity", "publickey", "authentication", "private key"].contains(where: text.contains) {
+            kind = .authentication
+        } else if ["can't find", "no sessions", "server exited", "no server running", "error connecting to"].contains(where: text.contains) {
+            kind = .sessionEnded
+        } else if RemoteSSH.isTransportFailure(text) || text == "the ssh connection did not open" {
+            kind = .hostUnreachable
+        } else if text.contains("tmux") {
+            kind = .serverMissing
+        } else {
+            kind = .unknown
+        }
+        return DisconnectCause(kind, detail: message)
     }
 
     private func end(_ reason: String?) {
@@ -533,6 +601,8 @@ final class TmuxPaneSource: PaneSource {
 
     private func handle(_ messages: [ControlMessage], of token: Int) {
         guard token == clients, client != nil else { return }
+        wakeCheck?.cancel()
+        wakeCheck = nil
         watch.heard()
         defer { if requests.isEmpty { watch.stop() } }
         for message in messages where token == clients && client != nil {
@@ -561,7 +631,8 @@ final class TmuxPaneSource: PaneSource {
                 // tmux ends a Client with no reason when it means to, as for a detach or the last Session's end. A
                 // Client that it could not keep, and a link that breaks, come back.
                 if isUp, reason.map({ $0.hasPrefix("detached") || $0.hasPrefix("server exited") }) ?? true {
-                    end(reason)
+                    let kind: DisconnectCause.Kind = reason?.hasPrefix("detached") == true ? .userClosed : .sessionEnded
+                    react(.closed(DisconnectCause(kind, detail: reason ?? "")))
                 } else {
                     lost(token, reason: reason)
                 }
@@ -696,6 +767,7 @@ final class TmuxPaneSource: PaneSource {
             failures = 0
             let wasDown = isDown
             link = .up
+            if wasDown { react(.opened) }
             if wasDown { resume(marks) }
             active = pane
             apply(layout, zoomed: words[1] == "1")

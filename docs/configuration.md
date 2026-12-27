@@ -736,13 +736,25 @@ With it on:
   reads again after 1, 2, 4, 8 and 16 seconds, and then every 30.
 - When Muxify waits for an answer and the Client sends nothing for 8 seconds,
   Muxify asks tmux again. After 16 seconds the Terminal says "tmux does not
-  answer". After 60 seconds Muxify replaces the Client and keeps the keys that
-  you typed, as after a lost link. A new Client that stays silent too gets 2
+  answer". After 60 seconds Muxify replaces the Client and checks the input
+  queue as it does after a lost link. A new Client that stays silent too gets 2
   minutes, and each one after it 4. A visit to an Environment that you
   saw before asks tmux too. Anything that the Client sends, also the
   output of a Pane, starts the time again. A tmux binding that runs a slow
   script with `run-shell` holds back the answers of its Client: use
   `run-shell -b` for a script that needs longer than a few seconds.
+- When the Mac wakes, Muxify asks tmux at once. If the Client sends nothing
+  for 8 seconds, Muxify replaces it. SSH checks the link every 5 seconds
+  and allows 3 unanswered checks.
+- When the link breaks, Muxify tries again at once, then after 1, 2, 5 and
+  10 seconds, then every 24 to 36 seconds. After 10 seconds, or as soon as
+  you type or select a Pane, the Terminal shows the name of the Environment
+  and **Try now**. If SSH refuses a key, automatic tries stop. **Sign in with
+  SSH** opens the regular Terminal so you can answer the SSH prompt.
+- Muxify checks which input tmux took. Only plain text and arrows less than
+  30 seconds old can go again, and only if the entire queue for that Pane
+  is safe. For lost keys you see a count. For a missed paste you see a
+  request to paste again.
 - Find in Pane marks the matches in the Pane itself, and ignores capitals. A Pane
   with more than 2,000 lines, or with a full-screen program over older lines,
   shows them in copy mode instead, so that no match is missed.

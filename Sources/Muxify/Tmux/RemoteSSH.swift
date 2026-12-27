@@ -43,7 +43,7 @@ final class RemoteSSH {
             "-o", "RemoteCommand=none",
             "-o", "ForkAfterAuthentication=no",
             "-o", "ClearAllForwardings=yes", "-o", "ConnectTimeout=10",
-            "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=2",
+            "-o", "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3",
         ]
         if let port = environment.port { args += ["-p", String(port)] }
         if let key = environment.identityFile { args += ["-i", key, "-o", "IdentitiesOnly=yes"] }

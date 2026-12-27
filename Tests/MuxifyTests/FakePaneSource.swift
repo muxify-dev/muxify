@@ -24,6 +24,8 @@ final class FakePaneSource: PaneSource {
     func openScreen(for command: String) -> ScreenClient? { nil }
     func screenClosed() {}
     func checkScreen() {}
+    func didWake() { asked.append("wake") }
+    func tryNow() { asked.append("retry") }
     func check() { asked.append("check") }
     func close() { asked.append("close") }
 }

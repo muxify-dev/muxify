@@ -8,6 +8,13 @@ final class RemoteSSHTests: XCTestCase {
                       temporaryDirectory: directory.url)
     }
 
+    func testSSHChecksALostTransportThreeTimesAtFiveSeconds() throws {
+        let directory = try TestDirectory()
+        let args = try remote(in: directory).masterInvocation().arguments
+        XCTAssertTrue(args.contains("ServerAliveInterval=5"))
+        XCTAssertTrue(args.contains("ServerAliveCountMax=3"))
+    }
+
     func testSshOptionsReadConfigRemainKeyOnlyAndMasterOnly() throws {
         let directory = try TestDirectory()
         let ssh = try remote(in: directory)

@@ -1,4 +1,5 @@
 import Foundation
+import MuxifyCore
 
 /// Finds a Client that stopped to answer. It runs only while a request waits, and each byte from the Client starts its
 /// time again, so a slow link that still carries data stays.
@@ -9,12 +10,12 @@ import Foundation
 @MainActor
 final class AnswerWatch {
     /// Twice the longest silence of a busy server.
-    static let asksAfter = Duration.seconds(8)
+    static let asksAfter = LinkWatch.askAfter
     /// The question had the same time as the request before it.
-    static let saysSoAfter = Duration.seconds(16)
+    static let saysSoAfter = LinkWatch.reportAfter
     /// Four times what a new Client needs on a busy server, as that is the price of a wrong guess. It doubles with each
     /// Client in a row that failed, up to 4 minutes: a Host that is only slow gets fewer Clients, not more.
-    static func replacesAfter(failures: Int) -> Duration { .seconds(60 * (1 << min(failures, 2))) }
+    static func replacesAfter(failures: Int) -> Duration { LinkWatch.replaceAfter(failures: failures) }
 
     enum Finding: Equatable {
         /// Ask tmux something that changes nothing.

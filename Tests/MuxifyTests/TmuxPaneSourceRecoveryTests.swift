@@ -153,6 +153,107 @@ extension TmuxPaneSourceTests {
         XCTAssertEqual([linkLosses, link.tries], [1, 2])
     }
 
+    func testWakeGivesAnUnansweredClientEightSeconds() async throws {
+        let scheduler = VirtualScheduler()
+        let link = Link(deaf: directory.appendingPathComponent("asleep").path, side: .output)
+        makeSource(scheduler: scheduler, invocation: link.invocation(server))
+        let window = try start("exec cat")
+        await attach(window)
+        await eventually("not all read") { scheduler.pending == 0 }
+        source.didWake()
+        await eventually("the answer did not cancel the wake check") { scheduler.pending == 0 }
+        link.cut()
+        source.didWake()
+        scheduler.advance(by: .seconds(7))
+        XCTAssertEqual(link.tries, 1)
+        scheduler.advance(by: .seconds(1))
+        await eventually("no new Client") { self.layouts == 2 }
+        XCTAssertEqual([linkLosses, link.tries], [1, 2])
+        XCTAssertFalse(events.contains(.reconnecting(host: "Local")))
+    }
+
+    func testAClientStillConnectingAfterTenSecondsShowsOneWait() throws {
+        let scheduler = VirtualScheduler()
+        let window = try start("exec cat")
+        makeSource(scheduler: scheduler, invocation: { _ in
+            CommandInvocation(executable: "/bin/sleep", arguments: ["1000"])
+        })
+        source.show(window, columns: 80, rows: 24)
+        scheduler.advance(by: .seconds(69))
+        XCTAssertFalse(events.contains(.reconnecting(host: "Local")))
+        scheduler.advance(by: .seconds(1))
+        XCTAssertEqual(events.filter { $0 == .reconnecting(host: "Local") }.count, 1)
+        source.tryNow()
+        XCTAssertEqual(events.filter { $0 == .reconnecting(host: "Local") }.count, 1)
+    }
+
+    func testDisconnectsWithDifferentNextSteps() {
+        for (detail, kind) in [("Host key verification failed.", DisconnectCause.Kind.hostKey),
+                               ("Permission denied (publickey).", .authentication),
+                               ("ssh: connect to host home port 22: Connection refused", .hostUnreachable),
+                               ("ssh: Could not resolve hostname tmux.home", .hostUnreachable),
+                               ("Muxify: tmux was not found on the remote machine.", .serverMissing),
+                               ("can't find session: work", .sessionEnded),
+                               ("unknown error", .unknown)] {
+            XCTAssertEqual(TmuxPaneSource.cause(detail), DisconnectCause(kind, detail: detail))
+        }
+    }
+
+    func testSSHRefusalBeforeTheFirstClientDoesNotAskForCredentialsAgain() async throws {
+        let scheduler = VirtualScheduler()
+        let window = try start("exec cat")
+        source.close()
+        source = TmuxPaneSource(invocation: { _ in
+            XCTFail("No Client should start on a refused link")
+            throw TmuxError.notReady
+        }, open: {
+            throw TmuxError.failed(status: 255, stderr: "Host key verification failed.")
+        }, scheduler: scheduler, name: "Home")
+        source.onEvent = { [unowned self] in events.append($0) }
+        source.show(window, columns: 80, rows: 24)
+        let cause = DisconnectCause(.hostKey, detail: "Host key verification failed.")
+        await eventually("missing SSH refusal") { self.events.contains(.refused(host: "Home", cause: cause)) }
+        XCTAssertEqual(scheduler.pending, 0)
+    }
+
+    func testASynchronousFailureKeepsTheNextRetry() throws {
+        let scheduler = VirtualScheduler()
+        let window = try start("exec cat")
+        var tries = 0
+        makeSource(scheduler: scheduler, invocation: { _ in
+            tries += 1
+            throw TmuxError.timedOut
+        })
+        source.show(window, columns: 80, rows: 24)
+        XCTAssertEqual(tries, 2)
+        XCTAssertEqual(scheduler.pending, 1)
+        scheduler.advance(by: .seconds(1))
+        XCTAssertEqual(tries, 3)
+        source.close()
+        XCTAssertEqual(scheduler.pending, 0)
+    }
+
+    func testRefusalStopsUntilTheUserTriesAgain() async throws {
+        let scheduler = VirtualScheduler()
+        let window = try start("exec cat")
+        var tries = 0
+        makeSource(scheduler: scheduler, invocation: { args in
+            tries += 1
+            if tries > 1 { return try self.server.invocation(args) }
+            return CommandInvocation(executable: "/bin/sh", arguments: ["-c", "echo 'Permission denied' >&2; exit 255"])
+        })
+        source.show(window, columns: 80, rows: 24)
+        await eventually("missing refusal") {
+            self.events.contains(.refused(host: "Local", cause: DisconnectCause(.authentication, detail: "Permission denied")))
+        }
+        source.didWake()
+        scheduler.advance(by: .seconds(120))
+        XCTAssertEqual(tries, 1)
+        source.tryNow()
+        await eventually("the explicit try did not connect") { self.layouts == 1 }
+        XCTAssertEqual(tries, 2)
+    }
+
     func testAHostThatStaysSilentGetsFewerAndFewerClients() async throws {
         let scheduler = VirtualScheduler()
         let window = try start("exec cat")
@@ -164,8 +265,15 @@ extension TmuxPaneSourceTests {
         })
         source.show(window, columns: 80, rows: 24)
         scheduler.advance(by: .seconds(1200))
-        // Each waits 60, 120 and then 240 s for an answer, and the next comes after 1, 2, 4, 8, 16 s more.
-        XCTAssertEqual(starts, [0, 61, 183, 427, 675, 931])
+        let silent = [60, 120, 240, 240, 240]
+        let delays = [0, 1, 2, 5, 10]
+        var expected = [0]
+        for (limit, delay) in zip(silent, delays) {
+            expected.append(try XCTUnwrap(expected.last) + limit + delay)
+        }
+        XCTAssertEqual(Array(starts.dropLast()), expected)
+        let retry = try XCTUnwrap(starts.last) - XCTUnwrap(expected.last) - 240
+        XCTAssertTrue((24...36).contains(retry))
         XCTAssertEqual(silences, [true])
         XCTAssertEqual(linkLosses, 1)
     }
