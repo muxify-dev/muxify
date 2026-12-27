@@ -71,6 +71,38 @@ class NativePanesTestCase: XCTestCase {
 }
 
 final class NativePanesTests: NativePanesTestCase {
+    func testOneAnimationForTheWholeSwitchAndNoTimersAfterClose() throws {
+        try layout()
+        let target = try XCTUnwrap(WindowID(rawValue: "@2"))
+        panes.show(target)
+        try layout()
+        scheduler.advance(by: NativePanes.switchLimit)
+        let views = descendants(of: panes).compactMap { $0 as? PaneLoading }
+        XCTAssertEqual(views.count, 2)
+        let first = try XCTUnwrap(views.first)
+        let last = try XCTUnwrap(views.last)
+        XCTAssertIdentical(first.sequence, last.sequence)
+        let still = first.text(reduced: true)
+        XCTAssertEqual(still.split(separator: "\n").count, 13)
+        scheduler.advance(by: .milliseconds(400))
+        XCTAssertNotEqual(still.last, last.text(reduced: true).last)
+        XCTAssertEqual(still.dropLast(), last.text(reduced: true).dropLast())
+        XCTAssertEqual(first.text(reduced: false), last.text(reduced: false))
+        let bitmap = try XCTUnwrap(first.bitmapImageRepForCachingDisplay(in: first.bounds))
+        first.cacheDisplay(in: first.bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let evidence = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        evidence.name = "Loading Pane"
+        evidence.lifetime = .keepAlways
+        add(evidence)
+        first.frame.size = CGSize(width: 210, height: 30)
+        XCTAssertFalse(first.text(reduced: false).contains("\n"))
+        source.onEvent(.screenLate(left, reason: nil))
+        XCTAssertTrue(views.contains { $0.hasNotice })
+        panes.close()
+        XCTAssertEqual(scheduler.pending, 0)
+    }
+
     func testOnlyTheLastPickCanRevealOrSendInput() async throws {
         try layout()
         let old = surfaces

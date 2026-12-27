@@ -727,8 +727,10 @@ With it on:
 - When you pick a Window, the Sidebar selects it at once. The previous
   Panes dim. The new Panes, Browser and Header appear together when the
   visible Panes have drawn, or after 250 ms. A Pane still waiting for its
-  screen shows “Loading…”. A Terminal kept for another Environment can
-  appear at once.
+  screen shows the Muxify M in terminal characters. All Panes in a switch
+  use the same animation. Reduce Motion keeps the M still and blinks the
+  cursor. A small Pane uses one line. A Terminal kept for another
+  Environment can appear at once.
 - Keys and paste wait for the new active Pane. A click on the previous
   Panes does nothing. If you pick another Window, the switch fails or
   2 seconds pass, Muxify discards the waiting input and shows only a count.
