@@ -1,8 +1,8 @@
 import AppKit
 import Observation
 
-/// Whether an Extension installed on this Mac differs from the copy bundled in the app, and what the Extensions
-/// Button shows about it (docs/adr/0130-an-outdated-extension-shows-in-the-header.md). One app-wide instance, so
+/// Whether an Agent on this Mac has no Extension, or one that differs from the copy bundled in the app, and what the
+/// Extensions Button shows about it (docs/adr/0130-an-outdated-extension-shows-in-the-header.md). One app-wide instance, so
 /// every App Window shows the same.
 @MainActor @Observable
 final class ExtensionsModel {
@@ -11,7 +11,7 @@ final class ExtensionsModel {
     /// The last check's answer. Nil before one, and when the installer did not answer.
     private(set) var report: ExtensionCheckReport?
     private(set) var isChecking = false
-    /// The outdated lines that "Not now" hid. The button shows again when a later check finds other lines.
+    /// The lines that "Not now" hid. The button shows again when a later check finds other lines.
     private(set) var dismissedLines: String?
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -36,13 +36,18 @@ final class ExtensionsModel {
         dismissedLines = defaults.string(forKey: Self.dismissedKey)
     }
 
-    /// The Agents that need an update.
-    var outdated: [ExtensionCheckReport.AgentLine] { report?.outdated ?? [] }
+    /// The Agents that the Extensions Popover lists.
+    var needingInstall: [ExtensionCheckReport.AgentLine] { report?.needingInstall ?? [] }
 
-    /// Whether the Extensions Button shows: something is outdated, and "Not now" did not hide these lines.
+    /// The Extensions Button's text. With an outdated and a missing Extension, the outdated one names it.
+    var title: String { onlyMissing ? "Extensions not installed" : "Extensions outdated" }
+    var actionTitle: String { onlyMissing ? "Install Extensions" : "Update Extensions" }
+    private var onlyMissing: Bool { report?.onlyMissing ?? false }
+
+    /// Whether the Extensions Button shows: an Extension is outdated or missing, and "Not now" did not hide these lines.
     var showsButton: Bool {
-        guard let report, !report.outdated.isEmpty else { return false }
-        return report.outdatedLines != dismissedLines
+        guard let report, !report.needingInstall.isEmpty else { return false }
+        return report.needingInstallLines != dismissedLines
     }
 
     /// Checks now and each time the app becomes active, at most once an `interval`. Called once the first App Window
@@ -84,16 +89,16 @@ final class ExtensionsModel {
         isChecking = false
         if let report {
             self.report = report
-            if report.outdated.isEmpty { forgetDismissal() }
+            if report.needingInstall.isEmpty { forgetDismissal() }
         }
         guard recheckWhenDone else { return }
         recheckWhenDone = false
         check()
     }
 
-    /// Hides the button until a check finds other outdated lines.
+    /// Hides the button until a check finds other lines.
     func notNow() {
-        guard let lines = report?.outdatedLines, !lines.isEmpty else { return }
+        guard let lines = report?.needingInstallLines, !lines.isEmpty else { return }
         dismissedLines = lines
         defaults.set(lines, forKey: Self.dismissedKey)
     }
