@@ -15,6 +15,36 @@ public enum ControlMessage: Equatable, Sendable {
     case other(Data)
 }
 
+/// A Client that waits for the attach needs even the blocks that answer no command.
+public enum ControlRecord: Equatable, Sendable {
+    case output(PaneID, Data)
+    case reply(number: Int, ok: Bool, mine: Bool, lines: [Data])
+    case layout(WindowID, full: String, visible: String, flags: String)
+    case activePane(WindowID, PaneID)
+    case paused(PaneID), continued(PaneID)
+    case exit(reason: String?)
+    case other(Data)
+
+    fileprivate func appendMessages(to messages: inout [ControlMessage]) {
+        switch self {
+        case .output(let pane, let bytes): messages.append(.output(pane, bytes))
+        case .reply(let number, let ok, let mine, let lines):
+            if mine {
+                messages.append(.reply(number: number, ok: ok, lines: lines))
+            } else if !ok {
+                messages += lines.map { .other($0) }
+            }
+        case .layout(let window, _, let visible, let flags):
+            messages.append(.layout(window, visible: visible, zoomed: flags.contains("Z")))
+        case .activePane(let window, let pane): messages.append(.activePane(window, pane))
+        case .paused(let pane): messages.append(.paused(pane))
+        case .continued(let pane): messages.append(.continued(pane))
+        case .exit(let reason): messages.append(.exit(reason: reason))
+        case .other(let line): messages.append(.other(line))
+        }
+    }
+}
+
 /// Reads a control client's output as bytes. `%output` can cut a character in two, so nothing is decoded as text here.
 public struct ControlModeParser {
     /// The bytes of the line that has not ended.
@@ -34,18 +64,29 @@ public struct ControlModeParser {
 
     public mutating func feed(_ bytes: Data) -> [ControlMessage] {
         var messages: [ControlMessage] = []
+        consume(bytes) { $0.appendMessages(to: &messages) }
+        return messages
+    }
+
+    /// Consumes the same stream as feed. Use one method per Client.
+    public mutating func feedRecords(_ bytes: Data) -> [ControlRecord] {
+        var records: [ControlRecord] = []
+        consume(bytes) { records.append($0) }
+        return records
+    }
+
+    private mutating func consume(_ bytes: Data, emit: (ControlRecord) -> Void) {
         var search = rest.count
         var start = 0
         rest.append(contentsOf: bytes)
         while let newline = rest[search...].firstIndex(of: UInt8(ascii: "\n")) {
             var line = rest[start..<newline]
             if line.last == UInt8(ascii: "\r") { line = line.dropLast() }
-            read(line, into: &messages)
+            read(line, emit: emit)
             start = newline + 1
             search = start
         }
         rest.removeFirst(start)
-        return messages
     }
 
     /// Undoes tmux's octal escapes: bytes below a space and backslash come as `\NNN`.
@@ -68,29 +109,26 @@ public struct ControlModeParser {
         return Data(plain)
     }
 
-    private mutating func read(_ line: ArraySlice<UInt8>, into messages: inout [ControlMessage]) {
+    private mutating func read(_ line: ArraySlice<UInt8>, emit: (ControlRecord) -> Void) {
         if let open = block {
             // Only its own `%end` or `%error` closes a block: a captured line can start with `%`, and look like one.
             if line.first == UInt8(ascii: "%"), let end = Self.blockEdge(line), end.name != "%begin", end.edge == open.edge {
                 block = nil
-                if open.edge.flags != "0" {
-                    messages.append(.reply(number: open.edge.number, ok: end.name == "%end", lines: open.lines))
-                } else if end.name == "%error" {
-                    messages += open.lines.map { .other($0) }
-                }
+                emit(.reply(number: open.edge.number, ok: end.name == "%end",
+                            mine: open.edge.flags != "0", lines: open.lines))
             } else {
                 block?.lines.append(Data(line))
             }
             return
         }
         guard !line.isEmpty else { return }
-        guard line.first == UInt8(ascii: "%") else { return messages.append(.other(Data(line))) }
+        guard line.first == UInt8(ascii: "%") else { return emit(.other(Data(line))) }
         if let begin = Self.blockEdge(line), begin.name == "%begin" {
             block = (begin.edge, [])
         } else if let message = Self.notification(line) {
-            messages.append(message)
+            emit(message)
         } else {
-            messages.append(.other(Data(line)))
+            emit(.other(Data(line)))
         }
     }
 
@@ -103,7 +141,7 @@ public struct ControlModeParser {
         return (words[0], BlockEdge(time: words[1], number: number, flags: words.count > 3 ? words[3] : nil))
     }
 
-    private static func notification(_ line: ArraySlice<UInt8>) -> ControlMessage? {
+    private static func notification(_ line: ArraySlice<UInt8>) -> ControlRecord? {
         let space = UInt8(ascii: " ")
         let name = String(decoding: line.prefix { $0 != space }, as: UTF8.self)
         let tail = line.dropFirst(name.utf8.count + 1)
@@ -124,8 +162,8 @@ public struct ControlModeParser {
         case "%layout-change":
             // `<window> <layout> <visible layout> <flags>`
             guard words.count >= 2, let window = WindowID(rawValue: words[0]) else { return nil }
-            return .layout(window, visible: words.count > 2 ? words[2] : words[1],
-                           zoomed: words.count > 3 && words[3].contains("Z"))
+            return .layout(window, full: words[1], visible: words.count > 2 ? words[2] : words[1],
+                           flags: words.count > 3 ? words[3] : "")
         case "%window-pane-changed":
             guard words.count >= 2, let window = WindowID(rawValue: words[0]), let pane = PaneID(rawValue: words[1])
             else { return nil }

@@ -111,6 +111,50 @@ final class ControlModeParserTests: XCTestCase {
                        [.layout(window("@0"), visible: "bbbb,80x24,0,0,1", zoomed: true)])
     }
 
+    func testRecordsIncludeTheAttachBeforeTheCommandReplies() throws {
+        let data = try fixture("control-session.txt")
+        var parser = ControlModeParser()
+        let records = parser.feedRecords(data)
+        XCTAssertEqual(records.first, .reply(number: 352, ok: true, mine: false, lines: []))
+        let commands = records.compactMap { record -> Int? in
+            guard case .reply(let number, _, true, _) = record else { return nil }
+            return number
+        }
+        XCTAssertEqual(commands, replies(in: parse(data)).map(\.number))
+        var split = ControlModeParser()
+        XCTAssertEqual(data.flatMap { split.feedRecords(Data([$0])) }, records)
+    }
+
+    func testRecordsKeepARefusedAttachAndBothLayouts() {
+        var parser = ControlModeParser()
+        let input = "%begin 1 7 0\nrefused\n%error 1 7 0\n%layout-change @0 full visible *Z\n%layout-change @1 old\n"
+        XCTAssertEqual(parser.feedRecords(Data(input.utf8)), [
+            .reply(number: 7, ok: false, mine: false, lines: [Data("refused".utf8)]),
+            .layout(window("@0"), full: "full", visible: "visible", flags: "*Z"),
+            .layout(window("@1"), full: "old", visible: "old", flags: "")
+        ])
+    }
+
+    func testNoticesKeepNamesAndDistinguishLinkedWindows() {
+        func notice(_ line: String) -> ControlNotice? { ControlNotice(Data(line.utf8)) }
+        XCTAssertEqual(notice("tmux unavailable"), .text("tmux unavailable"))
+        XCTAssertEqual(notice("%sessions-changed"), .sessionsChanged)
+        XCTAssertEqual(notice("%session-changed $1 work"), .sessionChanged(session: "$1", name: "work"))
+        XCTAssertEqual(notice("%session-renamed $0 café  work"), .sessionRenamed(session: "$0", name: "café  work"))
+        XCTAssertEqual(notice("%session-window-changed $1 @2"), .sessionWindowChanged(session: "$1", window: window("@2")))
+        XCTAssertEqual(notice("%window-add @3"), .windowAdded(window("@3"), linked: true))
+        XCTAssertEqual(notice("%unlinked-window-close @3"), .windowClosed(window("@3"), linked: false))
+        XCTAssertEqual(notice("%unlinked-window-renamed @1 two words"),
+                       .windowRenamed(window("@1"), linked: false, name: "two words"))
+        XCTAssertEqual(notice("%pane-mode-changed %1"), .paneModeChanged(pane("%1")))
+        XCTAssertEqual(notice("%client-detached other"), .clientDetached("other"))
+        XCTAssertEqual(notice("%client-session-changed other $1 two words"),
+                       .clientSessionChanged(client: "other", session: "$1", name: "two words"))
+        for line in ["%new", "%session-renamed $", "%session-renamed $0 ", "%window-renamed", "%window-add %1"] {
+            XCTAssertNil(notice(line))
+        }
+    }
+
     private func pane(_ id: String) -> PaneID { PaneID(rawValue: id)! }
     private func window(_ id: String) -> WindowID { WindowID(rawValue: id)! }
 
