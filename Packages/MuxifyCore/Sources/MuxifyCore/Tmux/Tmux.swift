@@ -392,7 +392,7 @@ public enum Tmux {
         let snapshot = parseSnapshot(output)
         let prefixes = CodexReports.prefixes(in: snapshot)
         guard !prefixes.isEmpty else { return snapshot }
-        let reports = (try? execute(["run-shell", CodexReports.readScript(prefixes: prefixes)])) ?? ""
+        let reports = (try? execute(["run-shell", CodexReports.readScript(prefixes: prefixes.joined(separator: " "))])) ?? ""
         return parseSnapshot(output + "\n" + reports)
     }
 
@@ -402,15 +402,7 @@ public enum Tmux {
         """
         prefixes=$(awk -F '\(separator)' '$1 == "P" && $4 == "codex" { print $12 }' |
             grep -Eo '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{5}' | sort -u)
-        directory="$HOME/.local/state/muxify/codex"
-        for prefix in $prefixes; do
-            for file in "$directory/$prefix"*.json; do
-                [ -f "$file" ] || continue
-                printf 'D\(separator)'
-                head -c 4096 "$file" 2>/dev/null | tr -d '\\n\\r'
-                printf '\\n'
-            done
-        done
+        \(CodexReports.readScript(prefixes: "$prefixes"))
         """
     }
 
