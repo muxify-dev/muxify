@@ -14,7 +14,8 @@ final class ExtensionCheckReportTests: XCTestCase {
             .outdated(parts: ["status hook", "settings.json entries"]), .notInstalled, .current,
             .failed(reason: "jq not found"), .notFound,
         ])
-        XCTAssertEqual(report.outdated.map(\.displayName), ["Claude Code"])
+        XCTAssertEqual(report.needingInstall.map(\.displayName), ["Claude Code", "Codex"])
+        XCTAssertEqual(report.needingInstall.map(\.detail), ["status hook, settings.json entries", "not installed"])
     }
 
     func testIgnoresLinesOfAnotherShape() {
@@ -22,11 +23,11 @@ final class ExtensionCheckReportTests: XCTestCase {
         XCTAssertEqual(report.agents, [.init(agent: "pi", state: .current)])
     }
 
-    func testOutdatedLinesChangeWithTheParts() {
+    func testTheLinesChangeWithTheParts() {
         let one = ExtensionCheckReport(output: "claude: outdated (status hook)\npi: current")
         let two = ExtensionCheckReport(output: "claude: outdated (status hook, approval hook)")
-        XCTAssertEqual(one.outdatedLines, "claude: outdated (status hook)")
-        XCTAssertNotEqual(one.outdatedLines, two.outdatedLines)
+        XCTAssertEqual(one.needingInstallLines, "claude: outdated (status hook)")
+        XCTAssertNotEqual(one.needingInstallLines, two.needingInstallLines)
     }
 }
 
@@ -62,16 +63,45 @@ final class ExtensionsModelTests: XCTestCase {
         XCTAssertFalse(model.showsButton)
         await model.check()?.value
         XCTAssertTrue(model.showsButton)
-        XCTAssertEqual(model.outdated.map(\.agent), ["claude"])
+        XCTAssertEqual(model.needingInstall.map(\.agent), ["claude"])
     }
 
-    func testHiddenWhenEveryAgentIsCurrentOrNotInstalled() async {
-        let model = model(Answers("claude: current\ncodex: not installed\npi: not found"))
+    func testHiddenWhenEveryAgentIsCurrentOrNotFound() async {
+        let model = model(Answers("claude: current\npi: not found"))
         await model.check()?.value
         XCTAssertFalse(model.showsButton)
     }
 
-    func testNotNowHidesUntilTheOutdatedLinesChange() async {
+    func testAMacWithNoExtensionsOffersToInstallThem() async {
+        let model = model(Answers("claude: not installed\ncodex: not installed\npi: not found"))
+        await model.check()?.value
+        XCTAssertTrue(model.showsButton)
+        XCTAssertEqual(model.needingInstall.map(\.agent), ["claude", "codex"])
+        XCTAssertEqual(model.title, "Extensions not installed")
+        XCTAssertEqual(model.actionTitle, "Install Extensions")
+    }
+
+    func testAnOutdatedExtensionNamesTheButtonWhenAnotherIsMissing() async {
+        let model = model(Answers("claude: outdated (status hook)\ncodex: not installed"))
+        await model.check()?.value
+        XCTAssertEqual(model.needingInstall.map(\.agent), ["claude", "codex"])
+        XCTAssertEqual(model.title, "Extensions outdated")
+        XCTAssertEqual(model.actionTitle, "Update Extensions")
+    }
+
+    func testNotNowHidesAMissingExtensionUntilAnotherAgentNeedsOne() async {
+        let answers = Answers("claude: current\npi: not installed")
+        let model = model(answers)
+        await model.check()?.value
+        model.notNow()
+        await model.check()?.value
+        XCTAssertFalse(model.showsButton)
+        answers.set("claude: not installed\npi: not installed")
+        await model.check()?.value
+        XCTAssertTrue(model.showsButton)
+    }
+
+    func testNotNowHidesUntilTheLinesChange() async {
         let answers = Answers("claude: outdated (status hook)")
         let model = model(answers)
         await model.check()?.value

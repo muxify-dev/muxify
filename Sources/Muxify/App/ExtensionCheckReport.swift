@@ -26,10 +26,13 @@ struct ExtensionCheckReport: Equatable {
             }
         }
 
-        /// The parts that differ from the bundled copy; empty unless the Agent is outdated.
-        var parts: [String] {
-            if case .outdated(let parts) = state { return parts }
-            return []
+        /// What the Extensions Popover says beside the Agent; empty when the installer has no work for it.
+        var detail: String {
+            switch state {
+            case .outdated(let parts): parts.joined(separator: ", ")
+            case .notInstalled: "not installed"
+            case .current, .notFound, .failed: ""
+            }
         }
 
         /// The line as the installer prints it. "Not now" remembers these lines.
@@ -52,11 +55,21 @@ struct ExtensionCheckReport: Equatable {
         agents = output.split(whereSeparator: \.isNewline).compactMap { Self.parse(String($0)) }
     }
 
-    /// The Agents that need an update.
-    var outdated: [AgentLine] { agents.filter { if case .outdated = $0.state { true } else { false } } }
+    /// The Agents that the installer has work for: an Outdated Extension or a Missing Extension.
+    var needingInstall: [AgentLine] {
+        agents.filter {
+            switch $0.state {
+            case .outdated, .notInstalled: true
+            case .current, .notFound, .failed: false
+            }
+        }
+    }
 
-    /// The outdated lines as one text, which says whether a later check found something other than an earlier one.
-    var outdatedLines: String { outdated.map(\.text).joined(separator: "\n") }
+    /// Those lines as one text, which says whether a later check found something other than an earlier one.
+    var needingInstallLines: String { needingInstall.map(\.text).joined(separator: "\n") }
+
+    /// Whether every Agent that needs the installer has no Extension at all, so there is nothing to update.
+    var onlyMissing: Bool { !needingInstall.isEmpty && needingInstall.allSatisfy { $0.state == .notInstalled } }
 
     private static func parse(_ line: String) -> AgentLine? {
         guard let colon = line.range(of: ": "), !line.hasPrefix(" ") else { return nil }

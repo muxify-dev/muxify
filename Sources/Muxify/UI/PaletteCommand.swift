@@ -429,7 +429,7 @@ extension CommandPalette {
         case .permissions: store.onOpenPermissions?()
         case .openConfig: store.openConfig()
         case .reloadConfig: store.reloadConfig()
-        case .installExtensions: ExtensionInstaller.run()
+        case .installExtensions: ExtensionsModel.shared.update()
         case .installCLI: CommandLineToolInstaller.run()
         case .checkForUpdates: UpdateModel.shared?.check()
         case .newTab: store.browserCommand(opensBrowser: true) { $0.newTab() }

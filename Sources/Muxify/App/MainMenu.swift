@@ -83,7 +83,7 @@ import MuxifyCore
                 if let store { store.openConfig() } else { windows.configStore.openInEditor() }
             },
             item("Reload Config", KeyTrigger(modifiers: [.command, .shift], key: .character(","))) { [windows] in windows.reloadConfig() },
-            item("Install Extensions", enabled: store?.link.isOnThisMac != false) { ExtensionInstaller.run() },
+            item("Install Extensions", enabled: store?.link.isOnThisMac != false) { ExtensionsModel.shared.update() },
             item("Install Command Line Tool") { CommandLineToolInstaller.run() },
             item("Settings…", KeyTrigger(modifiers: .command, key: .character(","))) { [windows] in windows.showSettings() },
             item("Permissions…") { [windows] in windows.showPermissions() },
