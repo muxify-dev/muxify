@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Runs swift test for Packages/MuxifyCore and for the root package (the muxify CLI), in make test-linux's container as
+# Runs swift test for both libraries and the root package (the muxify CLI), in make test-linux's container as
 # its test user (scripts/test-linux.sh), with each package's build folder under /cache/build.
 #
 # STRESS=1 is the stress mode (docs/testing.md): STRESS_ITERATIONS (default 5) runs of the packages that stop at the
 # first failure, with no retries. STRESS_FILTER passes swift test's --filter, and STRESS_PACKAGE (core, cli or both,
-# the default) chooses the packages. scripts/test-linux.sh sets the time scale 3 and runs it under the CPU hog.
+# the default) chooses the packages. The core group includes MuxifyPanes. scripts/test-linux.sh sets the time scale 3 and runs it under the CPU hog.
 #
 # MUXIFY_TEST_RETRIES (unset: 2, as make test; 0: none) runs each package through scripts/swift-test-retries.py, which
 # reruns, that many times at most, only the classes that failed, or the whole package after a crash or a timeout. It
@@ -27,6 +27,9 @@ swift_test() {
   shift
   local start=$SECONDS
   case "$package" in
+    panes) timeout --kill-after=1m "${time_limit}s" \
+      swift test --package-path Packages/MuxifyPanes --scratch-path "$build/panes" ${filter[@]+"${filter[@]}"} "$@" \
+      || status=$? ;;
     core) timeout --kill-after=1m "${time_limit}s" \
       swift test --package-path Packages/MuxifyCore --scratch-path "$build/core" ${filter[@]+"${filter[@]}"} "$@" \
       || status=$? ;;
@@ -54,7 +57,7 @@ if [ -z "${STRESS:-}" ]; then
   record=build/test-linux
   rm -rf "$record"
   status=0
-  for package in core cli; do
+  for package in panes core cli; do
     if [ "$retries" -gt 0 ]; then
       python3 scripts/swift-test-retries.py --name "$package" --retries "$retries" --record "$record" \
         -- "$0" attempt "$package" || status=1
@@ -66,9 +69,9 @@ if [ -z "${STRESS:-}" ]; then
 fi
 
 case "${STRESS_PACKAGE:-both}" in
-  core) packages=(core) ;;
+  core) packages=(panes core) ;;
   cli) packages=(cli) ;;
-  both) packages=(core cli) ;;
+  both) packages=(panes core cli) ;;
   *) echo "STRESS_PACKAGE is core, cli or both, not $STRESS_PACKAGE" >&2; exit 2 ;;
 esac
 iterations="${STRESS_ITERATIONS:-5}"

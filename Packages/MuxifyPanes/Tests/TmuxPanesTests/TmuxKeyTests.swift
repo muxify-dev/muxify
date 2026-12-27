@@ -1,5 +1,6 @@
 import XCTest
-@testable import MuxifyCore
+import PaneCore
+@testable import TmuxPanes
 
 final class TmuxKeyTests: XCTestCase {
     private func name(_ character: String, _ modifiers: TmuxKey.Modifiers = []) -> String? {

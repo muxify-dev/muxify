@@ -1,68 +1,12 @@
 import Foundation
-
-/// A rectangle of a Window, in cells from its top left.
-public struct CellRect: Hashable, Sendable {
-    public let left: Int
-    public let top: Int
-    public let columns: Int
-    public let rows: Int
-
-    public init(left: Int, top: Int, columns: Int, rows: Int) {
-        self.left = left
-        self.top = top
-        self.columns = columns
-        self.rows = rows
-    }
-}
-
-/// A Pane at its place in the Window. A floating Pane lies on top of the others.
-public struct PlacedPane: Hashable, Sendable {
-    public let id: PaneID
-    public let cells: CellRect
-    public let floats: Bool
-
-    public init(id: PaneID, cells: CellRect, floats: Bool = false) {
-        self.id = id
-        self.cells = cells
-        self.floats = floats
-    }
-}
-
-/// The line of cells that tmux keeps between two Panes: one column wide for a split to the right, one row high for a
-/// split down.
-public struct PaneBorder: Hashable, Sendable {
-    public enum Side: Hashable, Sendable { case right, down }
-    /// A Pane whose own size moves the border.
-    public enum Handle: Hashable, Sendable {
-        /// It ends at the border, or it starts there.
-        case before(PaneID), after(PaneID)
-    }
-
-    public let split: Side
-    public let cells: CellRect
-    /// Nil where no `resize-pane` moves the border.
-    public let handle: Handle?
-
-    public init(split: Side, cells: CellRect, handle: Handle?) {
-        self.split = split
-        self.cells = cells
-        self.handle = handle
-    }
-}
+import PaneCore
 
 /// Where tmux puts each Pane of a Window, so that Muxify can draw at a Pane's own place.
 ///
 /// Reads both forms of `#{window_layout}` and `%layout-change`: the text form (`306f,160x40,0,0{80x40,0,0,0,…}`), and
 /// the JSON form of tmux 3.8. The text form has no floating Panes. The layout of a Zoomed Window still has every Pane
 /// at its place before the Zoom; `#{window_visible_layout}` has only the Zoomed one.
-public struct WindowLayout: Hashable, Sendable {
-    public let columns: Int
-    public let rows: Int
-    /// The tiled Panes from left to right and top to bottom, then the floating ones from the bottom up. So the last Pane
-    /// at a place is the one that shows there.
-    public let panes: [PlacedPane]
-    public let borders: [PaneBorder]
-
+extension WindowLayout {
     /// Nil for a text that is not a whole layout, so a caller never places a Pane by half of one.
     public init?(_ text: String) {
         guard let root = text.hasPrefix("{") ? Cell(json: text) : Cell(text: text) else { return nil }
@@ -70,10 +14,7 @@ public struct WindowLayout: Hashable, Sendable {
         root.collect(&tiled, &floating, &borders)
         let panes = tiled + floating.sorted { $0.depth > $1.depth }.map(\.pane)
         guard !panes.isEmpty, Set(panes.map(\.id)).count == panes.count else { return nil }
-        columns = root.cells.columns
-        rows = root.cells.rows
-        self.panes = panes
-        self.borders = borders
+        self.init(columns: root.cells.columns, rows: root.cells.rows, panes: panes, borders: borders)
     }
 }
 

@@ -23,7 +23,7 @@ found=$(rg -n --no-heading --with-filename --type swift \
     -e '(^|[^.\w])(u|nano)?sleep\s*\(' \
     -e '\.run\s*\(\s*until:' \
     -e '\.run\s*\(\s*mode:[^)]*before:' \
-    Tests/MuxifyTests Tests/MuxifyCLITests Packages/MuxifyCore/Tests/MuxifyCoreTests \
+    Tests/MuxifyTests Tests/MuxifyCLITests Packages/MuxifyCore/Tests/MuxifyCoreTests Packages/MuxifyPanes/Tests \
     Packages/MuxifyCore/Sources/MuxifyTestSupport)
 # rg exits 1 when it finds nothing. Any other failure, such as no rg (127), must not pass as a clean tree.
 case $? in

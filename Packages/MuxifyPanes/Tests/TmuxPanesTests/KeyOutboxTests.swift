@@ -1,5 +1,6 @@
 import XCTest
-@testable import MuxifyCore
+import PaneCore
+@testable import TmuxPanes
 
 final class KeyOutboxTests: XCTestCase {
     private let pane = PaneID(rawValue: "%1")!
