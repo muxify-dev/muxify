@@ -205,11 +205,14 @@ final class HostEnvironmentLink: EnvironmentLink {
         }
     }
 
+    private var openingMaster = false
+
     /// A Host that the Board lists before an App Window attaches there (ADR 0142) needs a master of its own: the
     /// attach's master asks for the sign-in in its Terminal. Once the master answers, the Host CLI install chain starts
-    /// the server, unless one runs. A master that fails or ends sends `unreachable`, and Try Again calls this again.
+    /// the server, unless one runs. The Board schedules another try after a transport failure.
     func openForListing() {
-        guard !transport.isRetired else { return }
+        guard !transport.isRetired, !openingMaster else { return }
+        openingMaster = true
         let openMaster = openMaster
         let ended: @Sendable () -> Void = { [weak self] in
             DispatchQueue.main.async {
@@ -221,6 +224,7 @@ final class HostEnvironmentLink: EnvironmentLink {
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self, !self.transport.isRetired else { return }
+                    self.openingMaster = false
                     switch result {
                     case .success: if self.client == nil { self.installHostCLI(environmentName: self.environmentName) }
                     case .failure(let error): self.masterEnded(error)
@@ -230,8 +234,25 @@ final class HostEnvironmentLink: EnvironmentLink {
         }
     }
 
+    func checkListing() async throws {
+        guard let client, serving else { throw TmuxError.notReady }
+        if let window = state.snapshot?.windows.first {
+            _ = try await view(.activePane(window: window.id))
+        } else {
+            try await client.ping()
+        }
+    }
+
+    func discardListing() {
+        let (client, channel) = transport.close()
+        stopServing(sendingEvents: false, waitingForMaster: true)
+        client?.close()
+        channel?.close()
+    }
+
     private func masterEnded(_ error: Error) {
         guard !transport.isRetired else { return }
+        if !attaches { discardListing() }
         Diagnostics.report("Host Server: \(environmentName): the SSH master for the Board did not run: \(error)")
         events.send(.unreachable(error))
     }
@@ -460,7 +481,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     }
 
     /// Forgets the server's state. With `sendingEvents`, the store goes back to the Sessions-only link's reads.
-    private func stopServing(sendingEvents: Bool) {
+    private func stopServing(sendingEvents: Bool, waitingForMaster: Bool = false) {
         client = nil
         session = nil
         subscription?.cancel()
@@ -477,7 +498,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         toldConsumes = nil
         let wasServing = serving
         serving = false
-        if !sendingEvents { wakeWriters() }
+        if !sendingEvents, !waitingForMaster { wakeWriters() }
         state = EnvironmentState()
         if sendingEvents, wasServing {
             events.send(.featuresChanged)
@@ -601,7 +622,10 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// The server as its events left it, stamped as a read of this link. Before the server's Client marker names an
     /// attached Client, the read is not ready, as a Sessions-only read is not.
     func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
-        guard serving else { return try await inner.snapshot(updating: commandLines) }
+        guard serving else {
+            guard attaches else { throw TmuxError.notReady }
+            return try await inner.snapshot(updating: commandLines)
+        }
         return try servedSnapshot()
     }
 

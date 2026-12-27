@@ -2,7 +2,7 @@ import MuxifyCore
 import SwiftUI
 
 /// A Session of another shown Environment in Sessions mode (ADR 0143): its name, its Host's name and its Windows'
-/// count, closed. It is dimmed while its Environment is not live, with Try Again in its menu. A press or its card key
+/// count, closed. It is dimmed while its Environment is not live, with Try now in its menu. A press or its card key
 /// goes to the Session in this App Window (ADR 0142).
 struct EnvironmentSessionView: View {
     let store: WorkspaceStore
@@ -30,7 +30,7 @@ struct EnvironmentSessionView: View {
         } menu: {
             Button("Go to Session", action: press)
             if store.canTryAgain(session.environment) {
-                Button("Try Again") { store.tryAgain(session.environment) }
+                Button("Try now") { store.tryAgain(session.environment) }
             }
         }
     }

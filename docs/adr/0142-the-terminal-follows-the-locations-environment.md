@@ -37,3 +37,11 @@ A Host that the Board lists before the App Window visits it has no attach, so it
 - **A failed or ended master makes the Host unreachable.** Try Again opens it again.
 - **A link that only lists needs no Client.** Until an App Window asks it for the attach command, the Host link's reads come from its Host Server with no Client marker. After that, a read waits for the App Window's Client, as before.
 - **Open:** a Sessions-only Host that no App Window attached to still lists no Sessions: each tmux command over SSH checks the Client marker of an attach.
+
+## Changed on 2026-12-27. The Board reconnects a shown Host
+
+A transport failure starts the same Link Watch as native Panes. The Board keeps the last cards while the Host is away. It opens the link at once, then after 1, 2, 5 and 10 seconds. Further attempts wait about 30 seconds each. Hiding or visiting the Host stops the Board's timer.
+
+For the first 10 seconds the Board stays quiet. A change to a card ends that wait. The Environment menu then says which Host is reconnecting and offers Try now. An SSH refusal stops the attempts at once. The menu shows the reason and offers Sign in with SSH for a key or authentication problem, or Open Config for other setup failures. Sign in with SSH uses a normal Terminal so SSH itself can ask its questions.
+
+When the Mac wakes, the Board asks the Host Server for the active Pane of a Window. With no Window it pings the server. An unanswered check ends the channel after 8 seconds. The Host Server's existing Sessions-only fallback still applies when the server cannot run.

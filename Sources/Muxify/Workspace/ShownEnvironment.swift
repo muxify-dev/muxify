@@ -1,25 +1,38 @@
-import Foundation
+import AppKit
 import MuxifyCore
 import Observation
 
 /// A shown Environment's Host state (ADR 0141): what its link last said. Its cards and the header's status button show
 /// it while more than one Environment is shown.
 enum HostState: Equatable {
-    /// The first read, or a read after Try Again. `isSlow` after 0.5 s of it: only then the header shows a spinner, so a
+    /// The first read, or a read after Try now. `isSlow` after 0.5 s of it: only then the header shows a spinner, so a
     /// quick connect shows nothing.
     case connecting(isSlow: Bool)
     case live
     /// Its last read failed.
     case unreachable
+    case reconnecting
+    case refused(DisconnectCause)
+
     /// No Host Server can run there: it has no cards.
     case sessionsOnly(HostServerUnavailable)
+
+    enum Repair: String {
+        case signIn = "Sign in with SSH"
+        case config = "Open Config"
+    }
+
+    var repair: Repair? {
+        guard case .refused(let cause) = self else { return nil }
+        return cause.kind == .authentication || cause.kind == .hostKey ? .signIn : .config
+    }
 
     var isLive: Bool { self == .live }
     /// Whether the state shows ⚠: a Host that answers no read, or runs no Host Server.
     var isWarning: Bool {
         switch self {
-        case .unreachable, .sessionsOnly: true
-        case .connecting, .live: false
+        case .unreachable, .sessionsOnly, .refused: true
+        case .connecting, .reconnecting, .live: false
         }
     }
 
@@ -28,6 +41,8 @@ enum HostState: Equatable {
         switch self {
         case .connecting: "Connecting…"
         case .live: "Live"
+        case .reconnecting: "Reconnecting to \(name)"
+        case .refused(let cause): "Cannot connect to \(name). \(cause.detail)"
         case .unreachable: "Could not reach \(name)"
         case .sessionsOnly(let reason): "Topics are unavailable: \(reason.reason)"
         }
@@ -38,6 +53,8 @@ enum HostState: Equatable {
         switch self {
         case .connecting: ", connecting"
         case .live: ""
+        case .reconnecting: ", reconnecting"
+        case .refused(let cause): ", \(cause.detail)"
         case .unreachable: ", unreachable"
         case .sessionsOnly: ", Topics unavailable"
         }
@@ -75,7 +92,13 @@ final class ShownEnvironment {
     /// When the last read it showed started: a read of the link's that started before it shows less, and it drops that.
     @ObservationIgnored private var lastReadStart: ContinuousClock.Instant?
     @ObservationIgnored private var slow: Scheduled?
-    /// Why no Host Server runs, until Try Again starts it again.
+    @ObservationIgnored private var watch = LinkWatch()
+    @ObservationIgnored private var retry: Scheduled?
+    @ObservationIgnored private var wakeCheck: Scheduled?
+    @ObservationIgnored private var probe: Task<Void, Never>?
+    @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var stopped = false
+    /// Why no Host Server runs, until Try now starts it again.
     @ObservationIgnored private(set) var unavailable: HostServerUnavailable?
     /// When the Host Server stopped in the last 60 s: the 3rd stop leaves the Environment Sessions-only (ADR 0088).
     @ObservationIgnored private var serverStops: [Date] = []
@@ -104,7 +127,12 @@ final class ShownEnvironment {
 
     /// Starts reading the link. A link that the App Window used already is connected, and does not connect again.
     func start(connecting connects: Bool = true) {
+        stopped = false
         connecting()
+        if environment != nil {
+            NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(didWake),
+                                                             name: NSWorkspace.didWakeNotification, object: nil)
+        }
         if connects {
             do {
                 try link.connect()
@@ -116,6 +144,10 @@ final class ShownEnvironment {
     }
 
     func stop() {
+        stopped = true
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        cancelCheck()
+        retry?.cancel()
         subscription?.cancel()
         subscription = nil
         slow?.cancel()
@@ -124,6 +156,10 @@ final class ShownEnvironment {
     /// Reads the Environment again, and starts its Host Server again when none ran.
     func tryAgain() {
         guard !state.isLive, subscription != nil else { return }
+        if watch.state != .up {
+            recover(.tryNow)
+            return
+        }
         if unavailable != nil {
             unavailable = nil
             serverStops = []
@@ -145,14 +181,17 @@ final class ShownEnvironment {
 
     /// A read or the Host Server answered.
     private func reached() {
+        if watch.state != .up { recover(.opened) }
         slow?.cancel()
         let reached = unavailable.map(HostState.sessionsOnly) ?? .live
         if state != reached { state = reached }
     }
 
     private func receive(_ event: EnvironmentEvent) {
+        guard !stopped else { return }
         switch event {
         case .topics(let contents):
+            guard link.features.contains(.topics) else { return }
             if unavailable == nil, self.contents != contents { self.contents = contents }
             reached()
         case .snapshot(let snapshot):
@@ -165,6 +204,8 @@ final class ShownEnvironment {
         case .changed, .featuresChanged:
             read()
         case .unreachable(let error):
+            generation += 1
+            cancelCheck()
             unreached(error)
         case .serverStopped(let lastLine):
             let time = scheduler.now
@@ -177,14 +218,89 @@ final class ShownEnvironment {
         }
     }
 
-    /// A read failed. One that found the link not ready yet leaves the state as it is, as the App Window's own does.
     private func unreached(_ error: Error) {
         guard error as? TmuxError != .notReady else { return }
-        slow?.cancel()
-        if state != .unreachable { state = .unreachable }
+        if case .refused = watch.state { return }
+        guard environment != nil, case TmuxError.failed(_, let message) = error else {
+            slow?.cancel()
+            state = .unreachable
+            return
+        }
+        let cause = message == "the SSH connection ended" ? DisconnectCause(.transportLost) : TmuxPaneSource.cause(message)
+        if cause.kind == .sessionEnded || cause.kind == .userClosed {
+            recover(.opened)
+            slow?.cancel()
+            state = .unreachable
+            return
+        }
+        recover(.closed(cause))
     }
 
-    /// Sessions only: the Environment's cards go until Try Again.
+    func userActed() {
+        if case .suspect = watch.state { recover(.userActed) }
+    }
+
+    private func recover(_ event: LinkWatch.Event, due: Duration? = nil) {
+        let now = Duration.seconds(scheduler.now.timeIntervalSinceReferenceDate)
+        let time = max(now, due ?? now)
+        retry?.cancel()
+        let actions = watch.handle(event, at: time, luck: Double.random(in: 0...1))
+        var connect = false
+        for action in actions {
+            switch action {
+            case .shows(.suspect):
+                slow?.cancel()
+                if !state.isLive { state = .connecting(isSlow: false) }
+            case .shows(.down): state = .reconnecting
+            case .shows(.refused(let cause)):
+                slow?.cancel()
+                state = .refused(cause)
+            case .shows(.up): break
+            case .wake(let at):
+                retry = scheduler.after(at - time) { [weak self] in self?.recover(.wake, due: at) }
+            case .connect: connect = true
+            }
+        }
+        if connect {
+            link.openForListing()
+            if !link.publishesChanges { read() }
+        }
+    }
+
+    @objc func didWake() {
+        guard environment != nil, subscription != nil, unavailable == nil else { return }
+        guard case .up = watch.state else {
+            if case .refused = watch.state { return }
+            return recover(.tryNow)
+        }
+        guard wakeCheck == nil else { return }
+        wakeCheck = scheduler.after(LinkWatch.askAfter) { [weak self] in
+            guard let self else { return }
+            cancelCheck()
+            generation += 1
+            link.discardListing()
+            recover(.closed(DisconnectCause(.transportLost)))
+        }
+        probe = Task { [weak self, link] in
+            do { try await link.checkListing() }
+            catch {
+                guard !Task.isCancelled, let self else { return }
+                self.cancelCheck()
+                self.unreached(error)
+                return
+            }
+            if !Task.isCancelled { self?.cancelCheck() }
+        }
+    }
+
+    private func cancelCheck() {
+        wakeCheck?.cancel()
+        wakeCheck = nil
+        probe?.cancel()
+        probe = nil
+    }
+
+    /// Sessions only: the Environment's cards go until Try now.
     private func fallBack(_ reason: HostServerUnavailable) {
         Diagnostics.report("Host Server: \(name): Sessions only: \(reason.reason)")
         unavailable = reason
@@ -196,22 +312,25 @@ final class ShownEnvironment {
     private func read() {
         guard !isReading else { readsAgain = true; return }
         isReading = true
-        let link = self.link
+        let link = self.link, generation = generation
         Task { [weak self] in
             let result: Result<TmuxSnapshot, Error>
             let started = ContinuousClock.now
             do { result = .success(try await link.snapshot(updating: nil)) } catch { result = .failure(error) }
             guard let self, self.subscription != nil else { return }
             self.isReading = false
+            defer {
+                if self.readsAgain {
+                    self.readsAgain = false
+                    self.read()
+                }
+            }
+            guard generation == self.generation else { return }
             switch result {
             case .success(let snapshot):
                 self.lastReadStart = started
                 self.apply(snapshot)
             case .failure(let error): self.unreached(error)
-            }
-            if self.readsAgain {
-                self.readsAgain = false
-                self.read()
             }
         }
     }

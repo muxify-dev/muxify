@@ -2,7 +2,7 @@ import MuxifyCore
 import SwiftUI
 
 /// A card of another shown Environment on the one Board (ADR 0141): its title, its Host's name and its mark, closed.
-/// It is dimmed while its Environment is not live, with Try Again in its menu. A press or its card key goes to the card
+/// It is dimmed while its Environment is not live, with Try now in its menu. A press or its card key goes to the card
 /// in this App Window (ADR 0142). A drag puts it among the cards of every Environment when its Host sends keys.
 struct EnvironmentCardView: View {
     let store: WorkspaceStore
@@ -50,7 +50,7 @@ struct EnvironmentCardView: View {
         } menu: {
             Button("Go to Topic", action: press)
             if store.canTryAgain(card.environment) {
-                Button("Try Again") { store.tryAgain(card.environment) }
+                Button("Try now") { store.tryAgain(card.environment) }
             }
             let steps = store.board.steps(of: card)
             Button("Move Up") { store.moveCard(card, .up) }.disabled(!steps.canMove(.up))

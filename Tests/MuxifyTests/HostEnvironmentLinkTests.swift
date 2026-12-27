@@ -164,6 +164,22 @@ final class HostEnvironmentLinkTests: XCTestCase {
         await eventually("a master that ended did not make the Host unreachable") { unreachable == 1 }
     }
 
+    func testTheBoardRestartsAListingWithANewServerWhenTheMasterEnds() async throws {
+        let paths = paths!, tmux = tmux!
+        let ends = MasterEnds()
+        let host = link(openMaster: { ends.opened($0) }) { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) }
+        let shown = ShownEnvironment(environment: RemoteEnvironment(name: "box", host: "box", username: "user"),
+                                     link: host, scheduler: SystemScheduler.shared)
+        shown.start()
+        defer { shown.stop() }
+        await eventually("no initial listing") { !shown.windows.isEmpty && shown.state.isLive }
+        try await host.checkListing()
+        ends.end()
+        await eventually("no new listing") { ends.count == 2 && self.servers.count == 2 && host.runsRequests }
+        XCTAssertEqual(Set(shown.windows.map(\.sessionName)), ["work"])
+        XCTAssertTrue(shown.state.isLive)
+    }
+
     func testAMasterThatCannotOpenMakesTheHostUnreachableAndStartsNoServer() async throws {
         let paths = paths!, tmux = tmux!
         let link = link(openMaster: { _ in throw TmuxError.failed(status: 255, stderr: "Permission denied (publickey).") }) { _ in

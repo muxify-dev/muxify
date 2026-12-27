@@ -393,6 +393,101 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertEqual(card("b", of: app)?.environment.state, .live, "a live Host's cards are not dimmed")
     }
 
+    func testAShownHostOpensAnotherMasterAfterABreakWithoutATap() async throws {
+        let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
+        try await app.recordsRead()
+        let link = try host([record("b", key: SortKey(legacyOrder: 2).rawValue)])
+        app.show(hetzner, link: link)
+        await app.until("the Host did not go live") { self.states(of: app)["Hetzner"] == .live }
+        link.send(.unreachable(TmuxError.failed(status: 255, stderr: "Connection reset by peer")))
+        XCTAssertEqual(link.listingOpens, 2)
+        XCTAssertEqual(states(of: app)["Hetzner"], .live)
+        XCTAssertNotNil(card("b", of: app))
+    }
+
+    func testARefusedHostOnTheBoardSaysWhyAndWaitsForTheUser() async throws {
+        let app = try AppHarness(self, topics: [])
+        try await app.recordsRead()
+        let link = FakeEnvironmentLink(isOnThisMac: false)
+        link.initial = []
+        app.show(hetzner, link: link)
+        link.send(.unreachable(TmuxError.failed(status: 255, stderr: "Permission denied (publickey).")))
+        app.clock.advance(by: .seconds(90))
+        XCTAssertEqual(link.listingOpens, 1)
+        XCTAssertEqual(states(of: app)["Hetzner"]?.repair?.rawValue, "Sign in with SSH")
+        XCTAssertTrue(states(of: app)["Hetzner"]?.words(of: "Hetzner").contains("Permission denied") == true)
+        let refused = try XCTUnwrap(app.store.shownStates?.last)
+        app.store.repairHost(refused)
+        XCTAssertEqual(app.store.activeEnvironment?.name, "Hetzner")
+        XCTAssertEqual(HostState.refused(DisconnectCause(.serverMissing)).repair, .config)
+        XCTAssertEqual(HostState.refused(DisconnectCause(.hostKey)).repair, .signIn)
+    }
+
+    func testTheBoardRetriesQuietlyForTenSecondsThenOffersTryNowAndStopsWhenHidden() async throws {
+        let app = try AppHarness(self, topics: [])
+        try await app.recordsRead()
+        let link = FakeEnvironmentLink(isOnThisMac: false)
+        link.initial = []
+        app.show(hetzner, link: link)
+        let loss = EnvironmentEvent.unreachable(TmuxError.failed(status: 255, stderr: "Connection timed out"))
+        link.send(loss)
+        XCTAssertEqual(link.listingOpens, 2)
+        for (index, seconds) in [1, 2, 5].enumerated() {
+            link.send(loss)
+            app.clock.advance(by: .seconds(seconds))
+            XCTAssertEqual(link.listingOpens, index + 3)
+        }
+        link.send(loss)
+        app.clock.advance(by: .milliseconds(1999))
+        XCTAssertEqual(states(of: app)["Hetzner"], .connecting(isSlow: false))
+        app.clock.advance(by: .milliseconds(1))
+        let shown = try XCTUnwrap(app.store.shownStates?.last)
+        XCTAssertEqual(shown.state.words(of: "Hetzner"), "Reconnecting to Hetzner")
+        app.store.tryAgain(shown)
+        XCTAssertEqual(link.listingOpens, 6)
+        link.send(loss)
+        app.hide(hetzner)
+        app.clock.advance(by: .seconds(90))
+        XCTAssertEqual(link.listingOpens, 6)
+    }
+
+    func testAnActionEndsTheBoardsQuietWaitAndAnAnswerStopsTheRetries() async throws {
+        let app = try AppHarness(self, topics: [])
+        try await app.recordsRead()
+        let link = FakeEnvironmentLink(isOnThisMac: false)
+        link.initial = []
+        app.show(hetzner, link: link)
+        let shown = try XCTUnwrap(app.store.shownEnvironments.first)
+        let loss = EnvironmentEvent.unreachable(TmuxError.failed(status: 255, stderr: "Connection timed out"))
+        link.send(loss)
+        link.send(loss)
+        shown.userActed()
+        XCTAssertEqual(shown.state, .reconnecting)
+        link.send(.topics(TopicContents(records: [])))
+        app.clock.advance(by: .seconds(90))
+        XCTAssertEqual(link.listingOpens, 2)
+        XCTAssertEqual(shown.state, .live)
+    }
+
+    func testTheBoardChecksTheHostOnWakeAndWaitsEightSeconds() async throws {
+        let app = try AppHarness(self, topics: [])
+        try await app.recordsRead()
+        let link = try host([])
+        app.show(hetzner, link: link)
+        let shown = try XCTUnwrap(app.store.shownEnvironments.first)
+        await app.until("the Host did not go live") { shown.state.isLive }
+        var resume: CheckedContinuation<Void, Never>?
+        link.afterRead = { await withCheckedContinuation { resume = $0 } }
+        shown.didWake()
+        await app.until("no wake check") { resume != nil }
+        link.afterRead = nil
+        app.clock.advance(by: .milliseconds(7999))
+        XCTAssertEqual(link.listingOpens, 1)
+        app.clock.advance(by: .milliseconds(1))
+        XCTAssertEqual(link.listingOpens, 2)
+        resume?.resume()
+    }
+
     func testAnUnreachableHostsCardsWarnAndTryAgainReadsIt() async throws {
         let app = try AppHarness(self, topics: [AppHarness.topic("a", order: 1)])
         try await app.recordsRead()
