@@ -1,15 +1,7 @@
 import Foundation
 import PaneCore
 
-/// What one Batch types into a Pane.
-public enum PaneInput: Equatable, Sendable {
-    /// Keys by name. A prefix and its key are one input, so a break cannot part them.
-    case keys([TmuxKey])
-    case text(String)
-    case paste(String)
-    /// The bytes that a Surface made for the mouse. They are of the moment they were made in.
-    case mouse(Data)
-}
+public typealias PaneInput = PaneEntry<TmuxKey>
 
 /// One input on its way into a Pane, with the number that the Pane keeps when tmux typed it.
 public struct KeyBatch: Equatable, Sendable {

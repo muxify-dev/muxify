@@ -7,11 +7,11 @@ import MuxifyCore
 final class TmuxPaneSource: PaneSource {
     /// The lines above the screen that a `.screen` has.
     /// Read again each time a Window is shown, so not more than what most Panes have. Copy mode has the rest.
-    static let historyLines = 2000
+    static let historyLines = ScreenRead.historyLines
     /// Output that waits this long for the app pauses its Pane. The Pane then starts again from a new screen.
     static let pauseAfterSeconds = 1
     /// A Pane that waits this long for its screen says so. Most reads end long before, also over SSH.
-    static let screenGrace = Duration.seconds(1)
+    static let screenGrace = ScreenRead.grace
     /// The subscription that says when an option that `readKeys` reads changed.
     private static let keysSubscription = "muxify-keys"
 
@@ -96,37 +96,17 @@ final class TmuxPaneSource: PaneSource {
     private let requestToken = UUID().uuidString
 
     private var window: WindowID?
-    private var size = (columns: 80, rows: 24)
+    private var clientSize = TmuxPaneMachine.clientSize(columns: 80, rows: 24)
     /// The Window that tmux moved this client to, which the owner's `show` then only reads: a later switch can
     /// already be on its way, and a switch from here would undo it.
     private var followed: WindowID?
     /// Counts the Windows shown, so a reply about an earlier one is dropped.
     private var shows = 0
     private var layoutRetry: Scheduled?
-    /// The last `.layout` of `window`.
-    private var shown: (layout: WindowLayout, zoomed: PaneID?, active: PaneID)?
+    private var screens = TmuxPaneMachine()
+    private var screenTimers: [TmuxPaneMachine.Wake: Scheduled] = [:]
+    private var shown: (layout: WindowLayout, zoomed: PaneID?, active: PaneID)? { screens.shown }
     private var active: PaneID?
-    /// The Panes on the screen. Output only adds to a screen that tmux and the Surface have alike.
-    private var panes: [PaneID: ScreenState] = [:]
-    /// A Pane has its screen, or something is on its way that gives it one.
-    private enum ScreenState {
-        /// The Surface has the screen, so output goes to it.
-        case shown
-        /// The screen is on its way, with all the output until then in it. `again`: it is of the past already, so
-        /// another read follows it.
-        case reading(ScreenWait, again: Bool)
-        /// The last read gave no screen, and `retry` starts the next one.
-        case failed(ScreenWait, retry: Scheduled)
-    }
-    /// From the first read that a Pane needs until its screen comes.
-    private final class ScreenWait {
-        var failures = 0
-        /// Why the last read gave no screen.
-        var reason: String?
-        /// The grace time passed.
-        var isLate = false
-        var grace: Scheduled?
-    }
     /// What tmux, or SSH, said outside the protocol before the client showed a Window: why it could not.
     private var refusal: [String] = []
 
@@ -204,7 +184,7 @@ final class TmuxPaneSource: PaneSource {
             self.window = window
             forgetScreens()
         }
-        size = (max(1, columns), max(1, rows))
+        clientSize = TmuxPaneMachine.clientSize(columns: columns, rows: rows)
         if case .idle = link {
             link = .attaching
             return start()
@@ -225,23 +205,28 @@ final class TmuxPaneSource: PaneSource {
             return
         }
         cancelSwitch()
-        // Only a switch made by a binding takes the steps that followed that binding.
         if followed != window || window == nil { discardSteps() }
         waiting = nil
         repeating = nil
-        waitsFor = .presentation(window, expiry: steps.isEmpty ? nil : inputExpiry())
+        waitsFor = .presentation(window, expiry: steps.isEmpty ? nil : inputExpiry(after: switchInput.limit))
     }
+
+    private let switchInput = SwitchInput(limit: .seconds(2))
 
     func sendDuringSwitch(_ input: PaneInput) {
         guard case .presentation(let window, let expiry) = waitsFor else { return }
-        if case .mouse = input { return }
+        switch switchInput.receive(input, expiryPending: expiry != nil) {
+        case .ignore: return
+        case .hold: break
+        case .startExpiry(let delay): waitsFor = .presentation(window, expiry: inputExpiry(after: delay))
+        }
         steps.append(.returned(input, at: scheduler.now))
-        if expiry == nil { waitsFor = .presentation(window, expiry: inputExpiry()) }
     }
 
     func finishSwitch(on pane: PaneID) {
-        guard case .presentation(let picked, let expiry) = waitsFor, picked == nil || picked == window,
-              isUp, shown?.active == pane, case .shown = panes[pane] else { return }
+        guard case .presentation(let picked, let expiry) = waitsFor, isUp,
+              switchInput.canRelease(picked: picked, showing: window, active: shown?.active, drawn: pane),
+              screens.isShown(pane) else { return }
         expiry?.cancel()
         // A binding in the held input can itself open a screen or change the active Pane.
         for index in steps.indices {
@@ -261,8 +246,8 @@ final class TmuxPaneSource: PaneSource {
         discardSteps()
     }
 
-    private func inputExpiry() -> Scheduled {
-        scheduler.after(.seconds(2)) { [weak self] in
+    private func inputExpiry(after delay: Duration) -> Scheduled {
+        scheduler.after(delay) { [weak self] in
             guard let self, case .presentation(let window, _) = waitsFor else { return }
             waitsFor = .presentation(window, expiry: nil)
             discardSteps()
@@ -275,11 +260,7 @@ final class TmuxPaneSource: PaneSource {
             switch step {
             case .select: continue
             case .input(let input, _, _, _), .returned(let input, _):
-                switch input {
-                case .keys(let keys): count += keys.count
-                case .text(let text), .paste(let text): count += text.count
-                case .mouse: break
-                }
+                count += input.switchCount ?? 0
             }
         }
         steps.removeAll()
@@ -380,8 +361,7 @@ final class TmuxPaneSource: PaneSource {
     }
 
     func resize(_ pane: PaneID, columns: Int?, rows: Int?) {
-        let size = (columns.map { " -x \($0)" } ?? "") + (rows.map { " -y \($0)" } ?? "")
-        request(["resize-pane -t \(pane.rawValue)\(size)"]) { _ in }
+        request([TmuxPaneMachine.resizePane(pane, columns: columns, rows: rows)]) { _ in }
     }
 
     func gaveAllLines(of pane: PaneID, _ answer: @escaping (Bool) -> Void) {
@@ -539,7 +519,7 @@ final class TmuxPaneSource: PaneSource {
         requests = []
         stepSplit(.lost)
         watch.stop()
-        keepScreens(of: [])
+        stepScreens(.disconnected)
     }
 
     // MARK: - The link
@@ -680,9 +660,6 @@ final class TmuxPaneSource: PaneSource {
         if connect { start() }
     }
 
-    /// The seconds before the next screen or layout read. The pauses double up to 30 seconds.
-    private static func pause(after failures: Int) -> TimeInterval { min(pow(2, Double(min(failures, 5))), 30) }
-
     private func found(_ finding: AnswerWatch.Finding) {
         let quiet = Int(watch.quiet)
         switch finding {
@@ -770,7 +747,7 @@ final class TmuxPaneSource: PaneSource {
         for message in messages where token == clients && client != nil {
             switch message {
             case .output(let pane, let data):
-                if case .shown = panes[pane] { emit(.output(pane, data)) }
+                stepScreens(.output(pane, data))
             case .reply(_, let ok, let lines):
                 guard let request = requests.first else { continue }
                 if ok, lines == [request.marker] {
@@ -788,7 +765,7 @@ final class TmuxPaneSource: PaneSource {
                 active = pane
                 if let shown, shown.layout.panes.contains(where: { $0.id == pane }) { apply(shown.layout, zoomed: shown.zoomed != nil) }
             case .paused(let pane):
-                if panes[pane] != nil { readScreen(of: pane) }
+                stepScreens(.paused(pane))
             case .exit(let reason):
                 // tmux ends a Client with no reason when it means to, as for a detach or the last Session's end. A
                 // Client that it could not keep, and a link that breaks, come back.
@@ -872,22 +849,8 @@ final class TmuxPaneSource: PaneSource {
         layoutRetry?.cancel()
         layoutRetry = nil
         shows += 1
-        shown = nil
         active = nil
-        keepScreens(of: [])
-    }
-
-    private func keepScreens(of kept: [PaneID]) {
-        for (pane, state) in panes where !kept.contains(pane) {
-            switch state {
-            case .shown: break
-            case .reading(let wait, _): wait.grace?.cancel()
-            case .failed(let wait, let retry):
-                wait.grace?.cancel()
-                retry.cancel()
-            }
-            panes[pane] = nil
-        }
+        stepScreens(.reset)
     }
 
     /// Reads which Window tmux picked for a client that was given none, so that the owner shows it.
@@ -911,7 +874,7 @@ final class TmuxPaneSource: PaneSource {
         let target = window.rawValue
         // `select-window` also makes this client the latest on the Window, whose size the Window then takes.
         let move = moves ? ["switch-client -t \(target)", "select-window -t \(target)"] : []
-        request(["refresh-client -C \(size.columns)x\(size.rows)"] + move + [
+        request([clientSize] + move + [
                  "display-message -p -t \(target) '#{version} #{window_zoomed_flag} #{pane_id} #{session_id} #{window_visible_layout}'",
                  outbox.marksLine]) { [weak self] replies in
             guard let self, show == shows else { return }
@@ -931,7 +894,7 @@ final class TmuxPaneSource: PaneSource {
                     }
                     return emit(.layoutFailed(window))
                 }
-                layoutRetry = scheduler.after(.seconds(Self.pause(after: attempts))) { [weak self] in
+                layoutRetry = scheduler.after(.seconds(ScreenRead.pause(after: attempts))) { [weak self] in
                     self?.readWindow(moves: moves, attempts: attempts + 1)
                 }
                 return
@@ -989,31 +952,49 @@ final class TmuxPaneSource: PaneSource {
     }
 
     private func apply(_ layout: WindowLayout, zoomed: Bool) {
-        let ids = layout.panes.map(\.id)
-        let zoomedPane = zoomed ? ids.first : nil
-        guard let pane = zoomedPane ?? active.flatMap({ ids.contains($0) ? $0 : nil }) ?? ids.first,
-              shown.map({ $0 != (layout, zoomedPane, pane) }) ?? true else { return }
-        let isOther = shown?.active != pane
-        let before = Dictionary(uniqueKeysWithValues: (shown?.layout.panes ?? []).map { ($0.id, $0.cells) })
-        // tmux and a Surface wrap their lines again each in its own way, and a program draws from where tmux's cursor is.
-        let resized = Set(layout.panes.filter { pane in
-            before[pane.id].map { ($0.columns, $0.rows) != (pane.cells.columns, pane.cells.rows) } ?? false
-        }.map(\.id))
-        shown = (layout, zoomedPane, pane)
-        focused = pane
-        if waitsFor == nil { target = pane }
-        keepScreens(of: ids)
         let show = shows
-        // What a Pane is now, for the keys that a break leaves unconfirmed. Asked before the owner can type into it.
-        if ids.contains(where: { panes[$0] == nil }) {
-            request([outbox.marksLine]) { [weak self] replies in
-                self?.outbox.saw(PaneMark.panes(replies.flatMap(\.lines).map { String(decoding: $0, as: UTF8.self) }))
+        let previous = shown?.active
+        stepScreens(.layout(layout, zoomed: zoomed, active: active))
+        if show == shows, previous != shown?.active { followMode() }
+    }
+
+    private func stepScreens(_ event: TmuxPaneMachine.Event) {
+        let show = shows
+        for action in screens.handle(event) {
+            guard show == shows else { return }
+            switch action {
+            case .layout(let layout, let zoomed, let pane, let added):
+                focused = pane
+                if waitsFor == nil { target = pane }
+                // Read the marks before the owner can type into a new Pane.
+                if added {
+                    request([outbox.marksLine]) { [weak self] replies in
+                        self?.outbox.saw(PaneMark.panes(replies.flatMap(\.lines).map { String(decoding: $0, as: UTF8.self) }))
+                    }
+                }
+                if limits.contains(.noFloatingPlaces), layout.panes.contains(where: \.floats) {
+                    emit(.missing(.noFloatingPlaces, version: version))
+                }
+                emit(.layout(layout, zoomed: zoomed, active: pane))
+            case .capture(let read):
+                request(read.commands) { [weak self] replies in self?.stepScreens(.reply(read, replies)) }
+            case .screen(let pane, let data):
+                emit(.screen(pane, data))
+            case .output(let pane, let data):
+                emit(.output(pane, data))
+            case .screenLate(let pane, let reason):
+                emit(.screenLate(pane, reason: reason))
+            case .failed(let pane, let attempt, let reason, let delay):
+                log("read \(attempt) of the screen of \(pane.rawValue) failed: \(reason); reads again in \(Int(delay)) s")
+            case .cancel(let wake):
+                screenTimers.removeValue(forKey: wake)?.cancel()
+            case .wake(let wake, let delay):
+                screenTimers[wake] = scheduler.after(delay) { [weak self] in
+                    self?.screenTimers[wake] = nil
+                    self?.stepScreens(.wake(wake))
+                }
             }
         }
-        if limits.contains(.noFloatingPlaces), layout.panes.contains(where: \.floats) { emit(.missing(.noFloatingPlaces, version: version)) }
-        emit(.layout(layout, zoomed: zoomedPane, active: pane))
-        for id in ids where show == shows && (panes[id] == nil || resized.contains(id)) { readScreen(of: id) }
-        if isOther, show == shows { followMode() }
     }
 
     // MARK: - Input
@@ -1320,149 +1301,5 @@ final class TmuxPaneSource: PaneSource {
     /// What tmux said of the command that failed.
     private static func refusal(in replies: [(ok: Bool, lines: [Data])]) -> String? {
         replies.first { !$0.ok }.map { text($0.lines) }
-    }
-
-    /// Reads what `pane` shows, in one line, so tmux takes no output of the Pane between the reads. Output that comes
-    /// before the replies is in them; output after them is not.
-    private func readScreen(of pane: PaneID) {
-        // One read at a time, so a drag that gives many sizes does not fill the link with screens that no one sees.
-        let wait: ScreenWait
-        switch panes[pane] {
-        case .reading(let current, _): return panes[pane] = .reading(current, again: true)
-        case .failed(let current, let retry):
-            retry.cancel()
-            wait = current
-        case .shown, nil:
-            wait = ScreenWait()
-            wait.grace = scheduler.after(Self.screenGrace) { [weak self, weak wait] in
-                guard let wait else { return }
-                wait.isLate = true
-                self?.emit(.screenLate(pane, reason: wait.reason))
-            }
-        }
-        panes[pane] = .reading(wait, again: false)
-        let show = shows
-        let target = "-t \(pane.rawValue)"
-        request(["refresh-client -A '\(pane.rawValue):continue'",
-                 "display-message -p \(target) '\(PaneScreen.stateFormat)'",
-                 "capture-pane -p -e -J \(target) -S -\(Self.historyLines) -E -1",
-                 "capture-pane -p -e -J \(target)",
-                 // The normal screen under an alternate one.
-                 "capture-pane -p -e -J \(target) -a -q",
-                 // The start of an escape sequence that the Pane has not finished.
-                 "capture-pane -p -P -C \(target)"]) { [weak self] replies in
-            guard let self, show == shows, case .reading(let current, let again) = panes[pane], current === wait else { return }
-            guard replies.count == 6, replies.allSatisfy(\.ok), let state = replies[1].lines.first else {
-                return screenFailed(pane, wait, reason: Self.refusal(in: replies) ?? "tmux gave no screen")
-            }
-            wait.grace?.cancel()
-            panes[pane] = .shown
-            if again { return readScreen(of: pane) }
-            emit(.screen(pane, PaneScreen(state: String(decoding: state, as: UTF8.self), history: replies[2].lines,
-                                          visible: replies[3].lines, saved: replies[4].lines,
-                                          pending: replies[5].lines).bytes))
-        }
-    }
-
-    private func screenFailed(_ pane: PaneID, _ wait: ScreenWait, reason: String) {
-        let delay = Self.pause(after: wait.failures)
-        wait.failures += 1
-        wait.reason = reason
-        log("read \(wait.failures) of the screen of \(pane.rawValue) failed: \(reason); reads again in \(Int(delay)) s")
-        panes[pane] = .failed(wait, retry: scheduler.after(.seconds(delay)) { [weak self] in self?.readScreen(of: pane) })
-        if wait.isLate { emit(.screenLate(pane, reason: reason)) }
-    }
-}
-
-/// The bytes that make an empty terminal show what a Pane shows, in the modes that the Pane's program set.
-struct PaneScreen {
-    /// `name=value` pairs. A format that this tmux does not have gives an empty value.
-    static let stateFormat = ["history_size", "alternate_on", "alternate_saved_x", "alternate_saved_y", "cursor_x",
-                              "cursor_y", "cursor_flag", "pane_height", "scroll_region_upper", "scroll_region_lower",
-                              "origin_flag", "insert_flag", "wrap_flag", "keypad_cursor_flag", "keypad_flag",
-                              "mouse_standard_flag", "mouse_button_flag", "mouse_all_flag", "mouse_utf8_flag",
-                              "mouse_sgr_flag", "bracket_paste_flag"].map { "\($0)=#{\($0)}" }.joined(separator: " ")
-
-    let bytes: Data
-
-    init(state: String, history: [Data], visible: [Data], saved: [Data], pending: [Data]) {
-        var values: [String: Int] = [:]
-        for pair in state.split(separator: " ") {
-            let parts = pair.split(separator: "=")
-            if parts.count == 2 { values[String(parts[0])] = Int(parts[1]) }
-        }
-        func value(_ name: String) -> Int { values[name] ?? 0 }
-        var bytes = Data()
-        func write(_ text: String) { bytes.append(contentsOf: text.utf8) }
-        /// The lines of one capture, which starts and ends with no attribute set.
-        func write(lines: [Data]) {
-            var background: String?
-            for (index, line) in lines.enumerated() {
-                // A new line that scrolls the terminal takes the background that is set, so none is set for it.
-                if index > 0 { write(background.map { "\u{1b}[49m\r\n\u{1b}[\($0)m" } ?? "\r\n") }
-                bytes.append(line)
-                background = Self.background(after: line, from: background)
-            }
-            write("\u{1b}[0m")
-        }
-
-        // A full reset, and no lines above the screen. The terminal draws nothing until the whole screen is there.
-        write("\u{1b}c\u{1b}[3J\u{1b}[?2026h")
-        let alternate = value("alternate_on") == 1
-        // With no history, tmux answers `-E -1` with the first line of the screen.
-        if value("history_size") > 0 {
-            write(lines: history)
-            write("\r\n")
-        }
-        write(lines: alternate ? saved : visible)
-        if alternate {
-            // Where the cursor goes when the program leaves the alternate screen.
-            write("\u{1b}[\(min(value("alternate_saved_y"), 9998) + 1);\(min(value("alternate_saved_x"), 9998) + 1)H")
-            write("\u{1b}[?1049h\u{1b}[H")
-            write(lines: visible)
-        }
-        let top = value("scroll_region_upper"), bottom = value("scroll_region_lower")
-        if top > 0 || (bottom > 0 && bottom < value("pane_height") - 1) { write("\u{1b}[\(top + 1);\(bottom + 1)r") }
-        for (name, mode) in [("insert_flag", "\u{1b}[4h"), ("keypad_cursor_flag", "\u{1b}[?1h"), ("keypad_flag", "\u{1b}="),
-                             ("mouse_standard_flag", "\u{1b}[?1000h"), ("mouse_button_flag", "\u{1b}[?1002h"),
-                             ("mouse_all_flag", "\u{1b}[?1003h"), ("mouse_utf8_flag", "\u{1b}[?1005h"),
-                             ("mouse_sgr_flag", "\u{1b}[?1006h"), ("bracket_paste_flag", "\u{1b}[?2004h"),
-                             ("origin_flag", "\u{1b}[?6h")] where value(name) == 1 {
-            write(mode)
-        }
-        if values["wrap_flag"] == 0 { write("\u{1b}[?7l") }
-        let row = value("cursor_y") - (value("origin_flag") == 1 ? top : 0)
-        write("\u{1b}[\(row + 1);\(value("cursor_x") + 1)H")
-        if values["cursor_flag"] == 0 { write("\u{1b}[?25l") }
-        write("\u{1b}[?2026l")
-        for (index, line) in pending.enumerated() {
-            if index > 0 { write("\n") }
-            bytes.append(ControlModeParser.unescaped(line))
-        }
-        self.bytes = bytes
-    }
-
-    /// The background that is set after `line`, as the parameters of its escape sequence, when `before` was set
-    /// before it.
-    private static func background(after line: Data, from before: String?) -> String? {
-        var background = before
-        for sequence in String(decoding: line, as: UTF8.self).components(separatedBy: "\u{1b}[").dropFirst() {
-            let body = sequence.prefix { $0.isNumber || $0 == ";" || $0 == ":" }
-            guard sequence.dropFirst(body.count).first == "m" else { continue }
-            var codes = body.split(separator: ";", omittingEmptySubsequences: false).map(String.init)[...]
-            while let code = codes.popFirst() {
-                switch Int(code.isEmpty ? "0" : code) ?? -1 {
-                case 0, 49: background = nil
-                case 40...47, 100...107: background = code
-                case 38, 48:
-                    // `5;n` or `2;r;g;b` follows.
-                    let count = codes.first == "5" ? 2 : codes.first == "2" ? 4 : 0
-                    if code == "48" { background = ([code] + codes.prefix(count)).joined(separator: ";") }
-                    codes = codes.dropFirst(count)
-                default: break
-                }
-            }
-        }
-        return background
     }
 }
