@@ -29,12 +29,15 @@ enum ChatSendBlock: Equatable {
     case approval
     /// The Agent's Chat Adapter cannot run now, with the reason that the head gives.
     case adapterFailure(String)
+    /// The Pane shows something else than the conversation, which goes on, with the reason that the head gives.
+    case off(String)
 
     static func of(_ head: ConversationHead?) -> ChatSendBlock? {
         guard let head else { return .waiting }
         guard head.agent != nil else { return .agentEnded }
         if head.starting { return .starting }
         if let failure = head.adapterFailure { return .adapterFailure(failure) }
+        if let reason = head.sendOff { return .off(reason) }
         return !head.approvals.isEmpty || head.status == .blocked ? .approval : nil
     }
 
@@ -45,6 +48,7 @@ enum ChatSendBlock: Equatable {
         case .starting: "Agent is starting"
         case .approval: "Answer the Approval first"
         case .adapterFailure(let failure): failure
+        case .off(let reason): reason
         }
     }
 }
@@ -66,6 +70,7 @@ enum ChatSendStop: Error, Equatable {
         case .blocked(.starting): "the Agent is starting"
         case .blocked(.adapterFailure(ConversationFeed.lostConversation)): "the conversation moved"
         case .blocked(.adapterFailure): "the Agent's Chat Adapter stopped"
+        case .blocked(.off(let reason)): reason
         case .blocked(.waiting), .paneLeft: "the Chat View left the Pane"
         }
     }
