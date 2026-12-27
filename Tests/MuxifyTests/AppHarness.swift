@@ -31,7 +31,8 @@ final class AppHarness {
 
     /// A store on a server with no Session, with the Config `config` and the Topic records `records`. With
     /// `benchLineAfter`, the Bench line is directly after that Topic's card; else it is after every card.
-    init(_ test: XCTestCase, config: String = "", topics records: [TopicRecord] = [], benchLineAfter card: String? = nil) throws {
+    init(_ test: XCTestCase, config: String = "", topics records: [TopicRecord] = [], benchLineAfter card: String? = nil,
+         terminals: Terminals? = nil) throws {
         let state = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-app-\(UUID().uuidString)")
         test.addTeardownBlock { try? FileManager.default.removeItem(at: state) }
         topics = TopicStore(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"))
@@ -51,7 +52,7 @@ final class AppHarness {
         history = BrowserHistory(paths: MuxifyPaths(environment: ["XDG_STATE_HOME": state.path], home: "/nonexistent"), writeDelay: 0)
         store = WorkspaceStore(configStore: ConfigStore(path: configPath), browserHistory: history, defaults: test.isolatedDefaults(),
                                visitStore: test.isolatedVisits(), scheduler: clock,
-                               terminals: Terminals(theme: { nil }, failure: { nil }, make: { servers.terminal($0, otherwise: tmux) }),
+                               terminals: terminals ?? Terminals(theme: { nil }, failure: { nil }, make: { servers.terminal($0, otherwise: tmux) }),
                                links: AppWindowLinks { [link] environment in environment.flatMap { servers.links[$0.name] } ?? servers.local ?? link })
         store.start()
         // ConfigStore turns the app's one Browser History on and off; this one follows the Config the same way.

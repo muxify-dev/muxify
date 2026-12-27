@@ -724,16 +724,28 @@ as in a new App Window or after you quit Muxify.
 
 With it on:
 
+- When you pick a Window, the Sidebar selects it at once. The previous
+  Panes dim. The new Panes, Browser and Header appear together when the
+  visible Panes have drawn, or after 250 ms. A Pane still waiting for its
+  screen shows “Loading…”. A Terminal kept for another Environment can
+  appear at once.
+- Keys and paste wait for the new active Pane. A click on the previous
+  Panes does nothing. If you pick another Window, the switch fails or
+  2 seconds pass, Muxify discards the waiting input and shows only a count.
 - tmux owns the layout. A drag of a divider resizes the Pane in tmux.
 - The wheel scrolls the lines of the Pane under the pointer, and a drag selects
   in that Pane only. A Pane starts with the last 2,000 lines that tmux keeps.
   Copy mode has the older ones.
 - After a Pane changes its size, as when the one beside it closes, Muxify reads
-  the Pane from tmux again before it shows more output. The Pane then has the
+  the Pane from tmux again before it shows more output. The last picture
+  stays at its original size at the top left for up to 250 ms. Then the
+  loading view replaces it if the new picture is late. The Pane then has the
   last 2,000 lines again and shows the newest ones, and a selection is gone.
 - A Pane that waits for its screen for over a second says "Reading the Pane…".
   When tmux could not give the screen, the notice has the reason, and Muxify
-  reads again after 1, 2, 4, 8 and 16 seconds, and then every 30.
+  reads again after 1, 2, 4, 8 and 16 seconds, and then every 30. A failed
+  layout read on a live link follows the same schedule unless tmux says
+  the Window is gone.
 - When Muxify waits for an answer and the Client sends nothing for 8 seconds,
   Muxify asks tmux again. After 16 seconds the Terminal says "tmux does not
   answer". After 60 seconds Muxify replaces the Client and checks the input

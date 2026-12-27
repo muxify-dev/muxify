@@ -68,7 +68,7 @@ struct HeaderWindowSelector: View {
     @Environment(\.interfaceFontSize) private var fontSize
 
     private var windows: [HeaderWindow] {
-        strip?.windows ?? store.windows.filter { $0.sessionID == current.sessionID }
+        strip?.windows ?? store.presentedWindows.filter { $0.sessionID == current.sessionID }
             .sorted { $0.index < $1.index }.map { HeaderWindow(window: $0) }
     }
 

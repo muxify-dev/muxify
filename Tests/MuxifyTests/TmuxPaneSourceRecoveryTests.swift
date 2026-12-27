@@ -43,6 +43,75 @@ extension TmuxPaneSourceTests {
         XCTAssertEqual(try value("#{window_panes}"), older ? "1" : "2")
     }
 
+    func testLayoutReadRetriesAfterOneThenTwoSeconds() async throws {
+        let scheduler = VirtualScheduler()
+        let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .layouts)
+        makeSource(scheduler: scheduler, invocation: link.invocation(server))
+        let window = try start("exec cat")
+        let other = try start("exec cat")
+        let second = try pane(other.rawValue)
+        await attach(window)
+        link.cut()
+        source.show(other, columns: 80, rows: 24)
+        func failures() -> Int { self.log.filter { $0.contains("of Window \(other.rawValue) failed") }.count }
+        await eventually("no failed layout read") { failures() == 1 }
+        scheduler.advance(by: .milliseconds(999))
+        await answered()
+        XCTAssertEqual(failures(), 1)
+        scheduler.advance(by: .milliseconds(1))
+        await answered()
+        XCTAssertEqual(failures(), 2)
+        try link.mend()
+        scheduler.advance(by: .milliseconds(1999))
+        await answered()
+        XCTAssertNotEqual(lastLayout?.active, second)
+        scheduler.advance(by: .milliseconds(1))
+        await answered()
+        XCTAssertEqual(lastLayout?.active, second)
+    }
+
+    func testAGoneWindowDropsTheInputAndDoesNotRetry() async throws {
+        let scheduler = VirtualScheduler()
+        makeSource(scheduler: scheduler)
+        let (window, first) = try await startReader()
+        let gone = try XCTUnwrap(WindowID(rawValue: "@999999"))
+        await attach(window)
+        source.beginSwitch(to: gone)
+        source.show(gone, columns: 80, rows: 24)
+        source.send(.text("secret"), to: first)
+        await answered()
+        XCTAssertTrue(events.contains(.layoutFailed(gone)), "\(log)")
+        XCTAssertTrue(events.contains(.switchInputDropped(6)))
+        await eventually("a retry or input still waits") { scheduler.pending == 0 }
+        await expectTyped("", in: "first")
+    }
+
+    func testANewPickCancelsTheLayoutRetryAndIgnoresEarlierReplies() async throws {
+        let scheduler = VirtualScheduler()
+        let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .layouts)
+        makeSource(scheduler: scheduler, invocation: link.invocation(server))
+        let window = try start("exec cat")
+        let other = try start("exec cat")
+        let destination = try start("exec cat")
+        let last = try pane(destination.rawValue)
+        await attach(window)
+        link.cut()
+        source.show(other, columns: 80, rows: 24)
+        await answered()
+        XCTAssertTrue(log.contains { $0.contains("of Window \(other.rawValue) failed") })
+        try link.mend()
+        events = []
+        source.show(window, columns: 80, rows: 24)
+        source.show(destination, columns: 80, rows: 24)
+        await eventually("no final screen") { !self.screens(of: last).isEmpty }
+        guard lastLayout != nil else { return }
+        scheduler.advance(by: .seconds(2))
+        await answered()
+        XCTAssertEqual(layouts, 1)
+        XCTAssertEqual(lastLayout?.active, last)
+        XCTAssertFalse(events.contains(.windowChanged(other)))
+    }
+
     func testAReadThatTmuxRefusesIsRepeatedAfterGrowingPausesUntilTheScreenComes() async throws {
         let scheduler = VirtualScheduler()
         let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .screens)

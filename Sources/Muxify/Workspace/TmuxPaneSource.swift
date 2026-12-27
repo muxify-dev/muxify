@@ -102,6 +102,7 @@ final class TmuxPaneSource: PaneSource {
     private var followed: WindowID?
     /// Counts the Windows shown, so a reply about an earlier one is dropped.
     private var shows = 0
+    private var layoutRetry: Scheduled?
     /// The last `.layout` of `window`.
     private var shown: (layout: WindowLayout, zoomed: PaneID?, active: PaneID)?
     private var active: PaneID?
@@ -144,7 +145,7 @@ final class TmuxPaneSource: PaneSource {
     private enum Step {
         /// `follows`: typed where the keys go, not at a Pane of its own as a drop or a mouse report is.
         case input(PaneInput, pane: PaneID, follows: Bool, at: Date)
-        /// Keys that the screen gave back, as it had closed.
+        /// Input for the next active Pane, from a closed screen or during a switch.
         case returned(PaneInput, at: Date)
         case select(PaneID)
     }
@@ -155,6 +156,8 @@ final class TmuxPaneSource: PaneSource {
         case place(Int)
         /// The first read of the Window that is active now, with its Pane.
         case window(PaneID)
+        /// The owner has picked a Window but has not shown the active Pane's screen yet.
+        case presentation(WindowID?, expiry: Scheduled?)
         /// The attach of the temporary Client, whether it took these keys, or its end.
         case screenClient, screenKeys(PaneInput), screenEnd
     }
@@ -214,8 +217,78 @@ final class TmuxPaneSource: PaneSource {
         followed = nil
     }
 
+    func beginSwitch(to window: WindowID?) {
+        guard !isFinished else { return }
+        if case .presentation(nil, let expiry) = waitsFor, self.window == nil, followed == window {
+            // tmux picked the first Window for a Client with no initial destination.
+            waitsFor = .presentation(window, expiry: expiry)
+            return
+        }
+        cancelSwitch()
+        // Only a switch made by a binding takes the steps that followed that binding.
+        if followed != window || window == nil { discardSteps() }
+        waiting = nil
+        repeating = nil
+        waitsFor = .presentation(window, expiry: steps.isEmpty ? nil : inputExpiry())
+    }
+
+    func sendDuringSwitch(_ input: PaneInput) {
+        guard case .presentation(let window, let expiry) = waitsFor else { return }
+        if case .mouse = input { return }
+        steps.append(.returned(input, at: scheduler.now))
+        if expiry == nil { waitsFor = .presentation(window, expiry: inputExpiry()) }
+    }
+
+    func finishSwitch(on pane: PaneID) {
+        guard case .presentation(let picked, let expiry) = waitsFor, picked == nil || picked == window,
+              isUp, shown?.active == pane, case .shown = panes[pane] else { return }
+        expiry?.cancel()
+        // A binding in the held input can itself open a screen or change the active Pane.
+        for index in steps.indices {
+            if case .returned(let input, let time) = steps[index] {
+                steps[index] = .input(input, pane: pane, follows: true, at: time)
+            }
+        }
+        settle(on: pane)
+    }
+
+    func cancelSwitch() {
+        guard case .presentation(_, let expiry) = waitsFor else { return }
+        expiry?.cancel()
+        layoutRetry?.cancel()
+        layoutRetry = nil
+        waitsFor = nil
+        discardSteps()
+    }
+
+    private func inputExpiry() -> Scheduled {
+        scheduler.after(.seconds(2)) { [weak self] in
+            guard let self, case .presentation(let window, _) = waitsFor else { return }
+            waitsFor = .presentation(window, expiry: nil)
+            discardSteps()
+        }
+    }
+
+    private func discardSteps() {
+        var count = 0
+        for step in steps {
+            switch step {
+            case .select: continue
+            case .input(let input, _, _, _), .returned(let input, _):
+                switch input {
+                case .keys(let keys): count += keys.count
+                case .text(let text), .paste(let text): count += text.count
+                case .mouse: break
+                }
+            }
+        }
+        steps.removeAll()
+        if count > 0 { emit(.switchInputDropped(count)) }
+    }
+
     func send(_ input: PaneInput, to pane: PaneID) {
         guard !isFinished else { return }
+        if case .presentation = waitsFor { return sendDuringSwitch(input) }
         if isDown { react(.userActed) }
         var follows = pane == focused
         if case .mouse = input { follows = false }
@@ -299,6 +372,7 @@ final class TmuxPaneSource: PaneSource {
     }
 
     func select(_ pane: PaneID) {
+        if case .presentation = waitsFor { return }
         if isDown { react(.userActed) }
         focused = pane
         steps.append(.select(pane))
@@ -361,7 +435,7 @@ final class TmuxPaneSource: PaneSource {
         switch waitsFor {
         case .screenEnd, nil: askPlace()
         // Its answer comes and goes on.
-        case .screenClient, .screenKeys, .place, .window: break
+        case .screenClient, .screenKeys, .place, .window, .presentation: break
         }
     }
 
@@ -443,6 +517,7 @@ final class TmuxPaneSource: PaneSource {
     }
 
     func close() {
+        cancelSwitch()
         linkTimer?.cancel()
         link = .finished
         dropClient()
@@ -455,6 +530,8 @@ final class TmuxPaneSource: PaneSource {
     }
 
     private func dropClient() {
+        layoutRetry?.cancel()
+        layoutRetry = nil
         wakeCheck?.cancel()
         wakeCheck = nil
         client?.stop()
@@ -558,8 +635,14 @@ final class TmuxPaneSource: PaneSource {
             // What waits goes behind the binding, as keys that tmux did not confirm.
             if case .window(let pane) = waitsFor { target = pane }
             if case .screenKeys(let input) = waitsFor { drop(input) }
-            waitsFor = nil
-            takeSteps()
+            if case .presentation(let window, let expiry) = waitsFor {
+                expiry?.cancel()
+                waitsFor = .presentation(window, expiry: nil)
+                discardSteps()
+            } else {
+                waitsFor = nil
+                takeSteps()
+            }
             emit(.linkLost(reason: reason))
         }
         react(.closed(cause))
@@ -597,7 +680,7 @@ final class TmuxPaneSource: PaneSource {
         if connect { start() }
     }
 
-    /// The seconds before the next screen read: 1, 2, 4, 8, 16, and then 30.
+    /// The seconds before the next screen or layout read. The pauses double up to 30 seconds.
     private static func pause(after failures: Int) -> TimeInterval { min(pow(2, Double(min(failures, 5))), 30) }
 
     private func found(_ finding: AnswerWatch.Finding) {
@@ -730,7 +813,7 @@ final class TmuxPaneSource: PaneSource {
                         request(["switch-client -t '\(session.rawValue)'"]) { _ in }
                         switch waitsFor {
                         case .place, .window, nil: askPlace()
-                        case .screenClient, .screenKeys, .screenEnd: break
+                        case .screenClient, .screenKeys, .screenEnd, .presentation: break
                         }
                     }
                 } else if text.hasPrefix("%pane-mode-changed ") {
@@ -747,8 +830,9 @@ final class TmuxPaneSource: PaneSource {
     /// Reads which Window this client shows now, and says so when it is another one.
     private func follow() {
         guard isUp else { return }
+        let show = shows
         request(["display-message -p '#{window_id}'"]) { [weak self] replies in
-            guard let self, let reply = replies.first, reply.ok,
+            guard let self, show == shows, let reply = replies.first, reply.ok,
                   let shownWindow = WindowID(rawValue: Self.text(reply.lines)), shownWindow != window else { return }
             follow(to: shownWindow)
         }
@@ -768,8 +852,9 @@ final class TmuxPaneSource: PaneSource {
     /// `ended`: a mode of a Pane changed, so a chooser that opened none by now is done.
     private func followMode(ended: Bool = false) {
         guard isUp else { return }
+        let show = shows
         request(["display-message -p '#{pane_id} \(Self.inMode)'"]) { [weak self] replies in
-            guard let self, let reply = replies.first, reply.ok else { return }
+            guard let self, show == shows, let reply = replies.first, reply.ok else { return }
             let words = Self.text(reply.lines).split(separator: " ").map(String.init)
             guard words.count == 2, let pane = PaneID(rawValue: words[0]), pane == shown?.active else { return }
             if words[1] == "1" {
@@ -784,6 +869,8 @@ final class TmuxPaneSource: PaneSource {
     // MARK: - The Window
 
     private func forgetScreens() {
+        layoutRetry?.cancel()
+        layoutRetry = nil
         shows += 1
         shown = nil
         active = nil
@@ -805,18 +892,21 @@ final class TmuxPaneSource: PaneSource {
 
     /// Reads which Window tmux picked for a client that was given none, so that the owner shows it.
     private func readPickedWindow() {
+        let show = shows
         request(["display-message -p '#{window_id}'"]) { [weak self] replies in
-            guard let self, window == nil else { return }
+            guard let self, show == shows, window == nil else { return }
             guard let reply = replies.first, reply.ok, let picked = WindowID(rawValue: Self.text(reply.lines)) else {
                 return end(replies.first.map { Self.text($0.lines) } ?? "tmux shows no Window.")
             }
-            emit(.windowChanged(picked))
+            follow(to: picked)
         }
     }
 
     /// Reads the Window at the asked size. With `moves`, the client also goes to it first.
-    private func readWindow(moves: Bool = true) {
+    private func readWindow(moves: Bool = true, attempts: Int = 0) {
         guard let window else { return }
+        layoutRetry?.cancel()
+        layoutRetry = nil
         let show = shows
         let target = window.rawValue
         // `select-window` also makes this client the latest on the Window, whose size the Window then takes.
@@ -825,13 +915,26 @@ final class TmuxPaneSource: PaneSource {
                  "display-message -p -t \(target) '#{version} #{window_zoomed_flag} #{pane_id} #{session_id} #{window_visible_layout}'",
                  outbox.marksLine]) { [weak self] replies in
             guard let self, show == shows else { return }
-            defer { if case .window(let pane) = waitsFor { settle(on: shown?.active ?? pane) } }
+            layoutRetry?.cancel()
+            layoutRetry = nil
             let words = replies.count == move.count + 3
                 ? Self.text(replies[move.count + 1].lines).split(separator: " ", maxSplits: 4).map(String.init) : []
             guard words.count == 5, let pane = PaneID(rawValue: words[2]), let layout = WindowLayout(words[4]) else {
                 let reason = Self.refusal(in: replies)
                 if !isUp { return end(reason) }
-                return log("the read of Window \(target) failed: \(reason ?? "no layout")")
+                log("the read of Window \(target) failed: \(reason ?? "no layout")")
+                if let reason, ["window", "session", "pane"].contains(where: { reason.contains("can't find \($0): \(target)") }) {
+                    cancelSwitch()
+                    if case .window = waitsFor {
+                        waitsFor = nil
+                        discardSteps()
+                    }
+                    return emit(.layoutFailed(window))
+                }
+                layoutRetry = scheduler.after(.seconds(Self.pause(after: attempts))) { [weak self] in
+                    self?.readWindow(moves: moves, attempts: attempts + 1)
+                }
+                return
             }
             let marks = PaneMark.panes(replies[move.count + 2].lines.map { String(decoding: $0, as: UTF8.self) })
             if let pid = marks.values.first?.serverPID {
@@ -854,8 +957,10 @@ final class TmuxPaneSource: PaneSource {
                 nextSplit()
                 onReconnect()
             }
+            guard show == shows else { return }
             active = pane
             apply(layout, zoomed: words[1] == "1")
+            if show == shows, case .window(let fallback) = waitsFor { settle(on: shown?.active ?? fallback) }
         }
     }
 
@@ -1246,7 +1351,7 @@ final class TmuxPaneSource: PaneSource {
                  "capture-pane -p -e -J \(target) -a -q",
                  // The start of an escape sequence that the Pane has not finished.
                  "capture-pane -p -P -C \(target)"]) { [weak self] replies in
-            guard let self, show == shows, case .reading(let wait, let again) = panes[pane] else { return }
+            guard let self, show == shows, case .reading(let current, let again) = panes[pane], current === wait else { return }
             guard replies.count == 6, replies.allSatisfy(\.ok), let state = replies[1].lines.first else {
                 return screenFailed(pane, wait, reason: Self.refusal(in: replies) ?? "tmux gave no screen")
             }

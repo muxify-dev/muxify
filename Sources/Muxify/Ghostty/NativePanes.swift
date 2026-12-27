@@ -10,6 +10,68 @@ final class NativePanes: NSView, Terminal {
     /// A Surface has its own padding, so this cuts it to the Pane's cells, and neighbours do not cover each other.
     private final class Holder: NSView {
         let surface: TerminalSurfaceView
+        var generation = 0
+        private var state = PaneState.loading
+        var drawn: Bool { state == .live }
+        private var expiry: Scheduled?
+        var cover: NSView?
+
+        func resize(_ rect: CGRect, to cells: CellRect, scheduler: any Scheduler) {
+            if let previous = size, previous != [cells.columns, cells.rows] {
+                generation += 1
+                if drawn, cover == nil, let layer = surface.layer, let contents = layer.contents {
+                    // Ghostty presents an IOSurface. Keep its original bounds while the new grid fills.
+                    let picture = NSView(frame: surface.frame)
+                    picture.identifier = .init("native-last-picture")
+                    picture.layer = CALayer()
+                    picture.wantsLayer = true
+                    picture.layer?.contentsScale = layer.contentsScale
+                    picture.layer?.contents = contents
+                    picture.layer?.contentsGravity = .topLeft
+                    cover = picture
+                    addSubview(picture)
+                    surface.alphaValue = 0
+                    state = .lastPicture(.newSize)
+                    expiry = scheduler.after(NativePanes.switchLimit) { [weak self] in
+                        self?.showLoading()
+                    }
+                } else if drawn {
+                    showLoading()
+                }
+            }
+            size = [cells.columns, cells.rows]
+            surface.frame = rect
+        }
+
+        private var size: [Int]?
+
+        func showLoading() {
+            state = .loading
+            cover?.removeFromSuperview()
+            let placeholder = PaneLoading(frame: bounds)
+            cover = placeholder
+            addSubview(placeholder)
+        }
+
+        func uncover() {
+            expiry?.cancel()
+            state = .live
+            cover?.removeFromSuperview()
+            cover = nil
+            surface.alphaValue = 1
+        }
+
+        func expose(_ visible: Bool) {
+            alphaValue = visible ? 1 : 0
+            surface.setAccessibilityElement(visible)
+            surface.setAccessibilityIdentifier(visible ? "native-pane" : "")
+        }
+
+        func dispose() {
+            expiry?.cancel()
+            surface.close()
+            removeFromSuperview()
+        }
 
         init(_ surface: TerminalSurfaceView) {
             self.surface = surface
@@ -81,6 +143,18 @@ final class NativePanes: NSView, Terminal {
     /// background is what shows between the Panes.
     private let ruler: TerminalSurfaceView
     private var holders: [PaneID: Holder] = [:]
+    static let switchLimit: Duration = .milliseconds(250)
+    private var phase = PaneSwitch.initial
+    var isSwitching: Bool { phase.waiting }
+    var onReveal: (WindowID?) -> Void = { _ in }
+    var onDrawn: (WindowID?) -> Void = { _ in }
+    private var previous: [Holder] = []
+    private var deadline: Scheduled?
+    private var attached = false
+    private var nextSize: Scheduled?
+    private var loading: PaneLoading?
+    private var completions: [(Bool) -> Void] = []
+    private var lost = Loss()
     private var dividers: [Divider] = []
     private var layoutShown: (layout: WindowLayout, zoomed: PaneID?)?
     private(set) var activePane: PaneID?
@@ -132,13 +206,17 @@ final class NativePanes: NSView, Terminal {
     var explain: (_ title: String, _ value: String) -> Void = { _, _ in }
 
     init?(source: any PaneSource, window: WindowID?, delegate: GhosttyRuntimeDelegate, scheduler: any Scheduler) {
-        guard let ruler = TerminalSurfaceView(io: .app(onInput: { _ in }), delegate: delegate, scheduler: scheduler) else { return nil }
+        var report = SurfaceReport()
+        guard let ruler = TerminalSurfaceView(io: .app(onInput: { data in
+            for input in report.inputs(data) { source.sendDuringSwitch(input) }
+        }), delegate: delegate, scheduler: scheduler) else { return nil }
         self.source = source
         self.shownWindow = window
         self.runtimeDelegate = delegate
         self.scheduler = scheduler
         self.ruler = ruler
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        ruler.typed = { source.sendDuringSwitch($0) }
         ruler.unregisterDraggedTypes()
         ruler.setAccessibilityElement(false)
         addSubview(ruler)
@@ -155,6 +233,7 @@ final class NativePanes: NSView, Terminal {
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
+        if let hit, previous.contains(where: { hit.isDescendant(of: $0) }) { return self }
         return hit === ruler ? self : hit
     }
 
@@ -178,7 +257,8 @@ final class NativePanes: NSView, Terminal {
     }
 
     func takeFocus() {
-        window?.makeFirstResponder(screen?.view ?? activeSurface ?? self)
+        let target = phase == .staging || activeSurface == nil ? ruler : activeSurface
+        window?.makeFirstResponder(screen?.view ?? target ?? self)
     }
 
     @objc private func woke() { source.didWake() }
@@ -187,6 +267,9 @@ final class NativePanes: NSView, Terminal {
 
     func close() {
         guard !closed else { return }
+        cancelSwitch()
+        lost.expiry?.cancel()
+        nextSize?.cancel()
         closed = true
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         dropped.values.forEach { $0.expiry?.cancel() }
@@ -194,7 +277,7 @@ final class NativePanes: NSView, Terminal {
         endScreen()
         source.onEvent = { _ in }
         source.close()
-        holders.values.forEach { $0.surface.close() }
+        holders.values.forEach { $0.dispose() }
         ruler.close()
     }
 
@@ -226,16 +309,128 @@ final class NativePanes: NSView, Terminal {
         ruler.frame = bounds
         screen?.view.frame = bounds
         guard !closed, window != nil, bounds.width > 0, bounds.height > 0 else { return }
+        if phase == .initial, deadline == nil { startDeadline() }
+        loading?.frame = bounds
         place()
-        guard let grid = ruler.grid, sizeShown.map({ $0 != (grid.columns, grid.rows) }) ?? true else { return }
+        guard nextSize == nil, let grid = ruler.grid, sizeShown.map({ $0 != (grid.columns, grid.rows) }) ?? true else { return }
+        if sizeShown != nil {
+            // Keep only the newest size during a drag. A read gets one switch interval to draw.
+            nextSize = scheduler.after(Self.switchLimit) { [weak self] in
+                self?.nextSize = nil
+                self?.fit()
+            }
+        }
         sizeShown = (grid.columns, grid.rows)
         source.show(shownWindow, columns: grid.columns, rows: grid.rows)
     }
 
-    private func show(_ window: WindowID) {
+    func prepareForAttach() { source.beginSwitch(to: shownWindow) }
+
+    func show(_ window: WindowID, completion: ((Bool) -> Void)? = nil) {
+        guard !closed else { completion?(false); return }
+        if window == shownWindow, phase != .cancelled {
+            if let completion {
+                if layoutShown == nil { completions.append(completion) }
+                else { completion(true) }
+            }
+            return
+        }
+        if window == shownWindow, phase == .cancelled {
+            phase = .staging
+            source.beginSwitch(to: window)
+            if let completion {
+                if layoutShown == nil { completions.append(completion) }
+                else { completion(true) }
+            }
+            startDeadline()
+            updatePicture()
+            fit()
+            return
+        }
+        let focused = hasFocus
+        complete(false)
+        if let completion { completions.append(completion) }
+        endScreen()
+        source.beginSwitch(to: window)
+        if phase == .staging {
+            holders.values.forEach { $0.dispose() }
+        } else {
+            previous = Array(holders.values)
+            previous.forEach { $0.alphaValue = 0.5 }
+        }
+        dividers.forEach { $0.removeFromSuperview() }
+        dividers = []
+        holders = [:]
+        layoutShown = nil
+        activePane = nil
+        late = [:]
+        phase = .staging
         shownWindow = window
         sizeShown = nil
+        nextSize?.cancel()
+        nextSize = nil
+        startDeadline()
+        if focused { takeFocus() }
         fit()
+    }
+
+    private func complete(_ success: Bool) {
+        let callbacks = completions
+        completions = []
+        callbacks.forEach { $0(success) }
+    }
+
+    private func startDeadline() {
+        deadline?.cancel()
+        deadline = scheduler.after(Self.switchLimit) { [weak self] in
+            self?.reveal()
+            self?.updatePicture()
+        }
+    }
+
+    func cancelSwitch() {
+        guard phase != .live, phase != .cancelled else { return }
+        deadline?.cancel()
+        source.cancelSwitch()
+        previous.forEach { $0.dispose() }
+        previous = []
+        phase = .cancelled
+        complete(false)
+    }
+
+    private func reveal() {
+        guard isSwitching else { return }
+        deadline?.cancel()
+        deadline = nil
+        phase = .revealed
+        previous.forEach { $0.dispose() }
+        previous = []
+        dividers.forEach { $0.alphaValue = 1; $0.setAccessibilityElement(true) }
+        if layoutShown == nil {
+            let placeholder = PaneLoading(frame: bounds)
+            addSubview(placeholder)
+            loading = placeholder
+        }
+        for holder in holders.values {
+            holder.expose(true)
+            if !holder.drawn, holder.cover == nil { holder.showLoading() }
+        }
+        showNotices()
+        if hasFocus { takeFocus() }
+        onReveal(shownWindow)
+    }
+
+    private func updatePicture() {
+        guard phase != .cancelled, let activePane else { return }
+        let ready = holders.values.filter { !$0.isHidden }.allSatisfy(\.drawn)
+        if ready { reveal() }
+        if phase == .revealed, holders[activePane]?.drawn == true {
+            source.finishSwitch(on: activePane)
+            if ready {
+                phase = .live
+                onDrawn(shownWindow)
+            }
+        }
     }
 
     // MARK: - Events
@@ -244,12 +439,34 @@ final class NativePanes: NSView, Terminal {
         guard !closed else { return }
         switch event {
         case .layout(let layout, let zoomed, let active):
-            let first = layoutShown == nil
+            let first = !attached
+            attached = true
             link = .up
             apply(layout, zoomed: zoomed, active: active)
+            complete(true)
             if first { onAttach() }
+            updatePicture()
+        case .layoutFailed(let window):
+            guard window == shownWindow else { return }
+            source.cancelSwitch()
+            complete(false)
+            reveal()
+        case .switchInputDropped(let count):
+            lost.keys += count
+            lost.expiry?.cancel()
+            lost.expiry = scheduler.after(.seconds(6)) { [weak self] in
+                self?.lost = Loss()
+                self?.showNotices()
+            }
+            showNotices()
         case .screen(let pane, let data):
-            holders[pane]?.surface.write(screen: data)
+            guard let holder = holders[pane] else { return }
+            let generation = holder.generation
+            holder.surface.write(screen: data) { [weak self, weak holder] in
+                guard let self, let holder, holders[pane] === holder, holder.generation == generation else { return }
+                holder.uncover()
+                updatePicture()
+            }
             if late.removeValue(forKey: pane) != nil { showNotices() }
         case .screenLate(let pane, let reason):
             late[pane] = .some(reason)
@@ -298,16 +515,18 @@ final class NativePanes: NSView, Terminal {
 
     private func apply(_ layout: WindowLayout, zoomed: PaneID?, active: PaneID) {
         let focused = hasFocus
+        loading?.removeFromSuperview()
+        loading = nil
         let panes = Set(layout.panes.map(\.id))
         for (pane, holder) in holders where !panes.contains(pane) {
-            holder.surface.close()
-            holder.removeFromSuperview()
+            holder.dispose()
             holders[pane] = nil
             late[pane] = nil
         }
         // In the layout's order, so that a floating Pane lies over the others. A Pane that stays keeps its Surface.
         for pane in layout.panes where holders[pane.id] == nil {
             guard let holder = makeHolder(pane.id) else { continue }
+            holder.expose(phase != .staging)
             holders[pane.id] = holder
             addSubview(holder)
         }
@@ -321,7 +540,7 @@ final class NativePanes: NSView, Terminal {
     /// Whether this view or the Surface of one of its Panes is where the keys go.
     private var hasFocus: Bool {
         guard let view = window?.firstResponder as? NSView else { return false }
-        return view === self || holders.values.contains { $0.surface === view }
+        return view === self || view === ruler || holders.values.contains { $0.surface === view }
     }
 
     private func makeHolder(_ pane: PaneID) -> Holder? {
@@ -369,7 +588,10 @@ final class NativePanes: NSView, Terminal {
             holder.isHidden = frame == nil
             guard let frame else { continue }
             holder.frame = frame
-            holder.surface.frame = frame.size.padded(by: grid.origin)
+            guard let placed = layout.panes.first(where: { $0.id == pane }) else { continue }
+            let cells = zoomed == pane ? CellRect(left: 0, top: 0, columns: layout.columns, rows: layout.rows) : placed.cells
+            holder.resize(frame.size.padded(by: grid.origin), to: cells, scheduler: scheduler)
+            if phase != .staging, !holder.drawn, holder.cover == nil { holder.showLoading() }
         }
         placeDividers(zoomed == nil ? layout : nil, grid: grid)
     }
@@ -382,6 +604,8 @@ final class NativePanes: NSView, Terminal {
             dividers.forEach { addSubview($0, positioned: .above, relativeTo: ruler) }
         }
         for divider in dividers {
+            divider.alphaValue = phase == .staging ? 0 : 1
+            divider.setAccessibilityElement(phase != .staging)
             let cells = divider.border.cells
             divider.cell = grid.cell
             divider.frame = CGRect(x: grid.origin.x + CGFloat(cells.left) * grid.cell.width,
@@ -464,6 +688,9 @@ final class NativePanes: NSView, Terminal {
                                                       id: "native-link-refused", retry: { [weak self] in self?.source.tryNow() },
                                                       repair: interactive ? ("Sign in with SSH", signIn) : ("Open Config", openConfig)), over: free)
         }
+        if lost.keys > 0 {
+            free.size.height -= add(NativePaneNotice(title: lost.title, detail: nil, id: "native-dropped"), over: free)
+        }
         for (pane, loss) in dropped where holders[pane]?.isHidden != false {
             free.size.height -= add(NativePaneNotice(title: loss.title, detail: nil, id: "native-dropped"), over: free)
         }
@@ -473,6 +700,7 @@ final class NativePanes: NSView, Terminal {
             if let loss = dropped[pane] {
                 frame.size.height -= add(NativePaneNotice(title: loss.title, detail: nil, id: "native-dropped"), over: frame)
             }
+            (holder.cover as? PaneLoading)?.subviews.first?.isHidden = late.keys.contains(pane)
             if link == .up, let reason = late[pane] {
                 add(NativePaneNotice(title: "Reading the Pane…", detail: reason.map { "The last read failed: \($0)" },
                                      id: "native-screen-late"), over: frame)
@@ -540,4 +768,23 @@ private struct NativePaneNotice: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(id)
     }
+}
+
+private final class PaneLoading: NSView {
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        identifier = .init("native-pane-loading")
+        autoresizingMask = [.width, .height]
+        wantsLayer = true
+        let theme = GhosttyRuntime.shared.theme
+        layer?.backgroundColor = (theme?.background ?? .textBackgroundColor).cgColor
+        let label = NSTextField(labelWithString: "Loading…")
+        label.textColor = theme?.foreground ?? .labelColor
+        label.sizeToFit()
+        label.frame.origin = CGPoint(x: 8, y: bounds.height - label.frame.height - 8)
+        label.autoresizingMask = [.minYMargin]
+        addSubview(label)
+    }
+
+    required init?(coder: NSCoder) { nil }
 }

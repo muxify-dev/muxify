@@ -14,9 +14,25 @@ final class FakePaneSource: PaneSource {
     private(set) var asked: [String] = []
     private(set) var sizes: [(window: WindowID?, columns: Int, rows: Int)] = []
     private(set) var sent: [(input: PaneInput, pane: PaneID)] = []
+    private(set) var held: [PaneInput]?
+
+    func beginSwitch(to window: WindowID?) { held = [] }
+    func sendDuringSwitch(_ input: PaneInput) {
+        if case .mouse = input { return }
+        held?.append(input)
+    }
+    func finishSwitch(on pane: PaneID) {
+        let inputs = held ?? []
+        held = nil
+        for input in inputs { send(input, to: pane) }
+    }
+    func cancelSwitch() { held = nil }
 
     func show(_ window: WindowID?, columns: Int, rows: Int) { sizes.append((window, columns, rows)) }
-    func send(_ input: PaneInput, to pane: PaneID) { sent.append((input, pane)) }
+    func send(_ input: PaneInput, to pane: PaneID) {
+        if held != nil { return sendDuringSwitch(input) }
+        sent.append((input, pane))
+    }
     func split(_ command: ViewCommand) async throws -> String {
         asked.append("split")
         return ""

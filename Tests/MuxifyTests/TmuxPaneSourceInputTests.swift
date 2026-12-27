@@ -4,6 +4,59 @@ import MuxifyTestSupport
 
 /// What the Pane source types into its Panes, also across a break of its link, on a throwaway tmux server.
 extension TmuxPaneSourceTests {
+    func testInputDuringASwitchWaitsForTheNewPaneAndDropsMouseReports() async throws {
+        let (window, first) = try await startReader()
+        let other = try start(reader("second"))
+        let second = try pane(other.rawValue)
+        try await reading("second", in: second)
+        await attach(window)
+        source.beginSwitch(to: other)
+        source.show(other, columns: 80, rows: 24)
+        source.send(.keys([key("a")]), to: first)
+        source.send(.text("b"), to: first)
+        source.send(.mouse(Data("click".utf8)), to: first)
+        source.send(.paste("c"), to: first)
+        await eventually("no second screen") { !self.screens(of: second).isEmpty }
+        await expectTyped("", in: "first")
+        await expectTyped("", in: "second")
+        source.finishSwitch(on: second)
+        source.send(.text("d"), to: second)
+        await expectTyped("abcd", in: "second")
+        await expectTyped("", in: "first")
+    }
+
+    func testSwitchInputExpiresAtTwoSecondsAndANewPickDiscardsTheRest() async throws {
+        let scheduler = VirtualScheduler()
+        makeSource(scheduler: scheduler)
+        let (window, first) = try await startReader()
+        let other = try start(reader("second"))
+        let second = try pane(other.rawValue)
+        try await reading("second", in: second)
+        await attach(window)
+        await eventually("no first screen") { !self.screens(of: first).isEmpty }
+        source.beginSwitch(to: other)
+        source.show(other, columns: 80, rows: 24)
+        source.sendDuringSwitch(.text("secret"))
+        source.sendDuringSwitch(.keys([key("a"), key("b")]))
+        await eventually("no second screen") { !self.screens(of: second).isEmpty }
+        scheduler.advance(by: .milliseconds(1999))
+        XCTAssertFalse(events.contains(.switchInputDropped(8)))
+        scheduler.advance(by: .milliseconds(1))
+        XCTAssertTrue(events.contains(.switchInputDropped(8)))
+        source.sendDuringSwitch(.paste("xyz"))
+        source.beginSwitch(to: window)
+        source.show(window, columns: 80, rows: 24)
+        XCTAssertTrue(events.contains(.switchInputDropped(3)))
+        source.sendDuringSwitch(.text("ok"))
+        source.finishSwitch(on: second)
+        await eventually("no first screen after return") { self.lastLayout?.active == first && self.screens(of: first).count == 2 }
+        source.finishSwitch(on: first)
+        await expectTyped("ok", in: "first")
+        await expectTyped("", in: "second")
+        XCTAssertFalse(self.log.joined().contains("secret"))
+        await eventually("switch timer still pending") { scheduler.pending == 0 }
+    }
+
     func testTextKeysAPasteAndMouseBytesReachTheProgramAsTheyAreAndInOrder() async throws {
         let (window, id) = try await startReader()
         await attach(window)
@@ -596,7 +649,7 @@ extension TmuxPaneSourceTests {
     /// input or output can stop first, so that tmux never gets a line, or its answer never comes. With `.screens`, tmux
     /// refuses each read of a screen until `mend`.
     @MainActor final class Link {
-        enum Side { case input, output, screens }
+        enum Side { case input, output, screens, layouts }
 
         var isUp = true
         var tries = 0
@@ -626,6 +679,7 @@ extension TmuxPaneSourceTests {
                 let script = switch side {
                 case .input: #"exec "$0" "$@" < <(exec 2>/dev/null; \#(filter))"#
                 case .output: #""$0" "$@" | \#(filter)"#
+                case .layouts: #"exec "$0" "$@" < <(exec 2>/dev/null; while IFS= read -r line; do [ -e \#(deaf) ] && line=${line//window_visible_layout/refused}; printf '%s\n' "$line"; done)"#
                 case .screens: #"exec "$0" "$@" < <(exec 2>/dev/null; while IFS= read -r line; do [ -e \#(deaf) ] && line=${line//capture-pane/refused}; printf '%s\n' "$line"; done)"#
                 }
                 return CommandInvocation(executable: "/bin/bash", arguments: ["-c", script, real.executable] + real.arguments)

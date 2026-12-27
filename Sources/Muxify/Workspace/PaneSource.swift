@@ -14,6 +14,11 @@ protocol PaneSource: AnyObject {
     /// their `.output`. Call it again for another size or Window. With no `window`, as at a first call for a server
     /// whose Windows the app has not read, a `.windowChanged` names the one that tmux picks.
     func show(_ window: WindowID?, columns: Int, rows: Int)
+    /// Hold input until the owner shows the active Pane's first drawing. A new pick cancels the last one.
+    func beginSwitch(to window: WindowID?)
+    func sendDuringSwitch(_ input: PaneInput)
+    func finishSwitch(on pane: PaneID)
+    func cancelSwitch()
     /// Types `input` into `pane`, which must be the active one for keys and text. A typed key is `.keys`, so that tmux's
     /// bindings act on it. A paste bypasses bindings. After a break, only safe queues go again.
     func send(_ input: PaneInput, to pane: PaneID)
@@ -63,6 +68,10 @@ enum PaneSourceEvent: Equatable {
     /// The Client now shows this Window: a binding, or a `switch-client` of the app, moved it. The owner answers
     /// with `show`.
     case windowChanged(WindowID)
+    /// tmux says that the requested Window is gone.
+    case layoutFailed(WindowID)
+    /// Input that expired or lost its destination before the active Pane appeared.
+    case switchInputDropped(Int)
     /// The user did something that this tmux, which names itself `version`, cannot do.
     case missing(PaneSourceLimits, version: String)
     /// tmux has not answered for some time, or answers again. After more time the source takes the link as broken.

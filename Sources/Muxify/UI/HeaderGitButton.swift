@@ -14,10 +14,10 @@ struct HeaderGitButton: View {
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
-        let isOpen = store.currentGitView?.isOpen == true
-        let head = store.head(of: window.path)
+        let isOpen = store.presentedGitOpen
+        let head = store.presentedHead
         HStack(spacing: 0) {
-            if store.gitViewRefusal(in: window.path, open: isOpen) == nil {
+            if store.presentedGitAvailable {
                 HeaderTextButton(isOn: isOpen, action: store.toggleGitView) {
                     HStack(spacing: 6) {
                         GitViewIcon(size: fontSize(14))
@@ -37,7 +37,8 @@ struct HeaderGitButton: View {
             // Always here, so the subscription runs while the button is hidden. A new folder, link or feature set
             // subscribes again.
             Color.clear.frame(width: 0, height: 0)
-                .task(id: "\(window.path) \(store.repositoryLink)") {
+                .task(id: "\(window.path) \(store.repositoryLink) \(store.presentedEnvironment?.name ?? "")") {
+                    guard store.presentedEnvironment == store.activeEnvironment else { return }
                     let path = window.path
                     for await event in store.repositoryEvents(path) {
                         store.recordHeadRead(event.headRead, of: path)
