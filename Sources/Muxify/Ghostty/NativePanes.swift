@@ -149,7 +149,7 @@ final class NativePanes: NSView, Terminal {
     var onDrawn: (WindowID?) -> Void = { _ in }
     private var previous: [Holder] = []
     private var deadline: Scheduled?
-    private var attached = false
+    private(set) var confirmedClientWindow: WindowID?
     private var nextSize: Scheduled?
     private var loading: PaneLoading?
     private var animation: PaneLoading.Sequence
@@ -195,8 +195,8 @@ final class NativePanes: NSView, Terminal {
     private(set) var clientEnd: AttachmentEnd?
     private var closed = false
 
-    /// The first layout came, so the source's Client is attached.
-    var onAttach: () -> Void = {}
+    /// The Client attached or moved without a pending pick.
+    var onClientMove: () -> Void = {}
     /// The source's Client is gone for good.
     var onEnd: () -> Void = {}
     var openConfig: () -> Void = {}
@@ -445,12 +445,12 @@ final class NativePanes: NSView, Terminal {
         guard !closed else { return }
         switch event {
         case .layout(let layout, let zoomed, let active):
-            let first = !attached
-            attached = true
+            let moved = confirmedClientWindow != shownWindow && completions.isEmpty
+            confirmedClientWindow = shownWindow
             link = .up
             apply(layout, zoomed: zoomed, active: active)
             complete(true)
-            if first { onAttach() }
+            if moved { onClientMove() }
             updatePicture()
         case .layoutFailed(let window):
             guard window == shownWindow else { return }

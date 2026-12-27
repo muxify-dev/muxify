@@ -76,6 +76,36 @@ final class NativeWindowStoreTests: NativePanesTestCase {
         try await super.tearDown()
     }
 
+    func testALateHostReadCannotUndoATopicPickButAClientMoveCan() async throws {
+        let first = try XCTUnwrap(source.sizes.last?.window)
+        source.clientName = try app.tmux.attachTerminal(to: first.rawValue).tty
+        try app.addTopic(AppHarness.topic("second"))
+        let second = try app.session("second", topic: "second")
+        let inventory = try app.link.snapshotNow()
+        app.link.send(.snapshot(inventory))
+        func layout(_ number: Int) throws {
+            let size = try XCTUnwrap(source.sizes.last)
+            let layout = try XCTUnwrap(WindowLayout("0000,\(size.columns)x\(size.rows),0,0,\(number)"))
+            source.onEvent(.layout(layout, zoomed: nil, active: try XCTUnwrap(PaneID(rawValue: "%\(number)"))))
+        }
+        try layout(0)
+        app.store.goToTopic(.topic("second"))
+        XCTAssertEqual(app.store.board.activeTopic, .topic("second"))
+        XCTAssertEqual(source.sizes.last?.window?.rawValue, second)
+        try layout(1)
+        await waitForTheMainQueueAsync()
+
+        // The Host still lists the first Window when the control Client has reached the second.
+        app.link.send(.snapshot(inventory))
+        XCTAssertEqual(app.store.board.activeTopic, .topic("second"))
+        XCTAssertEqual(source.sizes.last?.window?.rawValue, second)
+
+        // A tmux binding really moves the Client back. No further inventory change follows.
+        source.onEvent(.windowChanged(first))
+        try layout(0)
+        await eventually("the Sidebar did not follow tmux") { self.app.store.board.activeTopic == .topic("first") }
+    }
+
     func testFastPicksKeepTheFirstBrowserAndHeaderUntilTheLastWindowReplacesThem() async throws {
         let first = try XCTUnwrap(app.store.currentBrowser)
         let second = try app.session("second")
