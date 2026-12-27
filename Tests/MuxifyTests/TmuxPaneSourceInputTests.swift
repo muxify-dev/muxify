@@ -496,7 +496,9 @@ extension TmuxPaneSourceTests {
         XCTAssertEqual(kill(try clientPID(), SIGKILL), 0)
         // At once after a client that attached, then after 1 s, then 2 s.
         await eventually("no try at once") { link.tries == 2 && self.waitsToTryAgain }
+        XCTAssertFalse(events.contains(.reconnecting(host: "Local")))
         source.send(.text("b"), to: first)
+        XCTAssertTrue(events.contains(.reconnecting(host: "Local")))
         source.send(.keys([key(.enter)]), to: first)
         source.send(.mouse(Data("lost".utf8)), to: first)
         source.select(second)

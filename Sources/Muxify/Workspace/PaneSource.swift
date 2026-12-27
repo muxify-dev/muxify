@@ -36,6 +36,8 @@ protocol PaneSource: AnyObject {
     func checkScreen()
     /// Finds out whether the source's Client still answers, as when its Panes show again after a time away.
     func check()
+    func didWake()
+    func tryNow()
     /// Ends the source. No event comes after it.
     func close()
 }
@@ -65,6 +67,8 @@ enum PaneSourceEvent: Equatable {
     case silent(Bool)
     /// The link broke and the source connects again. The next `.layout` says that it is up.
     case linkLost(reason: String?)
+    case reconnecting(host: String)
+    case refused(host: String, cause: DisconnectCause)
     case dropped(DroppedInput)
     /// A typed key has a binding that draws a tmux screen, so it is not typed: `command` is what a temporary Client runs.
     case screenCommand(String, pane: PaneID)

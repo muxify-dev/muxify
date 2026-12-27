@@ -212,6 +212,16 @@ final class NativePanesTests: NativePanesTestCase {
         add(evidence)
     }
 
+    func testWakeAsksOnlyOpenNativePanes() throws {
+        try layout()
+        let center = NSWorkspace.shared.notificationCenter
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertEqual(source.asked.filter { $0 == "wake" }.count, 1)
+        panes.close()
+        center.post(name: NSWorkspace.didWakeNotification, object: nil)
+        XCTAssertEqual(source.asked.filter { $0 == "wake" }.count, 1)
+    }
+
     func testAPaneWithoutItsScreenSaysSoUntilTheScreenComesAndTheLinksNoticeComesFirst() throws {
         try layout()
         XCTAssertEqual(notices, [])
@@ -223,7 +233,11 @@ final class NativePanesTests: NativePanesTestCase {
         source.onEvent(.silent(true))
         XCTAssertEqual(notices, ["native-link-silent"])
         source.onEvent(.linkLost(reason: "tmux did not answer"))
+        XCTAssertEqual(notices, [])
+        source.onEvent(.reconnecting(host: "Home"))
         XCTAssertEqual(notices, ["native-link-lost"])
+        source.onEvent(.refused(host: "Home", cause: DisconnectCause(.authentication, detail: "Permission denied")))
+        XCTAssertEqual(notices, ["native-link-refused"])
         // The link is up, and the Panes still have no screen.
         try layout()
         XCTAssertEqual(notices, ["native-screen-late", "native-screen-late"])

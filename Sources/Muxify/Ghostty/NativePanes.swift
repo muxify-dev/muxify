@@ -103,9 +103,14 @@ final class NativePanes: NSView, Terminal {
     private var late: [PaneID: String?] = [:]
     private var link = Link.up
     private enum Link: Equatable {
-        case up, silent, lost(reason: String?)
+        case up, silent, suspect, reconnecting(String), refused(String, DisconnectCause)
 
-        var isLost: Bool { if case .lost = self { true } else { false } }
+        var isLost: Bool {
+            switch self {
+            case .up, .silent: false
+            case .suspect, .reconnecting, .refused: true
+            }
+        }
     }
     private var notices: [NSView] = []
     private(set) var screen: TemporaryClient?
@@ -120,6 +125,8 @@ final class NativePanes: NSView, Terminal {
     var onAttach: () -> Void = {}
     /// The source's Client is gone for good.
     var onEnd: () -> Void = {}
+    var openConfig: () -> Void = {}
+    var signIn: () -> Void = {}
     var onMissing: (PaneSourceLimits, _ version: String) -> Void = { _, _ in }
     /// Says that something could not be done.
     var explain: (_ title: String, _ value: String) -> Void = { _, _ in }
@@ -137,6 +144,8 @@ final class NativePanes: NSView, Terminal {
         addSubview(ruler)
         ruler.frame = bounds
         source.onEvent = { [weak self] in self?.handle($0) }
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(woke),
+                                                         name: NSWorkspace.didWakeNotification, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("not supported") }
@@ -172,11 +181,14 @@ final class NativePanes: NSView, Terminal {
         window?.makeFirstResponder(screen?.view ?? activeSurface ?? self)
     }
 
+    @objc private func woke() { source.didWake() }
+
     func check() { source.check() }
 
     func close() {
         guard !closed else { return }
         closed = true
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
         dropped.values.forEach { $0.expiry?.cancel() }
         dropped.removeAll()
         endScreen()
@@ -247,8 +259,14 @@ final class NativePanes: NSView, Terminal {
         case .silent(let isSilent):
             link = isSilent ? .silent : .up
             showNotices()
-        case .linkLost(let reason):
-            link = .lost(reason: reason)
+        case .linkLost:
+            link = .suspect
+            showNotices()
+        case .reconnecting(let host):
+            link = .reconnecting(host)
+            showNotices()
+        case .refused(let host, let cause):
+            link = .refused(host, cause)
             showNotices()
         case .dropped(let input):
             let pane = input.pane
@@ -433,12 +451,18 @@ final class NativePanes: NSView, Terminal {
         notices = []
         var free = bounds
         switch link {
-        case .up: break
+        case .up, .suspect: break
         case .silent:
             free.size.height -= add(NativePaneNotice(title: "tmux does not answer", detail: "Muxify connects again if this lasts",
                                                      id: "native-link-silent"), over: free)
-        case .lost(let reason):
-            free.size.height -= add(NativePaneNotice(title: "Connecting to tmux again…", detail: reason, id: "native-link-lost"), over: free)
+        case .reconnecting(let host):
+            free.size.height -= add(NativePaneNotice(title: "Reconnecting to \(host)", detail: nil, id: "native-link-lost",
+                                                      retry: { [weak self] in self?.source.tryNow() }), over: free)
+        case .refused(let host, let cause):
+            let interactive = cause.kind == .hostKey || cause.kind == .authentication
+            free.size.height -= add(NativePaneNotice(title: "Cannot connect to \(host)", detail: cause.detail,
+                                                      id: "native-link-refused", retry: { [weak self] in self?.source.tryNow() },
+                                                      repair: interactive ? ("Sign in with SSH", signIn) : ("Open Config", openConfig)), over: free)
         }
         for (pane, loss) in dropped where holders[pane]?.isHidden != false {
             free.size.height -= add(NativePaneNotice(title: loss.title, detail: nil, id: "native-dropped"), over: free)
@@ -485,6 +509,8 @@ private struct NativePaneNotice: View {
     let title: String
     let detail: String?
     let id: String
+    var retry: (() -> Void)?
+    var repair: (String, () -> Void)?
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
@@ -501,6 +527,8 @@ private struct NativePaneNotice: View {
                         .lineLimit(2)
                 }
             }
+            if let (title, fix) = repair { Button(title, action: fix) }
+            if let retry { Button("Try now", action: retry) }
         }
         .font(fontSize.font(12))
         .controlSize(fontSize.systemControlSize)

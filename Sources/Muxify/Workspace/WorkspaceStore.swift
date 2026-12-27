@@ -2965,6 +2965,13 @@ final class WorkspaceStore {
     }
 
     private func follow(_ native: NativePanes) {
+        native.signIn = { [weak self, weak native] in
+            guard let self, let native, terminal === native, let activeEnvironment else { return }
+            // The control Client cannot answer an SSH prompt. The regular Terminal can.
+            attachesOwnClient = true
+            transition(to: activeEnvironment, target: selectedWindow.map(Target.init))
+        }
+        native.openConfig = { [weak self] in self?.configStore.openInEditor() }
         native.onAttach = { [weak self] in self?.refresh() }
         native.fontSize = { [weak self] in self?.config.interfaceFontSize ?? InterfaceFontSize() }
         native.onEnd = { [weak self, weak native] in
