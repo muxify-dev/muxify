@@ -262,7 +262,7 @@ private struct HeaderBar: View {
             EnvironmentSelector(rows: store.environmentMenu, activeEnvironment: store.activeEnvironment,
                                 isConnected: store.isConnected, hasConnectionError: store.terminalMessage != nil,
                                 status: store.environmentStatus, shown: store.shownStates, canTryAgain: store.canTryAgain,
-                                onTryAgain: store.tryAgain, onToggle: store.toggleShown)
+                                onTryAgain: store.tryAgain, onRepair: store.repairHost, onToggle: store.toggleShown)
                 .accessibilityIdentifier("header-environment-selector")
                 .layoutPriority(2)
             let layout = store.panelLayout

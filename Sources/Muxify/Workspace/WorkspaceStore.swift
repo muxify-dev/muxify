@@ -565,8 +565,8 @@ final class WorkspaceStore {
 
     /// Makes `shown` the Environment of the Location (ADR 0142). The App Window's own Environment becomes a Shown
     /// Environment that keeps its link and its Terminal, and `shown`'s link becomes the App Window's own. Its Terminal
-    /// shows again when its Client still runs; else the link attaches a new one, as on the first visit. Then the
-    /// Location goes to `arrival`, or stays where the Client is.
+    /// shows again if its Client still runs, except when SSH sign-in needs a new Terminal.
+    /// The Location goes to `arrival`, or stays where the Client is.
     private func visit(_ shown: ShownEnvironment, arrivingAt arrival: Arrival?) {
         guard started, !isShuttingDown, !isTransitioning,
               let index = shownEnvironments.firstIndex(where: { $0 === shown }) else { return }
@@ -575,7 +575,7 @@ final class WorkspaceStore {
         shownEnvironments[index] = parked
         startShowing(parked, connecting: false)
         chosenOrder = nil
-        let resumed = shown.liveTerminal
+        let resumed = attachesOwnClient ? nil : shown.liveTerminal
         if resumed == nil { shown.terminal?.close() }
         enter(shown.environment, through: shown.link)
         terminal = resumed
@@ -643,6 +643,7 @@ final class WorkspaceStore {
     /// Runs a request on another shown Environment. Its `environment` events then show the change; a failure shows as
     /// a failure of the App Window's own request does.
     private func run(_ request: EnvironmentRequest, on shown: ShownEnvironment, answered: (@MainActor () -> Void)? = nil) {
+        shown.userActed()
         // A change made on this Mac applies at once: the Environment's order no longer holds until the next hold.
         heldOrders?[shown.name] = nil
         let link = shown.link
@@ -1502,7 +1503,7 @@ final class WorkspaceStore {
         }
     }
 
-    /// Whether Try Again can reach `environment` again: another shown Environment that is not live.
+    /// Whether Try now can reach `environment` again: another shown Environment that is not live.
     func canTryAgain(_ environment: CardEnvironment) -> Bool {
         shownEnvironments.contains { $0.name == environment.name && !$0.state.isLive }
     }
@@ -1510,6 +1511,19 @@ final class WorkspaceStore {
     /// Reads another shown Environment again through its link, and starts its Host Server again when none ran.
     func tryAgain(_ environment: CardEnvironment) {
         shownEnvironments.first { $0.name == environment.name }?.tryAgain()
+    }
+
+    func repairHost(_ environment: CardEnvironment) {
+        guard started, !isShuttingDown, !isTransitioning,
+              let shown = shownEnvironments.first(where: { $0.name == environment.name }),
+              let repair = shown.state.repair else { return }
+        switch repair {
+        case .signIn:
+            attachesOwnClient = true
+            visit(shown, arrivingAt: nil)
+        case .config:
+            configStore.openInEditor()
+        }
     }
 
     /// The shown Environments other than the App Window's own, whose cards the one Board lists too (ADR 0141).

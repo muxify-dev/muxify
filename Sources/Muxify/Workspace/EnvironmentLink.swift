@@ -235,6 +235,8 @@ protocol EnvironmentLink: AnyObject {
     /// Opens what lists the Environment for the Board while no Terminal attached there (ADR 0142), and again after it
     /// ended. Nothing waits for it. Only a Host link has something to open.
     func openForListing()
+    func checkListing() async throws
+    func discardListing()
     /// Sends the Config again as a `config` event: on connecting, on Reload Config and when a Command Palette opens.
     /// A link that hears its Config change sends what it has; a Sessions-only link reads it again first, and sends
     /// nothing when the read fails. This Mac's link sends nothing: the `ConfigStore` reloads itself.
@@ -387,6 +389,8 @@ extension EnvironmentLink {
 
     var remembersTopics: Bool { false }
 
+    func checkListing() async throws { _ = try await snapshot(updating: nil) }
+    func discardListing() {}
     func restartServer() {}
     func sessionsOnlyLink() -> EnvironmentLink? { nil }
     func serveHostRequests(_ handler: @escaping HostRequestHandler) {}

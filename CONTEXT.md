@@ -28,7 +28,7 @@ While more than one Environment is shown, the Sidebar's Sessions mode lists the 
 _Avoid_: merged sessions, frozen order (say the order stays)
 
 **Host state**:
-Whether a Shown Environment's link answers: connecting, live, unreachable (its last read failed), or Sessions-only (no Host Server can run there, so it has no cards). While more than one Environment is shown, the cards of an Environment that is not live are dimmed, ⚠ starts the details line of an unreachable one, and its card menu has Try Again. The header's Environment badge is then a status button: it counts the Environments that are not live, and its menu, the Environment menu, lists each Environment with its show switch and its state. A connect counts only after 0.5 s, so a quick one shows nothing. See ADR-0141.
+A Shown Environment can be connecting, live, reconnecting, refused, unreachable or Sessions-only. While the Board shows several Environments, the header counts those that are not live. An initial connection counts after 0.5 s. A broken link has 10 s to recover quietly, unless you act. The cards then dim and their menu offers Try now. The Environment menu shows each Host state and a repair action for a refusal. A Sessions-only Host has no cards. See ADR-0141 and ADR-0142.
 _Avoid_: connection status, online/offline
 
 **Host**:

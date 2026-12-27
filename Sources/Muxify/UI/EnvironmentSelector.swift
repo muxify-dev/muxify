@@ -6,7 +6,7 @@ import MuxifyCore
 ///
 /// While more than one Environment is shown, the badge is the status button of ADR 0141: its label counts the shown
 /// Environments that are not live. Its menu lists every Environment with its show switch (ADR 0144), the Host state of
-/// each shown one, and Try Again.
+/// each shown one, and Try now.
 struct EnvironmentSelector: View {
     let rows: [EnvironmentMenuRow]
     let activeEnvironment: RemoteEnvironment?
@@ -17,6 +17,7 @@ struct EnvironmentSelector: View {
     var shown: [CardEnvironment]? = nil
     var canTryAgain: (CardEnvironment) -> Bool = { _ in false }
     var onTryAgain: (CardEnvironment) -> Void = { _ in }
+    var onRepair: (CardEnvironment) -> Void = { _ in }
     let onToggle: (String?) -> Void
     @Environment(\.interfaceFontSize) private var fontSize
 
@@ -28,8 +29,12 @@ struct EnvironmentSelector: View {
                 }
                 .disabled(!row.canToggle)
                 if let environment = row.cardEnvironment, canTryAgain(environment) {
-                    Button("Try Again") { onTryAgain(environment) }
-                        .accessibilityLabel("Try Again, \(environment.name)")
+                    if let repair = environment.state.repair {
+                        Button(repair.rawValue) { onRepair(environment) }
+                            .accessibilityLabel("\(repair.rawValue), \(environment.name)")
+                    }
+                    Button("Try now") { onTryAgain(environment) }
+                        .accessibilityLabel("Try now, \(environment.name)")
                 }
             }
         } label: {
