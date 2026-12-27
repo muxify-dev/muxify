@@ -229,6 +229,10 @@ public struct TmuxSnapshot {
     /// caller reads `ps` for it.
     public var commandLines = PaneCommandLines()
 
+    /// The files of Claude Code and of its reports that decided what the Panes show. A change in one makes no
+    /// notification, so the Host looks at them (`EnvironmentPublisher`).
+    var agentFiles: [String] = []
+
     /// Marks the snapshot as a Host's, read over SSH or from its Host Server: its home, and each Window's home and
     /// host name, for the Window's title.
     public mutating func stampHost(home: String, hostName: String) {
@@ -379,7 +383,7 @@ public enum Tmux {
         ["send-keys", "-c", client ?? ""] + (literal ? ["-l", "-t", target, "--"] : ["-t", target]) + keys
     }
 
-    /// Reads tmux inventory and the reports for its Codex conversations.
+    /// Reads tmux inventory, the reports for its Codex conversations, and the background sessions of Claude Code.
     ///
     /// tmux stops a format that takes it more than 100 ms (`FORMAT_TIME_LIMIT`) and drops the rest of its line, which a
     /// server that a loaded Mac holds back can reach. A cut line would lose its Window, Client or Pane, and the store
@@ -390,19 +394,31 @@ public enum Tmux {
         for _ in 1..<3 where !isWhole(output) { output = try execute(snapshotArguments) }
         guard isWhole(output) else { throw TmuxError.cutShort }
         let snapshot = parseSnapshot(output)
+        var scripts: [String] = []
         let prefixes = CodexReports.prefixes(in: snapshot)
-        guard !prefixes.isEmpty else { return snapshot }
-        let reports = (try? execute(["run-shell", CodexReports.readScript(prefixes: prefixes.joined(separator: " "))])) ?? ""
+        if !prefixes.isEmpty { scripts.append(CodexReports.readScript(prefixes: prefixes.joined(separator: " "))) }
+        if let folders = ClaudeJobs.configFolders(in: snapshot) {
+            let input = folders.isEmpty ? "</dev/null" : "<<'MUXIFY_FOLDERS'\n" + folders.joined(separator: "\n") + "\nMUXIFY_FOLDERS"
+            scripts.append("{\n" + ClaudeJobs.readScript + "\n} " + input)
+        }
+        guard !scripts.isEmpty else { return snapshot }
+        let reports = (try? execute(["run-shell", scripts.joined(separator: "\n")])) ?? ""
         return parseSnapshot(output + "\n" + reports)
     }
 
     /// The foreground SSH owner sends its final inventory on stdin before
     /// disconnecting. Read only reports that can belong to that inventory.
-    public static var codexReportsForInventoryScript: String {
+    public static var reportsForInventoryScript: String {
         """
-        prefixes=$(awk -F '\(separator)' '$1 == "P" && $4 == "codex" { print $12 }' |
+        inventory=$(cat)
+        prefixes=$(printf '%s\\n' "$inventory" | awk -F '\(separator)' '$1 == "P" && $4 == "codex" { print $12 }' |
             grep -Eo '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{5}' | sort -u)
         \(CodexReports.readScript(prefixes: "$prefixes"))
+        claude=$(printf '%s\\n' "$inventory" |
+            awk -F '\(separator)' '$1 == "P" && ($5 == "claude" || $4 == "claude" || $4 ~ /^[0-9]+[.][0-9]+[.][0-9]+$/) { print "/" $14 }')
+        [ -z "$claude" ] || printf '%s\\n' "$claude" | sed -n 's/^\\/\\(.*\\)\\/projects\\/.*/\\1/p' | {
+        \(ClaudeJobs.readScript)
+        }
         """
     }
 
@@ -465,6 +481,7 @@ public enum Tmux {
         var socketPath: String?
         var browserSocket: String?
         var codexReports: [String] = []
+        var claudeFiles: [String] = []
         for line in output.split(separator: "\n", omittingEmptySubsequences: true) {
             let f = line.components(separatedBy: s)
             // Fields Topics added are optional, so older recorded snapshots still parse.
@@ -509,6 +526,8 @@ public enum Tmux {
                 browserSocket = field(3).isEmpty ? nil : field(3)
             } else if f.first == "D", f.count == 2 {
                 codexReports.append(f[1])
+            } else if f.first == "J" {
+                claudeFiles.append(f.dropFirst().joined(separator: s))
             }
         }
         for index in windows.indices where windows[index].savedSessionID.isEmpty {
@@ -521,6 +540,7 @@ public enum Tmux {
         snapshot.socketPath = socketPath
         snapshot.browserSocket = browserSocket
         CodexReports.apply(codexReports, to: &snapshot)
+        ClaudeJobs.apply(ClaudeJobs.Files(claudeFiles), to: &snapshot)
         return snapshot
     }
 

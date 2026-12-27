@@ -6,6 +6,9 @@ struct AgentReport: Decodable {
     let conversation: String
     let status: String?
     let transcript: String?
+    /// The background session of Claude Code that `conversation` runs in, and the Launcher that it reported.
+    let job: String?
+    let launcher: String?
 
     /// Empty for a Status that this version does not know.
     var statusMark: String { status.flatMap(AgentStatus.init(rawValue:))?.rawValue ?? "" }

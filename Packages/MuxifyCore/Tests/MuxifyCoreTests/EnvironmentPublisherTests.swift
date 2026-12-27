@@ -135,6 +135,39 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         XCTAssertNil(start.conversation)
     }
 
+    func testAPaneThatAttachesToAClaudeCodeJobIsSentWithTheJobsConversationAndItsNewStatus() async throws {
+        // `cat` under the name `claude`, which waits on a FIFO: its command line reads as `claude attach <job>`.
+        let claude = directory.appendingPathComponent("claude").path
+        try FileManager.default.createSymbolicLink(atPath: claude, withDestinationPath: "/bin/cat")
+        XCTAssertEqual(mkfifo(directory.appendingPathComponent("attach").path, 0o600), 0)
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "-c", directory.path, "exec \(claude) attach 59b909d2"])
+        try server.run(["set-environment", "-g", "HOME", directory.path])
+        // tmux names the command `cat`, so the mark says that the Pane is Claude Code's.
+        try server.run(["set-option", "-p", "-t", "work:", "@muxify_agent", "claude"])
+        let pid = try server.run(["display-message", "-p", "-t", "work:", "#{pane_pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let conversation = "aa35f56a-fadd-4a81-a26c-627800027135"
+        try write(#"{"pid":1,"sessionId":"\#(conversation)","kind":"bg","jobId":"59b909d2"}"#, to: ".claude/sessions/1.json")
+        try write(#"{"surface":"bg_cli","pid":\#(pid)}"#, to: ".claude/daemon/attach-journal/1.json")
+        func report(_ status: String) throws {
+            try write(#"{"version":1,"job":"59b909d2","conversation":"\#(conversation)","status":"\#(status)","transcript":"","launcher":""}"#,
+                      to: ".local/state/muxify/claude/59b909d2.json")
+        }
+        try report("working")
+        let recorder = start()
+        await eventually("no event shows the job's conversation") {
+            self.sentPanes(recorder).first.map { [$0.agentConversation, $0.agentStatus] } == [conversation, "working"]
+        }
+        // The hook writes its report while tmux says nothing.
+        try report("done")
+        await eventually("the job's new Status is not sent") { self.sentPanes(recorder).first?.agentStatus == "done" }
+    }
+
+    private func write(_ text: String, to path: String) throws {
+        let file = directory.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try text.write(to: file, atomically: true, encoding: .utf8)
+    }
+
     func testATypedStartCountsOnlyWhileItIsYoungAndTheChangeIsSentAtOnce() async throws {
         try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
         let recorder = start()

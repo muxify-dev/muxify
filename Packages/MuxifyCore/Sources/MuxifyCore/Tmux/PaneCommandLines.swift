@@ -29,7 +29,7 @@ public struct PaneCommandLines: Equatable, Sendable {
     public static func terminals(of snapshot: TmuxSnapshot) -> [String] { programPanes(snapshot).map(\.tty) }
 
     /// The name that `ps` gives to the terminal at the path `tty`.
-    private static func name(of tty: String) -> String {
+    static func name(of tty: String) -> String {
         tty.hasPrefix("/dev/") ? String(tty.dropFirst(5)) : tty
     }
 
