@@ -1215,7 +1215,7 @@ final class HostEnvironment: @unchecked Sendable {
     static func changesTmux(_ command: ViewCommand) -> Bool {
         switch command {
         case .activePane, .paneIsActive, .capturePane, .clientPane, .findInPane, .cancelFind: false
-        case .selectPane, .switchClient, .splitPane, .resizePane, .selectLayout, .setLastWindow, .setAgentUnread, .setBrowser,
+        case .selectPane, .switchClient, .splitPane, .resizePane, .selectLayout, .setLastWindow, .setAgentUnread, .setBrowser, .setBrowserView,
              .clearOpenRequests, .setBrowserSocket, .sendKeys, .newWindow, .killSession, .paste, .startPending: true
         }
     }

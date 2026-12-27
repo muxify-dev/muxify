@@ -11,6 +11,7 @@ final class ViewCommandWireTests: XCTestCase {
 
     func testEveryViewCommandHasPinnedJSONAndRoundTrips() throws {
         let styles = PaneSearch.Styles(match: "bg=#ffff00", current: "bg=#ff8800")
+        let tabID = UUID(uuidString: "00000001-0000-4000-8000-000000000000")!
         let browser = StoredBrowser(tabURLs: ["https://a.test", "about:blank"], titles: ["A", ""], activeTab: 1,
                                     layout: PanelLayout(shown: .both, maximized: .browser))
         let pinned: [(ViewCommand, String)] = [
@@ -32,6 +33,9 @@ final class ViewCommandWireTests: XCTestCase {
              #"{"set_browser":{"browser":{"active_tab":1,"maximized":"browser","shown":"both","tabs":["https://a.test","about:blank"],"titles":["A",""]},"window":"@2"}}"#),
             (.setBrowser(window: "@2", browser: StoredBrowser()),
              #"{"set_browser":{"browser":{"active_tab":0,"shown":"terminal","tabs":[]},"window":"@2"}}"#),
+            (.setBrowserView(window: "@2", view: BrowserView(activeTab: tabID, layout: PanelLayout(shown: .both, maximized: .browser)), position: 1),
+             #"{"set_browser_view":{"position":1,"view":{"active_tab_id":"00000001-0000-4000-8000-000000000000","maximized":"browser","shown":"both"},"window":"@2"}}"#),
+            (.setBrowserView(window: "@2", view: BrowserView(), position: nil), #"{"set_browser_view":{"view":{"shown":"terminal"},"window":"@2"}}"#),
             (.clearOpenRequests(window: "@2"), #"{"clear_open_requests":{"window":"@2"}}"#),
             (.setBrowserSocket(path: "/tmp/b.sock"), #"{"set_browser_socket":{"path":"/tmp/b.sock"}}"#),
             (.setBrowserSocket(path: nil), #"{"set_browser_socket":{}}"#),
@@ -79,6 +83,9 @@ final class ViewCommandWireTests: XCTestCase {
                        AgentUnread.command(true, paneID: "%1") + [";"] + AgentUnread.command(false, paneID: "%2"))
         let browser = StoredBrowser(tabURLs: ["https://a.test"])
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .setBrowser(window: "@2", browser: browser)), browser.setOptionArgs(windowID: "@2"))
+        let view = ViewCommandExecutor.arguments(for: .setBrowserView(window: "@2", view: BrowserView(activeTab: browser.tabs.tabs[0].id), position: 0))
+        XCTAssertEqual(view.prefix(6), ["set-option", "-wq", "-t", "@2", Tmux.activeTabOption, "0"])
+        XCTAssertFalse(view.contains(Tmux.tabsOption), "only edits change the Tabs")
         XCTAssertEqual(ViewCommandExecutor.arguments(for: .newWindow(target: "$1:", after: false, directory: "/h", command: "vi")),
                        ["new-window", "-d", "-P", "-F", "#{window_id}", "-t", "$1:", "-c", "/h", "vi"])
         let typing = ["send-keys", "-c", "", "-t", "%1", "Enter"]

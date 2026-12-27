@@ -394,7 +394,7 @@ final class HintTests: XCTestCase {
         browser.jumpTo(browser.tabs[1])
         await eventually("the Tab jump did not write the second Tab and the shown Browser to the Window") {
             link.commands.contains { command in
-                if case .setBrowser(window: "@1", browser: let stored) = command { return stored.activeTab == 1 && stored.layout.shows(.browser) }
+                if case .setBrowserView(window: "@1", let view, position: 1) = command { return view.activeTab == browser.tabs[1].id && view.layout.shows(.browser) }
                 return false
             }
         }

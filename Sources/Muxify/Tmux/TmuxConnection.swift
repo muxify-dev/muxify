@@ -312,9 +312,9 @@ final class TmuxConnection: @unchecked Sendable {
             .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
     }
 
-    /// Cancel old operations immediately. Flush only idempotent Browser state,
+    /// Cancel old operations immediately. Flush only idempotent edits and Browser state,
     /// then close our master (never the remote tmux server). Called off-main.
-    func retire(flushing commands: [[String]] = []) {
+    func retire(flushing commands: [[String]] = [], edits: [TabReplica.Batch] = []) {
         lock.lock()
         guard !retired else { lock.unlock(); return }
         retired = true
@@ -325,6 +325,8 @@ final class TmuxConnection: @unchecked Sendable {
         let finalRunner = CommandRunner()
         let masterAvailable = remote.map { (try? finalRunner.run($0.control("check"), timeout: 1)) != nil } ?? true
         if masterAvailable {
+            let editor = WindowTabEditor { try finalRunner.run(self.invocation($0), timeout: 2) }
+            for batch in edits { _ = try? editor.apply(batch.edits, to: batch.window) }
             var flush = commands
             if let localOption { flush.append(["set-option", "-su", localOption]) }
             if let remote { flush.append(["set-option", "-su", remote.markerOption]) }

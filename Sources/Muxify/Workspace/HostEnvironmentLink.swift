@@ -619,6 +619,51 @@ final class HostEnvironmentLink: EnvironmentLink {
         return try await call(.view(command), as: ViewOutput.self).output
     }
 
+    var tabWrites: TabWrites? {
+        guard serving else { return nil }
+        return session?.supports(HostCapability.editTabs.rawValue) == true ? .edits : .wholeList
+    }
+
+    /// Waits for a server as long as the link lives: the user can close a Tab while the Host does not answer.
+    func editTabs(_ batch: TabReplica.Batch) async -> TabEditAnswer {
+        let request = HostRequest.environment(EnvironmentRequest(.editTabs(batch.edits), target: .window(batch.window), request: batch.id))
+        var sent: ProtocolClient?
+        do {
+            let response = try await outbox.deliverEdit {
+                try await self.served(after: sent)
+                guard self.tabWrites == .edits else { throw EnvironmentLinkError.unsupported("Edits of Browser Tabs") }
+            } send: {
+                sent = self.client
+                return try await self.call(request, as: EnvironmentResponse.self)
+            } lost: { _ in sent?.isClosed != false }
+            switch response {
+            case .editedTabs(let edited): return .edited(edited)
+            case .failed(let failure): return .refused(failure.message)
+            default: return .refused("\(environmentName) gave another answer.")
+            }
+        } catch is EnvironmentLinkError {
+            return .wholeList
+        } catch let error as ProtocolError where error.code != .unavailable {
+            return .refused(error.message)
+        } catch {
+            return .undelivered
+        }
+    }
+
+    /// Returns once a server serves on another channel than `client`'s. Throws when the link is retired or the task ends.
+    private func served(after client: ProtocolClient?) async throws {
+        while !serving || self.client === client || self.client?.isClosed == true {
+            guard !transport.isRetired else { throw ProtocolError.channelEnded }
+            try Task.checkCancellation()
+            let id = UUID()
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { waiting[id] = $0 }
+            } onCancel: {
+                Task { @MainActor in self.waiting.removeValue(forKey: id)?.resume() }
+            }
+        }
+    }
+
     /// The server as its events left it, stamped as a read of this link. Before the server's Client marker names an
     /// attached Client, the read is not ready, as a Sessions-only read is not.
     func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
@@ -985,11 +1030,11 @@ final class HostEnvironmentLink: EnvironmentLink {
     // MARK: Retiring
 
     /// Ends the channel, so every waiting request fails at once, then retires the master.
-    nonisolated func retire(flushing commands: [ViewCommand]) {
+    nonisolated func retire(flushing commands: [ViewCommand], edits: [TabReplica.Batch]) {
         let (client, channel) = transport.retire()
         client?.close()
         channel?.close()
-        inner.retire(flushing: commands)
+        inner.retire(flushing: commands, edits: edits)
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }

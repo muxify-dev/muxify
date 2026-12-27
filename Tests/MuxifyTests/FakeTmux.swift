@@ -361,6 +361,10 @@ final class FakeTmux {
             if let at = try? windowOf(window) { windows[at].storedBrowser = browser }
             tell(.heard)
             return ""
+        case .setBrowserView(let window, let view, _):
+            if let at = try? windowOf(window) { windows[at].storedBrowser.view = view }
+            tell(.heard)
+            return ""
         case .clearOpenRequests(let window):
             if let at = try? windowOf(window) { windows[at].openRequests = [] }
             tell(.heard)
@@ -404,6 +408,25 @@ final class FakeTmux {
             tell(.heard)
             return ""
         }
+    }
+
+    /// Puts edits on a Window's Tabs, as `WindowTabEditor` does.
+    @discardableResult
+    func edit(_ window: String, _ edits: TabEdit...) throws -> EditedTabs { try edit(window, edits) }
+
+    func edit(_ window: String, _ edits: [TabEdit]) throws -> EditedTabs {
+        _ = try windowOf(window)
+        let names = WindowTabEditor.windows(of: edits, on: WindowID(rawValue: window)!)
+        let stored = Dictionary(windows.filter { names.contains($0.id) }.map { ($0.id, $0.storedBrowser.tabs) }, uniquingKeysWith: { first, _ in first })
+        var edited = WindowTabEditor.edited(stored, by: edits, in: window)
+        for at in windows.indices {
+            guard var tabs = edited.windows[windows[at].id], tabs != windows[at].storedBrowser.tabs else { continue }
+            tabs.revision += 1
+            edited.windows[windows[at].id] = tabs
+            windows[at].storedBrowser.tabs = tabs
+        }
+        tell(.heard)
+        return edited
     }
 
     // MARK: Commands of a request

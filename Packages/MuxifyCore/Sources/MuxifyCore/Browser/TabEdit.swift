@@ -5,8 +5,8 @@ import Foundation
 /// is there, change nothing. For `navigate` and `place`, the last one to arrive wins.
 public enum TabEdit: Codable, Hashable, Sendable {
     /// Puts Tabs at a position, else at the end. The client makes their ids. A Tab whose page the Window shows already is
-    /// not opened (`WindowTabs.tabsInstead`).
-    case open([WindowTab], at: Int?)
+    /// not opened (`WindowTabs.tabsInstead`), except with `again`: the user typed that address into a new Tab.
+    case open([WindowTab], at: Int?, again: Bool? = nil)
     /// `entry` is the id that the client gives this Close, for Reopen Closed Tab.
     case close([UUID], entry: UUID)
     /// Moves Tabs to the end of another Window's Tabs, in one write of both Windows.
@@ -18,7 +18,7 @@ public enum TabEdit: Codable, Hashable, Sendable {
     /// bring it back.
     case retitle(UUID, url: String, title: String)
 
-    private enum OpenCodingKeys: String, CodingKey { case _0 = "tabs", at }
+    private enum OpenCodingKeys: String, CodingKey { case _0 = "tabs", at, again }
     private enum CloseCodingKeys: String, CodingKey { case _0 = "tabs", entry }
     private enum MoveCodingKeys: String, CodingKey { case _0 = "tabs", toWindow = "to_window" }
     private enum PlaceCodingKeys: String, CodingKey { case _0 = "tab", before }
@@ -28,7 +28,7 @@ public enum TabEdit: Codable, Hashable, Sendable {
     /// The address that the edit brings to the Window and that no Window can hold.
     var unsharedURL: String? {
         switch self {
-        case .open(let tabs, _): tabs.map(\.url).first { !WindowTab.canShare($0) }
+        case .open(let tabs, _, _): tabs.map(\.url).first { !WindowTab.canShare($0) }
         case .navigate(_, let url, _): WindowTab.canShare(url) ? nil : url
         case .close, .move, .place, .retitle: nil
         }
@@ -55,9 +55,9 @@ extension WindowTabs {
     public mutating func apply(_ edit: TabEdit) -> Bool {
         let before = tabs
         switch edit {
-        case .open(let opened, let index):
+        case .open(let opened, let index, let again):
             var place = min(max(index ?? tabs.count, 0), tabs.count)
-            for new in opened where self[new.id] == nil && tab(showing: new.url) == nil {
+            for new in opened where self[new.id] == nil && (again == true || tab(showing: new.url) == nil) {
                 tabs.insert(new, at: place)
                 place += 1
             }
@@ -85,7 +85,7 @@ extension WindowTabs {
 
     /// After `apply(edit)`: for each Tab that an `open` did not open, the Tab that shows its page.
     public func tabsInstead(of edit: TabEdit) -> [UUID: UUID] {
-        guard case .open(let opened, _) = edit else { return [:] }
+        guard case .open(let opened, _, _) = edit else { return [:] }
         return Dictionary(opened.compactMap { tab in
             self[tab.id] == nil ? self.tab(showing: tab.url).map { (tab.id, $0.id) } : nil
         }, uniquingKeysWith: { first, _ in first })

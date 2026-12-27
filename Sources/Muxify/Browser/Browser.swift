@@ -3,7 +3,8 @@ import Observation
 import MuxifyCore
 
 /// A Window's Browser: its Tabs, and what the Window shows of its Terminal
-/// and Browser. Every change is reported through `onChange` so it can be
+/// and Browser. It reports each change of its Tabs as an edit, and follows the
+/// list that all clients of the Window share (ADR 0148). What the Window shows is
 /// written back onto the tmux Window (ADR 0003).
 @Observable
 final class Browser {
@@ -13,7 +14,13 @@ final class Browser {
     let windowID: String
     /// The local scanner must never use a remote Window ID against local tmux.
     let discoversLocalServers: Bool
+    /// The shared Tabs in their order, with the Tabs that only this Mac has between them: an empty one, and one whose
+    /// address no Window can hold.
     private(set) var tabs: [BrowserTab] = []
+    /// The shared Tabs as this Browser saw them last.
+    @ObservationIgnored private var followed: [WindowTab]
+    /// The view that tmux has.
+    @ObservationIgnored var savedView: BrowserView
     private(set) var activeTabID: UUID?
     /// Shows the Browser only while it has a Tab.
     private(set) var layout: PanelLayout
@@ -32,6 +39,8 @@ final class Browser {
     }
 
     @ObservationIgnored var onChange: ((Browser) -> Void)?
+    /// A change of the shared Tabs, which the Browser shows already.
+    @ObservationIgnored var onEdit: ((Browser, TabEdit) -> Void)?
     /// Called when the Terminal or the Browser appears or disappears.
     @ObservationIgnored var onShownChange: ((Browser) -> Void)?
     @ObservationIgnored var onCopyURL: ((String) -> Void)?
@@ -50,9 +59,9 @@ final class Browser {
         self.discoversLocalServers = discoversLocalServers
         self.history = history
         layout = stored.view.layout
-        tabs = stored.tabs.tabs.map { tab in
-            makeTab(tab.url == "about:blank" ? nil : URL(string: tab.url), title: tab.title, restored: true)
-        }
+        followed = stored.tabs.tabs
+        savedView = stored.view
+        tabs = followed.map(makeTab)
         if tabs.isEmpty {
             layout.closeBrowser()
         } else {
@@ -65,8 +74,20 @@ final class Browser {
     }
 
     var stored: StoredBrowser {
-        StoredBrowser(tabURLs: tabs.map { $0.hasPage ? $0.urlString : "about:blank" }, titles: tabs.map { $0.hasPage ? $0.title : "" },
-                      activeTab: tabs.firstIndex { $0.id == activeTabID } ?? 0, layout: layout, window: windowID)
+        StoredBrowser(tabs: WindowTabs(tabs.map(Self.windowTab)), view: BrowserView(activeTab: activeTabID, layout: layout))
+    }
+
+    /// What the Window shows. While the active Tab is only on this Mac, the shared Tab before it takes its place.
+    var view: BrowserView {
+        let end = tabs.firstIndex { $0.id == activeTabID }.map { $0 + 1 } ?? 0
+        let active = tabs[..<end].last(where: isShared) ?? tabs.first(where: isShared)
+        return BrowserView(activeTab: active?.id, layout: layout)
+    }
+
+    /// The command that writes `view`.
+    var viewCommand: ViewCommand {
+        let view = view
+        return .setBrowserView(window: windowID, view: view, position: tabs.filter(isShared).firstIndex { $0.id == view.activeTab })
     }
 
     func toggle(_ side: PanelLayout.Side) {
@@ -117,6 +138,9 @@ final class Browser {
         blank.forEach { $0.close() }
         tabs.removeAll { !$0.hasPage }
         if activeTab == nil { activeTabID = tabs.last?.id }
+        // An older Muxify shares its empty Tabs.
+        let shared = blank.filter(isShared)
+        if !shared.isEmpty { onEdit?(self, .close(shared.map(\.id), entry: UUID())) }
     }
 
     /// Shows `url` in a Tab, as `TabOpening` says, and shows the Browser.
@@ -133,6 +157,7 @@ final class Browser {
             tab.load(url)
         case .append:
             tab = appendTab(url)
+            share(tab)
         }
         changeLayout { $0.show(.browser) }
         changed()
@@ -154,14 +179,20 @@ final class Browser {
             if closedTabs.count > Self.closedTabLimit { closedTabs.removeFirst() }
         }
         tab.close()
-        tabs.remove(at: index)
+        remove(at: index)
+        if isShared(tab) { onEdit?(self, .close([tab.id], entry: UUID())) }
+        changed()
+    }
+
+    /// The Tab that takes the place of the active one becomes active. With no Tab, the Browser closes.
+    private func remove(at index: Int) {
+        let tab = tabs.remove(at: index)
         if tabs.isEmpty {
             activeTabID = nil
             changeLayout { $0.closeBrowser() }
         } else if activeTabID == tab.id {
             activeTabID = tabs[min(index, tabs.count - 1)].id
         }
-        changed()
     }
 
     /// The user's close, from the panel, a menu or ⌘W: the Tab shown next takes Focus,
@@ -184,6 +215,7 @@ final class Browser {
         let tab = makeTab(closed.url, interactionState: closed.interactionState, restored: true)
         tabs.insert(tab, at: min(closed.index, tabs.count))
         activeTabID = tab.id
+        share(tab)
         changeLayout { $0.reveal(.browser) }
         requestFocus()
         changed()
@@ -193,17 +225,12 @@ final class Browser {
         guard destination !== self,
               let index = tabs.firstIndex(where: { $0 === tab }),
               !destination.tabs.contains(where: { $0 === tab }) else { return }
-        tabs.remove(at: index)
-        if tabs.isEmpty {
-            activeTabID = nil
-            changeLayout { $0.closeBrowser() }
-        } else if activeTabID == tab.id {
-            activeTabID = tabs[min(index, tabs.count - 1)].id
-        }
+        remove(at: index)
         destination.bind(tab)
         destination.tabs.append(tab)
         destination.activeTabID = tab.id
         destination.changeLayout { $0.show(.browser) }
+        if isShared(tab), let window = WindowID(rawValue: destination.windowID) { onEdit?(self, .move([tab.id], toWindow: window)) }
         changed()
         destination.changed()
     }
@@ -234,6 +261,88 @@ final class Browser {
         if layout.shows(.browser), activeTab != nil { requestFocus() }
     }
 
+    // MARK: - The shared list
+
+    /// Shows the shared Tabs of each Browser's Window. A Tab that another client closed closes here with its page, and one
+    /// that it moved to another of these Browsers keeps its page. A new Tab takes no Focus and shows no Browser.
+    static func follow(_ lists: [(browser: Browser, tabs: [WindowTab])]) {
+        let changed = lists.filter { $0.browser.followed != $0.tabs }
+        guard !changed.isEmpty else { return }
+        var left = Dictionary(changed.flatMap { $0.browser.leave($0.tabs) }.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for (browser, tabs) in changed { browser.arrange(tabs, adopting: &left) }
+        left.values.forEach { $0.close() }
+    }
+
+    /// Keeps Tabs that the server refused as Tabs of this Mac only.
+    func keepLocal(_ ids: Set<UUID>) {
+        followed.removeAll { ids.contains($0.id) }
+    }
+
+    /// Takes out the Tabs that are no longer in the shared list.
+    private func leave(_ shared: [WindowTab]) -> [BrowserTab] {
+        let gone = Set(followed.map(\.id)).subtracting(shared.map(\.id))
+        let left = tabs.filter { gone.contains($0.id) }
+        // A Browser that gets another Tab in the same change stays open.
+        guard left.count < tabs.count || shared.isEmpty else {
+            tabs = []
+            activeTabID = nil
+            return left
+        }
+        for tab in left { remove(at: tabs.firstIndex { $0 === tab }!) }
+        return left
+    }
+
+    private func arrange(_ shared: [WindowTab], adopting moved: inout [UUID: BrowserTab]) {
+        let old = tabs
+        followed = shared
+        var arranged = shared.map { new in
+            if let tab = old.first(where: { $0.id == new.id }) { return tab }
+            // The user opened the page here while the Window could not take it, and another client shares it now.
+            if let tab = old.first(where: { tab in tab.urlString == new.url && !shared.contains { $0.id == tab.id } }) {
+                if activeTabID == tab.id { activeTabID = new.id }
+                tab.take(id: new.id)
+                return tab
+            }
+            guard let tab = moved.removeValue(forKey: new.id) else { return makeTab(new) }
+            bind(tab)
+            return tab
+        }
+        for (index, tab) in old.enumerated() where !arranged.contains(where: { $0 === tab }) {
+            let before = old[..<index].last.flatMap { last in arranged.firstIndex { $0 === last } }
+            arranged.insert(tab, at: before.map { $0 + 1 } ?? 0)
+        }
+        if !arranged.elementsEqual(old, by: ===) { tabs = arranged }
+        if activeTab == nil { activeTabID = tabs.first?.id }
+        for new in shared { tabs.first { $0.id == new.id }?.follow(new) }
+    }
+
+    private func isShared(_ tab: BrowserTab) -> Bool { followed.contains { $0.id == tab.id } }
+
+    private static func windowTab(_ tab: BrowserTab) -> WindowTab {
+        WindowTab(id: tab.id, url: tab.hasPage ? tab.urlString : "about:blank", title: tab.hasPage ? tab.title : "")
+    }
+
+    /// Puts a Tab of this Mac on the shared list, at the place that it has here.
+    private func share(_ tab: BrowserTab) {
+        guard let index = tabs.firstIndex(where: { $0 === tab }), WindowTab.canShare(tab.urlString) else { return }
+        let place = tabs[index...].contains(where: isShared) ? tabs[..<index].count(where: isShared) : nil
+        onEdit?(self, .open([Self.windowTab(tab)], at: place, again: true))
+    }
+
+    private func pageChanged(_ tab: BrowserTab) {
+        let new = Self.windowTab(tab)
+        guard let old = followed.first(where: { $0.id == tab.id }) else { return share(tab) }
+        guard old != new, WindowTab.canShare(new.url) else { return }
+        onEdit?(self, .navigate(new.id, url: new.url, title: new.title))
+    }
+
+    private func titleChanged(_ tab: BrowserTab) {
+        let new = Self.windowTab(tab)
+        // Another client gave the Tab another page, which has its own title.
+        guard let old = followed.first(where: { $0.id == tab.id }), old.url == new.url, old != new else { return }
+        onEdit?(self, .retitle(new.id, url: new.url, title: new.title))
+    }
+
     /// Releases every Tab's web content (the Window is gone).
     func tearDown() {
         tabs.forEach { $0.close() }
@@ -253,21 +362,33 @@ final class Browser {
         return tab
     }
 
+    private func makeTab(_ shared: WindowTab) -> BrowserTab {
+        let tab = BrowserTab(id: shared.id, url: shared.url == "about:blank" ? nil : URL(string: shared.url), title: shared.title,
+                             restored: true, scheduler: scheduler)
+        bind(tab)
+        return tab
+    }
+
     private func bind(_ tab: BrowserTab) {
         // A click on a link is a request to read the page, so the new Tab takes Focus.
         tab.onOpenInNewTab = { [weak self] in
             self?.open($0)
             self?.requestFocus()
         }
-        tab.onURLChange = { [weak self] in self?.changed() }
+        tab.onURLChange = { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            pageChanged(tab)
+            changed()
+        }
         tab.onCopyURL = { [weak self] in self?.onCopyURL?($0) }
         tab.onVisit = { [weak self] url, title, visit in
             guard let self else { return }
             history.record(url: url, title: title, visit: visit, topic: topicID())
         }
-        tab.onTitleChange = { [weak self] url, title in
-            guard let self else { return }
+        tab.onTitleChange = { [weak self, weak tab] url, title in
+            guard let self, let tab else { return }
             if let url { history.updateTitle(of: url, to: title) }
+            titleChanged(tab)
             changed()
         }
     }

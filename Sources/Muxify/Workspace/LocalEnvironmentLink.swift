@@ -44,6 +44,10 @@ final class LocalEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         }
     }
 
+    let tabWrites: TabWrites? = .edits
+
+    func editTabs(_ batch: TabReplica.Batch) async -> TabEditAnswer { await putEdits(batch) }
+
     override func connect() throws {
         try super.connect()
         startListening()

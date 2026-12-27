@@ -30,11 +30,12 @@ final class AppWindowLinks {
         link.sessionsOnlyLink()
     }
 
-    /// Retires `link` off the main thread and flushes `commands`, closes the terminal surface that attached through it
+    /// Retires `link` off the main thread and flushes `commands` and `edits`, closes the terminal surface that attached through it
     /// on the main thread, then removes what its transport left on this Mac, and calls `completion`.
-    func retire(_ link: EnvironmentLink, flushing commands: [ViewCommand], closingSurface closeSurface: @escaping () -> Void,
+    func retire(_ link: EnvironmentLink, flushing commands: [ViewCommand], edits: [TabReplica.Batch] = [],
+                closingSurface closeSurface: @escaping () -> Void,
                 completion: @escaping () -> Void = {}) {
-        cleanup.run(retire: { link.retire(flushing: commands) }, closeSurface: closeSurface,
+        cleanup.run(retire: { link.retire(flushing: commands, edits: edits) }, closeSurface: closeSurface,
                     cleanup: { link.cleanup() }, completion: completion)
     }
 

@@ -193,6 +193,10 @@ protocol EnvironmentLink: AnyObject {
 
     /// Runs one of the App Window's own tmux commands, in the order asked, and returns tmux's answer.
     func view(_ command: ViewCommand) async throws -> String
+    /// How the Environment takes a change of a Window's Tabs; nil while no server answers, when an edit waits.
+    var tabWrites: TabWrites? { get }
+    /// Puts edits on a Window's Tabs. A link whose server does not answer waits for it as long as the link lives.
+    func editTabs(_ batch: TabReplica.Batch) async -> TabEditAnswer
     /// Reads the whole server; with `commandLines`, the Panes' command lines too.
     func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot
     /// `snapshot` for a caller that must answer before it returns.
@@ -341,9 +345,9 @@ protocol EnvironmentLink: AnyObject {
     func say(_ say: ConversationSay) async throws -> Int?
     // MARK: Retiring
 
-    /// Ends every waiting request `cancelled` and every subscription, and flushes `commands`, which must be
+    /// Ends every waiting request `cancelled` and every subscription, and flushes `edits` and `commands`, which must be
     /// idempotent. Called off the main thread.
-    nonisolated func retire(flushing commands: [ViewCommand])
+    nonisolated func retire(flushing commands: [ViewCommand], edits: [TabReplica.Batch])
     /// Removes what the transport left on this Mac. Called off the main thread, after `retire`.
     nonisolated func cleanup()
 }
@@ -566,8 +570,22 @@ class TmuxConnectionLink {
         throw EnvironmentLinkError.unsupported("Topics")
     }
 
-    nonisolated func retire(flushing commands: [ViewCommand]) {
-        connection?.retire(flushing: commands.map { ViewCommandExecutor.arguments(for: $0) })
+    /// Runs the editor here, on the Environment's tmux server.
+    func putEdits(_ batch: TabReplica.Batch) async -> TabEditAnswer {
+        guard let connection else { return .undelivered }
+        return await Task.detached(priority: .userInitiated) {
+            do {
+                return .edited(try WindowTabEditor(server: connection).apply(batch.edits, to: batch.window))
+            } catch let error as TmuxError where [.cancelled, .notReady, .timedOut].contains(error) {
+                return .undelivered
+            } catch {
+                return .refused("\(error)")
+            }
+        }.value
+    }
+
+    nonisolated func retire(flushing commands: [ViewCommand], edits: [TabReplica.Batch]) {
+        connection?.retire(flushing: commands.map { ViewCommandExecutor.arguments(for: $0) }, edits: edits)
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated { self?.didRetire() }
         }

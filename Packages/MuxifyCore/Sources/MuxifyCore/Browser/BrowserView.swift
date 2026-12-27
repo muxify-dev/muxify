@@ -25,10 +25,34 @@ public struct BrowserView: Hashable, Sendable {
 
     /// The value of each option; nil removes the option. A Window with no Tab has no active Tab.
     func optionValues(tabs: WindowTabs) -> [(option: String, value: String?)] {
-        [(Tmux.activeTabOption, tabs.tabs.isEmpty ? nil : String(tabs.position(of: activeTab))),
-         (Tmux.activeTabIDOption, activeTab.flatMap { tabs[$0]?.id.uuidString }),
+        BrowserView(activeTab: activeTab.flatMap { tabs[$0]?.id }, layout: layout)
+            .optionValues(position: tabs.tabs.isEmpty ? nil : tabs.position(of: activeTab))
+    }
+
+    /// `position` is the active Tab's, for an older Muxify, which does not read the id.
+    func optionValues(position: Int?) -> [(option: String, value: String?)] {
+        [(Tmux.activeTabOption, position.map(String.init)),
+         (Tmux.activeTabIDOption, activeTab?.uuidString),
          (Tmux.shownOption, layout.shown == .terminal ? nil : Self.shownValues[layout.shown]),
          (Tmux.maximizeOption, layout.maximized.flatMap { Self.maximizeValues[$0] })]
+    }
+}
+
+extension BrowserView: Codable {
+    private enum CodingKeys: String, CodingKey { case activeTab = "active_tab_id", shown, maximized }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(activeTab: try values.decodeIfPresent(UUID.self, forKey: .activeTab),
+                  layout: PanelLayout(shown: try values.decode(PanelLayout.Shown.self, forKey: .shown),
+                                      maximized: try values.decodeIfPresent(PanelLayout.Side.self, forKey: .maximized)))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encodeIfPresent(activeTab, forKey: .activeTab)
+        try values.encode(layout.shown, forKey: .shown)
+        try values.encodeIfPresent(layout.maximized, forKey: .maximized)
     }
 }
 
