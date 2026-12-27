@@ -85,7 +85,9 @@ extension TmuxPaneSourceTests {
         let window = try start("exec cat"), id = try pane(window.rawValue)
         link.cut()
         await attach(window)
-        await eventually("no failed read") { scheduler.pending == 2 }
+        await eventually("no failed read") {
+            self.log.contains { $0.contains("of the screen of \(id.rawValue) failed") } && scheduler.pending == 2
+        }
 
         try link.mend()
         source.show(window, columns: 90, rows: 24)
