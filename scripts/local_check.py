@@ -14,6 +14,7 @@ import fcntl
 import os
 import pathlib
 import platform
+import shutil
 import signal
 import subprocess
 import sys
@@ -49,7 +50,9 @@ def post(sha, context, state, description):
 
 
 def place():
-    xcode = subprocess.run(['xcodebuild', '-version'], capture_output=True, text=True).stdout.split('\n')[0]
+    # The tests of this script also run on Linux.
+    xcode = shutil.which('xcodebuild') and subprocess.run(
+        ['xcodebuild', '-version'], capture_output=True, text=True).stdout.split('\n')[0]
     return ', '.join(part for part in (platform.node().split('.')[0], xcode) if part)
 
 
