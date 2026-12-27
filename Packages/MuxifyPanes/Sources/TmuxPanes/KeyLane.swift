@@ -295,8 +295,30 @@ public struct KeyLane: Sendable {
         }
     }
 
-    fileprivate static func safe(_ batch: KeyBatch, table: KeyTable?, at now: Date) -> Bool {
-        guard (0..<freshness).contains(now.timeIntervalSince(batch.typedAt)), !batch.runsBinding else { return false }
+    enum Recovery {
+        case replay, drop(Serial.Reason), discard(DiscardReason)
+    }
+
+    static func recovery<Item>(_ previous: PaneMark?, _ mark: PaneMark, pending: [Item], crossed: Bool = true,
+                               limit: Double, age: (Item) -> Double, plain: (Item) -> Bool) -> Recovery {
+        if let previous {
+            if previous.serverPID != mark.serverPID { return .discard(.serverRestarted) }
+            if previous.panePID != mark.panePID { return .discard(.paneReplaced) }
+        }
+        guard crossed, !pending.isEmpty else { return .replay }
+        guard let previous else { return .drop(.unwitnessed) }
+        guard previous.number <= mark.number else { return .drop(.unsure) }
+        guard previous.program == mark.program else { return .drop(.changed) }
+        for item in pending {
+            let elapsed = age(item)
+            guard elapsed >= 0, elapsed < limit else { return .drop(.stale) }
+            guard plain(item) else { return .drop(.risky) }
+        }
+        return .replay
+    }
+
+    fileprivate static func plain(_ batch: KeyBatch, table: KeyTable?) -> Bool {
+        guard !batch.runsBinding else { return false }
         let keys: [TmuxKey?]
         switch batch.input {
         case .keys(let typed): keys = typed
@@ -358,12 +380,13 @@ private extension KeyLane.Lane {
         // A Pane option survives respawn. Remove confirmed Batches before checking the new process.
         confirm(mark)
         defer { witness = mark }
-        guard let previous = witness else { return discard(on: pane) }
-        guard previous.serverPID == mark.serverPID else { return discard(on: pane, reason: .serverRestarted) }
-        guard previous.panePID == mark.panePID else { return discard(on: pane, reason: .paneReplaced) }
         unconfirmed.removeAll { if case .mouse = $0.input { true } else { false } }
-        guard previous.number <= mark.number, previous.program == mark.program,
-              unconfirmed.allSatisfy({ KeyLane.safe($0, table: table, at: now) }) else { return discard(on: pane) }
+        switch KeyLane.recovery(witness, mark, pending: unconfirmed, limit: KeyLane.freshness,
+                                age: { now.timeIntervalSince($0.typedAt) }, plain: { KeyLane.plain($0, table: table) }) {
+        case .discard(let reason): return discard(on: pane, reason: reason)
+        case .drop: return discard(on: pane)
+        case .replay: break
+        }
         for index in unconfirmed.indices {
             unconfirmed[index].after = index == 0 ? 0 : unconfirmed[index - 1].number
         }
