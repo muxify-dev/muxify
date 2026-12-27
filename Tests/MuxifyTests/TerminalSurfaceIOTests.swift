@@ -73,11 +73,17 @@ final class TerminalSurfaceIOTests: XCTestCase {
         pane.isHidden = false
         pane.write(Data("\u{1b}[?1004h\u{1b}[6n".utf8))
         await eventually("no cursor report") { text(input).hasSuffix("R") }
-        input = Data()
-        XCTAssertTrue(window.makeFirstResponder(pane))
-        XCTAssertTrue(window.makeFirstResponder(other))
-        await eventually("the inactive Pane started focused: \(text(input))") {
-            text(input) == "\u{1b}[I\u{1b}[O"
+        for visit in 1...2 {
+            if visit == 2 {
+                pane.removeFromSuperview()
+                host.addSubview(pane)
+            }
+            input = Data()
+            XCTAssertTrue(window.makeFirstResponder(pane))
+            XCTAssertTrue(window.makeFirstResponder(other))
+            await eventually("wrong focus on visit \(visit): \(text(input))") {
+                text(input) == "\u{1b}[I\u{1b}[O"
+            }
         }
     }
 
