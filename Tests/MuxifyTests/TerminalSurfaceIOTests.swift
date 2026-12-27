@@ -58,6 +58,29 @@ final class TerminalSurfaceIOTests: XCTestCase {
         await eventually("no normal screen") { self.screen(app).contains("normal one\nnormal two") }
     }
 
+    func testARevealedPaneGetsFocusOnlyWhenTheWindowSelectsIt() async throws {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let host = try XCTUnwrap(window.contentView)
+        var input = Data()
+        let other = try surface(.app { _ in })
+        host.addSubview(other)
+        XCTAssertTrue(window.makeFirstResponder(other))
+        let pane = try surface(.app { input.append($0) })
+        host.addSubview(pane)
+        pane.isHidden = true
+        pane.isHidden = false
+        pane.write(Data("\u{1b}[?1004h\u{1b}[6n".utf8))
+        await eventually("no cursor report") { text(input).hasSuffix("R") }
+        input = Data()
+        XCTAssertTrue(window.makeFirstResponder(pane))
+        XCTAssertTrue(window.makeFirstResponder(other))
+        await eventually("the inactive Pane started focused: \(text(input))") {
+            text(input) == "\u{1b}[I\u{1b}[O"
+        }
+    }
+
     func testTypedTextKeysPasteMouseFocusAndAnswersReachOnInput() async throws {
         var input = Data()
         let view = try surface(.app { input.append($0) })
