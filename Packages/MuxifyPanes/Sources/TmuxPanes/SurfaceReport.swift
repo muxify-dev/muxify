@@ -44,7 +44,7 @@ public struct SurfaceReport {
             case .paste:
                 flush()
                 if bytes.suffix(Self.pasteEnd.count).elementsEqual(Self.pasteEnd) {
-                    inputs.append(.text(String(decoding: bytes, as: UTF8.self)))
+                    inputs.append(.paste(String(decoding: bytes, as: UTF8.self)))
                 } else {
                     paste = Array(bytes)
                 }
@@ -107,7 +107,7 @@ public struct SurfaceReport {
     private static func input(_ bytes: [UInt8]) -> PaneInput {
         let text = String(decoding: bytes, as: UTF8.self)
         guard bytes.contains(where: { $0 < 0x20 || $0 == 0x7f }), let keys = keys(Array(text.unicodeScalars)),
-              keys.count <= typedLimit else { return .text(text) }
+              keys.count <= typedLimit else { return .paste(text) }
         return .keys(keys)
     }
 

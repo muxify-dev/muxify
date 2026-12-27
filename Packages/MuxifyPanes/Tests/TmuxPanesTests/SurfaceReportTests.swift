@@ -37,14 +37,14 @@ final class SurfaceReportTests: XCTestCase {
 
     func testABracketedPasteKeepsItsMarks() {
         let paste = "\u{1b}[200~one\rtwo\u{1b}[201~"
-        XCTAssertEqual(inputs(paste), [.text(paste)])
+        XCTAssertEqual(inputs(paste), [.paste(paste)])
     }
 
     func testAPasteThatASurfaceWritesInPartsIsOneText() {
         var report = SurfaceReport()
         XCTAssertEqual(report.inputs(Data("\u{1b}[200~".utf8)), [])
         XCTAssertEqual(report.inputs(Data("ls\n".utf8)), [])
-        XCTAssertEqual(report.inputs(Data("\u{1b}[201~x".utf8)), [.text("\u{1b}[200~ls\n\u{1b}[201~"), .text("x")])
+        XCTAssertEqual(report.inputs(Data("\u{1b}[201~x".utf8)), [.paste("\u{1b}[200~ls\n\u{1b}[201~"), .paste("x")])
     }
 
     func testWhatAGhosttyBindingWritesGoesAsKeysSoThatTmuxBindingsRun() {
@@ -56,7 +56,7 @@ final class SurfaceReportTests: XCTestCase {
     }
 
     func testAPasteWithoutMarksIsText() {
-        XCTAssertEqual(inputs("echo one\rtwo"), [.text("echo one\rtwo")])
-        XCTAssertEqual(inputs("plain words"), [.text("plain words")])
+        XCTAssertEqual(inputs("echo one\rtwo"), [.paste("echo one\rtwo")])
+        XCTAssertEqual(inputs("plain words"), [.paste("plain words")])
     }
 }

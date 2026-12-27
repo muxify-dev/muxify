@@ -27,8 +27,8 @@ class NativePanesTestCase: XCTestCase {
         super.tearDown()
     }
 
-    func show(_ source: any PaneSource, window: WindowID?) throws {
-        panes = try XCTUnwrap(NativePanes(source: source, window: window, delegate: delegate, scheduler: SystemScheduler.shared))
+    func show(_ source: any PaneSource, window: WindowID?, scheduler: any Scheduler = SystemScheduler.shared) throws {
+        panes = try XCTUnwrap(NativePanes(source: source, window: window, delegate: delegate, scheduler: scheduler))
         delegate.panes = panes
         hosting = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 500), styleMask: [.titled],
                            backing: .buffered, defer: false)
@@ -71,13 +71,14 @@ class NativePanesTestCase: XCTestCase {
 }
 
 final class NativePanesTests: NativePanesTestCase {
+    private let scheduler = VirtualScheduler()
     private let source = FakePaneSource()
     private let window = WindowID(rawValue: "@1")!
     private let left = PaneID(rawValue: "%1")!, right = PaneID(rawValue: "%2")!
 
     override func setUp() async throws {
         try await super.setUp()
-        try show(source, window: window)
+        try show(source, window: window, scheduler: scheduler)
     }
 
     /// Two Panes side by side that fill the size that was asked for, the left one `width` cells wide.
@@ -163,8 +164,8 @@ final class NativePanesTests: NativePanesTestCase {
         source.onEvent(.screen(left, Data("\u{1b}[?2004hbracketed".utf8)))
         await eventually("no screen") { self.screen(self.surfaces[0]).contains("bracketed") }
         "two\nlines".withCString { ghostty_surface_text(surfaces[0].surface, $0, UInt(strlen($0))) }
-        await eventually("no paste: \(source.sent)") { self.source.sent.count == 4 }
-        XCTAssertEqual(source.sent.last?.input, .text("\u{1b}[200~two\nlines\u{1b}[201~"))
+        await eventually("no paste") { self.source.sent.count == 4 }
+        XCTAssertEqual(source.sent.last?.input, .paste("\u{1b}[200~two\nlines\u{1b}[201~"))
     }
 
     func testASurfacesAnswersToAProgramDoNotGoOut() async throws {
@@ -176,24 +177,39 @@ final class NativePanesTests: NativePanesTestCase {
         "after".withCString { ghostty_surface_text(surfaces[0].surface, $0, UInt(strlen($0))) }
         await eventually("no paste") { !self.source.sent.isEmpty }
 
-        XCTAssertEqual(source.sent.map(\.input), [.text("after")])
+        XCTAssertEqual(source.sent.map(\.input), [.paste("after")])
     }
 
-    func testHeldKeysShowWithTheirActionsAndTheShortcutsRunThem() throws {
+    func testDroppedInputHasANoticeAndNoSendOrDropShortcut() throws {
         try layout()
-        let key = try XCTUnwrap(TmuxKey(character: "x"))
-
-        source.onEvent(.held(left, HeldKeys(reason: .riskyKeys, inputs: [.keys([key])])))
-        XCTAssertEqual(descendants(of: panes).filter { String(describing: type(of: $0)).contains("NativePaneNotice") }.count, 1)
+        source.onEvent(.dropped(DroppedInput(pane: left, what: .keys(8))))
+        XCTAssertEqual(descendants(of: panes).filter { $0.identifier?.rawValue == "native-dropped" }.count, 1)
         panes.takeFocus()
-        XCTAssertTrue(panes.performKeyEquivalent(with: command(36)))
-        XCTAssertTrue(panes.performKeyEquivalent(with: command(51)))
-        XCTAssertEqual(source.asked, ["release %1", "drop %1"])
-
-        source.onEvent(.held(left, nil))
-        // Ghostty has a binding of its own for it.
         _ = panes.performKeyEquivalent(with: command(36))
-        XCTAssertEqual(source.asked, ["release %1", "drop %1"])
+        _ = panes.performKeyEquivalent(with: command(51))
+        XCTAssertEqual(source.asked, [])
+        XCTAssertTrue(source.sent.isEmpty)
+        scheduler.advance(by: .seconds(6))
+        XCTAssertEqual(notices, [])
+    }
+
+    func testAReadingNoticeDoesNotCoverTheDroppedInputNotice() throws {
+        try layout()
+        source.onEvent(.screenLate(left, reason: nil))
+        source.onEvent(.dropped(DroppedInput(pane: left, what: .paste)))
+        let frames = panes.subviews.filter { notices.contains($0.identifier?.rawValue ?? "") }.map(\.frame)
+        XCTAssertEqual(frames.count, 2)
+        XCTAssertFalse(try XCTUnwrap(frames.first).intersects(XCTUnwrap(frames.last)))
+
+        source.onEvent(.dropped(DroppedInput(pane: right, what: .keys(8))))
+        panes.layoutSubtreeIfNeeded()
+        let bitmap = try XCTUnwrap(panes.bitmapImageRepForCachingDisplay(in: panes.bounds))
+        panes.cacheDisplay(in: panes.bounds, to: bitmap)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let evidence = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        evidence.name = "Dropped input"
+        evidence.lifetime = .keepAlways
+        add(evidence)
     }
 
     func testAPaneWithoutItsScreenSaysSoUntilTheScreenComesAndTheLinksNoticeComesFirst() throws {
@@ -226,10 +242,9 @@ final class NativePanesTests: NativePanesTestCase {
     }
 
     /// AppKit offers a key equivalent to every view of the window, wherever Focus is.
-    func testTheShortcutsOfHeldKeysDoNothingWhileFocusIsElsewhere() throws {
+    func testDroppedInputShortcutsDoNothingWhileFocusIsElsewhere() throws {
         try layout()
-        let key = try XCTUnwrap(TmuxKey(character: "x"))
-        source.onEvent(.held(left, HeldKeys(reason: .riskyKeys, inputs: [.keys([key])])))
+        source.onEvent(.dropped(DroppedInput(pane: left, what: .paste)))
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
         try XCTUnwrap(hosting.contentView).addSubview(field)
         XCTAssertTrue(hosting.makeFirstResponder(field))

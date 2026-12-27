@@ -2,11 +2,11 @@ import XCTest
 import PaneCore
 @testable import TmuxPanes
 
-final class KeyOutboxTests: XCTestCase {
+final class KeyLaneTests: XCTestCase {
     private let pane = PaneID(rawValue: "%1")!
     private let other = PaneID(rawValue: "%2")!
     private let start = Date(timeIntervalSinceReferenceDate: 0)
-    private var outbox = KeyOutbox(token: "test")
+    private var outbox = KeyLane(token: "test")
     private let table = KeyTable(listKeys: "bind-key -T root x display-message x", prefixes: ["`"])
 
     private func mark(_ number: Int = 0, server: Int = 1, process: Int = 10, program: String = "fish") -> PaneMark {
@@ -25,7 +25,7 @@ final class KeyOutboxTests: XCTestCase {
         outbox.put(input, for: pane, at: start + time)
     }
 
-    private func afterBreak(_ marks: [PaneID: PaneMark], at time: TimeInterval = 1) -> KeyOutbox.AfterBreak {
+    private func afterBreak(_ marks: [PaneID: PaneMark], at time: TimeInterval = 1) -> KeyLane.AfterBreak {
         outbox.afterBreak(marks, table: table, at: start + time)
     }
 
@@ -35,6 +35,16 @@ final class KeyOutboxTests: XCTestCase {
     private func witnessThenBreak() {
         outbox.saw([pane: mark()])
         outbox.linkLost()
+    }
+
+    func testAnUnsafeEndingDropsTheWholeQueueWithoutRetainingInput() {
+        witnessThenBreak()
+        put(key("a"))
+        put(enter)
+        let result = afterBreak([pane: mark()])
+        XCTAssertTrue(result.send.isEmpty)
+        XCTAssertEqual(result.dropped, [.init(pane: pane, what: .keys(2))])
+        XCTAssertEqual(result.burns.map(\.number), [2])
     }
 
     // MARK: - A live link
@@ -52,48 +62,46 @@ final class KeyOutboxTests: XCTestCase {
     }
 
     func testALongTextIsCutBetweenCharacters() {
-        let text = String(repeating: "é", count: KeyOutbox.textBytes) + "x"
+        let text = String(repeating: "é", count: KeyLane.textBytes) + "x"
         let pieces = put(.text(text)).map { batch -> String in
             guard case .text(let piece) = batch.input else { return "" }
             return piece
         }
-        XCTAssertEqual(pieces.map(\.utf8.count), [KeyOutbox.textBytes, KeyOutbox.textBytes, 1])
+        XCTAssertEqual(pieces.map(\.utf8.count), [KeyLane.textBytes, KeyLane.textBytes, 1])
         XCTAssertEqual(pieces.joined(), text)
     }
 
     func testABatchGoesOnlyWhenTheMarkCoversItsNumber() {
         put(key("a"))
         put(key("b"))
-        XCTAssertEqual(outbox.answered(1, on: pane, mark: mark(1)), [])
+        XCTAssertEqual(outbox.answered(1, on: pane, mark: mark(1)), KeyLane.Answered())
         outbox.linkLost()
         XCTAssertEqual(inputs(afterBreak([pane: mark(1)]).send), [key("b")])
     }
 
-    func testABatchThatTmuxDidNotTypeWaitsWithAllBehindItAndTheirMouseBytesGo() {
+    func testARefusalDropsAllUnconfirmedKeysAndBurnsEvenMouseNumbers() {
         put(key("a"))
         put(key("b"))
         put(.mouse(Data([1])))
         put(key("c"))
-        outbox.answered(2, on: pane, mark: mark(1))
-        XCTAssertEqual(outbox.held(on: pane)?.reason, .notTyped)
-        XCTAssertEqual(inputs(outbox.held(on: pane)?.batches ?? []), [key("b"), key("c")])
-        XCTAssertEqual(put(key("d")), [], "keys typed now wait behind the held ones")
-        XCTAssertEqual(put(.mouse(Data([2]))), [])
-        XCTAssertEqual(inputs(outbox.held(on: pane)?.batches ?? []), [key("b"), key("c"), key("d")])
+        let result = outbox.answered(2, on: pane, mark: mark(1))
+        XCTAssertEqual(result.dropped, [.init(pane: pane, what: .keys(2))])
+        XCTAssertEqual(result.burns.map(\.number), [4])
+        XCTAssertEqual(put(key("d")).first?.after, 0)
     }
 
     func testEverythingGoesWhenThePaneHasGone() {
         put(key("a"))
         put(key("b"))
-        XCTAssertEqual(outbox.answered(1, on: pane, mark: nil).map(\.reason), [.paneGone, .paneGone])
-        XCTAssertEqual(afterBreak([:]), KeyOutbox.AfterBreak())
+        XCTAssertEqual(outbox.answered(1, on: pane, mark: nil).discarded.map(\.reason), [.paneGone, .paneGone])
+        XCTAssertEqual(afterBreak([:]), KeyLane.AfterBreak())
     }
 
     func testAnAnswerOfAConnectionThatEndedSaysNothing() {
         put(key("a"))
         outbox.linkLost()
         outbox.answered(1, on: pane, mark: mark(1))
-        XCTAssertEqual(inputs(afterBreak([pane: mark()]).held), [key("a")], "no mark before the break: still unconfirmed")
+        XCTAssertEqual(afterBreak([pane: mark()]).dropped.map(\.what), [.keys(1)], "no mark before the break: still unconfirmed")
     }
 
     // MARK: - A break
@@ -106,7 +114,7 @@ final class KeyOutboxTests: XCTestCase {
         let result = afterBreak([pane: mark(arrived.number)])
         XCTAssertEqual(result.send.map(\.number), [lost.number])
         XCTAssertEqual(result.send.map(\.after), [0])
-        XCTAssertEqual(result.held, [])
+        XCTAssertEqual(result.dropped, [])
     }
 
     func testKeysTypedWithNoLinkKeepTheirOrderAndGoAfterTheNewMarks() {
@@ -119,22 +127,22 @@ final class KeyOutboxTests: XCTestCase {
         XCTAssertEqual(result.send.map(\.after), [0, result.send[0].number])
     }
 
-    func testAnArrowThatRepeatsABindingWaits() {
+    func testAnArrowThatRepeatsABindingIsDropped() {
         witnessThenBreak()
-        _ = outbox.put(up, for: pane, at: start, repeatsBinding: true)
-        XCTAssertEqual(inputs(afterBreak([pane: mark()]).held), [up])
-        XCTAssertEqual(outbox.held(on: pane)?.reason, .riskyKeys)
+        _ = outbox.put(up, for: pane, at: start, runsBinding: true)
+        XCTAssertEqual(afterBreak([pane: mark()]).dropped.map(\.what), [.keys(1)])
     }
 
-    func testEnterWaitsWithAllTypedAfterItAndWhatIsBeforeItGoes() {
-        witnessThenBreak()
+    func testAnUnsafeQueueDoesNotStopAnotherPane() {
+        outbox.saw([pane: mark(), other: mark()])
+        outbox.linkLost()
         put(.text("ls"))
         put(enter)
         put(key("q"))
-        let result = afterBreak([pane: mark()])
-        XCTAssertEqual(inputs(result.send), [.text("ls")])
-        XCTAssertEqual(inputs(result.held), [enter, key("q")])
-        XCTAssertEqual(outbox.held(on: pane)?.reason, .riskyKeys)
+        _ = outbox.put(up, for: other, at: start)
+        let result = afterBreak([pane: mark(), other: mark()])
+        XCTAssertEqual(inputs(result.send), [up])
+        XCTAssertEqual(result.dropped, [.init(pane: pane, what: .keys(4))])
     }
 
     func testOnlyTextAndPlainArrowsThatTmuxGivesToTheProgramGoAgain() {
@@ -148,63 +156,49 @@ final class KeyOutboxTests: XCTestCase {
         ]
         for (inputs, goes) in [(safe, true), (risky, false)] {
             for input in inputs {
-                outbox = KeyOutbox(token: "test")
+                outbox = KeyLane(token: "test")
                 witnessThenBreak()
                 put(input)
                 let result = afterBreak([pane: mark()])
-                XCTAssertEqual(self.inputs(goes ? result.send : result.held), [input], "\(input)")
-                XCTAssertEqual(goes ? result.held : result.send, [], "\(input)")
+                XCTAssertEqual(self.inputs(result.send), goes ? [input] : [])
+                XCTAssertEqual(result.dropped.isEmpty, goes)
             }
         }
     }
 
-    func testABatchOlderThanThirtySecondsWaits() {
-        witnessThenBreak()
-        put(.text("old"), at: 0)
-        put(.text("new"), at: 20)
-        XCTAssertEqual(inputs(afterBreak([pane: mark()], at: 31).held), [.text("old"), .text("new")])
-        XCTAssertEqual(outbox.held(on: pane)?.reason, .tooOld)
-
-        outbox = KeyOutbox(token: "test")
-        witnessThenBreak()
-        put(.text("new"), at: 20)
-        XCTAssertEqual(inputs(afterBreak([pane: mark()], at: 50).send), [.text("new")])
+    func testOnlyAQueueYoungerThanThirtySecondsCanGoAgain() {
+        for age in [-1.0, 29.99, 30, 31] {
+            outbox = KeyLane(token: "test")
+            witnessThenBreak()
+            put(.text("old"))
+            put(.text("new"), at: 20)
+            let result = afterBreak([pane: mark()], at: age)
+            XCTAssertEqual(result.dropped.map(\.what), age == 29.99 ? [] : [.keys(6)])
+            XCTAssertEqual(result.send.count, age == 29.99 ? 2 : 0)
+        }
     }
 
-    func testAPaneWhoseProgramChangedHoldsEvenPlainText() {
-        witnessThenBreak()
-        put(.text("y"))
-        XCTAssertEqual(inputs(afterBreak([pane: mark(program: "rm")]).held), [.text("y")])
-        XCTAssertEqual(outbox.held(on: pane)?.reason, .programChanged)
-    }
-
-    func testAPaneThatTmuxNeverDescribedHoldsItsKeys() {
-        outbox.linkLost()
-        put(.text("a"))
-        _ = afterBreak([pane: mark()])
-        XCTAssertEqual(outbox.held(on: pane)?.reason, .unwitnessed)
-    }
-
-    func testAPaneNumberThatWentBackHoldsItsKeys() {
-        put(key("a"))
-        outbox.answered(1, on: pane, mark: mark(1))
-        put(key("b"))
-        outbox.linkLost()
-        _ = afterBreak([pane: mark(0)])
-        XCTAssertEqual(outbox.held(on: pane)?.reason, .numberWentBack)
+    func testChangedProgramNoWitnessAndLowerNumberPreventReplay() {
+        for previous in [mark(program: "other"), nil, mark(2)] {
+            outbox = KeyLane(token: "test")
+            if let previous { outbox.saw([pane: previous]) }
+            outbox.linkLost()
+            put(.text("a"))
+            XCTAssertEqual(afterBreak([pane: mark()]).dropped.map(\.what), [.keys(1)])
+        }
     }
 
     func testKeysForAGoneOrRestartedOrReplacedPaneAreThrownAway() {
-        let cases: [([PaneID: PaneMark], KeyOutbox.DiscardReason)] = [
+        let cases: [([PaneID: PaneMark], KeyLane.DiscardReason)] = [
             ([:], .paneGone), ([pane: mark(server: 2)], .serverRestarted), ([pane: mark(process: 11)], .paneReplaced),
         ]
         for (marks, reason) in cases {
-            outbox = KeyOutbox(token: "test")
+            outbox = KeyLane(token: "test")
             witnessThenBreak()
             put(.text("a"))
             let result = afterBreak(marks)
             XCTAssertEqual(result.discarded.map(\.reason), [reason])
-            XCTAssertEqual(result.send + result.held, [])
+            XCTAssertEqual(result.send, [])
             XCTAssertEqual(result.burns, reason == .paneReplaced ? [.init(pane: pane, number: 1)] : [],
                            "only a Pane that lives on can take a late line")
         }
@@ -216,59 +210,41 @@ final class KeyOutboxTests: XCTestCase {
         XCTAssertEqual(afterBreak([pane: mark(1, process: 11)]).discarded, [])
     }
 
-    // MARK: - Held keys
-
-    /// A Pane with Enter and `q` held after a break.
-    private func holdEnter() {
+    func testABurnRepeatsUntilConfirmedWithoutAnotherNotice() {
         witnessThenBreak()
         put(enter)
         put(key("q"))
-        _ = afterBreak([pane: mark()])
-    }
-
-    func testHeldKeysGoOnceAndInOrderWhenTheHumanSaysSend() {
-        holdEnter()
-        let released = outbox.release(pane)
-        XCTAssertEqual(inputs(released), [enter, key("q")])
-        XCTAssertEqual(released.map(\.after), [0, released[0].number])
-        XCTAssertNil(outbox.held(on: pane))
-        XCTAssertEqual(outbox.release(pane), [])
-    }
-
-    func testASecondBreakAsksAgainAboutKeysThatWereSent() {
-        holdEnter()
-        _ = outbox.release(pane)
-        outbox.linkLost()
-        XCTAssertEqual(outbox.release(pane), [])
-        XCTAssertEqual(inputs(afterBreak([pane: mark()]).held), [enter, key("q")])
-    }
-
-    func testAHeldBatchThatTheMarkCoversHasArrived() {
-        holdEnter()
-        outbox.linkLost()
-        XCTAssertEqual(inputs(afterBreak([pane: mark(1)]).held), [key("q")])
-    }
-
-    func testDroppedKeysAreBurnedOnEachConnectionUntilAMarkShowsIt() {
-        holdEnter()
-        let burn = KeyOutbox.Burn(pane: pane, number: 2)
-        XCTAssertEqual(outbox.drop(pane), burn)
-        XCTAssertNil(outbox.held(on: pane))
-        XCTAssertNil(outbox.drop(pane))
-        outbox.linkLost()
+        let burn = KeyLane.Burn(pane: pane, number: 2)
         XCTAssertEqual(afterBreak([pane: mark()]).burns, [burn])
         outbox.linkLost()
-        XCTAssertEqual(afterBreak([pane: mark(2)]).burns, [])
+        let retry = afterBreak([pane: mark(1)])
+        XCTAssertEqual(retry.burns, [burn])
+        XCTAssertTrue(retry.dropped.isEmpty)
+        outbox.saw([pane: mark(2)])
         outbox.linkLost()
-        XCTAssertEqual(afterBreak([pane: mark(2)]).burns, [])
-    }
-
-    func testANumberIsNeverUsedAgain() {
-        holdEnter()
-        _ = outbox.drop(pane)
-        let next = put(key("a"))[0]
+        XCTAssertTrue(afterBreak([pane: mark(2)]).burns.isEmpty)
+        let next = put(key("z"))[0]
         XCTAssertEqual(next.number, 3)
         XCTAssertEqual(next.after, 0)
+    }
+
+    func testLongPasteLeavesOneNoticeWithNoLength() {
+        witnessThenBreak()
+        put(.paste(String(repeating: "a", count: KeyLane.textBytes + 1)))
+        put(up)
+        let result = afterBreak([pane: mark()])
+        XCTAssertEqual(result.dropped.map(\.what), [.keys(1), .paste])
+        XCTAssertEqual(result.burns.map(\.number), [3])
+        XCTAssertTrue(result.send.isEmpty)
+    }
+
+    func testConfirmedEnterDoesNotBlockLaterSafeKeys() {
+        witnessThenBreak()
+        put(enter)
+        put(up)
+        let result = afterBreak([pane: mark(1)])
+        XCTAssertEqual(inputs(result.send), [up])
+        XCTAssertTrue(result.dropped.isEmpty)
     }
 
     // MARK: - Marks
@@ -281,8 +257,8 @@ final class KeyOutboxTests: XCTestCase {
         XCTAssertEqual(PaneMark.panes(["%1:7:1:10:fish", "%2::1:10:fish", "junk"]), [pane: mark(7), other: mark()])
     }
 
-    func testEachOutboxCountsUnderItsOwnName() {
-        XCTAssertEqual(KeyOutbox(token: "a1").option, "@muxify-mac-in-a1")
-        XCTAssertNotEqual(KeyOutbox(token: "a1").option, KeyOutbox(token: "b2").option)
+    func testEachLaneCountsUnderItsOwnName() {
+        XCTAssertEqual(KeyLane(token: "a1").option, "@muxify-mac-in-a1")
+        XCTAssertNotEqual(KeyLane(token: "a1").option, KeyLane(token: "b2").option)
     }
 }

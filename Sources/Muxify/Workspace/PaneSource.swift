@@ -13,16 +13,10 @@ protocol PaneSource: AnyObject {
     /// whose Windows the app has not read, a `.windowChanged` names the one that tmux picks.
     func show(_ window: WindowID?, columns: Int, rows: Int)
     /// Types `input` into `pane`, which must be the active one for keys and text. A typed key is `.keys`, so that tmux's
-    /// bindings act on it; `.text` is for a paste, which no binding reads. Input keeps its order, also with `select`,
-    /// and no key is lost or typed twice when the link breaks.
+    /// bindings act on it. A paste bypasses bindings. After a break, only safe queues go again.
     func send(_ input: PaneInput, to pane: PaneID)
     /// Makes `pane` the active one.
     func select(_ pane: PaneID)
-    /// Types the keys that the Pane holds, and makes it the active one. Nothing happens while the link is down.
-    func releaseHeld(_ pane: PaneID)
-    /// Throws them away.
-    func dropHeld(_ pane: PaneID)
-
     /// The source's own Client, as `#{client_name}` gives it. Nil until it attached.
     var clientName: String? { get }
     /// Whether the screen that a Pane shows now came with all the lines that tmux keeps of it.
@@ -71,16 +65,10 @@ enum PaneSourceEvent: Equatable {
     case silent(Bool)
     /// The link broke and the source connects again. The next `.layout` says that it is up.
     case linkLost(reason: String?)
-    /// The keys that now wait for the human before they go to the Pane, or nil when none does.
-    case held(PaneID, HeldKeys?)
+    case dropped(DroppedInput)
     /// A typed key has a binding that draws a tmux screen, so it is not typed: `command` is what a temporary Client runs.
     case screenCommand(String, pane: PaneID)
     case ended(reason: String?)
-}
-
-struct HeldKeys: Equatable {
-    let reason: KeyOutbox.HoldReason
-    let inputs: [PaneInput]
 }
 
 struct PaneSourceLimits: OptionSet, Equatable {

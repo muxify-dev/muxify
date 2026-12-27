@@ -85,7 +85,20 @@ final class NativePanes: NSView, Terminal {
     private var layoutShown: (layout: WindowLayout, zoomed: PaneID?)?
     private(set) var activePane: PaneID?
     private var sizeShown: (columns: Int, rows: Int)?
-    private var held: [PaneID: HeldKeys] = [:]
+    private var dropped: [PaneID: Loss] = [:]
+    private struct Loss {
+        var keys = 0
+        var paste = false
+        var expiry: Scheduled?
+
+        var title: String {
+            var words: [String] = []
+            if keys == 1 { words.append("1 key was not sent. Type it again.") }
+            if keys > 1 { words.append("\(keys) keys were not sent. Type them again.") }
+            if paste { words.append("A paste was not sent. Paste it again.") }
+            return words.joined(separator: " ")
+        }
+    }
     /// The Panes that wait for their screen for too long, each with why its last read failed.
     private var late: [PaneID: String?] = [:]
     private var link = Link.up
@@ -164,6 +177,8 @@ final class NativePanes: NSView, Terminal {
     func close() {
         guard !closed else { return }
         closed = true
+        dropped.values.forEach { $0.expiry?.cancel() }
+        dropped.removeAll()
         endScreen()
         source.onEvent = { _ in }
         source.close()
@@ -235,8 +250,19 @@ final class NativePanes: NSView, Terminal {
         case .linkLost(let reason):
             link = .lost(reason: reason)
             showNotices()
-        case .held(let pane, let keys):
-            held[pane] = keys
+        case .dropped(let input):
+            let pane = input.pane
+            var loss = dropped[pane] ?? Loss()
+            switch input.what {
+            case .keys(let count): loss.keys += count
+            case .paste: loss.paste = true
+            }
+            loss.expiry?.cancel()
+            loss.expiry = scheduler.after(.seconds(6)) { [weak self] in
+                self?.dropped[pane] = nil
+                self?.showNotices()
+            }
+            dropped[pane] = loss
             showNotices()
         case .screenCommand(let command, _):
             open(command)
@@ -259,7 +285,6 @@ final class NativePanes: NSView, Terminal {
             holder.surface.close()
             holder.removeFromSuperview()
             holders[pane] = nil
-            held[pane] = nil
             late[pane] = nil
         }
         // In the layout's order, so that a floating Pane lies over the others. A Pane that stays keeps its Surface.
@@ -406,26 +431,27 @@ final class NativePanes: NSView, Terminal {
     private func showNotices() {
         notices.forEach { $0.removeFromSuperview() }
         notices = []
+        var free = bounds
         switch link {
         case .up: break
         case .silent:
-            add(NativePaneNotice(title: "tmux does not answer", detail: "Muxify connects again if this lasts", id: "native-link-silent"),
-                over: bounds)
+            free.size.height -= add(NativePaneNotice(title: "tmux does not answer", detail: "Muxify connects again if this lasts",
+                                                     id: "native-link-silent"), over: free)
         case .lost(let reason):
-            add(NativePaneNotice(title: "Connecting to tmux again…", detail: reason, id: "native-link-lost"), over: bounds)
+            free.size.height -= add(NativePaneNotice(title: "Connecting to tmux again…", detail: reason, id: "native-link-lost"), over: free)
+        }
+        for (pane, loss) in dropped where holders[pane]?.isHidden != false {
+            free.size.height -= add(NativePaneNotice(title: loss.title, detail: nil, id: "native-dropped"), over: free)
         }
         for (pane, holder) in holders where !holder.isHidden {
-            var free = holder.frame
-            if let keys = held[pane] {
-                free.size.height -= add(NativePaneNotice(title: "Not typed yet: \(keys.summary)", detail: keys.reason.words, id: "native-held",
-                                                         send: !link.isLost ? { [weak self] in self?.source.releaseHeld(pane) } : nil,
-                                                         drop: { [weak self] in self?.source.dropHeld(pane) }),
-                                        over: free)
+            var frame = holder.frame.intersection(free)
+            guard !frame.isNull else { continue }
+            if let loss = dropped[pane] {
+                frame.size.height -= add(NativePaneNotice(title: loss.title, detail: nil, id: "native-dropped"), over: frame)
             }
-            // The notice about the link says why no Pane gets its screen.
             if link == .up, let reason = late[pane] {
                 add(NativePaneNotice(title: "Reading the Pane…", detail: reason.map { "The last read failed: \($0)" },
-                                     id: "native-screen-late"), over: free)
+                                     id: "native-screen-late"), over: frame)
             }
         }
     }
@@ -444,22 +470,6 @@ final class NativePanes: NSView, Terminal {
         return size.height
     }
 
-    /// While the active Pane holds keys, ⌘↩ types them and ⌘⌫ throws them away, before the Pane and the menus get the
-    /// shortcut. AppKit offers it to every view of the window, so only with Focus here.
-    override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        if hasFocus, let activePane, held[activePane] != nil,
-           event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command {
-            if event.keyCode == 36, !link.isLost {
-                source.releaseHeld(activePane)
-                return true
-            }
-            if event.keyCode == 51 {
-                source.dropHeld(activePane)
-                return true
-            }
-        }
-        return super.performKeyEquivalent(with: event)
-    }
 }
 
 private extension CGSize {
@@ -470,40 +480,11 @@ private extension CGSize {
     }
 }
 
-private extension HeldKeys {
-    var summary: String {
-        let parts = inputs.map { input in
-            switch input {
-            case .keys(let keys): keys.map(\.name).joined(separator: " ")
-            case .text(let text): text
-            case .mouse: "a mouse report"
-            }
-        }
-        let all = parts.joined(separator: " ").replacingOccurrences(of: "\n", with: " ")
-        return all.count > 60 ? all.prefix(60) + "…" : all
-    }
-}
-
-private extension KeyOutbox.HoldReason {
-    var words: String {
-        switch self {
-        case .notTyped: "tmux did not type them"
-        case .riskyKeys: "They can run a command"
-        case .tooOld: "They are old"
-        case .programChanged: "The Pane runs another program now"
-        case .unwitnessed: "The link broke before tmux said what the Pane runs"
-        case .numberWentBack: "Nothing says whether the last keys arrived"
-        }
-    }
-}
-
 /// What shows in a Pane's place while its input or its link waits.
 private struct NativePaneNotice: View {
     let title: String
     let detail: String?
     let id: String
-    var send: (() -> Void)?
-    var drop: (() -> Void)?
     @Environment(\.interfaceFontSize) private var fontSize
 
     var body: some View {
@@ -511,7 +492,7 @@ private struct NativePaneNotice: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(fontSize.font(12, weight: .medium))
-                    .lineLimit(2)
+                    .lineLimit(id == "native-dropped" ? nil : 2)
                     .accessibilityIdentifier("\(id)-text")
                 if let detail {
                     Text(detail)
@@ -519,12 +500,6 @@ private struct NativePaneNotice: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
-            }
-            if let send {
-                Button("Send ⌘↩", action: send).accessibilityIdentifier("\(id)-send")
-            }
-            if let drop {
-                Button("Drop ⌘⌫", action: drop).accessibilityIdentifier("\(id)-drop")
             }
         }
         .font(fontSize.font(12))
