@@ -610,6 +610,7 @@ final class NativePanes: NSView, Terminal {
             holder.isHidden = frame == nil
             guard let frame else { continue }
             holder.frame = frame
+            (holder.cover as? PaneLoading)?.frame = holder.bounds
             guard let placed = layout.panes.first(where: { $0.id == pane }) else { continue }
             let cells = zoomed == pane ? CellRect(left: 0, top: 0, columns: layout.columns, rows: layout.rows) : placed.cells
             holder.resize(frame.size.padded(by: grid.origin), to: cells, scheduler: scheduler)

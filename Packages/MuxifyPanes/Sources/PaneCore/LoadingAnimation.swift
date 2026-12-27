@@ -19,7 +19,17 @@ public enum LoadingAnimation: CaseIterable, Sendable {
         let ms = Self.milliseconds(time)
         let stroke = Self.firstPassMilliseconds - 50
         let position = ms < stroke ? ms * end / stroke : end + max(0, ms - Self.firstPassMilliseconds)
-        return frame(at: .milliseconds(position), columns: columns, rows: rows)
+        let time = Duration.milliseconds(position)
+        let picture = frame(at: time, columns: columns, rows: rows)
+        guard self == .typed, !picture.isEmpty else { return picture }
+        // Keep the entire shape visible even when the cursor has only drawn the first cell.
+        if compact {
+            let width = min(columns, Self.message.count + 1)
+            return picture.padding(toLength: width, withPad: "░", startingAt: 0)
+        }
+        var grid = Array(picture)
+        for cell in Self.cells where grid[cell.offset] == " " { grid[cell.offset] = "░" }
+        return String(grid)
     }
 
     public static func pick(using random: inout some RandomNumberGenerator) -> Self {

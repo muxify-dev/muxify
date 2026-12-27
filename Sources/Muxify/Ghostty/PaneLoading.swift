@@ -77,14 +77,20 @@ final class PaneLoading: NSView {
             : sequence.animation.presentationFrame(at: time, columns: columns, rows: rows)
     }
 
+    func drawingRect(for text: String) -> CGRect {
+        let cell = ("M" as NSString).size(withAttributes: [.font: font])
+        let logo = text.contains("\n")
+        let width = CGFloat(logo ? LoadingAnimation.columns : text.count) * cell.width
+        let height = CGFloat(logo ? LoadingAnimation.rows : 1) * ceil(cell.height)
+        return CGRect(x: bounds.midX - width / 2, y: bounds.midY - height / 2, width: width, height: height)
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         let theme = GhosttyRuntime.shared.theme
         (theme?.background ?? .textBackgroundColor).setFill()
         bounds.fill()
         let frame = text(reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) as NSString
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: theme?.foreground ?? NSColor.labelColor]
-        let size = frame.size(withAttributes: attributes)
-        frame.draw(at: CGPoint(x: floor(bounds.midX - size.width / 2), y: floor(bounds.midY - size.height / 2)),
-                   withAttributes: attributes)
+        frame.draw(at: drawingRect(for: frame as String).origin, withAttributes: attributes)
     }
 }

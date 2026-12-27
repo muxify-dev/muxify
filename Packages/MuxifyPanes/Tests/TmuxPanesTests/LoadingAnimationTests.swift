@@ -18,7 +18,19 @@ final class LoadingAnimationTests: XCTestCase {
             }
         }
         XCTAssertEqual(LoadingAnimation.typed.presentationFrame(at: .milliseconds(1600), columns: 80, rows: 25),
-                       LoadingAnimation.typed.frame(at: .zero, columns: 80, rows: 25))
+                       LoadingAnimation.typed.presentationFrame(at: .zero, columns: 80, rows: 25))
+    }
+
+    func testTypingKeepsTheWholeFootprintFromTheFirstCellThroughTheNextLoop() {
+        for ms in stride(from: 0, through: 3500, by: 50) {
+            let time = Duration.milliseconds(ms)
+            let logo = LoadingAnimation.typed.presentationFrame(at: time, columns: 34, rows: 13)
+            XCTAssertEqual(logo.map(\.isWhitespace), LoadingAnimation.still(at: .zero).map(\.isWhitespace))
+            for width in [1, 8, 24] {
+                let line = LoadingAnimation.typed.presentationFrame(at: time, columns: width, rows: 2)
+                XCTAssertEqual(line.count, min(width, 17))
+            }
+        }
     }
 
     func testFramesMatchTheThreeLogoFacetsInThePreview() {

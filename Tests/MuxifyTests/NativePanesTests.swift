@@ -103,6 +103,24 @@ final class NativePanesTests: NativePanesTestCase {
         XCTAssertEqual(scheduler.pending, 0)
     }
 
+    func testLoadingStaysCentredWhenThePaneChangesShape() throws {
+        try layout(width: 40)
+        scheduler.advance(by: NativePanes.switchLimit)
+        for width in [40, 20, 45] {
+            try layout(width: width)
+            let covers = descendants(of: panes).compactMap { $0 as? PaneLoading }
+            XCTAssertEqual(covers.count, 2)
+            for view in covers {
+                XCTAssertEqual(view.frame, view.superview?.bounds)
+                for reduced in [true, false] {
+                    let rect = view.drawingRect(for: view.text(reduced: reduced))
+                    XCTAssertEqual(rect.midX, view.bounds.midX, accuracy: 0.01)
+                    XCTAssertEqual(rect.midY, view.bounds.midY, accuracy: 0.01)
+                }
+            }
+        }
+    }
+
     func testVisibleLoadingFinishesOnceAcrossLayoutAndDoesNotHoldInput() async throws {
         scheduler.advance(by: NativePanes.switchLimit)
         var finished = false
@@ -149,8 +167,15 @@ final class NativePanesTests: NativePanesTestCase {
         await eventually("no input after reveal") { self.source.sent.count == 1 }
         XCTAssertEqual(source.sent.map(\.pane), [right])
         XCTAssertIdentical(hosting.firstResponder, surfaces[1])
+        let waiting = try XCTUnwrap(descendants(of: panes).compactMap { $0 as? PaneLoading }.first)
+        _ = waiting.text(reduced: false)
+        scheduler.advance(by: .milliseconds(400))
         XCTAssertEqual(descendants(of: panes).filter { $0.identifier?.rawValue == "native-pane-loading" }.count, 1)
+        var finished = false
+        panes.onDrawn = { _ in finished = true }
         source.onEvent(.screen(left, Data("rest".utf8)))
+        await eventually("last Pane did not draw") { finished }
+        scheduler.advance(by: .milliseconds(1))
         await eventually("loading view stayed") {
             !self.descendants(of: self.panes).contains { $0.identifier?.rawValue == "native-pane-loading" }
         }
@@ -162,6 +187,7 @@ final class NativePanesTests: NativePanesTestCase {
         source.onEvent(.screen(left, Data("left".utf8)))
         source.onEvent(.screen(right, Data("right".utf8)))
         await eventually("first picture missing") { !self.panes.isSwitching }
+        scheduler.advance(by: .milliseconds(400))
         let original = surfaces[0].frame
         try layout(width: 30)
         let picture = try XCTUnwrap(descendants(of: panes).first { $0.identifier?.rawValue == "native-last-picture" })
