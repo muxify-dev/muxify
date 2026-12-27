@@ -1,15 +1,17 @@
 import Foundation
 
-/// One Tab of a Window as the Host Server pushes it in the `snapshot` and `topic` items (ADR 0127): the Tab that
-/// `browser_tabs` answers, without its id.
+/// One Tab of a Window as the Host Server pushes it in the `snapshot` and `topic` items (ADR 0127).
 public struct TabSummary: Codable, Hashable, Sendable {
+    /// The id that a `TabEdit` names. Nil for a queued open, which is not on the Window's list yet, and from an older Host.
+    public var id: UUID?
     public var url: String
     /// The title that the Mac stored for the Tab (ADR 0134), else the last title that Browser History recorded for the
     /// page while it is on; empty when there is none.
     public var title: String
     public var active: Bool
 
-    public init(url: String, title: String, active: Bool) {
+    public init(id: UUID? = nil, url: String, title: String, active: Bool) {
+        self.id = id
         self.url = url
         self.title = title
         self.active = active
@@ -54,9 +56,11 @@ public final class TabSummaries: @unchecked Sendable {
                 forgetUnlistedTitles()
                 if history { readTitles(of: tabs.map(\.url)) }
             }
-            return tabs.map { tab in
+            let stored = window.storedBrowser.tabs.tabs
+            return tabs.enumerated().map { index, tab in
+                let id = stored.indices.contains(index) && stored[index].url == (tab.url.isEmpty ? "about:blank" : tab.url) ? stored[index].id : nil
                 let recorded = history ? titles[tab.url] ?? "" : ""
-                return TabSummary(url: tab.url, title: tab.title.isEmpty ? recorded : tab.title, active: tab.active)
+                return TabSummary(id: id, url: tab.url, title: tab.title.isEmpty ? recorded : tab.title, active: tab.active)
             }
         }
     }

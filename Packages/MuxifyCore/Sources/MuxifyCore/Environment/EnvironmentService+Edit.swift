@@ -133,7 +133,7 @@ extension EnvironmentService {
         }
         switch request.command {
         case .list, .show, .environmentShow, .note, .pin, .unpin, .moveCard, .putCard, .moveBenchLine, .chooseUnbenched, .replaceFromBench, .unbenchTopic, .benchTopic,
-             .chooseInPlay, .makeGuest, .fillOpenPlace, .markRead, .markAllRead, .forgetSettled, .createWorktree, .removeWorktree, .listWorktrees:
+             .chooseInPlay, .makeGuest, .fillOpenPlace, .markRead, .markAllRead, .forgetSettled, .createWorktree, .removeWorktree, .listWorktrees, .editTabs:
             throw TopicRequestError.noTarget
         case .create(let title):
             let title = title.trimmingCharacters(in: .whitespacesAndNewlines)

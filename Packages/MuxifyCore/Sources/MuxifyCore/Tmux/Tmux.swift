@@ -299,7 +299,14 @@ public enum Tmux {
     // tmux user options Muxify keeps its state in.
     public static let tabsOption = "@muxify_tabs"
     public static let tabTitlesOption = "@muxify_tab_titles"
+    /// What a `WindowTabEditor` writes with the Tabs (`WindowTabs.Options`).
+    static let tabIDsOption = "@muxify_tab_ids"
+    static let tabsCopyOption = "@muxify_tabs_copy"
+    static let tabsRevisionOption = "@muxify_tabs_rev"
+    /// Set and removed inside one command of a `WindowTabEditor`.
+    static let tabsSeenOption = "@muxify_tabs_seen"
     public static let activeTabOption = "@muxify_active_tab"
+    static let activeTabIDOption = "@muxify_active_tab_id"
     /// The Terminal and Browser toggles and Maximize (`PanelLayout`).
     public static let shownOption = "@muxify_browser"
     public static let maximizeOption = "@muxify_maximize"
@@ -432,6 +439,7 @@ public enum Tmux {
             "#{\(maximizeOption)}", "#{session_created}", "#{window_layout}", "#{@muxify_lock}", "#{@muxify_session_id}",
             "#{window_zoomed_flag}", "#{window_last_flag}", "#{\(tabTitlesOption)}", "#{status}", "#{status-position}",
             automaticNameFlag,
+            "#{\(tabIDsOption)}", "#{\(tabsCopyOption)}", "#{\(tabsRevisionOption)}", "#{\(activeTabIDOption)}",
         ].joined(separator: s) + lineEnd
         let clientFormat = ["C", "#{client_tty}", "#{session_id}", "#{window_id}", "#{client_pid}", "#{client_control_mode}",
                             "#{client_flags}"].joined(separator: s) + lineEnd
@@ -468,6 +476,8 @@ public enum Tmux {
             // Fields Topics added are optional, so older recorded snapshots still parse.
             let field = { (index: Int) in index < f.count ? f[index] : "" }
             if f.first == "W", f.count >= 19 {
+                let tabs = WindowTabs.Options([f[13], field(30), field(34), field(35), field(36)]).map { WindowTabs(window: f[1], options: $0) }
+                    ?? WindowTabs()
                 windows.append(TmuxWindow(
                     id: f[1], sessionID: f[2], sessionName: f[3], index: Int(f[4]) ?? 0,
                     name: f[5], paneTitle: f[6], path: f[7], command: f[8],
@@ -475,8 +485,8 @@ public enum Tmux {
                     hasBell: f[11] == "1",
                     sessionActivity: Int(f[12]) ?? 0,
                     agent: f[18],
-                    storedBrowser: StoredBrowser(tabs: WindowTabs(urlsOption: f[13], titlesOption: field(30)),
-                                                 view: BrowserView(activeTabOption: f[14], shownOption: f[15], maximizeOption: field(23))),
+                    storedBrowser: StoredBrowser(tabs: tabs, view: BrowserView(
+                        tabs: tabs, activeTabOption: f[14], activeTabIDOption: field(37), shownOption: f[15], maximizeOption: field(23))),
                     openRequests: f[16].split(separator: " ").map(String.init),
                     topicID: field(19).isEmpty ? nil : field(19), savedSessionID: field(27), legacyLockOrder: Double(field(26)).flatMap { $0.isFinite ? $0 : nil },
                     sessionPath: field(20),

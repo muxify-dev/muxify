@@ -387,6 +387,8 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     case killWindow
     /// Kills the target's whole Session, with the same rules as `killWindow`.
     case killSession
+    /// Puts the edits on the Browser Tabs of the target Window, all or none, answered as `EditedTabs`. Needs `edit-tabs`.
+    case editTabs([TabEdit])
     /// Pins or unpins the card of the target's open Topic, or of the target's Board Session, also when a
     /// `board_session` target names a Dormant one. Pin puts it last among the Pinned cards; Unpin puts it last above
     /// the Bench line. A card that already has that Pin does not change.
@@ -459,6 +461,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
         case killPane = "kill_pane"
         case killWindow = "kill_window"
         case killSession = "kill_session"
+        case editTabs = "edit_tabs"
         case pin, unpin
         case moveCard = "move_card"
         case putCard = "put_card"
@@ -501,6 +504,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
         case asOf = "as_of"
     }
     private enum KillPaneCodingKeys: String, CodingKey { case ifIdle = "if_idle" }
+    private enum EditTabsCodingKeys: String, CodingKey { case _0 = "edits" }
     private enum NoteCodingKeys: String, CodingKey { case _0 = "text" }
     private enum MoveCardCodingKeys: String, CodingKey { case _0 = "move" }
     private enum ChooseInPlayCodingKeys: String, CodingKey { case _0 = "cards" }
@@ -696,6 +700,8 @@ public struct TopicFailure: Error, Codable, Hashable, Sendable, CustomStringConv
         public static let panesChanged = Kind(rawValue: "panes_changed")
         /// A Close Pane for an idle Pane only found a program there.
         public static let paneBusy = Kind(rawValue: "pane_busy")
+        /// The Window cannot hold the Tabs that the edits ask for.
+        public static let tabsRefused = Kind(rawValue: "tabs_refused")
         public static let cardAtEnd = Kind(rawValue: "card_at_end")
         public static let sessionAtEnd = Kind(rawValue: "session_at_end")
         public static let cardHidden = Kind(rawValue: "card_hidden")
@@ -840,11 +846,13 @@ public enum EnvironmentResponse: Codable, Hashable, Sendable {
     case changed(TopicChange)
     case readChanged(TopicReadChange)
     case worktrees([MuxifyWorktreeSummary])
+    case editedTabs(EditedTabs)
     case failed(TopicFailure)
 
     private enum CodingKeys: String, CodingKey {
         case topics, topic, snapshot, changed, failed, worktrees
         case readChanged = "read_changed"
+        case editedTabs = "edited_tabs"
     }
 
     public init(from decoder: Decoder) throws {
@@ -855,6 +863,7 @@ public enum EnvironmentResponse: Codable, Hashable, Sendable {
         else if let change = try values.decodeIfPresent(TopicChange.self, forKey: .changed) { self = .changed(change) }
         else if let change = try values.decodeIfPresent(TopicReadChange.self, forKey: .readChanged) { self = .readChanged(change) }
         else if let worktrees = try values.decodeIfPresent([MuxifyWorktreeSummary].self, forKey: .worktrees) { self = .worktrees(worktrees) }
+        else if let edited = try values.decodeIfPresent(EditedTabs.self, forKey: .editedTabs) { self = .editedTabs(edited) }
         else { self = .failed(try values.decode(TopicFailure.self, forKey: .failed)) }
     }
 
@@ -867,6 +876,7 @@ public enum EnvironmentResponse: Codable, Hashable, Sendable {
         case .changed(let change): try values.encode(change, forKey: .changed)
         case .readChanged(let change): try values.encode(change, forKey: .readChanged)
         case .worktrees(let worktrees): try values.encode(worktrees, forKey: .worktrees)
+        case .editedTabs(let edited): try values.encode(edited, forKey: .editedTabs)
         case .failed(let failure): try values.encode(failure, forKey: .failed)
         }
     }

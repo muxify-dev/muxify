@@ -141,6 +141,8 @@ public enum ViewCommand: Codable, Hashable, Sendable {
 extension StoredBrowser: Codable {
     private enum CodingKeys: String, CodingKey {
         case tabs, titles
+        case tabIDs = "tab_ids"
+        case tabsRevision = "tabs_revision"
         case activeTab = "active_tab"
         case shown, maximized
     }
@@ -152,13 +154,23 @@ extension StoredBrowser: Codable {
                   activeTab: try values.decode(Int.self, forKey: .activeTab),
                   layout: PanelLayout(shown: try values.decode(PanelLayout.Shown.self, forKey: .shown),
                                       maximized: try values.decodeIfPresent(PanelLayout.Side.self, forKey: .maximized)))
+        guard let ids = try values.decodeIfPresent([UUID].self, forKey: .tabIDs), ids.count == tabs.tabs.count else { return }
+        let position = activeTab
+        tabs = WindowTabs(zip(ids, tabs.tabs).map { WindowTab(id: $0, url: $1.url, title: $1.title) },
+                          revision: try values.decodeIfPresent(Int.self, forKey: .tabsRevision) ?? 0)
+        view.activeTab = tabs.id(at: position)
     }
 
     public func encode(to encoder: Encoder) throws {
         var values = encoder.container(keyedBy: CodingKeys.self)
         try values.encode(tabs.urls, forKey: .tabs)
         if !tabs.titles.isEmpty { try values.encode(tabs.titles, forKey: .titles) }
-        try values.encode(view.activeTab, forKey: .activeTab)
+        // The reader gives the same ids to Tabs that no edit has changed.
+        if tabs.revision > 0 {
+            try values.encode(tabs.tabs.map(\.id), forKey: .tabIDs)
+            try values.encode(tabs.revision, forKey: .tabsRevision)
+        }
+        try values.encode(activeTab, forKey: .activeTab)
         try values.encode(view.layout.shown, forKey: .shown)
         try values.encodeIfPresent(view.layout.maximized, forKey: .maximized)
     }

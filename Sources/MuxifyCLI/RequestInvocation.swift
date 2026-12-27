@@ -534,6 +534,7 @@ extension RequestInvocation {
                     line([worktree.name, worktree.branch, worktree.state.rawValue, worktree.path, worktree.sessions.joined(separator: ","),
                           worktree.topic ?? ""].map(\.oneLineField).joined(separator: "\t"))
                 }
+            case .editedTabs(let edited): for window in edited.windows.keys.sorted() { line(window) }
             case .readChanged(let change): for id in change.topicIDs + change.paneIDs.map(\.rawValue) { line(id) }
             case .failed: break
             }

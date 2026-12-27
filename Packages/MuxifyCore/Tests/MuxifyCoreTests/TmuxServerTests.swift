@@ -59,7 +59,7 @@ final class TmuxServerTests: DescriptorCheckedTestCase {
         try other.run(["new-session", "-d", "-s", "work", "-c", directory.path])
         let windowID = try XCTUnwrap(try other.snapshot().windows.first?.id)
         for layout in [PanelLayout(shown: .browser, maximized: .terminal), PanelLayout(shown: .both, maximized: .browser), PanelLayout()] {
-            let stored = StoredBrowser(tabURLs: ["https://example.com"], layout: layout)
+            let stored = StoredBrowser(tabURLs: ["https://example.com"], layout: layout, window: windowID)
             try other.run(stored.setOptionArgs(windowID: windowID))
             XCTAssertEqual(try other.snapshot().windows.first?.storedBrowser, stored)
         }

@@ -181,7 +181,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
                                                   "status-line", "board", "go-to", "bench-line", "conversation", "approvals",
-                                                  "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request", "kill-pane"])
+                                                  "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -1708,7 +1708,8 @@ final class HostServerTests: DescriptorCheckedTestCase {
 
         try tmux.run(["set-option", "-w", "-t", window, Tmux.tabsOption, "https://github.com/"])
         try tmux.run(["set-option", "-w", "-t", window, Tmux.openOption, "example.com"])
-        let opened = [TabSummary(url: "https://github.com/", title: "GitHub", active: false),
+        let ids = WindowTabs(urls: ["https://github.com/", "https://example.com"], titles: [], window: window).tabs.map(\.id)
+        let opened = [TabSummary(id: ids[0], url: "https://github.com/", title: "GitHub", active: false),
                       TabSummary(url: "https://example.com", title: "", active: true)]
         await eventually("a change of only the Tabs pushed no snapshot item with them") { snapshotTabs() == opened }
         await eventually("a change of only the Tabs pushed no topic item with them") { topicTabs() == opened }
@@ -1726,13 +1727,53 @@ final class HostServerTests: DescriptorCheckedTestCase {
         try tmux.run(["set-option", "-w", "-t", window, Tmux.activeTabOption, "0"])
         try tmux.run(["set-option", "-wu", "-t", window, Tmux.openOption])
         try tmux.run(["set-option", "-w", "-t", window, Tmux.tabsOption, "https://github.com/ https://example.com"])
-        let changed = [TabSummary(url: "https://github.com/", title: "GitHub", active: true),
-                       TabSummary(url: "https://example.com", title: "Example", active: false)]
+        let changed = [TabSummary(id: ids[0], url: "https://github.com/", title: "GitHub", active: true),
+                       TabSummary(id: ids[1], url: "https://example.com", title: "Example", active: false)]
         await eventually("a change of the Tabs did not push its titles") { snapshotTabs() == changed && topicTabs() == changed }
 
         let shown = try await client.call(HostRequest.environment(EnvironmentRequest(.show, target: .topic(.id("t")))), as: EnvironmentResponse.self)
         guard case .topic(let detail) = shown else { return XCTFail("unexpected \(shown)") }
         XCTAssertEqual(detail.sessions.first?.windows.first?.browserTabs, changed, "show answers the Tabs that the item has")
+    }
+
+    func testEditTabsNeedsItsCapabilityAndPushesTheTabsAndTheirRevision() async throws {
+        try TopicStore(paths: paths).write { try $0.create(TopicRecord(id: "t", title: "Topic")) }
+        try tmux.run(["set-option", "-t", "=work:", "@muxify_topic", "t"])
+        let window = try tmuxOutput(["display-message", "-p", "-t", "=work:", "#{window_id}"])
+        let tabs = [WindowTab(id: UUID(), url: "https://a.test/", title: "A"), WindowTab(id: UUID(), url: "https://b.test/", title: "B")]
+        func edit(_ edits: TabEdit...) -> HostRequest {
+            .environment(EnvironmentRequest(.editTabs(edits), target: .window(WindowID(rawValue: window)!), request: RequestID(UUID().uuidString)))
+        }
+        let older = try await connect(capabilities: ["request"])
+        do {
+            _ = try await older.call(edit(.open(tabs, at: nil)), as: EnvironmentResponse.self)
+            XCTFail("edit_tabs ran for a client that did not declare edit-tabs")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .unsupported)
+            XCTAssertTrue(error.message.contains("edit-tabs"), error.message)
+        }
+
+        let client = try await connect(capabilities: ["request", "snapshot", "board", "bench-line", "edit-tabs"])
+        let snapshots = subscribeSnapshot(client)
+        func shown() -> EnvironmentSnapshot.Window? { snapshots.items.last?.snapshot.sessions.first?.windows.first }
+        await eventually("no first item") { shown() != nil }
+        XCTAssertNil(shown()?.tabsRevision, "no edit has changed the Tabs")
+        guard case .editedTabs(let opened) = try await client.call(edit(.open(tabs, at: nil)), as: EnvironmentResponse.self) else { return XCTFail("not opened") }
+        let first = try XCTUnwrap(opened.windows[window])
+        XCTAssertEqual(first.tabs, tabs)
+        await eventually("the opened Tabs were not pushed") { shown()?.browserTabs?.map(\.id) == tabs.map(\.id) && shown()?.tabsRevision == first.revision }
+
+        guard case .editedTabs(let closed) = try await client.call(edit(.close([tabs[0].id], entry: UUID())), as: EnvironmentResponse.self) else { return XCTFail("not closed") }
+        XCTAssertEqual(closed.windows[window], WindowTabs([tabs[1]], revision: first.revision + 1))
+        await eventually("the close was not pushed") { shown()?.browserTabs?.map(\.id) == [tabs[1].id] && shown()?.tabsRevision == first.revision + 1 }
+
+        do {
+            _ = try await client.call(edit(.open([WindowTab(id: UUID(), url: "https://a.test/a b", title: "")], at: nil)), as: EnvironmentResponse.self)
+            XCTFail("the Window took an address with a space")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.topicFailure?.kind, .tabsRefused)
+            XCTAssertEqual(error.topicFailure?.phase, .nothingChanged)
+        }
     }
 
     // MARK: - Upload

@@ -53,7 +53,7 @@ extension TopicRecord {
             fields["pane_count"] = nil
             fields["start_command"] = .string(window.startCommand)
             fields["browser_tabs"] = .array(window.storedBrowser.tabs.urls.map(JSONValue.string))
-            fields["browser_active_tab"] = .integer(Int64(window.storedBrowser.view.activeTab))
+            fields["browser_active_tab"] = .integer(Int64(window.storedBrowser.activeTab))
             fields["browser_open"] = .bool(window.storedBrowser.view.layout.shown != .terminal)
             fields["terminal_open"] = .bool(window.storedBrowser.view.layout.shown != .browser)
             let pane = snapshot.panes.first { $0.id == window.activePaneID && $0.windowID == window.id }

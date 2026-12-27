@@ -30,6 +30,7 @@ extension EnvironmentCommand {
         case .killPane: .verb(.paneKill)
         case .killWindow: .verb(.windowKill)
         case .killSession: .verb(.sessionKill)
+        case .editTabs: .noMirror("A client's edits of the Tabs that it shows, by their ids: `muxify browser` opens and closes Tabs (ADR 0148).")
         case .pin: .verb(.topicPin)
         case .unpin: .verb(.topicUnpin)
         case .moveCard: .verb(.topicMove)

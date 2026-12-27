@@ -56,7 +56,7 @@ final class Browser {
         if tabs.isEmpty {
             layout.closeBrowser()
         } else {
-            activeTabID = tabs[min(max(stored.view.activeTab, 0), tabs.count - 1)].id
+            activeTabID = tabs[stored.activeTab].id
         }
     }
 
@@ -65,10 +65,8 @@ final class Browser {
     }
 
     var stored: StoredBrowser {
-        StoredBrowser(
-            tabs: WindowTabs(tabs.map { $0.hasPage ? WindowTab(url: $0.urlString, title: $0.title) : WindowTab(url: "about:blank") }),
-            view: BrowserView(activeTab: tabs.firstIndex { $0.id == activeTabID } ?? 0, layout: layout)
-        )
+        StoredBrowser(tabURLs: tabs.map { $0.hasPage ? $0.urlString : "about:blank" }, titles: tabs.map { $0.hasPage ? $0.title : "" },
+                      activeTab: tabs.firstIndex { $0.id == activeTabID } ?? 0, layout: layout, window: windowID)
     }
 
     func toggle(_ side: PanelLayout.Side) {

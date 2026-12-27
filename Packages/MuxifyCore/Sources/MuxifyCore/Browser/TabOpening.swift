@@ -86,7 +86,7 @@ extension StoredBrowser {
     /// recorded. The position gives each Tab an id that stays the same until the Tabs change.
     public func agentTabs(opening requests: [String], history: BrowserHistoryStore? = nil) -> [BrowserAgentTab] {
         var urls = tabs.urls.map { $0 == "about:blank" ? "" : $0 }
-        var active = urls.isEmpty ? nil : min(max(view.activeTab, 0), urls.count - 1)
+        var active = urls.isEmpty ? nil : activeTab
         for request in requests {
             guard let url = Omnibox.url(for: request)?.absoluteString else { continue }
             switch TabOpening(url, tabURLs: urls, activeTab: active) {
@@ -117,8 +117,9 @@ extension StoredBrowser {
     public static func agentTabs(listedPanes output: String, paths: MuxifyPaths) -> [BrowserAgentTab]? {
         let fields = output.split(separator: "\n", omittingEmptySubsequences: false).first?.components(separatedBy: Tmux.separator) ?? []
         guard fields.count == 4 else { return nil }
-        let stored = StoredBrowser(tabs: WindowTabs(urlsOption: fields[0], titlesOption: fields[3]),
-                                   view: BrowserView(activeTabOption: fields[1], shownOption: "", maximizeOption: ""))
+        let stored = StoredBrowser(tabURLs: fields[0].split(separator: " ").map(String.init),
+                                   titles: (try? JSONDecoder().decode([String].self, from: Data(fields[3].utf8))) ?? [],
+                                   activeTab: Int(fields[1]) ?? 0)
         let config = Config.load(path: paths.configFile.path, read: { try? String(contentsOfFile: $0, encoding: .utf8) })
         let history = (try? config.get().browser.history) == true ? BrowserHistoryStore(paths: paths) : nil
         return stored.agentTabs(opening: fields[2].split(separator: " ").map(String.init), history: history)
