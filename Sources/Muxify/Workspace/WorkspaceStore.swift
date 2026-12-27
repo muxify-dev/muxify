@@ -1306,7 +1306,7 @@ final class WorkspaceStore {
         switch response {
         case .topics:
             if case .forgetSettled = presentation, ownsPalette { palette.close() }
-        case .topic, .snapshot, .worktrees:
+        case .topic, .snapshot, .worktrees, .editedTabs:
             break
         case .readChanged(let change):
             // A Read change is not shown until a snapshot after it, so the next change waits for that snapshot.

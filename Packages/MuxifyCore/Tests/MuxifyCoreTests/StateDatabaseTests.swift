@@ -432,8 +432,9 @@ final class StateDatabaseTests: XCTestCase {
         let summaries = TabSummaries(paths: paths)
         func titles(_ window: TmuxWindow, history: Bool = true) -> [String] { summaries.tabs(of: window, history: history).map(\.title) }
 
-        XCTAssertEqual(summaries.tabs(of: window([github, example]), history: true),
-                       [TabSummary(url: github, title: "GitHub", active: true), TabSummary(url: example, title: "", active: false)])
+        let stored = window([github, example]), ids = stored.storedBrowser.tabs.tabs.map(\.id)
+        XCTAssertEqual(summaries.tabs(of: stored, history: true),
+                       [TabSummary(id: ids[0], url: github, title: "GitHub", active: true), TabSummary(id: ids[1], url: example, title: "", active: false)])
         try history.save([entry(github, "GitHub renamed"), entry(example, "Example")], removing: [])
         XCTAssertEqual(titles(window([github, example])), ["GitHub", ""], "the same Tabs read nothing")
         XCTAssertEqual(titles(window([github, example], active: 1)), ["GitHub", "Example"], "a change reads only the URL with no title")

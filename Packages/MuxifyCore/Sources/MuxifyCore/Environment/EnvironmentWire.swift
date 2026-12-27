@@ -304,7 +304,8 @@ extension TmuxWindow: Codable {
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(id: try values.decode(String.self, forKey: .id),
+        let id = try values.decode(String.self, forKey: .id)
+        self.init(id: id,
                   sessionID: try values.decodeIfPresent(String.self, forKey: .sessionID) ?? "",
                   sessionName: try values.decodeIfPresent(String.self, forKey: .sessionName) ?? "",
                   index: try values.decodeIfPresent(Int.self, forKey: .index) ?? 0,
@@ -317,7 +318,7 @@ extension TmuxWindow: Codable {
                   hasBell: try values.decodeIfPresent(Bool.self, forKey: .hasBell) ?? false,
                   sessionActivity: try values.decodeIfPresent(Int.self, forKey: .sessionActivity) ?? 0,
                   agent: try values.decodeIfPresent(String.self, forKey: .agent) ?? "",
-                  storedBrowser: try values.decodeIfPresent(StoredBrowser.self, forKey: .storedBrowser) ?? StoredBrowser(),
+                  storedBrowser: try values.decodeIfPresent(StoredBrowser.self, forKey: .storedBrowser)?.inWindow(id) ?? StoredBrowser(),
                   openRequests: try values.decodeIfPresent([String].self, forKey: .openRequests) ?? [],
                   topicID: try values.decodeIfPresent(String.self, forKey: .topicID),
                   savedSessionID: try values.decodeIfPresent(String.self, forKey: .savedSessionID) ?? "",

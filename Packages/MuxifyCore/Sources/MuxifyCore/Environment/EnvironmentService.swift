@@ -68,6 +68,7 @@ public struct EnvironmentService: Sendable {
                 return createWorktree(request, name: name, from: from, start: start, open: open, client: client)
             case .removeWorktree(let worktree, let kill, let force):
                 return removeWorktree(request, worktree, kill: kill, force: force, client: client)
+            case .editTabs(let edits): return editTabs(request, edits)
             case .forgetSettled(let days, let asOf): return forgetSettled(olderThan: days, asOf: asOf, client: client)
             default: return edit(request, client: client)
             }
@@ -176,6 +177,13 @@ public struct EnvironmentService: Sendable {
         return boardSession
     }
 
+    private func editTabs(_ request: EnvironmentRequest, _ edits: [TabEdit]) -> EnvironmentResponse {
+        do {
+            guard case .window(let window)? = request.target else { throw TopicRequestError.noTarget }
+            return .editedTabs(try WindowTabEditor(server: server).apply(edits, to: window))
+        } catch { return .failed(failure(error, phase: .nothingChanged)) }
+    }
+
     var executor: TopicExecutor { TopicExecutor(server: server, paths: paths) }
 
     func list() -> EnvironmentResponse {
@@ -270,6 +278,7 @@ public struct EnvironmentService: Sendable {
 
     private static func kind(of error: Error) -> TopicFailure.Kind {
         switch error {
+        case let error as TabEditError: return error == .busy ? .tmuxFailed : .tabsRefused
         case let error as TopicRequestError:
             switch error {
             case .invalidURL, .targetAndTopics, .removedForm, .noCardsChosen: return .unsupported
@@ -368,7 +377,7 @@ extension EnvironmentCommand {
             return .records
         case .create, .addSession, .settle, .forget, .move, .removeFromTopic, .removeAndKill, .rename,
              .reopen, .startFresh, .moveSession, .sortSessions, .newWindow, .newSession, .renameSession,
-             .renameWindow, .moveWindow, .zoomPane, .killPane, .killWindow, .killSession, .createWorktree, .removeWorktree, .forgetSettled: return .edit
+             .renameWindow, .moveWindow, .zoomPane, .killPane, .killWindow, .killSession, .editTabs, .createWorktree, .removeWorktree, .forgetSettled: return .edit
         }
     }
 
@@ -387,7 +396,7 @@ extension EnvironmentCommand {
             return .read
         // Each of these gives one end state however many times it runs: it sets a value, or it finds what its first
         // run made. A new Topic takes the Request's id, so a second run finds it.
-        case .create, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions, .putCard:
+        case .create, .note, .rename, .pin, .unpin, .markRead, .markAllRead, .chooseUnbenched, .sortSessions, .putCard, .editTabs:
             return .rerun
         // With its exact name and no new Worktree, a second run finds the Session. A new Worktree has setup that only
         // the first run can type into the Session.
@@ -458,6 +467,7 @@ extension EnvironmentCommand {
         case .killPane: "Close Pane"
         case .killWindow: "Kill Window"
         case .killSession: "Kill Session"
+        case .editTabs: "Edit Browser Tabs"
         case .createWorktree: "New Worktree"
         case .removeWorktree: "Remove Worktree"
         case .forgetSettled: "Forget Settled Topics"
@@ -467,7 +477,7 @@ extension EnvironmentCommand {
     /// Whether the command reads or writes a Topic record whatever its target.
     public var needsRecords: Bool {
         switch self {
-        case .newWindow, .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killPane, .killWindow, .killSession: return false
+        case .newWindow, .newSession, .renameSession, .renameWindow, .moveWindow, .zoomPane, .killPane, .killWindow, .killSession, .editTabs: return false
         // A Muxify Worktree request is refused on its own where the Worktrees are unavailable (ADR 0090); where they
         // are served, it also updates the Topics.
         case .createWorktree, .removeWorktree, .listWorktrees: return false

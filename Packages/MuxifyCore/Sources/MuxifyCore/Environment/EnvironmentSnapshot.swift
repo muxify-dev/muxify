@@ -46,6 +46,9 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         @EncodesNull public var mark: AgentMark?
         /// The Window's Browser Tabs (ADR 0127): empty for a Window with no Tabs. An older Host CLI leaves the key out.
         public var browserTabs: [TabSummary]?
+        /// The revision of the Tabs (ADR 0148), to order this Window with the answer of an `edit_tabs`. Left out while no edit
+        /// has changed the Tabs.
+        public var tabsRevision: Int?
         /// The Agents that a client can follow in the Window's Panes, in tmux order (ADR 0129): empty for a Window with
         /// none. An older Host CLI leaves the key out, and its client keeps the rule it had.
         public var agents: [PaneAgent]?
@@ -53,6 +56,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
         private enum CodingKeys: String, CodingKey {
             case id, index, name, active, mark, agents
             case browserTabs = "browser_tabs"
+            case tabsRevision = "tabs_revision"
         }
     }
 
@@ -224,7 +228,7 @@ public struct EnvironmentSnapshot: Codable, Hashable, Sendable {
                     mark: marks.sessions[window.sessionID].map(CardMark.agent), topic: topic(of: window),
                     windows: tmux.windows.filter { $0.sessionID == window.sessionID }.sorted { $0.index < $1.index }.map { member in
                         Window(id: member.id, index: member.index, name: member.name, active: member.isActive, mark: marks.windows[member.id],
-                               browserTabs: tabs?(member),
+                               browserTabs: tabs?(member), tabsRevision: tabs == nil ? nil : member.storedBrowser.tabs.pushedRevision,
                                agents: listsAgents ? tmux.panes.filter { $0.windowID == member.id }.compactMap(PaneAgent.init) : nil)
                     })
         }
