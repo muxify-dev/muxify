@@ -10,6 +10,7 @@ final class NativePanes: NSView, Terminal {
     /// A Surface has its own padding, so this cuts it to the Pane's cells, and neighbours do not cover each other.
     private final class Holder: NSView {
         let surface: TerminalSurfaceView
+        let animation: PaneLoading.Sequence
         var generation = 0
         private var state = PaneState.loading
         var drawn: Bool { state == .live }
@@ -48,7 +49,7 @@ final class NativePanes: NSView, Terminal {
         func showLoading() {
             state = .loading
             cover?.removeFromSuperview()
-            let placeholder = PaneLoading(frame: bounds)
+            let placeholder = PaneLoading(frame: bounds, sequence: animation)
             cover = placeholder
             addSubview(placeholder)
         }
@@ -73,7 +74,8 @@ final class NativePanes: NSView, Terminal {
             removeFromSuperview()
         }
 
-        init(_ surface: TerminalSurfaceView) {
+        init(_ surface: TerminalSurfaceView, animation: PaneLoading.Sequence) {
+            self.animation = animation
             self.surface = surface
             super.init(frame: .zero)
             clipsToBounds = true
@@ -153,6 +155,7 @@ final class NativePanes: NSView, Terminal {
     private var attached = false
     private var nextSize: Scheduled?
     private var loading: PaneLoading?
+    private var animation: PaneLoading.Sequence
     private var completions: [(Bool) -> Void] = []
     private var lost = Loss()
     private var dividers: [Divider] = []
@@ -215,6 +218,7 @@ final class NativePanes: NSView, Terminal {
         self.runtimeDelegate = delegate
         self.scheduler = scheduler
         self.ruler = ruler
+        animation = PaneLoading.Sequence(scheduler: scheduler)
         super.init(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         ruler.typed = { source.sendDuringSwitch($0) }
         ruler.unregisterDraggedTypes()
@@ -270,6 +274,7 @@ final class NativePanes: NSView, Terminal {
         cancelSwitch()
         lost.expiry?.cancel()
         nextSize?.cancel()
+        loading?.removeFromSuperview()
         closed = true
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         dropped.values.forEach { $0.expiry?.cancel() }
@@ -364,6 +369,7 @@ final class NativePanes: NSView, Terminal {
         layoutShown = nil
         activePane = nil
         late = [:]
+        animation = PaneLoading.Sequence(scheduler: scheduler)
         phase = .staging
         shownWindow = window
         sizeShown = nil
@@ -407,7 +413,7 @@ final class NativePanes: NSView, Terminal {
         previous = []
         dividers.forEach { $0.alphaValue = 1; $0.setAccessibilityElement(true) }
         if layoutShown == nil {
-            let placeholder = PaneLoading(frame: bounds)
+            let placeholder = PaneLoading(frame: bounds, sequence: animation)
             addSubview(placeholder)
             loading = placeholder
         }
@@ -566,7 +572,7 @@ final class NativePanes: NSView, Terminal {
         surface.setAccessibilityRole(.group)
         surface.setAccessibilityIdentifier("native-pane")
         fontKeys.forEach { surface.keyDown(with: $0) }
-        return Holder(surface)
+        return Holder(surface, animation: animation)
     }
 
     /// The Surfaces have one font size, as one Terminal does: a binding that changed it on one runs on the others.
@@ -700,7 +706,7 @@ final class NativePanes: NSView, Terminal {
             if let loss = dropped[pane] {
                 frame.size.height -= add(NativePaneNotice(title: loss.title, detail: nil, id: "native-dropped"), over: frame)
             }
-            (holder.cover as? PaneLoading)?.subviews.first?.isHidden = late.keys.contains(pane)
+            (holder.cover as? PaneLoading)?.hasNotice = link == .up && late.keys.contains(pane)
             if link == .up, let reason = late[pane] {
                 add(NativePaneNotice(title: "Reading the Pane…", detail: reason.map { "The last read failed: \($0)" },
                                      id: "native-screen-late"), over: frame)
@@ -768,23 +774,4 @@ private struct NativePaneNotice: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(id)
     }
-}
-
-private final class PaneLoading: NSView {
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        identifier = .init("native-pane-loading")
-        autoresizingMask = [.width, .height]
-        wantsLayer = true
-        let theme = GhosttyRuntime.shared.theme
-        layer?.backgroundColor = (theme?.background ?? .textBackgroundColor).cgColor
-        let label = NSTextField(labelWithString: "Loading…")
-        label.textColor = theme?.foreground ?? .labelColor
-        label.sizeToFit()
-        label.frame.origin = CGPoint(x: 8, y: bounds.height - label.frame.height - 8)
-        label.autoresizingMask = [.minYMargin]
-        addSubview(label)
-    }
-
-    required init?(coder: NSCoder) { nil }
 }
