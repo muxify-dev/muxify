@@ -72,12 +72,17 @@ test-scripts:
 	./scripts/check-clock.sh
 	./scripts/check-link-contracts.sh
 	./scripts/check-doc-paths.sh
-	# The verify runner's, the budget lint's, the sandbox's and the known-flake records' own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py, scripts/test_known_flakes.py, scripts/test_full_run.py, scripts/test_flaky_issues.py, scripts/test_ghostty_setup.py). They never launch the app, so they run here, not in make verify.
-	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox scripts.test_known_flakes scripts.test_full_run scripts.test_flaky_issues scripts.test_ghostty_setup
+	# The verify runner's, the budget lint's, the sandbox's and the known-flake records' own tests (scripts/verify/test_run.py, test_budget.py, test_sandbox.py, scripts/test_known_flakes.py, scripts/test_full_run.py, scripts/test_flaky_issues.py, scripts/test_ghostty_setup.py, scripts/test_local_check.py). They never launch the app, so they run here, not in make verify.
+	python3 -m unittest scripts.verify.test_run scripts.verify.test_budget scripts.verify.test_sandbox scripts.test_known_flakes scripts.test_full_run scripts.test_flaky_issues scripts.test_ghostty_setup scripts.test_local_check
 	# Each e2e check names its entry of scripts/verify/catalogue.json, each entry stays within its limit, no new fixed sleep comes in, and each suite has a time limit in scripts/verify/timing.json.
 	python3 -m scripts.verify.budget
 	# Each known-flake record is whole, at a real test, and seen within its window (scripts/known_flakes.py).
 	python3 -m scripts.known_flakes
+
+# The macOS checks of a pull request: what CI's test and test-scripts jobs run on master, with their settings. It posts
+# the result to GitHub as the status local/macos of HEAD (scripts/local_check.py), so commit, rebase and push first.
+local-check:
+	MUXIFY_REQUIRE_TMUX=1 MUXIFY_TEST_TIME_SCALE=3 python3 -I scripts/local_check.py local/macos -- $(MAKE) test-release test
 
 # The app's, MuxifyCore's and the CLI's Swift tests.
 test-swift: project

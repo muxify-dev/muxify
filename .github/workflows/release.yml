@@ -1,4 +1,5 @@
-# Tests every push and pull request. A push to master publishes a Tip Build and the Host CLI; a v* tag on master
+# Tests every push and pull request; a pull request of this repository gets its macOS tests from a Mac, through
+# make local-check (docs/test-strategy.md). A push to master publishes a Tip Build and the Host CLI; a v* tag on master
 # publishes a Release (docs/adr/0078-muxify-updates-itself-with-sparkle-from-feeds-in-a-github-release.md).
 # On macOS, test runs the tests and package builds what is published; they start together, and nothing publishes
 # before test passes.
@@ -9,6 +10,8 @@ on:
     branches: [master, main]
     tags: ['v*']
   pull_request:
+    # labeled, so that the macos-ci label starts a run.
+    types: [opened, synchronize, reopened, labeled]
   workflow_dispatch:
     inputs:
       tag:
@@ -25,6 +28,11 @@ concurrency:
 
 jobs:
   test:
+    # GitHub often has no macOS runner, so a pull request gets its macOS checks from make local-check. A fork cannot post
+    # that status, and the macos-ci label asks for the runners.
+    if: >-
+      github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+      || contains(github.event.pull_request.labels.*.name, 'macos-ci')
     runs-on: macos-26
     timeout-minutes: 90
     env:
@@ -96,6 +104,10 @@ jobs:
   # make test-scripts: the lints and the tests of the test system's own scripts. They need macOS (the sandbox's tests
   # run defaults), but no Xcode project, so they do not wait for test's build.
   test-scripts:
+    # As test.
+    if: >-
+      github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
+      || contains(github.event.pull_request.labels.*.name, 'macos-ci')
     runs-on: macos-26
     timeout-minutes: 15
     steps:
@@ -109,6 +121,34 @@ jobs:
 
       - name: Test the scripts
         run: make test-scripts
+
+  # The status local/macos of a pull request. Without the macos-ci label it asks for make local-check: the pending status
+  # keeps a pull request that nobody checked on a Mac from looking green. With the label it is the result of the runners.
+  mac-status:
+    needs: [test, test-scripts]
+    if: >-
+      !cancelled() && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SHA: ${{ github.event.pull_request.head.sha }}
+      ON_RUNNERS: ${{ contains(github.event.pull_request.labels.*.name, 'macos-ci') }}
+      PASSED: ${{ needs.test.result == 'success' && needs.test-scripts.result == 'success' }}
+    steps:
+      - name: Post the status local/macos
+        run: |
+          post() {
+            gh api --silent "repos/$GITHUB_REPOSITORY/statuses/$SHA" -f context=local/macos -f state="$1" -f description="$2"
+          }
+          if [ "$ON_RUNNERS" = true ]; then
+            if [ "$PASSED" = true ]; then post success 'Passed on GitHub runners'; else post failure 'Failed on GitHub runners'; fi
+          elif [ -z "$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/status" --jq '.statuses[] | select(.context == "local/macos") | .state')" ]; then
+            post pending 'Run make local-check on a Mac'
+          fi
 
   # Starts with test, not after it, and publishes nothing: the publish jobs need both.
   package:

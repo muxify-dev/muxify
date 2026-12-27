@@ -28,8 +28,10 @@ in `scripts/verify/` proves only what needs the running app: drawing, focus,
 gestures, and tmux→app wiring. A Swift test proves the rest.
 
 When a Swift test and an e2e check prove the same thing, keep the Swift test
-and remove the check. Only `make test` and `make test-linux` run in CI;
-`make verify` does not.
+and remove the check. CI runs `make test-linux` on a pull request, and `make test`
+too on `master`. `make local-check` runs `make test` for a pull request on your
+Mac and posts the result to GitHub (`docs/test-strategy.md`). `make verify` never
+runs in CI.
 
 ## Which e2e checks exist
 
