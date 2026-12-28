@@ -930,8 +930,7 @@ extension HostEnvironmentLinkTests {
         let paths = paths!, tmux = tmux!
         let code = AskLog()
         let link = link(serve: { request, server in
-            guard code.codes.isEmpty, !code.sent else { return }
-            code.sent = true
+            guard code.claimSend() else { return }
             Task {
                 do {
                     _ = try await server.call(MacRequest.ask(AskRequest(prompt: "Password: ", secret: true, operation: "nobody")), as: AskAnswer.self)
@@ -960,10 +959,8 @@ private final class AskLog: @unchecked Sendable {
     var all: [AskRequest] { lock.lock(); defer { lock.unlock() }; return requests }
     func addCode(_ code: ProtocolErrorCode?) { lock.lock(); errorCodes.append(code); lock.unlock() }
     var codes: [ProtocolErrorCode?] { lock.lock(); defer { lock.unlock() }; return errorCodes }
-    var sent: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return didSend }
-        set { lock.lock(); didSend = newValue; lock.unlock() }
-    }
+    /// True for the first caller only: the server's handlers run at once, so each must test and set in one step.
+    func claimSend() -> Bool { lock.lock(); defer { lock.unlock() }; defer { didSend = true }; return !didSend }
 }
 
 /// The `colours` requests that a server got, in the order the link sent them: by id, as the server's handlers run
