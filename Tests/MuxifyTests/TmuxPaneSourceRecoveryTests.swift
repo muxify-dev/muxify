@@ -167,6 +167,21 @@ extension TmuxPaneSourceTests {
         XCTAssertEqual(screens(of: id).count, 1)
     }
 
+    func testOutputThatComesRightAfterTheScreenWasReadIsNotLost() async throws {
+        let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .afterScreens)
+        makeSource(invocation: link.invocation(server))
+        let go = directory.appendingPathComponent("go").path, holds = directory.appendingPathComponent("deaf.holds").path
+        let window = try start("until [ -e \(go) ]; do sleep 0.05; done; printf 'new\\n'; exec cat"), id = try pane(window.rawValue)
+        link.cut()
+        await attach(window)
+        await eventually("the screen was not read") { FileManager.default.fileExists(atPath: holds) }
+
+        XCTAssertTrue(FileManager.default.createFile(atPath: go, contents: nil))
+        try await printed("new", in: id)
+        try link.mend()
+        await eventually("the output is lost") { self.text(of: id).contains("new") }
+    }
+
     func testAClientThatDoesNotAnswerIsReplacedAndAKeyThatItTypedIsNotTypedAgain() async throws {
         let scheduler = VirtualScheduler()
         let link = Link(deaf: directory.appendingPathComponent("deaf").path, side: .output)

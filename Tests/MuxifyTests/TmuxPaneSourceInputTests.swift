@@ -649,7 +649,7 @@ extension TmuxPaneSourceTests {
     /// input or output can stop first, so that tmux never gets a line, or its answer never comes. With `.screens`, tmux
     /// refuses each read of a screen until `mend`.
     @MainActor final class Link {
-        enum Side { case input, output, screens, layouts }
+        enum Side { case input, output, screens, layouts, afterScreens }
 
         var isUp = true
         var tries = 0
@@ -680,6 +680,8 @@ extension TmuxPaneSourceTests {
                 case .input: #"exec "$0" "$@" < <(exec 2>/dev/null; \#(filter))"#
                 case .output: #""$0" "$@" | \#(filter)"#
                 case .layouts: #"exec "$0" "$@" < <(exec 2>/dev/null; while IFS= read -r line; do [ -e \#(deaf) ] && line=${line//window_visible_layout/refused}; printf '%s\n' "$line"; done)"#
+                // Holds the line after the captures, and says so in a file.
+                case .afterScreens: #"exec "$0" "$@" < <(exec 2>/dev/null; while IFS= read -r line; do if [ -n "$held" ]; then while [ -e \#(deaf) ]; do : > \#(deaf).holds; sleep 0.05; done; held=; fi; [[ $line == *capture-pane* ]] && held=1; printf '%s\n' "$line"; done)"#
                 case .screens: #"exec "$0" "$@" < <(exec 2>/dev/null; while IFS= read -r line; do [ -e \#(deaf) ] && line=${line//capture-pane/refused}; printf '%s\n' "$line"; done)"#
                 }
                 return CommandInvocation(executable: "/bin/bash", arguments: ["-c", script, real.executable] + real.arguments)
