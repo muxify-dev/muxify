@@ -107,16 +107,14 @@ final class CommandPalette {
 
     var catalog: PaletteCatalog? {
         guard let store else { return nil }
-        return PaletteCatalog(windows: store.windowsWithActivity, agents: store.agents, sessionPaths: store.sessionPaths, folders: store.folders,
-                              selectedWindowID: store.selectedWindowID, homeDirectory: store.homeDirectory,
-                              board: store.link.features.contains(.topics) ? store.board : nil, records: store.records,
-                              lastWindowByGroup: store.topicSelection.lastWindowByGroup, visits: store.visits, now: scheduler.now, commands: commands,
+        return PaletteCatalog(machine: PaletteMachine(store), selectedWindowID: store.selectedWindowID,
+                              board: store.link.features.contains(.topics) ? store.board : nil,
+                              lastWindowByGroup: store.topicSelection.lastWindowByGroup, now: scheduler.now, commands: commands,
                               commandShortcuts: Dictionary(uniqueKeysWithValues: commands.compactMap { command in
                                   shortcut(for: command).map { (command, $0) }
                               }), commandSummaries: Dictionary(uniqueKeysWithValues: [PaletteCommand.markRead, .markUnread].compactMap { command in
                                   store.currentReadSummary.map { (command, $0) }
-                              }), commandRuns: store.commandRuns, agentMarks: store.board.agentMarks, config: store.config,
-                              sessionPathParents: store.sessionPathParents, makesFolders: store.link.features.contains(.newFolder))
+                              }), commandRuns: store.commandRuns, agentMarks: store.board.agentMarks)
     }
 
     @ObservationIgnored private lazy var resultsCache = ObservedCache(expiry: { $0.expiresAt }, scheduler: scheduler) { [unowned self] in

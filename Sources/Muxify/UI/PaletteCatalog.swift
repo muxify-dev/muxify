@@ -43,18 +43,10 @@ enum MoveDestination: Hashable {
 /// What the Command Palettes of an App Window search, as sections for the ranker: one for each Source, with
 /// the topics Source's Settled section after all of them.
 struct PaletteCatalog {
-    var windows: [TmuxWindow]
-    var agents: [Agent]
-    var sessionPaths: [SessionPath] = []
-    /// Resolves the Sessions' paths on the Environment's machine.
-    var folders: FolderResolver = .local
+    var machine: PaletteMachine
     var selectedWindowID: String?
-    var homeDirectory = NSHomeDirectory()
     var board: BoardModel? = nil
-    /// Every Topic record, for the Settled rows.
-    var records: [TopicRecord] = []
     var lastWindowByGroup: [TopicGroupID: String] = [:]
-    var visits = VisitLog()
     /// The time the rows' ages and the ranking count from.
     var now: Date
     var commands: [PaletteCommand] = []
@@ -64,12 +56,6 @@ struct PaletteCatalog {
     var commandRuns: [PaletteCommand: Date] = [:]
     /// The Agent mark of each Agent, by Pane ID.
     var agentMarks: [String: AgentMark] = [:]
-    /// Gives each Agent the name that the Config gives it.
-    var config = Config()
-    /// The folders where a new folder becomes a SessionPath, in Config order.
-    var sessionPathParents: [SessionPathParent] = []
-    /// Whether the Environment makes folders. Without it the ＋ New Folder row is not offered.
-    var makesFolders = false
 
     /// Whether the topics Source has rows: Topics are on, in a Local App Window.
     var offersTopics: Bool { board?.topicsEnabled == true }
@@ -84,10 +70,10 @@ struct PaletteCatalog {
     }
 
     private var goTo: GoToInput {
-        GoToInput(board: offersTopics ? board?.board : nil, records: records, windows: windows, sessionPaths: sessionPaths,
-                  sessionMarks: board?.sessionMarks ?? [:], visits: visits.times,
+        GoToInput(board: offersTopics ? board?.board : nil, records: machine.records, windows: machine.windows, sessionPaths: machine.sessionPaths,
+                  sessionMarks: board?.sessionMarks ?? [:], visits: machine.visits.times,
                   current: selectedWindowID.map(GoToLocation.window) ?? board?.activeTopic.map(GoToLocation.page),
-                  home: homeDirectory, now: now)
+                  home: machine.homeDirectory, now: now)
     }
 
     private func otherSections(_ source: PaletteSource, among sources: [PaletteSource]) -> [PickSectionInput<PaletteItem>] {
@@ -102,9 +88,9 @@ struct PaletteCatalog {
                                      pick: .available(PaletteItem(ref: .command(command))))
             }, shorterTitleFirst: false)]
         case .windows:
-            let hidden = sources.contains(.agents) ? Set(agents.map(\.windowID)) : []
+            let hidden = sources.contains(.agents) ? Set(machine.agents.map(\.windowID)) : []
             return [PickSectionInput(id: "windows", title: "Windows", rule: .ranked(showsWhenEmpty: sources == [.windows]),
-                                     candidates: windows.filter { !hidden.contains($0.id) }.map(windowCandidate))]
+                                     candidates: machine.windows.filter { !hidden.contains($0.id) }.map(windowCandidate))]
         case .agents:
             return [PickSectionInput(id: "agents", title: "Agents", rule: .ranked(showsWhenEmpty: true), candidates: agentCandidates)]
         case .topics, .sessions:
@@ -114,12 +100,12 @@ struct PaletteCatalog {
 
     private var goToItem: (GoToTarget) -> PaletteItem {
         let rows = Dictionary((board?.rows ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let sessions = Dictionary(grouping: windows, by: \.sessionID)
-        let directories = Dictionary(SessionChoice.launches(in: sessionPaths).map { ($0.directory.path, $0.directory) }, uniquingKeysWith: { first, _ in first })
+        let sessions = Dictionary(grouping: machine.windows, by: \.sessionID)
+        let directories = Dictionary(SessionChoice.launches(in: machine.sessionPaths).map { ($0.directory.path, $0.directory) }, uniquingKeysWith: { first, _ in first })
         return { target in
             switch target {
             case .topic(let id, _):
-                let window = rows[.topic(id)].flatMap { EntryWindow.of($0, lastWindowByGroup: lastWindowByGroup, visits: visits) }
+                let window = rows[.topic(id)].flatMap { EntryWindow.of($0, lastWindowByGroup: lastWindowByGroup, visits: machine.visits) }
                 return PaletteItem(ref: .topic(id: id, window: window))
             case .settled(let id):
                 return PaletteItem(ref: .topic(id: id, window: nil))
@@ -130,14 +116,14 @@ struct PaletteCatalog {
                 return PaletteItem(ref: .session(SessionGroup(id: id, name: name, windows: members)), path: EntryWindow.folder(ofSession: members),
                                    target: name)
             case .sessionPath(let directory, let name):
-                return PaletteItem(ref: .sessionPath(OpenDirectory(directory: directories[directory] ?? folders.folder(directory), name: name)),
+                return PaletteItem(ref: .sessionPath(OpenDirectory(directory: directories[directory] ?? machine.folders.folder(directory), name: name)),
                                    path: directory)
             }
         }
     }
 
     private func age(_ key: VisitKey) -> String? {
-        visits.last(key).map { VisitAge.short(since: $0, now: now) }
+        machine.visits.last(key).map { VisitAge.short(since: $0, now: now) }
     }
 
     private func topicFields(_ row: BoardModel.Row, type: String) -> [SearchField] {
@@ -147,7 +133,7 @@ struct PaletteCatalog {
     // MARK: Sessions and SessionPaths
 
     /// The ids of the Topic records that are not Settled. A Session in one of them is a Topic Session.
-    var openTopicIDs: Set<String> { Set(records.filter { $0.settledAt == nil }.map(\.id)) }
+    var openTopicIDs: Set<String> { Set(machine.records.filter { $0.settledAt == nil }.map(\.id)) }
 
     private func sessionKind(_ window: TmuxWindow, open: Set<String>) -> RowKind {
         window.topicID.map(open.contains) == true ? .topicSession : .session
@@ -157,17 +143,17 @@ struct PaletteCatalog {
     func addSessionList(topic: String, query: String, rows: [SessionPathRow], rules: PickRules) -> PickList<PaletteItem> {
         var seen: Set<String> = []
         let open = openTopicIDs
-        let sessions = windows.filter { $0.topicID != topic && seen.insert($0.sessionID).inserted }.map { window in
+        let sessions = machine.windows.filter { $0.topicID != topic && seen.insert($0.sessionID).inserted }.map { window in
             return PickCandidate(id: "running-" + window.sessionID, kind: sessionKind(window, open: open), symbol: "■", title: window.sessionName,
                 fields: [.detail(window.sessionPath)],
-                lastVisit: visits.last(.session(name: window.sessionName)), activity: window.sessionActivity,
+                lastVisit: machine.visits.last(.session(name: window.sessionName)), activity: window.sessionActivity,
                 pick: .available(PaletteItem(ref: .choice(.session(window.sessionID)))))
         }
         let paths = rows.map { row in
             let note = SessionPathRow(choice: row.choice, alsoIn: row.alsoIn.filter { $0.id != topic }).note
             return PickCandidate(id: row.id, kind: row.choice.isWorktree ? .worktree : .sessionPath, symbol: "□", title: row.choice.displayName,
                 fields: [.detail(row.choice.directory.path)] + row.choice.nameFields, note: note,
-                lastVisit: visits.last(.directory(row.choice.directory.real)),
+                lastVisit: machine.visits.last(.directory(row.choice.directory.real)),
                 pick: .available(PaletteItem(ref: .choice(.sessionPath(row.choice)))))
         }
         return FuzzyRanker.list([PickSectionInput(id: "add-session", rule: .ranked(showsWhenEmpty: true), candidates: sessions + paths)]
@@ -178,7 +164,7 @@ struct PaletteCatalog {
     /// never makes a folder. It needs a typed name, a place to make it and an Environment that makes folders.
     private func newFolderSections(query: String) -> [PickSectionInput<PaletteItem>] {
         let name = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard makesFolders, !sessionPathParents.isEmpty, !name.isEmpty else { return [] }
+        guard machine.features.contains(.newFolder), !machine.sessionPathParents.isEmpty, !name.isEmpty else { return [] }
         let pick: Pick<PaletteItem> = NewSessionPath.refusal(name: name).map { .blocked(reason: $0.message) }
             ?? .available(PaletteItem(ref: .choice(.newFolder(name: name))))
         return [PickSectionInput(id: "new-folder", rule: .fixed, candidates: [
@@ -188,13 +174,13 @@ struct PaletteCatalog {
     /// The parents of the New Folder step. The newest visit to a SessionPath inside a parent ranks it first, then
     /// Config order, which the sort keeps. A parent where the name cannot be made is blocked with the reason.
     func newFolderParentList(_ name: String, query: String, rules: PickRules) -> PickList<PaletteItem> {
-        let roots = config.sessionRoots
-        let rows = sessionPathParents.map { parent in
-            let inside = sessionPaths.filter { parent.folder.contains($0.folder) && $0.folder != parent.folder }
-            let lastVisit = inside.compactMap { visits.last(.directory($0.folder.real)) }.max()
-            let path = Paths.tildify(parent.folder.path + "/" + name, home: homeDirectory)
+        let roots = machine.config.sessionRoots
+        let rows = machine.sessionPathParents.map { parent in
+            let inside = machine.sessionPaths.filter { parent.folder.contains($0.folder) && $0.folder != parent.folder }
+            let lastVisit = inside.compactMap { machine.visits.last(.directory($0.folder.real)) }.max()
+            let path = Paths.tildify(parent.folder.path + "/" + name, home: machine.homeDirectory)
             let title = (parent.folder.path as NSString).lastPathComponent
-            switch NewSessionPath.plan(name: name, in: parent, roots: roots, sessionPaths: sessionPaths) {
+            switch NewSessionPath.plan(name: name, in: parent, roots: roots, sessionPaths: machine.sessionPaths) {
             case .failure(let refusal):
                 return PickCandidate<PaletteItem>(id: "parent:" + parent.folder.path, kind: .sessionPath, symbol: "□", title: title,
                                                   fields: [.detail(path)], lastVisit: lastVisit, pick: .blocked(reason: refusal.message))
@@ -212,9 +198,9 @@ struct PaletteCatalog {
     /// The folders of the open Topic `topic`, one for each live Session, in card order.
     private func topicFolders(_ topic: String) -> [Folder] {
         let live = board?.rows.first { $0.id == .topic(topic) }?.sessions.compactMap { $0.windows.first?.sessionPath }
-            ?? windows.filter { $0.topicID == topic }.map(\.sessionPath)
+            ?? machine.windows.filter { $0.topicID == topic }.map(\.sessionPath)
         var seen: Set<String> = []
-        return live.map(folders.folder).filter { seen.insert($0.real).inserted }
+        return live.map(machine.folders.folder).filter { seen.insert($0.real).inserted }
     }
 
     /// New Window in…: where a Window of the Topic can open, one row for each folder. With no query the rows come in
@@ -223,16 +209,16 @@ struct PaletteCatalog {
     func newWindowInList(topic: String, query: String, rows: [SessionPathRow], rules: PickRules) -> PickList<PaletteItem> {
         let own = topicFolders(topic)
         let ownReal = Set(own.map(\.real))
-        let home = folders.folder(homeDirectory)
+        let home = machine.folders.folder(machine.homeDirectory)
         func row(_ choice: SessionChoice, note: String?, inTopic: Bool) -> PickCandidate<PaletteItem> {
             PickCandidate(id: choice.id, kind: choice.isWorktree ? .worktree : .sessionPath, symbol: "□", title: choice.displayName,
                 fields: [.detail(choice.directory.path)] + choice.nameFields, note: note,
-                lastVisit: visits.last(.directory(choice.directory.real)), isSetAside: !inTopic,
+                lastVisit: machine.visits.last(.directory(choice.directory.real)), isSetAside: !inTopic,
                 pick: .available(PaletteItem(ref: .choice(.sessionPath(choice)))))
         }
         func folderRow(_ folder: Folder, title: String, inTopic: Bool) -> PickCandidate<PaletteItem> {
             PickCandidate(id: folder.real, kind: .sessionPath, symbol: "□", title: title, fields: [.detail(folder.path)],
-                lastVisit: visits.last(.directory(folder.real)), isSetAside: !inTopic,
+                lastVisit: machine.visits.last(.directory(folder.real)), isSetAside: !inTopic,
                 pick: .available(PaletteItem(ref: .choice(.folder(folder.path)))))
         }
         func note(_ row: SessionPathRow) -> String? { SessionPathRow(choice: row.choice, alsoIn: row.alsoIn.filter { $0.id != topic }).note }
@@ -263,14 +249,14 @@ struct PaletteCatalog {
     /// folder, named after it, as Open as Session does. The home folder row ignores `show`: it leads on an empty query,
     /// so ↩ starts there, and follows the matches of a query.
     func startSessionList(query: String, rules: PickRules) -> PickList<PaletteItem> {
-        let running = Dictionary(windows.map { ($0.sessionName, "session:\($0.sessionID)") }, uniquingKeysWith: { first, _ in first })
+        let running = Dictionary(machine.windows.map { ($0.sessionName, "session:\($0.sessionID)") }, uniquingKeysWith: { first, _ in first })
         var names: Set<String> = []
-        let paths = sessionPaths.flatMap(SessionChoice.choices).filter { names.insert($0.name).inserted }
-        let home = folders.folder(homeDirectory)
-        let homeName = SessionPath.named(at: home, in: sessionPaths).name
+        let paths = machine.sessionPaths.flatMap(SessionChoice.choices).filter { names.insert($0.name).inserted }
+        let home = machine.folders.folder(machine.homeDirectory)
+        let homeName = SessionPath.named(at: home, in: machine.sessionPaths).name
         let homeRow = PickCandidate(
             id: "home-folder", kind: .sessionPath, symbol: "□", title: "Home Folder",
-            fields: [.typeWord("folder"), .detail("~")], trailing: "↩ open", lastVisit: visits.last(.directory(home.real)), unopened: true,
+            fields: [.typeWord("folder"), .detail("~")], trailing: "↩ open", lastVisit: machine.visits.last(.directory(home.real)), unopened: true,
             pick: .available(PaletteItem(ref: .sessionPath(OpenDirectory(directory: home, name: homeName)), path: home.path)),
             paste: home.path)
         let homeSection = PickSectionInput(id: "home", rule: .fixed, candidates: [homeRow])
@@ -284,7 +270,7 @@ struct PaletteCatalog {
     func destinationList(_ source: TmuxWindow, topic: String?, query: String, rules: PickRules) -> PickList<PaletteItem> {
         var seen: Set<String> = []
         let open = openTopicIDs
-        let rows = windows.filter {
+        let rows = machine.windows.filter {
             $0.topicID.flatMap { open.contains($0) ? $0 : nil } == topic && $0.sessionID != source.sessionID && seen.insert($0.sessionID).inserted
         }.map { window in
             PickCandidate(id: "destination-" + window.sessionID, kind: sessionKind(window, open: open), title: window.sessionName,
@@ -297,7 +283,7 @@ struct PaletteCatalog {
     }
 
     private func pathCandidate(_ choice: SessionChoice, shadowedBy: String?) -> PickCandidate<PaletteItem> {
-        .sessionPath(choice, lastVisit: visits.last(.directory(choice.directory.real)), home: homeDirectory, shadowedBy: shadowedBy,
+        .sessionPath(choice, lastVisit: machine.visits.last(.directory(choice.directory.real)), home: machine.homeDirectory, shadowedBy: shadowedBy,
                      pick: .available(PaletteItem(ref: .sessionPath(OpenDirectory(directory: choice.directory, name: choice.name)),
                                                   path: choice.directory.path)))
     }
@@ -317,7 +303,7 @@ struct PaletteCatalog {
 
     /// Those with a Notification first, then working ones, then the rest, each in tmux order.
     private var agentCandidates: [PickCandidate<PaletteItem>] {
-        let windowsByID = Dictionary(windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let windowsByID = Dictionary(machine.windows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         func rank(_ agent: Agent) -> Int {
             switch agentMarks[agent.paneID] {
             case .working?: return 1
@@ -325,14 +311,14 @@ struct PaletteCatalog {
             default: return 0
             }
         }
-        let ordered = agents.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
+        let ordered = machine.agents.enumerated().sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
         return ordered.map { agent in
             let window = windowsByID[agent.windowID]
             let path = agent.path.isEmpty ? window?.path ?? "" : agent.path
             return PickCandidate(
                 id: "agent:\(agent.paneID)", kind: .agent, title: agent.label,
-                fields: [.detail(config.displayName(of: agent.kind)), .detail(agent.location), .hidden(agent.status?.rawValue ?? ""),
-                         .hidden(Paths.tildify(path, home: homeDirectory))],
+                fields: [.detail(machine.config.displayName(of: agent.kind)), .detail(agent.location), .hidden(agent.status?.rawValue ?? ""),
+                         .hidden(Paths.tildify(path, home: machine.homeDirectory))],
                 isCurrent: agent.windowID == selectedWindowID, activity: window?.sessionActivity ?? 0,
                 pick: .available(PaletteItem(ref: .agent(agent), path: path, target: agent.paneID,
                                              logo: agent.kind.rawValue, status: agent.status,
@@ -349,12 +335,12 @@ struct PaletteCatalog {
         guard let board else { return .empty }
         let candidates = board.rows.compactMap { row -> PickCandidate<PaletteItem>? in
             guard case .topic(let id) = row.id, scope != .session || id != source.topicID,
-                  records.contains(where: { $0.id == id }) else { return nil }
+                  machine.records.contains(where: { $0.id == id }) else { return nil }
             return PickCandidate(
                 id: row.id.accessibilityID, kind: .topic, symbol: row.state == .live ? "◆" : "◇", title: row.title,
                 fields: topicFields(row, type: row.idleLabel?.lowercased() ?? "topic"),
                 trailing: age(.topic(row.id)) ?? "", mark: row.mark,
-                lastVisit: visits.last(.topic(row.id)), isPinned: row.isPinned,
+                lastVisit: machine.visits.last(.topic(row.id)), isPinned: row.isPinned,
                 pick: .available(PaletteItem(ref: .choice(.move(.topic(id: id))))))
         }
         let title = query.trimmingCharacters(in: .whitespacesAndNewlines)
