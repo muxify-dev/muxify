@@ -62,15 +62,21 @@ def menu_lines(items, path=()):
     `File › New Muxify Window | ⇧⌘N`, with `disabled`, `checked`, `mixed` or `alternate` after it. A separator is `---`.
     The items and states that the OS sets, SYSTEM_ITEMS and SYSTEM_STATE, have no line and no `disabled`."""
     lines = []
+    # AppKit adds Writing Tools with a separator after it, which is not in the record either.
+    after_system_item = False
     for item in items:
         if item.get('hidden'):
             continue
         if item.get('separator'):
-            lines.append(' › '.join(path + ('---',)))
+            if not after_system_item:
+                lines.append(' › '.join(path + ('---',)))
+            after_system_item = False
             continue
         here = path + (item['title'],)
         if any(here[:-1] == system[:-1] and here[-1].startswith(system[-1]) for system in SYSTEM_ITEMS):
+            after_system_item = True
             continue
+        after_system_item = False
         enabled = item['enabled'] or here in SYSTEM_STATE
         words = [' › '.join(here), shortcut(item), '' if enabled else 'disabled',
                  {'on': 'checked', 'mixed': 'mixed'}.get(item['state'], ''), 'alternate' if item['alternate'] else '']
