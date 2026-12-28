@@ -22,7 +22,7 @@ A merge waits for the run of every suite except the perf suites: `make verify`. 
 
 A check that uses a fake hover (`sandbox.act('hover', ...)`) can fail while the user moves the real pointer over the Sandbox's App Window. `interface_font_size` and `hover_labels_sidebar` have such checks. When one of them fails, rerun that suite alone before you treat the failure as a regression, and say so in your report.
 
-AGENTS.md also requires `make build` and `make test` to pass when a feature is done, and again after a rebase onto `master`.
+AGENTS.md also requires `make build` and `make test` to pass when a feature is done. After the rebase onto `master` and the push, `make local-check` runs `make test` again and posts the status `local/macos` that the PR waits for.
 
 ## Launch
 

@@ -2,7 +2,7 @@
 
 ## A feature is done when `master` plus the feature builds
 
-Run `make build` and `make test` when you finish a feature. Both must pass. Before the feature merges, rebase it onto the current `master` and run both again, with the full e2e run of step 5 in the verify skill: `make verify`, every suite except the perf suites. The verify gate (`make verify-gate`) must pass. `docs/test-strategy.md` says which tests run when, and why.
+Run `make build` and `make test` when you finish a feature. Both must pass. Before the feature merges, rebase it onto the current `master`, push, and run `make build` and `make local-check`. `make local-check` runs `make test` and the release tests, and posts the result to the PR as the status `local/macos`. GitHub does not run the macOS tests of a PR, so the status stays pending until you do this, and each new commit needs a new run. Do not merge while it is pending, and never post the status by hand. Also do the full e2e run of step 5 in the verify skill: `make verify`, every suite except the perf suites. The verify gate (`make verify-gate`) must pass. `docs/test-strategy.md` says which tests run when, and why.
 
 At the end of a feature, run `make full-run-status`. When it says to propose `make full-run` (the last full run is more than 1 day old, or there is none), ask the human whether to run it. The human decides. A release waits for a green full run. A FLAKY check in the full run gets its own issue, `Flaky: <check>`: pick one up and fix the flake (`scripts/verify/README.md`, "Flaky issues").
 

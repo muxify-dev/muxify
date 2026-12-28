@@ -74,7 +74,9 @@ through a hole in each layer.
 | When | What runs | Does it block? |
 |---|---|---|
 | While you edit | The unit and harness tests of the area, and one or two e2e suites | No |
-| Each push and PR, in CI | `make test` (`.github/workflows/release.yml`), as two parallel jobs: `make test-scripts` (lints and the scripts' tests) and `make test-swift` (unit, contract and harness tests) | Yes |
+| Each PR, in CI | `make test-linux`: the CLI and MuxifyCore on Linux (`.github/workflows/release.yml`) | Yes |
+| Each PR, on a Mac | `make local-check`: `make test` and `make test-release`. It posts the result as the commit status "local/macos", which CI leaves pending until then. For a PR from a fork, or with the label `macos-ci`, CI runs these tests on GitHub's macOS runners | Yes |
+| Each push to `master`, in CI | The same macOS tests on GitHub's macOS runners, as two parallel jobs: `make test-scripts` (lints and the scripts' tests) and `make test-swift` (unit, contract and harness tests), and `make test-linux` | The publish jobs wait for them |
 | Each push to `master`, in CI, before `cli-latest` | The phone's Host Server contract: the `host-server-contract` job runs [e2e/host-server-contract.test.ts](https://github.com/muxify-dev/muxify-mobile/blob/master/e2e/host-server-contract.test.ts) of muxify-mobile `master` against the Linux Host CLI of this push | Yes, `publish-cli` waits for it |
 | Before the merge | Every suite except the perf suites: `make verify`, on the branch rebased onto the current `master`. The verify gate must pass | Yes, by the rule in `AGENTS.md` |
 | When the human starts it, on `master` | The full run, every suite and the perf suites too: `make full-run` (`scripts/full-run.sh`, which runs `make verify-all`). A failed check opens the issue "Full verify failed on master". A FLAKY check goes to its own issue (`Flaky: <check>`, see `scripts/verify/README.md`). At the end of a feature, `make full-run-status` says how old the last full run is. When it is more than 1 day old, the agent proposes `make full-run` to the human, and the human decides | No, it opens an issue |
@@ -85,6 +87,19 @@ in one order of suites. So it is a tool while you edit, not the merge gate.
 Only a run of every suite that is not a perf suite counts for the verify gate
 (`scripts/verify/gate.py`). The perf suites run alone and measure speed, so
 they run in the full run of `master` on an idle Mac, not before each merge.
+
+### Why a Mac runs the macOS tests of a PR
+
+GitHub often has no macOS runner: from 2026-11-20 to 2026-12-27, 21% of the
+macOS jobs of both apps got none, and GitHub cancelled them, mostly after 15
+minutes. So `make local-check` runs them on a Mac. It refuses a checkout with
+changes that are not committed, and a branch that is behind
+`master` on GitHub. One check runs at a time on a Mac.
+
+The status is as honest as the person or agent who runs it, as `make verify`
+is. A Mac also does not show what a clean checkout and the Xcode of the
+releases (`DEVELOPER_DIR` in `.github/workflows/release.yml`) show. The run on `master` does,
+before anything is published.
 
 ### The largest open hole
 
