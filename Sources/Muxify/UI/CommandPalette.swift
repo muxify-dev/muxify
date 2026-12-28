@@ -21,6 +21,12 @@ final class CommandPalette {
     var invocation = UUID()
     /// Add a Session's New Worktree option. Each step starts with it off, so one SessionPath's choice never carries to the next.
     var newWorktree = false
+    var target = PaletteTarget()
+    /// Why the last placing request of this step failed.
+    var placingFailure: String?
+    /// The step that waits for its placing request on another machine. A second ↩ in it does nothing.
+    var placingInvocation: UUID?
+    var isPlacing: Bool { placingInvocation == invocation }
     var current: CommandPaletteConfig? {
         if case .search(let config) = presentation { return config }
         return nil
@@ -299,6 +305,7 @@ final class CommandPalette {
         query = text
         selectedID = nil
         newWorktree = false
+        placingFailure = nil
         loadFlow()
     }
 
@@ -314,6 +321,7 @@ final class CommandPalette {
         selectedID = previous.selectedID
         selection = previous.selection
         showsActions = false
+        placingFailure = nil
     }
 
     func replaceFlow(_ flow: PaletteFlow) {
@@ -334,6 +342,7 @@ final class CommandPalette {
             previousResponder = editor?.isFieldEditor == true ? editor?.delegate as? NSResponder ?? responder : responder
             query = ""
             selectedID = nil
+            target = PaletteTarget()
         }
         showsActions = false
         actionIndex = 0
@@ -423,7 +432,7 @@ final class CommandPalette {
     // MARK: Keys
 
     /// Sees each key in the App Window before the other keybinds while a
-    /// palette is open and its search field has focus. ⎋ and ⌘1–⌘9 are fixed;
+    /// palette is open and its search field has focus. ⎋, ⌘1–⌘9 and ⌥1–⌥9 are fixed;
     /// the rest come from `keybindings.command_palette`.
     func handle(_ trigger: KeyTrigger, in event: NSEvent) -> Bool {
         guard isOpen, let store else { return false }
@@ -437,6 +446,7 @@ final class CommandPalette {
             back()
             return true
         }
+        if handleMachineKey(trigger) { return true }
         if flow != nil, handleFlow(trigger) { return true }
         let list = results
         let item = selected(in: list)

@@ -87,7 +87,6 @@ final class WorkspaceStore {
     private var readSnapshotPending = false
     private var pendingReadNavigations: Set<UUID> = []
 
-    private(set) var newTopicFailure: String?
     /// When each Topic, Session and SessionPath of this App Window's Environment was last looked at; the lists rank
     /// by it. The state database keeps it, and for this Mac the Host CLI writes there too.
     private(set) var visits: VisitLog
@@ -186,14 +185,13 @@ final class WorkspaceStore {
     var sessionPathRows: [SessionPathRow] { sessionPathRowsCache.value }
 
     func presentNewTopic(keepingHistory: Bool = false) {
-        guard link.features.contains(.topics), !changingTopic else { return }
-        newTopicFailure = nil
+        guard canPlace(.topics), !changingTopic else { return }
         palette.begin(.text(.newTopic), keepingHistory: keepingHistory)
     }
 
     /// Makes an open Topic with no Session and shows it, so the user adds its first SessionPath from there.
-    func createTopic(title: String) {
-        perform(EnvironmentRequest(.create(title: title)), presenting: .newTopic)
+    func createTopic(title: String, on machine: String) {
+        place(.create(title: title), as: .topic, on: machine)
     }
 
     /// Puts a Topic with no live Session in place of the terminal and makes it the Active Topic: an empty Topic
@@ -571,7 +569,7 @@ final class WorkspaceStore {
     /// Environment that keeps its link and its Terminal, and `shown`'s link becomes the App Window's own. Its Terminal
     /// shows again if its Client still runs, except when SSH sign-in needs a new Terminal.
     /// The Location goes to `arrival`, or stays where the Client is.
-    private func visit(_ shown: ShownEnvironment, arrivingAt arrival: Arrival?) {
+    func visit(_ shown: ShownEnvironment, arrivingAt arrival: Arrival?) {
         guard started, !isShuttingDown, !isTransitioning,
               let index = shownEnvironments.firstIndex(where: { $0 === shown }) else { return }
         choosingLaunchTopic = false
@@ -634,7 +632,7 @@ final class WorkspaceStore {
     /// the user went to.
     @ObservationIgnored private var arrival: Arrival?
 
-    private enum Arrival {
+    enum Arrival {
         case card(TopicGroupID)
         /// A Session, by its tmux id.
         case session(String)
@@ -652,7 +650,7 @@ final class WorkspaceStore {
         linkSubscription?.cancel()
         linkSubscription = nil
         isLinked = false
-        return ShownEnvironment(environment: activeEnvironment, link: link, scheduler: scheduler, terminal: terminal,
+        return ShownEnvironment(environment: activeEnvironment, link: link, scheduler: scheduler, configStore: configStore, terminal: terminal,
                                 unavailable: topicsUnavailableReason)
     }
 
@@ -683,18 +681,25 @@ final class WorkspaceStore {
     /// Runs a request on another shown Environment. Its `environment` events then show the change; a failure shows as
     /// a failure of the App Window's own request does.
     private func run(_ request: EnvironmentRequest, on shown: ShownEnvironment, answered: (@MainActor () -> Void)? = nil) {
-        shown.userActed()
-        // A change made on this Mac applies at once: the Environment's order no longer holds until the next hold.
-        heldOrders?[shown.name] = nil
-        let link = shown.link
-        let service = service(of: shown)
-        guard service != nil || link.runsRequests else { chosenOrder = nil; return }
-        let request = placed(request, on: link)
+        guard service(of: shown) != nil || shown.link.runsRequests else {
+            shown.userActed()
+            chosenOrder = nil
+            return
+        }
         Task { [weak self] in
-            let response = await link.run(request, client: nil, local: service)
+            let response = await self?.answer(to: request, on: shown)
             guard let self, self.shownEnvironments.contains(where: { $0 === shown }) else { return }
             if case .failed(let failure)? = response { self.showFailedTopicRequest(failure) } else { answered?() }
         }
+    }
+
+    /// What another shown Environment answers to a request.
+    func answer(to request: EnvironmentRequest, on shown: ShownEnvironment) async -> EnvironmentResponse {
+        shown.userActed()
+        // A change made on this Mac applies at once: the Environment's order no longer holds until the next hold.
+        heldOrders?[shown.name] = nil
+        let request = placed(request, on: shown.link)
+        return await shown.link.run(request, client: nil, local: service(of: shown)) ?? .failed(Self.notConnected)
     }
 
     /// The request with the last Sort key above the Bench line of every shown Environment, when it puts a card there
@@ -710,7 +715,7 @@ final class WorkspaceStore {
     /// The service for a request on another shown Environment, with that Environment's own folders (ADR 0142). Local's
     /// come from the local Config, where every Local App Window keeps the SessionPaths that it found. A Host's link runs
     /// each request in its Host Server, which reads the Host's own Config, so the Mac sends a Host no folders.
-    private func service(of shown: ShownEnvironment) -> EnvironmentService? {
+    func service(of shown: ShownEnvironment) -> EnvironmentService? {
         let local = configStore.config
         let isLocal = shown.environment == nil
         return shown.link.environmentService(sessionPaths: isLocal ? local.sessionPaths : [], topics: local.topics,
@@ -1216,7 +1221,8 @@ final class WorkspaceStore {
     /// How the app shows a finished Topic request.
     enum TopicPresentation {
         case edit
-        case newTopic
+        /// As `edit`; the step that made it says a failure, and a new Topic goes on to Add a Session.
+        case placed(Placed)
         /// As `edit`; a failure lets the user press again at once for this folder.
         case newSession(Folder)
         /// A Session or Window that moved shows where it is now; nothing else changes.
@@ -1332,8 +1338,8 @@ final class WorkspaceStore {
             if presentation.endsQuietly(failure) { break }
             if let stepped { topicRequests.removeAll { $0.isMove(of: stepped) } }
             if case .newSession(let directory) = presentation { pendingOpenings[directory] = nil }
-            if case .newTopic = presentation, failure.phase == .nothingChanged, ownsPalette {
-                newTopicFailure = "Could not save the Topic. \(failure.message)"
+            if case .placed(let placed) = presentation, ownsPalette {
+                palette.placingFailure = placed.failure(failure)
             } else if case .closeIdlePane(let pane) = presentation, [.paneBusy, .panesChanged].contains(failure.kind), ownsPalette {
                 askToClose(pane, refusal: failure.kind == .paneBusy ? failure.message : nil)
             } else if failure.kind == .topicMembershipChanged || failure.kind == .panesChanged, ownsPalette {
@@ -1366,12 +1372,12 @@ final class WorkspaceStore {
                 }
             case .forgetSettled:
                 break
-            case .edit, .closeIdlePane, .newTopic, .newSession:
+            case .edit, .closeIdlePane, .placed, .newSession:
                 if ownsPalette { palette.close() }
                 switch change.shown {
                 case .emptyTopic(.topic(let id))?:
                     showEmptyTopic(id)
-                    if case .newTopic = presentation, ownsPalette { presentAddSession(toTopic: id) }
+                    if case .placed(.topic) = presentation, ownsPalette { presentAddSession(toTopic: id) }
                 case .window(let id)?:
                     route(.result(.window(id), lastStartedRead: lastStartedRead))
                     // A new tmux Window or Session names no Topic and leaves the Sidebar in its mode.
@@ -1408,7 +1414,7 @@ final class WorkspaceStore {
         }
     }
 
-    private func showFailedTopicRequest(_ failure: TopicFailure) {
+    func showFailedTopicRequest(_ failure: TopicFailure) {
         chosenOrder = nil
         // A change whose channel ended says itself what may have happened.
         if failure.kind == .disconnected { return showAlert("Could not change the Topic", failure.message) }
@@ -1515,13 +1521,13 @@ final class WorkspaceStore {
     }
 
     /// An Environment's place in the Environment menu: Local, then each Remote Environment.
-    private func environmentRank(_ environment: RemoteEnvironment?) -> Int {
+    func environmentRank(_ environment: RemoteEnvironment?) -> Int {
         guard let environment else { return 0 }
         let names = remoteEnvironments.map(\.name)
         return names.firstIndex(of: environment.name).map { $0 + 1 } ?? names.count + 1
     }
 
-    private var ownCardEnvironment: CardEnvironment {
+    var ownCardEnvironment: CardEnvironment {
         CardEnvironment(name: environmentName, isLocal: activeEnvironment == nil, state: ownHostState)
     }
 
@@ -1618,7 +1624,7 @@ final class WorkspaceStore {
         for shown in shownEnvironments where !wanted.contains(shown.environment) { hide(shown.environment) }
         for environment in wanted where environment?.name != activeEnvironment?.name
             && !shownEnvironments.contains(where: { $0.environment == environment }) {
-            let shown = ShownEnvironment(environment: environment, link: links.link(for: environment), scheduler: scheduler)
+            let shown = ShownEnvironment(environment: environment, link: links.link(for: environment), scheduler: scheduler, configStore: configStore)
             shownEnvironments.append(shown)
             startShowing(shown, connecting: true)
         }
@@ -1628,22 +1634,6 @@ final class WorkspaceStore {
     private func startShowing(_ shown: ShownEnvironment, connecting: Bool) {
         shown.onContentsChange = { [weak self] in self?.placeChosenOrder() }
         shown.start(connecting: connecting)
-        if connecting, shown.environment == nil { findLocalSessionPaths(through: shown.link) }
-    }
-
-    /// A request to a shown Local carries Local's SessionPaths from the local Config (ADR 0142), which only an App Window
-    /// on Local found until now. So a Local that is shown beside a Host's Location looks for them through its own link.
-    private func findLocalSessionPaths(through link: EnvironmentLink) {
-        let config = configStore.config
-        let roots = config.sessionRoots, aliases = config.sessionAliases
-        guard !roots.isEmpty else { return }
-        let arguments = SessionPathDiscovery.arguments(for: roots)
-        let configStore = self.configStore
-        Task {
-            guard let output = try? await link.sessionPathOutput(roots: roots, arguments: arguments) else { return }
-            let found = await Task.detached { SessionPathDiscovery.sessionPaths(in: output, roots: roots, aliases: aliases) }.value
-            configStore.updateSessionPaths(found, foundFor: config)
-        }
     }
 
     /// Takes the cards of `environment` off the Board, retires its link and closes its Terminal. When it is the
@@ -4921,7 +4911,7 @@ final class WorkspaceStore {
         switch action {
         case .newAppWindow: onNewAppWindow?()
         case .openSettings: onOpenSettings?()
-        case .newTopic: if link.features.contains(.topics) { presentNewTopic() }
+        case .newTopic: presentNewTopic()
         case .movePane: if link.features.contains(.topics) { presentMovePane(nil) }
         case .moveWindow: presentMoveWindow()
         case .moveSession: if link.features.contains(.topics) { presentMoveSession() }

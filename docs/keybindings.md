@@ -415,7 +415,9 @@ keybindings:
 Removed action names are not compatibility aliases. Unknown keys are reported
 as Config problems.
 
-⎋ and ⌘1–⌘5 (the Source buttons) are not configurable. With no results, ⌘C
+⎋, ⌘1–⌘5 (the Source buttons) and ⌥1–⌥9 (the machine buttons) are not configurable.
+The machine buttons show in the first step of New Topic and New Worktree while more than
+one Environment is shown. Move has no machine buttons, so its ⌥1–⌥3 stay as in the table. With no results, ⌘C
 copies the search text.
 
 ## Find bar keybindings

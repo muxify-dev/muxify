@@ -434,6 +434,11 @@ New Topic needs a title, as `muxify topic new` does. ↩ does nothing while the 
 spaces, and the note under the field says "Give the Topic a title." Rename Topic
 still takes a blank title, which makes an Untitled Topic.
 
+While more than one Environment is shown, New Topic and New Worktree have a button
+for each machine. The new thing goes to the selected one, which is Local when the
+palette opens. ⌥1–⌥9 select a machine, and the App Window goes to it after ↩. New
+Worktree lists the repositories of that machine's `sessions.paths`.
+
 An older Config can still have `topics.tags`. Tags are gone (ADR 0132), so that key is
 an unknown key: a Config problem with its line number. The rest of the Config loads.
 

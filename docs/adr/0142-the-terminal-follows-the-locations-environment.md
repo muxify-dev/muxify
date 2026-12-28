@@ -2,7 +2,7 @@
 
 Decided on 2026-12-19, at Gleb's request.
 
-> Follows [ADR-0141](0141-one-board-shows-the-cards-of-every-shown-environment.md) and changes [ADR-0010](0010-app-windows-use-their-environments-config.md), [ADR-0044](0044-an-app-window-has-one-location-and-an-intent-changes-it.md) and [ADR-0089](0089-the-mac-app-reaches-every-environment-through-one-environmentlink.md). Step 5 of one Board of the Topics of several Hosts on the Mac. With one Environment shown nothing changes. [ADR-0144](0144-the-environment-menu-shows-and-hides-each-environment-on-this-mac.md) lets the Environment menu show one.
+> Follows [ADR-0141](0141-one-board-shows-the-cards-of-every-shown-environment.md) and changes [ADR-0010](0010-app-windows-use-their-environments-config.md), [ADR-0044](0044-an-app-window-has-one-location-and-an-intent-changes-it.md) and [ADR-0089](0089-the-mac-app-reaches-every-environment-through-one-environmentlink.md). Step 5 of one Board of the Topics of several Hosts on the Mac. [ADR-0150](0150-a-placing-action-puts-the-new-thing-on-the-target.md) lets New Topic and New Worktree act on another Environment than the Active one. With one Environment shown nothing changes. [ADR-0144](0144-the-environment-menu-shows-and-hides-each-environment-on-this-mac.md) lets the Environment menu show one.
 
 The one Board lists the cards of every shown Environment, but a press on another Environment's card opened that Environment's App Window. The user wants one window: a press goes to that card in the same window, and the Terminal shows that Environment's Session.
 

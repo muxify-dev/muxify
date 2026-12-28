@@ -41,7 +41,8 @@ struct MenuCommand {
         return [
             item("New Muxify Window", keybinds.firstTrigger(for: .newAppWindow), action: newAppWindow),
             .separator,
-            item("New Topic…", keybinds.firstTrigger(for: .newTopic), enabled: topicsAvailable) { store?.presentNewTopic() },
+            item("New Topic…", keybinds.firstTrigger(for: .newTopic),
+                 enabled: store.map { $0.canPlace(.topics) && !$0.changingTopic } ?? false) { store?.presentNewTopic() },
             item("Move Pane…", keybinds.firstTrigger(for: .movePane), enabled: topicsAvailable && hasWindow) {
                 store?.presentMovePane(nil)
             },

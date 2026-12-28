@@ -282,7 +282,7 @@ extension CommandPalette {
             case .markRead: return store.canChangeRead(.read, in: store.currentReadTarget)
             case .markUnread: return store.canChangeRead(.unread, in: store.currentReadTarget)
             case .markAllRead: return store.canChangeRead(.read, in: .environment)
-            case .newTopic: return store.link.features.contains(.topics) && !store.changingTopic
+            case .newTopic: return store.canPlace(.topics) && !store.changingTopic
             case .movePane, .moveWindow, .moveSession: return canChangeTopics && store.selectedWindow != nil
             case .movePaneWithTab: return canChangeTopics && store.selectedWindow != nil && store.currentBrowser?.activeTab != nil
             case .addSession, .settleTopic: return canChangeTopics && hasOpenTopic
@@ -305,7 +305,9 @@ extension CommandPalette {
             case .installExtensions: return store.link.isOnThisMac
             // Only a build with an updater has it (UpdateFeed); its result shows on the Update Button.
             case .checkForUpdates: return UpdateModel.shared != nil
-            case .newWorktree: return !store.changingTopic && store.sessionPaths.contains { !$0.layout.worktrees.isEmpty }
+            case .newWorktree:
+                return !store.changingTopic && ([store.sessionPaths] + store.shownEnvironments.map(\.sessionPaths)).joined()
+                    .contains { !$0.layout.worktrees.isEmpty }
             case .removeWorktree: return !store.changingTopic
             case .nextSession, .previousSession, .nextTopic, .previousTopic:
                 guard let step = command.keybinding?.step else { return false }

@@ -14,11 +14,12 @@ final class RemoveWorktreeDraft {
 }
 
 extension CommandPalette {
-    /// New Worktree's first step: each checkout of a repository, with the repository of the current Pane first.
+    /// New Worktree's first step: each checkout of a repository on the Target, with the repository of the current Pane first.
     func newWorktreeRows(query: String, rules: PickRules) -> PickList<PaletteItem> {
-        guard let store else { return .empty }
-        let choices = store.sessionPathRows.map(\.choice).filter { $0.worktree != nil }
-        let current = store.selectedWindow.flatMap { window in SessionChoice.containing(store.folders.folder(window.path), in: store.sessionPaths) }
+        guard let store, let machine = placingMachine else { return .empty }
+        let choices = SessionChoice.launches(in: machine.sessionPaths).filter { $0.worktree != nil }
+        let selected = machine.environment.name == store.environmentName ? store.selectedWindow : nil
+        let current = selected.flatMap { window in SessionChoice.containing(store.folders.folder(window.path), in: store.sessionPaths) }
         func row(_ choice: SessionChoice) -> PickCandidate<PaletteItem> {
             PickCandidate(id: choice.id, kind: choice.isWorktree ? .worktree : .sessionPath, symbol: "□", title: choice.displayName,
                           fields: [.detail(choice.directory.path)] + choice.nameFields,
@@ -81,10 +82,10 @@ extension CommandPalette {
 
     /// The branches of New Worktree's start step, read with git on the Environment's machine.
     func loadNewWorktreeStarts(_ draft: WorktreeStartDraft) {
-        guard let store, let worktree = draft.choice.worktree else { return }
+        guard let store, let worktree = draft.choice.worktree, case .newWorktree(_, let machine) = draft.purpose else { return }
         let token = invocation
         Task {
-            let result = await store.newWorktreeStarts(from: worktree.folder.path)
+            let result = await store.newWorktreeStarts(from: worktree.folder.path, on: machine)
             guard self.invocation == token else { return }
             switch result {
             case .success(let starts): draft.starts = .ready(starts)

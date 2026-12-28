@@ -19,6 +19,14 @@ _Avoid_: remote Session, SSH session (when you mean the Environment)
 An Environment whose Topic cards the App Window's Board shows. Its show switch in the Environment menu shows or hides it in every App Window; this Mac keeps the switches, and the Config does not. Local can be hidden too, but the last Shown Environment stays shown. With no switch kept, only the Environment that the app opened at launch is shown. The Active Environment is always shown. See ADR-0144. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in grey at the start of its details line, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141. Hiding a Shown Environment closes the Terminal the App Window kept for it.
 _Avoid_: merged board, multi-host view, attached Environment (when you mean shown)
 
+**Target**:
+The Environment where a placing Action puts the new thing. It is Local when the Command Palette opens, also while the Location is on a Host, and the user can pick another Shown Environment in the Action's first step. The pick lasts until the Command Palette closes. See ADR-0150.
+_Avoid_: destination, default machine, Active Environment (when you mean where the new thing goes)
+
+**Placing Action**:
+An Action that makes a new thing on the Target: New Topic and New Worktree. After the Action, the App Window visits the Target. New Session in This Folder is not one, because it starts beside the selected Window. See ADR-0150.
+_Avoid_: create Action, remote Action
+
 **Order hold**:
 While more than one Environment is shown, the one Board keeps the order of the other Shown Environments while the user holds the modifiers of the card keys, while the Sidebar peek is open, and while a drag runs. A Host's order change then waits until they end: a card that comes, leaves or moves on a Host would shift the Hints and the cards under the user's eyes. A card's name, note and marks apply at once, and so does a change that the user makes on this Mac. See ADR-0141.
 _Avoid_: freeze, pause updates
@@ -576,7 +584,7 @@ _Avoid_: diff base, compare target, marked commit
 ### Configuration
 
 **Config**:
-The Muxify config file on a machine, with the Config Overrides it names merged on top: settings, in YAML sections, that control how Muxify itself behaves. An App Window uses the Config of its Active Environment's machine, or the local one when that machine has none. While more than one Environment is shown, it uses the local one, with the folders of the Active Environment's machine (Session Paths, Pick lists, the Muxify Worktrees' folder) from that machine's Config. It never holds what is open or shown now.
+The Muxify config file on a machine, with the Config Overrides it names merged on top: settings, in YAML sections, that control how Muxify itself behaves. An App Window uses the Config of its Active Environment's machine, or the local one when that machine has none. While more than one Environment is shown, it uses the local one, with the folders of the Active Environment's machine (Session Paths, Pick lists, the Muxify Worktrees' folder) from that machine's Config. A placing Action takes the folders of the Target's machine. It never holds what is open or shown now.
 _Avoid_: settings, preferences, Muxify settings
 
 **Config Override**:

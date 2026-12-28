@@ -169,7 +169,8 @@ final class HostEnvironmentLinkTests: XCTestCase {
         let ends = MasterEnds()
         let host = link(openMaster: { ends.opened($0) }) { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) }
         let shown = ShownEnvironment(environment: RemoteEnvironment(name: "box", host: "box", username: "user"),
-                                     link: host, scheduler: SystemScheduler.shared)
+                                     link: host, scheduler: SystemScheduler.shared,
+                                     configStore: ConfigStore(path: "/nonexistent/config.yaml"))
         shown.start()
         defer { shown.stop() }
         await eventually("no initial listing") { !shown.windows.isEmpty && shown.state.isLive }
