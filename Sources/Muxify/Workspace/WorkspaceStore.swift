@@ -4375,7 +4375,7 @@ final class WorkspaceStore {
         if let browser = browsers[windowID] { return browser }
         var stored = windows.first { $0.id == windowID }?.storedBrowser ?? StoredBrowser()
         if let shared = sharedTabs(in: windowID) { stored.tabs = shared }
-        let browser = Browser(windowID: windowID, stored: stored, discoversLocalServers: link.isOnThisMac, history: browserHistory,
+        let browser = Browser(windowID: windowID, stored: stored, host: link.isOnThisMac ? nil : environmentName, history: browserHistory,
                               scheduler: scheduler)
         let current = generation
         browser.topicID = { [weak self] in self?.windows.first { $0.id == windowID }?.topicID }

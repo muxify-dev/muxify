@@ -54,6 +54,18 @@ public enum TabURL {
         while key.hasSuffix("/") { key.removeLast() }
         return key
     }
+
+    /// The short name of a page that only the Window's own machine can load, such as `localhost:5173`, or the file's name
+    /// for a `file:` URL. On another machine the same URL is another page, or none. Nil for a page that has one address
+    /// everywhere.
+    public static func nameOnItsMachine(_ string: String) -> String? {
+        guard let components = URLComponents(string: string), let scheme = components.scheme?.lowercased() else { return nil }
+        if scheme == "file" { return URL(string: string)?.lastPathComponent }
+        guard ["http", "https"].contains(scheme), let host = components.host?.lowercased() else { return nil }
+        let bare = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard ["localhost", "127.0.0.1", "0.0.0.0", "::1"].contains(bare) || bare.hasSuffix(".localhost") else { return nil }
+        return (bare == "::1" ? "[::1]" : bare) + (components.port.map { ":\($0)" } ?? "")
+    }
 }
 
 /// Where a URL opened in a Browser goes. The app's Browser follows it for each open, and the CLI follows it

@@ -80,23 +80,23 @@ final class BrowserAgentService {
                 return .opened(describe(tab, in: browser))
             }
         case .eval(let script):
-            return await withTab(request, in: stores) { tab, _ in await tab.agentEval(script) }
+            return await withPage(request, in: stores) { tab in await tab.agentEval(script) }
         case .screenshot:
-            return await withTab(request, in: stores) { tab, _ in await tab.agentScreenshot() }
+            return await withPage(request, in: stores) { tab in await tab.agentScreenshot() }
         case .snapshot:
-            return await withTab(request, in: stores) { tab, _ in await tab.agentSnapshot() }
+            return await withPage(request, in: stores) { tab in await tab.agentSnapshot() }
         case .click(let ref):
-            return await withTab(request, in: stores) { tab, _ in await tab.agentAct("click(ref)", ["ref": ref], waitForLoad: true) }
+            return await withPage(request, in: stores) { tab in await tab.agentAct("click(ref)", ["ref": ref], waitForLoad: true) }
         case .fill(let ref, let text):
-            return await withTab(request, in: stores) { tab, _ in
+            return await withPage(request, in: stores) { tab in
                 await tab.agentAct("fill(ref, text)", ["ref": ref, "text": text], waitForLoad: false)
             }
         case .press(let key, let ref):
-            return await withTab(request, in: stores) { tab, _ in
+            return await withPage(request, in: stores) { tab in
                 await tab.agentAct("press(key, ref)", ["key": key, "ref": ref ?? NSNull()], waitForLoad: true)
             }
         case .wait(let condition, let timeout):
-            return await withTab(request, in: stores) { tab, _ in await tab.agentWait(for: condition, timeout: timeout) }
+            return await withPage(request, in: stores) { tab in await tab.agentWait(for: condition, timeout: timeout) }
         case .close:
             return await withTab(request, in: stores) { tab, browser in
                 browser.close(tab)
@@ -122,6 +122,16 @@ final class BrowserAgentService {
             return .failure("tmux Window \(request.window) has no Tab \(id). muxify browser tabs lists them.")
         }
         return await running(on: tab) { await command(tab, browser) }
+    }
+
+    /// `withTab` for a command that needs the Tab's page. A page that only the Host can load is not here.
+    private func withPage(_ request: BrowserAgentRequest, in stores: [WorkspaceStore],
+                          _ command: (BrowserTab) async -> BrowserAgentReply) async -> BrowserAgentReply {
+        await withTab(request, in: stores) { tab, _ in
+            guard let note = tab.note else { return await command(tab) }
+            return .failure("\(note.title), and the Mac that shows this Browser cannot load it. "
+                + "Give the Tab an address that the Mac can reach: muxify browser open --tab \(tab.id) <url>")
+        }
     }
 
     private func running(on tab: BrowserTab, _ command: () async -> BrowserAgentReply) async -> BrowserAgentReply {

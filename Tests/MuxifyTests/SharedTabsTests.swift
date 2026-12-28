@@ -8,9 +8,10 @@ import MuxifyTestSupport
 final class SharedTabsTests: XCTestCase {
     private func tab(_ url: String, _ title: String = "") -> WindowTab { WindowTab(id: UUID(), url: url, title: title) }
 
-    private func browser(_ tabs: [WindowTab], window: String = "@1", active: Int = 0, shown: PanelLayout.Shown = .both) -> Browser {
+    private func browser(_ tabs: [WindowTab], window: String = "@1", active: Int = 0, shown: PanelLayout.Shown = .both,
+                         host: String? = nil) -> Browser {
         let browser = Browser(windowID: window, stored: StoredBrowser(tabs: WindowTabs(tabs), view: BrowserView(
-            activeTab: tabs.isEmpty ? nil : tabs[active].id, layout: PanelLayout(shown: shown))))
+            activeTab: tabs.isEmpty ? nil : tabs[active].id, layout: PanelLayout(shown: shown))), host: host)
         addTeardownBlock { @MainActor in browser.tearDown() }
         return browser
     }
@@ -71,6 +72,34 @@ final class SharedTabsTests: XCTestCase {
         Browser.follow([(browser, WindowTabs([WindowTab(id: dead.id, url: "about:blank#alive", title: "")]))])
         XCTAssertEqual(browser.tabs[0].urlString, "about:blank#alive")
         XCTAssertFalse(browser.tabs[0].didNotLoad)
+    }
+
+    func testALocalhostTabOfAHostShowsTheNoteAndTakesTheNewAddress() throws {
+        let local = tab("http://localhost:5173/app", "Vite")
+        let browser = browser([local], host: "Home"), shown = browser.tabs[0]
+        XCTAssertEqual(shown.note?.title, "localhost:5173 is on Home")
+        XCTAssertNil(shown.webView.url, "this Mac loaded its own localhost")
+        XCTAssertFalse(shown.showsPage)
+        XCTAssertEqual(shown.displayTitle, "Vite")
+        Browser.follow([(browser, WindowTabs([WindowTab(id: local.id, url: "about:blank#tailscale", title: "")]))])
+        XCTAssertNil(shown.note)
+        XCTAssertEqual(shown.webView.url?.absoluteString, "about:blank#tailscale")
+        XCTAssertNil(self.browser([local]).tabs[0].note, "this Mac can load the localhost of its own Window")
+    }
+
+    func testALinkToTheHostsLocalhostShowsTheNoteAndBackShowsThePageAgain() async throws {
+        let first = tab("about:blank#first")
+        let browser = browser([first], host: "Home"), shown = browser.tabs[0]
+        await eventually("the first page did not load") { shown.webView.url != nil && !shown.webView.isLoading }
+        var edits: [TabEdit] = []
+        browser.onEdit = { edits.append($1) }
+        _ = try await shown.webView.evaluateJavaScript("location.href = 'http://127.0.0.1:5173/'; 0")
+        await eventually("the link did not show the note") { shown.note?.title == "127.0.0.1:5173 is on Home" }
+        XCTAssertEqual(edits, [.navigate(first.id, url: "http://127.0.0.1:5173/", title: "")])
+        XCTAssertTrue(shown.canGoBack)
+        shown.goBack()
+        XCTAssertNil(shown.note)
+        XCTAssertEqual(shown.urlString, "about:blank#first")
     }
 
     func testATabThatAnotherClientMovedKeepsItsPageInTheOtherBrowser() throws {

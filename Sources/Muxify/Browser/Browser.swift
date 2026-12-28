@@ -12,8 +12,8 @@ final class Browser {
     enum FocusRequest { case addressBar, page }
 
     let windowID: String
-    /// The local scanner must never use a remote Window ID against local tmux.
-    let discoversLocalServers: Bool
+    /// The Host of the Window. Nil for a Window of this Mac, the only one whose dev servers the local scanner may look for.
+    let host: String?
     /// The shared Tabs in their order, with the Tabs that only this Mac has between them: an empty one, and one whose
     /// address no Window can hold.
     private(set) var tabs: [BrowserTab] = []
@@ -49,11 +49,11 @@ final class Browser {
     /// The clock of its Tabs' page waits.
     private let scheduler: any Scheduler
 
-    init(windowID: String, stored: StoredBrowser, discoversLocalServers: Bool = true, history: BrowserHistory = .shared,
+    init(windowID: String, stored: StoredBrowser, host: String? = nil, history: BrowserHistory = .shared,
          scheduler: any Scheduler = SystemScheduler.shared) {
         self.windowID = windowID
         self.scheduler = scheduler
-        self.discoversLocalServers = discoversLocalServers
+        self.host = host
         self.history = history
         layout = stored.view.layout
         followed = stored.tabs
@@ -402,14 +402,14 @@ final class Browser {
     }
 
     private func makeTab(_ url: URL?) -> BrowserTab {
-        let tab = BrowserTab(url: url, scheduler: scheduler)
+        let tab = BrowserTab(url: url, host: host, scheduler: scheduler)
         bind(tab)
         return tab
     }
 
     private func makeTab(_ shared: WindowTab, interactionState: Any? = nil) -> BrowserTab {
         let tab = BrowserTab(id: shared.id, url: shared.url == "about:blank" ? nil : URL(string: shared.url), title: shared.title,
-                             interactionState: interactionState, restored: true, scheduler: scheduler)
+                             host: host, interactionState: interactionState, restored: true, scheduler: scheduler)
         bind(tab)
         return tab
     }

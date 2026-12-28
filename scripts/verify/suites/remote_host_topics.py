@@ -14,6 +14,8 @@ tmux server, with the Host's environment, as an Agent there does.
 The Host's `TMPDIR` is `remote-tmp`: a dropped file is pasted as its path on the Host through the Host Server's `upload`.
 """
 
+import functools
+import http.server
 import json
 import os
 import pathlib
@@ -21,6 +23,7 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 import unittest
 
 from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e
@@ -42,6 +45,10 @@ try:
 finally:
     termios.tcsetattr(0, termios.TCSANOW, old)
 '''
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args): pass
 
 
 class RemoteHostTopics(unittest.TestCase):
@@ -200,14 +207,31 @@ exec /bin/sh -c "$command"
         page = self.s.root/'host-page.html'
         page.write_text('<!doctype html><html><head><meta charset="utf-8"><title>Host fixture</title></head><body>Host</body></html>\n')
         window, pane = self.row_window('agent')
+        self.agent_ok(pane, 'window', 'open')
+        wait(lambda: [window] == [shown for shown, in self.s.terminal_clients('#{window_id}')],
+             'the Remote App Window does not show the Window of the Host Pane', seconds=20)
         before = self.s.driver('responder')['responders']
 
+        # A file of the Host is not on the Mac: the Tab says so, and takes an address that the Mac can reach. The Host is
+        # this machine, so that address is one that Muxify does not know as this machine's own.
         tab = json.loads(self.agent_ok(pane, 'browser', 'open', '--json', page.as_uri()))
-        self.assertEqual((tab['url'], tab['title']), (page.as_uri(), 'Host fixture'), 'open returns after the page loaded')
+        self.assertEqual(tab['url'], page.as_uri())
+        snapshot = self.agent_muxify(pane, 'browser', 'snapshot')
+        self.assertNotEqual(snapshot.returncode, 0, 'the Mac loaded a page of the Host')
+        self.assertIn('host-page.html is on Fixture', snapshot.stderr)
+        self.s.wait_rows(lambda rs: self.s.has('browser-host-note', rs), 'the Browser does not say that the page is on the Host')
+        server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), functools.partial(QuietHandler, directory=str(page.parent)))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        reachable = 'http://[::ffff:127.0.0.1]:%d/%s' % (server.server_port, page.name)
+        changed = json.loads(self.agent_ok(pane, 'browser', 'open', '--json', '--tab', tab['id'], reachable))
+        self.assertEqual((changed['id'], changed['title']), (tab['id'], 'Host fixture'), 'open returns after the page loaded')
+        self.s.wait_rows(lambda rs: not self.s.has('browser-host-note', rs), 'the note stays over the page')
         tabs = json.loads(self.agent_ok(pane, 'browser', 'tabs', '--json'))
         self.assertEqual([(t['id'], t['active']) for t in tabs], [(tab['id'], True)])
         # The Remote App Window's Browser of that Window keeps the Tab on the Host's tmux Window.
-        wait(lambda: self.s.tmux('show-options', '-wqv', '-t', window, '@muxify_tabs').split() == [page.as_uri()],
+        wait(lambda: self.s.tmux('show-options', '-wqv', '-t', window, '@muxify_tabs').split() == [changed['url']],
              'the Remote App Window\'s Browser does not keep the Tab that the Host Pane opened')
         self.assertEqual(self.s.driver('responder')['responders'], before, 'a Browser command from the Host moved the focus')
 

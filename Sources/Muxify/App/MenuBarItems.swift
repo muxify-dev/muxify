@@ -116,6 +116,7 @@ struct MenuCommand {
     var browser: [MenuBarItem] {
         let store = self.store
         let activeTabHasPage = store?.currentBrowser?.activeTab?.hasPage == true
+        let activeTabShowsPage = store?.currentBrowser?.activeTab?.showsPage == true
         let hasBrowser = store?.currentBrowser != nil
         return [
             item(store?.panelLayout.shows(.browser) == true ? "Hide Browser" : "Show Browser", keybinds.firstTrigger(for: .toggleBrowser),
@@ -133,11 +134,11 @@ struct MenuCommand {
                 store?.browserCommand(opensBrowser: true) { _ in store?.focusAddressBar() }
             },
             .separator,
-            item("Find…", keybinds.firstTrigger(for: .findInPage), enabled: activeTabHasPage) {
+            item("Find…", keybinds.firstTrigger(for: .findInPage), enabled: activeTabShowsPage) {
                 store?.browserCommand { $0.activeTab?.showFind() }
             },
-            item("Find Next", enabled: activeTabHasPage) { store?.browserCommand { $0.activeTab?.findNext() } },
-            item("Find Previous", enabled: activeTabHasPage) { store?.browserCommand { $0.activeTab?.findPrevious() } },
+            item("Find Next", enabled: activeTabShowsPage) { store?.browserCommand { $0.activeTab?.findNext() } },
+            item("Find Previous", enabled: activeTabShowsPage) { store?.browserCommand { $0.activeTab?.findPrevious() } },
             .separator,
             item("Close Tab", keybinds.firstTrigger(for: .closeTab)) { store?.browserCommand { $0.closeActiveTab() } },
             item("Close Other Tabs", enabled: (store?.currentBrowser?.tabs.count ?? 0) > 1) { store?.currentBrowser?.closeOtherTabs() },
@@ -157,7 +158,7 @@ struct MenuCommand {
                 store?.browserCommand { $0.activeTab?.copyURL() }
             },
             item("Show Developer Tools", KeyTrigger(modifiers: [.command, .option], key: .character("i")),
-                 enabled: store?.panelLayout.shows(.browser) == true && activeTabHasPage) {
+                 enabled: store?.panelLayout.shows(.browser) == true && activeTabShowsPage) {
                 store?.browserCommand { $0.activeTab?.showDeveloperTools() }
             },
             .separator,

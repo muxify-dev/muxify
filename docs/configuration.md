@@ -149,7 +149,10 @@ running; dropped connections reconnect automatically. Muxify remembers the last
 focused Environment. It starts no Session on the remote machine by itself: see
 [Start a Session](#start-a-session).
 
-The Browser stays local: use reachable URLs, such as Tailscale URLs. There is
+The Browser stays local: use reachable URLs, such as Tailscale URLs. A Tab with
+the Host's `localhost` or a file on it shows "localhost:5173 is on Home" in place
+of the page. To give the Tab another address, type it in the address field or run
+`muxify browser open --tab <id> <url>` on the Host. There is
 no port forwarding or remote dev-server discovery; Reveal in Finder is disabled.
 Install [Agent Extensions](../extensions/README.md#install) manually on the remote.
 

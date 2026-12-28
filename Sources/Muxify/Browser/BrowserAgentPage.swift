@@ -20,8 +20,9 @@ extension BrowserTab {
     /// Waits until the page has loaded: no load runs, the document is complete, and no navigation has started,
     /// committed or finished for 400 ms, counted from the call at the earliest. The quiet time catches a page that
     /// goes on to another page with JavaScript after its load, and a click whose navigation starts a moment later.
-    /// False when `timeout` ends first.
+    /// False when `timeout` ends first, and at once for a page that only the Host can load.
     func agentWaitForLoad(timeout: TimeInterval) async -> Bool {
+        guard note == nil else { return false }
         let webView = agentWebView
         let start = scheduler.now
         let deadline = start.addingTimeInterval(timeout)
