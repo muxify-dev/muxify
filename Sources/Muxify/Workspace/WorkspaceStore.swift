@@ -1481,8 +1481,7 @@ final class WorkspaceStore {
 
     private func buildBoard() -> BoardModel {
         var config = self.config
-        // Topic records and SessionPaths are on this Mac; a Remote App Window shows Sessions only.
-        if !link.features.contains(.topics) { config.sidebar.board = false }
+        if !showsBoardLayout { config.sidebar.board = false }
         return BoardModel(records: records, benchLine: benchLine?.place, boardSessions: boardSessions, windows: windows, config: config,
                            selection: topicSelection, location: location, mode: chosenSidebarMode, groups: topicGroups, benchShown: benchShown,
                            benchPeek: benchPeek, agents: agents,
@@ -2073,9 +2072,11 @@ final class WorkspaceStore {
     /// The Sidebar mode that the user chose, as the Config allows it. The held peek does not change it, so the rail
     /// that the held peek opened from stays.
     private var chosenShownMode: SidebarMode { shownMode(chosen: sidebarMode) }
+    /// Keep the chosen width while the Host connects. Only a Sessions-only link forces the Sessions layout.
+    private var showsBoardLayout: Bool { link.awaitingHostServer || link.features.contains(.topics) }
     private func shownMode(chosen: SidebarMode) -> SidebarMode {
         var sidebar = configStore.config.sidebar
-        if !link.features.contains(.topics) { sidebar.board = false }
+        if !showsBoardLayout { sidebar.board = false }
         return sidebar.shownMode(chosen: chosen)
     }
     /// The held peek shows the Board in both modes, and its keys go to the Board's cards. It reads the peek only in
@@ -2843,8 +2844,10 @@ final class WorkspaceStore {
             // The SessionPaths are looked for too, so Start a Session… lists them once no Session is left.
             if connecting {
                 reloadEnvironmentConfig(findingSessionPaths: true)
-                // The machine's own `muxify`, for the phone and its Agents. Nothing waits for it.
-                link.installHostCLI(environmentName: environmentName)
+                // Native Panes can already have started the server when the SSH master opened.
+                if !link.publishesChanges, topicsUnavailableReason == nil {
+                    link.installHostCLI(environmentName: environmentName)
+                }
             }
             environmentStatus = "Connected to \(environmentName)"
             reconnectAttempt = 0
@@ -3362,9 +3365,16 @@ final class WorkspaceStore {
         let tty = clientTTY ?? (link.isOnThisMac ? terminalTTY : nil)
         let client = snapshot?.clients.first { $0.name == tty }
         // The Host can still list the old Window after the control Client confirmed the pick.
-        let confirmed = (terminal as? NativePanes)?.confirmedClientWindow
-        let ownWindow = confirmed.flatMap { id in windows.contains { $0.id == id.rawValue } ? id : nil }
-            ?? client.flatMap { WindowID(rawValue: $0.windowID) }
+        let native = terminal as? NativePanes
+        let ownWindow: WindowID?
+        if let confirmed = native?.confirmedClientWindow, windows.contains(where: { $0.id == confirmed.rawValue }) {
+            ownWindow = confirmed
+        } else if native?.isSwitching == true, native?.confirmedClientWindow != nil {
+            // The new Session may be missing from an older Host inventory.
+            ownWindow = nil
+        } else {
+            ownWindow = client.flatMap { WindowID(rawValue: $0.windowID) }
+        }
         return Router.Facts(windows: windows, ownClientWindow: ownWindow,
                             records: records, entryWindows: entries, boardSessions: Set(boardSessions.map(\.id)),
                             hasTerminal: terminalRuns,
@@ -4585,6 +4595,7 @@ final class WorkspaceStore {
 
     /// Why the shown Sidebar mode cannot change, or nil when it can. Reads only the Config, as `shownSidebarMode` does.
     var sidebarModeSwitchRefusal: String? {
+        if link.awaitingHostServer { return "Connecting to \(environmentName)…" }
         if !link.features.contains(.topics) { return topicsUnavailableNote ?? "A Remote App Window shows only Sessions" }
         let sidebar = configStore.config.sidebar
         if !sidebar.board { return "sidebar.board is off in the Config" }

@@ -317,11 +317,14 @@ exec /bin/sh -c "$command"
         recorder = self.s.root/'record.py'
         recorder.write_text(RECORDER)
         output, ready = self.s.root/'dropped.input', self.s.root/'dropped.ready'
-        _, pane = self.row_window('dropped', shlex.join([sys.executable, str(recorder), str(output), str(ready)]))
+        window, pane = self.row_window('dropped', shlex.join([sys.executable, str(recorder), str(output), str(ready)]))
         wait(ready.exists, 'the Pane recorder did not start')
         tty = self.own_client_tty()
         self.s.tmux('switch-client', '-c', tty, '-t', pane)
         wait(lambda: self.s.tmux('display-message', '-p', '-c', tty, '#{pane_id}') == pane, 'the Client did not move to the recorder')
+        # A drop needs the Surface of the new Window. The Client moves before Desktop draws it.
+        self.s.wait_rows(lambda rs: self.s.row('topic-window-' + window, rs).get('accessibilityValue') == 'selected',
+                         'the Remote App Window did not select the recorder')
         source = self.s.root/"Dropped ' $(file).bin"
         content = bytes(range(256)) * 1024
         source.write_bytes(content)
@@ -344,7 +347,10 @@ exec /bin/sh -c "$command"
         def note(rs):
             row = self.s.row('topics-unavailable', rs)
             return (row.get('accessibilityLabel', '') + row.get('accessibilityValue', '')) == expected
-        rs = self.s.wait_rows(note, 'the Sidebar does not say why Topics are unavailable', seconds=30)
+        # The Host can refuse Topics before the Terminal lists its Sessions.
+        def sessions_only(rs):
+            return note(rs) and any(key.startswith('session-window-') for key in self.s.ids(rs))
+        rs = self.s.wait_rows(sessions_only, 'the Sidebar did not show the Sessions and why Topics are unavailable', seconds=30)
         self.assertFalse(self.s.has('topic-' + self.before_launch, rs), 'a Sessions-only window shows a Topic')
         self.assertTrue(any(r.get('accessibilityIdentifier', '').startswith('session-window-') for r in rs),
                         'a Sessions-only window shows no Session')

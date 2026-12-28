@@ -286,6 +286,24 @@ final class AppWindowsTests: XCTestCase {
         }
     }
 
+    @MainActor func testAConnectingHostShowsTheRailOfTheChosenModeBeforeItSendsItsFirstCard() throws {
+        try withWindows { windows, path in
+            defaults.set(true, forKey: "sidebarRailTopics")
+            defaults.set(false, forKey: "sidebarRailSessions")
+            defaults.set(SidebarMode.sessions.rawValue, forKey: "sidebarWorkView")
+            let remote = windows.store(for: AppWindowRequest(environmentName: "Home"))
+            XCTAssertEqual(remote.shownSidebarMode, .sessions)
+            XCTAssertFalse(remote.sidebarRailShown)
+            try (Self.config + "\nsidebar:\n  sessions: false\n").write(toFile: path, atomically: true, encoding: .utf8)
+            windows.configStore.reload()
+            let board = windows.store(for: AppWindowRequest(environmentName: "Home"))
+            XCTAssertEqual(board.shownSidebarMode, .board)
+            XCTAssertEqual(board.board.mode, .board)
+            XCTAssertTrue(board.sidebarRailShown)
+            XCTAssertFalse(board.palette.commands.contains(.newTopic))
+        }
+    }
+
     @MainActor func testSidebarModeSwitchFlipsTheShownModeShowsAHiddenSidebarAndExplainsARemoteAppWindow() throws {
         try withWindows { windows, _ in
             let local = windows.store(for: AppWindowRequest())
@@ -304,10 +322,10 @@ final class AppWindowsTests: XCTestCase {
             XCTAssertNil(local.pills.shown)
 
             let remote = windows.store(for: AppWindowRequest(environmentName: "Home"))
-            XCTAssertEqual(remote.shownSidebarMode, .sessions)
+            XCTAssertEqual(remote.shownSidebarMode, .board)
             XCTAssertNotNil(remote.sidebarModeSwitchRefusal)
             remote.perform(.toggleSidebarMode)
-            XCTAssertEqual(remote.shownSidebarMode, .sessions)
+            XCTAssertEqual(remote.shownSidebarMode, .board)
             let pill = try XCTUnwrap(remote.pills.shown)
             XCTAssertEqual(pill.kind, .explanation)
             XCTAssertEqual(pill.value, remote.sidebarModeSwitchRefusal)

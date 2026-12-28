@@ -16,6 +16,7 @@ final class TmuxPaneSource: PaneSource {
     private static let keysSubscription = "muxify-keys"
 
     private(set) var limits: PaneSourceLimits = []
+    var onMasterReady: () -> Void = {}
     var onReconnect: () -> Void = {}
     var onEvent: (PaneSourceEvent) -> Void = { _ in }
 
@@ -538,6 +539,7 @@ final class TmuxPaneSource: PaneSource {
             }.value
             guard let self, !isFinished, token == clients else { return }
             if let failure { return connectAgain(reason: failure, cause: Self.cause(failure)) }
+            onMasterReady()
             attach(token)
         }
     }
@@ -912,7 +914,10 @@ final class TmuxPaneSource: PaneSource {
             if !isUp { log("Client \(clients) shows Window \(target)") }
             failures = 0
             let wasDown = isDown
+            let followedInitialPick = !isUp && !moves
             link = .up
+            // A Client move between readPickedWindow and this layout came before follow could run.
+            if followedInitialPick { follow() }
             if wasDown { react(.opened) }
             if wasDown {
                 resume(marks)

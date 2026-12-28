@@ -549,6 +549,26 @@ final class HostEnvironmentLinkTests: XCTestCase {
         await eventually("a window that stopped consuming @muxify_open left its socket") { option().isEmpty }
     }
 
+    func testNativePanesStartTheHostServerWhenTheMasterOpensWithoutWaitingForAClientRead() async throws {
+        let paths = paths!, tmux = tmux!
+        let inner = FakeEnvironmentLink(isOnThisMac: false, features: [])
+        let panes = TmuxPaneSource(invocation: tmux.invocation, open: {})
+        defer { panes.close() }
+        inner.panes = panes
+        let host = link(inner: inner) { _ in HostServerContext(paths: paths, tmux: tmux, config: { Config() }) }
+        try host.connect()
+        defer { _ = host.sessionsOnlyLink() }
+        let source = try XCTUnwrap(host.paneSource(scheduler: SystemScheduler.shared))
+        XCTAssertTrue(host.awaitingHostServer)
+        source.show(nil, columns: 120, rows: 40)
+        await eventually("the master opened but the Board never arrived") { host.features.contains(.topics) }
+        XCTAssertFalse(host.awaitingHostServer)
+        XCTAssertThrowsError(try host.snapshotNow(), "the Board can arrive before the Client marker") {
+            XCTAssertEqual($0 as? TmuxError, .notReady)
+        }
+        XCTAssertEqual(servers.count, 1)
+    }
+
     func testARemoteSplitGoesOverTheNativeClientEvenWithoutAHostServer() async throws {
         let inner = FakeEnvironmentLink(isOnThisMac: false, features: [])
         let panes = TmuxPaneSource(invocation: tmux.invocation)

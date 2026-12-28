@@ -102,6 +102,8 @@ final class NativeWindowStoreTests: NativePanesTestCase {
 
         // A tmux binding really moves the Client back. No further inventory change follows.
         source.onEvent(.windowChanged(first))
+        app.link.send(.snapshot(inventory))
+        XCTAssertEqual(app.store.board.activeTopic, .topic("first"), "a read before the layout must follow the Client")
         try layout(0)
         await eventually("the Sidebar did not follow tmux") { self.app.store.board.activeTopic == .topic("first") }
     }
