@@ -219,7 +219,7 @@ final class OneBoardStoreTests: XCTestCase {
         link.send(.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 8).rawValue), record("d", key: SortKey(legacyOrder: 10).rawValue)],
                                         benchLine: BenchLinePlace(order: 9, sortKey: SortKey(legacyOrder: 9)))))
         XCTAssertEqual(app.board, ["a", "c", "b on Hetzner", "bench line", "d on Hetzner"])
-        app.store.createTopic(title: "New")
+        app.store.createTopic(title: "New", on: "Local")
         await app.until("the new Topic is not there") { app.store.records.contains { $0.title == "New" } }
         let new = try XCTUnwrap(app.store.records.first { $0.title == "New" }?.id)
         XCTAssertEqual(app.board, ["a", "c", "b on Hetzner", new, "bench line", "d on Hetzner"])

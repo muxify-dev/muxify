@@ -252,9 +252,13 @@ final class FakeEnvironmentLink: EnvironmentLink {
     /// What each request answers when the link has no service.
     var requestAnswer: (EnvironmentRequest) -> EnvironmentResponse = { _ in .changed(TopicChange(topicID: nil)) }
 
+    /// What every request fails with, in place of its run.
+    var failsRequests: TopicFailure?
+
     /// Runs the request in the store's service when the link has one, on the main thread; else answers `requestAnswer`.
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
         requests.append(request)
+        if let failsRequests { return .failed(failsRequests) }
         if let local {
             services.append(local)
             return local.handle(request, client: client)

@@ -49,11 +49,11 @@ final class PaletteWorktreeTests: XCTestCase {
         let store = store()
         let game = SessionPath(path: "/work/game", name: "game", layout: .plainRepository([Worktree(path: "/work/game", branch: "main")]))
         let choice = SessionChoice(sessionPath: game, worktree: game.layout.worktrees[0])
-        store.palette.begin(.text(.worktreeName(choice)))
+        store.palette.begin(.text(.worktreeName(choice, on: store.environmentName)))
         XCTAssertFalse(store.palette.canAccept, "a Worktree needs a name")
         store.palette.query = " fix "
         store.palette.accept(.accept)
-        guard case .worktreeStart(let draft)? = store.palette.flow, case .newWorktree(let name) = draft.purpose else {
+        guard case .worktreeStart(let draft)? = store.palette.flow, case .newWorktree(let name, _) = draft.purpose else {
             return XCTFail("\(String(describing: store.palette.flow))")
         }
         XCTAssertEqual(name, "fix")

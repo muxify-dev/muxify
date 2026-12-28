@@ -1,11 +1,13 @@
 import MuxifyCore
 
 // New Worktree and Remove Worktree: Muxify Worktrees with no Topic, on the Environment the App Window shows (ADR 0062).
+// New Worktree can go to another shown one (ADR 0150).
 extension WorkspaceStore {
     func presentNewWorktree(keepingHistory: Bool = false) {
         guard !changingTopic else { return }
         palette.begin(.newWorktree, keepingHistory: keepingHistory)
         refreshSessionPaths()
+        shownEnvironments.forEach { $0.refreshSessionPaths() }
     }
 
     func presentRemoveWorktree(keepingHistory: Bool = false) {
@@ -23,9 +25,9 @@ extension WorkspaceStore {
     }
 
     /// The Worktree `name` from the checkout of `choice`, and a No Topic Session in it that the App Window shows.
-    func createWorktree(from choice: SessionChoice, name: String, start: WorktreeStart) {
+    func createWorktree(from choice: SessionChoice, name: String, start: WorktreeStart, on machine: String) {
         guard let worktree = choice.worktree else { return }
-        perform(EnvironmentRequest(.createWorktree(name: name, from: worktree.folder.path, start: start, open: true)))
+        place(.createWorktree(name: name, from: worktree.folder.path, start: start, open: true), as: .worktree, on: machine)
     }
 
     /// Every Muxify Worktree of the Environment, read where its records are.
@@ -40,8 +42,12 @@ extension WorkspaceStore {
         }
     }
 
-    /// New Worktree's start choices from the checkout at `folder`, read with git on the Environment's machine.
-    func newWorktreeStarts(from folder: String) async -> Result<[WorktreeStartChoice], TopicFailure> {
+    /// New Worktree's start choices from the checkout at `folder`, read with git on `machine`, nil for the Active
+    /// Environment.
+    func newWorktreeStarts(from folder: String, on machine: String? = nil) async -> Result<[WorktreeStartChoice], TopicFailure> {
+        if let shown = shownEnvironments.first(where: { $0.name == machine }) {
+            return await shown.link.worktreeStarts(from: folder, local: service(of: shown)) ?? .failure(Self.notConnected)
+        }
         if let refusal = worktreesRefusalFailure { return .failure(refusal) }
         return await link.worktreeStarts(from: folder, local: environmentService()) ?? .failure(Self.notConnected)
     }

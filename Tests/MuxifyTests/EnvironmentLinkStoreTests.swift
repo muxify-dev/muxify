@@ -278,7 +278,8 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         let tmux = FakeTmux()
         _ = tmux.newSession("app")
         let link = FakeEnvironmentLink(isOnThisMac: false, tmux: tmux)
-        let shown = ShownEnvironment(environment: box, link: link, scheduler: VirtualScheduler())
+        let shown = ShownEnvironment(environment: box, link: link, scheduler: VirtualScheduler(),
+                                     configStore: ConfigStore(path: "/nonexistent/config.yaml"))
         shown.start()
         defer { shown.stop() }
         eventually("the shown Environment does not show the Session") { shown.windows.count == 1 }

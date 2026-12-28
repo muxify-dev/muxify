@@ -140,6 +140,17 @@ struct SpotlightPalette: View {
 
     @ViewBuilder private func flowControls(_ selected: PickRow<PaletteItem>?) -> some View {
         HStack(spacing: 8) {
+            let machines = palette.machineButtons, target = palette.placingMachine?.environment.name
+            ForEach(Array(machines.enumerated()), id: \.element.environment.name) { index, machine in
+                let environment = machine.environment, isTarget = environment.name == target
+                let marks = (isTarget ? "✓ " : "") + (environment.state.isWarning ? "⚠ " : "")
+                Button(marks + environment.name + " ⌥\(index + 1)") { palette.pickMachine(index) }
+                    .buttonStyle(.bordered)
+                    .tint(isTarget ? .accentColor : .secondary)
+                    .accessibilityLabel(environment.name + environment.state.spoken)
+                    .accessibilityIdentifier("palette-machine-" + environment.name)
+                    .accessibilityValue(isTarget ? "on" : "off")
+            }
             if case .move(let draft) = palette.flow {
                 ForEach(Array(MoveDraft.Scope.allCases.enumerated()), id: \.element) { index, scope in
                     Button(controlTitle(scope.rawValue, [.choosePane, .chooseWindow, .chooseSession][index])) { palette.changeMoveScope(scope) }

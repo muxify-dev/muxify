@@ -23,8 +23,8 @@ enum PaletteText {
     case renameWindow(TmuxWindow)
     /// The Session of this Window.
     case renameSession(TmuxWindow)
-    /// New Worktree: the name of the Worktree from this checkout.
-    case worktreeName(SessionChoice)
+    /// New Worktree: the name of the Worktree from this checkout, on the machine of that name.
+    case worktreeName(SessionChoice, on: String)
     /// Forget Settled Older Than…: a whole number of days. The confirm step lists the Topics it forgets.
     case forgetSettledDays
 }
@@ -98,8 +98,8 @@ final class WorktreeStartDraft {
         case addSession(TopicRecord)
         /// New Window in…: the same Session on a new Worktree, whose first Window is the new one.
         case newWindowIn(TopicRecord)
-        /// A Muxify Worktree with this name, and a No Topic Session in it.
-        case newWorktree(name: String)
+        /// A Muxify Worktree with this name on the machine `on`, and a No Topic Session in it.
+        case newWorktree(name: String, on: String)
     }
     let purpose: Purpose
     let choice: SessionChoice
@@ -110,8 +110,8 @@ final class WorktreeStartDraft {
         self.choice = choice
     }
 
-    init(newWorktree name: String, choice: SessionChoice) {
-        purpose = .newWorktree(name: name)
+    init(newWorktree name: String, choice: SessionChoice, on machine: String) {
+        purpose = .newWorktree(name: name, on: machine)
         self.choice = choice
     }
 }
@@ -232,7 +232,8 @@ extension CommandPalette {
     /// The step's path. With several Environments shown, a step that acts on its Host starts with its name.
     var breadcrumb: String? {
         guard let flow else { return nil }
-        let host = flow.actsInOwnEnvironment ? store?.board.cardEnvironment?.shownName : nil
+        let own = flow.actsInOwnEnvironment ? store?.board.cardEnvironment : nil
+        let host = (own == nil ? nil : placingMachine?.environment ?? own)?.shownName
         return [host, path(of: flow)].compactMap { $0 }.joined(separator: " · ")
     }
 
@@ -245,7 +246,7 @@ extension CommandPalette {
             switch draft.purpose {
             case .addSession(let topic): return "\(topicTitle(topic)) › Add a Session › \(draft.choice.displayName) › New Worktree from"
             case .newWindowIn(let topic): return "\(topicTitle(topic)) › New Window in › \(draft.choice.displayName) › New Worktree from"
-            case .newWorktree(let name): return "New Worktree › \(draft.choice.displayName) › \(name) from"
+            case .newWorktree(let name, _): return "New Worktree › \(draft.choice.displayName) › \(name) from"
             }
         case .newWorktree: return "New Worktree"
         case .removeWorktree: return "Remove Worktree"
@@ -255,7 +256,7 @@ extension CommandPalette {
             case .addSession(let topic): return "\(topicTitle(topic)) › Add a Session › New Folder “\(draft.name)”"
             case .startSession: return "Start a Session › New Folder “\(draft.name)”"
             }
-        case .text(.worktreeName(let choice)): return "New Worktree › \(choice.displayName)"
+        case .text(.worktreeName(let choice, _)): return "New Worktree › \(choice.displayName)"
         case .check(let draft): return "\(draft.action.title) › Check"
         case .order(let draft): return "Choose Unbenched › Position \(draft.position)"
         case .replaceFromBench(let card): return "\(cardTitle(card)) › Replace from Bench"
@@ -286,9 +287,10 @@ extension CommandPalette {
             guard case .command(let command)? = selected(in: results)?.pick.payload?.ref, let title = command.commandReturnTitle else { return nil }
             return "↩ Run · ⌘↩ " + title
         }
+        if let placingNote { return placingNote }
         switch flow {
         case .move(let draft) where draft.resolution == .loading: return "Reading the active Pane…"
-        case .text(.newTopic): return store.newTopicFailure ?? "Makes an empty Topic. Its first Session comes next."
+        case .text(.newTopic): return "Makes an empty Topic. Its first Session comes next."
         case .text(.renameTopic): return "Leave it blank for an Untitled Topic."
         case .text(.topicNote): return "Leave it blank to clear the Note."
         case .worktreeStart(let draft):
@@ -296,7 +298,7 @@ extension CommandPalette {
             case .loading: return "Reading the branches…"
             case .failed(let message): return message
             case .ready:
-                if case .newWorktree(let name) = draft.purpose {
+                if case .newWorktree(let name, _) = draft.purpose {
                     return "HEAD or a ref starts the branch \(name), or checks it out when it exists. Removing the Worktree keeps the branch."
                 }
                 return "HEAD or a ref starts a new branch. Check out uses the branch, and Settle never deletes it."
@@ -357,7 +359,7 @@ extension CommandPalette {
     }
 
     var canAccept: Bool {
-        guard store?.changingTopic != true else { return false }
+        guard store?.changingTopic != true, !isPlacing, placingRefusal == nil else { return false }
         if case .newFolder = flow, store?.isMakingFolder == true { return false }
         if case .move(let draft) = flow, draft.resolution == .loading { return false }
         if case .confirm(let draft) = flow {
@@ -679,7 +681,7 @@ extension CommandPalette {
     }
 
     func accept(_ choice: PaletteChoice) {
-        guard let store, let flow, !store.changingTopic else { return }
+        guard let store, let flow, !store.changingTopic, !isPlacing, placingRefusal == nil else { return }
         switch (flow, choice) {
         case (.move(var draft), .move(let destination)):
             guard draft.resolution == .ready else { return }
@@ -728,10 +730,11 @@ extension CommandPalette {
         case (.worktreeStart(let draft), .worktreeStart(let start)):
             switch draft.purpose {
             case .addSession(let topic), .newWindowIn(let topic): store.addSession(draft.choice, toTopic: topic.id, newWorktree: start)
-            case .newWorktree(let name): store.createWorktree(from: draft.choice, name: name, start: start)
+            case .newWorktree(let name, let machine): store.createWorktree(from: draft.choice, name: name, start: start, on: machine)
             }
         case (.newWorktree, .sessionPath(let choice)):
-            begin(.text(.worktreeName(choice)), keepingHistory: true)
+            guard let machine = placingMachine else { return }
+            begin(.text(.worktreeName(choice, on: machine.environment.name)), keepingHistory: true)
         case (.removeWorktree(let list), .muxifyWorktree(let id)):
             guard case .ready(let worktrees) = list.rows, let worktree = worktrees.first(where: { $0.id == id }) else { return }
             begin(.confirm(PaletteConfirmation(.removeWorktree(worktree))), keepingHistory: true)
@@ -751,8 +754,8 @@ extension CommandPalette {
             switch text {
             case .newTopic:
                 let title = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !title.isEmpty else { return }
-                store.createTopic(title: title)
+                guard !title.isEmpty, let machine = placingMachine else { return }
+                store.createTopic(title: title, on: machine.environment.name)
             case .renameTopic(let topic): store.renameTopic(topic.id, to: value)
             case .topicNote(let topic): store.setTopicNote(of: topic.id, value)
             case .renameWindow(let window):
@@ -763,10 +766,10 @@ extension CommandPalette {
                 guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
                 store.renameSession(window, to: value)
                 close()
-            case .worktreeName(let choice):
+            case .worktreeName(let choice, let machine):
                 let name = value.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !name.isEmpty else { return }
-                begin(.worktreeStart(WorktreeStartDraft(newWorktree: name, choice: choice)), keepingHistory: true)
+                begin(.worktreeStart(WorktreeStartDraft(newWorktree: name, choice: choice, on: machine)), keepingHistory: true)
             case .forgetSettledDays:
                 guard let choice = forgetSettledChoice, !choice.topics.isEmpty else { return }
                 begin(.confirm(PaletteConfirmation(.forgetSettled(days: choice.days, asOf: choice.now, topics: choice.topics))), keepingHistory: true)

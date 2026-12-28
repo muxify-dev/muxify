@@ -164,6 +164,8 @@ exec /bin/sh -c "$command"
         self.use('serving', beside_local=True)
         with self.subTest('a_host_shown_beside_local_lists_its_cards_with_no_attach'):
             self.a_host_shown_beside_local_lists_its_cards_with_no_attach()
+        with self.subTest('new_topic_on_the_picked_machine_goes_there'):
+            self.new_topic_on_the_picked_machine_goes_there()
         self.use('serving')
         for row in [self.the_window_shows_the_topics_that_muxify_topic_wrote_on_the_host,
                     self.browser_commands_in_a_host_pane_are_served_by_the_windows_browser_without_taking_focus,
@@ -195,6 +197,29 @@ exec /bin/sh -c "$command"
         self.s.wait_rows(listed, lambda: 'the one Board does not list the card of a Host shown beside Local: %s' % seen, seconds=30)
         # The header's status button, for a look at its count; the driver cannot draw its open menu.
         self.s.act('snapshot', 'header-environment-selector', str(self.s.root/'logs'/'environment-status-button.png'))
+
+    def new_topic_on_the_picked_machine_goes_there(self):
+        """New Topic starts on Local, and its machine button puts the Topic on the Host (ADR 0150). The App Window then
+        goes to the Host, and Add a Session lists the Host's folders."""
+        folder = self.projects/'placed'
+        folder.mkdir()
+        title = 'Placed on Fixture'
+        self.s.open_palette('New Topic\u2026', title)
+        self.s.wait_rows(lambda rs: self.s.row('palette-machine-Local', rs).get('accessibilityValue') == 'on',
+                         'New Topic does not start on Local')
+        self.s.act('press', 'palette-machine-Fixture')
+        self.s.wait_rows(lambda rs: self.s.row('palette-machine-Fixture', rs).get('accessibilityValue') == 'on',
+                         'the machine button did not pick the Host')
+        self.s.press_when_enabled('palette-accept')
+        topics = lambda state: [r for r in TopicRecords(state).records().values() if r.get('title') == title]
+        topic = wait(lambda: topics(self.home/'.local/state/muxify'), 'the Host has no new Topic', seconds=20)[0]['id']
+        self.assertEqual(topics(self.s.root/'state/muxify'), [], 'the Mac made the Topic too')
+        key = 'palette-row-' + os.path.realpath(folder)
+        self.s.wait_rows(lambda rs: self.s.has('palette-breadcrumb', rs) and self.s.has(key, rs),
+                         'Add a Session did not open with the folders of the Host', seconds=30)
+        self.s.act('press', key)
+        wait(lambda: topic in self.s.tmux('list-sessions', '-F', '#{@muxify_topic}').splitlines(),
+             'the Host has no Session of the new Topic', seconds=20)
 
     def the_window_shows_the_topics_that_muxify_topic_wrote_on_the_host(self):
         self.topic_row(self.before_launch, 'the Remote App Window does not show the Host\'s Topic')
