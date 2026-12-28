@@ -77,6 +77,85 @@ final class LaneRuleTests: XCTestCase {
         XCTAssertEqual(SplitLane.step(retry.state, read(7)).state, ran.state)
     }
 
+    func testAReceiptAtTheLimitCanConfirmASplitButCannotSendItAgain() {
+        let tap = SplitLane.Event.tapped(.down, session: "$1", guarded: true, serverPID: 20)
+        let first = SplitLane.step(.init(nextOp: 7), .input(tap), at: .seconds(10))
+        let kept = SplitLane.step(first.state, .lost, at: .seconds(12))
+        let check = SplitLane.step(kept.state, .connected, at: .seconds(39))
+        let missing = SplitLane.step(check.state, read(6), at: .seconds(40))
+        XCTAssertEqual(missing.state.phase, .idle)
+        XCTAssertEqual(missing.effects, [.settled(op: 7, outcome: .dropped("tmux did not run it within 30 s"))])
+        let made = SplitLane.step(check.state, read(7), at: .seconds(41))
+        XCTAssertEqual(made.effects, [.settled(op: 7, outcome: .made("%4"))])
+    }
+
+    func testAnOfflineNewWindowWaitsForTheLinkUntilTheOriginalTapExpires() {
+        let tap = SplitLane.Event.tapped(.newWindow, session: "$1", guarded: true, serverPID: 20,
+                                         connected: false, tappedAt: .seconds(5))
+        let waiting = SplitLane.step(.init(), .input(tap), at: .seconds(15))
+        let sent = SplitLane.Sent(op: 1, verb: .newWindow, session: "$1", guarded: true, serverPID: 20,
+                                  tappedAt: .seconds(5))
+        XCTAssertEqual(waiting.state.phase, .waiting(sent))
+        XCTAssertEqual(waiting.effects, [])
+        let verifying = SplitLane.step(waiting.state, .connected, at: .seconds(32))
+        XCTAssertEqual(verifying.effects, [.read(sent)])
+        let send = SplitLane.step(verifying.state, read(0), at: .milliseconds(34999))
+        XCTAssertEqual(send.effects, [.send(sent)])
+        XCTAssertEqual(send.state.phase, .sending(sent, again: false, doubt: false))
+        XCTAssertEqual(SplitLane.step(verifying.state, .lost, at: .seconds(33)).state, waiting.state)
+        let expired = SplitLane.step(waiting.state, .input(.expired(op: 1)), at: .seconds(35))
+        XCTAssertEqual(expired.effects, [.settled(op: 1, outcome: .dropped("tmux did not run it within 30 s"))])
+        XCTAssertEqual(expired.state, .init(nextOp: 2))
+        XCTAssertEqual(SplitLane.step(verifying.state, read(0), at: .seconds(35)).effects, expired.effects)
+        XCTAssertEqual(SplitLane.step(verifying.state, .input(.expired(op: 1)), at: .seconds(35)).effects, expired.effects)
+        XCTAssertEqual(SplitLane.step(expired.state, .connected, at: .seconds(36)).effects, [])
+        XCTAssertEqual(SplitLane.step(waiting.state, .connected, at: .seconds(35)).effects, expired.effects)
+        XCTAssertEqual(SplitLane.step(.init(), .input(tap), at: .seconds(36)).effects, expired.effects)
+    }
+
+    func testOnlyTheWaitingOpCanExpireAndRetryHasItsOwnThirtySeconds() {
+        let tap = SplitLane.Event.tapped(.right, session: "$1", guarded: true, serverPID: 20, connected: false)
+        let first = SplitLane.step(.init(), .input(tap)).state
+        let expiry = LaneEvent<SplitLane.Event>.input(.expired(op: 1))
+        XCTAssertEqual(SplitLane.step(first, expiry, at: .seconds(29)).state, first)
+        let expired = SplitLane.step(first, expiry, at: .seconds(30))
+        let retry = SplitLane.step(expired.state, .input(tap), at: .seconds(31))
+        XCTAssertEqual(SplitLane.step(retry.state, expiry, at: .seconds(61)).state, retry.state)
+        let verifying = SplitLane.step(retry.state, .connected, at: .seconds(59))
+        let sent = SplitLane.step(verifying.state, read(1), at: .seconds(60))
+        XCTAssertEqual(sent.effects, [.send(.init(op: 2, verb: .right, session: "$1", guarded: true,
+                                                  serverPID: 20, tappedAt: .seconds(31)))])
+    }
+
+    func testRepeatedBreaksNeverExtendTheTimeToResend() {
+        let tap = SplitLane.Event.tapped(.right, session: "$1", guarded: true, serverPID: 20)
+        let first = SplitLane.step(.init(nextOp: 7), .input(tap))
+        let kept = SplitLane.step(first.state, .lost, at: .seconds(2))
+        let check = SplitLane.step(kept.state, .connected, at: .seconds(24))
+        let retry = SplitLane.step(check.state, read(6), at: .seconds(25))
+        XCTAssertEqual(retry.effects, [.send(split)])
+        let lost = SplitLane.step(retry.state, .lost, at: .seconds(28))
+        let late = SplitLane.step(lost.state, .input(.expired(op: 7)), at: .seconds(30))
+        XCTAssertEqual(late.effects, [])
+        let receipt = SplitLane.step(late.state, .connected, at: .seconds(300))
+        XCTAssertEqual(receipt.effects, [.read(split)])
+        let answer = SplitLane.step(receipt.state, read(6), at: .seconds(301))
+        XCTAssertEqual(answer.effects, [.settled(op: 7, outcome: .dropped("tmux did not run it within 30 s"))])
+        XCTAssertEqual(answer.state.phase, .idle)
+        XCTAssertEqual(SplitLane.step(receipt.state, read(7), at: .seconds(301)).effects,
+                       [.settled(op: 7, outcome: .made("%4"))])
+    }
+
+    func testAnOfflineSplitCannotReachAReusedSessionOnAnotherServer() {
+        let tap = SplitLane.Event.tapped(.right, session: "$1", guarded: true, serverPID: 20, connected: false)
+        let waiting = SplitLane.step(.init(nextOp: 7), .input(tap))
+        let check = SplitLane.step(waiting.state, .connected, at: .seconds(2))
+        XCTAssertEqual(check.effects, [.read(split)])
+        let changed = SplitLane.step(check.state, read(0, pid: 21), at: .seconds(3))
+        XCTAssertEqual(changed.effects, [.settled(op: 7, outcome: .dropped("the tmux server started again"))])
+        XCTAssertEqual(changed.state.phase, .idle)
+    }
+
     func testAnOpFromAnotherServerCannotAuthorizeAResend() {
         let state = SplitLane.State(nextOp: 8, phase: .checking(split))
         for answer in [read(0, pid: 21), read(7, pid: 21), .input(.answered(.gone)), .input(.answered(.failed("closed")))] {
