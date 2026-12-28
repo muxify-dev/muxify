@@ -319,7 +319,11 @@ final class HostEnvironmentLink: EnvironmentLink {
         subscription = Task { [weak self] in
             do {
                 for try await item in stream { self?.receive(item.changes, from: client) }
-            } catch {}
+            } catch {
+                // While the channel lives, the Board keeps the last state, or none, with no other sign of the failure.
+                guard let self, client === self.client, !Task.isCancelled else { return }
+                Diagnostics.report("Host Server: \(environmentName): the environment subscription ended: \(error)")
+            }
         }
         let configs = client.subscribe(HostRequest.subscribe(.config), as: HostConfig.self)
         configSubscription = Task { [weak self] in
@@ -425,6 +429,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         state.apply(changes)
         guard serving else {
             serving = true
+            Diagnostics.report("Host Server: \(environmentName): the first state came, with \(state.keyedContents.records.count) Topics")
             wakeWriters()
             // The Sessions-only link stops listening: the server's publisher hears tmux through its own Listener.
             inner.stopListening()
