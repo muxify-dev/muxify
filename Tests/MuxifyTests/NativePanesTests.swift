@@ -417,31 +417,31 @@ final class NativePanesTests: NativePanesTestCase {
     }
 
     func testAProgramWritesTheClipboardOnlyWhenTheSourceLetsIt() async throws {
-        let saved = NSPasteboard.general.string(forType: .string)
+        let clipboard = NSPasteboard.withUniqueName()
+        GhosttyRuntime.shared.clipboard = clipboard
         defer {
-            NSPasteboard.general.clearContents()
-            if let saved { NSPasteboard.general.setString(saved, forType: .string) }
+            GhosttyRuntime.shared.clipboard = .general
+            clipboard.releaseGlobally()
         }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString("before", forType: .string)
+        clipboard.setString("before", forType: .string)
         try layout()
 
         source.onEvent(.output(left, Data("\u{1b}]52;c;aGk=\u{7}read".utf8)))
         await eventually("no output") { self.screen(self.surfaces[0]).contains("read") }
         // absence: the write would come through the runtime's next tick.
         try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(NSPasteboard.general.string(forType: .string), "before")
+        XCTAssertEqual(clipboard.string(forType: .string), "before")
 
         // The user's own copy passes.
         XCTAssertTrue("select_all".withCString { ghostty_surface_binding_action(surfaces[0].surface, $0, UInt(strlen($0))) })
         XCTAssertTrue("copy_to_clipboard".withCString { ghostty_surface_binding_action(surfaces[0].surface, $0, UInt(strlen($0))) })
         await eventually("the user's copy did not reach the clipboard") {
-            NSPasteboard.general.string(forType: .string)?.contains("read") == true
+            clipboard.string(forType: .string)?.contains("read") == true
         }
 
         source.programsMayCopy = true
         source.onEvent(.output(left, Data("\u{1b}]52;c;aGk=\u{7}".utf8)))
-        await eventually("the program's write did not pass") { NSPasteboard.general.string(forType: .string) == "hi" }
+        await eventually("the program's write did not pass") { clipboard.string(forType: .string) == "hi" }
     }
 
     private func command(_ keyCode: UInt16) -> NSEvent {

@@ -114,6 +114,8 @@ final class GhosttyRuntime {
     private(set) var config: ghostty_config_t?
     private(set) var theme: TerminalTheme?
     @ObservationIgnored weak var delegate: GhosttyRuntimeDelegate?
+    /// Where a Surface copies to and pastes from. A test gives its own, as every program of the Mac writes to the general one.
+    @ObservationIgnored var clipboard = NSPasteboard.general
 
     private init() {}
 
@@ -366,11 +368,11 @@ final class GhosttyRuntime {
         guard let view = TerminalSurfaceView.from(userdata), let surface = view.surface else { return false }
         // Key-bound Paste enters here synchronously. A remote OSC 52 read
         // must never initiate an attachment upload.
-        if view.isHandlingKeyDown, view.pasteAttachments(from: .general) {
+        if view.isHandlingKeyDown, view.pasteAttachments(from: shared.clipboard) {
             ghostty_surface_complete_clipboard_request(surface, "", state, false)
             return true
         }
-        let string = NSPasteboard.general.string(forType: .string) ?? ""
+        let string = shared.clipboard.string(forType: .string) ?? ""
         string.withCString { ghostty_surface_complete_clipboard_request(surface, $0, state, false) }
         return true
     }
@@ -405,8 +407,8 @@ final class GhosttyRuntime {
         }
         guard let text else { return }
         DispatchQueue.main.async {
-            NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(text, forType: .string)
+            shared.clipboard.clearContents()
+            shared.clipboard.setString(text, forType: .string)
         }
     }
 }
