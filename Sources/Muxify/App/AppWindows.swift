@@ -15,6 +15,10 @@ final class AppWindows {
     @ObservationIgnored private let visitStore: VisitStore
     /// What the Git Views of each Environment last read, shared by every App Window's (ADR 0122).
     @ObservationIgnored private let gitReads = GitReadCaches()
+    /// Makes the links of the App Window with this id: each has links of its own.
+    @ObservationIgnored private let makeLinks: @MainActor (UUID) -> AppWindowLinks
+    /// Where the Terminals of every App Window come from.
+    @ObservationIgnored private let terminals: Terminals
     @ObservationIgnored private let initialEnvironmentName: String?
     /// The Environment menu's show switches, which every App Window shares and this Mac keeps (ADR 0144).
     @ObservationIgnored private var shown: ShownEnvironmentNames
@@ -43,10 +47,14 @@ final class AppWindows {
         return (first.map { [$0] } ?? []) + stores.values.filter { $0 !== first && $0.activeEnvironment == nil }
     }
 
-    init(configStore: ConfigStore, defaults: UserDefaults = .standard, visitStore: VisitStore) {
+    /// A test that hosts App Windows passes `terminals` and `links` that answer fakes.
+    init(configStore: ConfigStore, defaults: UserDefaults = .standard, visitStore: VisitStore, terminals: Terminals = .ghostty,
+         links: @escaping @MainActor (UUID) -> AppWindowLinks = { _ in .app() }) {
         self.configStore = configStore
         self.defaults = defaults
         self.visitStore = visitStore
+        self.terminals = terminals
+        makeLinks = links
         settings = SettingsModel(configStore: configStore)
         permissions = PermissionsModel(defaults: defaults)
         let remembered = defaults.string(forKey: "selectedEnvironment")
@@ -127,7 +135,7 @@ final class AppWindows {
         // The Location is always on a shown Environment.
         let environment = shownEnvironments.contains(requested) ? requested : shownEnvironments[0]
         let store = WorkspaceStore(configStore: configStore, environment: environment, defaults: defaults, visitStore: visitStore,
-                                   gitReads: gitReads, links: .app())
+                                   gitReads: gitReads, terminals: terminals, links: makeLinks(request.id))
         stores[request.id] = store
         catalog.register(request)
         catalog.updateEnvironment(request.id, name: environment?.name)

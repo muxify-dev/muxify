@@ -363,26 +363,103 @@ final class AppWindowsTests: XCTestCase {
         }
     }
 
-    /// A Remote Environment that the Config removes is not shown, and the Location there goes to Local. The switch is
-    /// kept by name: the Environment is shown again when the Config has it again.
-    @MainActor func testConfigRemovalHidesTheEnvironmentAndItsReturnShowsItAgain() throws {
-        try withWindows(showing: ShownEnvironmentNames(showsLocal: false, remotes: ["Home"])) { windows, path in
-            let request = AppWindowRequest(environmentName: "Home")
-            let remote = windows.store(for: request)
-            try "remote_environments: []".write(toFile: path, atomically: true, encoding: .utf8)
-            windows.configStore.reload()
-            windows.showEnvironments()
-            remote.reconcileEnvironments()
-            windows.updateEnvironment(for: request.id)
-            XCTAssertNil(remote.activeEnvironment)
-            XCTAssertEqual(remote.environmentsToShow, [nil], "with no shown Environment left, Local is shown")
-            XCTAssertEqual(remote.environmentMenu.map(\.title), ["Local: Live"])
+    /// A Config reload alone reaches every App Window, through the observers of its own views: the test tells neither the
+    /// App Windows nor their stores of the change.
+    @MainActor func testAConfigEditReachesEveryAppWindowThroughItsOwnObservers() throws {
+        let home = RemoteEnvironment(name: "Home", host: "home.example", username: "test")
+        let office = RemoteEnvironment(name: "Office", host: "office.example", username: "test")
+        let movedHome = RemoteEnvironment(name: "Home", host: "home2.example", username: "test")
+        let movedOffice = RemoteEnvironment(name: "Office", host: "office2.example", username: "test")
+        let fakes = FakeWindowLinks()
+        try withWindows(showing: ShownEnvironmentNames(showsLocal: false, remotes: ["Home", "Office"]),
+                        config: Self.config(of: [home, office]), terminals: fakes.terminals, links: fakes.links) { windows, path in
+            let requests = [AppWindowRequest(environmentName: "Home"), AppWindowRequest(environmentName: "Office")]
+            let stores = requests.map(windows.store(for:))
+            let hosted = zip(requests, stores).map { request, store in
+                HostedWindow(AppWindowView(id: request.id, store: store, windows: windows), size: NSSize(width: 1000, height: 700))
+            }
+            defer { hosted.forEach { $0.close() } }
 
-            try Self.config.write(toFile: path, atomically: true, encoding: .utf8)
-            windows.configStore.reload()
-            windows.showEnvironments()
-            XCTAssertEqual(remote.environmentsToShow, [RemoteEnvironment(name: "Home", host: "home.example", username: "test")])
+            @MainActor func reload(_ environments: [RemoteEnvironment]) throws {
+                try Self.config(of: environments).write(toFile: path, atomically: true, encoding: .utf8)
+                windows.configStore.reload()
+            }
+            /// Waits until both App Windows show `shown`, with the Location of each on that of `locations`, each through
+            /// a link of its own made for that Environment, and until every other link made for them is retired.
+            @MainActor func waitUntilShown(_ shown: [RemoteEnvironment?], locations: [RemoteEnvironment?], _ step: String,
+                                           line: UInt = #line) throws {
+                for (index, store) in stores.enumerated() {
+                    let window = requests[index].id
+                    let isShown = eventually("", fail: ignoreTheTimeout) {
+                        hosted.forEach { $0.root.layoutSubtreeIfNeeded() }
+                        // A Location's new link connects once the old one is retired. Before that, the store drops it.
+                        return store.activeEnvironment == locations[index] && store.environmentsToShow == shown
+                            && fakes.live(in: window).allSatisfy(\.isConnected)
+                            && Set(fakes.live(in: window).map(ObjectIdentifier.init)) == Set(Self.used(by: store).map { ObjectIdentifier($0.link) })
+                    }
+                    // The next step starts from this one, so the test ends here.
+                    guard isShown else { throw NotShown(description: "\(step): App Window \(index) is \(fakes.state(of: store, window))") }
+                    let used = Self.used(by: store)
+                    XCTAssertEqual(used.count, shown.count, step, line: line)
+                    XCTAssertTrue(shown.allSatisfy { environment in used.contains { $0.environment == environment } }, step, line: line)
+                    for (environment, link) in used {
+                        let made = fakes.made.filter { $0.link === link }
+                        XCTAssertEqual(made.map(\.window), [window], "\(step): a link of another App Window", line: line)
+                        XCTAssertEqual(made.map(\.environment), [environment], "\(step): a link to another target", line: line)
+                    }
+                }
+            }
+            /// The links that each App Window uses for `environment`, which must be shown.
+            @MainActor func links(to environment: RemoteEnvironment) throws -> [FakeEnvironmentLink] {
+                try stores.map { try XCTUnwrap(Self.used(by: $0).first { $0.environment == environment }?.link as? FakeEnvironmentLink) }
+            }
+            @MainActor func assertReplaced(_ old: [FakeEnvironmentLink], by new: [FakeEnvironmentLink], line: UInt = #line) {
+                for (old, new) in zip(old, new) {
+                    XCTAssertTrue(old.isRetired, line: line)
+                    XCTAssertFalse(new.isRetired, line: line)
+                    XCTAssertFalse(old === new, line: line)
+                }
+            }
+
+            try waitUntilShown([home, office], locations: [home, office], "start")
+            let firstHome = try links(to: home)
+
+            try reload([office])
+            try waitUntilShown([office], locations: [office, office], "Home removed")
+            XCTAssertTrue(firstHome.allSatisfy(\.isRetired))
+
+            try reload([home, office])
+            try waitUntilShown([home, office], locations: [office, office], "Home back")
+            let secondHome = try links(to: home)
+            assertReplaced(firstHome, by: secondHome)
+
+            // Home is shown beside the Location.
+            try reload([movedHome, office])
+            try waitUntilShown([movedHome, office], locations: [office, office], "Home's address changed")
+            assertReplaced(secondHome, by: try links(to: movedHome))
+
+            // Office is the Location.
+            let firstOffice = try links(to: office)
+            try reload([movedHome, movedOffice])
+            try waitUntilShown([movedHome, movedOffice], locations: [movedOffice, movedOffice], "Office's address changed")
+            assertReplaced(firstOffice, by: try links(to: movedOffice))
+
+            try reload([])
+            try waitUntilShown([nil], locations: [nil, nil], "no Remote Environment left")
+            XCTAssertEqual(stores.map { $0.environmentMenu.map(\.title) }, [["Local: Live"], ["Local: Live"]])
         }
+    }
+
+    /// The link that `store` uses for each Environment it shows, nil for Local.
+    @MainActor private static func used(by store: WorkspaceStore) -> [(environment: RemoteEnvironment?, link: any EnvironmentLink)] {
+        [(store.activeEnvironment, store.link)] + store.shownEnvironments.map { ($0.environment, $0.link) }
+    }
+
+    private static func config(of environments: [RemoteEnvironment]) -> String {
+        guard !environments.isEmpty else { return "remote_environments: []\n" }
+        return "remote_environments:\n" + environments.map {
+            "  - name: \($0.name)\n    host: \($0.host)\n    username: \($0.username)\n"
+        }.joined()
     }
 
     @MainActor func testMacOSUrlTargetsLocalEvenWhenRemoteIsFocused() throws {
@@ -699,22 +776,75 @@ final class AppWindowsTests: XCTestCase {
     /// App Windows on a Config with the Remote Environment Home. With `showing`, this Mac shows those Environments, nil
     /// for Local; else it keeps no show switch yet.
     @MainActor private func withWindows(showing shown: ShownEnvironmentNames? = ShownEnvironmentNames(showsLocal: true, remotes: ["Home"]),
+                                        config: String = AppWindowsTests.config, terminals: Terminals = .ghostty,
+                                        links: @escaping @MainActor (UUID) -> AppWindowLinks = { _ in .app() },
                                         _ body: (AppWindows, String) throws -> Void) throws {
         _ = NSApplication.shared
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent("muxify-window-tests-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         let path = directory.appendingPathComponent("config.yaml").path
-        try Self.config.write(toFile: path, atomically: true, encoding: .utf8)
+        try config.write(toFile: path, atomically: true, encoding: .utf8)
         defaults = isolatedDefaults()
         shown?.save(to: defaults)
-        let windows = AppWindows(configStore: ConfigStore(path: path), defaults: defaults, visitStore: isolatedVisits())
+        let windows = AppWindows(configStore: ConfigStore(path: path), defaults: defaults, visitStore: isolatedVisits(),
+                                 terminals: terminals, links: links)
         defer {
             let finished = expectation(description: "fixture window cleanup")
             windows.shutdown { finished.fulfill() }
             wait(for: [finished], timeout: 3)
         }
         try body(windows, path)
+    }
+
+    /// An App Window does not show what the Config says.
+    private struct NotShown: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    /// Fake links for hosted App Windows, made as the app makes the real ones: each request for a link makes a new one, on
+    /// a tmux server in memory of its own, and none is handed out twice.
+    @MainActor private final class FakeWindowLinks {
+        struct Made {
+            let window: UUID
+            let environment: RemoteEnvironment?
+            let link: FakeEnvironmentLink
+        }
+        /// Every link asked for, in order.
+        private(set) var made: [Made] = []
+        /// Finds the server of a Terminal's attach: each link has a server name of its own here.
+        private let servers = FakeServers()
+
+        var terminals: Terminals {
+            Terminals(theme: { nil }, failure: { nil }, make: { [servers] in servers.terminal($0, otherwise: FakeTmux()) })
+        }
+
+        func links(for window: UUID) -> AppWindowLinks {
+            AppWindowLinks { self.make($0, for: window) }
+        }
+
+        private func make(_ environment: RemoteEnvironment?, for window: UUID) -> FakeEnvironmentLink {
+            let tmux = FakeTmux()
+            _ = tmux.newSession("work")
+            let link: FakeEnvironmentLink = environment == nil ? .local(tmux: tmux) : .host(tmux: tmux)
+            let server = "link-\(made.count)"
+            link.server = server
+            servers.tmux[server] = tmux
+            servers.links[server] = link
+            made.append(Made(window: window, environment: environment, link: link))
+            return link
+        }
+
+        /// The links of the App Window that are not retired.
+        func live(in window: UUID) -> [FakeEnvironmentLink] {
+            made.filter { $0.window == window && !$0.link.isRetired }.map(\.link)
+        }
+
+        /// What a failed wait says of an App Window.
+        func state(of store: WorkspaceStore, _ window: UUID) -> String {
+            "on \(store.environmentName), shows \((store.environmentsToShow ?? []).map { $0?.host ?? "Local" }), links "
+                + made.filter { $0.window == window }.map { "\($0.environment?.host ?? "Local")\($0.link.isRetired ? " retired" : "")" }.joined(separator: ", ")
+        }
     }
 
     /// Records native focus without showing UI or starting any terminals.
