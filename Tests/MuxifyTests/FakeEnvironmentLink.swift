@@ -115,6 +115,22 @@ final class FakeEnvironmentLink: EnvironmentLink {
         return try tmux?.run(command) ?? ""
     }
 
+    /// This Mac's link takes edits; a Host's says what its server takes once one serves.
+    lazy var tabWrites: TabWrites? = isOnThisMac ? .edits : nil
+    /// Every batch of edits that the store sent, a second send too.
+    private(set) var editBatches: [TabReplica.Batch] = []
+    /// Answers in place of `tmux`.
+    var editAnswer: ((TabReplica.Batch) async -> TabEditAnswer)?
+
+    func editTabs(_ batch: TabReplica.Batch) async -> TabEditAnswer {
+        guard isConnected, let tabWrites else { return .undelivered }
+        guard tabWrites == .edits else { return .wholeList }
+        editBatches.append(batch)
+        if let editAnswer { return await editAnswer(batch) }
+        guard let tmux else { return .undelivered }
+        do { return .edited(try tmux.edit(batch.window.rawValue, batch.edits)) } catch { return .refused("\(error)") }
+    }
+
     /// What `tmux` lists, its Windows stamped with the server's id as `TmuxConnection` stamps them. Without it, the read
     /// throws `notReady`, as a link that cannot read tmux yet.
     func snapshot(updating commandLines: PaneCommandLines?) async throws -> TmuxSnapshot {
@@ -440,6 +456,7 @@ final class FakeEnvironmentLink: EnvironmentLink {
         publishesChanges = serving
         runsRequests = serving
         remembersTopics = serving
+        tabWrites = serving ? .edits : nil
     }
 
     /// Whether the Environment's server writes the Topics' remembered Sessions itself, as a serving Host Server does.
@@ -453,9 +470,13 @@ final class FakeEnvironmentLink: EnvironmentLink {
     func restartServer() { restarts += 1 }
     func sessionsOnlyLink() -> EnvironmentLink? { fallback }
 
-    nonisolated func retire(flushing commands: [ViewCommand]) {
+    /// The edits that the store had no answer for when it retired the link.
+    nonisolated(unsafe) private(set) var flushedEdits: [TabReplica.Batch] = []
+
+    nonisolated func retire(flushing commands: [ViewCommand], edits: [TabReplica.Batch]) {
         lock.lock()
         retired = true
+        flushedEdits = edits
         lock.unlock()
     }
 

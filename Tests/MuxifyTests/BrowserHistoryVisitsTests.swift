@@ -30,7 +30,7 @@ final class BrowserHistoryVisitsTests: XCTestCase {
         let window = try app.session("history")
         try await app.show(window)
         // The Browser in a hidden window, so that its Tabs have web views that load.
-        let hosted = HostedWindow(app, size: NSSize(width: 900, height: 600)) { BrowserPanel(browser: $0.browser(for: window)) }
+        let hosted = HostedWindow(app, size: NSSize(width: 900, height: 600)) { BrowserPanel(browser: $0.browser(for: window), waitingEdits: 0, environmentName: "Local") }
         defer { hosted.close() }
         await hosted.settle()
         // The command waits for its page on the store's clock, so the clock goes on in steps until the command answers.

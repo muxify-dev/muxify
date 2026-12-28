@@ -29,7 +29,8 @@ public enum HostProtocol {
                                                    HostCapability.turnSpans.rawValue, HostCapability.topicWindows.rawValue,
                                                    HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue,
                                                    HostCapability.subagents.rawValue, HostCapability.tasks.rawValue, HostCapability.sortKeys.rawValue,
-                                                   HostCapability.killPane.rawValue, HostCapability.request.rawValue, HostCapability.sayRequest.rawValue]
+                                                   HostCapability.killPane.rawValue, HostCapability.request.rawValue, HostCapability.sayRequest.rawValue,
+                                                   HostCapability.editTabs.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -119,8 +120,8 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// The `kill_pane` command of an `environment` request. A server that did not declare it does not know the command,
     /// so the Mac offers Close Pane only for a server that declared it.
     case killPane = "kill-pane"
-    /// The `edit_tabs` command of an `environment` request: edits of a Window's Browser Tabs by their ids (ADR 0148). A server
-    /// that did not declare it takes only the whole list, with `set_browser`.
+    /// The `edit_tabs` command of an `environment` request: edits of a Window's Browser Tabs by their ids (ADR 0148), and the
+    /// `set_browser_view` view command, which writes what the Window shows without its Tabs. A server that did not declare it takes only the whole list, with `set_browser`.
     case editTabs = "edit-tabs"
 }
 
@@ -323,13 +324,14 @@ public enum HostRequest: Codable, Equatable, Sendable {
 
     /// Every capability that the client must have declared for the server to serve this request: `capability`, and
     /// `topic-windows` for a `new_window` with a `directory`, `sort-keys` and `bench-line` for a `put_card`, and
-    /// `kill-pane` for a `kill_pane`, and `edit-tabs` for an `edit_tabs`.
+    /// `kill-pane` for a `kill_pane`, and `edit-tabs` for an `edit_tabs` or a `set_browser_view`.
     public var capabilities: [HostCapability] {
         var needed = capability.map { [$0] } ?? []
         if case .environment(let request) = self, case .newWindow(_, .some) = request.command { needed.append(.topicWindows) }
         if case .environment(let request) = self, case .putCard = request.command { needed += [.sortKeys, .benchLine] }
         if case .environment(let request) = self, case .killPane = request.command { needed.append(.killPane) }
         if case .environment(let request) = self, case .editTabs = request.command { needed.append(.editTabs) }
+        if case .view(.setBrowserView) = self { needed.append(.editTabs) }
         if case .say(let say) = self, say.request != nil { needed.append(.sayRequest) }
         return needed
     }

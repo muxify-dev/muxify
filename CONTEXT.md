@@ -273,7 +273,7 @@ The web browsing view beside the Terminal. Each Window has its own Browser and T
 _Avoid_: webview, inspector, sidebar browser
 
 **Tab**:
-One page in a Window's Browser, with its own back/forward history. The Window keeps each Tab's URL and title in tmux, so `browser tabs` and Muxify Mobile get the title also when Browser History has none. "Tab" never means a tmux Window or a Git View tab.
+One page in a Window's Browser. The Window's Tabs are one list that every client of the Window shares: a Tab that one client opens, closes or moves changes on all of them. The Window keeps the id, URL and title of each Tab in tmux. Each client has its own page, scroll position and back/forward history of the Tab, and its own active Tab. An empty Tab is only on the Mac that made it. "Tab" never means a tmux Window or a Git View tab.
 _Avoid_: page (when you mean the Tab itself), browser window
 
 **Browser History**:

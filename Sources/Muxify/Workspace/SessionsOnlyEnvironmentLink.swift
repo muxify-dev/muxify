@@ -23,6 +23,10 @@ final class SessionsOnlyEnvironmentLink: TmuxConnectionLink, EnvironmentLink {
         tmuxEvents.onEvent = { [weak self] _ in self?.events.send(.changed(read: nil)) }
     }
 
+    let tabWrites: TabWrites? = .wholeList
+
+    func editTabs(_ batch: TabReplica.Batch) async -> TabEditAnswer { .wholeList }
+
     var isListening: Bool { tmuxEvents.isRunning }
 
     /// Each read also tells the Listener where the Terminal's Client, the one the bootstrap's marker names, is.

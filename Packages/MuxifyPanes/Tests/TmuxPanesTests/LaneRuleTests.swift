@@ -9,6 +9,7 @@ final class LaneRuleTests: XCTestCase {
         XCTAssertEqual(SplitLane.afterBreak, .askFirst)
         XCTAssertEqual(WriteLane.afterBreak, .sendAgain)
         XCTAssertEqual(SayLane.afterBreak, .sendAgain)
+        XCTAssertEqual(EditLane.afterBreak, .sendAgain)
     }
 
     func testOnlyAClosedChannelCanAskForTheSecondSend() {
@@ -41,6 +42,21 @@ final class LaneRuleTests: XCTestCase {
         let retry = SayLane.step(first.state, .input(.write(.channelEnded)))
         XCTAssertEqual(retry.effects, [.send(.second)])
         XCTAssertEqual(SayLane.step(retry.state, .input(.write(.answered))).effects, [.settled(.answered)])
+    }
+
+    func testAnEditGoesAgainAfterEveryBreakUntilItsAnswer() {
+        var state = EditLane.State.waiting
+        for end: LaneEvent<EditLane.Event> in [.lost, .input(.channelEnded), .input(.deadline)] {
+            let sent = EditLane.step(state, .connected)
+            XCTAssertEqual(sent.effects, [.send])
+            XCTAssertEqual(EditLane.step(sent.state, .connected).effects, [], "one send for each channel")
+            state = EditLane.step(sent.state, end).state
+            XCTAssertEqual(state, .waiting)
+        }
+        let answered = EditLane.step(.sending, .input(.answered))
+        XCTAssertEqual(answered.effects, [.settled(.answered)])
+        XCTAssertEqual(EditLane.step(answered.state, .connected).effects, [])
+        XCTAssertEqual(EditLane.step(.sending, .input(.refused)).effects, [.settled(.refused)])
     }
 
     func testSplitChecksTheSameOpAfterEveryBreak() {

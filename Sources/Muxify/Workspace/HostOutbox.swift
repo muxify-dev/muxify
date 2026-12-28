@@ -19,6 +19,21 @@ final class HostOutbox {
         else { turns[target]?.removeFirst().resume() }
     }
 
+    /// Sends an edit once `connected` returns, and again after each lost channel, until the server answers. `connected`
+    /// throws when the link will not connect again.
+    func deliverEdit<Response>(connected: () async throws -> Void, send: () async throws -> Response,
+                               lost: (Error) -> Bool) async throws -> Response {
+        var lane = EditLane.State.waiting
+        while true {
+            try await connected()
+            lane = EditLane.step(lane, .connected).state
+            do { return try await send() } catch {
+                lane = EditLane.step(lane, .input(lost(error) ? .channelEnded : .refused)).state
+                if case .ended = lane { throw error }
+            }
+        }
+    }
+
     func deliver<Response>(to target: Target, send: (WriteLane.Attempt) async throws -> Response,
                            lost: (Error) -> Bool) async throws -> Response {
         await take(target)

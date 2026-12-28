@@ -53,7 +53,7 @@ final class LocalEnvironmentLinkTests: XCTestCase {
         let link = LocalEnvironmentLink(topics: topics, server: server,
                                         wholeReadTicks: readsWhole ? EnvironmentPublisher.ticksPerWholeRead : .max)
         addTeardownBlock { @MainActor in
-            link.retire(flushing: [])
+            link.retire(flushing: [], edits: [])
             link.cleanup()
         }
         return link

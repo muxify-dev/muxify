@@ -80,7 +80,8 @@ struct ContentView: View {
                                     browserShare = $0 / room
                                 }
                             }
-                            BrowserPanel(browser: browser).id(ObjectIdentifier(browser))
+                            BrowserPanel(browser: browser, waitingEdits: store.waitingTabEdits, environmentName: store.environmentName)
+                                .id(ObjectIdentifier(browser))
                                 .allowsHitTesting(!store.waitingForPanes)
                                 .frame(width: browserWidth)
                                 .background(Color(nsColor: .windowBackgroundColor))

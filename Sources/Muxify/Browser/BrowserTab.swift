@@ -8,7 +8,8 @@ import WebKit
 /// from tmux cost nothing until you look at them.
 @Observable
 final class BrowserTab: NSObject, Identifiable {
-    let id = UUID()
+    /// The same on every client of the Window (ADR 0148).
+    private(set) var id: UUID
 
     private(set) var urlString: String
     private(set) var title = ""
@@ -25,6 +26,9 @@ final class BrowserTab: NSObject, Identifiable {
     private(set) var findStatus = FindStatus.idle
     var findFieldFocusRequested = false
     var findFieldHasFocus = false
+
+    /// The Tab's last load ended with no page, and no earlier page shows.
+    private(set) var didNotLoad = false
 
     /// Whether the Tab shows (or will show, once loaded) a page.
     var hasPage: Bool { !urlString.isEmpty }
@@ -101,8 +105,9 @@ final class BrowserTab: NSObject, Identifiable {
 
     /// A `restored` Tab shows a page that the user loaded before, so its first load is not a new visit. It keeps the
     /// `title` that tmux stored until its page loads.
-    init(url: URL?, title: String = "", interactionState: Any? = nil, restored: Bool = false,
+    init(id: UUID = UUID(), url: URL?, title: String = "", interactionState: Any? = nil, restored: Bool = false,
          scheduler: any Scheduler = SystemScheduler.shared) {
+        self.id = id
         self.scheduler = scheduler
         self.title = title
         pendingURL = url
@@ -285,6 +290,25 @@ final class BrowserTab: NSObject, Identifiable {
         if changed { onURLChange?() }
     }
 
+    /// Takes the page that another client gave the Tab. A page that shows here stays, because the user may be reading it.
+    func follow(_ tab: WindowTab) {
+        guard loadedWebView == nil || didNotLoad || !hasPage else { return }
+        if title != tab.title { title = tab.title }
+        guard tab.url != "about:blank", tab.url != urlString, let url = URL(string: tab.url) else { return }
+        historyLoads.next = .skipped
+        urlString = tab.url
+        pendingInteractionState = nil
+        if let loadedWebView {
+            didNotLoad = false
+            Self.start(url, in: loadedWebView)
+        } else {
+            pendingURL = url
+        }
+    }
+
+    /// Becomes the shared Tab that has this Tab's page.
+    func take(id: UUID) { self.id = id }
+
     private static func start(_ url: URL, in webView: WKWebView) {
         if url.isFileURL {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -402,6 +426,7 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         navigationActivity = scheduler.now
+        didNotLoad = false
         visitedURL = nil
         finder?.reset()
         findStatus = .idle
@@ -426,6 +451,8 @@ extension BrowserTab: WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         navigationActivity = scheduler.now
         historyLoads.fail(navigation.map(ObjectIdentifier.init))
+        // A load that another load replaced is cancelled, and that other one tells how it ends.
+        didNotLoad = webView.backForwardList.currentItem == nil && (error as? URLError)?.code != .cancelled
         Diagnostics.report("browser failed to start \(webView.url?.absoluteString ?? "-"): \(error.localizedDescription)")
     }
 

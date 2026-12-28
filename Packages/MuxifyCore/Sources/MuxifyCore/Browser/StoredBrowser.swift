@@ -29,7 +29,11 @@ public struct StoredBrowser: Hashable, Sendable {
     /// `set-option` arguments that write this state onto `windowID`, over the Tabs that it has. The ids stay as they are, so
     /// the next `WindowTabEditor` sees that this write was not an edit.
     public func setOptionArgs(windowID: String) -> [String] {
-        Array((tabs.sharedOptionValues + view.optionValues(tabs: tabs)).flatMap { option, value in
+        Self.setOptionArgs(tabs.sharedOptionValues + view.optionValues(tabs: tabs), windowID: windowID)
+    }
+
+    static func setOptionArgs(_ values: [(option: String, value: String?)], windowID: String) -> [String] {
+        Array(values.flatMap { option, value in
             value.map { ["set-option", "-wq", "-t", windowID, option, $0, ";"] }
                 ?? ["set-option", "-wqu", "-t", windowID, option, ";"]
         }.dropLast())

@@ -115,6 +115,7 @@ class BrowserAgent(unittest.TestCase):
                     self.open_with_tab_loads_the_url_in_that_tab,
                     self.close_with_tab_closes_that_tab_and_the_window_forgets_its_url,
                     self.close_without_tab_closes_the_active_tab,
+                    self.two_app_windows_share_the_tabs_of_a_window,
                     self.snapshot_shows_roles_names_and_refs_and_leaves_out_hidden_elements,
                     self.fill_click_and_wait_change_what_the_page_shows,
                     self.press_types_into_a_field_and_enter_submits_its_form,
@@ -263,6 +264,57 @@ class BrowserAgent(unittest.TestCase):
         self.open(pane, 'close-active-second')
         self.ok(pane, 'close')
         self.assertEqual([(t['id'], t['active']) for t in self.tabs(pane)], [(first['id'], True)])
+
+    def shared_tabs(self, rs):
+        """The ids of the Tabs that each App Window's Browser shows."""
+        windows = []
+        for row in rs:
+            if row.get('accessibilityRole') == 'AXWindow':
+                windows.append([])
+            key = row.get('accessibilityIdentifier') or ''
+            if windows and key.startswith('browser-tab-title-'):
+                windows[-1].append(key.removeprefix('browser-tab-title-'))
+        return windows
+
+    def wait_shared_tabs(self, tabs, message):
+        expected = [[tab['id'] for tab in tabs]] * 2
+        self.s.wait_rows(lambda rs: self.shared_tabs(rs) == expected,
+                         lambda: '%s: %s, not %s' % (message, self.shared_tabs(self.s.rows()), expected))
+
+    def two_app_windows_share_the_tabs_of_a_window(self):
+        """Each App Window is a client of its own, as one on another Mac is: it reads the Window from tmux and sends
+        its own edits (ADR 0148)."""
+        window, pane = self.row_window('shared')
+        first, second = self.open(pane, 'shared-first'), self.open(pane, 'shared-second')
+        self.s.show(window)
+        self.s.act('menu', path=['File', 'New Muxify Window'])
+        self.wait_shared_tabs([first, second], 'the new App Window does not show the Tabs of the Window')
+        front = lambda key: [row for row in self.s.rows() if row.get('accessibilityIdentifier') == key][-1]
+
+        def click(key):
+            # The new App Window is in front, so a click at the place of its element reaches it.
+            x, y, width, height = map(float, re.findall(r'-?[\d.]+', front(key)['accessibilityFrame']))
+            self.s.act('click', at=[x + width / 2, y + height / 2])
+
+        def close_front():
+            click('traffic-light-close')
+            self.s.wait_rows(lambda rs: len(self.shared_tabs(rs)) == 1, 'the new App Window did not close')
+        self.addCleanup(close_front)
+        responders = self.s.driver('responder')['responders']
+        third = self.open(pane, 'shared-third')
+        self.wait_shared_tabs([first, second, third], 'a page that one App Window opened is not in both')
+        self.assertEqual(self.s.driver('responder')['responders'], responders, 'the new Tab took the focus')
+        # Only the active Tab shows its close button.
+        click('browser-tab-title-' + first['id'])
+        self.s.wait_rows(lambda rs: self.s.has('browser-tab-close-' + first['id'], rs), 'the click did not pick the Tab')
+        click('browser-tab-close-' + first['id'])
+        self.wait_shared_tabs([second, third], 'a Tab that one App Window closed is not closed in both')
+        # The App Window that did not close the Tab writes next: it picks a Tab and opens a page.
+        self.s.act('press', 'browser-tab-title-' + second['id'])
+        fourth = self.open(pane, 'shared-fourth')
+        self.wait_shared_tabs([second, third, fourth], 'the closed Tab came back')
+        wait(lambda: self.stored_tabs(window) == [self.url('shared-' + tag) for tag in ('second', 'third', 'fourth')],
+             'the Window does not keep the shared Tabs: %s' % self.stored_tabs(window))
 
     def refs(self, pane):
         """The snapshot, and the Ref of each line by its role and name, such as 'button "Save"'."""

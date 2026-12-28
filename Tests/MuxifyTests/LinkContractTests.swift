@@ -106,6 +106,33 @@ final class LinkContractTests: XCTestCase {
         }
     }
 
+    func testEditsOfTabsAnswerWhatTheWindowsHoldAndComeAsAChange() async throws {
+        try await contract(covers: []) { side in
+            try side.newSession("work")
+            try await side.connected()
+            let first = WindowTab(id: UUID(), url: "https://a.test/", title: "A"), second = WindowTab(id: UUID(), url: "https://b.test/")
+            var seen = ["takes edits \(side.link.tabWrites == .edits)"]
+            @MainActor func edit(_ window: String, _ edits: TabEdit...) async {
+                side.log.clear()
+                switch await side.link.editTabs(TabReplicaTestBatch.make(edits, window: window)) {
+                case .edited(let edited):
+                    seen.append(contentsOf: edited.windows.map { "\($0) holds \($1.urls) at \($1.revision)" }.sorted())
+                    await side.changed()
+                    await side.quiet()
+                case .refused: seen.append("refused")
+                case .wholeList: seen.append("whole list")
+                case .undelivered: seen.append("undelivered")
+                }
+            }
+            await edit("@0", .open([first, second], at: nil))
+            await edit("@0", .close([first.id], entry: UUID()))
+            let read = try await side.link.snapshot(updating: nil).windows[0].storedBrowser.tabs
+            seen.append("read \(read.urls) at \(read.revision), same Tab \(read.tabs.first?.id == second.id)")
+            await edit("@99", .close([first.id], entry: UUID()))
+            return seen
+        }
+    }
+
     func testAReadListsTheServerAsTmuxDoesAndNoLinkSendsItAsAnEvent() async throws {
         try await contract(covers: [.snapshot]) { side in
             try await side.connected()
@@ -520,7 +547,7 @@ final class LinkContractTests: XCTestCase {
 
         func retire() {
             subscription?.cancel()
-            link.retire(flushing: [])
+            link.retire(flushing: [], edits: [])
             link.cleanup()
         }
 
@@ -726,7 +753,7 @@ final class LinkContractTests: XCTestCase {
             let (servers, outputs) = serversAndOutputs()
             outputs.forEach { try? $0.close() }
             servers.forEach { $0.stop(.shutdown) }
-            link.retire(flushing: [])
+            link.retire(flushing: [], edits: [])
             link.cleanup()
         }
 
@@ -752,5 +779,14 @@ final class LinkContractTests: XCTestCase {
             if let fake { return fake.stopServer(lastLine: ProtocolChannel.CloseReason.inputEnded.message) }
             serversAndOutputs().1.forEach { try? $0.close() }
         }
+    }
+}
+
+private enum TabReplicaTestBatch {
+    /// The batch that a client sends for `edits`.
+    static func make(_ edits: [TabEdit], window: String) -> TabReplica.Batch {
+        var replica = TabReplica()
+        edits.forEach { replica.add($0, to: WindowID(rawValue: window)!) }
+        return replica.next()!
     }
 }

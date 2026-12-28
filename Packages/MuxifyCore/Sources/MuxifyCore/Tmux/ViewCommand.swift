@@ -65,8 +65,11 @@ public enum ViewCommand: Codable, Hashable, Sendable {
     case setLastWindow(window: String)
     /// Sets or clears each Agent's Unread, in one tmux call.
     case setAgentUnread([PaneUnread])
-    /// Writes a Window's Browser onto it (ADR 0003).
+    /// Writes a Window's whole Browser onto it (ADR 0003), only for a Host that does not take `edit_tabs` (ADR 0148).
     case setBrowser(window: String, browser: StoredBrowser)
+    /// Writes what the Window shows of its Browser, and leaves its Tabs, which only edits change. `position` is the active
+    /// Tab's; nil with no Tab. Needs `edit-tabs`.
+    case setBrowserView(window: String, view: BrowserView, position: Int?)
     /// Clears the `@muxify_open` URLs of a Window once they are opened.
     case clearOpenRequests(window: String)
     /// Names the socket that serves Browser commands, or clears it with nil.
@@ -104,6 +107,7 @@ public enum ViewCommand: Codable, Hashable, Sendable {
         case setLastWindow = "set_last_window"
         case setAgentUnread = "set_agent_unread"
         case setBrowser = "set_browser"
+        case setBrowserView = "set_browser_view"
         case clearOpenRequests = "clear_open_requests"
         case setBrowserSocket = "set_browser_socket"
         case activePane = "active_pane"
@@ -296,6 +300,8 @@ public struct ViewCommandExecutor {
             return Array(changes.map { AgentUnread.command($0.unread, paneID: $0.pane) }.joined(separator: [";"]))
         case .setBrowser(let window, let browser):
             return browser.setOptionArgs(windowID: window)
+        case .setBrowserView(let window, let view, let position):
+            return StoredBrowser.setOptionArgs(view.optionValues(position: position), windowID: window)
         case .clearOpenRequests(let window):
             return ["set-option", "-wqu", "-t", window, Tmux.openOption]
         case .setBrowserSocket(let path):

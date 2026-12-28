@@ -1256,6 +1256,7 @@ final class WorkspaceStore {
         let link = self.link
         Task { [weak self] in
             await self?.flushTopicMemory()
+            await self?.tabSync.settle()
             for command in browserCommands + before { _ = try? await link.view(command) }
             let response = await link.run(request, client: client, local: service) ?? .failed(Self.notConnected)
             guard let self else { return }
@@ -1680,7 +1681,7 @@ final class WorkspaceStore {
 
     private func retire(_ shown: ShownEnvironment) {
         shown.stop()
-        links.retire(shown.link, flushing: [], closingSurface: { shown.terminal?.close() })
+        links.retire(shown.link, flushing: [], edits: takeTabEdits(of: shown.environment), closingSurface: { shown.terminal?.close() })
     }
 
     var sidebarFormatContexts: SidebarFormatContexts { sidebarFormatsCache.value }
@@ -2143,6 +2144,8 @@ final class WorkspaceStore {
     @ObservationIgnored let terminalHost = TerminalHostView()
     @ObservationIgnored let configStore: ConfigStore
     @ObservationIgnored private var browsers: [String: Browser] = [:]
+    /// By Environment name; nil is Local. A shown Environment keeps its own while the user visits another.
+    @ObservationIgnored private var tabSyncs: [String?: TabSync] = [:]
     /// The read that had started when each Window's Browser was made. A read that started before that lists the Windows
     /// tmux had then, so it can leave out the Window of a Browser that an agent's `open` made for a new Window meanwhile.
     @ObservationIgnored private var browserMadeAfterRead: [String: Int] = [:]
@@ -2397,7 +2400,7 @@ final class WorkspaceStore {
         receiveHintInput(.reset)
         // A link never changes target: the new Environment gets a new one. A link made by a transition that is still
         // waiting for the old one's cleanup never connected, so it is dropped.
-        let oldLink = link
+        let oldLink = link, oldEnvironment = activeEnvironment
         enter(next, through: links.link(for: next))
         attachmentTarget = target
         attachmentReadsOnArrival = readsOnArrival
@@ -2408,6 +2411,9 @@ final class WorkspaceStore {
         isTransitioning = true
         let oldTerminal = terminal
         let flush = pendingBrowserCommands
+        // The same Environment's next link sends them.
+        let edits = next?.name == oldEnvironment?.name ? [] : takeTabEdits(of: oldEnvironment)
+        tabSync.stop()
         oldLink.stopListening()
         linkSubscription?.cancel()
         linkSubscription = nil
@@ -2415,7 +2421,7 @@ final class WorkspaceStore {
         terminal = nil
         terminalHost.show(nil)
         clearServerState()
-        links.retire(oldLink, flushing: flush, closingSurface: { oldTerminal?.close() }) { [weak self] in
+        links.retire(oldLink, flushing: flush, edits: edits, closingSurface: { oldTerminal?.close() }) { [weak self] in
             guard let self else { return }
             self.isTransitioning = false
             guard self.started, !self.isShuttingDown else { return }
@@ -2652,6 +2658,7 @@ final class WorkspaceStore {
         let oldLink = link
         let oldTerminal = terminal
         let flush = pendingBrowserCommands
+        let edits = takeTabEdits(of: activeEnvironment)
         browsers.values.forEach { $0.tearDown() }
         browsers.removeAll()
         dirtyBrowsers.removeAll()
@@ -2660,7 +2667,7 @@ final class WorkspaceStore {
         isLinked = false
         terminal = nil
         terminalHost.show(nil)
-        links.retire(oldLink, flushing: flush, closingSurface: { oldTerminal?.close() })
+        links.retire(oldLink, flushing: flush, edits: edits, closingSurface: { oldTerminal?.close() })
         shownEnvironments.forEach(retire)
         shownEnvironments.removeAll()
         links.whenRetired(completion)
@@ -2722,6 +2729,7 @@ final class WorkspaceStore {
         case .featuresChanged:
             // What the window offers reads `link.features`: its readers update with the link.
             withMutation(keyPath: \.link) {}
+            dirtyBrowsers.keys.forEach(persistWindow)
             startPolling()
             refresh()
             gitLinkChanged()
@@ -2874,6 +2882,7 @@ final class WorkspaceStore {
         let unresolvedSelectedWindowID = selectedWindow == nil ? selectedWindowID : nil
         let read = snapshot.windows.splitActivity
         if windows != read.windows { windows = read.windows }
+        tabSync.read(snapshot, through: link)
         if sessionActivity != read.activity { sessionActivity = read.activity }
         let now = scheduler.now
         pendingOpenings = pendingOpenings.filter { _, opening in
@@ -2952,6 +2961,7 @@ final class WorkspaceStore {
                 dirtyBrowsers[id] = nil
                 persistWork.removeValue(forKey: id)?.cancel()
             }
+            tabSync.keep(only: live.union(browsers.keys))
             for id in gitViews.keys where !live.contains(id) {
                 gitViews.removeValue(forKey: id)?.close()
             }
@@ -4363,14 +4373,20 @@ final class WorkspaceStore {
     /// The Window's Browser, restored from its tmux options on first use.
     func browser(for windowID: String) -> Browser {
         if let browser = browsers[windowID] { return browser }
-        let stored = windows.first { $0.id == windowID }?.storedBrowser ?? StoredBrowser()
+        var stored = windows.first { $0.id == windowID }?.storedBrowser ?? StoredBrowser()
+        if let shared = sharedTabs(in: windowID) { stored.tabs = WindowTabs(shared) }
         let browser = Browser(windowID: windowID, stored: stored, discoversLocalServers: link.isOnThisMac, history: browserHistory,
                               scheduler: scheduler)
         let current = generation
         browser.topicID = { [weak self] in self?.windows.first { $0.id == windowID }?.topicID }
         browser.onChange = { [weak self] browser in
             guard let self, self.generation == current else { return }
-            persistWindow(browser.windowID)
+            if link.tabWrites == .wholeList || browser.view != browser.savedView { persistWindow(browser.windowID) }
+        }
+        browser.onEdit = { [weak self] browser, edit in
+            guard let self, self.generation == current, link.tabWrites != .wholeList,
+                  let window = WindowID(rawValue: browser.windowID) else { return }
+            tabSync.add(edit, to: window)
         }
         browser.onShownChange = { [weak self] browser in
             guard let self, self.generation == current, browser.windowID == self.selectedWindowID else { return }
@@ -4400,7 +4416,55 @@ final class WorkspaceStore {
 
     /// For the sidebar badge, without restoring Browsers nobody has looked at.
     func tabCount(for window: TmuxWindow) -> Int {
-        browsers[window.id]?.tabs.count ?? window.storedBrowser.tabs.tabs.count
+        browsers[window.id]?.tabs.count ?? sharedTabs(in: window.id)?.count ?? window.storedBrowser.tabs.tabs.count
+    }
+
+    // MARK: - Shared Tabs
+
+    /// The shared Tabs of the Active Environment's Windows (ADR 0148).
+    private var tabSync: TabSync {
+        let name = activeEnvironment?.name
+        if let sync = tabSyncs[name] { return sync }
+        let sync = TabSync(scheduler: scheduler)
+        sync.onChange = { [weak self, unowned sync] in
+            if self?.tabSyncs[self?.activeEnvironment?.name] === sync { self?.followTabs() }
+        }
+        sync.onRefused = { [weak self, unowned sync] batch, reason in
+            guard let self, tabSyncs[activeEnvironment?.name] === sync, let browser = browsers[batch.window.rawValue] else { return }
+            browser.keepLocal(Set(batch.edits.flatMap { edit -> [UUID] in
+                guard case .open(let tabs, _, _) = edit else { return [] }
+                return tabs.map(\.id)
+            }))
+            pills.show(Pill(.explanation, title: "Other clients do not get this change", value: reason))
+        }
+        sync.onWholeList = { [weak self, unowned sync] windows in
+            guard let self, tabSyncs[activeEnvironment?.name] === sync else { return }
+            windows.intersection(browsers.keys).forEach(persistWindow)
+        }
+        tabSyncs[name] = sync
+        return sync
+    }
+
+    /// How many changes of Tabs wait for the Environment.
+    var waitingTabEdits: Int { tabSync.waiting }
+
+    /// Nil while the Environment takes only whole lists.
+    private func sharedTabs(in window: String) -> [WindowTab]? {
+        link.tabWrites == .wholeList ? nil : tabSync.tabs(in: window)
+    }
+
+    private func followTabs() {
+        let focused = browserHasFocus ? currentBrowser : nil, active = focused?.activeTabID
+        Browser.follow(browsers.values.compactMap { browser in sharedTabs(in: browser.windowID).map { (browser, $0) } })
+        // The page that had Focus closed, so the Tab in its place takes Focus.
+        if let focused, focused.activeTabID != active { focused.focusShownTab() }
+    }
+
+    /// Ends the Environment's shared Tabs, and returns the edits that its server has not answered.
+    private func takeTabEdits(of environment: RemoteEnvironment?) -> [TabReplica.Batch] {
+        guard let sync = tabSyncs.removeValue(forKey: environment?.name) else { return [] }
+        sync.stop()
+        return sync.replica.pending
     }
 
     var sidebarShown: Bool { sidebarVisible && !panelLayout.hidesSidebar }
@@ -4626,8 +4690,9 @@ final class WorkspaceStore {
         sendView(.setBrowserSocket(path: path))
     }
 
-    /// Writes Browser state onto its tmux Window, coalescing bursts of
-    /// changes (redirects, quick Tab switching) into one tmux call.
+    /// Writes what the Window shows onto its tmux Window, coalescing bursts of
+    /// changes (redirects, quick Tab switching) into one tmux call. While no
+    /// server says which write it takes, the change stays dirty.
     private func persistWindow(_ id: String) {
         guard !isShuttingDown else { return }
         let current = generation
@@ -4637,15 +4702,26 @@ final class WorkspaceStore {
         persistWork[id] = scheduler.after(.milliseconds(300)) { [weak self] in
             guard let self, self.generation == current, let browser = self.browsers[id] else { return }
             self.persistWork[id] = nil
-            self.sendView(.setBrowser(window: id, browser: browser.stored)) { [weak self] result in
-                guard let self, case .success = result, self.dirtyBrowsers[id] == revision else { return }
-                self.dirtyBrowsers[id] = nil
+            guard let command = self.browserCommand(browser) else { return }
+            let view = browser.view
+            self.sendView(command) { [weak self] result in
+                guard let self, case .success = result else { return }
+                browser.savedView = view
+                if self.dirtyBrowsers[id] == revision { self.dirtyBrowsers[id] = nil }
             }
         }
     }
 
+    private func browserCommand(_ browser: Browser) -> ViewCommand? {
+        switch link.tabWrites {
+        case .edits?: browser.viewCommand
+        case .wholeList?: .setBrowser(window: browser.windowID, browser: browser.stored)
+        case nil: nil
+        }
+    }
+
     var pendingBrowserCommands: [ViewCommand] {
-        dirtyBrowsers.keys.sorted().compactMap { id in browsers[id].map { .setBrowser(window: id, browser: $0.stored) } }
+        dirtyBrowsers.keys.sorted().compactMap { browsers[$0].flatMap(browserCommand) }
             + (publishedBrowserSocket ? [.setBrowserSocket(path: nil)] : [])
     }
 
@@ -5161,7 +5237,7 @@ extension WorkspaceStore: @preconcurrency GhosttyRuntimeDelegate {
         switch command {
         case .selectPane, .switchClient, .splitPane:
             true
-        case .resizePane, .selectLayout, .setLastWindow, .setAgentUnread, .setBrowser, .clearOpenRequests,
+        case .resizePane, .selectLayout, .setLastWindow, .setAgentUnread, .setBrowser, .setBrowserView, .clearOpenRequests,
              .setBrowserSocket, .activePane, .paneIsActive, .findInPane, .cancelFind, .capturePane, .sendKeys,
              .newWindow, .killSession, .clientPane, .paste, .startPending:
             false

@@ -228,7 +228,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
             XCTAssertEqual(contents.records.map(\.sortKey), sendsKeys ? [first.sortKey, second.sortKey, third.sortKey] : [nil, nil, nil])
             XCTAssertEqual(contents.benchLine?.sortKey, sendsKeys ? SortKey("45") : nil)
             subscription.cancel()
-            link.retire(flushing: [])
+            link.retire(flushing: [], edits: [])
         }
     }
 
@@ -371,7 +371,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
             link.startServer()
             await eventually("the server's first state did not make the link serve") { link.features.contains(.topics) }
             XCTAssertEqual(link.features.contains(.gitParts), declared, "the link's features do not follow the server's hello")
-            link.retire(flushing: [])
+            link.retire(flushing: [], edits: [])
         }
     }
 
@@ -389,7 +389,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
             link.startServer()
             await eventually("the server's first state did not make the link serve") { link.features.contains(.topics) }
             XCTAssertEqual(link.features.contains(.topicWindows), declared, "the link's features do not follow the server's hello")
-            link.retire(flushing: [])
+            link.retire(flushing: [], edits: [])
         }
     }
 
@@ -430,7 +430,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
             subscription.cancel()
             XCTAssertEqual(seen.all, watch.map { [ConversationSubscription(.pane("%7"), after: 4, have: "abc", watch: $0)] } ?? [],
                            declared ? "the subscription did not reach the server" : "a conversation subscription went to a server that did not declare the capability")
-            link.retire(flushing: [])
+            link.retire(flushing: [], edits: [])
         }
     }
 
@@ -624,6 +624,58 @@ final class HostEnvironmentLinkTests: XCTestCase {
         XCTAssertEqual(writes.turns, ["first", "first", "second"])
     }
 
+    private func close(_ tab: UUID, in window: String = "@1") throws -> TabReplica.Batch {
+        var replica = TabReplica()
+        replica.add(.close([tab], entry: UUID()), to: try XCTUnwrap(WindowID(rawValue: window)))
+        return try XCTUnwrap(replica.next())
+    }
+
+    func testAnEditOfTabsGoesAgainThroughTheNextChannelWithTheSameID() async throws {
+        let writes = ReceivedWrites(), edited = EditedTabs(windows: ["@1": WindowTabs(revision: 7)])
+        let host = link(serve: { request, _ in
+            switch try? request.body(HostRequest.self) {
+            case .subscribe(.environment)?: _ = request.sendEvent(EnvironmentItem(changes: []), key: "environment")
+            case .environment(let write)?:
+                if writes.record(write.request, for: "edit") > 1 { request.finish(EnvironmentResponse.editedTabs(edited)) }
+            default: break
+            }
+        }, context: { _ in fatalError("test handler") })
+        try host.connect()
+        XCTAssertNil(host.tabWrites)
+        let batch = try close(UUID())
+        let answer = Task { await host.editTabs(batch) }
+        host.startServer()
+        await eventually("the edit that waited for a server did not go") { writes.ids("edit").count == 1 }
+        XCTAssertEqual(host.tabWrites, .edits)
+        try serverOutputs[0].close()
+        await eventually("the channel stayed open") { !host.runsRequests }
+        host.restartServer()
+        guard case .edited(edited) = await answer.value else { return XCTFail("the edit had no answer") }
+        XCTAssertEqual(writes.ids("edit"), [batch.id, batch.id])
+    }
+
+    func testAHostWhoseServerTakesNoEditsAsksForTheWholeList() async throws {
+        let host = link(capabilities: HostProtocol.capabilities.filter { $0 != HostCapability.editTabs.rawValue }, serve: { request, _ in
+            if case .subscribe(.environment)? = try? request.body(HostRequest.self) {
+                _ = request.sendEvent(EnvironmentItem(changes: []), key: "environment")
+            }
+        }, context: { _ in fatalError("test handler") })
+        try host.connect()
+        host.startServer()
+        await eventually("no Host Server") { host.features.contains(.topics) }
+        XCTAssertEqual(host.tabWrites, .wholeList)
+        guard case .wholeList = await host.editTabs(try close(UUID())) else { return XCTFail("the older server got an edit") }
+    }
+
+    func testAHostKeepsTheTabsThatTheMacEdits() async throws {
+        let host = try await servingLink(), window = try tmux.run(["new-session", "-d", "-P", "-F", "#{window_id}"]).trimmingCharacters(in: .newlines)
+        let tabs = [WindowTab(id: UUID(), url: "https://a.test/"), WindowTab(id: UUID(), url: "https://b.test/")]
+        try WindowTabEditor(server: tmux).apply([.open(tabs, at: nil)], to: XCTUnwrap(WindowID(rawValue: window)))
+        guard case .edited(let edited) = await host.editTabs(try close(tabs[0].id, in: window)) else { return XCTFail("no answer") }
+        XCTAssertEqual(edited.windows[window], WindowTabs([tabs[1]], revision: 2))
+        XCTAssertEqual(try tmux.snapshot().windows.first { $0.id == window }?.storedBrowser.tabs, edited.windows[window])
+    }
+
     func testAClosedChannelResendsANewTopicOnceAfterReconnect() async throws {
         let paths = paths!, tmux = tmux!
         // The first server never gets its Config for a request once the test says so, so the request waits on it.
@@ -709,7 +761,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
                 XCTFail("the cancelled \(read.name) read answered \(answer)")
             } catch {}
         }
-        link.retire(flushing: [])
+        link.retire(flushing: [], edits: [])
     }
 }
 

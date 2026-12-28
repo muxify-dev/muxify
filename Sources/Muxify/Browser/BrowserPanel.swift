@@ -5,10 +5,16 @@ import MuxifyCore
 /// A Window's Browser: a tab strip over the active Tab's toolbar and page.
 struct BrowserPanel: View {
     let browser: Browser
+    /// Changes of Tabs that the Environment has not taken yet.
+    let waitingEdits: Int
+    let environmentName: String
 
     var body: some View {
         VStack(spacing: 0) {
-            TabStrip(browser: browser)
+            HStack(spacing: 0) {
+                TabStrip(browser: browser)
+                if waitingEdits > 0 { WaitingEdits(count: waitingEdits, environmentName: environmentName) }
+            }
             Divider()
             if let tab = browser.activeTab {
                 TabContent(browser: browser, tab: tab)
@@ -66,6 +72,25 @@ private final class ClickTakesFocusView: NSView {
 }
 
 // MARK: - Tab strip
+
+private struct WaitingEdits: View {
+    let count: Int
+    let environmentName: String
+
+    @Environment(\.interfaceFontSize) private var fontSize
+
+    var body: some View {
+        Text(count == 1 ? "1 change waits for \(environmentName)" : "\(count) changes wait for \(environmentName)")
+            .font(fontSize.font(11))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .frame(height: fontSize(36))
+            .background(Color.primary.opacity(0.035))
+            .help("Other clients get your Tabs when \(environmentName) answers.")
+            .accessibilityIdentifier("browser-waiting-edits")
+    }
+}
 
 private struct TabStrip: View {
     let browser: Browser

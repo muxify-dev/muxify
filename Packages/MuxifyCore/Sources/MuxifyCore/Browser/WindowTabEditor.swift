@@ -59,6 +59,9 @@ public struct WindowTabEditor {
 
     public init(server: any TmuxRunning) { run = { try server.run($0) } }
 
+    /// `run` gives tmux one command and returns its answer.
+    public init(run: @escaping ([String]) throws -> String) { self.run = run }
+
     /// tmux refuses a longer command from its client: its message holds 16 KB with a header.
     static let commandLimit = 16_000
     /// Each lost turn is another writer's write, so this many in a row means that a check never passes.
@@ -67,9 +70,7 @@ public struct WindowTabEditor {
     /// Puts all of `edits` on `window` in one write.
     public func apply(_ edits: [TabEdit], to window: WindowID) throws -> EditedTabs {
         if let url = edits.lazy.compactMap(\.unsharedURL).first { throw TabEditError.unsharedURL(url) }
-        let names = edits.reduce(into: [window.rawValue]) { names, edit in
-            if case .move(_, let target) = edit, !names.contains(target.rawValue) { names.append(target.rawValue) }
-        }
+        let names = Self.windows(of: edits, on: window)
         for _ in 0..<Self.turns {
             guard let options = try read(names) else { continue }
             let old = Dictionary(uniqueKeysWithValues: options.map { ($0.key, WindowTabs(window: $0.key, options: $0.value)) })
@@ -84,6 +85,13 @@ public struct WindowTabEditor {
             if try write(edited.windows.filter { changed.contains($0.key) }, checking: options) { return edited }
         }
         throw TabEditError.busy
+    }
+
+    /// The Windows that `edits` on `window` can change.
+    static func windows(of edits: [TabEdit], on window: WindowID) -> [String] {
+        edits.reduce(into: [window.rawValue]) { names, edit in
+            if case .move(_, let target) = edit, !names.contains(target.rawValue) { names.append(target.rawValue) }
+        }
     }
 
     static func edited(_ windows: [String: WindowTabs], by edits: [TabEdit], in window: String) -> EditedTabs {

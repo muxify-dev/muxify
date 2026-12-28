@@ -510,7 +510,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
 
         let link = SessionsOnlyEnvironmentLink(environment: box, sshExecutable: ssh.path)
         try link.connect()
-        defer { link.retire(flushing: []); link.cleanup() }
+        defer { link.retire(flushing: [], edits: []); link.cleanup() }
         var configs: [HostConfig] = []
         let subscription = link.subscribe { event in
             if case .config(.host(let config)) = event { configs.append(config) }
@@ -563,7 +563,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
 
         let link = SessionsOnlyEnvironmentLink(environment: box, sshExecutable: ssh.path)
         try link.connect()
-        defer { link.retire(flushing: []); link.cleanup() }
+        defer { link.retire(flushing: [], edits: []); link.cleanup() }
         let terminal = Process()
         terminal.executableURL = URL(fileURLWithPath: "/usr/bin/script")
         terminal.arguments = ["-q", "/dev/null", "/bin/sh", "-c",
@@ -624,7 +624,7 @@ final class EnvironmentLinkStoreTests: XCTestCase {
                                                                                home: "/nonexistent")))
         try link.connect()
         // Retiring flushes nothing and runs no tmux here: there are no commands and no Client marker.
-        link.retire(flushing: [])
+        link.retire(flushing: [], edits: [])
         do {
             _ = try await link.view(.activePane(window: "@1"))
             XCTFail("a retired link ran a request")
