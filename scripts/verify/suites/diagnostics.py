@@ -13,6 +13,9 @@ from scripts.verify.sandbox import DEBUG_APP, Sandbox, wait, e2e, scaled
 
 CONFIG = 'diagnostics:\n  enabled: %s\nsessions:\n  diagnostics_probe: 1\n'
 CLI = DEBUG_APP/'Contents/Resources/bin/muxify'
+# The input of a run: the driver acts through the accessibility tree, so it makes no key press and no click. macOS gives a
+# scroll to the window under the pointer, also when its app is behind, so the person at the Mac can add scrolls.
+DRIVER_INPUT = r'^(idle|keys:0,clicks:0,scrolls:\d+,sidebar_switches:0,palette_opens:0)$'
 
 
 def records(logs, kind):
@@ -93,7 +96,7 @@ class Diagnostics(unittest.TestCase):
                     self.burst_is_sampled_and_recorded_and_the_summary_lists_it,
                     self.freeze_is_logged_with_a_sample_taken_during_it,
                     self.git_view_open_writes_its_times,
-                    self.minute_record_says_the_app_was_idle_what_it_showed_and_what_tmux_used]:
+                    self.minute_record_says_what_input_came_what_the_app_showed_and_what_tmux_used]:
             with self.subTest(row.__name__):
                 row()
 
@@ -116,7 +119,7 @@ class Diagnostics(unittest.TestCase):
         sample = sorted(wait(lambda: finished_samples(self.logs, 'burst'), 'no finished Burst sample in %s' % self.logs, 10))[0]
         # The Burst ends 3 seconds after the spin.
         fields = wait(lambda: burst_naming(self.logs, sample), 'no burst record names %s' % sample, 20)
-        self.assertEqual('idle', fields['input'], fields)
+        self.assertRegex(fields['input'], DRIVER_INPUT, fields)
         # The App Windows tell Diagnostics what they show.
         self.assertEqual('topics', fields['sidebar'], fields)
         self.assertIn('Thread_', (self.logs/sample).read_text(errors='replace'))
@@ -171,11 +174,10 @@ class Diagnostics(unittest.TestCase):
             return {'frame', 'read', 'diff'} <= events
         wait(opened, 'the open wrote no frame, read and diff line with its time from the open', 20)
 
-    def minute_record_says_the_app_was_idle_what_it_showed_and_what_tmux_used(self):
-        # The first minute ends a minute after Diagnostics starts at launch. A verify run gives the app no key press,
-        # click or scroll: the driver acts through the accessibility tree.
+    def minute_record_says_what_input_came_what_the_app_showed_and_what_tmux_used(self):
+        # The first minute ends a minute after Diagnostics starts at launch.
         fields = wait(lambda: records(self.logs, 'minute'), 'no minute record in %s' % self.logs, 90)[0]
-        self.assertEqual('idle', fields['input'], fields)
+        self.assertRegex(fields['input'], DRIVER_INPUT, fields)
         self.assertEqual('topics', fields['sidebar'], fields)
         # Launch draws the Sidebar, so the first minute names the counted views whose bodies ran.
         self.assertNotEqual('none', fields['bodies'], fields)
