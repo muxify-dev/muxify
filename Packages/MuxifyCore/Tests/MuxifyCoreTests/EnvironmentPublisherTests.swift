@@ -216,6 +216,38 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         XCTAssertLessThan(Date().timeIntervalSince(asked), scaled(5), "the ps outlived stop")
     }
 
+    func testStopEndsATmuxReadThatStillRuns() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
+        let recorder = start(processes: noProcesses)
+        try await settle(recorder, controlClients: 1)
+        let pid = try XCTUnwrap(pid_t(server.run(["display-message", "-p", "#{pid}"]).trimmingCharacters(in: .whitespacesAndNewlines)))
+        // A stopped server answers no read: the read ends at its timeout, which is reported, or with `stop`.
+        XCTAssertEqual(kill(pid, SIGSTOP), 0)
+        defer { kill(pid, SIGCONT) }
+        let publisher = publishers[0]
+        let read = Task { await publisher.read() }
+
+        publisher.stop()
+        await read.value
+        await publisher.caughtUp()
+        XCTAssertEqual(recorder.reports, [], "the read ran on after stop")
+    }
+
+    func testAStoppedPublisherIsFreedBeforeItsFollowUpReadIsDue() async throws {
+        try server.run(["new-session", "-d", "-s", "work", "-x", "80", "-y", "24", "exec sleep 600"])
+        let recorder = Recorder()
+        var publisher: EnvironmentPublisher? = EnvironmentPublisher(server: server, topics: TopicStore(paths: paths),
+                                                                    delivery: DispatchQueue(label: "test.environment-events"),
+                                                                    processes: noProcesses, followUpDelay: 600)
+        weak var stopped = publisher
+        publisher?.start(recorder.add)
+        await eventually("no first item") { !self.sentPanes(recorder).isEmpty }
+
+        publisher?.stop()
+        publisher = nil
+        await eventually("the follow-up read holds the stopped publisher, and with it the open records") { stopped == nil }
+    }
+
     func testEachChangeSendsOnlyItsKeySoonAfterIt() async throws {
         // A shell names its Window as it starts, which sends its Session's key, and a busy machine can start it during
         // a later step: each Pane runs a program that writes nothing, so tmux never names its Window after it.
