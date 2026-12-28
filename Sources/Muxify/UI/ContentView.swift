@@ -207,12 +207,19 @@ private struct HeaderBar: View {
                                 .font(fontSize.font(13, weight: .medium))
                                 .lineLimit(1)
                                 .truncationMode(.middle)
+                                .layoutPriority(1)
+                            if let host = strip.host {
+                                Text(host)
+                                    .font(fontSize.font(11))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
                         }
                     }
                     // The title takes its own width. The Window list folds into its menu first, and the title is cut
                     // only when it and the menu's minimum width do not fit.
                     .layoutPriority(1)
-                    .help(strip.title)
+                    .help([strip.title, strip.host].compactMap { $0 }.joined(separator: " on "))
                     .accessibilityIdentifier("header-topic-name")
                     .accessibilityValue(store.headerTitleIsPinned ? "pinned" : "")
                 } else if let window = store.presentedWindow {

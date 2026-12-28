@@ -4,8 +4,8 @@ import MuxifyCore
 /// Keep the badge in a SwiftUI button-style Menu. macOS's borderless menu
 /// extracts only its label's image/text and discards the capsule and colors.
 ///
-/// While more than one Environment is shown, the badge is the status button of ADR 0141: its label counts the shown
-/// Environments that are not live. Its menu lists every Environment with its show switch (ADR 0144), the Host state of
+/// While more than one Environment is shown, the badge is the status button of ADR 0141: its label names the App
+/// Window's own one and counts the others, and those that are not live. Its menu lists every Environment with its show switch (ADR 0144), the Host state of
 /// each shown one, and Try now.
 struct EnvironmentSelector: View {
     let rows: [EnvironmentMenuRow]
@@ -20,6 +20,9 @@ struct EnvironmentSelector: View {
     var onRepair: (CardEnvironment) -> Void = { _ in }
     let onToggle: (String?) -> Void
     @Environment(\.interfaceFontSize) private var fontSize
+
+    private var name: String { activeEnvironment?.name ?? CardEnvironment.localName }
+    private var spoken: String? { shown.map { EnvironmentStatusLabel.spoken(on: name, $0) } }
 
     var body: some View {
         Menu {
@@ -39,9 +42,9 @@ struct EnvironmentSelector: View {
             }
         } label: {
             if let shown {
-                EnvironmentStatusLabel(shown: shown)
+                EnvironmentStatusLabel(name: name, isRemote: activeEnvironment != nil, shown: shown)
             } else {
-                EnvironmentBadgeLabel(name: activeEnvironment?.name ?? "Local", isRemote: activeEnvironment != nil,
+                EnvironmentBadgeLabel(name: name, isRemote: activeEnvironment != nil,
                                       isConnected: isConnected, hasConnectionError: hasConnectionError)
             }
         }
@@ -51,8 +54,8 @@ struct EnvironmentSelector: View {
         // The badge's whole name up to the maximum; cut only when the header has no other room left.
         .widthUpTo(fontSize(200))
         .accessibilityLabel("Environment")
-        .accessibilityValue(shown.map(EnvironmentStatusLabel.spoken) ?? (activeEnvironment == nil ? "Local" : status))
-        .help(shown.map(EnvironmentStatusLabel.spoken) ?? status)
+        .accessibilityValue(spoken ?? (activeEnvironment == nil ? "Local" : status))
+        .help(spoken ?? status)
     }
 }
 

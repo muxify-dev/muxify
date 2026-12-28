@@ -296,7 +296,8 @@ app is active.
 
 To change New App Window, use `new_app_window: cmd+shift+n`; use
 `new_app_window: []` to disable its shortcuts. This also removes the terminal's
-default ⌘N behavior. New tmux Session remains available from the File menu.
+default ⌘N behavior. New Session in This Folder remains available from the File
+menu.
 
 Focus Terminal defaults to Command + Shift + J, Control + backquote, Control + 0
 and Option + 0. This leaves Command + backquote for macOS App Window switching.

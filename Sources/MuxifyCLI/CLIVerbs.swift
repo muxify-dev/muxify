@@ -232,8 +232,8 @@ enum CLIVerbs {
         CLIVerb(path: .sessionNew, synopsis: "<dir> [--name <name>] [--json] [-- <command> [<argument>...]]",
                 options: [.value("--name"), .flag("--json")], afterDashes: .command,
                 help: """
-                Makes a No Topic Session in <dir>, as New tmux Session does. Its name is the
-                Session Path's name, or <name>; a name that a Session has gets +2, +3.
+                Makes a No Topic Session in <dir>. Its name is the Session Path's name, or
+                <name>; a name that a Session has gets +2, +3.
                 Prints the id of its Window.
                   --name <name>   name the Session
                   -- <command>    type this command into the Session's shell, so the Session

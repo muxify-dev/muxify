@@ -3,6 +3,8 @@ import MuxifyCore
 
 struct HeaderTopicStrip {
     let title: String
+    /// The Host of the Topic while more than one Environment is shown; nil for Local.
+    var host: String?
     let hint: Int?
     let windows: [HeaderWindow]
 }
@@ -56,7 +58,7 @@ extension WorkspaceStore {
             return HeaderWindow(window: window, folder: row.folderLabel, startsSession: row.sessionID != previous,
                                 shortcut: shortcuts[.window(window.id)], mark: marks[window.id])
         }
-        return HeaderTopicStrip(title: card.title, hint: hint, windows: windows)
+        return HeaderTopicStrip(title: card.title, host: board.cardEnvironment?.shownName, hint: hint, windows: windows)
     }
 }
 

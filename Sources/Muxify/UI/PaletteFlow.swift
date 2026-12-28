@@ -162,6 +162,17 @@ enum PaletteFlow {
         }
     }
 
+    /// Whether the step acts in the App Window's own Environment. Choose Unbenched lists the cards of every shown one,
+    /// and its rows name theirs. Browser History is this Mac's.
+    var actsInOwnEnvironment: Bool {
+        switch self {
+        case .check(let draft): draft.action != .chooseUnbenched
+        case .order, .clearHistory: false
+        case .move, .addSession, .newWindowIn, .worktreeStart, .newWorktree, .removeWorktree, .startSession, .newFolder, .text,
+             .confirm, .replaceFromBench: true
+        }
+    }
+
     @MainActor var placeholder: String {
         switch self {
         case .check(let draft): draft.action.placeholder
@@ -218,8 +229,14 @@ enum PaletteChoice: Equatable {
 }
 
 extension CommandPalette {
+    /// The step's path. With several Environments shown, a step that acts on its Host starts with its name.
     var breadcrumb: String? {
         guard let flow else { return nil }
+        let host = flow.actsInOwnEnvironment ? store?.board.cardEnvironment?.shownName : nil
+        return [host, path(of: flow)].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private func path(of flow: PaletteFlow) -> String {
         switch flow {
         case .move(let draft): return "\(draft.scope.rawValue) \(draft.window.displayTitle) › Move to"
         case .addSession(let topic): return "\(topicTitle(topic)) › Add a Session"

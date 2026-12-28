@@ -73,7 +73,7 @@ struct MenuCommand {
                 store?.browserCommand(opensBrowser: true) { $0.newTab() }
             },
             item("New tmux Window", enabled: remoteActionEnabled) { store?.newWindow() },
-            item("New tmux Session", enabled: remoteActionEnabled) { store?.newSession() },
+            item("New Session in This Folder", enabled: remoteActionEnabled) { store?.newSession() },
             // Two separators, as the SwiftUI shell had them. AppKit adds Close All (⌥⌘W) as Close's alternate.
             .separator,
             .separator,
