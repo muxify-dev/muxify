@@ -480,7 +480,8 @@ struct TerminalArea: View {
             // Under the bars and the controls, which float on the Panes.
             ForEach(store.waitingForPanes ? [] : store.chatPanes, id: \.id) { pane in
                 if let chatView = store.chatView(of: pane) {
-                    ChatViewPanel(chatView: chatView).modifier(PanePlace(frame: store.chatFrame(of: pane)))
+                    ChatViewPanel(chatView: chatView, opacity: store.chatOpacity(of: pane))
+                        .modifier(PanePlace(frame: store.chatFrame(of: pane)))
                 }
             }
             // Find searches the active Pane's terminal, which a Chat View covers.

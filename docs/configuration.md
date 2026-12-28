@@ -810,10 +810,11 @@ ui:
 the active Pane stands out. The value is how much of the Pane stays visible:
 a number above 0 and at most 1, or a mapping with `light` and `dark`, which
 the Terminal picks for its own appearance. The default is `1`, no fade. A Pane
-fades towards the background of the Terminal theme. The active Pane stays clear
-while the Browser or a Command Palette has Focus. A Window's only Pane and a
-Zoomed Pane never fade. Changes apply live. An invalid value uses the default
-and appears in the Config problems banner.
+fades towards the background of the Terminal theme. A Chat View fades with its
+Pane, towards its own background; its approval cards stay clear. The
+active Pane stays clear while the Browser or a Command Palette has Focus. A
+Window's only Pane and a Zoomed Pane never fade. Changes apply live. An invalid
+value uses the default and appears in the Config problems banner.
 
 It works only with Native Panes: with `native_panes: false` it does nothing.
 Muxify does not read Ghostty's `unfocused-split-opacity` and

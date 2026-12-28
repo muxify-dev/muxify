@@ -74,6 +74,8 @@ extension NSAppearance {
 }
 
 extension AppearanceOpacity {
+    static let full = AppearanceOpacity(light: 1, dark: 1)
+
     func value(in appearance: NSAppearance) -> Double { appearance.isDark ? dark : light }
 }
 

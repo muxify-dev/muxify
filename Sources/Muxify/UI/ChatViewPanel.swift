@@ -6,6 +6,8 @@ import MuxifyCore
 /// list, the cards of the open Approvals, then the input that sends the user's text to the Agent.
 struct ChatViewPanel: View {
     let chatView: ChatView
+    /// How much of it stays visible. The cards of the Approvals do not fade.
+    var opacity = AppearanceOpacity.full
     @Environment(\.interfaceFontSize) private var fontSize
     /// The Pane's height.
     @State private var height: CGFloat = 0
@@ -19,32 +21,35 @@ struct ChatViewPanel: View {
         let rows = chatView.statusRows
         let active = chatView.active
         VStack(spacing: 0) {
-            if let thread = chatView.thread {
-                HStack(spacing: 8) {
-                    Button(action: chatView.back) {
-                        Label("Back", systemImage: "chevron.left")
+            VStack(spacing: 0) {
+                if let thread = chatView.thread {
+                    HStack(spacing: 8) {
+                        Button(action: chatView.back) {
+                            Label("Back", systemImage: "chevron.left")
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Back to the parent's chat (⎋)")
+                        .accessibilityIdentifier("chat-thread-back")
+                        Text("Sub-agent · \(thread.title.isEmpty ? thread.kind.displayName : thread.title)")
+                            .font(fontSize.font(12, weight: .medium))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .accessibilityIdentifier("chat-thread-title")
+                        Spacer(minLength: 0)
                     }
-                    .buttonStyle(.borderless)
-                    .help("Back to the parent's chat (⎋)")
-                    .accessibilityIdentifier("chat-thread-back")
-                    Text("Sub-agent · \(thread.title.isEmpty ? thread.kind.displayName : thread.title)")
-                        .font(fontSize.font(12, weight: .medium))
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .accessibilityIdentifier("chat-thread-title")
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .frame(height: fontSize(28))
-                Divider()
-            } else if chatView.head?.agent != nil {
-                TimelineView(.periodic(from: .now, by: 30)) { _ in
-                    if let status = chatView.statusLine(at: .now, active: active) {
-                        statusLine(status, active: active, rows: rows)
+                    .padding(.horizontal, 12)
+                    .frame(height: fontSize(28))
+                    Divider()
+                } else if chatView.head?.agent != nil {
+                    TimelineView(.periodic(from: .now, by: 30)) { _ in
+                        if let status = chatView.statusLine(at: .now, active: active) {
+                            statusLine(status, active: active, rows: rows)
+                        }
                     }
+                    Divider()
                 }
-                Divider()
             }
+            .chatFade(opacity)
             ListAndCards {
                 ZStack {
                     ChatListView(chatView: chatView, entries: chatView.entries, markers: chatView.markers, turns: chatView.turns,
@@ -58,6 +63,7 @@ struct ChatViewPanel: View {
                             .accessibilityIdentifier("chat-empty")
                     }
                 }
+                .chatFade(opacity)
                 if !chatView.approvals.isEmpty {
                     ScrollView {
                         VStack(spacing: 8) {
@@ -75,12 +81,15 @@ struct ChatViewPanel: View {
                     .accessibilityIdentifier("approval-cards")
                 }
             }
-            if let hint = chatView.slowStartHint {
+            VStack(spacing: 0) {
+                if let hint = chatView.slowStartHint {
+                    Divider()
+                    slowStart(hint)
+                }
                 Divider()
-                slowStart(hint)
+                input
             }
-            Divider()
-            input
+            .chatFade(opacity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
@@ -244,5 +253,20 @@ private struct ListAndCards: Layout {
             cards.place(at: CGPoint(x: bounds.minX, y: bounds.maxY - cardsHeight), proposal: ProposedViewSize(width: bounds.width, height: cardsHeight))
         }
         list.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height - cardsHeight))
+    }
+}
+
+/// The Pane fade over a part of a Chat View.
+private struct ChatFade: NSViewRepresentable {
+    let opacity: AppearanceOpacity
+
+    func makeNSView(context: Context) -> PaneFade { PaneFade(frame: .zero) }
+
+    func updateNSView(_ fade: PaneFade, context: Context) { fade.show(opacity, over: .windowBackgroundColor) }
+}
+
+private extension View {
+    func chatFade(_ opacity: AppearanceOpacity) -> some View {
+        overlay { ChatFade(opacity: opacity).allowsHitTesting(false).accessibilityHidden(true) }
     }
 }

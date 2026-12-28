@@ -1,10 +1,10 @@
 import AppKit
 import MuxifyCore
 
-/// The Pane fade: the Terminal theme's background over a Pane, so that the active Pane stands out. The pointer goes
-/// through it to the Pane.
+/// The Pane fade: a Pane's own background over it, so that the active Pane stands out. The pointer goes through it to
+/// the Pane.
 final class PaneFade: NSView {
-    private var opacity = AppearanceOpacity(light: 1, dark: 1)
+    private var opacity = AppearanceOpacity.full
     private var background = NSColor.textBackgroundColor
 
     override init(frame: NSRect) {
