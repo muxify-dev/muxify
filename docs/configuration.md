@@ -796,8 +796,28 @@ With it on:
 - What a `run-shell` binding prints does not show with tmux 3.5 or later. Use
   `run-shell -t` with a Pane, or a popup, for a script that prints.
 
+  `run-shell -t` with a Pane, or a popup, for a script that prints.
+
 A value that is not a boolean uses the default and appears in the Config
 problems banner.
+
+```yaml
+ui:
+  inactive_pane_opacity: {light: 0.8, dark: 0.6}
+```
+
+`inactive_pane_opacity` fades every visible Pane but the active one, so that
+the active Pane stands out. The value is how much of the Pane stays visible:
+a number above 0 and at most 1, or a mapping with `light` and `dark`, which
+the Terminal picks for its own appearance. The default is `1`, no fade. A Pane
+fades towards the background of the Terminal theme. The active Pane stays clear
+while the Browser or a Command Palette has Focus. A Window's only Pane and a
+Zoomed Pane never fade. Changes apply live. An invalid value uses the default
+and appears in the Config problems banner.
+
+It works only with Native Panes: with `native_panes: false` it does nothing.
+Muxify does not read Ghostty's `unfocused-split-opacity` and
+`unfocused-split-fill`.
 
 ## Agents that bring their own Chat View
 

@@ -112,6 +112,7 @@ final class ConfigSettingTests: XCTestCase {
         XCTAssertTrue(fontSize.isDefault)
         XCTAssertTrue(fontSize.help.contains("Interface font size"))
         XCTAssertTrue(try XCTUnwrap(setting("ui.status_line.session.wrap")).isBool)
+        XCTAssertEqual(try XCTUnwrap(setting("ui.inactive_pane_opacity")).templateValue, "1")
         XCTAssertNotNil(setting("sidebar.formats.window.title"))
         XCTAssertNotNil(setting("keybindings.toggle_sidebar"))
         XCTAssertNotNil(setting("keybindings.find.close"))

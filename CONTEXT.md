@@ -93,6 +93,10 @@ _Avoid_: attachment, connection, viewer
 The Terminal drawing each Pane in a terminal of its own, at the place that tmux's layout gives it, in place of the one screen that tmux draws. On with `ui.native_panes`.
 _Avoid_: control mode, native splits
 
+**Pane fade**:
+With Native Panes, every visible Pane but the active one drawn weaker, towards its own background, so that the active Pane stands out. It follows tmux's active Pane and not Focus, so the active Pane stays clear while the Browser has Focus. The Config turns it on with `ui.inactive_pane_opacity`.
+_Avoid_: dimming (a Dormant card and the Panes of a Window switch are dimmed), unfocused split, inactive style
+
 **Temporary Client**:
 A tmux Client over Native Panes that draws the screen a key binding opened, such as a prompt, a menu or a chooser, and ends once that screen is gone.
 _Avoid_: overlay client, popup client

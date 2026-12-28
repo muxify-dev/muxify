@@ -3154,6 +3154,7 @@ final class WorkspaceStore {
         native.openConfig = { [weak self] in self?.configStore.openInEditor() }
         native.onClientMove = { [weak self] in self?.refresh() }
         native.fontSize = { [weak self] in self?.config.interfaceFontSize ?? InterfaceFontSize() }
+        native.inactiveOpacity = { [weak self] in self?.config.inactivePaneOpacity ?? Config().inactivePaneOpacity }
         native.onEnd = { [weak self, weak native] in
             if let self, let native { terminalClosed(native) }
         }

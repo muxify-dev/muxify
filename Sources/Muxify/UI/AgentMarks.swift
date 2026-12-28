@@ -73,6 +73,10 @@ extension NSAppearance {
     var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
 }
 
+extension AppearanceOpacity {
+    func value(in appearance: NSAppearance) -> Double { appearance.isDark ? dark : light }
+}
+
 extension MarkColor.Single {
     var nsColor: NSColor {
         switch self {

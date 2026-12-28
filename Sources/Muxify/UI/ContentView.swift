@@ -447,8 +447,7 @@ private struct FocusMarker: View {
         let config = store.config
         return Color(nsColor: NSColor(name: nil) { appearance in
             let color = config.focusMarkerColor?.nsColor(in: appearance) ?? .controlAccentColor
-            let opacity = appearance.isDark ? config.focusMarkerOpacity.dark : config.focusMarkerOpacity.light
-            return color.withAlphaComponent(opacity)
+            return color.withAlphaComponent(config.focusMarkerOpacity.value(in: appearance))
         })
     }
 }
