@@ -142,7 +142,7 @@ trust_level = "trusted"
             if name == 'one':
                 wait(lambda: 'Hooks need review' in s.tmux('capture-pane', '-p', '-t', pane),
                      'Codex did not ask to trust the isolated Extension')
-                s.tmux('send-keys', '-t', pane, 'Down', 'Enter')
+                cls.choose_trust_all(pane)
                 wait(lambda: (cls.codex_home/'config.toml').read_text().count('trusted_hash') == 2,
                      'Codex did not save trust for the two isolated Extension hooks')
             def ready():
@@ -170,6 +170,21 @@ trust_level = "trusted"
         assert '--managed-daemon' in command, command
         (s.root/'logs/runtime.json').write_text(json.dumps(dict(
             daemon_pid=daemon_pid, panes=cls.panes, titles=cls.titles, conversations=cls.conversations)))
+
+    @classmethod
+    def choose_trust_all(cls, pane):
+        """Codex draws the prompt and then discards the keys that wait, so no early key confirms it. So this presses
+        until the mark is on `Trust all and continue`, and confirms only then."""
+        pressed = 0
+        def marked():
+            nonlocal pressed
+            mark = re.search(r'› ([123])\. ', cls.s.tmux('capture-pane', '-p', '-t', pane))
+            if mark and mark[1] != '2' and time.monotonic() - pressed > 1:
+                cls.s.tmux('send-keys', '-t', pane, 'Down' if mark[1] == '1' else 'Up')
+                pressed = time.monotonic()
+            return mark and mark[1] == '2'
+        wait(marked, 'the trust prompt of Codex did not take a key')
+        cls.s.tmux('send-keys', '-t', pane, 'Enter')
 
     @classmethod
     def stop_daemon(cls):
