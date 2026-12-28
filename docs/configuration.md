@@ -1804,10 +1804,9 @@ option from a crash cannot match a Client that is no longer attached.
 When a local and a remote Muxify both show the server, the answer is `local`. The
 answer is true at the time of the check. Muxify can quit or attach later.
 
-For `local`, a program can use `muxify browser open <url>`. For `remote`, it can
-set `tmux set-option -w -t "$TMUX_PANE" @muxify_open <url>`. A page served on a
-remote machine needs an address that the Mac can reach, such as its Tailscale
-address. For `no`, use the program's normal browser behavior.
+For `local` and `remote`, a program can use `muxify browser open <url>`. A page
+served on a remote machine needs an address that the Mac can reach, such as its
+Tailscale address. For `no`, use the program's normal browser behavior.
 
 ### Drive the Browser from an Agent
 
@@ -1829,7 +1828,10 @@ muxify browser close --tab T                       # Reopen Closed Tab brings it
 `--tab <id>` names a Tab of the Window. A command without `--tab` acts on the
 Window's active Tab, the one that the Browser shows, so it follows the Tab that
 you select. `muxify browser tabs` lists the Tabs of the Window, their ids, and
-which one is active. `open <url>` opens a new Tab, or goes to a Tab that shows
+which one is active. While no Muxify shows the tmux server, `tabs`, `open` and
+`close` read and change the Tabs that the Window stores, and Muxify Mobile and the
+next App Window show them. The other commands need a page, so they fail.
+`open <url>` opens a new Tab, or goes to a Tab that shows
 the URL already. `open --tab <id> <url>` loads the URL in that Tab. A Ref stays
 valid until the Tab loads a new document. Run `snapshot` again after a
 navigation. When the page shows nothing yet, `snapshot` fails and tells you to run

@@ -1,5 +1,7 @@
 # `browser tabs` lists the stored Tabs when no app runs
 
+> Changed in part by [ADR-0148](0148-each-browser-tab-has-an-id-and-clients-send-edits.md): with no app, `open` and `close` also work, and they change the stored Tabs. A stored Tab has its real id. Only a page that a program puts in `@muxify_open` still waits there for the app, with an id from its position.
+
 `muxify browser tabs` asked the app for the Tabs of a Window. When no app served the tmux server, the command failed. Muxify Mobile reads the Tabs of a Window with this command, through SSH on the Host. Without the app on the Mac, the phone showed no Tabs, also for Windows that had Tabs. The user wants the phone to work when the desktop app does not run.
 
 The app already keeps each Window's Browser state on the Window, as tmux options ([0003](0003-browser-state-lives-on-the-tmux-window.md)). A program that runs `muxify browser open` while no app runs queues the URL in `@muxify_open` ([0057](0057-an-agent-drives-its-windows-browser-through-the-muxify-cli.md)). So tmux holds what the app shows when it starts.

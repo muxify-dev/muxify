@@ -2,7 +2,8 @@
 
 The one check, of seam:browser-cli, has a row for each way a Browser command reaches a page: the Tab that the user
 sees, and each page verb. Each row runs the app's bundled CLI with the Pane's TMUX_PANE, as an Agent in that Pane
-does, so the CLI finds the app through the sandbox server's `@muxify_browser_socket`, in a Window of its own. The
+does, so the CLI finds the app through the sandbox server's `@muxify_browser_socket`, in a Window of its own. In the
+last row no app runs, and the CLI edits the Tabs that the Window stores. The
 commands never take focus, so the rows need no driver command apart from showing a Window.
 
 Run from the repo root after `make build`:
@@ -120,7 +121,9 @@ class BrowserAgent(unittest.TestCase):
                     self.fill_click_and_wait_change_what_the_page_shows,
                     self.press_types_into_a_field_and_enter_submits_its_form,
                     self.wait_fails_after_its_timeout_and_on_a_bad_selector,
-                    self.refs_end_with_their_document_and_the_page_cannot_see_the_library]:
+                    self.refs_end_with_their_document_and_the_page_cannot_see_the_library,
+                    # Last: it quits the app and starts it again.
+                    self.tabs_opened_and_closed_while_the_app_does_not_run_are_the_tabs_that_it_shows]:
             with self.subTest(row.__name__):
                 try:
                     row()
@@ -264,6 +267,25 @@ class BrowserAgent(unittest.TestCase):
         self.open(pane, 'close-active-second')
         self.ok(pane, 'close')
         self.assertEqual([(t['id'], t['active']) for t in self.tabs(pane)], [(first['id'], True)])
+
+    def tabs_opened_and_closed_while_the_app_does_not_run_are_the_tabs_that_it_shows(self):
+        window, pane = self.row_window('no-app')
+        closed = self.open(pane, 'no-app-closed')
+        kept = self.open(pane, 'no-app-kept')
+        self.s.quit()
+        added = self.open(pane, 'no-app-added')
+        self.assertEqual(added['title'], '', 'no app runs, so no page loaded')
+        self.ok(pane, 'close', '--tab', closed['id'])
+        stored = [(tab['id'], tab['active']) for tab in self.tabs(pane)]
+        self.assertEqual(stored, [(kept['id'], False), (added['id'], True)])
+        self.s.launch()
+        self.s.show(window)
+        shown = [kept['id'], added['id']]
+        self.s.wait_rows(lambda rs: self.shared_tabs(rs) == [shown],
+                         lambda: 'the Browser shows %s, not %s' % (self.shared_tabs(self.s.rows()), shown))
+        wait(lambda: [(tab['id'], tab['active'], tab['title']) for tab in self.tabs(pane)][1:] == [(added['id'], True, 'Agent fixture')],
+             lambda: 'the app did not load the Tab that the CLI opened: %s' % self.tabs(pane), seconds=30)
+        self.assertEqual(self.ok(pane, 'eval', 'location.search'), '"?no-app-added"\n')
 
     def shared_tabs(self, rs):
         """The ids of the Tabs that each App Window's Browser shows."""

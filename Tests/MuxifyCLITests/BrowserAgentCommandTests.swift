@@ -131,27 +131,6 @@ final class BrowserAgentCommandTests: XCTestCase {
         XCTAssertEqual(requests.all.map(\.command), [.screenshot])
     }
 
-    func testOpenJsonNeedsTheAppButPlainOpenFallsBackToTheTmuxOption() async throws {
-        let stale = TmuxAnswers(["list-panes": "@12\n", "show-options": socketPath + "\n", "set-option": ""])
-        do {
-            try await command(["open", "--json", "localhost:3000"]).execute(using: stale)
-            XCTFail("without the app nothing can name the new Tab")
-        } catch let error as CLIError {
-            XCTAssertTrue(error.message.hasPrefix("cannot reach Muxify"), error.message)
-        }
-        XCTAssertFalse(stale.ran("set-option"))
-        do {
-            try await command(["open", "--tab", UUID().uuidString, "localhost:3000"]).execute(using: stale)
-            XCTFail("without the app nothing can load the URL into the Tab")
-        } catch let error as CLIError {
-            XCTAssertTrue(error.message.hasPrefix("cannot reach Muxify"), error.message)
-        }
-        XCTAssertFalse(stale.ran("set-option"), "@muxify_open would open a new Tab, not load into the Tab")
-        try await command(["open", "localhost:3000", "https://example.com"]).execute(using: stale)
-        XCTAssertEqual(stale.arguments(of: "set-option"), ["set-option", "-wa", "-t", "@12", "@muxify_open", " localhost:3000 https://example.com"],
-                       "the URLs joined with a space")
-    }
-
     func testOpenGoesThroughTheAppWhenItServes() async throws {
         let tab = UUID()
         try serve(.opened(BrowserAgentTab(id: tab, url: "http://localhost:3000/", title: "", active: true)))
@@ -163,7 +142,7 @@ final class BrowserAgentCommandTests: XCTestCase {
         XCTAssertEqual(requests.all, [BrowserAgentRequest(window: "@12", command: .open(url: "localhost:3000")),
                                       BrowserAgentRequest(window: "@12", command: .open(url: "localhost:3000")),
                                       BrowserAgentRequest(window: "@12", tab: tab, command: .open(url: "localhost:4000"))])
-        XCTAssertFalse(answers.ran("set-option"), "the app opened the Tab, so @muxify_open stays empty")
+        XCTAssertFalse(answers.ran("set-option"), "the app opened the Tab, so the CLI writes nothing")
     }
 
     // MARK: - On a Host (ADR 0091)

@@ -23,13 +23,7 @@ struct BrowserAgentInvocation: Equatable {
     }
 
     func run(using runner: any CLICommandRunning) throws {
-        let reply: BrowserAgentReply
-        do {
-            reply = try Self.send(command, target: target, tab: tab, using: runner)
-        } catch BrowserAgentChannel.Failure.unreachable where command == .tabs {
-            reply = .tabs(try storedTabs(using: runner))
-        }
-        switch reply {
+        switch try Self.send(command, target: target, tab: tab, paths: paths, using: runner) {
         case .tabs(let tabs):
             if json { print(try Self.json(tabs)) }
             else { tabs.forEach { print(Self.line($0)) } }
@@ -69,9 +63,8 @@ struct BrowserAgentInvocation: Equatable {
         return word
     }
 
-    /// The app's reply for the caller's Window. A failure to reach the app is a `BrowserAgentChannel.Failure`, so
-    /// `browser open` can fall back to `@muxify_open`; every other failure is a `CLIError`.
-    static func send(_ command: BrowserAgentCommand, target: String, tab: UUID?,
+    /// The reply for the caller's Window: the app's, or, when no app answers, that of the `StoredBrowserService`.
+    static func send(_ command: BrowserAgentCommand, target: String, tab: UUID?, paths: MuxifyPaths? = nil,
                      using runner: any CLICommandRunning) throws -> BrowserAgentReply {
         let panes = try runner.run("tmux", arguments: ["list-panes", "-t", target, "-F", "#{window_id}"], quiet: true)
         guard panes.status == 0, let window = panes.output.split(separator: "\n").first.map(String.init) else {
@@ -82,21 +75,26 @@ struct BrowserAgentInvocation: Equatable {
             throw CLIError("cannot read tmux: tmux show-options exited with status \(option.status)", exitCode: 2)
         }
         let path = option.output.trimmingCharacters(in: .newlines)
-        guard !path.isEmpty else {
-            throw BrowserAgentChannel.Failure.unreachable("Muxify does not serve the Browser of this tmux server")
+        let request = BrowserAgentRequest(window: window, tab: tab, command: command)
+        do {
+            guard !path.isEmpty else {
+                throw BrowserAgentChannel.Failure.unreachable("Muxify does not serve the Browser of this tmux server")
+            }
+            return try BrowserAgentChannel.send(request, to: path)
+        } catch let failure as BrowserAgentChannel.Failure {
+            guard case .unreachable = failure,
+                  let reply = try StoredBrowserService(paths: paths, run: { try tmux($0, using: runner) }).reply(to: request)
+            else { throw failure.cliError }
+            return reply
         }
-        return try BrowserAgentChannel.send(BrowserAgentRequest(window: window, tab: tab, command: command), to: path)
     }
 
-    /// The Window's Tabs as tmux holds them, for a client that reads Tabs while no app runs, such as the phone
-    /// (ADR 0084). Window options, read through one of its Panes. `-u`, as `TmuxServer` reads: without a UTF-8
-    /// locale, tmux prints the separator as `_`.
-    private func storedTabs(using runner: any CLICommandRunning) throws -> [BrowserAgentTab] {
-        let result = try runner.run("tmux", arguments: ["-u"] + StoredBrowser.storedTabsArguments(target: target), quiet: true)
-        guard result.status == 0, let tabs = StoredBrowser.agentTabs(listedPanes: result.output, paths: paths) else {
-            throw CLIError(StoredBrowser.noWindow(target))
-        }
-        return tabs
+    /// tmux for the `StoredBrowserService`. `-u`, as `TmuxServer` reads: without a UTF-8 locale, tmux prints the separator
+    /// as `_`.
+    private static func tmux(_ arguments: [String], using runner: any CLICommandRunning) throws -> String {
+        let result = try runner.run("tmux", arguments: ["-u"] + arguments, quiet: true)
+        guard result.status == 0 else { throw CLIError("tmux \(arguments[0]) exited with status \(result.status)", exitCode: result.status) }
+        return result.output
     }
 
     static func json(_ value: some Encodable) throws -> String {
