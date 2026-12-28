@@ -31,7 +31,7 @@ File › Mark All as Read | disabled
 File › ---
 File › New Tab | ⌘T
 File › New tmux Window
-File › New tmux Session
+File › New Session in This Folder
 File › ---
 File › ---
 File › Close | ⌘W | disabled

@@ -31,6 +31,20 @@ final class EnvironmentSelectorTests: XCTestCase {
         }
     }
 
+    @MainActor func testTheStatusButtonIsBlueOnAHostAndNeutralOnLocal() throws {
+        let remote = RemoteEnvironment(name: "Hetzner Workbench with a long name", host: "home", username: "user")
+        let shown = [CardEnvironment(name: "Local", isLocal: true), CardEnvironment(name: remote.name, isLocal: false),
+                     CardEnvironment(name: "M5", isLocal: false, state: .unreachable)]
+        XCTAssertEqual(EnvironmentStatusLabel.others(shown), "+2")
+        XCTAssertEqual(EnvironmentStatusLabel.spoken(on: "M5", shown), "M5, 3 Environments shown, 1 not live")
+        func selector(_ active: RemoteEnvironment?) -> EnvironmentSelector {
+            EnvironmentSelector(rows: [], activeEnvironment: active, isConnected: true, hasConnectionError: false, status: "",
+                                shown: shown, onToggle: { _ in })
+        }
+        XCTAssertGreaterThan(bluePixels(in: try render(selector(remote), scheme: .light)), 300)
+        XCTAssertEqual(bluePixels(in: try render(selector(nil), scheme: .light)), 0)
+    }
+
     @MainActor private func render(_ selector: EnvironmentSelector, scheme: ColorScheme) throws -> NSBitmapImageRep {
         _ = NSApplication.shared
         let host = NSHostingView(rootView: selector.padding(4)

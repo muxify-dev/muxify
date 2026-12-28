@@ -67,7 +67,7 @@ enum PaletteCommand: String, CaseIterable {
     case previousTopic = "Show Previous Topic"
     case newAppWindow = "New Muxify Window"
     case newWindow = "New tmux Window"
-    case newSession = "New tmux Session"
+    case newSession = "New Session in This Folder"
     case newWorktree = "New Worktree"
     case removeWorktree = "Remove Worktree"
     case settings = "Settings"

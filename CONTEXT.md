@@ -28,7 +28,7 @@ While more than one Environment is shown, the Sidebar's Sessions mode lists the 
 _Avoid_: merged sessions, frozen order (say the order stays)
 
 **Host state**:
-A Shown Environment can be connecting, live, reconnecting, refused, unreachable or Sessions-only. While the Board shows several Environments, the header counts those that are not live. An initial connection counts after 0.5 s. A broken link has 10 s to recover quietly, unless you act. The cards then dim and their menu offers Try now. The Environment menu shows each Host state and a repair action for a refusal. A Sessions-only Host has no cards. See ADR-0141 and ADR-0142.
+A Shown Environment can be connecting, live, reconnecting, refused, unreachable or Sessions-only. While the Board shows several Environments, the header names the Active Environment, counts the others, such as "Hetzner +2", and counts those that are not live. An initial connection counts after 0.5 s. A broken link has 10 s to recover quietly, unless you act. The cards then dim and their menu offers Try now. The Environment menu shows each Host state and a repair action for a refusal. A Sessions-only Host has no cards. See ADR-0141 and ADR-0142.
 _Avoid_: connection status, online/offline
 
 **Host**:
@@ -445,13 +445,13 @@ A move to a Location that the Terminal does not show yet, such as a click on a W
 _Avoid_: pending selection, navigation, transition
 
 **Sidebar rail**:
-The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint, the cards of every shown Environment in the one Board's order. Under the line, a Benched Location and the opened No Topic Session have a cell with the first letter of the title. In Sessions, each Session card has a cell. A click on a cell goes to its card. Pin and Settle are in the cell's right-click menu and on the card in the peek.
+The optional 44 pt Sidebar. Each card above the Bench line has a cell with its Hint, the cards of every shown Environment in the one Board's order. Under the line, a Benched Location and the opened No Topic Session have a cell with the first letter of the title. In Sessions, each Session card has a cell. A click on a cell goes to its card. While more than one Environment is shown, the cell of a Host's card has the first letter of the Host's name in its corner. Two Hosts of the Config with the same first letter also show their first character that is different, such as He and Ho. A Local card's cell has none. Pin and Settle are in the cell's right-click menu and on the card in the peek.
 
 **Sidebar peek**:
 The full Sidebar beside the rail, over the Terminal. Hover over a Board cell to see its card: the peek scrolls only when the card is out of view, and then only as far as needed. The peek starts at its top. Double tap a card modifier on the rail (tap, then press it again and keep it down) to see the cards above the Bench line from the top. A jump or a step in it (a card key, or the peek keys N and P) changes the Location mark, and scrolls the list only when the Location is out of view. A key that steps to the next or previous Topic opens the same peek and keeps it open while the user holds its modifiers. On the Board a card key (⌃3) does too, so the peek shows where the jump went. The key switches at once, and this peek shows only after `sidebar.peek_hold_delay`, so a quick step shows no peek. Until it shows, it is a waiting peek: open for its keys, but not on the screen. A second step, card or peek key in the same hold shows it at once. In Sessions mode this peek shows the Board, and the card keys go to its cards. The held peek has its own peek keys, pressed over the held modifiers: N and P step, and B shows or hides the Bench. While the Bench shows, N and P step through the Benched cards too. A pinned peek stays open until the user closes it. Only Peek Sidebar and the title in the header, the Topic name or with the rail the Session name, pin a peek: Show Bench keeps a hover peek a hover peek. While a peek is pinned, the header title shows it filled. The Board scrolls as one list in the peek. Each peek starts with the Bench hidden.
 
 **Topic strip**:
-The status line on the Board with the Sidebar rail. It shows the Active Topic and its Topic Windows in the order of the Window keys.
+The status line on the Board with the Sidebar rail. It shows the Active Topic and its Topic Windows in the order of the Window keys. While more than one Environment is shown, a Host's Topic has the Host's name after its title.
 
 **Sidebar**:
 The panel on the left of the Muxify window that lists Sessions, Windows and Agents. The Git View's left pane is its List pane, never a sidebar.

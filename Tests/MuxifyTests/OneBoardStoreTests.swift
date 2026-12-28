@@ -504,7 +504,7 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertTrue(b.environment.state.isWarning, "its cards show ⚠")
         XCTAssertEqual(b.environment.spoken, ", on Hetzner, unreachable")
         XCTAssertTrue(app.store.canTryAgain(b.environment), "its card menu offers Try Again")
-        XCTAssertEqual(EnvironmentStatusLabel.spoken(app.store.shownStates ?? []), "2 Environments, 1 not live")
+        XCTAssertEqual(EnvironmentStatusLabel.spoken(on: "Local", app.store.shownStates ?? []), "Local, 2 Environments shown, 1 not live")
         XCTAssertEqual(HostState.unreachable.words(of: "Hetzner"), "Could not reach Hetzner")
 
         app.store.tryAgain(b.environment)
