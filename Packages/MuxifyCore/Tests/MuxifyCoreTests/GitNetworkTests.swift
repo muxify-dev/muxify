@@ -139,13 +139,13 @@ final class GitNetworkTests: XCTestCase {
 
     func testACancelledQuestionMakesTheHelperExitNonZeroAndTheCommandEndAtOnce() async throws {
         remote = try SSHRemote()
-        let started = Date()
+        // Only the helper's exit can end this command in time: a command that is stopped after the grace logs no run.
+        var runner = try runner()
+        runner.grace = scaled(60)
         do {
-            _ = try await runner().run(.fetch(root: remote.repo)) { _ in nil }
+            _ = try await runner.run(.fetch(root: remote.repo)) { _ in nil }
             XCTFail("a cancelled question fetched")
         } catch TmuxError.cancelled {}
-        // A correct run takes under 1.5 s, also on a busy machine.
-        XCTAssertLessThan(Date().timeIntervalSince(started), scaled(5), "the command waited")
         let runs = try remote.helperRuns()
         XCTAssertEqual(runs.count, 1)
         XCTAssertFalse(runs.first?.hasPrefix("0 ") ?? true, "the helper of a cancelled question exited 0: \(runs)")
@@ -153,13 +153,17 @@ final class GitNetworkTests: XCTestCase {
 
     func testACommandThatGoesOnAfterACancelledQuestionIsStopped() async throws {
         remote = try SSHRemote()
-        let started = Date()
+        // From the question on: macOS can hold the first start of the new fake ssh for many seconds.
+        let asked = Recorder<Date>()
         do {
-            _ = try await runner(environment: ["FAKE_SSH_HANG": "1"]).run(.fetch(root: remote.repo)) { _ in nil }
+            _ = try await runner(environment: ["FAKE_SSH_HANG": "1"]).run(.fetch(root: remote.repo)) { _ in
+                asked.add(Date())
+                return nil
+            }
             XCTFail("a cancelled question fetched")
         } catch TmuxError.cancelled {}
-        // A correct run ends after the 1 s grace, in at most about 2 s on a busy machine.
-        XCTAssertLessThan(Date().timeIntervalSince(started), scaled(8), "a command that ignored the cancel kept running")
+        // A correct run ends after the 1 s grace, and one that is not stopped after the fake ssh's 60 s.
+        XCTAssertLessThan(Date().timeIntervalSince(try XCTUnwrap(asked.all.first)), 30, "a command that ignored the cancel kept running")
     }
 
     // MARK: - Through the Host Server
@@ -292,7 +296,7 @@ private final class SSHRemote {
         answer=$("$SSH_ASKPASS" "Enter passphrase for key '/fake/id': ")
         status=$?
         printf '%s %s\\n' "$status" "$answer" >> \(Tmux.shellQuote(log.path))
-        if [ $status -ne 0 ] && [ -n "$FAKE_SSH_HANG" ]; then sleep 5; fi
+        if [ $status -ne 0 ] && [ -n "$FAKE_SSH_HANG" ]; then sleep 60; fi
         [ $status -eq 0 ] && [ "$answer" = right ] || { echo "Permission denied (publickey)." >&2; exit 255; }
         for last; do :; done
         exec /bin/sh -c "$last"

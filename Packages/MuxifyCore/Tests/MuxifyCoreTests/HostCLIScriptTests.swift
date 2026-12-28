@@ -66,17 +66,20 @@ final class HostCLIScriptTests: XCTestCase {
         try write("#!/bin/sh\ncase $1 in -s) echo \(os) ;; -m) echo \(arch) ;; esac\n", to: "\(tools)/uname", mode: 0o755)
     }
 
+    /// The script starts programs that the test has just written, and macOS holds each first start for a check.
+    private static let scriptLimit = scaled(90)
+
     private func run(_ shell: String, bundle: String? = nil, file: StaticString = #filePath, line: UInt = #line) throws -> String {
         let arguments = ["-c", HostCLI.script, "muxify", "file://\(assets)/", bundle ?? bundled]
-        // The script starts programs that the test has just written, and macOS holds each first start for a check.
-        let output = try CommandRunner().run(CommandInvocation(executable: shell, arguments: arguments), timeout: scaled(90),
+        let output = try CommandRunner().run(CommandInvocation(executable: shell, arguments: arguments), timeout: Self.scriptLimit,
                                              environment: ["HOME": home, "PATH": tools])
         XCTAssertEqual(output.filter { $0 == "\n" }.count, 1, "one result line: \(output)", file: file, line: line)
         return output.trimmingCharacters(in: .newlines)
     }
 
     private func versionLine(_ path: String) throws -> String {
-        try CommandRunner().run(CommandInvocation(executable: path, arguments: ["--version"])).trimmingCharacters(in: .newlines)
+        try firstStart(path, ["--version"])
+        return try CommandRunner().run(CommandInvocation(executable: path, arguments: ["--version"])).trimmingCharacters(in: .newlines)
     }
 
     /// The run's temp files in `~/.local/bin`.
@@ -103,7 +106,7 @@ final class HostCLIScriptTests: XCTestCase {
             DispatchQueue.concurrentPerform(iterations: 2) { index in
                 let arguments = ["-c", HostCLI.script, "muxify", "file://\(assets)/", bundled]
                 let output = (try? CommandRunner().run(CommandInvocation(executable: shell, arguments: arguments),
-                                                       environment: ["HOME": home, "PATH": tools])) ?? "threw"
+                                                       timeout: Self.scriptLimit, environment: ["HOME": home, "PATH": tools])) ?? "threw"
                 outputs.set(index, output.trimmingCharacters(in: .newlines))
             }
             XCTAssertEqual(outputs.all, ["installed abc1234 200", "installed abc1234 200"], shell)
