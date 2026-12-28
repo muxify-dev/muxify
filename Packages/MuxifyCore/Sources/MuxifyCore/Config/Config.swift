@@ -276,6 +276,9 @@ public struct Config: Equatable {
     /// `ui.native_panes`: the Terminal draws each tmux Pane in a Surface of its own, instead of the one screen that tmux
     /// draws. A change applies the next time a Terminal attaches.
     public var nativePanes = true
+    /// `ui.inactive_pane_opacity`: how much of each Pane but the active one stays visible with Native Panes. 1 is no
+    /// Pane fade.
+    public var inactivePaneOpacity = AppearanceOpacity(light: 1, dark: 1)
     /// `ui.pane_controls`: the Pane under the pointer shows its Pane Controls.
     public var paneControls = true
     /// `ui.focus_marker`: a short line on the top edge of the side that has Focus, while the Terminal and the Browser
@@ -421,6 +424,10 @@ public struct Config: Equatable {
         #   # place that tmux gives it. A change applies the next time a Terminal
         #   # attaches.
         #   native_panes: true
+        #   # How much of each Pane but the active one stays visible with
+        #   # native_panes: above 0 and at most 1, or a mapping with light and dark.
+        #   # 1 fades none. Changes apply live.
+        #   inactive_pane_opacity: 1
         #   # false hides the buttons at the top right of the Pane under the pointer.
         #   pane_controls: true
         #   # A short line on the top edge of the Terminal or the Browser, whichever
@@ -1529,6 +1536,8 @@ private struct ConfigReader {
                 } else if let color = markColor(value, "ui.focus_marker_color") {
                     config.focusMarkerColor = color
                 }
+            case "inactive_pane_opacity":
+                if let opacity = appearanceOpacity(value, "ui.inactive_pane_opacity") { config.inactivePaneOpacity = opacity }
             case "focus_marker_opacity":
                 if let opacity = appearanceOpacity(value, "ui.focus_marker_opacity") { config.focusMarkerOpacity = opacity }
             case "sidebar":

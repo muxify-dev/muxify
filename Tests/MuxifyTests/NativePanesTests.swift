@@ -49,6 +49,16 @@ class NativePanesTestCase: XCTestCase {
         view.subviews + view.subviews.flatMap { descendants(of: $0) }
     }
 
+    /// How strong the Pane fade of each Surface on the screen is, from left to right; 0 without one.
+    var fades: [Double] {
+        surfaces.map { surface in
+            guard let fade = surface.superview?.subviews.first(where: { $0 is PaneFade }), !fade.isHidden else { return 0 }
+            XCTAssertEqual(fade.frame, surface.superview?.bounds)
+            let alpha = Double(fade.layer?.backgroundColor?.alpha ?? 0)
+            return (alpha * 100).rounded() / 100
+        }
+    }
+
     func press(_ view: NSView, keyCode: UInt16, characters: String, modifiers: NSEvent.ModifierFlags = []) {
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 1, windowNumber: 0, context: nil,
@@ -293,6 +303,51 @@ final class NativePanesTests: NativePanesTestCase {
         XCTAssertIdentical(hosting.firstResponder, surfaces[1])
         try layout(active: left)
         XCTAssertIdentical(hosting.firstResponder, surfaces[0])
+    }
+
+    func testEveryVisiblePaneButTheActiveOneFades() throws {
+        try layout()
+        XCTAssertEqual(fades, [0, 0])
+        panes.inactiveOpacity = { AppearanceOpacity(light: 0.7, dark: 0.7) }
+        XCTAssertEqual(fades, [0, 0.3])
+        try layout(active: right)
+        XCTAssertEqual(fades, [0.3, 0])
+        try layout(zoomed: right, active: right)
+        XCTAssertEqual(fades, [0])
+        try layout(active: left)
+        XCTAssertEqual(fades, [0, 0.3])
+
+        let size = try XCTUnwrap(source.sizes.last)
+        let only = try XCTUnwrap(WindowLayout("0000,\(size.columns)x\(size.rows),0,0,2"))
+        source.onEvent(.layout(only, zoomed: nil, active: right))
+        XCTAssertEqual(fades, [0])
+    }
+
+    func testTheFadeTakesTheValueOfTheAppearanceThatDrawsThePane() throws {
+        panes.inactiveOpacity = { AppearanceOpacity(light: 0.8, dark: 0.6) }
+        try layout()
+        hosting.appearance = NSAppearance(named: .aqua)
+        XCTAssertEqual(fades, [0, 0.2])
+        hosting.appearance = NSAppearance(named: .darkAqua)
+        XCTAssertEqual(fades, [0, 0.4])
+    }
+
+    func testAClickOnAFadedPaneReachesItAndMovesTheFadeBeforeTheSourceAnswers() throws {
+        panes.inactiveOpacity = { AppearanceOpacity(light: 0.7, dark: 0.7) }
+        try layout()
+        scheduler.advance(by: NativePanes.switchLimit)
+        // Without their loading views, which lie over a Pane until it draws.
+        descendants(of: panes).filter { $0 is PaneLoading }.forEach { $0.removeFromSuperview() }
+        let target = surfaces[1]
+        let middle = target.convert(NSPoint(x: target.bounds.midX, y: target.bounds.midY), to: nil)
+        let content = try XCTUnwrap(hosting.contentView)
+        let hit = try XCTUnwrap(content.hitTest(content.convert(middle, from: nil)))
+        XCTAssertIdentical(hit, target)
+        hit.mouseDown(with: try XCTUnwrap(NSEvent.mouseEvent(
+            with: .leftMouseDown, location: middle, modifierFlags: [], timestamp: 1, windowNumber: hosting.windowNumber,
+            context: nil, eventNumber: 0, clickCount: 1, pressure: 1)))
+        XCTAssertEqual(source.asked, ["select %2"])
+        XCTAssertEqual(fades, [0.3, 0])
     }
 
     func testATypedKeyGoesByNameAndAPasteAsText() async throws {

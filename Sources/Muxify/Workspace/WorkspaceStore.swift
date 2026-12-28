@@ -3154,6 +3154,7 @@ final class WorkspaceStore {
         native.openConfig = { [weak self] in self?.configStore.openInEditor() }
         native.onClientMove = { [weak self] in self?.refresh() }
         native.fontSize = { [weak self] in self?.config.interfaceFontSize ?? InterfaceFontSize() }
+        native.inactiveOpacity = { [weak self] in self?.config.inactivePaneOpacity ?? Config().inactivePaneOpacity }
         native.onEnd = { [weak self, weak native] in
             if let self, let native { terminalClosed(native) }
         }
@@ -4010,6 +4011,20 @@ final class WorkspaceStore {
         }
     }
 
+    /// How much of the Chat View of `pane` stays visible: it fades with the Panes of the Terminal shown now, so none does
+    /// over a Terminal that tmux draws. The Terminal knows the active Pane before the store reads it. While it names a Pane
+    /// that is not on the screen here, as before the read of a split, a Chat View that still covers that Pane is clear.
+    func chatOpacity(of pane: TmuxPane) -> AppearanceOpacity {
+        guard let native = terminal as? NativePanes else { return .full }
+        let clear: Bool
+        if let active = native.activePane, !visiblePanes.contains(where: { $0.id == active.rawValue }), let place = native.activeFrame {
+            clear = chatFrame(of: pane)?.contains(CGPoint(x: place.midX, y: place.midY)) ?? true
+        } else {
+            clear = pane.id == native.activePane?.rawValue ?? selectedWindow?.activePaneID
+        }
+        return clear ? .full : config.inactivePaneOpacity
+    }
+
     /// The view that an Agent's Pane opens in, until the user switches it. The setting is this Mac's, so a Remote App Window
     /// reads it from the Local Config too.
     private var openingView: ChatOrTerminal {
@@ -4110,11 +4125,17 @@ final class WorkspaceStore {
         // The divider of a side takes the clicks at the edges.
         guard terminalHost.bounds.insetBy(dx: PanelDividerView.reach, dy: 0).contains(point),
               let id = shownPane(at: point, in: frames) else { return clickedBesideChat = chatTakesKeys }
-        guard let window = selectedWindow, id.rawValue != window.activePaneID,
+        // After a click, the Terminal shows the new active Pane before the store reads it, and a click back must count.
+        let native = terminal as? NativePanes, before = native?.activePane
+        guard let window = selectedWindow, id.rawValue != window.activePaneID || before.map({ $0 != id }) == true,
               chatTakesKeys || chatPanes.contains(where: { $0.id == id.rawValue }) else { return }
         // It takes the keys now: text typed before the app reads the new active Pane would go to the other Chat View.
-        if chatPanes.contains(where: { $0.id == id.rawValue }) { chatViews[id]?.takeFocus() }
-        runOnPane(.selectPane(target: id.rawValue)) { [weak self] in
+        if chatPanes.contains(where: { $0.id == id.rawValue }) {
+            chatViews[id]?.takeFocus()
+            native?.showActive(id)
+        }
+        runOnPane(.selectPane(target: id.rawValue)) { [weak self, weak native] in
+            if let native, let before, native.activePane == id { native.showActive(before) }
             // The active Pane is still the old one, so the keys go back to its view.
             if let self, terminalHasFocus || chatHasKeyFocus { focusTerminal() }
         }

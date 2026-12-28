@@ -16,6 +16,8 @@ final class NativePanes: NSView, Terminal {
         var drawn: Bool { picture.state == .live }
         private var expiry: Scheduled?
         var cover: NSView?
+        /// Over the cover too, so that a Pane that loads or changes its size keeps its fade.
+        let fade = PaneFade()
 
         func resize(_ rect: CGRect, to cells: CellRect, scheduler: any Scheduler) {
             let contents = cover == nil ? surface.layer?.contents : nil
@@ -32,7 +34,7 @@ final class NativePanes: NSView, Terminal {
                 snapshot.layer?.contents = contents
                 snapshot.layer?.contentsGravity = .topLeft
                 cover = snapshot
-                addSubview(snapshot)
+                addSubview(snapshot, positioned: .below, relativeTo: fade)
                 surface.alphaValue = 0
                 expiry = scheduler.after(limit) { [weak self] in
                     guard let self, picture.expired() else { return }
@@ -48,7 +50,7 @@ final class NativePanes: NSView, Terminal {
             cover?.removeFromSuperview()
             let placeholder = PaneLoading(frame: bounds, sequence: animation)
             cover = placeholder
-            addSubview(placeholder)
+            addSubview(placeholder, positioned: .below, relativeTo: fade)
         }
 
         func uncover(generation: Int) -> Bool {
@@ -91,6 +93,7 @@ final class NativePanes: NSView, Terminal {
             super.init(frame: .zero)
             clipsToBounds = true
             addSubview(surface)
+            addSubview(fade)
         }
 
         required init?(coder: NSCoder) { fatalError("not supported") }
@@ -172,7 +175,16 @@ final class NativePanes: NSView, Terminal {
     private var lost = Loss()
     private var dividers: [Divider] = []
     private var layoutShown: (layout: WindowLayout, zoomed: PaneID?)?
-    private(set) var activePane: PaneID?
+    private(set) var activePane: PaneID? {
+        get { observed.activePane }
+        set { if observed.activePane != newValue { observed.activePane = newValue } }
+    }
+    private let observed = Observed()
+    /// What SwiftUI follows: the Chat Views over the Panes fade with them.
+    @Observable
+    final class Observed {
+        fileprivate(set) var activePane: PaneID?
+    }
     private var sizing = WindowSizing(interval: NativePanes.switchLimit)
     private var dropped: [PaneID: Loss] = [:]
     private struct Loss {
@@ -207,6 +219,11 @@ final class NativePanes: NSView, Terminal {
     private var fontKeys: [NSEvent] = []
     /// The Interface font size of the App Window, which its notices take: they are not under its SwiftUI root.
     var fontSize: () -> InterfaceFontSize = { InterfaceFontSize() }
+    /// How much of each Pane but the active one stays visible. The Panes follow what it reads.
+    var inactiveOpacity: () -> AppearanceOpacity = { .full } {
+        didSet { followFade() }
+    }
+    private var fade = (opacity: AppearanceOpacity.full, background: NSColor.textBackgroundColor)
     private(set) var clientEnd: AttachmentEnd?
     private var closed = false
 
@@ -263,6 +280,9 @@ final class NativePanes: NSView, Terminal {
 
     /// The Surface of the active Pane.
     var activeSurface: TerminalSurfaceView? { activePane.flatMap { holders[$0]?.surface } }
+
+    /// Where the active Pane is.
+    var activeFrame: CGRect? { activePane.flatMap { holders[$0]?.frame } }
 
     /// The search in the active Pane's Surface, or nil when tmux has lines of the Pane that the Surface does not have.
     func search(_ answer: @escaping (SurfaceSearch?) -> Void) {
@@ -559,6 +579,7 @@ final class NativePanes: NSView, Terminal {
         layoutShown = (layout, zoomed)
         activePane = active
         place()
+        showFades()
         loading?.removeFromSuperview()
         loading = nil
         showNotices()
@@ -583,7 +604,7 @@ final class NativePanes: NSView, Terminal {
         surface.programsMayCopy = { source.programsMayCopy }
         surface.userActed = { [weak self] event in
             guard let self, event.type == .leftMouseDown, activePane != pane else { return }
-            activePane = pane
+            showActive(pane)
             source.select(pane)
         }
         surface.ranBinding = { [weak self, weak surface] event in
@@ -616,6 +637,7 @@ final class NativePanes: NSView, Terminal {
             holder.isHidden = frame == nil
             guard let frame else { continue }
             holder.frame = frame
+            holder.fade.frame = holder.bounds
             (holder.cover as? PaneLoading)?.frame = holder.bounds
             guard let placed = layout.panes.first(where: { $0.id == pane }) else { continue }
             let cells = zoomed == pane ? CellRect(left: 0, top: 0, columns: layout.columns, rows: layout.rows) : placed.cells
@@ -623,6 +645,38 @@ final class NativePanes: NSView, Terminal {
             if phase != .staging, !holder.drawn, holder.cover == nil { holder.showLoading() }
         }
         placeDividers(zoomed == nil ? layout : nil, grid: grid)
+    }
+
+    /// Reads the setting and the theme for the Pane fade: now, and again each time one of them changes.
+    private func followFade() {
+        fade = withObservationTracking {
+            (inactiveOpacity(), GhosttyRuntime.shared.theme?.background ?? .textBackgroundColor)
+        } onChange: { [weak self] in
+            // Called before the change is stored: read the new value on the next turn.
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, !self.closed else { return }
+                    self.followFade()
+                }
+            }
+        }
+        showFades()
+    }
+
+    /// Shows `pane` as the active one before tmux answers: after a click on it or on the Chat View over it, and again when
+    /// tmux could not select the Pane clicked after it.
+    func showActive(_ pane: PaneID) {
+        guard holders[pane] != nil else { return }
+        activePane = pane
+        showFades()
+    }
+
+    private func showFades() {
+        guard let (layout, zoomed) = layoutShown else { return }
+        for (pane, holder) in holders {
+            let clear = pane == activePane || pane == zoomed || layout.panes.count == 1
+            holder.fade.show(clear ? .full : fade.opacity, over: fade.background)
+        }
     }
 
     private func placeDividers(_ layout: WindowLayout?, grid: TerminalGrid) {

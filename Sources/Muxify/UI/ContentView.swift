@@ -447,8 +447,7 @@ private struct FocusMarker: View {
         let config = store.config
         return Color(nsColor: NSColor(name: nil) { appearance in
             let color = config.focusMarkerColor?.nsColor(in: appearance) ?? .controlAccentColor
-            let opacity = appearance.isDark ? config.focusMarkerOpacity.dark : config.focusMarkerOpacity.light
-            return color.withAlphaComponent(opacity)
+            return color.withAlphaComponent(config.focusMarkerOpacity.value(in: appearance))
         })
     }
 }
@@ -481,7 +480,8 @@ struct TerminalArea: View {
             // Under the bars and the controls, which float on the Panes.
             ForEach(store.waitingForPanes ? [] : store.chatPanes, id: \.id) { pane in
                 if let chatView = store.chatView(of: pane) {
-                    ChatViewPanel(chatView: chatView).modifier(PanePlace(frame: store.chatFrame(of: pane)))
+                    ChatViewPanel(chatView: chatView, opacity: store.chatOpacity(of: pane))
+                        .modifier(PanePlace(frame: store.chatFrame(of: pane)))
                 }
             }
             // Find searches the active Pane's terminal, which a Chat View covers.

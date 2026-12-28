@@ -108,6 +108,24 @@ final class NativeWindowStoreTests: NativePanesTestCase {
         await eventually("the Sidebar did not follow tmux") { self.app.store.board.activeTopic == .topic("first") }
     }
 
+    func testAConfigChangeFadesTheInactivePanesOfAnOpenTerminal() async throws {
+        let terminal = try XCTUnwrap(app.store.terminal as? NativePanes)
+        panes = terminal
+        let size = try XCTUnwrap(source.sizes.last)
+        let left = size.columns / 2
+        let layout = try XCTUnwrap(WindowLayout(
+            "0000,\(size.columns)x\(size.rows),0,0{\(left)x\(size.rows),0,0,1,\(size.columns - left - 1)x\(size.rows),\(left + 1),0,2}"))
+        source.onEvent(.layout(layout, zoomed: nil, active: try XCTUnwrap(PaneID(rawValue: "%1"))))
+        app.clock.advance(by: NativePanes.switchLimit)
+        XCTAssertEqual(fades, [0, 0])
+
+        try app.writeConfig("ui:\n  native_panes: true\n  inactive_pane_opacity: 0.6\n")
+        await eventually("the Pane did not fade") { self.fades == [0, 0.4] }
+        try app.writeConfig("ui:\n  native_panes: true\n")
+        await eventually("the Pane stayed faded") { self.fades == [0, 0] }
+        XCTAssertIdentical(app.store.terminal, terminal)
+    }
+
     func testReopeningATopicGivesFocusToTheActivePaneOfTheNewLayout() async throws {
         let terminal = try XCTUnwrap(app.store.terminal as? NativePanes)
         let first = try XCTUnwrap(source.sizes.last?.window)

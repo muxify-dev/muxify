@@ -494,6 +494,26 @@ final class ConfigTests: XCTestCase {
         ])
     }
 
+    func testInactivePaneOpacityTakesOneValueOrOnePerAppearance() throws {
+        let none = AppearanceOpacity(light: 1, dark: 1)
+        XCTAssertEqual(try load("").inactivePaneOpacity, none)
+        let one = try load("ui:\n  inactive_pane_opacity: 0.7")
+        XCTAssertEqual(one.inactivePaneOpacity, AppearanceOpacity(light: 0.7, dark: 0.7))
+        XCTAssertEqual(one.problems, [])
+        let pair = try load("ui:\n  inactive_pane_opacity: {light: 0.8, dark: 0.6}")
+        XCTAssertEqual(pair.inactivePaneOpacity, AppearanceOpacity(light: 0.8, dark: 0.6))
+        XCTAssertEqual(pair.problems, [])
+        let expected = "expected a number above 0 and at most 1"
+        for (value, problem) in [("0", ": \(expected), or a mapping with light and dark"),
+                                 ("1.1", ": \(expected), or a mapping with light and dark"),
+                                 ("weak", ": \(expected), or a mapping with light and dark"),
+                                 ("{light: 0.8}", ": missing dark"), ("{light: 0.8, dark: 2}", ".dark: \(expected)")] {
+            let bad = try load("ui:\n  inactive_pane_opacity: \(value)")
+            XCTAssertEqual(bad.inactivePaneOpacity, none, value)
+            XCTAssertEqual(bad.problems.map(\.message), ["ui.inactive_pane_opacity" + problem], value)
+        }
+    }
+
     /// The Interface font size and the Sidebar font family, as the Sidebar's roles take them.
     private func sidebar(_ config: Config) -> SidebarTypography {
         SidebarTypography(fontSize: config.interfaceFontSize, fontFamily: config.sidebarFontFamily)
