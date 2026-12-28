@@ -51,9 +51,12 @@ final class SortKeyImportTests: XCTestCase {
 
     private func assertKeysAndOrderAgree(_ contents: TopicContents, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(shown(byOrder(contents)), shown(contents), "the order that `order` gives is the order of the keys. \(message)", file: file, line: line)
-        let keys = contents.records.filter { $0.settledAt == nil }.compactMap(\.sortKey) + contents.boardSessions.compactMap(\.sortKey)
-            + [contents.benchLine?.sortKey].compactMap { $0 }
-        XCTAssertEqual(Set(keys).count, keys.count, "no two cards share a key. \(message)", file: file, line: line)
+        // The Pinned cards and the others are two lists, and a key gives a place only in its own (`BoardCard.sorted`).
+        let cards = BoardCard.all(records: contents.records, boardSessions: contents.boardSessions).filter(\.isOpen)
+        let pinned = cards.filter(\.isPinned).compactMap(\.sortKey)
+        let others = (cards.filter { !$0.isPinned }.map(\.sortKey) + [contents.benchLine?.sortKey]).compactMap { $0 }
+        XCTAssertEqual(Set(pinned).count, pinned.count, "no two Pinned cards share a key. \(message)", file: file, line: line)
+        XCTAssertEqual(Set(others).count, others.count, "no two other cards share a key. \(message)", file: file, line: line)
     }
 
     private func legacyBoard(_ c: SQLiteConnection) throws {
