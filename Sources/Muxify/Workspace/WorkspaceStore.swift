@@ -3372,8 +3372,10 @@ final class WorkspaceStore {
     private func unreadChanges(_ panes: [TmuxPane]) -> [PaneUnread] {
         let scope = shownReadScope
         let viewed = observesTerminal ? scope?.paneIDs(in: panesInTerminalView) ?? [] : []
+        let entered = readVisits.entries
         let visited = router.intent == nil && pendingReadNavigations.isEmpty
             ? readVisits.consume(showing: scope, panes: panesInTerminalView, observing: observesTerminal) : []
+        reportSpentVisits(entered.subtracting(readVisits.entries), to: panes, read: visited)
         var changes: [PaneUnread] = []
         for pane in panes {
             let reading: AgentReading = visited.contains(pane.id) ? .visiting : viewed.contains(pane.id) ? .viewing : .away
@@ -3385,6 +3387,16 @@ final class WorkspaceStore {
         let live = Set(panes.map(\.id))
         agentStatuses = agentStatuses.filter { live.contains($0.key) }
         return changes
+    }
+
+    /// A visit counts once, so one that leaves an Agent Unread leaves it so for good: the log says what the read saw.
+    private func reportSpentVisits(_ windowIDs: Set<String>, to panes: [TmuxPane], read: Set<String>) {
+        let manualRead = config.notifications.manualRead
+        let left = panes.filter { windowIDs.contains($0.windowID) && $0.unread && (manualRead || !read.contains($0.id)) }
+        guard !left.isEmpty else { return }
+        Diagnostics.report("a visit left Agents Unread: \(left.map(\.id)) in \(windowIDs.sorted()), selected \(selectedWindowID ?? "none"), "
+            + "Client on \(readWindowID ?? "none"), Terminal shown \(panelLayout.shows(.terminal)), "
+            + "Git View open \(currentGitView?.isOpen == true), Chat View \(activeChatPane != nil), manual_read \(manualRead)")
     }
 
     private func updateUnread(_ panes: [TmuxPane]) -> Bool {

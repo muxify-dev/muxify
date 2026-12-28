@@ -69,7 +69,8 @@ public enum AgentReadScope: Equatable {
 /// Resolves completed navigation against the next confirmed Window snapshot. Only the shown Window's
 /// entry survives, so a superseded navigation cannot read an unrelated Window later.
 public struct AgentReadVisits {
-    private var entries: Set<String> = []
+    /// The Windows of the visits that no read has used up yet.
+    public private(set) var entries: Set<String> = []
     private var viewed: Set<String> = []
 
     public init() {}
