@@ -34,7 +34,7 @@ mkdir -p "$ROOT/$OUT"
 # Every binary carries one stamp: the commit and its committer time in Unix
 # seconds. The generated source is ignored by git and removed after the build,
 # so a plain swift build and the Xcode build stay `dev 0`.
-VERSION="muxify $(git -C "$ROOT" rev-parse --short HEAD) $(git -C "$ROOT" log -1 --format=%ct)"
+VERSION="$("$ROOT/scripts/build-line.sh")"
 STAMP_SOURCE="$ROOT/Sources/MuxifyCLI/BuildStamp+Generated.swift"
 trap 'rm -f "$STAMP_SOURCE"' EXIT
 cat >"$STAMP_SOURCE" <<SWIFT
