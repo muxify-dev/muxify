@@ -365,6 +365,8 @@ enum TestDriver {
     /// (`takesFirstClick` in SidebarView) follows, and a system drag session would follow the real pointer instead.
     private final class Drag: Steps {
         let nonce: String
+        /// The command until the first step aims at its target.
+        private var command: [String: Any]?
         private weak var window: NSWindow?
         private var moves: [(type: NSEvent.EventType, point: NSPoint)] = []
         private let modifierFlags: NSEvent.ModifierFlags
@@ -387,7 +389,13 @@ enum TestDriver {
 
         init(nonce: String, command: [String: Any]) {
             self.nonce = nonce
+            self.command = command
             modifierFlags = command["command_key"] as? Bool == true ? .command : []
+        }
+
+        /// Reads where the target is and plans the moves. The press goes in the same tick: the header or a list can
+        /// lay out again between two ticks, and the press would land where the target was.
+        private func aim(_ command: [String: Any]) {
             let elements = TestDriver.dump()
             func frame(_ identifier: String?) -> NSRect? {
                 guard let identifier else { return nil }
@@ -452,6 +460,10 @@ enum TestDriver {
         }
 
         func step() -> [String: Any]? {
+            if let command {
+                self.command = nil
+                aim(command)
+            }
             if moves.isEmpty, let pendingDestination, let held = lastPoint {
                 let found = pendingDestination.frame.map(NSValue.init(rect:))
                     ?? (TestDriver.dump().first { $0.row["accessibilityIdentifier"] == pendingDestination.identifier }?.object)?
