@@ -74,9 +74,11 @@ class ClaudeExtensionTests(unittest.TestCase):
 
     def set_title(self, title):
         # As a program writes it: tmux expands a title from `select-pane -T`, and never one from the program.
+        # `cat` stays, as Claude Code does. tmux names a Window only after output, so a shell that prints the title and
+        # then runs another program can leave the Window with the shell's name for ever.
         path = Path(self.directory) / "title"
         path.write_text(f"\033]2;{title}\007")
-        self.tmux("respawn-pane", "-k", "-t", self.pane, f"cat '{path}'; exec sleep 600")
+        self.tmux("respawn-pane", "-k", "-t", self.pane, f"exec cat '{path}' -")
 
     def window_name(self, expected):
         deadline = time.monotonic() + 5
