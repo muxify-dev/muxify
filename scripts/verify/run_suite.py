@@ -81,14 +81,21 @@ class Recorder(unittest.TextTestResult):
         self.checkpoint = checkpoint
         self.progress = progress
         self.current = None
+        self.rows = []
 
     def startTest(self, test):
         self.current = (test, time.monotonic())
+        self.rows = []
         self.progress(test.id())
         super().startTest(test)
 
     def stopTest(self, test):
         super().stopTest(test)
+        # unittest calls nothing for a check of which a subtest skipped and no part failed. It passed when another
+        # subtest passed. With no subtest that passed, it proved nothing, so it is a skip.
+        if 'skip' in self.rows and test.id() not in self.records:
+            passed = 'pass' in self.rows
+            self.record(test, 'pass' if passed else 'skip', None if passed else 'every subtest skipped')
         self.current = None
         self.progress()
 
@@ -115,12 +122,16 @@ class Recorder(unittest.TextTestResult):
 
     def addSubTest(self, test, subtest, error):
         super().addSubTest(test, subtest, error)
+        if error is None:
+            self.rows.append('pass')
         # A failed subtest fails its check, and unittest does not call addFailure for it.
         if error is not None and self.records.get(test.id(), {}).get('status') != 'fail':
             self.record(test, 'fail', '%s\n%s' % (subtest.id(), self._exc_info_to_string(error, test)))
 
     def addSkip(self, test, reason):
         super().addSkip(test, reason)
+        if self.current and test is not self.current[0]:
+            self.rows.append('skip')
         self.record(test, 'skip', reason)
 
     def addExpectedFailure(self, test, error):

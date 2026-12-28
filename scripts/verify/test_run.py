@@ -99,6 +99,36 @@ class VerifyRunner(unittest.TestCase):
         self.assertIn('test_b', records[1]['error'])
         self.assertTrue((out/'cleaned').is_file())
 
+    def test_a_check_with_a_skipped_subtest_passes_only_when_another_subtest_passed_and_none_failed(self):
+        status, records, _ = self.run_probe('''
+            class Checks(unittest.TestCase):
+                def rows(self, *rows):
+                    for row in rows:
+                        with self.subTest(row):
+                            if row == 'skip': self.skipTest('no CLI')
+                            self.assertEqual(row, 'pass')
+                def test_a(self): self.rows('pass', 'skip')
+                def test_b(self): self.rows('skip', 'skip')
+                def test_c(self): self.rows('skip', 'fail', 'pass')
+                def test_d(self):
+                    self.rows('pass', 'skip')
+                    self.fail('after the rows')
+        ''')
+        self.assertEqual(status[0], 'failed')
+        self.assertEqual([record['status'] for record in records if '[' not in record['check'] and '(' not in record['check']],
+                         ['pass', 'skip', 'fail', 'fail'])
+
+    def test_a_check_that_hangs_after_a_skipped_subtest_is_a_timeout(self):
+        status, records, _ = self.run_probe('''
+            class Checks(unittest.TestCase):
+                def test_a(self):
+                    with self.subTest('passes'): pass
+                    with self.subTest('skips'): self.skipTest('no CLI')
+                    time.sleep(30)
+        ''')
+        self.assertEqual(status[0], 'timeout')
+        self.assertEqual(records[0]['status'], 'timeout')
+
     def test_a_sigterm_that_run_py_did_not_send_stops_the_check_and_is_no_timeout(self):
         status, records, out = self.run_probe('''
             class Checks(unittest.TestCase):
