@@ -44,8 +44,10 @@ struct SpotlightPalette: View {
                     }
                     field(selected)
                     Rectangle().fill(Color.primary.opacity(0.1)).frame(height: 1).padding(.horizontal, 20)
-                    if palette.flow == nil { sourceButtons(selected: selected) }
-                    else { flowControls(selected) }
+                    if palette.flow == nil {
+                        sourceButtons(selected: selected)
+                        if !palette.machineButtons.isEmpty { controls { machineButtons }.padding(.bottom, 4) }
+                    } else { flowControls(selected) }
                     if !results.rows.isEmpty {
                         list(results, selected: selected, theme: theme)
                     } else if !palette.query.isEmpty && !palette.acceptsText {
@@ -139,18 +141,8 @@ struct SpotlightPalette: View {
     }
 
     @ViewBuilder private func flowControls(_ selected: PickRow<PaletteItem>?) -> some View {
-        HStack(spacing: 8) {
-            let machines = palette.machineButtons, target = palette.placingMachine?.environment.name
-            ForEach(Array(machines.enumerated()), id: \.element.environment.name) { index, machine in
-                let environment = machine.environment, isTarget = environment.name == target
-                let marks = (isTarget ? "✓ " : "") + (environment.state.isWarning ? "⚠ " : "")
-                Button(marks + environment.name + " ⌥\(index + 1)") { palette.pickMachine(index) }
-                    .buttonStyle(.bordered)
-                    .tint(isTarget ? .accentColor : .secondary)
-                    .accessibilityLabel(environment.name + environment.state.spoken)
-                    .accessibilityIdentifier("palette-machine-" + environment.name)
-                    .accessibilityValue(isTarget ? "on" : "off")
-            }
+        controls {
+            machineButtons
             if case .move(let draft) = palette.flow {
                 ForEach(Array(MoveDraft.Scope.allCases.enumerated()), id: \.element) { index, scope in
                     Button(controlTitle(scope.rawValue, [.choosePane, .chooseWindow, .chooseSession][index])) { palette.changeMoveScope(scope) }
@@ -172,9 +164,31 @@ struct SpotlightPalette: View {
                     .accessibilityIdentifier("palette-new-worktree")
                     .accessibilityValue(palette.newWorktree ? "on" : "off")
             }
+        }
+    }
+
+    /// A row of buttons under the field.
+    private func controls(@ViewBuilder _ buttons: () -> some View) -> some View {
+        HStack(spacing: 8) {
+            buttons()
             Spacer()
         }
         .font(fontSize.font(12)).controlSize(fontSize.systemControlSize).padding(.horizontal, 20).padding(.vertical, 6)
+    }
+
+    /// One for each shown Environment; ✓ marks where a new thing goes.
+    private var machineButtons: some View {
+        let target = palette.placingMachine?.environment.name
+        return ForEach(Array(palette.machineButtons.enumerated()), id: \.element.environment.name) { index, machine in
+            let environment = machine.environment, isTarget = environment.name == target
+            let marks = (isTarget ? "✓ " : "") + (environment.state.isWarning ? "⚠ " : "")
+            Button(marks + environment.name + " ⌥\(index + 1)") { palette.pickMachine(index) }
+                .buttonStyle(.bordered)
+                .tint(isTarget ? .accentColor : .secondary)
+                .accessibilityLabel(environment.name + environment.state.spoken)
+                .accessibilityIdentifier("palette-machine-" + environment.name)
+                .accessibilityValue(isTarget ? "on" : "off")
+        }
     }
 
     private var flowFooter: some View {

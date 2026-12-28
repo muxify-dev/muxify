@@ -403,6 +403,7 @@ conflict with the actions above:
 | `choose_session` | ⌥3 | Select the Session button in Move |
 | `toggle_include_tab` | ⌥T | Turn the ＋ Tab button on or off in Move |
 | `toggle_new_worktree` | ⌥W | Turn the New Worktree option on or off when available |
+| `try_now` | Unbound | Connect again to the machine of the highlighted row. Shown for a row of another machine that is not connected |
 
 ```yaml
 keybindings:
@@ -416,8 +417,8 @@ Removed action names are not compatibility aliases. Unknown keys are reported
 as Config problems.
 
 ⎋, ⌘1–⌘5 (the Source buttons) and ⌥1–⌥9 (the machine buttons) are not configurable.
-The machine buttons show in the first step of New Topic and New Worktree while more than
-one Environment is shown. Move has no machine buttons, so its ⌥1–⌥3 stay as in the table. With no results, ⌘C
+The machine buttons show in Go to… and in the first step of New Topic and New
+Worktree while more than one Environment is shown. Move has no machine buttons, so its ⌥1–⌥3 stay as in the table. With no results, ⌘C
 copies the search text.
 
 ## Find bar keybindings

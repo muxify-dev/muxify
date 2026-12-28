@@ -341,6 +341,7 @@ public enum PaletteAction: String, KeybindAction {
     case chooseSession = "choose_session"
     case toggleIncludeTab = "toggle_include_tab"
     case toggleNewWorktree = "toggle_new_worktree"
+    case tryNow = "try_now"
 
     public static let defaultSpelling: KeyValuePairs<PaletteAction, [String]> = [
         .jumpTo: ["enter"],
@@ -380,6 +381,7 @@ public enum PaletteAction: String, KeybindAction {
         .chooseSession: ["alt+3"],
         .toggleIncludeTab: ["alt+t"],
         .toggleNewWorktree: ["alt+w"],
+        .tryNow: [],
     ]
 
     public static let defaultTriggers = parse(defaultSpelling)

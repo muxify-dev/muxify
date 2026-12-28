@@ -164,6 +164,8 @@ exec /bin/sh -c "$command"
         self.use('serving', beside_local=True)
         with self.subTest('a_host_shown_beside_local_lists_its_cards_with_no_attach'):
             self.a_host_shown_beside_local_lists_its_cards_with_no_attach()
+        with self.subTest('go_to_starts_a_session_in_a_folder_that_only_the_host_has'):
+            self.go_to_starts_a_session_in_a_folder_that_only_the_host_has()
         with self.subTest('new_topic_on_the_picked_machine_goes_there'):
             self.new_topic_on_the_picked_machine_goes_there()
         self.use('serving')
@@ -197,6 +199,32 @@ exec /bin/sh -c "$command"
         self.s.wait_rows(listed, lambda: 'the one Board does not list the card of a Host shown beside Local: %s' % seen, seconds=30)
         # The header's status button, for a look at its count; the driver cannot draw its open menu.
         self.s.act('snapshot', 'header-environment-selector', str(self.s.root/'logs'/'environment-status-button.png'))
+
+    def go_to_starts_a_session_in_a_folder_that_only_the_host_has(self):
+        """Go to… lists the folders of each shown machine, and ↩ on one starts its Session on that machine and goes
+        there (ADR 0151). A Local row then brings the App Window back."""
+        folder = self.projects/'host-only'
+        folder.mkdir()
+        environment = lambda rs: self.s.row('header-environment-selector', rs).get('accessibilityValue', '')
+        self.s.open_palette('Go to…', 'host-only')
+        key = 'palette-row-session-path:%s-on-Fixture' % folder
+        seen = []
+        def listed(rs):
+            seen[:] = [r.get('accessibilityIdentifier', '') for r in rs if r.get('accessibilityIdentifier', '').startswith('palette-')]
+            return self.s.has(key, rs)
+        self.s.wait_rows(listed, lambda: 'Go to… does not list %s: %s' % (key, seen), seconds=30)
+        self.s.act('press', key)
+        wait(lambda: 'host-only' in self.s.tmux('list-sessions', '-F', '#{session_name}').splitlines(),
+             'the Host has no Session in the folder', seconds=20)
+        self.s.wait_rows(lambda rs: 'Fixture' in environment(rs) and not self.s.has('palette-search', rs),
+                         'the App Window did not go to the Host', seconds=30)
+        start = self.s.tmux('display-message', '-p', '-t', '=start:', '#{session_id}').strip()
+        self.s.open_palette('Go to…', 'start')
+        key = 'palette-row-session:%s-on-Local' % start
+        self.s.wait_rows(lambda rs: self.s.has(key, rs), 'Go to… does not list the Session of Local', seconds=30)
+        self.s.act('press', key)
+        self.s.wait_rows(lambda rs: 'Fixture' not in environment(rs) and not self.s.has('palette-search', rs),
+                         'the App Window did not go back to Local', seconds=30)
 
     def new_topic_on_the_picked_machine_goes_there(self):
         """New Topic starts on Local, and its machine button puts the Topic on the Host (ADR 0150). The App Window then

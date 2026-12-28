@@ -11,6 +11,8 @@ struct PaletteMachine {
     var agents: [Agent]
     /// Every Topic record, for the Settled rows.
     var records: [TopicRecord] = []
+    var benchLine: SortKey?
+    var boardSessions: [BoardSession] = []
     var sessionPaths: [SessionPath] = []
     /// The folders where a new folder becomes a SessionPath, in Config order.
     var sessionPathParents: [SessionPathParent] = []
@@ -36,10 +38,26 @@ extension PaletteMachine {
     /// Another shown Environment, read with no visit.
     @MainActor init(_ shown: ShownEnvironment) {
         self.init(environment: CardEnvironment(shown), features: shown.features, windows: shown.windowsWithActivity, agents: shown.agents,
-                  records: shown.contents.records, sessionPaths: shown.sessionPaths, sessionPathParents: shown.sessionPathParents,
+                  records: shown.contents.records, benchLine: shown.contents.benchLine?.place, boardSessions: shown.contents.boardSessions,
+                  sessionPaths: shown.sessionPaths, sessionPathParents: shown.sessionPathParents,
                   isReadingFolders: shown.isReadingFolders, folders: shown.link.isOnThisMac ? .local : .remote(shown.sessionPaths),
-                  homeDirectory: shown.homeDirectory, config: shown.config)
+                  homeDirectory: shown.homeDirectory, visits: shown.visits, config: shown.config)
     }
+
+    /// Whether the topics Source has rows of this machine.
+    var offersTopics: Bool { features.contains(.topics) && config.sidebar.board }
+
+    /// The Go to… rows of a machine that is not the Active one: none is the current row, and its Board is built here.
+    func goTo(now: Date) -> GoToInput {
+        let marks = AgentMarks(agents, notifications: config.notifications)
+        let board = offersTopics
+            ? Board(records: records, benchLine: benchLine, boardSessions: boardSessions, windows: windows, marks: marks, topics: config.topics) : nil
+        return GoToInput(board: board, records: records, windows: windows, sessionPaths: sessionPaths, sessionMarks: marks.sessions,
+                         visits: visits.times, current: nil, home: homeDirectory, now: now)
+    }
+
+    /// Why no Session can start here now. Every Host Server can start one.
+    var startRefusal: String? { refusal(for: []) }
 
     /// Why nothing can be made here now with `feature`, or nil when it can. Muxify uses no other machine in its place.
     func refusal(for feature: EnvironmentFeatures) -> String? {

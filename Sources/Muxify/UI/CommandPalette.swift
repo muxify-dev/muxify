@@ -51,12 +51,19 @@ final class CommandPalette {
             if query != oldValue {
                 selectedID = nil
                 queryRevision += 1
+                forgetFailureOfRow()
             }
         }
     }
     private(set) var queryRevision = 0
     /// nil selects the first result.
-    var selectedID: String?
+    var selectedID: String? {
+        didSet { if selectedID != oldValue { forgetFailureOfRow() } }
+    }
+    /// In a list, a failure is of the row that ↩ took, so it goes when another row is selected.
+    private func forgetFailureOfRow() {
+        if flow == nil, placingFailure != nil { placingFailure = nil }
+    }
     /// The Source buttons that are on: the palette's `sources` when it opens.
     var selection: Set<PaletteSource> = [] {
         didSet { if selection != oldValue { selectedID = nil } }
@@ -113,7 +120,9 @@ final class CommandPalette {
 
     var catalog: PaletteCatalog? {
         guard let store else { return nil }
-        return PaletteCatalog(machine: PaletteMachine(store), selectedWindowID: store.selectedWindowID,
+        let machines = machines
+        return PaletteCatalog(machine: PaletteMachine(store), shown: machines, target: target.machine(in: machines).environment.name,
+                              selectedWindowID: store.selectedWindowID,
                               board: store.link.features.contains(.topics) ? store.board : nil,
                               lastWindowByGroup: store.topicSelection.lastWindowByGroup, now: scheduler.now, commands: commands,
                               commandShortcuts: Dictionary(uniqueKeysWithValues: commands.compactMap { command in
@@ -144,6 +153,10 @@ final class CommandPalette {
     func actions(for row: PickRow<PaletteItem>) -> [PaletteAction] {
         guard let item = row.pick.payload else { return [] }
         if flow != nil || row.kind == .command { return [.jumpTo] }
+        // Every other action would need a second path to its machine. ↩ goes there, where the row has all of them.
+        if let machine = item.machine {
+            return [.jumpTo] + (machines.first { $0.environment.name == machine }.map { store?.canTryAgain($0.environment) == true } == true ? [.tryNow] : [])
+        }
         var actions: [PaletteAction] = [.jumpTo]
         if store?.canChangeRead(.read, in: item.readTarget) == true { actions.append(.markRead) }
         if store?.canChangeRead(.unread, in: item.readTarget) == true { actions.append(.markUnread) }
@@ -208,7 +221,7 @@ final class CommandPalette {
             case _ where moving != nil: return "Move Here"
             case .topic:
                 guard case .topic(let id, nil) = item.ref,
-                      store?.records.first(where: { $0.id == id })?.sessions.isEmpty == false else { return "Go to Topic" }
+                      records(on: item.machine).first(where: { $0.id == id })?.sessions.isEmpty == false else { return "Go to Topic" }
                 return "Reopen Topic"
             case .settled: return "Reopen Topic"
             case .session, .topicSession:
@@ -249,8 +262,15 @@ final class CommandPalette {
         case .bench: return "Bench"
         case .moveBenchLineAbove: return "Move Bench Line Above"
         case .moveBenchLineBelow: return "Move Bench Line Below"
+        case .tryNow: return "Try now"
         default: return action.rawValue
         }
+    }
+
+    /// The Topic records of the Active Environment, or of another shown one.
+    private func records(on machine: String?) -> [TopicRecord] {
+        guard let machine else { return store?.records ?? [] }
+        return machines.first { $0.environment.name == machine }?.records ?? []
     }
 
     /// As menus write it, e.g. `⌘C`.
@@ -281,6 +301,8 @@ final class CommandPalette {
         guard let store else { return }
         let palette = store.config.goToPalette
         if current?.name != palette.name { toggle(palette) }
+        // The Worktree is the Location's: a folder of the Target with the same name must not take its row.
+        target = PaletteTarget(picked: store.environmentName)
         let choice = SessionChoice.containing(worktree, in: store.sessionPaths)
         query = choice?.displayName ?? URL(fileURLWithPath: worktree.path).lastPathComponent
         if let choice { selectedID = "session-path:\(choice.directory.path)" }
@@ -383,6 +405,9 @@ final class CommandPalette {
                 run(command)
                 return
             }
+            if let machine = item.machine { return store.go(to: item.ref, on: machine) }
+            // Its request can fail, and the palette then says why, so the store closes it.
+            if case .sessionPath(let target) = item.ref { return store.openDirectory(target) }
             close()
             switch item.ref {
             case .topic(let id, let window):
@@ -391,9 +416,8 @@ final class CommandPalette {
             case .window(let window): store.select(window)
             case .session(let session):
                 if let window = EntryWindow.ofSession(session.windows) { store.select(window) }
-            case .sessionPath(let target): store.openDirectory(target)
             case .boardSession(let id): store.reopenBoardSession(id, .reopen)
-            case .choice: break
+            case .sessionPath, .choice: break
             case .command: break
             }
         case .newSession:
@@ -407,6 +431,8 @@ final class CommandPalette {
                     name: SessionNaming.base(of: window.sessionName, topic: topic)), topic: topic?.id)
             default: break
             }
+        case .tryNow:
+            if let machine = machines.first(where: { $0.environment.name == item.machine }) { store.tryAgain(machine.environment) }
         case .copyFolder:
             copy(item.path, title: "Copied Path", shown: Paths.tildify(item.path, home: store.homeDirectory))
         case .copyTmuxTarget:

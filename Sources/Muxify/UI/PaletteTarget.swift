@@ -1,6 +1,6 @@
 import MuxifyCore
 
-/// The machine where a placing Action puts the new thing (ADR 0150). A pick lasts until the Command Palette closes.
+/// The machine where a placing Action or a folder row of Go to… puts the new thing (ADR 0150, ADR 0151). A pick lasts until the Command Palette closes.
 struct PaletteTarget: Equatable {
     private(set) var picked: String?
 
@@ -42,9 +42,12 @@ extension CommandPalette {
     /// Every shown Environment, in the Environment menu's order.
     var machines: [PaletteMachine] { store?.paletteMachines ?? [] }
 
+    /// Whether the palette lists folders where ↩ starts a Session.
+    private var listsFolders: Bool { current != nil && selection.contains(.sessions) }
+
     /// Empty with one shown Environment, and in a step that picks no machine.
     var machineButtons: [PaletteMachine] {
-        guard flow?.picksMachine == true, case let machines = machines, machines.count > 1 else { return [] }
+        guard flow?.picksMachine == true || listsFolders, case let machines = machines, machines.count > 1 else { return [] }
         return machines
     }
 
@@ -52,6 +55,7 @@ extension CommandPalette {
     /// the step makes nothing, or when that machine is no longer shown.
     var placingMachine: PaletteMachine? {
         switch flow {
+        case nil where listsFolders: return target.machine(in: machines)
         case .text(.newTopic), .newWorktree:
             guard case let machines = machines, !machines.isEmpty else { return nil }
             return target.machine(in: machines)
@@ -74,8 +78,8 @@ extension CommandPalette {
 
     /// What the note under a placing step says before the step's own words.
     var placingNote: String? {
-        guard flow?.placingFeature != nil else { return nil }
         if let placingFailure { return placingFailure }
+        guard flow?.placingFeature != nil else { return nil }
         if let placingRefusal { return placingRefusal }
         guard let machine = placingMachine else { return nil }
         if isPlacing { return "Making it on \(machine.environment.name)…" }
@@ -83,6 +87,22 @@ extension CommandPalette {
             return "Reading the folders of \(machine.environment.name)…"
         }
         return nil
+    }
+
+    /// What the note under Go to… says: why the Target's folders are missing, then where ↩ starts a Session.
+    var folderNote: String? {
+        guard listsFolders, case let machines = machines, machines.count > 1 else { return nil }
+        if isPlacing { return "Starting the Session…" }
+        let target = target.machine(in: machines)
+        let missing = target.sessionPaths.isEmpty
+            ? target.startRefusal ?? (target.isReadingFolders ? "Reading the folders of \(target.environment.name)…" : nil) : nil
+        var start: String?
+        if let item = selected(in: results)?.pick.payload, case .sessionPath = item.ref,
+           let machine = machines.first(where: { $0.environment.name == item.machine ?? store?.environmentName }) {
+            start = machine.startRefusal ?? "↩ starts a Session on \(machine.environment.name)."
+        }
+        let notes = [missing, start == missing ? nil : start].compactMap { $0 }
+        return notes.isEmpty ? nil : notes.joined(separator: " ")
     }
 
     func pickMachine(_ index: Int) {

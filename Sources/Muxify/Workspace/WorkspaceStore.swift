@@ -277,7 +277,10 @@ final class WorkspaceStore {
     /// Goes to the Session in `target.directory`, or starts one there in No Topic. A second press while the
     /// first Session is still being created does nothing.
     func openDirectory(_ target: OpenDirectory) {
-        if let window = EntryWindow.ofSession(windows.filter { $0.sessionName == target.name }) { select(window) }
+        if let window = EntryWindow.ofSession(windows.filter { $0.sessionName == target.name }) {
+            palette.close()
+            select(window)
+        }
         else if !pendingOpenings.values.contains(where: { $0.name == target.name }) { startSession(in: target.directory, named: target.name) }
     }
 
@@ -296,11 +299,14 @@ final class WorkspaceStore {
     private func startSession(in directory: Folder, named name: String) {
         // A Remote Environment with no Session has no connection to run the request on: a new one starts the Session.
         if !link.isOnThisMac, terminal == nil {
+            palette.close()
             transition(to: activeEnvironment, newSession: RemoteSSH.NewSession(name: name, folder: directory.path))
             return
         }
         pendingOpenings[directory] = (name, scheduler.now.addingTimeInterval(5))
-        perform(EnvironmentRequest(.newSession(sessionPath: directory.path, name: name)), presenting: .newSession(directory))
+        if !perform(EnvironmentRequest(.newSession(sessionPath: directory.path, name: name)), presenting: .newSession(directory)) {
+            pendingOpenings[directory] = nil
+        }
     }
 
     /// Goes to the Topic because the user asked to: a click, a Hint key, ↩ on its palette row, Go to Topic or Next
@@ -1340,6 +1346,8 @@ final class WorkspaceStore {
             if case .newSession(let directory) = presentation { pendingOpenings[directory] = nil }
             if case .placed(let placed) = presentation, ownsPalette {
                 palette.placingFailure = placed.failure(failure)
+            } else if case .newSession = presentation, ownsPalette, palette.isOpen {
+                palette.placingFailure = Placed.session.failure(failure)
             } else if case .closeIdlePane(let pane) = presentation, [.paneBusy, .panesChanged].contains(failure.kind), ownsPalette {
                 askToClose(pane, refusal: failure.kind == .paneBusy ? failure.message : nil)
             } else if failure.kind == .topicMembershipChanged || failure.kind == .panesChanged, ownsPalette {
@@ -1455,6 +1463,7 @@ final class WorkspaceStore {
         var log = visits
         log.merge(storedVisits(of: activeEnvironment))
         if log != visits { visits = log }
+        for shown in shownEnvironments { shown.takeVisits(storedVisits(of: shown.environment)) }
     }
 
     /// Takes the runs that another App Window saved since the last read.
@@ -3868,6 +3877,7 @@ final class WorkspaceStore {
         link.reloadTopics()
         // With no Remote Environment, the local Config is current and the look starts at once.
         reloadEnvironmentConfig(findingSessionPaths: true)
+        if palette.allSources.contains(.sessions) { shownEnvironments.forEach { $0.refreshSessionPaths() } }
     }
 
     /// Opens the Config this App Window uses. A Remote Environment's own

@@ -4,12 +4,13 @@ import MuxifyCore
 extension WorkspaceStore {
     /// What a placing Action makes.
     enum Placed {
-        case topic, worktree
+        case topic, worktree, session
 
         func failure(_ failure: TopicFailure) -> String {
             let what = switch self {
             case .topic: "Could not save the Topic."
             case .worktree: "Could not make the Worktree."
+            case .session: "Could not start the Session."
             }
             let changed = failure.phase == .nothingChanged || failure.kind == .disconnected ? nil : failure.phase.summary
             return [what, changed, failure.message].compactMap { $0 }.joined(separator: " ")
@@ -61,6 +62,24 @@ extension WorkspaceStore {
             default: self.palette.placingInvocation = nil
             }
         }
+    }
+
+    /// ↩ on a Go to… row of another shown Environment: the App Window visits it there. A folder first starts its
+    /// Session, and a machine that can start none keeps the palette open, whose note says why.
+    func go(to ref: PaletteItem.Ref, on name: String) {
+        guard let shown = shownEnvironments.first(where: { $0.name == name }) else { return }
+        let arrival: Arrival
+        switch ref {
+        case .topic(let id, _): arrival = .card(.topic(id))
+        case .boardSession(let id): arrival = .card(.session(id))
+        case .session(let session): arrival = .session(session.id)
+        case .sessionPath(let target):
+            guard PaletteMachine(shown).startRefusal == nil else { return }
+            return place(.newSession(sessionPath: target.directory.path, name: target.name), as: .session, on: name)
+        case .window, .agent, .choice, .command: return
+        }
+        palette.close()
+        visit(shown, arrivingAt: arrival)
     }
 
     /// The Location goes to what the request made. A new Topic has no Session, so Add a Session opens for it.

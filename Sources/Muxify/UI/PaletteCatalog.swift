@@ -28,6 +28,8 @@ struct PaletteItem: Equatable {
     /// An Agent's Status, which its row shows as text.
     var status: AgentStatus?
     var mark: CardMark?
+    /// Another shown Environment that has it; nil for the Active one.
+    var machine: String?
 }
 
 enum MoveDestination: Hashable {
@@ -43,7 +45,13 @@ enum MoveDestination: Hashable {
 /// What the Command Palettes of an App Window search, as sections for the ranker: one for each Source, with
 /// the topics Source's Settled section after all of them.
 struct PaletteCatalog {
+    /// The Active Environment's.
     var machine: PaletteMachine
+    /// Every shown Environment, in the Environment menu's order, for the rows of the topics and sessions Sources.
+    /// Empty stands for `machine` alone.
+    var shown: [PaletteMachine] = []
+    /// The machine whose folders win in the sessions Source (ADR 0151).
+    var target: String?
     var selectedWindowID: String?
     var board: BoardModel? = nil
     var lastWindowByGroup: [TopicGroupID: String] = [:]
@@ -57,8 +65,10 @@ struct PaletteCatalog {
     /// The Agent mark of each Agent, by Pane ID.
     var agentMarks: [String: AgentMark] = [:]
 
-    /// Whether the topics Source has rows: Topics are on, in a Local App Window.
-    var offersTopics: Bool { board?.topicsEnabled == true }
+    /// Whether the topics Source has rows, of any shown Environment.
+    var offersTopics: Bool { board?.topicsEnabled == true || shown.contains { $0.offersTopics && !isActive($0) } }
+
+    private func isActive(_ other: PaletteMachine) -> Bool { other.environment.name == machine.environment.name }
 
     func list(_ sources: [PaletteSource], query: String, rules: PickRules,
               order: PaletteOrder = .grouped) -> PickList<PaletteItem> {
@@ -69,8 +79,16 @@ struct PaletteCatalog {
         goTo.sections(sources, ranksSetAside: ranksSetAside, payload: goToItem) { otherSections($0, among: sources) }
     }
 
-    private var goTo: GoToInput {
-        GoToInput(board: offersTopics ? board?.board : nil, records: machine.records, windows: machine.windows, sessionPaths: machine.sessionPaths,
+    private var goTo: GoToMachines {
+        let machines = shown.isEmpty ? [machine] : shown
+        return GoToMachines(parts: machines.map { other in
+            GoToMachines.Part(machine: other.environment.name, shownName: other.environment.isLocal ? nil : other.environment.name,
+                              canStart: other.startRefusal == nil, input: isActive(other) ? activeGoTo : other.goTo(now: now))
+        }, target: target ?? machine.environment.name, active: machine.environment.name)
+    }
+
+    private var activeGoTo: GoToInput {
+        GoToInput(board: board?.topicsEnabled == true ? board?.board : nil, records: machine.records, windows: machine.windows, sessionPaths: machine.sessionPaths,
                   sessionMarks: board?.sessionMarks ?? [:], visits: machine.visits.times,
                   current: selectedWindowID.map(GoToLocation.window) ?? board?.activeTopic.map(GoToLocation.page),
                   home: machine.homeDirectory, now: now)
@@ -98,7 +116,30 @@ struct PaletteCatalog {
         }
     }
 
-    private var goToItem: (GoToTarget) -> PaletteItem {
+    private var goToItem: (MachineTarget) -> PaletteItem {
+        let active = activeItem
+        let others = Dictionary(shown.filter { !isActive($0) }.map { ($0.environment.name, item(on: $0)) }, uniquingKeysWith: { first, _ in first })
+        return { row in others[row.machine]?(row.target) ?? active(row.target) }
+    }
+
+    /// The items of another machine's rows. ↩ is their one action, and the visit finds the Window there, so a live
+    /// Topic holds any Window of its own.
+    private func item(on other: PaletteMachine) -> (GoToTarget) -> PaletteItem {
+        let topics = Dictionary(other.windows.compactMap { window in window.topicID.map { ($0, window) } }, uniquingKeysWith: { first, _ in first })
+        let sessions = Dictionary(grouping: other.windows, by: \.sessionID)
+        return { target in
+            let ref: PaletteItem.Ref = switch target {
+            case .topic(let id, _): .topic(id: id, window: topics[id])
+            case .settled(let id): .topic(id: id, window: nil)
+            case .boardSession(let id): .boardSession(id: id)
+            case .session(let id, let name): .session(SessionGroup(id: id, name: name, windows: sessions[id] ?? []))
+            case .sessionPath(let directory, let name): .sessionPath(OpenDirectory(directory: other.folders.folder(directory), name: name))
+            }
+            return PaletteItem(ref: ref, machine: other.environment.name)
+        }
+    }
+
+    private var activeItem: (GoToTarget) -> PaletteItem {
         let rows = Dictionary((board?.rows ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let sessions = Dictionary(grouping: machine.windows, by: \.sessionID)
         let directories = Dictionary(SessionChoice.launches(in: machine.sessionPaths).map { ($0.directory.path, $0.directory) }, uniquingKeysWith: { first, _ in first })
