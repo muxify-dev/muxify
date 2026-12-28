@@ -1,5 +1,7 @@
 # The Environment menu shows and hides each Environment on this Mac
 
+> **Changed by [ADR-0149](0149-each-app-window-has-its-own-shown-environments.md):** each App Window has its own show switches, and a switch changes only its App Window. This Mac keeps those of the App Window that was focused last.
+
 Decided on 2026-12-19, at Gleb's request.
 
 > Follows [ADR-0141](0141-one-board-shows-the-cards-of-every-shown-environment.md), [ADR-0142](0142-the-terminal-follows-the-locations-environment.md) and [ADR-0143](0143-sessions-mode-lists-the-sessions-of-every-shown-environment.md). Step 7, the last step of one Board of the Topics of several Hosts on the Mac. Supersedes [ADR-0007](0007-app-windows-have-independent-environments.md), and changes [ADR-0010](0010-app-windows-use-their-environments-config.md), [ADR-0044](0044-an-app-window-has-one-location-and-an-intent-changes-it.md) and [ADR-0089](0089-the-mac-app-reaches-every-environment-through-one-environmentlink.md).

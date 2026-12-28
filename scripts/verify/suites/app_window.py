@@ -11,8 +11,10 @@ server is the Sandbox server.
 """
 
 import difflib
+import os
 import re
 import shlex
+import signal
 import subprocess
 import time
 import unittest
@@ -298,21 +300,42 @@ exec /bin/sh -c "$command"
         self.assertEqual(self.s.tmux('list-clients').strip(), '', 'the quit left the Terminal\'s Client attached')
 
     def quit_keeps_the_app_windows(self):
+        """Each App Window comes back with its size and its own show switches (ADR 0149)."""
         subprocess.run(['defaults', 'write', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows', '-bool', 'YES'], check=True)
-        self.addCleanup(subprocess.run, ['defaults', 'delete', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows'], capture_output=True)
+        self.addCleanup(self.forget_the_app_windows)
         self.s.regular_app = True
         self.addCleanup(setattr, self.s, 'regular_app', False)
         # The app reads the setting when it starts.
         self.relaunch()
         # Sizes, not places: a window manager can move the windows of a regular app.
-        sizes = lambda: sorted(rect(window[0])[2:] for window in self.app_windows())
+        shown = lambda: sorted((rect(window[0])[2:], self.environment(window)) for window in self.app_windows())
         self.s.act('menu', path=['File', 'New Muxify Window'])
-        wait(lambda: len(sizes()) == 2, 'New Muxify Window opened no second App Window')
+        wait(lambda: len(shown()) == 2, 'New Muxify Window opened no second App Window')
         # A new App Window has WINDOW_SIZE, so only a restored one has another size.
         self.s.act('window_size', width=1300, height=700)
-        kept = [(1300, 700), WINDOW_SIZE]
-        wait(lambda: sizes() == kept, lambda: 'the App Windows are %s, not %s' % (sizes(), kept))
+        both_local = [((1300, 700), 'Local'), (WINDOW_SIZE, 'Local')]
+        wait(lambda: shown() == both_local, lambda: 'the App Windows are %s, not %s' % (shown(), both_local))
+        resized = next(window[0] for window in self.app_windows() if rect(window[0])[2:] == (1300, 700))
+        self.s.act('action', 'header-environment-selector', 'Show Fixture', window=int(resized['windowNumber']))
+        self.wait_for_fixture_in_the_resized_window(shown, 'after Show Fixture')
         # A SIGTERM leaves no saved windows; a quit through AppKit saves them.
         self.s.quit()
         self.s.launch(LAUNCH_ARGS, fresh=False)
-        wait(lambda: sizes() == kept, lambda: 'after the relaunch the App Windows are %s, not %s' % (sizes(), kept))
+        self.wait_for_fixture_in_the_resized_window(shown, 'after the relaunch')
+
+    def wait_for_fixture_in_the_resized_window(self, shown, when):
+        """The resized App Window shows Local and Fixture, whose count its selector says, and the other only Local."""
+        def kept():
+            windows = shown()
+            return ([size for size, _ in windows] == [(1300, 700), WINDOW_SIZE]
+                    and windows[0][1].startswith('2 Environments') and windows[1][1] == 'Local')
+        wait(kept, lambda: '%s the App Windows are %s: not the 1300 x 700 one on 2 Environments and the other on Local' % (when, shown()))
+
+    def forget_the_app_windows(self):
+        """Stops the app and deletes what it kept, so that the next check starts on one App Window that shows Local."""
+        if alive(self.s.pid):
+            os.kill(self.s.pid, signal.SIGKILL)
+            wait(lambda: not alive(self.s.pid), 'the app still runs after SIGKILL', seconds=5)
+        for key in ('NSQuitAlwaysKeepsWindows', 'shownLocalEnvironment', 'shownRemoteEnvironments', 'selectedEnvironment'):
+            # A key that the app did not write is not there to delete.
+            subprocess.run(['defaults', 'delete', self.s.bundle_id, key], capture_output=True)

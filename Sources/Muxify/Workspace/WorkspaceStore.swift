@@ -1622,10 +1622,10 @@ final class WorkspaceStore {
     /// The shown Environments other than the App Window's own, whose cards the one Board lists too (ADR 0141).
     private(set) var shownEnvironments: [ShownEnvironment] = []
 
-    /// The Environments that this Mac shows, nil for Local, in the Environment menu's order, as the app last gave them
-    /// (ADR 0144). Nil until it gives them: the store then shows only its own.
+    /// The Environments that this App Window shows, nil for Local, in the Environment menu's order, as the app last gave
+    /// them (ADR 0149). Nil until it gives them: the store then shows only its own.
     private(set) var environmentsToShow: [RemoteEnvironment?]?
-    /// Turns the show switch of an Environment, nil for Local, for every App Window: the app keeps the switches.
+    /// Turns the show switch of an Environment, nil for Local, in this App Window: the app keeps its switches.
     @ObservationIgnored var onToggleShown: ((String?) -> Void)?
 
     /// Shows `environments` and hides every other. A Location on an Environment that `environments` leaves out goes to

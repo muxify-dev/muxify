@@ -9,10 +9,12 @@ final class AppWindowController: NSWindowController, NSWindowDelegate {
     private static var cascadePoint = NSPoint.zero
     private let request: AppWindowRequest
     private let store: WorkspaceStore
+    private weak var windows: AppWindows?
 
     init(request: AppWindowRequest, store: WorkspaceStore, windows: AppWindows) {
         self.request = request
         self.store = store
+        self.windows = windows
         let frame = NSRect(x: 0, y: 0, width: 1500, height: 920)
         let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -48,9 +50,10 @@ final class AppWindowController: NSWindowController, NSWindowDelegate {
     var workspaceStore: WorkspaceStore { store }
     #endif
 
-    /// The request that brings this App Window back, on the Environment it shows now.
+    /// The request that brings this App Window back, on its Active Environment and with its show switches of now.
     func window(_ window: NSWindow, willEncodeRestorableState state: NSCoder) {
-        AppWindowRestoration.encode(AppWindowRequest(id: request.id, environmentName: store.activeEnvironment?.name), in: state)
+        AppWindowRestoration.encode(AppWindowRequest(id: request.id, environmentName: store.activeEnvironment?.name,
+                                                     shown: windows?.shownNames(in: request.id)), in: state)
     }
 }
 
@@ -66,12 +69,18 @@ final class AppWindowRestoration: NSObject, NSWindowRestoration {
 
     static func restoreWindow(withIdentifier identifier: NSUserInterfaceItemIdentifier, state: NSCoder,
                               completionHandler: @escaping (NSWindow?, Error?) -> Void) {
-        guard identifier == Self.identifier, let data = state.decodeObject(of: NSData.self, forKey: key) as Data?,
-              let request = try? JSONDecoder().decode(AppWindowRequest.self, from: data),
-              let windows = (NSApp.delegate as? AppDelegate)?.windows else {
+        guard identifier == Self.identifier, let windows = (NSApp.delegate as? AppDelegate)?.windows,
+              let window = Self.window(from: state, in: windows) else {
             completionHandler(nil, CocoaError(.coderReadCorrupt))
             return
         }
-        completionHandler(windows.restoreWindow(for: request), nil)
+        completionHandler(window, nil)
+    }
+
+    /// The window that `windows` makes for the App Window request in `state`; nil when `state` has none.
+    @MainActor static func window(from state: NSCoder, in windows: AppWindows) -> NSWindow? {
+        guard let data = state.decodeObject(of: NSData.self, forKey: key) as Data?,
+              let request = try? JSONDecoder().decode(AppWindowRequest.self, from: data) else { return nil }
+        return windows.restoreWindow(for: request)
     }
 }

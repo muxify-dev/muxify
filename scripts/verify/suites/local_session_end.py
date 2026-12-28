@@ -66,14 +66,23 @@ exec /bin/sh -c "$command"
         return window
 
     def ensure_app(self, environment='Local'):
-        """Starts the app again when a row before closed it or left its Terminal without a Client."""
-        if self.s.pid is not None and alive(self.s.pid) and self.attached():
+        """Starts the app again when a row before closed it, left its Terminal without a Client or used another
+        Environment."""
+        if self.s.pid is not None and alive(self.s.pid) and self.attached() and self.is_on(environment):
             return
         self.stop_app()
         self.s.tmux_ok('new-session', '-d', '-s', 'start', '-c', str(self.s.root), '/bin/sh')
-        # No Remote Environment has the name Local, so the app starts in the Local Environment.
-        self.s.launch(args=('-selectedEnvironment', environment))
+        # The app keeps the switches of the launch before, so each launch passes its own. No Remote Environment has the
+        # name Local, so the app starts in the Local Environment.
+        shown = ('YES', '()') if environment == 'Local' else ('NO', '(%s)' % environment)
+        self.s.launch(args=('-shownLocalEnvironment', shown[0], '-shownRemoteEnvironments', shown[1], '-selectedEnvironment', environment))
         self.client()
+
+    def is_on(self, environment):
+        """Whether the App Window is on the Environment, by the header: a Host's selector says its status."""
+        shown = 'Local' if environment == 'Local' else 'Connected to ' + environment
+        return any(row.get('accessibilityIdentifier') == 'header-environment-selector' and row.get('accessibilityValue') == shown
+                   for row in self.s.rows())
 
     def attached(self):
         return bool(self.s.terminal_clients())

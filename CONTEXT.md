@@ -16,7 +16,7 @@ An Environment on another machine, presented in the local Muxify app. Its Topics
 _Avoid_: remote Session, SSH session (when you mean the Environment)
 
 **Shown Environment**:
-An Environment whose Topic cards the App Window's Board shows. Its show switch in the Environment menu shows or hides it in every App Window; this Mac keeps the switches, and the Config does not. Local can be hidden too, but the last Shown Environment stays shown. With no switch kept, only the Environment that the app opened at launch is shown. The Active Environment is always shown. See ADR-0144. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in a small block after its title, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141. Hiding a Shown Environment closes the Terminal the App Window kept for it.
+An Environment whose Topic cards the App Window's Board shows. Each App Window has its own Shown Environments: a show switch in its Environment menu shows or hides the Environment in that App Window only. Local can be hidden too, but the last Shown Environment of an App Window stays shown. This Mac keeps the switches of the App Window that was focused last, and the Config does not. With no switch kept, only the Environment that the app opened at launch is shown. The Active Environment is always shown. See ADR-0144 and ADR-0149. While more than one is shown, the cards of all of them are in one Board, sorted by their Sort keys, and each card names its Environment: a Host's card shows the Host's name in a small block after its title, and VoiceOver reads ", on <Environment>" after each card's title. See ADR-0141. Hiding a Shown Environment closes the Terminal the App Window kept for it.
 _Avoid_: merged board, multi-host view, attached Environment (when you mean shown)
 
 **Target**:
@@ -437,7 +437,7 @@ _Avoid_: job, process, running command
 ### Layout
 
 **App Window**:
-A native macOS Muxify window, with its own Active Environment, Location, terminal and Browser. Every App Window shows the same Shown Environments. A new App Window opens on Local while Local is shown, else on the first Shown Environment.
+A native macOS Muxify window, with its own Shown Environments, Active Environment, Location, terminal and Browser. A new App Window starts with the Shown Environments of the focused one, and opens on Local while Local is shown, else on the first Shown Environment. See ADR-0149.
 _Avoid_: instance, Window (without "App", when you mean the native window)
 
 **Location**:
