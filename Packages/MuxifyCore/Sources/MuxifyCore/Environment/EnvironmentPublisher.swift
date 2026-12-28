@@ -126,8 +126,8 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     private var running = false
     private var readQueued = false
     private var news: ((News) -> Void)?
-    /// Runs this start's `ps`; `stop` cancels it.
-    private var commandLineRunner = CommandRunner()
+    /// Runs this start's `ps` and its reads of the server; `stop` cancels them.
+    private var readRunner = CommandRunner()
     private var colours: TerminalColours?
     /// Whether the Terminal's Sessions have no tmux status line, because the App Window's header shows the Session.
     private var hidesStatusLine = false
@@ -141,9 +141,10 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     public static let ticksPerWholeRead = 20
     static let ticksPerAttachCheck = 4
     private let wholeReadTicks: Int
+    private let followUpDelay: TimeInterval
     static let notificationDelay: TimeInterval = 0.05
     /// How often tmux checks the format subscription, with a margin.
-    static let subscriptionCheck: TimeInterval = 1.1
+    public static let subscriptionCheck: TimeInterval = 1.1
     static let readTimeout: TimeInterval = 5
     /// How long a read waits for the command lines, which are fast, but `ps` can stall for seconds on a loaded machine.
     static let commandLineWait: TimeInterval = 0.5
@@ -153,15 +154,18 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// `server` event then carries. With `rememberingOrder`, each read writes the Sessions it gives each Topic onto the
     /// Topic's record (ADR 0080), as an App Window does for the Local Environment. `processes` gives the
     /// `PaneProcesses.rows` of terminals, on the runner that `stop` cancels. A test that counts the reads a change makes gives
-    /// `wholeReadTicks` so many ticks that no whole read comes while it counts.
+    /// `wholeReadTicks` so many ticks that no whole read comes while it counts. A test of `stop` gives a `followUpDelay`
+    /// that does not pass while it runs.
     public init(server: TmuxServer, topics: TopicStore, delivery: DispatchQueue,
                 startControlClient: @escaping TmuxControlClientStart = PipeControlClient.start,
                 clientMarker: String? = nil, rememberingOrder: SessionOrder? = nil,
                 processes: @escaping @Sendable ([String], CommandRunner) -> String? = PaneProcesses.rows,
                 wholeReadTicks: Int = EnvironmentPublisher.ticksPerWholeRead,
+                followUpDelay: TimeInterval = EnvironmentPublisher.subscriptionCheck,
                 report: @escaping (String) -> Void = { _ in }) {
         self.server = server
         self.wholeReadTicks = wholeReadTicks
+        self.followUpDelay = followUpDelay
         self.topics = topics
         self.delivery = delivery
         self.startControlClient = startControlClient
@@ -230,7 +234,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         guard !running else { lock.unlock(); return }
         running = true
         self.news = news
-        commandLineRunner = CommandRunner()
+        readRunner = CommandRunner()
         lock.unlock()
         queue.async { [self] in
             self.handler = handler
@@ -247,14 +251,14 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         }
     }
 
-    /// Stops reading and sending, and ends the control Client.
+    /// Stops reading and sending, and ends the read that runs and the control Client.
     public func stop() {
         lock.lock()
         running = false
         news = nil
-        let commandLineRunner = self.commandLineRunner
+        let readRunner = self.readRunner
         lock.unlock()
-        commandLineRunner.cancel()
+        readRunner.cancel()
         queue.async { [self] in
             timer?.cancel()
             timer = nil
@@ -288,15 +292,16 @@ public final class EnvironmentPublisher: @unchecked Sendable {
     /// The Sessions that the next reads compare with changed. tmux may not have checked the format subscription since,
     /// so a change back would make no notification: one read comes a check after the last such change.
     private func followUp() {
-        let due = DispatchTime.now() + Self.subscriptionCheck
+        let due = DispatchTime.now() + followUpDelay
         let scheduled = followUpDue != nil
         followUpDue = due
         if !scheduled { readFollowingUp(at: due) }
     }
 
     private func readFollowingUp(at time: DispatchTime) {
-        queue.asyncAfter(deadline: time) { [self] in
-            guard let due = followUpDue else { return }
+        // Weak, as in the timer: a stopped publisher must not hold its records open until the read is due.
+        queue.asyncAfter(deadline: time) { [weak self] in
+            guard let self, let due = followUpDue else { return }
             if due > .now() { return readFollowingUp(at: due) }
             followUpDue = nil
             if handler != nil { readSessions() }
@@ -492,7 +497,12 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         if !leftoverGone { _ = try? run(["kill-session", "-t", "=" + Self.leftoverWatchSession]) }
         let started = ContinuousClock.now
         var snapshot: TmuxSnapshot
-        do { snapshot = try server.snapshot(using: run) } catch {
+        lock.lock()
+        let runner = readRunner
+        lock.unlock()
+        do { snapshot = try server.snapshot(using: { try run($0, on: runner) }) } catch TmuxError.cancelled {
+            return ([], nil)
+        } catch {
             report("environment: \(error)")
             readFailed = true
             tell(.readFailed(error))
@@ -541,7 +551,7 @@ public final class EnvironmentPublisher: @unchecked Sendable {
         let number = commandLineReads
         let answer = CommandLineAnswer()
         lock.lock()
-        let runner = commandLineRunner
+        let runner = readRunner
         lock.unlock()
         commandLineQueue.async { [weak self, processes] in
             answer.output = processes(PaneCommandLines.terminals(of: snapshot), runner)
@@ -639,11 +649,11 @@ public final class EnvironmentPublisher: @unchecked Sendable {
 
     /// Runs a tmux command on the server, as `TmuxServer.run` does, but gives up after `readTimeout`: a stopped server
     /// must not hold the queue, and every write behind it, for long.
-    private func run(_ arguments: [String]) throws -> String {
+    private func run(_ arguments: [String], on runner: CommandRunner = CommandRunner()) throws -> String {
         var environment = ProcessInfo.processInfo.environment
         environment["TMUX"] = nil
         environment["TMUX_PANE"] = nil
-        return try CommandRunner().run(server.invocation(arguments), timeout: Self.readTimeout, environment: environment)
+        return try runner.run(server.invocation(arguments), timeout: Self.readTimeout, environment: environment)
     }
 
     private func tickRead() {
