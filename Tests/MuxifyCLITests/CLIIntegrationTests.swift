@@ -112,10 +112,11 @@ class CLIIntegrationTestCase: XCTestCase {
                       stderr: String(decoding: errors.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self))
     }
 
-    /// Waits for the exit of a CLI process, 5 s times the time scale at most.
+    /// Waits for the exit of a CLI process. The limit only ends a hang: one command can start more than ten programs in
+    /// a row, and a busy Mac starts each one late.
     fileprivate func waitForExit(_ process: Process) async throws {
-        guard await eventually("", timeout: 5, fail: ignoreTheTimeout, until: { !process.isRunning }) else {
-            throw CLIError("CLI did not exit in \(scaled(5)) s: \(process.arguments ?? [])")
+        guard await eventually("", timeout: 60, fail: ignoreTheTimeout, until: { !process.isRunning }) else {
+            throw CLIError("CLI did not exit in \(scaled(60)) s: \(process.arguments ?? [])")
         }
         // Async tasks can resume on a different thread than Process.run().
         // waitUntilExit() can then hang in a thread-local run loop even after exit.
