@@ -100,7 +100,7 @@ extension TabEdit {
     public var pageTab: UUID? {
         switch self {
         case .navigate(let tab, _, _), .retitle(let tab, _, _): tab
-        case .open, .close, .move, .place: nil
+        case .open, .close, .reopen, .move, .place: nil
         }
     }
 }

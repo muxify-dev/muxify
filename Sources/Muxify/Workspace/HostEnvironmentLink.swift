@@ -621,7 +621,8 @@ final class HostEnvironmentLink: EnvironmentLink {
 
     var tabWrites: TabWrites? {
         guard serving else { return nil }
-        return session?.supports(HostCapability.editTabs.rawValue) == true ? .edits : .wholeList
+        let needed = [HostCapability.editTabs, .reopenTabs]
+        return needed.allSatisfy { session?.supports($0.rawValue) == true } ? .edits : .wholeList
     }
 
     /// Waits for a server as long as the link lives: the user can close a Tab while the Host does not answer.

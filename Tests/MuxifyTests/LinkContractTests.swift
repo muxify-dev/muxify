@@ -111,12 +111,14 @@ final class LinkContractTests: XCTestCase {
             try side.newSession("work")
             try await side.connected()
             let first = WindowTab(id: UUID(), url: "https://a.test/", title: "A"), second = WindowTab(id: UUID(), url: "https://b.test/")
-            var seen = ["takes edits \(side.link.tabWrites == .edits)"]
+            var seen = ["takes edits \(side.link.tabWrites == .edits)"], last = 0
             @MainActor func edit(_ window: String, _ edits: TabEdit...) async {
                 side.log.clear()
                 switch await side.link.editTabs(TabReplicaTestBatch.make(edits, window: window)) {
                 case .edited(let edited):
-                    seen.append(contentsOf: edited.windows.map { "\($0) holds \($1.urls) at \($1.revision)" }.sorted())
+                    // How many writes an edit takes is the server's own matter.
+                    seen.append(contentsOf: edited.windows.map { "\($0) holds \($1.urls), newer \($1.revision > last)" }.sorted())
+                    last = edited.windows.values.map(\.revision).max() ?? last
                     await side.changed()
                     await side.quiet()
                 case .refused: seen.append("refused")
@@ -125,9 +127,12 @@ final class LinkContractTests: XCTestCase {
                 }
             }
             await edit("@0", .open([first, second], at: nil))
-            await edit("@0", .close([first.id], entry: UUID()))
+            let entry = UUID()
+            await edit("@0", .close([first.id], entry: entry))
+            await edit("@0", .reopen(entry))
+            await edit("@0", .close([first.id], entry: entry))
             let read = try await side.link.snapshot(updating: nil).windows[0].storedBrowser.tabs
-            seen.append("read \(read.urls) at \(read.revision), same Tab \(read.tabs.first?.id == second.id)")
+            seen.append("read \(read.urls), answered \(read.revision == last), same Tab \(read.tabs.first?.id == second.id), \(read.closed.count) closed")
             await edit("@99", .close([first.id], entry: UUID()))
             return seen
         }

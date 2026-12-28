@@ -4374,7 +4374,7 @@ final class WorkspaceStore {
     func browser(for windowID: String) -> Browser {
         if let browser = browsers[windowID] { return browser }
         var stored = windows.first { $0.id == windowID }?.storedBrowser ?? StoredBrowser()
-        if let shared = sharedTabs(in: windowID) { stored.tabs = WindowTabs(shared) }
+        if let shared = sharedTabs(in: windowID) { stored.tabs = shared }
         let browser = Browser(windowID: windowID, stored: stored, discoversLocalServers: link.isOnThisMac, history: browserHistory,
                               scheduler: scheduler)
         let current = generation
@@ -4416,7 +4416,7 @@ final class WorkspaceStore {
 
     /// For the sidebar badge, without restoring Browsers nobody has looked at.
     func tabCount(for window: TmuxWindow) -> Int {
-        browsers[window.id]?.tabs.count ?? sharedTabs(in: window.id)?.count ?? window.storedBrowser.tabs.tabs.count
+        browsers[window.id]?.tabs.count ?? sharedTabs(in: window.id)?.tabs.count ?? window.storedBrowser.tabs.tabs.count
     }
 
     // MARK: - Shared Tabs
@@ -4449,7 +4449,7 @@ final class WorkspaceStore {
     var waitingTabEdits: Int { tabSync.waiting }
 
     /// Nil while the Environment takes only whole lists.
-    private func sharedTabs(in window: String) -> [WindowTab]? {
+    private func sharedTabs(in window: String) -> WindowTabs? {
         link.tabWrites == .wholeList ? nil : tabSync.tabs(in: window)
     }
 

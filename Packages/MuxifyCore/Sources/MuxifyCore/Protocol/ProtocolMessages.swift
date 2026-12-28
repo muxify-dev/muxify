@@ -30,7 +30,7 @@ public enum HostProtocol {
                                                    HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue,
                                                    HostCapability.subagents.rawValue, HostCapability.tasks.rawValue, HostCapability.sortKeys.rawValue,
                                                    HostCapability.killPane.rawValue, HostCapability.request.rawValue, HostCapability.sayRequest.rawValue,
-                                                   HostCapability.editTabs.rawValue]
+                                                   HostCapability.editTabs.rawValue, HostCapability.reopenTabs.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -123,6 +123,9 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// The `edit_tabs` command of an `environment` request: edits of a Window's Browser Tabs by their ids (ADR 0148), and the
     /// `set_browser_view` view command, which writes what the Window shows without its Tabs. A server that did not declare it takes only the whole list, with `set_browser`.
     case editTabs = "edit-tabs"
+    /// The `reopen` edit of `edit_tabs`, and the closed Tabs that the server then keeps on the Window. The Mac sends edits
+    /// only to a server that declared both, because its Reopen Closed Tab needs them. It implies `edit-tabs`.
+    case reopenTabs = "reopen-tabs"
 }
 
 /// The `kind` of a frame.
@@ -324,13 +327,17 @@ public enum HostRequest: Codable, Equatable, Sendable {
 
     /// Every capability that the client must have declared for the server to serve this request: `capability`, and
     /// `topic-windows` for a `new_window` with a `directory`, `sort-keys` and `bench-line` for a `put_card`, and
-    /// `kill-pane` for a `kill_pane`, and `edit-tabs` for an `edit_tabs` or a `set_browser_view`.
+    /// `kill-pane` for a `kill_pane`, and `edit-tabs` for an `edit_tabs` or a `set_browser_view`, with `reopen-tabs` for a
+    /// `reopen`.
     public var capabilities: [HostCapability] {
         var needed = capability.map { [$0] } ?? []
         if case .environment(let request) = self, case .newWindow(_, .some) = request.command { needed.append(.topicWindows) }
         if case .environment(let request) = self, case .putCard = request.command { needed += [.sortKeys, .benchLine] }
         if case .environment(let request) = self, case .killPane = request.command { needed.append(.killPane) }
-        if case .environment(let request) = self, case .editTabs = request.command { needed.append(.editTabs) }
+        if case .environment(let request) = self, case .editTabs(let edits) = request.command {
+            needed.append(.editTabs)
+            if edits.contains(where: \.isReopen) { needed.append(.reopenTabs) }
+        }
         if case .view(.setBrowserView) = self { needed.append(.editTabs) }
         if case .say(let say) = self, say.request != nil { needed.append(.sayRequest) }
         return needed

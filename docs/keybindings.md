@@ -82,7 +82,7 @@ listed below.
 | `browser_back` | ⌘[ | Go back in the active Tab's history. Browser Focus only |
 | `browser_forward` | ⌘] | Go forward in the active Tab's history. Browser Focus only |
 | `close_tab` | ⌘W | Close the active Browser Tab. Browser Focus only. From the Terminal, ⌘W goes on to Ghostty |
-| `reopen_closed_tab` | ⌘⇧T | Open the last closed Tab again at its place, with its history. Browser Focus only |
+| `reopen_closed_tab` | ⌘⇧T | Bring back the Tabs of the last Close in this Window at their places, whichever Mac closed them. A Tab that this Mac closed has its history. Browser Focus only |
 | `select_card_1` … `select_card_9` | ⌃1 … ⌃9 | Jump To the Topic or Session at that position in Sidebar order. A Benched card that does not show has no position |
 | `select_tab_1` … `select_tab_9` | ⌥1 … ⌥9 | Select that Tab and move Focus to the Browser, showing it if hidden |
 | `select_window_1` | ⌘1 | Select the first Window. In the Board view, the Windows are those of the Active Topic, in the order its card lists them, across its Sessions; in Sessions mode and for No Topic, those of the current Session |

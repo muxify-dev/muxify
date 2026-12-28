@@ -147,6 +147,7 @@ extension StoredBrowser: Codable {
         case tabs, titles
         case tabIDs = "tab_ids"
         case tabsRevision = "tabs_revision"
+        case closedTabs = "closed_tabs"
         case activeTab = "active_tab"
         case shown, maximized
     }
@@ -161,6 +162,7 @@ extension StoredBrowser: Codable {
         guard let ids = try values.decodeIfPresent([UUID].self, forKey: .tabIDs), ids.count == tabs.tabs.count else { return }
         let position = activeTab
         tabs = WindowTabs(zip(ids, tabs.tabs).map { WindowTab(id: $0, url: $1.url, title: $1.title) },
+                          closed: try values.decodeIfPresent([ClosedTabs].self, forKey: .closedTabs) ?? [],
                           revision: try values.decodeIfPresent(Int.self, forKey: .tabsRevision) ?? 0)
         view.activeTab = tabs.id(at: position)
     }
@@ -173,6 +175,7 @@ extension StoredBrowser: Codable {
         if tabs.revision > 0 {
             try values.encode(tabs.tabs.map(\.id), forKey: .tabIDs)
             try values.encode(tabs.revision, forKey: .tabsRevision)
+            if !tabs.closed.isEmpty { try values.encode(tabs.closed, forKey: .closedTabs) }
         }
         try values.encode(activeTab, forKey: .activeTab)
         try values.encode(view.layout.shown, forKey: .shown)

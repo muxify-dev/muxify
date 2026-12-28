@@ -315,6 +315,11 @@ class BrowserAgent(unittest.TestCase):
         self.wait_shared_tabs([second, third, fourth], 'the closed Tab came back')
         wait(lambda: self.stored_tabs(window) == [self.url('shared-' + tag) for tag in ('second', 'third', 'fourth')],
              'the Window does not keep the shared Tabs: %s' % self.stored_tabs(window))
+        # The new App Window is in front, so its menu reopens the Tab that the other one closed.
+        self.s.act('press', 'browser-tab-close-' + fourth['id'])
+        self.wait_shared_tabs([second, third], 'the Tab is not closed in both')
+        self.s.act('menu', path=['Browser', 'Reopen Closed Tab'])
+        self.wait_shared_tabs([second, third, fourth], 'the other App Window did not reopen the closed Tab')
 
     def refs(self, pane):
         """The snapshot, and the Ref of each line by its role and name, such as 'button "Save"'."""
