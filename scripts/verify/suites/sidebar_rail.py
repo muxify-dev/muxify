@@ -57,8 +57,11 @@ class SidebarRail(unittest.TestCase):
         fixed = ['header-environment-selector', 'toggle-git-view']
         before = s.act('window_size', width=1700, height=700)['size']
         self.addCleanup(s.act, 'window_size', width=before[0], height=before[1])
+        # Until the app has read HEAD, the Git button says `Git`, and it grows when the branch comes.
         wide = s.wait_rows(lambda rs: s.has('header-window-' + self.windows[0], rs) and s.has('header-topic-name', rs)
-                           and not s.has('header-window-menu', rs), 'a wide header did not show the Window list')
+                           and not s.has('header-window-menu', rs)
+                           and s.has('toggle-git-view', rs) and s.row('toggle-git-view', rs).get('accessibilityLabel') == BRANCH,
+                           'a wide header did not show the Window list and the branch')
         whole = width(s.row('header-topic-name', wide))
         self.assertGreater(whole, 200, 'the Topic title kept the old 200 pt maximum')
         s.act('window_size', width=1100, height=700)
