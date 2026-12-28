@@ -412,7 +412,7 @@ final class WorkspaceStore {
     func dropNextToBenchLine(_ id: BoardCardID, onBench: Bool) {
         guard let target = Self.target(of: id) else { return }
         if onBench { peekIfLeavingHiddenBench(board.cut.above.map(\.id).first { $0.listID == id }) }
-        perform(EnvironmentRequest(onBench ? .benchTopic : .unbenchTopic, target: target))
+        perform(EnvironmentRequest(onBench ? .benchTopic : .unbenchTopic(), target: target))
     }
 
     /// Whether Raise or Lower the Bench line has a card to pass. Raise stops at the Pinned cards, and Lower at the end of
@@ -520,7 +520,7 @@ final class WorkspaceStore {
         case nil: outcome = steps.outcome(step)
         }
         if outcome == .unbench, case .topic(let topic) = id {
-            perform(EnvironmentRequest(.unbenchTopic, target: .topic(.id(topic))))
+            perform(EnvironmentRequest(.unbenchTopic(), target: .topic(.id(topic))))
             return
         }
         if outcome == .bench, board.activeTopic?.listID != id { peekIfLeavingHiddenBench(TopicGroupID(id)) }
@@ -546,7 +546,7 @@ final class WorkspaceStore {
             outcome = steps.outcome(step)
         }
         if outcome == .unbench, case .topic(let topic) = card.card {
-            run(EnvironmentRequest(.unbenchTopic, target: .topic(.id(topic))), on: shown)
+            run(EnvironmentRequest(.unbenchTopic(), target: .topic(.id(topic))), on: shown)
         } else {
             run(EnvironmentRequest(.moveCard(step == .up ? .up : .down), target: target), on: shown)
         }
@@ -664,7 +664,7 @@ final class WorkspaceStore {
         switch move {
         case .put(let key): command = .putCard(key: key)
         case .bench: command = .benchTopic
-        case .unbench: command = .unbenchTopic
+        case .unbench: command = .unbenchTopic()
         case .atEnd: return
         }
         switch dragged {
@@ -689,11 +689,22 @@ final class WorkspaceStore {
         let link = shown.link
         let service = service(of: shown)
         guard service != nil || link.runsRequests else { chosenOrder = nil; return }
+        let request = placed(request, on: link)
         Task { [weak self] in
             let response = await link.run(request, client: nil, local: service)
             guard let self, self.shownEnvironments.contains(where: { $0 === shown }) else { return }
             if case .failed(let failure)? = response { self.showFailedTopicRequest(failure) } else { answered?() }
         }
+    }
+
+    /// The request with the last Sort key above the Bench line of every shown Environment, when it puts a card there
+    /// (ADR 0152): the new card then shows last above the line on the one Board, and not only among its own machine's.
+    private func placed(_ request: EnvironmentRequest, on link: any EnvironmentLink) -> EnvironmentRequest {
+        guard !shownEnvironments.isEmpty, link.features.contains(.placeAfter) else { return request }
+        let own = TopicContents(records: records, benchLine: benchLine, boardSessions: boardSessions)
+        var placed = request
+        placed.command = request.command.placed(after: ([own] + shownEnvironments.map(\.contents)).compactMap(\.lastKeyAbove).max())
+        return placed
     }
 
     /// The service for a request on another shown Environment, with that Environment's own folders (ADR 0142). Local's
@@ -790,7 +801,7 @@ final class WorkspaceStore {
     /// the Bench line.
     func pin(_ card: ActionCard, _ pinned: Bool) {
         guard let state = pinState(of: card), state != pinned, let target = card.target else { return }
-        perform(EnvironmentRequest(pinned ? .pin : .unpin, target: target))
+        perform(EnvironmentRequest(pinned ? .pin : .unpin(), target: target))
     }
 
     /// Bench goes through the Topic service, as `muxify topic bench` does. A Topic goes to the top of the Bench; a
@@ -822,7 +833,7 @@ final class WorkspaceStore {
     /// becomes a Board Session directly above the Bench line.
     func unbench(_ card: ActionCard) {
         guard boardPresence(of: card) == false, let target = card.target else { return }
-        perform(EnvironmentRequest(.unbenchTopic, target: target))
+        perform(EnvironmentRequest(.unbenchTopic(), target: target))
     }
 
     /// Whether Move Topic Up (`previous`) or Down (`next`) can move the card of the Active Topic or Board Session, as
@@ -1255,6 +1266,7 @@ final class WorkspaceStore {
         let environment = generation
         let invocation = palette.invocation
         let link = self.link
+        let request = placed(request, on: link)
         Task { [weak self] in
             await self?.flushTopicMemory()
             await self?.tabSync.settle()

@@ -15,6 +15,13 @@ public struct TopicContents: Equatable, Sendable {
         self.benchLine = benchLine
         self.boardSessions = boardSessions
     }
+
+    /// The Sort key of the last card above the Bench line, which a new card of any shown machine goes after (ADR 0152).
+    /// Nil with no such card, and from a Host that sends no keys.
+    public var lastKeyAbove: SortKey? {
+        let cut = BenchLineCut(BoardCard.all(records: records, boardSessions: boardSessions), line: benchLine?.place)
+        return cut.cards.allSatisfy { $0.sortKey != nil } ? cut.above.last?.sortKey : nil
+    }
 }
 
 /// The Topic records in the state database: the `topics`, `bench_line` (one row) and `board_sessions` tables (`TopicTable`). It
@@ -139,7 +146,7 @@ public struct TopicTransaction {
     /// Adds a new Topic directly above the Bench line. In the place of the Board Session `replacedSession`, whose card
     /// leaves the Board, it takes that card's place: among the Pinned cards, above the line, or below it. A Pinned
     /// record goes last among the Pinned cards. An id that a record has is taken.
-    public mutating func create(_ record: TopicRecord, replacingSession replacedSession: String? = nil) throws {
+    public mutating func create(_ record: TopicRecord, replacingSession replacedSession: String? = nil, after shared: SortKey? = nil) throws {
         try TopicStore.check(record)
         guard !records.contains(where: { $0.id == record.id }) else {
             throw CocoaError(.fileWriteFileExists)
@@ -151,7 +158,7 @@ public struct TopicTransaction {
             placed.isPinned = replaced.isPinned
             return put(BoardChange([.topic(placed)], endedSessions: [replaced.id]))
         }
-        put(record.isPinned ? TopicOrder.inserting(.topic(record), in: cut) : TopicOrder.placingLastAbove(.topic(record), in: cut))
+        put(record.isPinned ? TopicOrder.inserting(.topic(record), in: cut) : TopicOrder.placingLastAbove(.topic(record), in: cut, after: shared))
     }
 
     public mutating func update(_ id: String, _ mutate: (inout TopicRecord) throws -> Void) throws {
@@ -178,10 +185,10 @@ public struct TopicTransaction {
     /// not in the database is created only when the plan read no previous record, as `create` does, in the place of
     /// the Board Session `endedSession`. When the record is there, that card just leaves the Board: its Session went
     /// into the Topic.
-    public mutating func apply(_ change: TopicRecordChange, endingSession endedSession: String? = nil) throws {
+    public mutating func apply(_ change: TopicRecordChange, endingSession endedSession: String? = nil, after shared: SortKey? = nil) throws {
         guard let current = records.first(where: { $0.id == change.after.id }) else {
             guard change.before == nil else { throw Failure.topicUnavailable(change.after.id) }
-            return try create(change.after, replacingSession: endedSession)
+            return try create(change.after, replacingSession: endedSession, after: shared)
         }
         if let endedSession { takeOffBoard(endedSession) }
         let before = TopicTable.values(of: change.before ?? TopicRecord(id: current.id))
@@ -234,8 +241,8 @@ public struct TopicTransaction {
     }
 
     /// Pin or Unpin of a Topic or a Board Session. Unpin puts the card last above the Bench line.
-    public mutating func pin(_ id: BoardCardID, _ pinned: Bool) throws {
-        put(try TopicOrder.pinning(id, pinned, in: cut))
+    public mutating func pin(_ id: BoardCardID, _ pinned: Bool, after shared: SortKey? = nil) throws {
+        put(try TopicOrder.pinning(id, pinned, in: cut, after: shared))
     }
 
     /// Choose Unbenched: `chosen` go above the Bench line in this order, and every other card goes below it.
@@ -249,8 +256,8 @@ public struct TopicTransaction {
     }
 
     /// Unbench: the card below the Bench line goes last above it.
-    public mutating func unbench(_ id: BoardCardID) throws {
-        put(try TopicOrder.unbenching(id, in: cut))
+    public mutating func unbench(_ id: BoardCardID, after shared: SortKey? = nil) throws {
+        put(try TopicOrder.unbenching(id, in: cut, after: shared))
     }
 
     /// Raise the Bench line past the last card above it. A Board Session that it passes leaves the Board.
@@ -275,9 +282,9 @@ public struct TopicTransaction {
     /// Add a No Topic Session to the Board: its new Board Session goes directly above the Bench line, whatever order it
     /// carries, as an older Muxify's imported Lock does. A Board Session with that id keeps its place, so a second add of
     /// the same Session changes nothing.
-    public mutating func addToBoard(_ session: BoardSession) {
+    public mutating func addToBoard(_ session: BoardSession, after shared: SortKey? = nil) {
         guard !boardSessions.contains(where: { $0.id == session.id }) else { return }
-        put(TopicOrder.placingLastAbove(.session(session), in: cut))
+        put(TopicOrder.placingLastAbove(.session(session), in: cut, after: shared))
     }
 
     /// Takes the Board Session's card off the Board, when its Session went into a Topic or ended.

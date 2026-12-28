@@ -992,7 +992,7 @@ final class BenchTests: XCTestCase {
             return link.requests.last
         }
         let up = await drop("b", .before(.benchLine))
-        XCTAssertEqual(up, EnvironmentRequest(.unbenchTopic, target: .topic(.id("b"))), "last above the line is Unbench")
+        XCTAssertEqual(up, EnvironmentRequest(.unbenchTopic(), target: .topic(.id("b"))), "last above the line is Unbench")
         let down = await drop("a", .after(.benchLine))
         XCTAssertEqual(down, EnvironmentRequest(.benchTopic, target: .topic(.id("a"))), "first on the Bench is Bench")
         let next = await drop("c", .after(.card(.topic("a"))))
@@ -1020,7 +1020,7 @@ final class BenchTests: XCTestCase {
         link.send(.topics(TopicContents(records: moved.records, benchLine: moved.benchLine)))
         link.send(.snapshot(TmuxSnapshot(windows: [], clients: [], panes: [], serverRunning: true, serverID: "test")))
         let up = await run(.moveTopicUp, on: link, by: store)
-        XCTAssertEqual(up, EnvironmentRequest(.unbenchTopic, target: .topic(.id("b"))), "Move Topic Up from the Bench is Unbench")
+        XCTAssertEqual(up, EnvironmentRequest(.unbenchTopic(), target: .topic(.id("b"))), "Move Topic Up from the Bench is Unbench")
         XCTAssertEqual(store.location, .emptyTopic(.topic("b")), "Move Topic Up left the Location")
     }
 
@@ -1050,7 +1050,7 @@ final class BenchTests: XCTestCase {
         XCTAssertTrue(store.palette.commands.contains(.unpinTopic))
         XCTAssertFalse(store.palette.commands.contains(.pinTopic), "Pin shows for a Pinned Topic")
         let unpin = await run(.unpinTopic, on: link, by: store)
-        XCTAssertEqual(unpin, EnvironmentRequest(.unpin, target: .topic(.id("held"))))
+        XCTAssertEqual(unpin, EnvironmentRequest(.unpin(), target: .topic(.id("held"))))
     }
 
     @MainActor

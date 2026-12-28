@@ -46,7 +46,7 @@ enum BoardForm: Hashable, CaseIterable {
     func command(_ command: EnvironmentCommand) throws -> EnvironmentCommand {
         guard !isNewest else { return command }
         switch command {
-        case .makeGuest: return .unbenchTopic
+        case .makeGuest: return .unbenchTopic()
         case .chooseInPlay(let cards): return .chooseUnbenched(cards)
         case .fillOpenPlace(let place):
             throw TopicFailure(kind: .placeNotOpen, phase: .nothingChanged,

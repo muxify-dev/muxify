@@ -1127,7 +1127,7 @@ final class EnvironmentPublisherTests: DescriptorCheckedTestCase {
         try server.run(["new-window", "-d", "-t", "=scratch:"])
         let service = EnvironmentService(paths: paths, server: server)
         for name in ["notes", "scratch"] {
-            guard case .changed = service.handle(EnvironmentRequest(.unbenchTopic, target: .sessionName(name))) else { return XCTFail(name) }
+            guard case .changed = service.handle(EnvironmentRequest(.unbenchTopic(), target: .sessionName(name))) else { return XCTFail(name) }
         }
         guard case .changed = service.handle(EnvironmentRequest(.pin, target: .sessionName("scratch"))) else { return XCTFail("pin") }
         let store = TopicStore(paths: paths)

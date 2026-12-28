@@ -33,8 +33,12 @@ struct EnvironmentFeatures: OptionSet, Sendable {
     /// Close Pane. A Host Server without `kill-pane` does not know the request.
     static let closePane = EnvironmentFeatures(rawValue: 1 << 9)
 
+    /// A new, Unbenched or Unpinned card goes last above the Bench line of every shown machine (ADR 0152). A Host Server
+    /// without `place-after` ignores the key that says where that is.
+    static let placeAfter = EnvironmentFeatures(rawValue: 1 << 10)
+
     static let all: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows, .newFolder,
-                                           .closePane]
+                                           .closePane, .placeAfter]
 }
 
 /// One event of a link's subscription. Each is keyed by what it replaces: a later event of the same key replaces
