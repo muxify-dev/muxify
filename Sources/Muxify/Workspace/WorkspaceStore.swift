@@ -4402,6 +4402,10 @@ final class WorkspaceStore {
             guard let self, self.generation == current else { return }
             self.pills.show(Pill(.confirmation, title: "Copied URL", value: url))
         }
+        browser.onCloseTooLarge = { [weak self] kept, lost in
+            guard let self, self.generation == current else { return }
+            self.pills.show(Pill(closeKeeping: kept, losing: lost))
+        }
         browsers[windowID] = browser
         browserMadeAfterRead[windowID] = lastStartedRead
         return browser
@@ -4417,6 +4421,40 @@ final class WorkspaceStore {
     /// For the sidebar badge, without restoring Browsers nobody has looked at.
     func tabCount(for window: TmuxWindow) -> Int {
         browsers[window.id]?.tabs.count ?? sharedTabs(in: window.id)?.tabs.count ?? window.storedBrowser.tabs.tabs.count
+    }
+
+    /// The Tabs of the Active Topic by Window, the current Window first and then in the order of tmux. With No Topic, of
+    /// the current Session. It loads no Browser.
+    var topicTabs: [(window: TmuxWindow, tabs: [WindowTab])] {
+        guard let current = selectedWindow else { return [] }
+        let others = windows.filter {
+            $0.id != current.id && (current.topicID == nil ? $0.sessionID == current.sessionID : $0.topicID == current.topicID)
+        }
+        return ([current] + others).compactMap { window in
+            let tabs = browsers[window.id]?.windowTabs ?? (sharedTabs(in: window.id) ?? window.storedBrowser.tabs).tabs
+            return tabs.isEmpty ? nil : (window, tabs)
+        }
+    }
+
+    var canCloseTabs: Bool { !topicTabs.isEmpty }
+
+    func presentCloseTabs(keepingHistory: Bool = false) {
+        guard canCloseTabs else { return }
+        palette.begin(.check(CheckDraft(action: .closeTabs)), keepingHistory: keepingHistory)
+    }
+
+    /// One Close in each Window that has some of the Tabs.
+    func closeTabs(_ ids: Set<UUID>) {
+        let shown = currentBrowser, active = shown?.activeTabID
+        for window in topicTabs where window.tabs.contains(where: { ids.contains($0.id) }) {
+            let browser = browser(for: window.window.id)
+            browser.close(browser.tabs.filter { ids.contains($0.id) })
+        }
+        // The palette gives Focus back in a main-queue block, and a page that closed cannot take it. This one runs after.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let shown, shown === currentBrowser, shown.activeTabID != active, browserHasFocus else { return }
+            shown.focusShownTab()
+        }
     }
 
     // MARK: - Shared Tabs

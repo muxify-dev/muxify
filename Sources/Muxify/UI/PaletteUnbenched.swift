@@ -48,7 +48,7 @@ extension CommandPalette {
 
     func orderRows(_ draft: OrderDraft) -> PickList<PaletteItem> {
         guard let store else { return .empty }
-        let items = CheckAction.chooseUnbenched.listed(store.board)
+        let items = store.board.unbenchedChoice.listed
         let candidates = draft.remaining.compactMap { id in items.first { $0.id == id } }.map { itemCandidate($0, choice: .position($0.id), prefix: "position-") }
         return FuzzyRanker.list([PickSectionInput(id: "position", title: "Position \(draft.position)", rule: .ranked(showsWhenEmpty: true),
                                                   candidates: candidates)], query: FuzzyQuery(query), rules: PickRules())
@@ -84,10 +84,10 @@ extension CommandPalette {
         }
     }
 
-    /// The title of the item that a check or order step lists by `id`.
-    func itemTitle(_ id: String) -> String {
+    /// The title of the item that the order step lists by `id`.
+    private func itemTitle(_ id: String) -> String {
         guard let store else { return "" }
-        let title: String? = CheckAction.chooseUnbenched.listed(store.board).first { $0.id == id }.flatMap {
+        let title: String? = store.board.unbenchedChoice.listed.first { $0.id == id }.flatMap {
             switch $0 {
             case .card(let row): row.title
             case .environmentCard(let card): card.title

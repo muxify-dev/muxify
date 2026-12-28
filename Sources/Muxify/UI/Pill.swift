@@ -27,6 +27,11 @@ struct Pill: Equatable {
         self.title = title
         self.value = value
     }
+
+    init(closeKeeping kept: Int, losing lost: Int) {
+        self.init(.explanation, title: lost == 1 ? "1 Tab cannot come back" : "\(lost) Tabs cannot come back",
+                  value: kept == 0 ? "The Close is too large to keep" : "Reopen Closed Tab brings back the other \(kept)")
+    }
 }
 
 /// The App Window's one Pill: a new one replaces the shown one and restarts its time.

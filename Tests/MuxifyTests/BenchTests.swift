@@ -824,7 +824,7 @@ final class BenchTests: XCTestCase {
     func testChooseUnbenchedListsEveryCardAboveAndBelowTheLine() {
         let withSession = model(inPlay: 2, windows: [.fixture(id: "@2", sessionID: "$2", savedSessionID: "$2")],
                                 boardSessions: [BoardSession(id: "$2", order: 0.5)])
-        XCTAssertEqual(CheckAction.chooseUnbenched.listed(withSession).map(\.id),
+        XCTAssertEqual(withSession.unbenchedChoice.listed.map(\.id),
                        ["topic-a", "board-session-$2", "topic-b", "topic-c", "topic-d"], "Choose Unbenched lists a Board Session")
     }
 

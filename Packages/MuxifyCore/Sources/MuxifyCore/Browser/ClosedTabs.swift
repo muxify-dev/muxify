@@ -24,6 +24,9 @@ public struct ClosedTabs: Codable, Hashable, Sendable {
         self.id = id
         self.tabs = tabs
     }
+
+    /// How many of its Tabs a Window has room for.
+    public var keptCount: Int { [self].limited.first?.tabs.count ?? 0 }
 }
 
 extension [ClosedTabs] {

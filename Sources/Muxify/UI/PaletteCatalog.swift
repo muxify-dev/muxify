@@ -23,6 +23,8 @@ struct PaletteItem: Equatable {
     var target: String?
     /// A `Resources/Logos` name, for Windows and Agents.
     var logo: String?
+    /// An SF Symbol, for a row that is not a tmux thing, such as a Tab.
+    var systemImage: String?
     /// An Agent's Status, which its row shows as text.
     var status: AgentStatus?
     var mark: CardMark?

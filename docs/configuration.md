@@ -1689,6 +1689,12 @@ toggles and its Maximize state.
 Browser-opening requests (`muxify browser open …`, terminal Cmd-click links)
 reveal its Browser.
 
+Close Other Tabs closes every Tab of the Window but the active one. Close Tabs…
+lists the Tabs of the Active Topic, by Window, with a box on each: check Tabs with
+Space, ⇥ or a click, and close them with ↩. Both are in the Command Palette and in
+the Browser menu, and have no shortcut. Reopen Closed Tab brings back all the Tabs
+that one of them closed in the Window.
+
 [Vim Keys](keybindings.md#vim-keys) scroll a Browser page with h, j, k, l, d,
 u, gg and G, and go back and forward with H and L. They are on by default. To turn them off:
 

@@ -528,7 +528,7 @@ The ranked list of an Action's step, such as Add a Session or Move. Each has a n
 _Avoid_: picker, dropdown, menu
 
 **Check step**:
-A palette step that lists Topics and Board Sessions with a box on each, before an Action on the checked ones. Choose Unbenched… starts with it.
+A palette step that lists Topics and Board Sessions, or Tabs, with a box on each, before an Action on the checked ones. Choose Unbenched… and Close Tabs… start with it.
 _Avoid_: pick step, mark, multi-select, selection
 
 ### Git
