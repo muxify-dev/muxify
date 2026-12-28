@@ -15,6 +15,7 @@ import XCTest
 final class FakeEnvironmentLink: EnvironmentLink {
     let isOnThisMac: Bool
     var features: EnvironmentFeatures
+    var awaitingHostServer = false
     let tmux: FakeTmux?
     let topics: TopicStore?
     /// The state a new subscriber gets first, in place of what the real link sends; nil sends what it sends.
