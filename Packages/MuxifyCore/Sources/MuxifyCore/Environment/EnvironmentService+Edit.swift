@@ -77,7 +77,7 @@ extension EnvironmentService {
                     if let left = edit.leftTopic {
                         try transaction.apply(TopicRecordChange(before: records.first { $0.id == left.id }, after: left))
                     }
-                    try transaction.apply(TopicRecordChange(before: read, after: record), endingSession: endedSession)
+                    try transaction.apply(TopicRecordChange(before: read, after: record), endingSession: endedSession, after: request.command.after)
                 }
                 phase = .recordSaved
             } else if let ended = endedSession {
@@ -135,7 +135,7 @@ extension EnvironmentService {
         case .list, .show, .environmentShow, .note, .pin, .unpin, .moveCard, .putCard, .moveBenchLine, .chooseUnbenched, .replaceFromBench, .unbenchTopic, .benchTopic,
              .chooseInPlay, .makeGuest, .fillOpenPlace, .markRead, .markAllRead, .forgetSettled, .createWorktree, .removeWorktree, .listWorktrees, .editTabs:
             throw TopicRequestError.noTarget
-        case .create(let title):
+        case .create(let title, _):
             let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
             // The Topic of a Request has the Request's id, so the Request finds the Topic that its first run made and
             // makes no second one.

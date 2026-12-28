@@ -425,7 +425,7 @@ final class FakeEnvironmentLink: EnvironmentLink {
 
     /// The Host Server answered and sent its first state, as `HostEnvironmentLink` tells the store: the features, the
     /// records and a change to read, then the Host's Config as its own subscription pushes it.
-    func serve(features: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows, .newFolder, .closePane],
+    func serve(features: EnvironmentFeatures = [.topics, .git, .worktrees, .benchLine, .conversation, .approvals, .gitParts, .topicWindows, .newFolder, .closePane, .placeAfter],
                config: HostConfig? = nil) {
         served = (features, config)
         self.features = features

@@ -6,14 +6,14 @@ extension EnvironmentService {
     func changeRecords(_ request: EnvironmentRequest, client: String?) -> EnvironmentResponse {
         switch request.command {
         case .note(let note): return setNote(request, note, client: client)
-        case .pin: return pin(request, true, client: client)
-        case .unpin: return pin(request, false, client: client)
+        case .pin: return pin(request, true, after: nil, client: client)
+        case .unpin(let after): return pin(request, false, after: after, client: client)
         case .moveCard(let move): return moveCard(request, move, client: client)
         case .putCard(let key): return cardChange(request, client: client) { card in { try $0.place(card.id, at: key) } }
         case .moveBenchLine(let move): return moveBenchLine(move)
         case .chooseUnbenched(let cards): return chooseUnbenched(cards)
         case .replaceFromBench(let benched): return replaceFromBench(request, with: benched, client: client)
-        case .unbenchTopic: return unbench(request, client: client)
+        case .unbenchTopic(let after): return unbench(request, after: after, client: client)
         case .benchTopic: return bench(request, client: client)
         // An older client's request, which `BoardForm.command` maps before it runs (ADR 0106, protocol 3 removes them).
         case .chooseInPlay, .makeGuest, .fillOpenPlace:
@@ -27,9 +27,9 @@ extension EnvironmentService {
 
     /// Pin and Unpin of the target's card, an open Topic or a Board Session, live or Dormant. A card that already has
     /// that Pin does not change.
-    private func pin(_ request: EnvironmentRequest, _ pinned: Bool, client: String?) -> EnvironmentResponse {
+    private func pin(_ request: EnvironmentRequest, _ pinned: Bool, after: SortKey?, client: String?) -> EnvironmentResponse {
         cardChange(request, client: client) { card in
-            card.pinned == pinned ? nil : { try $0.pin(card.id, pinned) }
+            card.pinned == pinned ? nil : { try $0.pin(card.id, pinned, after: after) }
         }
     }
 
@@ -127,7 +127,7 @@ extension EnvironmentService {
 
     /// Unbench writes the order of the Board: the card below the Bench line goes last above it. A No Topic Session that
     /// has no card becomes a Board Session directly above the line. A card that is above the line does not change.
-    private func unbench(_ request: EnvironmentRequest, client: String?) -> EnvironmentResponse {
+    private func unbench(_ request: EnvironmentRequest, after: SortKey?, client: String?) -> EnvironmentResponse {
         var phase = TopicFailure.Phase.nothingChanged
         do {
             let snapshot = try serverSnapshot()
@@ -136,9 +136,9 @@ extension EnvironmentService {
                                      allowSessionWithoutCard: true)
             let cut = TopicCards.order(records: contents.records, boardSessions: contents.boardSessions, benchLine: contents.benchLine?.place)
             if let window = card.withoutCard {
-                try addToBoard(window, snapshot: snapshot, client: client, phase: &phase)
+                try addToBoard(window, after: after, snapshot: snapshot, client: client, phase: &phase)
             } else if cut.below.contains(where: { $0.id == card.id }) {
-                try store.write { try $0.unbench(card.id) }
+                try store.write { try $0.unbench(card.id, after: after) }
             }
             return .changed(card.change)
         } catch {
@@ -149,11 +149,11 @@ extension EnvironmentService {
     /// Adds the No Topic Session of `window` to the Board: the Session gets its new Board Session's id in
     /// `@muxify_session_id` first, so a live Session never shows its own card as Dormant, then the Board Session goes
     /// directly above the Bench line.
-    private func addToBoard(_ window: TmuxWindow, snapshot: TmuxSnapshot, client: String?, phase: inout TopicFailure.Phase) throws {
+    private func addToBoard(_ window: TmuxWindow, after: SortKey? = nil, snapshot: TmuxSnapshot, client: String?, phase: inout TopicFailure.Phase) throws {
         let boardSession = BoardSession(session: window, snapshot: snapshot)
         try executor.run([.tmux(["set-option", "-t", window.sessionID, "@muxify_session_id", boardSession.id])], client: client)
         phase = .changesStarted
-        try store.write { $0.addToBoard(boardSession) }
+        try store.write { $0.addToBoard(boardSession, after: after) }
     }
 
     /// Bench writes the order of the Board: the card goes first below the Bench line. Bench of a Board Session, live

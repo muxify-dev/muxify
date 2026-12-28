@@ -675,8 +675,8 @@ extension RequestInvocation {
         case .placeWindow(let placement): return .moveWindow(to: placement)
         case .kill(let session): return session ? .killSession : .killWindow
         case .killPane: return .killPane(ifIdle: false)
-        case .pin(let pinned): return pinned ? .pin : .unpin
-        case .unbench, .makeGuest: return .unbenchTopic
+        case .pin(let pinned): return pinned ? .pin : .unpin()
+        case .unbench, .makeGuest: return .unbenchTopic()
         case .benchTopic: return .benchTopic
         case .moveBenchLine(.up): return .moveBenchLine(.up)
         case .moveBenchLine(.down): return .moveBenchLine(.down)

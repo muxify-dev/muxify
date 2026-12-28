@@ -181,7 +181,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
                                                   "status-line", "board", "go-to", "bench-line", "conversation", "approvals",
-                                                  "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs", "reopen-tabs"])
+                                                  "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs", "reopen-tabs", "place-after"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -608,7 +608,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
             _ = try await client.call(HostRequest.environment(EnvironmentRequest(command, target: target)), as: EnvironmentResponse.self)
         }
 
-        try await run(.unbenchTopic, target: .topic(.id("c")))
+        try await run(.unbenchTopic(), target: .topic(.id("c")))
         XCTAssertEqual(try benchSides().above, ["a", "b", "c"])
         XCTAssertEqual(try benchSides().below, [])
         try await run(.benchTopic, target: .topic(.id("a")))

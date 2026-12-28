@@ -160,6 +160,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         if session?.supports(HostCapability.gitParts.rawValue) == true { features.insert(.gitParts) }
         if session?.supports(HostCapability.topicWindows.rawValue) == true { features.insert(.topicWindows) }
         if session?.supports(HostCapability.killPane.rawValue) == true { features.insert(.closePane) }
+        if session?.supports(HostCapability.placeAfter.rawValue) == true { features.insert(.placeAfter) }
         return features
     }
     var publishesChanges: Bool { serving }

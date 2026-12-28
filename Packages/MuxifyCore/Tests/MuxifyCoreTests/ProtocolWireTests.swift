@@ -627,6 +627,41 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    /// The commands that put a card last above the Bench line of every shown machine (`place-after`), pinned in
+    /// `26-place-after`.
+    private func placeAfterFrames() throws -> [Data] {
+        let after = try XCTUnwrap(SortKey("a4K"))
+        func request(_ id: Int, _ command: EnvironmentCommand, target: EnvironmentTarget? = nil) throws -> Data {
+            try ProtocolLine.request(id: id, HostRequest.environment(EnvironmentRequest(command, target: target, request: Self.requestID)))
+        }
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs", "reopen-tabs", "place-after"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["place-after"], nonce: "0a1b2c3d")),
+            try request(1, .create(title: "Fix login", after: after)),
+            try request(2, .unbenchTopic(after: after), target: .topic(.id("t2"))),
+            try request(3, .unpin(after: after), target: .boardSession("s1")),
+        ]
+    }
+
+    func testAKeyOfPlaceAfterIsLeftOutWhenNilAndRefusedWhenTooLong() throws {
+        func text(_ command: EnvironmentCommand) throws -> String {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = .sortedKeys
+            return String(decoding: try encoder.encode(command), as: UTF8.self)
+        }
+        XCTAssertEqual(try text(.unbenchTopic()), #"{"unbench_topic":{}}"#)
+        XCTAssertEqual(try text(.unpin()), #"{"unpin":{}}"#)
+        XCTAssertEqual(try text(.create(title: "T")), #"{"create":{"title":"T"}}"#)
+        XCTAssertEqual(try text(.unpin(after: SortKey("5"))), #"{"unpin":{"after":"5"}}"#)
+
+        let long = try XCTUnwrap(SortKey(String(repeating: "5", count: SortKey.longestPut + 1)))
+        let request = try JSONEncoder().encode(EnvironmentRequest(.unbenchTopic(after: long)))
+        XCTAssertThrowsError(try JSONDecoder().decode(EnvironmentRequest.self, from: request))
+        XCTAssertEqual(EnvironmentCommand.unbenchTopic().placed(after: long), .unbenchTopic(), "a client does not send a key that a Host refuses")
+        XCTAssertEqual(EnvironmentCommand.benchTopic.placed(after: SortKey("5")), .benchTopic)
+    }
+
     /// A `reopen` and the closed Tabs in its answer and in the `environment` event (`reopen-tabs`), pinned in `25-reopen-tabs`.
     private func reopenTabsFrames() throws -> [Data] {
         func id(_ number: Int) -> UUID { UUID(uuidString: "0000000\(number)-0000-4000-8000-000000000000")! }
@@ -693,7 +728,7 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.request(id: 1, HostRequest.subscribe(.environment)),
             try ProtocolLine.item(id: 1, EnvironmentItem(changes: [.benchLine(1)])),
             try ProtocolLine.item(id: 1, EnvironmentItem(changes: [.benchLine(2.5)])),
-            try request(2, .unbenchTopic, target: .topic(.id("t2"))),
+            try request(2, .unbenchTopic(), target: .topic(.id("t2"))),
             try ProtocolLine.ok(id: 2, EnvironmentResponse.changed(TopicChange(topicID: "t2"))),
             try request(3, .moveBenchLine(.up)),
             try ProtocolLine.ok(id: 3, EnvironmentResponse.changed(TopicChange(topicID: nil))),
@@ -705,7 +740,7 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 6, EnvironmentResponse.changed(TopicChange(topicID: nil))),
             try ProtocolLine.request(id: 7, HostRequest.subscribe(.snapshot)),
             try ProtocolLine.item(id: 7, shown),
-            try request(8, .unbenchTopic, target: .topic(.id("t1"))),
+            try request(8, .unbenchTopic(), target: .topic(.id("t1"))),
             ProtocolLine.error(id: 8, ProtocolError(.failed, refusal.message, topicFailure: refusal)),
         ]
     }
@@ -746,7 +781,7 @@ final class ProtocolWireTests: XCTestCase {
             try ProtocolLine.ok(id: 5, EnvironmentResponse.changed(TopicChange(topicID: nil, session: SessionID(rawValue: "$5"), sessionName: "notes"))),
             try ProtocolLine.request(id: 6, HostRequest.environment(EnvironmentRequest(.pin, target: .boardSession("s2")))),
             try ProtocolLine.ok(id: 6, EnvironmentResponse.changed(TopicChange(topicID: nil))),
-            try ProtocolLine.request(id: 7, HostRequest.environment(EnvironmentRequest(.unpin, target: .boardSession("s3")))),
+            try ProtocolLine.request(id: 7, HostRequest.environment(EnvironmentRequest(.unpin(), target: .boardSession("s3")))),
             try ProtocolLine.ok(id: 7, EnvironmentResponse.changed(TopicChange(topicID: nil, session: SessionID(rawValue: "$6")))),
         ]
     }
@@ -1168,7 +1203,7 @@ final class ProtocolWireTests: XCTestCase {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
                                                    "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                   "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs", "reopen-tabs"])
+                                                   "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs", "reopen-tabs", "place-after"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -1308,12 +1343,12 @@ final class ProtocolWireTests: XCTestCase {
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
         XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                      "subagents", "tasks", "sort-keys", "kill-pane", "request", "say-request", "edit-tabs", "reopen-tabs"],
+                                                      "subagents", "tasks", "sort-keys", "kill-pane", "request", "say-request", "edit-tabs", "reopen-tabs", "place-after"],
                        "the Mac declares it, so the server serves it")
     }
 
     func testTheBenchLineRequestsAndFailureKindsArePinned() throws {
-        for (command, pinned) in [(EnvironmentCommand.unbenchTopic, #"{"unbench_topic":{}}"#),
+        for (command, pinned) in [(EnvironmentCommand.unbenchTopic(), #"{"unbench_topic":{}}"#),
                                   (.moveBenchLine(.up), #"{"move_bench_line":{"move":{"up":{}}}}"#),
                                   (.moveBenchLine(.down), #"{"move_bench_line":{"move":{"down":{}}}}"#),
                                   (.moveBenchLine(.top), #"{"move_bench_line":{"move":{"top":{}}}}"#),
@@ -1480,11 +1515,11 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(25), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(26), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
                                                                       "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
                                                                       "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path", "19-sort-keys", "20-environment-sort-keys", "21-say-request",
-                                                                      "22-kill-pane", "23-edit-tabs", "24-browser-view", "25-reopen-tabs"])
+                                                                      "22-kill-pane", "23-edit-tabs", "24-browser-view", "25-reopen-tabs", "26-place-after"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1501,7 +1536,13 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try reopenTabsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try placeAfterFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                for line in lines[2...4] {
+                    XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(line)).payload(HostRequest.self).capabilities, [.request, .placeAfter])
+                }
+            }
+            if folder.lastPathComponent == "25-reopen-tabs" {
+                XCTAssertEqual(lines, try reopenTabsFrames().map { $0.dropLast() }, "the closed Tabs still encode as pinned")
                 XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(lines[2])).payload(HostRequest.self).capabilities, [.request, .editTabs, .reopenTabs])
             }
             if folder.lastPathComponent == "24-browser-view" {

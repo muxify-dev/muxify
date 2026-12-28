@@ -148,7 +148,7 @@ final class PaletteBoardTests: XCTestCase {
         let benched = try app.record("end-cur")?.order
         app.keys.press("⌥⌘↑")
         await app.sent(3)
-        XCTAssertEqual(app.link.requests.last, EnvironmentRequest(.unbenchTopic, target: .topic(.id("end-cur"))),
+        XCTAssertEqual(app.link.requests.last, EnvironmentRequest(.unbenchTopic(), target: .topic(.id("end-cur"))),
                        "Move Topic Up did not run after the presses past the end")
         XCTAssertNotEqual(try app.record("end-cur")?.order, benched, "Move Topic Up did not change the order")
     }
@@ -161,7 +161,7 @@ final class PaletteBoardTests: XCTestCase {
         for _ in 0..<3 { app.keys.press("⌥⌘↓") }
         app.keys.press("⌥⌘↑")
         await app.sent(3)
-        XCTAssertEqual(app.link.requests.last, EnvironmentRequest(.unbenchTopic, target: .topic(.id("back-cur"))),
+        XCTAssertEqual(app.link.requests.last, EnvironmentRequest(.unbenchTopic(), target: .topic(.id("back-cur"))),
                        "a Down press past the end dropped the Up press queued after it: \(app.link.requests)")
     }
 

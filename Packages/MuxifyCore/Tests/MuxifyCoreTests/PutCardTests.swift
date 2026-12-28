@@ -83,6 +83,83 @@ final class PutCardTests: XCTestCase {
         XCTAssertEqual(self.key("q", in: board), key("3"))
     }
 
+    // MARK: A new card after the last one of every shown machine (ADR 0152)
+
+    func testANewCardGoesAfterTheSharedKeyAndNoOtherCardMoves() throws {
+        var board = board("a b | c")
+        let before = board.entries, line = board.benchLine
+        try board.create(TopicRecord(id: "new", title: "new"), after: key("2V"))
+        XCTAssertEqual(sidebar(board), "a b new | c")
+        let landed = try XCTUnwrap(self.key("new", in: board))
+        XCTAssertTrue(key("2V") < landed && landed < key("3"), "\(landed) is after the other machine's card and above this line at 3")
+        XCTAssertEqual(board.entries.filter { $0.id != .topic("new") }, before)
+        XCTAssertEqual(board.benchLine, line)
+    }
+
+    func testASharedKeyPastTheLineTakesTheLineAndTheBenchedCardsItPassesAlong() throws {
+        var board = board("a b | c d e")
+        try board.create(TopicRecord(id: "new", title: "new"), after: key("5V"))
+        XCTAssertEqual(sidebar(board), "a b new | c d e", "every Benched card stays on the Bench, in its order")
+        let new = try XCTUnwrap(self.key("new", in: board)), line = try XCTUnwrap(board.benchLine?.sortKey)
+        XCTAssertTrue(key("5V") < new && new < line, "\(new), \(line)")
+        XCTAssertEqual(self.key("e", in: board), key("6"), "a Benched card past the shared key keeps its key")
+        XCTAssertTrue(try XCTUnwrap(self.key("d", in: board)) < key("6"))
+        XCTAssertEqual(self.key("a", in: board), key("1"))
+    }
+
+    func testASharedKeyAtTheLineOrPastEveryCardStillPutsTheCardAfterIt() throws {
+        for shared in ["3", "4", "5", "zz"] {
+            var board = board("a b | c d")
+            try board.create(TopicRecord(id: "new", title: "new"), after: key(shared))
+            XCTAssertEqual(sidebar(board), "a b new | c d", shared)
+            XCTAssertTrue(key(shared) < (try XCTUnwrap(self.key("new", in: board))), shared)
+            let keys = board.entries.compactMap(\.sortKey) + [board.benchLine?.sortKey].compactMap { $0 }
+            XCTAssertEqual(Set(keys).count, keys.count, "\(shared): the keys stay unique")
+        }
+    }
+
+    func testASharedKeyBeforeTheLastCardAboveChangesNothingAboutThePlace() throws {
+        var board = board("a b | c")
+        try board.create(TopicRecord(id: "new", title: "new"), after: key("1V"))
+        XCTAssertEqual(sidebar(board), "a b new | c")
+        XCTAssertTrue(key("2") < (try XCTUnwrap(self.key("new", in: board))))
+    }
+
+    func testUnbenchUnpinAndANewBoardSessionGoAfterTheSharedKeyToo() throws {
+        var board = board("📌p a | b c")
+        try board.unbench(.topic("c"), after: key("4V"))
+        XCTAssertEqual(sidebar(board), "📌p a c | b")
+        XCTAssertTrue(key("4V") < (try XCTUnwrap(self.key("c", in: board))))
+
+        var pins = self.board("📌p a | b")
+        try pins.pin(.topic("p"), false, after: key("2V"))
+        XCTAssertEqual(sidebar(pins), "a p | b")
+        XCTAssertTrue(key("2V") < (try XCTUnwrap(self.key("p", in: pins))))
+
+        var sessions = self.board("a | b")
+        sessions.addToBoard(BoardSession(id: "s", order: 0), after: key("7"))
+        XCTAssertEqual(sidebar(sessions), "a ~s | b")
+        XCTAssertTrue(key("7") < (try XCTUnwrap(sessions.boardSessions.first?.sortKey)))
+    }
+
+    func testCreateInThePlaceOfABoardSessionKeepsThatPlace() throws {
+        var board = board("a ~s b | c")
+        try board.create(TopicRecord(id: "new", title: "new"), replacingSession: "s", after: key("8"))
+        XCTAssertEqual(sidebar(board), "a new b | c")
+    }
+
+    func testTheLastKeyAboveIsOfAKeyedCardAboveTheLineThatIsNotPinned() {
+        func last(_ sidebar: String, unkeyed: Bool = false) -> SortKey? {
+            let board = board(sidebar)
+            var contents = TopicContents(records: board.records, benchLine: board.benchLine, boardSessions: board.boardSessions)
+            if unkeyed { for index in contents.records.indices { contents.records[index].sortKey = nil } }
+            return contents.lastKeyAbove
+        }
+        XCTAssertEqual(last("📌p a b | c"), key("3"))
+        XCTAssertNil(last("📌p | c"))
+        XCTAssertNil(last("a b | c", unkeyed: true), "an older Host sends no keys")
+    }
+
     func testASecondPutOfTheSameKeyChangesNothing() throws {
         for requested in ["2V", "2", "4", "6", "5V"] {
             var board = board("a b c | d e")

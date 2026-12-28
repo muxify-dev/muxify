@@ -214,6 +214,42 @@ final class OneBoardStoreTests: XCTestCase {
         XCTAssertEqual(link.requests.count, 2, "Raise of an own card goes to the own Environment only")
     }
 
+    func testANewTopicAndAnUnpinnedCardGoLastAboveTheBenchLineOfEveryShownEnvironment() async throws {
+        let (app, link) = try await benchBoard()
+        link.send(.topics(TopicContents(records: [record("b", key: SortKey(legacyOrder: 8).rawValue), record("d", key: SortKey(legacyOrder: 10).rawValue)],
+                                        benchLine: BenchLinePlace(order: 9, sortKey: SortKey(legacyOrder: 9)))))
+        XCTAssertEqual(app.board, ["a", "c", "b on Hetzner", "bench line", "d on Hetzner"])
+        app.store.createTopic(title: "New")
+        await app.until("the new Topic is not there") { app.store.records.contains { $0.title == "New" } }
+        let new = try XCTUnwrap(app.store.records.first { $0.title == "New" }?.id)
+        XCTAssertEqual(app.board, ["a", "c", "b on Hetzner", new, "bench line", "d on Hetzner"])
+        XCTAssertTrue(link.requests.isEmpty)
+
+        app.store.pin(.topic("a"), true)
+        await app.until("a is not Pinned") { app.board.first == "a" && app.store.records.first { $0.id == "a" }?.isPinned == true }
+        app.store.pin(.topic("a"), false)
+        await app.until("Unpin did not put a last above the line: \(app.board)") {
+            app.board == ["c", "b on Hetzner", new, "a", "bench line", "d on Hetzner"]
+        }
+    }
+
+    func testAHostGetsTheLastKeyOfEveryShownEnvironmentOnlyWhenItKnowsPlaceAfter() async throws {
+        let (app, link) = try await benchBoard()
+        let c = try XCTUnwrap(try app.record("c")?.sortKey)
+        let d = try XCTUnwrap(app.store.board.list.lazy.compactMap { item -> BoardModel.EnvironmentCard? in
+            if case .environmentCard(let card) = item, card.card == .topic("d") { return card }
+            return nil
+        }.first)
+        app.store.moveCard(d, .up)
+        await app.until("Unbench did not go to the Host") { link.requests.count == 1 }
+        XCTAssertEqual(link.requests.last?.command, .unbenchTopic(after: c), "own c is the last card above the line of all")
+
+        link.features.remove(.placeAfter)
+        app.store.moveCard(d, .up)
+        await app.until("Unbench did not go to the Host") { link.requests.count == 2 }
+        XCTAssertEqual(link.requests.last?.command, .unbenchTopic())
+    }
+
     func testTheDragOfTheBenchLineAndMoveBenchLineAboveAndBelowGoWhileSeveralEnvironmentsAreShown() async throws {
         let (app, link) = try await benchBoard()
         XCTAssertFalse(app.store.canDragBenchLine, "each Environment has its own line: a drop has no one place")

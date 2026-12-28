@@ -243,7 +243,7 @@ final class LinkContractTests: XCTestCase {
             try await step("new window", .newWindow(command: nil), .window(WindowID(rawValue: "@0")!))
             try await step("move to the Topic", .move(to: .topic(.id(topic))), .session(SessionID(rawValue: "$1")!))
             try await step("remove from the Topic", .removeFromTopic, .session(SessionID(rawValue: "$1")!))
-            try await step("unbench", .unbenchTopic, .session(SessionID(rawValue: "$1")!))
+            try await step("unbench", .unbenchTopic(), .session(SessionID(rawValue: "$1")!))
             try await step("rename", .renameWindow(name: "renamed"), .window(WindowID(rawValue: "@0")!))
             try side.splitWindow("@0")
             try await step("kill after a new Pane", .killWindow, .window(WindowID(rawValue: "@0")!),

@@ -317,7 +317,10 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     case environmentShow
     /// An Empty Topic. It starts no Session and reads no target or caller, so it works outside tmux. A Session comes
     /// with `addSession`, and a Pane moves into a new Topic with `move(to: .newTopic)`.
-    case create(title: String)
+    ///
+    /// With `after`, which `unpin` and `unbenchTopic` take too, the card also goes after that sort key: the last one above
+    /// the Bench line of any machine that the client shows (ADR 0152). Needs `place-after`.
+    case create(title: String, after: SortKey? = nil)
     /// Adds a Session for `sessionPath` to the target's Topic. `name` starts the Session's name, and a name that a
     /// Session has gets `+2`. `chosenName` is the Session's exact name in the Topic: when the Topic has a Session with
     /// that name, the command finds it and adds nothing, so the command can run again. `command` is typed into the
@@ -393,7 +396,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// `board_session` target names a Dormant one. Pin puts it last among the Pinned cards; Unpin puts it last above
     /// the Bench line. A card that already has that Pin does not change.
     case pin
-    case unpin
+    case unpin(after: SortKey? = nil)
     /// Moves the card of the target's Topic, or of the target's Board Session, one card up or down in the list of the cards
     /// with its Pin (the Bench line is a neighbour), or next to another card.
     case moveCard(CardMove)
@@ -417,7 +420,7 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     /// Unbench (ADR 0106): the target's Topic or Board Session below the Bench line goes last above it. A target Session in
     /// no Topic gets a row in the state database, which makes it a Board Session directly above the line. A card above the
     /// line does not change.
-    case unbenchTopic
+    case unbenchTopic(after: SortKey? = nil)
     /// An older client's Make a Guest, which the Host runs as `unbenchTopic`. Protocol 3 removes it.
     case makeGuest
     /// Bench: the target's Topic above the Bench line goes first below it. A target Board Session, live or Dormant, leaves
@@ -518,6 +521,28 @@ public enum EnvironmentCommand: Codable, Hashable, Sendable {
     }
 }
 
+extension EnvironmentCommand {
+    /// The key that a card goes after, of a command that puts one last above the Bench line.
+    var after: SortKey? {
+        switch self {
+        case .create(_, let after), .unpin(let after), .unbenchTopic(let after): after
+        default: nil
+        }
+    }
+
+    /// The command with the last key above the Bench line of every shown machine (ADR 0152). A command that puts no card
+    /// there does not change, and a key that a Host would refuse is left out.
+    public func placed(after key: SortKey?) -> EnvironmentCommand {
+        guard let key, key.rawValue.count <= SortKey.longestPut else { return self }
+        return switch self {
+        case .create(let title, _): .create(title: title, after: key)
+        case .unpin: .unpin(after: key)
+        case .unbenchTopic: .unbenchTopic(after: key)
+        default: self
+        }
+    }
+}
+
 public struct EnvironmentRequest: Codable, Hashable, Sendable {
     /// No request JSON crosses a process today: the CLI runs the service in its own process, and the app builds each
     /// request from the muxify://topic URL. So it stayed 2 when `create` and `new_worktree` changed (ADR 0039). Raise
@@ -563,9 +588,10 @@ public struct EnvironmentRequest: Codable, Hashable, Sendable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         version = try values.decode(Int.self, forKey: .version)
         command = try values.decode(EnvironmentCommand.self, forKey: .command)
-        if case .putCard(let key) = command, key.rawValue.count > SortKey.longestPut {
+        let key: SortKey? = if case .putCard(let key) = command { key } else { command.after }
+        if let key, key.rawValue.count > SortKey.longestPut {
             throw DecodingError.dataCorruptedError(forKey: .command, in: values,
-                                                   debugDescription: "a put_card key is at most \(SortKey.longestPut) characters")
+                                                   debugDescription: "a card's key is at most \(SortKey.longestPut) characters")
         }
         target = try values.decodeIfPresent(EnvironmentTarget.self, forKey: .target)
         caller = try values.decodeIfPresent(TopicCaller.self, forKey: .caller)

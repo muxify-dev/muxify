@@ -378,12 +378,12 @@ public enum TopicOrder {
     }
 
     /// Pin puts the card, a Topic or a Board Session, last among the Pinned cards. Unpin puts it last above the Bench
-    /// line (ADR 0106).
-    public static func pinning(_ id: BoardCardID, _ pinned: Bool, in cut: BenchLineCut<BoardCard>,
+    /// line (ADR 0106), after `shared` as `placingLastAbove` does.
+    public static func pinning(_ id: BoardCardID, _ pinned: Bool, in cut: BenchLineCut<BoardCard>, after shared: SortKey? = nil,
                                digits: SortKey.DigitSource = .system) throws -> BoardChange {
         guard let found = cut.card(id) else { throw Failure.sourceUnavailable }
         guard found.isPinned != pinned else { return BoardChange() }
-        guard pinned else { return placingLastAbove(found.pinned(false), in: cut, digits: digits) }
+        guard pinned else { return placingLastAbove(found.pinned(false), in: cut, after: shared, digits: digits) }
         return numbering((cut.pinned + [found.pinned(true)]).map(Slot.card), moved: [.card(id)], packing: .againstLower, digits: digits)
     }
 
@@ -400,10 +400,24 @@ public enum TopicOrder {
 
     /// A new Topic, a new Board Session, a card that Unpin brings back and a card that Unbench brings up go directly
     /// above the Bench line: last above it, and no other card moves.
-    public static func placingLastAbove(_ card: BoardCard, in cut: BenchLineCut<BoardCard>,
+    ///
+    /// `shared` is the last key above the line of any shown machine, from a client that shows several (ADR 0152). The card
+    /// then goes after that key too. When the Bench line is not past `shared`, the line moves to after the card, and each
+    /// Benched card that the line passed gets a new key after it, in the same order, so it stays on the Bench.
+    public static func placingLastAbove(_ card: BoardCard, in cut: BenchLineCut<BoardCard>, after shared: SortKey? = nil,
                                         digits: SortKey.DigitSource = .system) -> BoardChange {
-        cut.landing(above: cut.above.filter { $0.id != card.id } + [card], below: cut.below.filter { $0.id != card.id },
-                    moved: [.card(card.id)], packing: .againstLower, digits: digits)
+        let above = cut.above.filter { $0.id != card.id }, below = cut.below.filter { $0.id != card.id }
+        guard let shared, above.last.map({ $0.place < shared }) ?? true else {
+            return cut.landing(above: above + [card], below: below, moved: [.card(card.id)], packing: .againstLower, digits: digits)
+        }
+        if cut.line.map({ shared < $0 }) ?? true {
+            return BoardChange([card.with(key: SortKey.newKeys(1, between: shared, and: cut.line, digits, packing: .againstLower)[0])])
+        }
+        let passed = below.prefix { $0.place <= shared }
+        let next = below.dropFirst(passed.count).first?.place
+        let key = SortKey.newKeys(1, between: shared, and: next, digits, packing: .againstLower)[0]
+        let after = SortKey.newKeys(1 + passed.count, between: key, and: next, digits)
+        return BoardChange([card.with(key: key)] + zip(passed, after.dropFirst()).map { $0.with(key: $1) }, benchLine: after[0])
     }
 
     /// Choose Unbenched (ADR 0107): `chosen` go above the Bench line in this order, and every other card that is not
@@ -438,10 +452,10 @@ public enum TopicOrder {
                            packing: .againstUpper, digits: digits)
     }
 
-    /// Unbench: the card below the Bench line goes last above it, and no other card moves.
-    public static func unbenching(_ id: BoardCardID, in cut: BenchLineCut<BoardCard>, digits: SortKey.DigitSource = .system) throws -> BoardChange {
+    /// Unbench: the card below the Bench line goes last above it, after `shared` as `placingLastAbove` does.
+    public static func unbenching(_ id: BoardCardID, in cut: BenchLineCut<BoardCard>, after shared: SortKey? = nil, digits: SortKey.DigitSource = .system) throws -> BoardChange {
         guard let card = cut.below.first(where: { $0.id == id }) else { throw Failure.notBelowLine }
-        return placingLastAbove(card, in: cut, digits: digits)
+        return placingLastAbove(card, in: cut, after: shared, digits: digits)
     }
 
     /// Raise the Bench line: it moves above the last card above it, which is below it now. A Board Session leaves the

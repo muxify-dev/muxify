@@ -30,7 +30,8 @@ public enum HostProtocol {
                                                    HostCapability.newSessionPath.rawValue, HostCapability.agentPhase.rawValue,
                                                    HostCapability.subagents.rawValue, HostCapability.tasks.rawValue, HostCapability.sortKeys.rawValue,
                                                    HostCapability.killPane.rawValue, HostCapability.request.rawValue, HostCapability.sayRequest.rawValue,
-                                                   HostCapability.editTabs.rawValue, HostCapability.reopenTabs.rawValue]
+                                                   HostCapability.editTabs.rawValue, HostCapability.reopenTabs.rawValue,
+                                                   HostCapability.placeAfter.rawValue]
     /// How long the client waits for the server's `hello`.
     public static let helloTimeout: TimeInterval = 10
     /// How long the server waits for any frame before it exits. Longer than the Mac's own master timeout
@@ -126,6 +127,11 @@ public enum HostCapability: String, CaseIterable, Sendable {
     /// The `reopen` edit of `edit_tabs`, and the closed Tabs that the server then keeps on the Window. The Mac sends edits
     /// only to a server that declared both, because its Reopen Closed Tab needs them. It implies `edit-tabs`.
     case reopenTabs = "reopen-tabs"
+    /// The `after` key of the `create`, `unpin` and `unbench_topic` commands of an `environment` request (ADR 0152): the card
+    /// goes last above the Bench line and after this sort key, the last one above the line of any machine that the client
+    /// shows. A server that did not declare it would ignore the key, so a client sends it only to a server that declared
+    /// it, and the server answers `unsupported` to a client that sends it without declaring it.
+    case placeAfter = "place-after"
 }
 
 /// The `kind` of a frame.
@@ -326,13 +332,15 @@ public enum HostRequest: Codable, Equatable, Sendable {
     case say(ConversationSay)
 
     /// Every capability that the client must have declared for the server to serve this request: `capability`, and
-    /// `topic-windows` for a `new_window` with a `directory`, `sort-keys` and `bench-line` for a `put_card`, and
+    /// `topic-windows` for a `new_window` with a `directory`, `sort-keys` and `bench-line` for a `put_card`,
+    /// `place-after` for a command with `after`, and
     /// `kill-pane` for a `kill_pane`, and `edit-tabs` for an `edit_tabs` or a `set_browser_view`, with `reopen-tabs` for a
     /// `reopen`.
     public var capabilities: [HostCapability] {
         var needed = capability.map { [$0] } ?? []
         if case .environment(let request) = self, case .newWindow(_, .some) = request.command { needed.append(.topicWindows) }
         if case .environment(let request) = self, case .putCard = request.command { needed += [.sortKeys, .benchLine] }
+        if case .environment(let request) = self, request.command.after != nil { needed.append(.placeAfter) }
         if case .environment(let request) = self, case .killPane = request.command { needed.append(.killPane) }
         if case .environment(let request) = self, case .editTabs(let edits) = request.command {
             needed.append(.editTabs)

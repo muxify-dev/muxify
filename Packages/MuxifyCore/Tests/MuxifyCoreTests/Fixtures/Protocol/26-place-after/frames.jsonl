@@ -1,0 +1,5 @@
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["request","snapshot","topic-detail","ranked-session-paths","browser-tabs","status-line","board","go-to","bench-line","conversation","approvals","git-parts","turn-spans","topic-windows","new-session-path","agent-phase","subagents","tasks","sort-keys","say-request","kill-pane","edit-tabs","reopen-tabs","place-after"],"min_protocol":2,"protocol":2},"id":0,"kind":"hello"}
+{"hello":{"build":"muxify 1a2b3c4 1763100000","capabilities":["place-after"],"nonce":"0a1b2c3d","protocol":2},"id":0,"kind":"hello"}
+{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"after":"a4K","title":"Fix login"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}
+{"id":2,"kind":"request","request":{"environment":{"command":{"unbench_topic":{"after":"a4K"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","target":{"topic":{"id":"t2"}},"version":2}}}
+{"id":3,"kind":"request","request":{"environment":{"command":{"unpin":{"after":"a4K"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","target":{"board_session":"s1"},"version":2}}}
