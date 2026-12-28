@@ -162,10 +162,7 @@ final class PlacingTests: XCTestCase {
     // MARK: New Worktree
 
     func testNewWorktreeListsTheRepositoriesOfTheTargetAndMakesTheWorktreeThere() async throws {
-        let root = try TestDirectory()
-        let before = ProcessInfo.processInfo.environment["XDG_STATE_HOME"]
-        setenv("XDG_STATE_HOME", root.url.appendingPathComponent("state").path, 1)
-        addTeardownBlock { if let before { setenv("XDG_STATE_HOME", before, 1) } else { unsetenv("XDG_STATE_HOME") } }
+        let root = try ownState()
         for folder in ["local/alpha", "host/beta"] {
             let path = root.url.appendingPathComponent(folder).path
             for arguments in [["init", "-q", "-b", "main", path], ["-C", path, "commit", "-q", "--allow-empty", "-m", "init"]] {
@@ -201,5 +198,99 @@ final class PlacingTests: XCTestCase {
         }
         XCTAssertEqual(from.map { URL(fileURLWithPath: $0).lastPathComponent }, "beta")
         XCTAssertTrue(app.link.requests.isEmpty)
+    }
+
+    // MARK: Go to…
+
+    /// Puts the look's cache of this test in its own folder.
+    private func ownState() throws -> TestDirectory {
+        let root = try TestDirectory()
+        let before = ProcessInfo.processInfo.environment["XDG_STATE_HOME"]
+        setenv("XDG_STATE_HOME", root.url.appendingPathComponent("state").path, 1)
+        addTeardownBlock { if let before { setenv("XDG_STATE_HOME", before, 1) } else { unsetenv("XDG_STATE_HOME") } }
+        return root
+    }
+
+    /// Makes the folder `site`, which the Config of Hetzner names and that of Local does not.
+    private func giveSite(to other: OtherEnvironment, _ app: AppHarness, in root: TestDirectory) async throws {
+        try FileManager.default.createDirectory(at: root.url.appendingPathComponent("host/site"), withIntermediateDirectories: true)
+        other.link.sessionPathAnswer = { SessionPathDiscovery.output(for: $0) }
+        other.link.send(.config(.host(HostConfig(path: "/home/u/.config/muxify/config.yaml", home: "/home/u",
+                                                 text: "sessions:\n  paths:\n    - path: \(root.url.path)/host/*\n"))))
+        await app.until("the look did not find the folder") { app.store.paletteMachines.last?.sessionPaths.map(\.name) == ["site"] }
+    }
+
+    private func openGoTo(_ app: AppHarness) { app.store.palette.toggle(app.store.config.goToPalette) }
+
+    func testGoToListsTheTopicsOfEveryMachineAndGoesToTheirs() async throws {
+        let (app, _) = try await twoEnvironments()
+        openGoTo(app)
+        XCTAssertEqual(machines(app), ["Local", "Hetzner"])
+        XCTAssertEqual(target(app), "Local")
+        app.palette.type("b")
+        let row = try XCTUnwrap(app.palette.rows.first { $0.id == "topic-b-on-Hetzner" }, "\(app.palette.rows.map(\.id))")
+        XCTAssertTrue(row.detail.text.contains("Hetzner"), row.detail.text)
+        XCTAssertEqual(app.store.palette.actions(for: row), [.jumpTo])
+        app.palette.press(row.id)
+        await app.until("the Location did not go to b") { app.store.activeEnvironment == self.hetzner && app.store.board.activeTopic == .topic("b") }
+        XCTAssertFalse(app.palette.isOpen)
+    }
+
+    func testAFolderThatOnlyAHostHasStartsItsSessionThere() async throws {
+        let root = try ownState()
+        let (app, other) = try await twoEnvironments()
+        try await giveSite(to: other, app, in: root)
+        openGoTo(app)
+        app.palette.type("site")
+        XCTAssertEqual(app.palette.rows.map(\.title.text), ["site"])
+        XCTAssertEqual(app.palette.rows.first?.id.hasSuffix("/host/site-on-Hetzner"), true, "\(app.palette.rows.map(\.id))")
+        XCTAssertEqual(app.palette.note, "↩ starts a Session on Hetzner.")
+
+        other.link.failsRequests = TopicFailure(kind: .tmuxFailed, phase: .nothingChanged, message: "The disk is full.")
+        app.palette.accept()
+        await app.until("the palette does not say why: \(String(describing: app.palette.note))") {
+            app.palette.note == "Could not start the Session. The disk is full."
+        }
+        XCTAssertNil(app.store.activeEnvironment)
+        app.palette.type("sit")
+        XCTAssertEqual(app.palette.note, "↩ starts a Session on Hetzner.", "the reason goes with the next key")
+
+        other.link.failsRequests = nil
+        app.palette.accept()
+        await app.until("the App Window did not go to the new Session") {
+            app.store.activeEnvironment == self.hetzner && app.store.selectedWindow?.sessionName == "site"
+        }
+        XCTAssertFalse(app.palette.isOpen)
+        XCTAssertEqual(app.alerts, [])
+    }
+
+    func testAMachineThatIsNotLiveStartsNoSessionFromGoToAndOffersTryNow() async throws {
+        let root = try ownState()
+        let (app, other) = try await twoEnvironments()
+        try await giveSite(to: other, app, in: root)
+        other.link.serverCannotRun(.tooOld("muxify 1a2b3c4 1700000000"))
+        await app.until("Hetzner is still live") { app.store.paletteMachines.last?.environment.state.isLive == false }
+        openGoTo(app)
+        app.palette.type("site")
+        XCTAssertEqual(app.palette.rows.map(\.id), [], "Local is the Target, and Hetzner can start nothing")
+
+        XCTAssertTrue(try press("opt+2", app))
+        let row = try XCTUnwrap(app.palette.rows.first)
+        XCTAssertEqual(app.store.palette.actions(for: row), [.jumpTo, .tryNow])
+        XCTAssertEqual(app.palette.note?.contains("Hetzner"), true, "\(String(describing: app.palette.note))")
+        app.palette.accept()
+        XCTAssertTrue(app.palette.isOpen)
+        XCTAssertEqual(other.link.requests, [])
+        XCTAssertTrue(app.sentNothing, "no other machine takes its place")
+    }
+
+    func testTheMachineButtonsOfGoToShowOnlyWithTheSessionsSource() async throws {
+        let (app, _) = try await twoEnvironments()
+        openGoTo(app)
+        app.store.palette.toggleSource(.sessions)
+        XCTAssertEqual(machines(app), [], "with Topics alone, no row makes anything")
+        app.store.palette.toggleSource(.sessions)
+        XCTAssertTrue(try press("opt+2", app))
+        XCTAssertEqual(target(app), "Hetzner")
     }
 }

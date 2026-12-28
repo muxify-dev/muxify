@@ -1475,6 +1475,15 @@ keeps it. Each palette is also in the View menu. Its own keybinding closes a
 palette; another palette's keybinding switches to that one and keeps what you
 typed.
 
+While more than one Environment is shown, `topics` and `sessions` list the Topics,
+the Sessions and the folders of all of them. A Host's row has the Host's name in its
+details, and you can search for that name. `windows`, `agents` and `commands` stay
+with the Environment of the Location. A folder name shows once, and the machine
+buttons under the field (⌥1–⌥9) say on which machine ↩ starts its Session: the
+selected one when it has the folder, else the first connected machine that has it.
+A row of another machine can only go there, or try to connect again
+([ADR 0151](adr/0151-go-to-lists-every-shown-environment.md)).
+
 Results stay in sections, one or more for each source. With `order: ranked` on
 a palette, they show in one list without headers, and a query ranks the rows of
 every source together. Words match in any order, fzf style, on the name, a type word (`topic`, `dormant`,

@@ -13,7 +13,7 @@ Guards: `Sources/Muxify/App/*` `Sources/Muxify/UI/AppWindowView.swift` `Sources/
 - `font-size` scales Muxify's own text with `ui.font_size` (`interface_font_size`).
 - `update` shows the Update Button and the Update Popover from a feed (`update`).
 - `diagnostics` writes minute records, Bursts, Freezes and the Git View's times to the Diagnostics log (`diagnostics`).
-- `remote-host` shows a Host's Topics and Config in a Remote App Window (`remote_host_topics`), and New Topic puts a Topic on the Host that its machine button picks.
+- `remote-host` shows a Host's Topics and Config in a Remote App Window (`remote_host_topics`), New Topic puts a Topic on the Host that its machine button picks, and Go to… starts a Session in a folder that only the Host has.
 
 ## How to get to it (user POV)
 

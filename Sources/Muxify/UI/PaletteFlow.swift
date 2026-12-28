@@ -283,11 +283,11 @@ extension CommandPalette {
 
     var stepNote: String? {
         guard let store else { return nil }
+        if let placingNote { return placingNote }
         guard let flow else {
-            guard case .command(let command)? = selected(in: results)?.pick.payload?.ref, let title = command.commandReturnTitle else { return nil }
+            guard case .command(let command)? = selected(in: results)?.pick.payload?.ref, let title = command.commandReturnTitle else { return folderNote }
             return "↩ Run · ⌘↩ " + title
         }
-        if let placingNote { return placingNote }
         switch flow {
         case .move(let draft) where draft.resolution == .loading: return "Reading the active Pane…"
         case .text(.newTopic): return "Makes an empty Topic. Its first Session comes next."

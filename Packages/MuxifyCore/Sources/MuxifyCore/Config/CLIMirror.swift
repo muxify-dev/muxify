@@ -132,6 +132,7 @@ extension PaletteAction {
         case .bench: .verb(.topicBench)
         case .moveBenchLineAbove, .moveBenchLineBelow: .verb(.boardBenchLine)
         case .choosePane, .chooseWindow, .chooseSession: .verb(.windowMove)
+        case .tryNow: .noMirror("It connects the App Window to a machine again.")
         case .toggleIncludeTab: .noMirror("The Tab is the view of one App Window.")
         }
     }

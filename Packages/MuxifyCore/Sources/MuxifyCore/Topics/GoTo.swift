@@ -80,30 +80,19 @@ public struct GoToInput {
     public func list<Payload>(_ sources: [PaletteSource], query: String, rules: PickRules, order: PaletteOrder,
                               payload: (GoToTarget) -> Payload,
                               others: (PaletteSource) -> [PickSectionInput<Payload>] = { _ in [] }) -> PickList<Payload> {
-        let query = FuzzyQuery(query)
-        let ranksSetAside = order == .grouped && !query.isEmpty
-        let sections = sections(sources, ranksSetAside: ranksSetAside, payload: payload, others: others)
-        return FuzzyRanker.list(sections, query: query, rules: rules, order: order)
+        alone.list(sources, query: query, rules: rules, order: order, payload: { payload($0.target) }, others: others)
     }
 
-    /// The rows before any query, in the order of `sources`, then the Settled Topics, which are set aside: last with
-    /// an empty query, and after an equal match for a query. With `ranksSetAside`, they join the open Topics' section.
+    /// The rows before any query, as `GoToMachines.sections` gives them.
     public func sections<Payload>(_ sources: [PaletteSource], ranksSetAside: Bool = false,
                                   payload: (GoToTarget) -> Payload,
                                   others: (PaletteSource) -> [PickSectionInput<Payload>] = { _ in [] }) -> [PickSectionInput<Payload>] {
-        let laterTopics = sources.contains(.topics) && !ranksSetAside ? settledSections() : []
-        return sources.flatMap { source -> [PickSectionInput<Payload>] in
-            switch source {
-            case .topics:
-                let topics = ranksSetAside ? topicSections() : openTopicSection().map { [$0] } ?? []
-                return topics.map { $0.mapPayload(payload) }
-            case .sessions:
-                return [PickSectionInput(id: "sessions", title: "Sessions", rule: .ranked(showsWhenEmpty: true),
-                                         candidates: sessionCandidates, currentLast: true).mapPayload(payload)]
-            case .windows, .agents, .commands:
-                return others(source)
-            }
-        } + laterTopics.map { $0.mapPayload(payload) }
+        alone.sections(sources, ranksSetAside: ranksSetAside, payload: { payload($0.target) }, others: others)
+    }
+
+    /// The list of this machine alone, as a Host gives it.
+    private var alone: GoToMachines {
+        GoToMachines(parts: [GoToMachines.Part(machine: "", shownName: nil, canStart: true, input: self)], target: "", active: "")
     }
 
     // MARK: Topics
@@ -117,29 +106,20 @@ public struct GoToInput {
         }
     }
 
-    private func topicSections() -> [PickSectionInput<GoToTarget>] {
-        let open = openTopicSection()
-        let later = settledSections()
-        guard var open else { return later }
-        open.candidates += later.flatMap(\.candidates)
-        return [open]
-    }
-
-    private func openTopicSection() -> PickSectionInput<GoToTarget>? {
-        guard let board else { return nil }
+    /// The open Topics and the Dormant Board Sessions, in card order.
+    var topicCandidates: [PickCandidate<GoToTarget>] {
+        guard let board else { return [] }
         let members = Dictionary(grouping: windows, by: board.group(of:))
         let active = activeTopic
-        return PickSectionInput(id: "topics", title: "Topics", rule: .ranked(showsWhenEmpty: true),
-                                candidates: board.cards.compactMap { topicCandidate($0, members: members[$0.id] ?? [], isCurrent: active == $0.id) },
-                                currentLast: true)
+        return board.cards.compactMap { topicCandidate($0, members: members[$0.id] ?? [], isCurrent: active == $0.id) }
     }
 
-    private func settledSections() -> [PickSectionInput<GoToTarget>] {
+    /// The Settled Topics, the last settled one first.
+    var settledCandidates: [(settledAt: String, row: PickCandidate<GoToTarget>)] {
         guard let board else { return [] }
-        let settled = records.filter { $0.settledAt != nil }
+        return records.filter { $0.settledAt != nil }
             .sorted { ($0.settledAt ?? "", $0.id) > ($1.settledAt ?? "", $1.id) }
-            .map { settledCandidate($0, labels: board.labels) }
-        return [PickSectionInput(id: "settled", title: "Settled", rule: .ranked(showsWhenEmpty: true), candidates: settled)]
+            .map { ($0.settledAt ?? "", settledCandidate($0, labels: board.labels)) }
     }
 
     private func age(_ key: VisitKey) -> String? {
@@ -189,7 +169,8 @@ public struct GoToInput {
 
     // MARK: Sessions and Session Paths
 
-    private var sessionCandidates: [PickCandidate<GoToTarget>] {
+    /// The running Sessions, then each folder that can start one.
+    var sessionCandidates: [PickCandidate<GoToTarget>] {
         let running = Dictionary(windows.map { ($0.sessionName, "session:\($0.sessionID)") }, uniquingKeysWith: { first, _ in first })
         return runningSessionCandidates + SessionChoice.launches(in: sessionPaths).map { choice in
             .sessionPath(choice, lastVisit: visits[.directory(choice.directory.real)], home: home, shadowedBy: running[choice.name],

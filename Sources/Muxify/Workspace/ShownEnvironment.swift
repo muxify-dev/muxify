@@ -91,6 +91,8 @@ final class ShownEnvironment {
     /// `windows` with the activity of their Sessions, for what puts them in order by activity.
     var windowsWithActivity: [TmuxWindow] { windows.withActivity(sessionActivity) }
     private(set) var agents: [Agent] = []
+    /// When the user last looked at its Topics, Sessions and Session Paths, as of the last palette that opened.
+    private(set) var visits = VisitLog()
     private(set) var state = HostState.connecting(isSlow: false)
     /// The Host's own Config, nil for Local and for a Host with none.
     private var hostConfig: LoadedConfig?
@@ -138,6 +140,11 @@ final class ShownEnvironment {
         knowsConfig = environment == nil
         self.terminal = terminal
         self.unavailable = unavailable
+    }
+
+    func takeVisits(_ times: [VisitKey: Date]) {
+        let log = VisitLog(times: times)
+        if log != visits { visits = log }
     }
 
     var name: String { environment?.name ?? CardEnvironment.localName }
