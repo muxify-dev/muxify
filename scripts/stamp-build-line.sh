@@ -7,10 +7,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-sha=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null) || sha=dev
-time=$(git -C "$ROOT" log -1 --format=%ct 2>/dev/null) || time=0
 plist="${TARGET_BUILD_DIR:?}/${INFOPLIST_PATH:?}"
-plutil -replace MuxifyBuild -string "muxify $sha $time" "$plist"
+plutil -replace MuxifyBuild -string "$("$ROOT/scripts/build-line.sh")" "$plist"
 if [ "${CONFIGURATION:-}" = Debug ]; then
   plutil -replace MuxifySourceRoot -string "$ROOT" "$plist"
 else
