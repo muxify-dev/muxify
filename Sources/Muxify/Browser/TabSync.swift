@@ -47,7 +47,7 @@ final class TabSync {
     init(scheduler: any Scheduler) { self.scheduler = scheduler }
 
     /// Nil for a Window that no read listed and no edit named.
-    func tabs(in window: String) -> [WindowTab]? { replica.shown[window]?.tabs }
+    func tabs(in window: String) -> WindowTabs? { replica.shown[window] }
 
     /// Takes a read of the server through `link`, and sends the edits through that link from now on. Another server's
     /// Windows are not the ones that the edits name, so the edits go.

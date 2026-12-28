@@ -39,7 +39,10 @@ final class WindowTabEditorTests: XCTestCase {
             do { _ = try WindowTabEditor(server: tmux).apply([.close([tabs[index].id], entry: UUID())], to: window) } catch { failures.add(error) }
         }
         XCTAssertEqual(failures.all, [])
-        XCTAssertEqual(try stored(), WindowTabs(Array(tabs.suffix(4)), revision: 21), "one for the open and one for each close")
+        let left = try stored()
+        XCTAssertEqual(left.tabs, Array(tabs.suffix(4)))
+        XCTAssertGreaterThanOrEqual(left.revision, 41, "one for the open and two for each close")
+        XCTAssertEqual(Set(left.closed.flatMap { $0.tabs.map(\.tab) }), Set(tabs.prefix(20)), "each one can come back")
     }
 
     func testAnEditAnswersWhatTheWindowThenHoldsWhateverIsInThePagesAndTitles() throws {
@@ -48,12 +51,49 @@ final class WindowTabEditorTests: XCTestCase {
         let opened = try apply(.open(tabs, at: nil))
         XCTAssertEqual(opened.windows, [window.rawValue: try stored()])
         XCTAssertEqual(try stored().tabs, tabs)
+        let entry = UUID()
+        XCTAssertEqual(try apply(.close(tabs.map(\.id), entry: entry)).windows[window.rawValue], try stored())
+        XCTAssertEqual(try stored().closed, [ClosedTabs(id: entry, tabs: tabs.enumerated().map { ClosedTab(tab: $1, index: $0) })])
+        try apply(.reopen(entry))
+        XCTAssertEqual(try stored().tabs, tabs)
+        XCTAssertEqual(try output(["show-options", "-wqv", "-t", window.rawValue, Tmux.closedTabsOption]), "")
         let closed = try apply(.close([tabs[1].id], entry: UUID()), .navigate(tabs[0].id, url: "https://new.test/;", title: "New;"))
         XCTAssertEqual(try stored(), closed.windows[window.rawValue])
         XCTAssertEqual(try stored().tabs, [WindowTab(id: tabs[0].id, url: "https://new.test/;", title: "New;"), tabs[2]])
         try apply(.close(tabs.map(\.id), entry: UUID()))
         XCTAssertEqual(try stored().tabs, [])
         XCTAssertEqual(try output(["show-options", "-wqv", "-t", window.rawValue, Tmux.tabsOption]), "")
+    }
+
+    /// A client that stops between the two writes of a Close or a Reopen loses no Tab, and the same edit then does the rest.
+    func testACloseOrAReopenThatStopsHalfwayLosesNoTab() throws {
+        struct Stopped: Error {}
+        let tabs = [tab("https://a.test/"), tab("https://b.test/")], entry = UUID()
+        try apply(.open(tabs, at: nil))
+        func stop(after edit: TabEdit) {
+            var writes = 0
+            let editor = WindowTabEditor { [tmux] arguments in
+                if arguments.first == "if-shell" {
+                    writes += 1
+                    if writes == 2 { throw Stopped() }
+                }
+                return try tmux!.run(arguments)
+            }
+            XCTAssertThrowsError(try editor.apply([edit], to: window)) { XCTAssertTrue($0 is Stopped, "\($0)") }
+        }
+        let close = TabEdit.close([tabs[0].id], entry: entry)
+        stop(after: close)
+        XCTAssertEqual(try stored().tabs, tabs)
+        XCTAssertNil(try stored().newestClosed, "Reopen offers a Tab that is open")
+        try apply(close)
+        XCTAssertEqual(try stored().tabs, [tabs[1]])
+        XCTAssertEqual(try stored().closed.map(\.id), [entry])
+        stop(after: .reopen(entry))
+        XCTAssertEqual(try stored().tabs, tabs)
+        XCTAssertNil(try stored().newestClosed)
+        try apply(.reopen(entry))
+        XCTAssertEqual(try stored().tabs, tabs)
+        XCTAssertEqual(try stored().closed, [])
     }
 
     func testAnEditThatChangesNothingWritesNothing() throws {

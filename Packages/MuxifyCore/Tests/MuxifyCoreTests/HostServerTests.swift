@@ -181,7 +181,7 @@ final class HostServerTests: DescriptorCheckedTestCase {
         let session = try await client.connect()
         XCTAssertEqual(session.peerCapabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs",
                                                   "status-line", "board", "go-to", "bench-line", "conversation", "approvals",
-                                                  "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs"])
+                                                  "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs", "reopen-tabs"])
         let recorder = subscribe(client)
         await eventually("no first item") { !recorder.items.isEmpty }
         let before = try windows(of: "work")
@@ -1764,8 +1764,20 @@ final class HostServerTests: DescriptorCheckedTestCase {
         await eventually("the opened Tabs were not pushed") { shown()?.browserTabs?.map(\.id) == tabs.map(\.id) && shown()?.tabsRevision == first.revision }
 
         guard case .editedTabs(let closed) = try await client.call(edit(.close([tabs[0].id], entry: UUID())), as: EnvironmentResponse.self) else { return XCTFail("not closed") }
-        XCTAssertEqual(closed.windows[window], WindowTabs([tabs[1]], revision: first.revision + 1))
-        await eventually("the close was not pushed") { shown()?.browserTabs?.map(\.id) == [tabs[1].id] && shown()?.tabsRevision == first.revision + 1 }
+        let left = try XCTUnwrap(closed.windows[window])
+        XCTAssertEqual(left.tabs, [tabs[1]])
+        await eventually("the close was not pushed") { shown()?.browserTabs?.map(\.id) == [tabs[1].id] && shown()?.tabsRevision == left.revision }
+
+        let reopen = edit(.reopen(try XCTUnwrap(left.newestClosed).id))
+        do {
+            _ = try await client.call(reopen, as: EnvironmentResponse.self)
+            XCTFail("a reopen ran for a client that did not declare reopen-tabs")
+        } catch let error as ProtocolError {
+            XCTAssertEqual(error.code, .unsupported)
+        }
+        let newer = try await connect(capabilities: ["request", "edit-tabs", "reopen-tabs"])
+        _ = try await newer.call(reopen, as: EnvironmentResponse.self)
+        await eventually("the reopened Tab was not pushed") { shown()?.browserTabs?.map(\.id) == tabs.map(\.id) }
 
         do {
             _ = try await client.call(edit(.open([WindowTab(id: UUID(), url: "https://a.test/a b", title: "")], at: nil)), as: EnvironmentResponse.self)

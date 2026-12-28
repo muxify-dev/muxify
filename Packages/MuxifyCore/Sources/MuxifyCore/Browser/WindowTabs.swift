@@ -38,13 +38,16 @@ extension WindowTab: Codable {
 }
 
 /// The Tabs of a Window, in their order, which all clients share (ADR 0148).
-public struct WindowTabs: Codable, Hashable, Sendable {
+public struct WindowTabs: Hashable, Sendable {
     public var tabs: [WindowTab]
+    /// The last Closes, the newest last.
+    public var closed: [ClosedTabs]
     /// Goes up with each write of a `WindowTabEditor`; 0 for a Window that none has written.
     public var revision: Int
 
-    public init(_ tabs: [WindowTab] = [], revision: Int = 0) {
+    public init(_ tabs: [WindowTab] = [], closed: [ClosedTabs] = [], revision: Int = 0) {
         self.tabs = tabs
+        self.closed = closed
         self.revision = revision
     }
 
@@ -86,6 +89,23 @@ public struct WindowTabs: Codable, Hashable, Sendable {
     public var titles: [String] { tabs.contains { !$0.title.isEmpty } ? tabs.map(\.title) : [] }
 }
 
+extension WindowTabs: Codable {
+    private enum CodingKeys: String, CodingKey { case tabs, closed, revision }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(try values.decode([WindowTab].self, forKey: .tabs), closed: try values.decodeIfPresent([ClosedTabs].self, forKey: .closed) ?? [],
+                  revision: try values.decode(Int.self, forKey: .revision))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(tabs, forKey: .tabs)
+        if !closed.isEmpty { try values.encode(closed, forKey: .closed) }
+        try values.encode(revision, forKey: .revision)
+    }
+}
+
 extension WindowTabs {
     /// The tmux Window options that hold the Tabs, as tmux gives them (ADR 0003). An older Muxify reads and writes only
     /// `urls` and `titles`.
@@ -100,13 +120,16 @@ extension WindowTabs {
         var copy: String
         /// `@muxify_tabs_rev`
         var revision: String
+        /// `@muxify_closed_tabs`: `closed` as JSON.
+        var closed: String
 
-        static let names = [Tmux.tabsOption, Tmux.tabTitlesOption, Tmux.tabIDsOption, Tmux.tabsCopyOption, Tmux.tabsRevisionOption]
+        static let names = [Tmux.tabsOption, Tmux.tabTitlesOption, Tmux.tabIDsOption, Tmux.tabsCopyOption, Tmux.tabsRevisionOption,
+                            Tmux.closedTabsOption]
 
         /// `values` in the order of `names`.
         init?(_ values: [String]) {
             guard values.count == Self.names.count else { return nil }
-            (urls, titles, ids, copy, revision) = (values[0], values[1], values[2], values[3], values[4])
+            (urls, titles, ids, copy, revision, closed) = (values[0], values[1], values[2], values[3], values[4], values[5])
         }
 
         /// Whether the ids belong to the addresses: false when an older Muxify wrote the addresses, or nothing wrote ids.
@@ -122,6 +145,7 @@ extension WindowTabs {
         self.init(urls: urls, titles: (try? JSONDecoder().decode([String].self, from: Data(options.titles.utf8))) ?? [],
                   known: written.count == ids.count ? Array(zip(written, ids)) : [], window: window)
         revision = Int(options.revision) ?? 0
+        closed = [ClosedTabs](optionValue: options.closed)
     }
 
     /// The value of each option that an older Muxify also writes; nil removes the option.

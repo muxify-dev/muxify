@@ -81,8 +81,7 @@ public struct WindowTabEditor {
                 try storeIDs(tabs, of: bare, options: bareOptions)
                 continue
             }
-            for name in changed { edited.windows[name]?.revision += 1 }
-            if try write(edited.windows.filter { changed.contains($0.key) }, checking: options) { return edited }
+            if try write(&edited, over: old, checking: options.mapValues(\.revision)) { return edited }
         }
         throw TabEditError.busy
     }
@@ -132,19 +131,47 @@ public struct WindowTabEditor {
     /// format cannot hold every address.
     private func storeIDs(_ tabs: WindowTabs, of window: String, options: WindowTabs.Options) throws {
         let check = "#{&&:\(Self.revisionIs(options.revision)),#{==:#{\(Tmux.tabsOption)},#{\(Tmux.tabsSeenOption)}}}"
-        let writes = Self.idWrites(tabs, of: window, revision: tabs.revision + 1)
+        let writes = Self.idWrites(tabs, of: window) + Self.sets([(Tmux.tabsRevisionOption, String(tabs.revision + 1))], of: window)
         _ = try runChecked(["set-option", "-w", "-t", window, Tmux.tabsSeenOption, Tmux.argument(options.urls), ";",
                             "if-shell", "-F", "-t", window, check, Self.commands(writes), Self.refused, ";",
                             "set-option", "-wqu", "-t", window, Tmux.tabsSeenOption])
     }
 
-    private func write(_ windows: [String: WindowTabs], checking options: [String: WindowTabs.Options]) throws -> Bool {
-        var command = Self.commands(windows.sorted { $0.key < $1.key }.flatMap { window, tabs in
-            Self.sets(tabs.sharedOptionValues, of: window) + Self.idWrites(tabs, of: window, revision: tabs.revision)
-        })
+    /// Writes the Tabs and the closed Tabs apart, because one command cannot always hold both: a Close first keeps its Tabs
+    /// as closed and then takes them out, and a Reopen puts them back and then forgets the Close. So a client that stops
+    /// between the two loses no Tab. False when another client wrote first; a second `apply` does only what is left.
+    private func write(_ edited: inout EditedTabs, over old: [String: WindowTabs], checking revisions: [String: String]) throws -> Bool {
+        var revisions = revisions, stored = old.mapValues(\.closed)
+        func step(_ windows: [String], _ writes: (String) -> [[String]]) throws -> Bool {
+            guard !windows.isEmpty else { return true }
+            let next = Dictionary(uniqueKeysWithValues: windows.map { ($0, (edited.windows[$0]?.revision ?? 0) + 1) })
+            let sets = windows.flatMap { writes($0) + Self.sets([(Tmux.tabsRevisionOption, next[$0].map(String.init))], of: $0) }
+            guard try write(sets, to: windows, checking: revisions) else { return false }
+            for (window, revision) in next {
+                edited.windows[window]?.revision = revision
+                revisions[window] = String(revision)
+            }
+            return true
+        }
+        func keep(_ closed: [String: [ClosedTabs]]) throws -> Bool {
+            let changed = closed.filter { stored[$0.key] != $0.value }
+            stored.merge(changed) { _, new in new }
+            return try step(changed.keys.sorted()) { Self.sets([(Tmux.closedTabsOption, changed[$0]?.optionValue)], of: $0) }
+        }
+        let new = edited.windows
+        return try keep(new.mapValues(\.closed).merging(old.mapValues(\.closed)) { new, old in
+            let added = new.filter { !old.contains($0) }
+            return (old.filter { entry in !added.contains { $0.id == entry.id } } + added).limited
+        }) && step(new.keys.filter { new[$0]?.tabs != old[$0]?.tabs }.sorted()) {
+            Self.sets(new[$0]?.sharedOptionValues ?? [], of: $0) + Self.idWrites(new[$0] ?? WindowTabs(), of: $0)
+        } && keep(new.mapValues(\.closed))
+    }
+
+    private func write(_ sets: [[String]], to windows: [String], checking revisions: [String: String]) throws -> Bool {
+        var command = Self.commands(sets)
         var arguments: [String] = []
-        for window in windows.keys.sorted() {
-            let check = "#{&&:\(Self.revisionIs(options[window]?.revision ?? "")),#{==:#{\(Tmux.tabsOption)},#{\(Tmux.tabsCopyOption)}}}"
+        for window in windows {
+            let check = "#{&&:\(Self.revisionIs(revisions[window] ?? "")),#{==:#{\(Tmux.tabsOption)},#{\(Tmux.tabsCopyOption)}}}"
             arguments = ["if-shell", "-F", "-t", window, check, command, Self.refused]
             command = Self.command(arguments)
         }
@@ -163,9 +190,9 @@ public struct WindowTabEditor {
     private static func revisionIs(_ revision: String) -> String { "#{==:#{\(Tmux.tabsRevisionOption)},\(revision.filter(\.isNumber))}" }
 
     /// The copy comes from tmux, so the addresses go in the command one time.
-    private static func idWrites(_ tabs: WindowTabs, of window: String, revision: Int) -> [[String]] {
+    private static func idWrites(_ tabs: WindowTabs, of window: String) -> [[String]] {
         [["set-option", "-wF", "-t", window, Tmux.tabsCopyOption, "#{\(Tmux.tabsOption)}"]]
-            + sets([(Tmux.tabIDsOption, tabs.idsOptionValue), (Tmux.tabsRevisionOption, String(revision))], of: window)
+            + sets([(Tmux.tabIDsOption, tabs.idsOptionValue)], of: window)
     }
 
     private static func sets(_ values: [(option: String, value: String?)], of window: String) -> [[String]] {

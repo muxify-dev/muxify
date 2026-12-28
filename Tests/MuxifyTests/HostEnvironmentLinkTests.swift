@@ -655,7 +655,7 @@ final class HostEnvironmentLinkTests: XCTestCase {
     }
 
     func testAHostWhoseServerTakesNoEditsAsksForTheWholeList() async throws {
-        let host = link(capabilities: HostProtocol.capabilities.filter { $0 != HostCapability.editTabs.rawValue }, serve: { request, _ in
+        let host = link(capabilities: HostProtocol.capabilities.filter { $0 != HostCapability.reopenTabs.rawValue }, serve: { request, _ in
             if case .subscribe(.environment)? = try? request.body(HostRequest.self) {
                 _ = request.sendEvent(EnvironmentItem(changes: []), key: "environment")
             }
@@ -672,7 +672,8 @@ final class HostEnvironmentLinkTests: XCTestCase {
         let tabs = [WindowTab(id: UUID(), url: "https://a.test/"), WindowTab(id: UUID(), url: "https://b.test/")]
         try WindowTabEditor(server: tmux).apply([.open(tabs, at: nil)], to: XCTUnwrap(WindowID(rawValue: window)))
         guard case .edited(let edited) = await host.editTabs(try close(tabs[0].id, in: window)) else { return XCTFail("no answer") }
-        XCTAssertEqual(edited.windows[window], WindowTabs([tabs[1]], revision: 2))
+        XCTAssertEqual(edited.windows[window]?.tabs, [tabs[1]])
+        XCTAssertEqual(edited.windows[window]?.newestClosed?.tabs, [ClosedTab(tab: tabs[0], index: 0)])
         XCTAssertEqual(try tmux.snapshot().windows.first { $0.id == window }?.storedBrowser.tabs, edited.windows[window])
     }
 

@@ -303,6 +303,7 @@ public enum Tmux {
     static let tabIDsOption = "@muxify_tab_ids"
     static let tabsCopyOption = "@muxify_tabs_copy"
     static let tabsRevisionOption = "@muxify_tabs_rev"
+    static let closedTabsOption = "@muxify_closed_tabs"
     /// Set and removed inside one command of a `WindowTabEditor`.
     static let tabsSeenOption = "@muxify_tabs_seen"
     public static let activeTabOption = "@muxify_active_tab"
@@ -440,6 +441,7 @@ public enum Tmux {
             "#{window_zoomed_flag}", "#{window_last_flag}", "#{\(tabTitlesOption)}", "#{status}", "#{status-position}",
             automaticNameFlag,
             "#{\(tabIDsOption)}", "#{\(tabsCopyOption)}", "#{\(tabsRevisionOption)}", "#{\(activeTabIDOption)}",
+            "#{\(closedTabsOption)}",
         ].joined(separator: s) + lineEnd
         let clientFormat = ["C", "#{client_tty}", "#{session_id}", "#{window_id}", "#{client_pid}", "#{client_control_mode}",
                             "#{client_flags}"].joined(separator: s) + lineEnd
@@ -476,7 +478,7 @@ public enum Tmux {
             // Fields Topics added are optional, so older recorded snapshots still parse.
             let field = { (index: Int) in index < f.count ? f[index] : "" }
             if f.first == "W", f.count >= 19 {
-                let tabs = WindowTabs.Options([f[13], field(30), field(34), field(35), field(36)]).map { WindowTabs(window: f[1], options: $0) }
+                let tabs = WindowTabs.Options([f[13], field(30), field(34), field(35), field(36), field(38)]).map { WindowTabs(window: f[1], options: $0) }
                     ?? WindowTabs()
                 windows.append(TmuxWindow(
                     id: f[1], sessionID: f[2], sessionName: f[3], index: Int(f[4]) ?? 0,

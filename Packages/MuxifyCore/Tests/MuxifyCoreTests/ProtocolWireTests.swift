@@ -627,6 +627,25 @@ final class ProtocolWireTests: XCTestCase {
         ]
     }
 
+    /// A `reopen` and the closed Tabs in its answer and in the `environment` event (`reopen-tabs`), pinned in `25-reopen-tabs`.
+    private func reopenTabsFrames() throws -> [Data] {
+        func id(_ number: Int) -> UUID { UUID(uuidString: "0000000\(number)-0000-4000-8000-000000000000")! }
+        let window = try XCTUnwrap(WindowID(rawValue: "@1")), docs = WindowTab(id: id(1), url: "https://docs.test/", title: "Docs")
+        let tabs = WindowTabs([docs], closed: [ClosedTabs(id: id(3), tabs: [ClosedTab(tab: WindowTab(id: id(2), url: "https://a.test/", title: ""), index: 1)])],
+                              revision: 6)
+        let browsing = TmuxWindow.fixture(id: "@1", sessionID: "$1", sessionName: "work", sessionActivity: 1763100000,
+                                          storedBrowser: StoredBrowser(tabs: tabs, view: BrowserView(activeTab: id(1))))
+        return [
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, minProtocol: 2, build: Self.build,
+                                                 capabilities: Self.topicWindowsCapabilities + ["new-session-path", "agent-phase", "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs", "reopen-tabs"])),
+            try ProtocolLine.hello(ProtocolHello(protocolVersion: 2, build: Self.build, capabilities: ["edit-tabs", "reopen-tabs"], nonce: "0a1b2c3d")),
+            try ProtocolLine.request(id: 1, HostRequest.environment(EnvironmentRequest(.editTabs([.reopen(id(4))]), target: .window(window), request: Self.requestID))),
+            try ProtocolLine.ok(id: 1, EnvironmentResponse.editedTabs(EditedTabs(windows: ["@1": tabs]))),
+            try ProtocolLine.request(id: 2, HostRequest.subscribe(.environment)),
+            try ProtocolLine.item(id: 2, EnvironmentItem(changes: [.session("$1", EnvironmentSession(windows: [browsing], panes: []))])),
+        ]
+    }
+
     /// The sort keys in the `environment` events (`sort-keys`, ADR 0140), pinned in `20-environment-sort-keys`. The Mac declares
     /// the capability and gets `sort_key` on each Topic record and Board Session and on the `bench_line` event, and a change
     /// of a key alone as an event too. A client without it gets the same events with no key anywhere.
@@ -1146,7 +1165,7 @@ final class ProtocolWireTests: XCTestCase {
         func text(_ line: Data) -> String { String(decoding: line, as: UTF8.self) }
         XCTAssertEqual(HostProtocol.capabilities, ["request", "snapshot", "topic-detail", "ranked-session-paths", "browser-tabs", "status-line",
                                                    "board", "go-to", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                   "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs"])
+                                                   "subagents", "tasks", "sort-keys", "say-request", "kill-pane", "edit-tabs", "reopen-tabs"])
         let request = HostRequest.environment(EnvironmentRequest(.create(title: "T"), request: Self.requestID))
         let line = text(try ProtocolLine.request(id: 1, request))
         XCTAssertEqual(line, #"{"id":1,"kind":"request","request":{"environment":{"command":{"create":{"title":"T"}},"request":"3f2b8c1e-7a4d-4e9b-9c0a-5d6e7f8a9b0c","version":2}}}"# + "\n")
@@ -1286,7 +1305,7 @@ final class ProtocolWireTests: XCTestCase {
         }
         XCTAssertTrue(HostProtocol.capabilities.contains("status-line"), "the server declares it")
         XCTAssertEqual(HostProtocol.macCapabilities, ["status-line", "board", "bench-line", "conversation", "approvals", "git-parts", "turn-spans", "topic-windows", "new-session-path", "agent-phase",
-                                                      "subagents", "tasks", "sort-keys", "kill-pane", "request", "say-request", "edit-tabs"],
+                                                      "subagents", "tasks", "sort-keys", "kill-pane", "request", "say-request", "edit-tabs", "reopen-tabs"],
                        "the Mac declares it, so the server serves it")
     }
 
@@ -1456,11 +1475,11 @@ final class ProtocolWireTests: XCTestCase {
         let root = try XCTUnwrap(Bundle.module.url(forResource: "Protocol", withExtension: nil, subdirectory: "Fixtures"))
         let folders = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
-        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(24), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
+        XCTAssertEqual(folders.map(\.lastPathComponent).suffix(25), ["1-first-server", "2-phone", "3-colour-reports", "4-status-line",
                                                                       "5-board", "6-go-to", "7-bench-line", "8-conversation", "9-approvals",
                                                                       "10-git-parts", "11-turn-spans", "12-browser-tabs-in-push", "13-topic-windows", "14-new-session-path",
                                                                       "15-agent-phase", "16-subagents", "17-tasks", "18-go-to-path", "19-sort-keys", "20-environment-sort-keys", "21-say-request",
-                                                                      "22-kill-pane", "23-edit-tabs", "24-browser-view"])
+                                                                      "22-kill-pane", "23-edit-tabs", "24-browser-view", "25-reopen-tabs"])
         for folder in folders {
             let text = try String(contentsOf: folder.appendingPathComponent("frames.jsonl"), encoding: .utf8)
             let lines = text.split(separator: "\n").map { Data($0.utf8) }
@@ -1477,7 +1496,11 @@ final class ProtocolWireTests: XCTestCase {
                 }
             }
             if folder == folders.last {
-                XCTAssertEqual(lines, try browserViewFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(lines, try reopenTabsFrames().map { $0.dropLast() }, "the newest fixtures are this release's messages")
+                XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(lines[2])).payload(HostRequest.self).capabilities, [.request, .editTabs, .reopenTabs])
+            }
+            if folder.lastPathComponent == "24-browser-view" {
+                XCTAssertEqual(lines, try browserViewFrames().map { $0.dropLast() }, "the Browser's view still encodes as pinned")
                 XCTAssertEqual(try XCTUnwrap(try ProtocolFrame.decode(lines[3])).payload(HostRequest.self).capabilities, [.editTabs])
             }
             if folder.lastPathComponent == "23-edit-tabs" {
