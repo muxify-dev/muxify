@@ -8,6 +8,8 @@ protocol PaneSource: AnyObject {
     /// What this Host's tmux lacks. Known from the first `.layout` on.
     var limits: PaneSourceLimits { get }
     var onEvent: (PaneSourceEvent) -> Void { get set }
+    /// The SSH master can carry other channels before the control Client attaches.
+    var onMasterReady: () -> Void { get set }
     var onReconnect: () -> Void { get set }
     func split(_ command: ViewCommand) async throws -> String
     /// Shows `window` in `columns` by `rows` cells: its `.layout`, then a `.screen` for each Pane on the screen, then

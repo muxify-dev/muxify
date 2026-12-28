@@ -320,7 +320,10 @@ exec /bin/sh -c "$command"
         def note(rs):
             row = self.s.row('topics-unavailable', rs)
             return (row.get('accessibilityLabel', '') + row.get('accessibilityValue', '')) == expected
-        rs = self.s.wait_rows(note, 'the Sidebar does not say why Topics are unavailable', seconds=30)
+        # The Host can refuse Topics before the Terminal lists its Sessions.
+        def sessions_only(rs):
+            return note(rs) and any(key.startswith('session-window-') for key in self.s.ids(rs))
+        rs = self.s.wait_rows(sessions_only, 'the Sidebar did not show the Sessions and why Topics are unavailable', seconds=30)
         self.assertFalse(self.s.has('topic-' + self.before_launch, rs), 'a Sessions-only window shows a Topic')
         self.assertTrue(any(r.get('accessibilityIdentifier', '').startswith('session-window-') for r in rs),
                         'a Sessions-only window shows no Session')
