@@ -323,7 +323,8 @@ exec /bin/sh -c "$command"
         self.s.tmux('switch-client', '-c', tty, '-t', pane)
         wait(lambda: self.s.tmux('display-message', '-p', '-c', tty, '#{pane_id}') == pane, 'the Client did not move to the recorder')
         # A drop needs the Surface of the new Window. The Client moves before Desktop draws it.
-        self.s.wait_shown(window)
+        self.s.wait_rows(lambda rs: self.s.row('topic-window-' + window, rs).get('accessibilityValue') == 'selected',
+                         'the Remote App Window did not select the recorder')
         source = self.s.root/"Dropped ' $(file).bin"
         content = bytes(range(256)) * 1024
         source.write_bytes(content)
