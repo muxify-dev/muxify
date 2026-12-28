@@ -55,22 +55,23 @@ final class SharedTabsTests: XCTestCase {
     }
 
     func testAPageThatShowsHereStaysWhenAnotherClientLoadsAnotherOneIntoItsTab() async throws {
-        let shown = tab("about:blank#shown"), hidden = tab("https://hidden.test/")
+        let shown = tab("data:text/plain,shown"), hidden = tab("https://hidden.test/")
         let browser = browser([shown, hidden])
         _ = browser.tabs[0].webView
         Browser.follow([(browser, WindowTabs([WindowTab(id: shown.id, url: "https://new.test/", title: "New"),
                                    WindowTab(id: hidden.id, url: "https://other.test/", title: "Other")]))])
-        XCTAssertEqual(browser.tabs.map(\.urlString), ["about:blank#shown", "https://other.test/"])
+        XCTAssertEqual(browser.tabs.map(\.urlString), ["data:text/plain,shown", "https://other.test/"])
         XCTAssertEqual(browser.tabs[1].displayTitle, "Other")
     }
 
     func testATabWhosePageDidNotLoadTakesTheNewAddress() async throws {
-        let dead = tab("http://127.0.0.1:9/")
+        // Port 2 has no service, macOS gives it to no program that asks for a free port, and WebKit does not block it.
+        let dead = tab("http://127.0.0.1:2/")
         let browser = browser([dead])
         _ = browser.tabs[0].webView
         await eventually("the page of a closed port did not fail") { browser.tabs[0].didNotLoad }
-        Browser.follow([(browser, WindowTabs([WindowTab(id: dead.id, url: "about:blank#alive", title: "")]))])
-        XCTAssertEqual(browser.tabs[0].urlString, "about:blank#alive")
+        Browser.follow([(browser, WindowTabs([WindowTab(id: dead.id, url: "data:text/plain,alive", title: "")]))])
+        XCTAssertEqual(browser.tabs[0].urlString, "data:text/plain,alive")
         XCTAssertFalse(browser.tabs[0].didNotLoad)
     }
 
@@ -81,14 +82,14 @@ final class SharedTabsTests: XCTestCase {
         XCTAssertNil(shown.webView.url, "this Mac loaded its own localhost")
         XCTAssertFalse(shown.showsPage)
         XCTAssertEqual(shown.displayTitle, "Vite")
-        Browser.follow([(browser, WindowTabs([WindowTab(id: local.id, url: "about:blank#tailscale", title: "")]))])
+        Browser.follow([(browser, WindowTabs([WindowTab(id: local.id, url: "data:text/plain,tailscale", title: "")]))])
         XCTAssertNil(shown.note)
-        XCTAssertEqual(shown.webView.url?.absoluteString, "about:blank#tailscale")
+        XCTAssertEqual(shown.webView.url?.absoluteString, "data:text/plain,tailscale")
         XCTAssertNil(self.browser([local]).tabs[0].note, "this Mac can load the localhost of its own Window")
     }
 
     func testALinkToTheHostsLocalhostShowsTheNoteAndBackShowsThePageAgain() async throws {
-        let first = tab("about:blank#first")
+        let first = tab("data:text/plain,first")
         let browser = browser([first], host: "Home"), shown = browser.tabs[0]
         await eventually("the first page did not load") { shown.webView.url != nil && !shown.webView.isLoading }
         var edits: [TabEdit] = []
@@ -99,7 +100,7 @@ final class SharedTabsTests: XCTestCase {
         XCTAssertTrue(shown.canGoBack)
         shown.goBack()
         XCTAssertNil(shown.note)
-        XCTAssertEqual(shown.urlString, "about:blank#first")
+        XCTAssertEqual(shown.urlString, "data:text/plain,first")
     }
 
     func testATabThatAnotherClientMovedKeepsItsPageInTheOtherBrowser() throws {
