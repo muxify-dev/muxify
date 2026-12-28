@@ -11,7 +11,7 @@ import subprocess
 import time
 import unittest
 
-from scripts.verify.sandbox import Sandbox, e2e, scaled
+from scripts.verify.sandbox import Sandbox, e2e, scaled, wait
 from scripts.verify.topic_records import TopicRecords
 
 
@@ -83,7 +83,8 @@ class SidebarSwipe(SwipeSteps, unittest.TestCase):
         return sorted(self.s.terminal_clients('#{client_name}', '#{window_id}'))
 
     def swipe_over_the_sidebar(self):
-        before = self.terminal_clients()
+        # The app shows the Window before the Terminal's Client attaches.
+        before = wait(self.terminal_clients, "the Terminal's Client did not attach")
         responder = self.s.driver('responder')['responders']
         self.sample('Swipe left')
         rs = self.wait_mode('sessions')
