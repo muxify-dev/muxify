@@ -127,7 +127,7 @@ final class PaletteCatalogTests: XCTestCase {
             XCTAssertEqual(catalog.addSessionList(topic: "target", query: query, rows: rows, rules: .standard).rows.first?.id,
                            path.folder.real)
         }
-        catalog.visits = VisitLog()
+        catalog.machine.visits = VisitLog()
         XCTAssertEqual(catalog.addSessionList(topic: "target", query: "game", rows: rows, rules: .standard).rows.first?.id,
                        "running-$game")
     }
@@ -148,7 +148,7 @@ final class PaletteCatalogTests: XCTestCase {
         XCTAssertEqual(order("alp"), ["alpha"])
         XCTAssertTrue(order("unmatched").isEmpty)
         XCTAssertEqual(order("brv"), ["bravo"])
-        catalog.visits = VisitLog()
+        catalog.machine.visits = VisitLog()
         XCTAssertEqual(order(""), ["alpha", "bravo", "charlie", "delta"])
         let path = SessionPath(path: "/work/game", name: "game")
         let directoryRows = SessionPathRows.build(sessionPaths: [path], windows: [], records: [])
@@ -254,7 +254,7 @@ final class PaletteCatalogTests: XCTestCase {
             case .startSession: assertShowsOnlyItsKinds(list) { catalog.startSessionList(query: "", rules: $0) }
             case .newFolder:
                 var folders = catalog
-                folders.sessionPathParents = [parent("/other", root: 0), parent("/work", root: 1)]
+                folders.machine.sessionPathParents = [parent("/other", root: 0), parent("/work", root: 1)]
                 assertShowsOnlyItsKinds(list) { folders.newFolderParentList("fresh", query: "", rules: $0) }
             case .worktreeStart, .newWorktree, .removeWorktree: break
             }
@@ -268,8 +268,8 @@ final class PaletteCatalogTests: XCTestCase {
     func testTheNewFolderRowComesLastOnceANameIsTypedAndAParentExists() throws {
         var catalog = catalog(records: [topic("a", "Alpha")], windows: [])
         let rows = SessionPathRows.build(sessionPaths: [game, notes], windows: [], records: [])
-        catalog.sessionPathParents = [parent("/work", root: 0)]
-        catalog.makesFolders = true
+        catalog.machine.sessionPathParents = [parent("/work", root: 0)]
+        catalog.machine.features.insert(.newFolder)
         func newFolder(_ list: PickList<PaletteItem>) -> PickRow<PaletteItem>? { list.rows.first { $0.id == "new-folder" } }
 
         for list in [{ catalog.addSessionList(topic: "a", query: $0, rows: rows, rules: .standard) },
@@ -285,10 +285,10 @@ final class PaletteCatalogTests: XCTestCase {
             XCTAssertEqual(list("notes").rows.first?.id.hasSuffix("notes"), true)
         }
         var cannot = catalog
-        cannot.makesFolders = false
+        cannot.machine.features.remove(.newFolder)
         XCTAssertNil(newFolder(cannot.addSessionList(topic: "a", query: "fresh", rows: rows, rules: .standard)), "an Environment that cannot make folders")
-        cannot.makesFolders = true
-        cannot.sessionPathParents = []
+        cannot.machine.features.insert(.newFolder)
+        cannot.machine.sessionPathParents = []
         XCTAssertNil(newFolder(cannot.startSessionList(query: "fresh", rules: .standard)), "no root makes a Session Path of a new folder")
         XCTAssertNotNil(newFolder(catalog.addSessionList(topic: "a", query: "fresh", rows: rows, rules: PickRules(show: [.session]))),
                         "show never hides it, as it never hides the home folder")
@@ -296,7 +296,7 @@ final class PaletteCatalogTests: XCTestCase {
 
     func testTheParentStepRanksByTheNewestVisitInsideThenConfigOrderAndBlocksWhatCannotBeMade() throws {
         var catalog = catalog(records: [], windows: [], visits: visits([(.directory("/work/notes"), 500)]))
-        catalog.sessionPathParents = [parent("/other", root: 0), parent("/work", root: 1), parent("/proj", root: 2, pattern: "proj-*")]
+        catalog.machine.sessionPathParents = [parent("/other", root: 0), parent("/work", root: 1), parent("/proj", root: 2, pattern: "proj-*")]
         func list(_ name: String, query: String = "") -> PickList<PaletteItem> {
             catalog.newFolderParentList(name, query: query, rules: .standard)
         }
