@@ -317,11 +317,13 @@ exec /bin/sh -c "$command"
         recorder = self.s.root/'record.py'
         recorder.write_text(RECORDER)
         output, ready = self.s.root/'dropped.input', self.s.root/'dropped.ready'
-        _, pane = self.row_window('dropped', shlex.join([sys.executable, str(recorder), str(output), str(ready)]))
+        window, pane = self.row_window('dropped', shlex.join([sys.executable, str(recorder), str(output), str(ready)]))
         wait(ready.exists, 'the Pane recorder did not start')
         tty = self.own_client_tty()
         self.s.tmux('switch-client', '-c', tty, '-t', pane)
         wait(lambda: self.s.tmux('display-message', '-p', '-c', tty, '#{pane_id}') == pane, 'the Client did not move to the recorder')
+        # A drop needs the Surface of the new Window. The Client moves before Desktop draws it.
+        self.s.wait_shown(window)
         source = self.s.root/"Dropped ' $(file).bin"
         content = bytes(range(256)) * 1024
         source.write_bytes(content)
