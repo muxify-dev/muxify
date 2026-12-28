@@ -64,6 +64,66 @@ final class ReopenAtLaunchTests: XCTestCase {
         XCTAssertEqual(reopen.cards(in: "Local", enabled: true, contents: contents, windows: []), [])
     }
 
+    @MainActor func testLaunchUsesTheFirstVisibleTopicOnlyOnTheBoard() async throws {
+        _ = NSApplication.shared
+        for mode in [SidebarMode.board, .sessions] {
+            let tmux = FakeTmux()
+            for id in ["second", "first", "bench"] {
+                try tmux.setOption(tmux.newSession(id), "@muxify_topic", id)
+            }
+            let first = try XCTUnwrap(tmux.windows.first { $0.topicID == "first" })
+            let bench = try XCTUnwrap(tmux.windows.first { $0.topicID == "bench" })
+            _ = try tmux.run(.setLastWindow(window: bench.id))
+            let link = FakeEnvironmentLink.local(tmux: tmux)
+            link.initial = [.topics(TopicContents(records: [topic("first", order: 1), topic("second", order: 2), topic("bench", order: 3)],
+                                                   benchLine: BenchLinePlace(order: 2.5)))]
+            let defaults = isolatedDefaults()
+            defaults.set(mode.rawValue, forKey: "sidebarWorkView")
+            let terminals = Terminals(theme: { nil }, failure: { nil }, make: { FakeTerminal(launch: $0, tmux: tmux) })
+            let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/config.yaml"), defaults: defaults,
+                                       visitStore: isolatedVisits(), terminals: terminals, links: AppWindowLinks { _ in link })
+            store.startLinkForTesting()
+            await eventually("no initial Window") { store.selectedWindowID != nil }
+            XCTAssertEqual(store.selectedWindowID, mode == .board ? first.id : bench.id)
+            store.select(try XCTUnwrap(store.windows.first { $0.id == bench.id }))
+            link.send(.snapshot(try link.snapshotNow()))
+            XCTAssertEqual(store.selectedWindowID, bench.id, "a later read must keep an explicit pick")
+            await withCheckedContinuation { wait in store.shutdown { wait.resume() } }
+        }
+    }
+
+    @MainActor func testAHostBoardThatArrivesLateRespectsAnExplicitWindowPick() async throws {
+        _ = NSApplication.shared
+        for explicit in [false, true] {
+            let tmux = FakeTmux()
+            for id in ["first", "picked", "latest"] {
+                try tmux.setOption(tmux.newSession(id), "@muxify_topic", id)
+            }
+            let link = FakeEnvironmentLink.host(tmux: tmux)
+            link.server = "box"
+            link.awaitingHostServer = true
+            let terminals = Terminals(theme: { nil }, failure: { nil }, make: { launch in
+                let terminal = FakeTerminal(launch: launch, tmux: tmux)
+                tmux.markedClientTTY = terminal?.ttyName
+                return terminal
+            })
+            let environment = RemoteEnvironment(name: "box", host: "box", username: "user")
+            let store = WorkspaceStore(configStore: ConfigStore(path: "/nonexistent/config.yaml"), environment: environment,
+                                       defaults: isolatedDefaults(), visitStore: isolatedVisits(), terminals: terminals,
+                                       links: AppWindowLinks { _ in link })
+            store.startLinkForTesting()
+            link.send(.snapshot(try link.snapshotNow()))
+            let picked = try XCTUnwrap(store.windows.first { $0.topicID == "picked" })
+            if explicit { store.select(picked) }
+            link.awaitingHostServer = false
+            link.serve()
+            link.send(.topics(TopicContents(records: [topic("first", order: 1), topic("picked", order: 2), topic("latest", order: 3)])))
+            link.send(.snapshot(try link.snapshotNow()))
+            XCTAssertEqual(store.selectedWindow?.topicID, explicit ? "picked" : "first")
+            await withCheckedContinuation { wait in store.shutdown { wait.resume() } }
+        }
+    }
+
     /// A launch on a server with none of the user's Sessions offers Start a Session… by itself, but not while Reopen at
     /// launch makes the Sessions of the Dormant Topics: then it attaches to one of them, as at any launch.
     @MainActor func testALaunchThatReopensTopicsOpensNoStartASessionPalette() async throws {

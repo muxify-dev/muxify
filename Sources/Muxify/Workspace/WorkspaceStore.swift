@@ -574,6 +574,7 @@ final class WorkspaceStore {
     private func visit(_ shown: ShownEnvironment, arrivingAt arrival: Arrival?) {
         guard started, !isShuttingDown, !isTransitioning,
               let index = shownEnvironments.firstIndex(where: { $0 === shown }) else { return }
+        choosingLaunchTopic = false
         let nativeVisit = config.nativePanes && !attachesOwnClient
         let previous = nativeVisit ? visibleContent : nil
         outgoing = nil
@@ -1577,6 +1578,7 @@ final class WorkspaceStore {
     /// Shows `environments` and hides every other. A Location on an Environment that `environments` leaves out goes to
     /// the first other shown one.
     func showEnvironments(_ environments: [RemoteEnvironment?]) {
+        if started { choosingLaunchTopic = false }
         guard !environments.isEmpty else { return }
         if environmentsToShow != environments { environmentsToShow = environments }
         showWanted()
@@ -1873,6 +1875,7 @@ final class WorkspaceStore {
     private(set) var panes: [TmuxPane] = []
     private(set) var serverRunning = true
     private var router = Router()
+    @ObservationIgnored private var choosingLaunchTopic = true
     var location: Location? { router.location }
     var selectedWindowID: String? { location?.windowID?.rawValue }
     /// A page shows in the Terminal's place: an Empty Topic page.
@@ -2401,6 +2404,7 @@ final class WorkspaceStore {
         receiveHintInput(.reset)
         // A link never changes target: the new Environment gets a new one. A link made by a transition that is still
         // waiting for the old one's cleanup never connected, so it is dropped.
+        choosingLaunchTopic = false
         let oldLink = link, oldEnvironment = activeEnvironment
         enter(next, through: links.link(for: next))
         attachmentTarget = target
@@ -2907,13 +2911,25 @@ final class WorkspaceStore {
             link.updateLocalClient(snapshot.clients.first { $0.name == ownTTY })
         }
         if case .request(.topic, _)? = router.intent { link.reloadTopics() }
-        let facts = routingFacts(snapshot: snapshot, allowAttach: attachIfNeeded)
+        let launchTopic = firstLaunchTopic()
+        if case .environmentCard(let card) = launchTopic {
+            go(to: card)
+            return
+        }
+        var facts = routingFacts(snapshot: snapshot, allowAttach: attachIfNeeded)
+        if choosingLaunchTopic, chosenShownMode == .board, terminal is NativePanes {
+            facts.ownClientWindow = nil
+        }
         let attached = facts.ownClientWindow != nil && terminalRuns ? pendingAttachment : nil
         if let attached {
             pendingAttachment = nil
             route(.commandFinished(attached, .success, lastStartedRead: lastStartedRead), facts: facts)
         }
-        route(.read(readNumber), facts: facts)
+        if case .card(let row) = launchTopic, let target = facts.entryWindows[row.id], target != location?.windowID {
+            route(.go(.window(target)), facts: facts)
+        } else {
+            route(.read(readNumber), facts: facts)
+        }
         // The Router ends the attach on a read that starts after this one, as it does after each command.
         if attached != nil { refresh() }
         readWindowID = facts.ownClientWindow?.rawValue
@@ -2978,6 +2994,24 @@ final class WorkspaceStore {
         if let exitedAfterRead, readNumber > exitedAfterRead {
             self.exitedAfterRead = nil
             if !hasTerminalView { _ = followEndedSession() }
+        }
+    }
+
+    /// A Host may list tmux before it sends its Board. Only the first Board read can choose the
+    /// launch Window. Later reads and reconnects must leave the user's choice alone.
+    private func firstLaunchTopic() -> BoardModel.ListItem? {
+        guard isLinked, choosingLaunchTopic, !link.awaitingHostServer else { return nil }
+        choosingLaunchTopic = false
+        guard chosenShownMode == .board else { return nil }
+        return board.itemsAboveBenchLine.first { item in
+            switch item {
+            case .card(let row):
+                if case .topic = row.id { return !row.windows.isEmpty }
+            case .environmentCard(let card):
+                if case .topic = card.card { return card.state == .live && card.windowCount > 0 }
+            case .benchLine, .noTopicSession: break
+            }
+            return false
         }
     }
 
@@ -3102,6 +3136,10 @@ final class WorkspaceStore {
     }
 
     private func follow(_ native: NativePanes) {
+        native.waitsForLaunchTopic = { [weak self] in
+            guard let self else { return false }
+            return choosingLaunchTopic && chosenShownMode == .board
+        }
         native.prepareForAttach()
         native.onReveal = { [weak self, weak native] id in
             guard let self, let native, terminal === native, id == location?.windowID else { return }
@@ -3384,6 +3422,10 @@ final class WorkspaceStore {
 
     private func route(_ event: Router.Event, facts: Router.Facts? = nil, target: Target? = nil,
                        reconnectIfNeeded: Bool = true, onFailure: ((Error) -> Void)? = nil) {
+        switch event {
+        case .go, .request, .result, .settled: choosingLaunchTopic = false
+        case .attach, .read, .topicsChanged, .commandFinished, .serverChanged: break
+        }
         let old = location
         let facts = facts ?? routingFacts()
         var next = router

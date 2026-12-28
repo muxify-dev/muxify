@@ -212,6 +212,7 @@ final class NativePanes: NSView, Terminal {
 
     /// The Client attached or moved without a pending pick.
     var onClientMove: () -> Void = {}
+    var waitsForLaunchTopic: () -> Bool = { false }
     /// The source's Client is gone for good.
     var onEnd: () -> Void = {}
     var openConfig: () -> Void = {}
@@ -526,6 +527,8 @@ final class NativePanes: NSView, Terminal {
         case .windowChanged(let window):
             // The control Client already moved. A Host read can arrive before the new layout.
             confirmedClientWindow = window
+            // A remote Client can attach to a Session below the Bench while its Board loads.
+            if shownWindow == nil, waitsForLaunchTopic() { onClientMove(); return }
             show(window)
             onClientMove()
         case .missing(let limit, let version):
