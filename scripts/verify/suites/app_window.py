@@ -290,7 +290,8 @@ exec /bin/sh -c "$command"
         wait(lambda: not alive(app), 'the app still runs after its last App Window closed', 20)
 
     def quit_keybind_quits(self):
-        wait(lambda: self.s.tmux('list-clients').strip(), 'the app did not attach its Terminal')
+        # The Client attaches first, and its Pane gets a Terminal when tmux has told it the layout.
+        self.s.wait_rows(lambda rows: self.s.has('native-pane', rows), 'the app shows no Pane')
         # The driver performs the keybind on the Terminal itself, as its key does, so libghostty calls back inside it.
         self.s.act('binding', text='quit')
         wait(lambda: not alive(self.s.pid), 'the app did not quit in 15 s; see driver/stall-*.txt for its main thread', 15)
