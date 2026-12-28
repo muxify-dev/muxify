@@ -70,6 +70,7 @@ final class HostEnvironmentLink: EnvironmentLink {
     private var lastSent: Date
     /// The install chain's result line, for the reason when no Host CLI is found.
     private var installLine: String?
+    private var installing = false
     /// The Debug app's own upload, which the server runs from; nil runs the Host CLI.
     private var serverPath: String?
     /// Once the server named the App Window's own Client, its going away is the end of the attachment.
@@ -162,6 +163,7 @@ final class HostEnvironmentLink: EnvironmentLink {
         return features
     }
     var publishesChanges: Bool { serving }
+    var awaitingHostServer: Bool { !serving }
     var runsRequests: Bool { serving }
     var remembersTopics: Bool { serving }
 
@@ -193,10 +195,14 @@ final class HostEnvironmentLink: EnvironmentLink {
     /// The Host CLI install chain, then the server. Nothing waits for either. A server that already runs keeps
     /// running: a newer binary never restarts it (ADR 0086).
     func installHostCLI(environmentName: String) {
+        // The first read can arrive while the master's install or the server's first answer is in flight.
+        guard !installing, client == nil || serving else { return }
+        installing = true
         install { [weak self] ready in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    self.installing = false
                     self.installLine = ready.line
                     self.serverPath = ready.server
                     self.startServer()
@@ -753,6 +759,11 @@ final class HostEnvironmentLink: EnvironmentLink {
         attaches = true
         let source = inner.paneSource(scheduler: scheduler)
         nativeClient = source
+        source?.onMasterReady = { [weak self, weak source] in
+            guard let self, let source, self.nativeClient === source, self.installLine == nil,
+                  self.client == nil, !self.transport.isRetired else { return }
+            self.installHostCLI(environmentName: self.environmentName)
+        }
         source?.onReconnect = { [weak self, weak source] in
             guard let self, let source, self.nativeClient === source, self.client == nil else { return }
             self.startServer()

@@ -329,6 +329,8 @@ final class EnvironmentLinkStoreTests: XCTestCase {
         XCTAssertEqual(store.topicsUnavailableNote,
                        "Topics are unavailable on box: the Host Server stopped 3 times in a minute (panic: third).")
         XCTAssertEqual(store.sidebarModeSwitchRefusal, store.topicsUnavailableNote)
+        XCTAssertEqual(store.shownSidebarMode, .sessions)
+        XCTAssertEqual(store.board.mode, .sessions)
         XCTAssertFalse(store.palette.commands.contains(.newTopic))
 
         // `generation` moved on: what the Host link still sends is dropped, the Sessions-only link's arrives.

@@ -5,6 +5,7 @@ import XCTest
 @MainActor
 final class FakePaneSource: PaneSource {
     var limits: PaneSourceLimits = []
+    var onMasterReady: () -> Void = {}
     var onReconnect: () -> Void = {}
     var onEvent: (PaneSourceEvent) -> Void = { _ in }
     var clientName: String? = "client-1"

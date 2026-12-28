@@ -183,6 +183,8 @@ protocol EnvironmentLink: AnyObject {
     var isOnThisMac: Bool { get }
     /// What the Environment serves.
     var features: EnvironmentFeatures { get }
+    /// The Host has yet to send its Board or say why it cannot serve it.
+    var awaitingHostServer: Bool { get }
 
     /// Opens the link's transport, once, when the store starts using it.
     func connect() throws
@@ -353,6 +355,8 @@ protocol EnvironmentLink: AnyObject {
 }
 
 extension EnvironmentLink {
+    var awaitingHostServer: Bool { false }
+
     // A link whose requests run on this Mac, through the store's `EnvironmentService`, takes these.
 
     func run(_ request: EnvironmentRequest, client: String?, local: EnvironmentService?) async -> EnvironmentResponse? {
