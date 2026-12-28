@@ -122,6 +122,10 @@ class Sandbox:
         sweep()
         self._bind(BASE/name/new_run_id())
         self.bundle_id, self._slot = claim_bundle_id(name)
+        # The app copy runs as an agent app, with no Dock icon. A window manager such as AeroSpace moves the windows of a
+        # regular app, off the screen while the user is on another workspace, and leaves those of an agent app alone.
+        # AppKit saves and restores the windows of a regular app only: a check of that sets this.
+        self.regular_app = False
         # Only the process that made the root keeps its logs: the sweep tears down the runs of other processes.
         self.evidence = os.environ.get(EVIDENCE)
         self._create()
@@ -352,6 +356,8 @@ class Sandbox:
         plist = str(self.app/'Contents/Info.plist')
         for key, value in [('CFBundleIdentifier', self.bundle_id), ('CFBundleName', 'MuxifyVerify-' + self.name)]:
             subprocess.run(['/usr/libexec/PlistBuddy', '-c', 'Set :%s %s' % (key, value), plist], check=True)
+        if not self.regular_app:
+            subprocess.run(['/usr/libexec/PlistBuddy', '-c', 'Add :LSUIElement bool true', plist], check=True)
         if not self.debug_host_cli:
             # Absent from a build without the stamp, so a failed Delete is fine.
             subprocess.run(['/usr/libexec/PlistBuddy', '-c', 'Delete :MuxifySourceRoot', plist], capture_output=True)

@@ -39,8 +39,9 @@ MODIFIERS = [('function', 'fn'), ('control', '⌃'), ('option', '⌥'), ('shift'
 # Items that AppKit adds to the Edit menu only when an OS setting is on, such as Apple Intelligence for Writing Tools.
 # Their titles and states follow that setting too, as Start Dictation becomes Start Dictation… when Dictation is on.
 SYSTEM_ITEMS = [('Edit', 'Writing Tools'), ('Edit', 'Start Dictation')]
-# Items of the app whose enabled state AppKit sets from other apps: Show All is enabled only while an app is hidden.
-SYSTEM_STATE = [('Muxify', 'Show All')]
+# Items of the app whose enabled state AppKit sets: Show All is enabled only while an app is hidden, and Hide only in a
+# regular app, which the Sandbox's app is not.
+SYSTEM_STATE = [('Muxify', 'Show All'), ('Muxify', 'Hide Muxify')]
 # The grants that macOS checks for the Session Helper (ADR 0108), each a row of the Permissions window.
 GRANTS = ['local-network', 'accessibility', 'full-disk']
 
@@ -277,7 +278,7 @@ exec /bin/sh -c "$command"
         for name, row in [
             ('closing the last App Window quits the app', self.closing_the_last_app_window_quits),
             ('the quit keybind in the Terminal quits the app and detaches its Client', self.quit_keybind_quits),
-            ('a quit keeps the App Windows and their frames for the relaunch', self.quit_keeps_the_app_windows),
+            ('a quit keeps the App Windows and their sizes for the relaunch', self.quit_keeps_the_app_windows),
         ]:
             with self.subTest(name):
                 self.setUp()
@@ -298,13 +299,19 @@ exec /bin/sh -c "$command"
     def quit_keeps_the_app_windows(self):
         subprocess.run(['defaults', 'write', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows', '-bool', 'YES'], check=True)
         self.addCleanup(subprocess.run, ['defaults', 'delete', self.s.bundle_id, 'NSQuitAlwaysKeepsWindows'], capture_output=True)
+        self.s.regular_app = True
+        self.addCleanup(setattr, self.s, 'regular_app', False)
         # The app reads the setting when it starts.
         self.relaunch()
-        frames = lambda: sorted(window[0]['accessibilityFrame'] for window in self.app_windows())
+        # Sizes, not places: a window manager can move the windows of a regular app.
+        sizes = lambda: sorted(rect(window[0])[2:] for window in self.app_windows())
         self.s.act('menu', path=['File', 'New Muxify Window'])
-        kept = wait(lambda: (lambda shown: shown if len(shown) == 2 else None)(frames()),
-                    'New Muxify Window opened no second App Window')
+        wait(lambda: len(sizes()) == 2, 'New Muxify Window opened no second App Window')
+        # A new App Window has WINDOW_SIZE, so only a restored one has another size.
+        self.s.act('window_size', width=1300, height=700)
+        kept = [(1300, 700), WINDOW_SIZE]
+        wait(lambda: sizes() == kept, lambda: 'the App Windows are %s, not %s' % (sizes(), kept))
         # A SIGTERM leaves no saved windows; a quit through AppKit saves them.
         self.s.quit()
         self.s.launch(LAUNCH_ARGS, fresh=False)
-        wait(lambda: frames() == kept, lambda: 'after the relaunch the App Windows are %s, not %s' % (frames(), kept))
+        wait(lambda: sizes() == kept, lambda: 'after the relaunch the App Windows are %s, not %s' % (sizes(), kept))
