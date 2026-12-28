@@ -14,6 +14,7 @@ Run from the repo root after `make build`:
 import os
 import statistics
 import sys
+import threading
 import time
 import unittest
 import uuid
@@ -113,14 +114,24 @@ class PerfApproval(unittest.TestCase):
         wait(lambda: self.s.taken(watch), 'the driver did not start the watch')
         started = time.time()
         process, _ = self.hook(body=body)
+        ended = []
+        threading.Thread(target=lambda: (process.wait(), ended.append(time.time() - started)), daemon=True).start()
         result = self.s.answer(watch, timeout=20)
         appeared = result.get('appeared', {}).get('approval-card')
-        self.assertIsNotNone(appeared, 'the card did not draw within the watch')
+        self.assertIsNotNone(appeared, 'the card did not draw within the watch: ' + self.why_not_drawn(ended, result['rows']))
         self.assertTrue(self.s.has(key, result['rows']), 'the card that drew is not the one of the check')
         process.kill()
         process.wait()
         self.s.wait_rows(lambda rs: not self.s.has('approval-card', rs), 'the card stayed after its hook ended', seconds=5)
         return appeared - started
+
+    def why_not_drawn(self, ended, rows):
+        """Which part failed, for the message: the hook, its watcher in the app, or the drawing of the card."""
+        if not ended:
+            return 'the hook still waits, so the app has the Approval; the last dump %s the card' % (
+                'has' if self.s.has('approval-card', rows) else 'does not have')
+        return 'the hook ended after %.2f s (at once: it found no presence file; about 1 s: no watcher joined it); a presence file %s now' % (
+            ended[0], 'is there' if self.watched() else 'is not there')
 
     def a_50_kb_plan_card_costs_less_than_100_ms_more_than_a_tool_card(self):
         # Metric: the time from the hook's start to the first drawn frame of the card. Probe: the driver's `watch` on the
